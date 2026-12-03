@@ -16,8 +16,7 @@ export class VisibleFileAvailability {
   constructor(private rooms: () => readonly ChannelRoom[],
     private command: (command: Extract<ChannelCommand, { type: "observe_files" }>) => Promise<void>,
     private changed: () => void,
-    private messageRemoved: (key: ChannelFileKey) => boolean,
-    private limit: () => number) {}
+    private messageRemoved: (key: ChannelFileKey) => boolean) {}
 
   observe(key: ChannelFileKey): () => void {
     const id = fileKeyString(key);
@@ -51,8 +50,7 @@ export class VisibleFileAvailability {
     queueMicrotask(() => {
       this.observationScheduled = false;
       const rooms = this.rooms();
-      const limit = this.limit();
-      if (!rooms.length || !limit) return;
+      if (!rooms.length) return;
       const keysByRoom = new Map<string, [string, ChannelFileKey][]>();
       for (const [id, { key }] of this.observed) {
         if (this.messageRemoved(key)) continue;
@@ -64,7 +62,7 @@ export class VisibleFileAvailability {
       for (const room of rooms) {
         const bindingId = room.delivery?.bindingId;
         if (!can(room, "read") || !room.available || !room.reading || !room.historyLineage || !bindingId) continue;
-        const entries = keysByRoom.get(room.id)?.slice(0, limit) ?? [];
+        const entries = keysByRoom.get(room.id) ?? [];
         const previous = this.observations.get(room.id);
         if (previous?.bindingId === bindingId && previous.indices.size === entries.length
           && entries.every(([id], index) => previous.indices.get(id) === index)) continue;

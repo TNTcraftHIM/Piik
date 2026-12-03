@@ -1,4 +1,4 @@
-name: piik
+name: piik3
 
 services:
   piik:
@@ -19,9 +19,9 @@ services:
       - "127.0.0.1:8787:8787/tcp"
       - "${PIIK_CHANNEL_UDP_PORT:-8787}:${PIIK_CHANNEL_UDP_PORT:-8787}/udp"
     volumes:
-      - piik-data:/home/nonroot
-      - piik-tmp:/tmp
+      - piik3-data:/home/nonroot
+      - piik3-tmp:/tmp
 
 volumes:
-  piik-data:
-  piik-tmp:
+  piik3-data:
+  piik3-tmp:

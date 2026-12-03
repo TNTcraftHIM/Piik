@@ -1,13 +1,18 @@
 # Piik text participant for Node.js
 
-This package is for internal Piik 3.0 beta testing. Use the matching Piik site
-build. The API can change between betas. The package carries the Core WASM and
-its JavaScript adapter, and initializes them from the installed package.
+The SDK lets a Node.js process join a Piik site as an ordinary participant.
+Beta packages are prereleases. Starting with stable 3.0, the documented API
+uses the Piik product version. Established operations remain compatible within
+the same public major. A newly added operation may require a newer site.
+The package includes its Core WASM and JavaScript adapter.
 
-Run `npm install /path/to/piik-text-participant-<version>.tgz` in your Node 24
-project. Import from `piik-text-participant` in an ESM module. TypeScript callers
-can use the included declarations with the normal Node type definitions
-(`npm install -D @types/node`).
+For stable 3.0 and later, download the versioned SDK tarball from the Piik
+release assets and verify its SHA-256 against the release notes. Install it
+with `npm install /path/to/piik-text-participant-<version>.tgz` in a Node.js
+24.0.0 or newer project. Import from `piik-text-participant` in an ESM module.
+TypeScript callers can use the included declarations with the Node type
+definitions (`npm install -D @types/node`). With TypeScript 6, include
+`"node"` in your compiler option `types`.
 
 Set `PIIK_TEXT_URL` to the site's full WebSocket URL (usually
 `wss://your-site/prototype/channel`) and `PIIK_TEXT_ORIGIN` to the origin the
@@ -16,6 +21,15 @@ test, and run each workflow with its own ordinary participant account; never
 substitute another person's credential. `PIIK_TEXT_CREDENTIAL` can restore that
 participant's saved identity. Treat credentials, invitation keys and room
 passwords as secrets, and keep them out of command arguments and logs.
+
+## Package root
+
+The runtime export is `TextParticipant`. TypeScript also exports
+`TextParticipantOptions`, `TextParticipantEvents`, `TextHistoryPage`,
+`TextHistoryOptions`, `TextReactionResult`, `ChannelMessage`, `ChatOptions`,
+`RoomSettings` and `RoomSummary`. Use the package name for these imports.
+The documented methods, events and their public input and result shapes form
+the SDK contract.
 
 ## Construct and connect
 
@@ -228,6 +242,8 @@ count snapshot with a null event. A rejected call is not retried.
 ## Events and commands
 
 - `ready` follows successful room Browse.
+- `state` emits the current participant summary after a site snapshot.
+- `edited` delivers a verified live edit notice.
 - `live` delivers new verified room messages; history never replays them.
 - `confirmed` reports the Host's receipt for this participant's send, including
   a retained receipt returned on retry.

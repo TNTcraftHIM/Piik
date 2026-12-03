@@ -36,7 +36,7 @@ if (option === "--dry-run") {
   }
   verifyTag();
   const releases = gh("api", `repos/${repository}/releases?per_page=100`, "--paginate", "--jq",
-    ".[] | {tag_name,target_commitish,draft,prerelease,body,assets:[.assets[] | {name,state}]} | @json")
+    ".[] | {tag_name,target_commitish,draft,prerelease,body,assets:[.assets[] | {name,state,size,digest}]} | @json")
     .trim().split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
   const existing = releases.find((release) => release.tag_name === version);
   if (existing) {

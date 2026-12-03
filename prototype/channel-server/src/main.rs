@@ -32,6 +32,31 @@ fn first_start_setting<T: DeserializeOwned>(key: &str, default: T) -> anyhow::Re
     }
 }
 
+fn validate_server_startup(directory: &std::path::Path) -> anyhow::Result<()> {
+    let legacy: Vec<_> = [
+        "PIIK_ENV",
+        "SITE_ACCESS_PASSWORD",
+        "ROOM_DATABASE_PATH",
+        "PUBLIC_BASE_URL",
+    ]
+    .into_iter()
+    .filter(|name| std::env::var_os(name).is_some())
+    .collect();
+    ensure!(
+        legacy.is_empty(),
+        "Detected Piik 2.x configuration ({}). Use the matching 2.x binary or image, or start 3.0 with its own configuration and data directory.",
+        legacy.join(", ")
+    );
+    match std::fs::symlink_metadata(directory.join("rooms.sqlite")) {
+        Ok(_) => anyhow::bail!(
+            "Detected a Piik 2.x data marker (rooms.sqlite). Start 3.0 with a separate data directory and keep the 2.x data intact."
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).context("Check the Server data directory for a Piik 2.x data marker"),
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<std::process::ExitCode> {
     let executable = std::env::current_exe().context("Locate the Server executable")?;
@@ -48,12 +73,9 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
         println!("{}", serde_json::to_string(&result)?);
         return Ok(std::process::ExitCode::from(result.exit_code()));
     }
+    validate_server_startup(&directory)?;
     #[cfg(unix)]
     piik_channel_native::raise_open_file_limit();
-    ensure!(
-        std::env::var_os("PIIK_ENV").is_none(),
-        "Detected Piik 2.x configuration (PIIK_ENV). Use the matching 2.x image or start 3.0 with its own configuration and data directory."
-    );
     let room_creation_policy = first_start_setting(
         "PIIK_CHANNEL_ROOM_CREATION_POLICY",
         RoomCreationPolicy::Ordinary,

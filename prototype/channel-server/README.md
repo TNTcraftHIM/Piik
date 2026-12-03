@@ -223,18 +223,18 @@ docker compose --env-file deploy/container/.env -f deploy/container/compose.yaml
 ```
 
 For a Linux service, create the `piik` service account and install the executable
-with its matching `web/` under `/opt/piik/current`.
+with its matching `web/` under `/opt/piik3/current`.
 The [systemd template](../../deploy/systemd/piik.service.example)
-reads `/etc/piik/piik.env`, runs `/opt/piik/current/piik-server` on HTTP 8787 and
-stores data under `/var/lib/piik`. Put the matching environment values in that
-file and install the unit as `/etc/systemd/system/piik.service`.
+reads `/etc/piik3/piik.env`, runs `/opt/piik3/current/piik-server` on HTTP 8787 and
+stores data under `/var/lib/piik3`. Put the matching environment values in that
+file and install the unit as `/etc/systemd/system/piik3.service`.
 
 For the 3.0 public Demo profile, install the
 [Demo drop-in](../../deploy/systemd/piik-demo.conf.example) as
-`/etc/systemd/system/piik.service.d/demo.conf` before first launch and set
+`/etc/systemd/system/piik3.service.d/demo.conf` before first launch and set
 `PIIK_CHANNEL_WEB_ORIGIN=https://demo.piik.tv` in the service environment file.
 Once the unit and any drop-in are in place, run `sudo systemctl daemon-reload`
-and `sudo systemctl enable --now piik`.
+and `sudo systemctl enable --now piik3.service`.
 
 For an existing lightweight channel, the owner can select **Unlisted,
 invitation-only rooms** in site settings. An existing hosted channel keeps its
@@ -655,7 +655,7 @@ Messages have a confirmed order within their room. The room store retains
 confirmed history and loads pages of up to 50; it does not automatically discard
 old messages. The interface keeps a reading window of up to 1,000 messages and
 lets readers move through earlier pages or return to the latest messages.
-Each message supports 2,000 Unicode characters and up to eight attachments.
+Each message supports 2,000 Unicode characters. Text and attachment metadata share the 1 MiB serialized message limit.
 Authors can edit text and mentions. Replies show the current target or a
 deletion marker.
 Text supports Markdown emphasis, lists, quotes, links, inline code and fenced code

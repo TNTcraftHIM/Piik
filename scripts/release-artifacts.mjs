@@ -35,7 +35,9 @@ export function readReleaseArtifacts(directory, version, revision) {
     targets.add(target);
     const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target);
     const serverNames = serverTarget && serverReleaseNames(serverTarget, revision);
-    if (descriptor.artifact !== (serverNames?.artifact ?? appArtifactName(target))) {
+    const expectedName = target === "text-participant" ? `piik-text-participant-${version.slice(1)}.tgz`
+      : serverNames?.artifact ?? appArtifactName(target);
+    if (descriptor.artifact !== expectedName) {
       throw new Error(`Release artifact name mismatch: ${target}`);
     }
     const archive = asset(descriptor.artifact);
@@ -50,12 +52,13 @@ export function readReleaseArtifacts(directory, version, revision) {
       servers.push({ ...archive, arch: serverTarget.goarch, goos: serverTarget.goos });
     } else if (readFileSync(asset(`${descriptor.artifact}.sha256`).path, "utf8").trim() !==
         `${descriptor.artifactSha256}  ${descriptor.artifact}`) {
-      throw new Error(`App checksum file mismatch: ${target}`);
+      throw new Error(`Package checksum file mismatch: ${target}`);
     }
   }
   const expected = [...SERVER_PACKAGE_TARGETS, ...APP_PACKAGE_TARGETS, ANDROID_APP_PACKAGE_TARGET].map(target => target.id);
+  if (Number(version.slice(1).split(".")[0]) >= 3) expected.push("text-participant");
   if (targets.size !== expected.length || expected.some((target) => !targets.has(target))) {
-    throw new Error("Publication requires every registered Server and App target");
+    throw new Error("Publication requires every registered release target");
   }
   // Sidecars prove the local build; only installable packages are public assets.
   return { version, revision, files: packages, servers, targets: [...targets] };

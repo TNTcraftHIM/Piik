@@ -413,10 +413,6 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   }, [conversationScope, hidden, floating, surfaceDocument]);
   function addFiles(incoming: File[]) {
     if (!attachmentsAvailable || !limits || !canSend) return;
-    if (files.length + incoming.length > limits.maxAttachmentsPerMessage) {
-      setFileError(t("conversation.attachmentLimit", { max: String(limits.maxAttachmentsPerMessage) }));
-      return;
-    }
     if (incoming.some(file => file.size > limits.maxFileBytes)) {
       setFileError(t("conversation.attachmentSizeLimit"));
       return;

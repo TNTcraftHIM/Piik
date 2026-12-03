@@ -183,7 +183,6 @@ export const ja = {
   "room.entry.unlistedNote": "ルームのパスワードを入力するか、所有者にパスワード不要の完全な招待リンクを依頼してください。",
   "room.entry.back": "ルーム一覧に戻る",
   "room.relay.defaultLimit": "直接の送信先数",
-  "conversation.attachmentLimit": "1 件のメッセージに追加できるファイルは {max} 個までです。",
   "conversation.attachmentSizeLimit": "このファイルは大きすぎるため処理できません。",
   "conversation.sendFailed": "前のメッセージの送信を確認できませんでした。",
   "conversation.preparationCancelled": "添付ファイルの準備を中止しました。",

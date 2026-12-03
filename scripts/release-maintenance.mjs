@@ -84,9 +84,9 @@ async function checkServer() {
   const args = [...(identity ? ["-i", identity] : []), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", required("PIIK_SSH_TARGET"), "python3 -"];
   const remote = JSON.parse(execFileSync("ssh", args, {
     input: `import json, os, pathlib, subprocess
-p = pathlib.Path('/opt/piik/current')
-state = subprocess.run(['systemctl', 'is-active', 'piik'], capture_output=True, text=True).stdout.strip()
-pid = int(subprocess.check_output(['systemctl', 'show', '--value', '-p', 'MainPID', 'piik']))
+p = pathlib.Path('/opt/piik3/current')
+state = subprocess.run(['systemctl', 'is-active', 'piik3'], capture_output=True, text=True).stdout.strip()
+pid = int(subprocess.check_output(['systemctl', 'show', '--value', '-p', 'MainPID', 'piik3']))
 print(json.dumps({
     'revision': (p / 'REVISION').read_text().strip(),
     'service': state,

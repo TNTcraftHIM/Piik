@@ -1,7 +1,7 @@
 use crate::attachment::{AttachmentDescriptor, ImageRendition, ATTACHMENT_LIMITS};
 use crate::wire::{valid_id, ChatMessage};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub fn retry_key(user_id: Uuid, nonce: &str) -> String {
@@ -256,28 +256,17 @@ impl MessageDraft {
         {
             return Err("invalid_reply");
         }
-        if self.attachments.len() > ATTACHMENT_LIMITS.max_attachments_per_message
-            || self
-                .attachments
-                .iter()
-                .map(|file| file.id)
-                .collect::<BTreeSet<_>>()
-                .len()
-                != self.attachments.len()
-        {
-            return Err("invalid_attachments");
-        }
+        let mut attachments = BTreeMap::new();
         for attachment in &self.attachments {
             attachment.validate()?;
+            if attachments.insert(attachment.id, attachment).is_some() {
+                return Err("invalid_attachments");
+            }
         }
         use base64ct::{Base64, Encoding};
         let mut total = 0;
         for (id, image) in &self.inline_images {
-            let attachment = self
-                .attachments
-                .iter()
-                .find(|file| file.id == *id)
-                .ok_or("invalid_inline_images")?;
+            let attachment = attachments.get(id).ok_or("invalid_inline_images")?;
             if image.width == 0
                 || image.height == 0
                 || image.data.len() > (ATTACHMENT_LIMITS.max_inline_image_bytes + 2) / 3 * 4
@@ -345,7 +334,7 @@ impl MessageDraft {
                         Ok::<_, &'static str>(reply)
                     })
                     .transpose()?;
-                Ok(MessageConfirmation {
+                let confirmation = MessageConfirmation {
                     message: StoredMessage {
                         message: ChatMessage {
                             edited_at: None,
@@ -363,7 +352,9 @@ impl MessageDraft {
                         reactions: MessageReactions::default(),
                     },
                     inserted: true,
-                })
+                };
+                crate::conversation::admit_history_message(&confirmation.message)?;
+                Ok(confirmation)
             }
         }
     }

@@ -647,8 +647,7 @@ impl RoomRuntime {
         else {
             return Err("room_not_reading");
         };
-        if keys.len() > crate::wire::FILE_AVAILABILITY_LIMIT
-            || observation_id.is_nil()
+        if observation_id.is_nil()
             || keys
                 .iter()
                 .any(|(seq, id)| *seq == 0 || *seq > i64::MAX as u64 || id.is_nil())
@@ -2547,7 +2546,8 @@ mod tests {
             observation_id,
             keys,
         };
-        let keys = vec![(1, attachment.id)];
+        let mut keys: Vec<_> = (2..=401).map(|seq| (seq, attachment.id)).collect();
+        keys.push((1, attachment.id));
         assert_eq!(
             room.command(member, reader, observe(keys.clone()), &endpoints)
                 .err(),
@@ -2570,7 +2570,9 @@ mod tests {
             let reader_view = projection.snapshot(reader, true).unwrap();
             let observation = reader_view.room.file_availability.unwrap();
             assert_eq!(observation.observation_id, observation_id);
-            assert_eq!(observation.available, vec![available]);
+            assert_eq!(observation.available.len(), 401);
+            assert!(observation.available[..400].iter().all(|value| !value));
+            assert_eq!(observation.available[400], available);
             assert!(projection
                 .snapshot(holder, true)
                 .unwrap()

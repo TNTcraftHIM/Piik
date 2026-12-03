@@ -53,6 +53,12 @@ it("bounds outgoing conversation frames by their UTF-8 size", () => {
   expect(() => encodeChannelCommand({ type: "conversation", packet })).toThrow("control_frame_too_large");
 });
 
+it("rejects a full observation exceeding the Domain frame before sending", () => {
+  const id = crypto.randomUUID();
+  const command = { type: "observe_files" as const, roomId: "room", observationId: id, requestId: id, keys: Array<[number, string]>(100_000).fill([1, id]) };
+  expect(() => encodeChannelCommand(command)).toThrow("control_frame_too_large");
+});
+
 it("decodes a wire specimen for every declared Domain event kind", async () => {
   const host = crypto.randomUUID(), participant = crypto.randomUUID(), bindingId = crypto.randomUUID(), requestId = crypto.randomUUID();
   const packet = {

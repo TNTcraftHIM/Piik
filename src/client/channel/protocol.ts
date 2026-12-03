@@ -328,7 +328,8 @@ export type ChannelReply = DomainReplyResult | Extract<ConversationReply["record
 export const HISTORY_INLINE_IMAGES = "inlineImages";
 export function encodeChannelCommand(command: ChannelCommand & { requestId?: string }): string {
   const frame = JSON.stringify(command);
-  if (command.type === "conversation" && utf8.encode(frame).byteLength > CONVERSATION_FRAME_BYTES)
+  const limit = command.type === "conversation" ? CONVERSATION_FRAME_BYTES : command.type === "observe_files" ? CHANNEL_EVENT_BYTES : undefined;
+  if (limit !== undefined && utf8.encode(frame).byteLength > limit)
     throw new Error("control_frame_too_large");
   return frame;
 }

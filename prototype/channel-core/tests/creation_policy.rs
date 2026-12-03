@@ -103,7 +103,7 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
     let view = &mut projection["views"][session.to_string()];
     view["relayOverride"] = json!(advertised.relay_capacity);
     view["reading"] = json!(true);
-    let available = vec![true; piik_channel_core::wire::FILE_AVAILABILITY_LIMIT + 1];
+    let available = vec![true; 401];
     view["fileAvailability"] = json!({"observationId":Uuid::new_v4(),"available":available});
     let filename = "f".repeat(241);
     let files: Vec<_> = (1..=1001).map(|seq| json!({

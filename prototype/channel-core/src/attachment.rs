@@ -28,7 +28,6 @@ pub struct AttachmentLimits {
     pub max_inline_image_bytes: usize,
     pub max_inline_image_edge: u32,
     pub max_file_bytes: u64,
-    pub max_attachments_per_message: usize,
     pub max_retained_bytes: u64,
     pub max_retained_files: usize,
 }
@@ -38,7 +37,6 @@ pub const ATTACHMENT_LIMITS: AttachmentLimits = AttachmentLimits {
     max_inline_image_edge: 1280,
     // Browser file sizes and JSON offsets must remain exact JavaScript integers.
     max_file_bytes: (1_u64 << 53) - 1,
-    max_attachments_per_message: 8,
     max_retained_bytes: 256 * 1024 * 1024,
     max_retained_files: 256,
 };

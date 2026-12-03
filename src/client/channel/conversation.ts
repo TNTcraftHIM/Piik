@@ -37,7 +37,6 @@ export class ChannelConversation {
     this.runtime = await this.ready();
   }
 
-  fileAvailabilityLimit() { return this.runtime?.file_availability_limit() ?? 0; }
 
   forwardingBudget() { return this.runtime && new this.runtime.ForwardingBudget(); }
 

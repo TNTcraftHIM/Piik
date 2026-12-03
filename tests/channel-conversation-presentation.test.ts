@@ -131,8 +131,54 @@ test.each(["reused sequence", "missing sequence"])("same-room rebinding retires 
     expect(container.textContent).not.toContain(status);
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
-const fileLimits = { maxFileBytes: 100, maxAttachmentsPerMessage: 2, maxRetainedBytes: 200,
+const fileLimits = { maxFileBytes: 100, maxRetainedBytes: 200,
   maxRetainedFiles: 2, maxInlineImageBytes: 100, maxInlineImageEdge: 10 };
+
+test("the composer submits nine tiny attachment descriptors after serial preparation", async () => {
+  const files = Array.from({ length: 9 }, (_, i) => new File([String(i)], `note-${i}.txt`, { type: "text/plain" }));
+  const reads: string[] = [];
+  let active = 0;
+  for (const file of files) {
+    const slice = file.slice.bind(file);
+    vi.spyOn(file, "slice").mockImplementation((...args) => {
+      const part = slice(...args);
+      vi.spyOn(part, "arrayBuffer").mockImplementation(async () => {
+        expect(active++).toBe(0);
+        reads.push(file.name);
+        try { return await Blob.prototype.arrayBuffer.call(part); }
+        finally { active--; }
+      });
+      return part;
+    });
+  }
+  const update = vi.fn();
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeRuntime: async () => {},
+    attachment_limits: () => JSON.stringify(fileLimits),
+    attachment_media_type: () => "application/octet-stream",
+    AttachmentHash: class { update = update; finish() { return "a".repeat(64); } },
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const attachments = new ChannelAttachments(vi.fn(), { setFiles: vi.fn(), startDownload: vi.fn(), cancelDownload: vi.fn(), written: vi.fn() });
+  const onSend = vi.fn(async (_roomId: string, _text: string, selected?: DraftFile[]) => {
+    const prepared = await attachments.describe(selected ?? []);
+    expect(prepared.map(entry => entry.attachment.name)).toEqual(files.map(file => file.name));
+    expect(prepared.every(entry => entry.attachment.mediaType === "text/plain")).toBe(true);
+  });
+  const { container, root, dispatch } = mountReactDOM();
+  try {
+    await act(() => root.render(createElement(ConversationView, { ...conversationProps([]), attachments, attachmentsAvailable: true, onSend })));
+    const picker = container.getElementsByTagName("input")[0];
+    Object.assign(picker, { type: "file", files });
+    Object.assign(container.getElementsByTagName("textarea")[0], { focus: vi.fn() });
+    await act(() => dispatch("change", picker));
+    await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+    expect(onSend).toHaveBeenCalledOnce();
+    await onSend.mock.results[0].value;
+    const names = files.map(file => file.name);
+    expect(reads).toEqual([...names, ...names]);
+    expect(update).toHaveBeenCalledTimes(9);
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
 
 test("a failed attachment draft keeps its file and shows how to update the browser", async () => {
   const file = new File(["synthetic note"], "note.txt");

@@ -183,7 +183,6 @@ export const zhHant = {
   "room.entry.unlistedNote": "輸入房間密碼，或向房主索取完整的免密碼邀請連結。",
   "room.entry.back": "返回房間總覽",
   "room.relay.defaultLimit": "直連接收端上限",
-  "conversation.attachmentLimit": "每則訊息最多附帶 {max} 個檔案。",
   "conversation.attachmentSizeLimit": "檔案過大，無法處理。",
   "conversation.sendFailed": "上一則訊息未獲確認。",
   "conversation.preparationCancelled": "已取消附件準備。",

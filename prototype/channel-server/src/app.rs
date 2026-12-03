@@ -1523,11 +1523,11 @@ async fn connection(
         let reading = async move {
             loop {
                 match reader.next().await {
-                    Some(Ok(Message::Text(text))) => match incoming.try_send(text) {
-                        Ok(()) => {}
-                        Err(mpsc::error::TrySendError::Full(_)) => return "request_queue_full",
-                        Err(mpsc::error::TrySendError::Closed(_)) => return "request_queue_closed",
-                    },
+                    Some(Ok(Message::Text(text))) => {
+                        if incoming.send(text).await.is_err() {
+                            return "request_queue_closed";
+                        }
+                    }
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                     Some(Ok(Message::Close(_))) => return "peer_close",
                     Some(Ok(Message::Binary(_))) => return "unexpected_binary",
@@ -1556,7 +1556,29 @@ async fn connection(
                 };
                 let result = match request.operation {
                     Operation::Hello { channel_id, user_id, credential, name } => {
-                        app.hello(site, permission, channel_id, user_id, credential, name).await.map(|host| (host, user_id))
+                        let admission = app.hello(site, permission, channel_id, user_id, credential, name);
+                        tokio::pin!(admission);
+                        loop {
+                            tokio::select! {
+                                biased;
+                                result = &mut admission => break result.map(|host| (host, user_id)),
+                                text = queue.recv() => {
+                                    let Some(text) = text else { return Ok("request_queue_closed"); };
+                                    let response = match control_request(&text)? {
+                                        Ok(request) => {
+                                            let error = match request.operation {
+                                                Operation::Hello { .. } => "request_pending",
+                                                Operation::Unknown => "unsupported",
+                                                _ => "hello_required",
+                                            };
+                                            control_reply(request.id, Err(anyhow!(error)))
+                                        }
+                                        Err(response) => response,
+                                    };
+                                    send_control(&mut writer, response).await?;
+                                }
+                            }
+                        }
                     }
                     Operation::Unknown => Err(anyhow!("unsupported")),
                     _ => Err(anyhow!("hello_required")),
@@ -2483,6 +2505,24 @@ mod lifecycle_tests {
         assert!(timeout(IO_TIMEOUT + Duration::from_secs(1), socket.next())
             .await
             .is_err());
+        for id in 0..96 {
+            let command = json!({"id":id.to_string(),"type":"cancel_preview","requestId":"idle"});
+            socket.feed(WsMessage::Text(command.to_string().into())).await.unwrap();
+        }
+        socket.flush().await.unwrap();
+        for id in 0..96 {
+            let reply = timeout(IO_TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap();
+            assert_eq!(serde_json::from_str::<Value>(reply.to_text().unwrap()).unwrap(),
+                json!({"id":id.to_string(),"error":"hello_required"}));
+        }
+        assert_eq!(exchange(&mut socket, json!({"id":"duplicate","type":"hello","channelId":key.1,
+            "userId":key.2,"credential":"owned","name":"Test"})).await,
+            json!({"id":"duplicate","error":"request_pending"}));
+        // Put Close behind another full burst while admission is still held.
+        for id in 0..96 {
+            let command = json!({"id":id.to_string(),"type":"cancel_preview","requestId":"idle"});
+            socket.feed(WsMessage::Text(command.to_string().into())).await.unwrap();
+        }
         socket.close(None).await.unwrap();
         // The production reader/processor select drops hello on peer close;
         // its independently retained Host continues to own the only receiver.
@@ -2833,8 +2873,11 @@ mod lifecycle_tests {
             task: host_task(task),
         };
         let (_retire, retired) = watch::channel(false);
+        let (page_calls, mut held_pages) = mpsc::unbounded_channel();
         let dispatch: page::Dispatcher = Arc::new(move |command| {
-            if let page::Command::Request { operation: page::Operation::PageMediaStop { candidate_id: Some(_), .. }, reply, .. } = command {
+            if let page::Command::Request { operation: page::Operation::PageFocus { .. }, reply, .. } = command {
+                page_calls.send(reply).unwrap();
+            } else if let page::Command::Request { operation: page::Operation::PageMediaStop { candidate_id: Some(_), .. }, reply, .. } = command {
                 let _ = reply.send(Err("page_player_closed".into()));
             } else if let page::Command::Media { reply, .. } = command {
                 let _ = reply.send(Ok((page::MediaContext {
@@ -2927,7 +2970,7 @@ mod lifecycle_tests {
         assert!(receive!()["error"].is_null());
         assert_eq!(receive!(), json!({"type":"native_preparation","attempts": &*updates.borrow()}));
         socket.close(None).await.unwrap();
-        (socket, _) = connect_async(request).await.unwrap();
+        (socket, _) = connect_async(request.clone()).await.unwrap();
         send!(json!({"id":"resume","type":"hello","channelId":channel,"userId":user,"credential":"owned","name":"Owned"}));
         assert_eq!(receive!(), json!({"id":"resume","result":null}));
         assert_eq!(receive!(), json!({"type":"native_preparation","attempts": &*updates.borrow()}));
@@ -3057,6 +3100,32 @@ mod lifecycle_tests {
             let registry = app.registry.lock().await;
             assert_eq!(registry.hosts.len(), 1);
             assert!(!registry.hosts.values().next().unwrap().finished());
+        }
+        for shutdown in [false, true] {
+            (socket, _) = connect_async(request.clone()).await.unwrap();
+            send!(json!({"id":"hello","type":"hello","channelId":channel,"userId":user,"credential":"owned","name":"Owned"}));
+            assert_eq!(receive!(), json!({"id":"hello","result":null}));
+            assert_eq!(receive!()["type"], "native_preparation");
+            send!(json!({"id":"focus","type":"page_focus","pageId":page}));
+            let mut held = timeout(IO_TIMEOUT, held_pages.recv()).await.unwrap().unwrap();
+            // Leave the processor waiting on a real page command while the reader receives a burst.
+            for id in 0..96 {
+                let request = json!({"id":id.to_string(),"type":"cancel_preview","requestId":"idle"});
+                socket.feed(WsMessage::Text(request.to_string().into())).await.unwrap();
+            }
+            socket.flush().await.unwrap();
+            assert!(timeout(Duration::from_millis(100), socket.next()).await.is_err());
+            if shutdown {
+                app.closing.send_replace(true);
+                timeout(IO_TIMEOUT, held.closed()).await.unwrap();
+            } else {
+                held.send(Ok(Value::Null)).unwrap();
+                assert_eq!(receive!(), json!({"id":"focus","result":null}));
+                for id in 0..96 {
+                    assert_eq!(receive!(), json!({"id":id.to_string(),"result":null}));
+                }
+                socket.close(None).await.unwrap();
+            }
         }
         app.registry.lock().await.hosts.values().for_each(|h| {
             h.stop.send_replace(true);
