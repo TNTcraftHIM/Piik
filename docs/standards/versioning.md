@@ -56,12 +56,8 @@ storage identity when its representation changes and explain any required reset.
 
 The protected surface is documented App/Server startup and configuration, room
 and invitation behavior, persisted authority, and the Browser/Server/App
-interfaces needed for established sharing and viewing. Starting with stable 3.0,
-the documented package-root API of the Node text participant SDK is also protected.
-Within a public major, preserve documented imports, calls, result shapes,
-event meanings and ordinary participant authority. SDK-to-site connections
-follow the existing product handshake and interface extension rules.
-Internal Rust/TypeScript
+interfaces needed for established sharing and viewing. SDK-to-site connections
+follow the same participant wire contract. Internal Rust/TypeScript
 symbols, capture sidecar details within a matched bundle, and undocumented
 diagnostic fields are not separately supported public APIs.
 

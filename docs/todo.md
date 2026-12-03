@@ -15,17 +15,18 @@ The release waits for the public contract, the major-version cutover and any
 confirmed blocking defect a maintainer can reproduce. Field checks, reports
 awaiting reproduction and planned features remain in Now or Next.
 
-- [ ] **Freeze the first public 3.0 contract.** Record same-major compatibility
-  for the documented Node SDK and preserve the published storage, configuration
-  and archive formats using their existing version counters. Keep overload
-  and unknown request outcomes with their protocol owners.
+- [ ] **Freeze the first public 3.0 contract.** Settle the documented Node SDK's
+  public API promise with the owner; preserve published storage, configuration
+  and archive formats using their existing version counters. Complete the
+  shared readers and operation lifetimes under the interface extension rules.
+  Keep overload and unknown request outcomes with their protocol owners.
   [Public compatibility](./standards/versioning.md#public-compatibility-promise)
 - [ ] **Cut over to 3.0.** Maintainers prepare a separate 3.0 deployment,
-  refuse recognized incompatible configuration at startup, publish the 2.x
-  pinning instructions and pin historical guides to the final 2.x revision.
+  refuse recognized incompatible configuration at startup and keep historical
+  2.x references attached to a published 2.x revision.
   Connect the Rust release jobs and align the homepage, help, downloads and
-  Demo with the published packages. End separate 2.x maintenance at the
-  accepted cutover. The owner reviews the first share on the candidate.
+  Demo with the published packages. The owner reviews the first share on the
+  candidate. Ending 2.x maintenance or adding upgrade guidance is not decided.
 
 ## Now
 

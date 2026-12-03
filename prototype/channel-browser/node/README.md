@@ -1,10 +1,9 @@
 # Piik text participant for Node.js
 
 The SDK lets a Node.js process join a Piik site as an ordinary participant.
-Beta packages are prereleases. Starting with stable 3.0, the documented API
-uses the Piik product version. Established operations remain compatible within
-the same public major. A newly added operation may require a newer site.
-The package includes its Core WASM and JavaScript adapter.
+The package uses the Piik product version and includes its Core WASM and
+JavaScript adapter. Its API can change between betas. The stable package API
+promise remains an [open release decision](../../../docs/todo.md#first-public-30-release).
 
 For stable 3.0 and later, download the versioned SDK tarball from the Piik
 release assets and verify its SHA-256 against the release notes. Install it
@@ -28,8 +27,6 @@ The runtime export is `TextParticipant`. TypeScript also exports
 `TextParticipantOptions`, `TextParticipantEvents`, `TextHistoryPage`,
 `TextHistoryOptions`, `TextReactionResult`, `ChannelMessage`, `ChatOptions`,
 `RoomSettings` and `RoomSummary`. Use the package name for these imports.
-The documented methods, events and their public input and result shapes form
-the SDK contract.
 
 ## Construct and connect
 
