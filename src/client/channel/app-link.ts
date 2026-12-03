@@ -92,7 +92,7 @@ const captureSourcesSchema = z.object({ sources: z.array(z.looseObject({ kind: z
   liveEncoding: z.boolean().optional(),
   videoAdaptation: z.boolean(),
   renderEndpoints: z.array(z.object({ id: z.string(), label: z.string() })).nullish(),
-  processAudio: z.boolean(), processAudioExclusion: z.boolean(), systemAudio: z.boolean(), captureBorderControl: z.boolean(), activationURL: z.string().url().max(512).optional() });
+  processAudio: z.boolean(), processAudioExclusion: z.boolean(), systemAudio: z.boolean(), captureBorderControl: z.boolean(), captureCursorControl: z.boolean().optional(), activationURL: z.string().url().max(512).optional() });
 export type NativeCaptureSources = z.infer<typeof captureSourcesSchema>;
 export type NativeCaptureRequest = { publicationId: string; activationURL: string };
 const preparedCaptureSchema = z.object({ captureId: z.uuid(), sessionId: z.uuid(), codec: z.string().min(1) });
@@ -410,6 +410,7 @@ export class ChannelApp {
   private activationURL?: string;
   private renderEndpoints?: { id: string }[];
   private processAudioExclusion = false;
+  private captureCursorControl = false;
   private captureCodecs: NativeCaptureSources["codecs"] = [];
   private liveEncoding = false;
   private previewTail: Promise<void> = Promise.resolve();
@@ -765,6 +766,7 @@ export class ChannelApp {
       this.activationURL = sources.activationURL;
       this.renderEndpoints = sources.renderEndpoints ?? undefined;
       this.processAudioExclusion = sources.processAudioExclusion;
+      this.captureCursorControl = sources.captureCursorControl === true;
       this.captureCodecs = sources.codecs;
       this.liveEncoding = sources.liveEncoding === true;
       complete("ready");
@@ -797,7 +799,7 @@ export class ChannelApp {
   }
 
   async prepareCapture(publicationId: string, roomId: string, {
-    target, audio, showCaptureBorder, excludeAudio, renderEndpointId, profile, codecMode, encodingExecution, gain = 1,
+    target, audio, showCaptureBorder, showCursor, excludeAudio, renderEndpointId, profile, codecMode, encodingExecution, gain = 1,
   }: NativeCaptureSelection & { profile: QualityProfile; codecMode: BrowserVideoCodecMode; encodingExecution: EncodingExecution; gain?: number }): Promise<PreparedNativeCapture> {
     const settings = { width: profile.resolution.width, height: profile.resolution.height,
       fps: profile.maxFramerate, bitrate: profile.maxBitrate, degradationPreference: profile.degradationPreference };
@@ -809,6 +811,7 @@ export class ChannelApp {
     let reply: unknown;
     try {
       reply = await this.request({ type: "prepare_capture", publicationId, roomId, target, audio, settings, codecMode, encodingExecution, showCaptureBorder,
+        showCursor: this.captureCursorControl && (target.kind === "window" || target.kind === "display") ? showCursor : undefined,
         audioSettings: { bitrate: profile.maxAudioBitrate ?? 128_000, gain }, ...(excludeAudio ? { excludeAudio } : {}), renderEndpointId }, preparation.requestId);
     } catch (error) {
       // A rejected prepare owns no lease. Another source may still be preparing.

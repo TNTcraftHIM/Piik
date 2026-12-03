@@ -1196,6 +1196,7 @@ fn projection_capture(result: oneshot::Sender<Result<CaptureLease, String>>) -> 
             encoding_execution: crate::capture::EncodingExecution::Auto,
             audio: false,
             show_capture_border: false,
+            show_cursor: None,
             exclude_audio: None,
             render_endpoint_id: None,
         },

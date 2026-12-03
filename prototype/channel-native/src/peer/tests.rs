@@ -41,6 +41,7 @@ async fn stale_capture_lease_precedes_invalid_audio_endpoint() -> Result<()> {
             exclude_audio: None,
             render_endpoint_id: Some(String::new()),
             show_capture_border: false,
+            show_cursor: None,
         },
     ).await;
     driver.bytes.close().await;

@@ -427,6 +427,7 @@ async fn unsupported_software_execution_rejects_before_room_or_capture_effects()
                         encoding_execution: EncodingExecution::Software,
                         audio: true,
                         show_capture_border: false,
+                        show_cursor: None,
                         exclude_audio: None,
                         render_endpoint_id: None,
                     },

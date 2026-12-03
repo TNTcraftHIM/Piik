@@ -49,7 +49,16 @@ see [getting started](./getting-started.md).
 2. In OBS, open **Settings → Stream** and set **Service** to **WHIP**. Copy **Server** and **Bearer Token** from Piik into the matching fields in OBS. [OBS settings screenshot](https://obsproject.com/kb/whip-streaming-guide)
 3. Set OBS to use **H.264** video and **Opus** audio, then select **Start Streaming**. Once Piik shows the OBS picture is live, viewers can select **Watch** in the room.
 
-If Piik reports an unsupported video format, stop streaming, select **NV12** under **Settings → Advanced → Video → Color Format**, then start streaming again. Some Linux builds of OBS stay on “Connecting.” To share through the virtual camera instead, start it in OBS and follow [Cameras and virtual audio inputs](#cameras-and-virtual-audio-inputs) to set up video and sound.
+You can move or close the connection panel while OBS streams. Select **OBS / WHIP** again to reopen it. Keep the Piik page that started the share open; closing that page ends the connection.
+
+<details>
+<summary>Piik reports an unsupported video format</summary>
+
+Stop streaming. In Piik, expand **Video format requirements** in the OBS panel. Apply those settings in OBS, then start streaming again.
+
+</details>
+
+Some Linux builds of OBS stay on “Connecting.” To share through the virtual camera instead, start it in OBS and follow [Cameras and virtual audio inputs](#cameras-and-virtual-audio-inputs) to set up video and sound.
 
 ## Watch a webpage video together
 

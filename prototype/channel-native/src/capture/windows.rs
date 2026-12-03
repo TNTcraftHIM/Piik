@@ -55,6 +55,7 @@ impl Capture {
         target: Target,
         fps: u32,
         show_capture_border: bool,
+        show_cursor: Option<bool>,
     ) -> Result<Self> {
         ensure!(fps > 0, "capture fps must be positive");
         let frames = Frames::new(FrameTiming::Capture)?;
@@ -66,7 +67,7 @@ impl Capture {
             .name("piik-capture".into())
             .spawn(move || {
                 super::source_thread::run(
-                    || run(target, rate, worker.clone(), show_capture_border, runtime),
+                    || run(target, rate, worker.clone(), show_capture_border, show_cursor, runtime),
                     |error| { worker.stop(error); Ok(()) },
                 )
             })?;
@@ -263,6 +264,14 @@ impl TryInto<windows_capture::settings::GraphicsCaptureItemType> for Target {
         }
     }
 }
+pub fn capture_cursor_control() -> bool {
+    ApiInformation::IsPropertyPresent(
+        &"Windows.Graphics.Capture.GraphicsCaptureSession".into(),
+        &"IsCursorCaptureEnabled".into(),
+    )
+    .unwrap_or(false)
+}
+
 pub fn capture_border_control() -> bool {
     GraphicsCaptureApi::is_border_settings_supported().unwrap_or(false)
         && ApiInformation::IsMethodPresent(
@@ -316,6 +325,7 @@ fn run(
     fps: Arc<AtomicU32>,
     shared: Arc<Shared>,
     show_capture_border: bool,
+    show_cursor: Option<bool>,
     runtime: tokio::runtime::Handle,
 ) -> Result<()> {
     let border = border_settings(show_capture_border, &Control(shared.clone()), &runtime);
@@ -326,13 +336,18 @@ fn run(
     } else {
         MinimumUpdateIntervalSettings::Default
     };
+    let cursor = match show_cursor {
+        Some(true) => CursorCaptureSettings::WithCursor,
+        Some(false) => CursorCaptureSettings::WithoutCursor,
+        None => CursorCaptureSettings::Default,
+    };
     let mut recovering = None;
     while !shared.state.lock().unwrap().stop {
         let mut display = DisplayColor::new(&target)?;
         let color = display.resolve();
         let capture = match Wgc::start_free_threaded(WgcSettings::new(
             target.clone(),
-            CursorCaptureSettings::Default,
+            cursor,
             border,
             SecondaryWindowSettings::Default,
             interval,

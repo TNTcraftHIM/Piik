@@ -209,6 +209,7 @@ impl Producer {
         audio_control: AudioControl,
         scope: crate::capture::AudioScope,
         show_capture_border: bool,
+        show_cursor: Option<bool>,
         ready_sources: mpsc::Sender<SourceReady>,
         events: mpsc::Sender<Event>,
         cancelled: watch::Receiver<bool>,
@@ -228,7 +229,7 @@ impl Producer {
         let video = Uuid::new_v4();
         #[cfg(target_os = "android")]
         let capture = {
-            let _ = (show_capture_border, execution);
+            let _ = (show_capture_border, show_cursor, execution);
             Capture::start(target.clone(), settings.fps, audio, video)
         };
         #[cfg(target_os = "windows")]
@@ -236,10 +237,11 @@ impl Producer {
             target.clone(),
             settings.fps,
             show_capture_border,
+            show_cursor,
         );
         #[cfg(not(any(target_os = "windows", target_os = "android")))]
         let capture = {
-            let _ = (show_capture_border, execution);
+            let _ = (show_capture_border, show_cursor, execution);
             Capture::start(target.clone(), settings.fps)
         };
         let capture = capture.inspect_err(|error| {

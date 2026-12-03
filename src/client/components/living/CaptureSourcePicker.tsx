@@ -11,7 +11,7 @@ import { Glyph, type GlyphName } from "../../ui/icons";
 import { navigateTabs } from "../../ui/tab-navigation";
 import { Tooltip } from "./Tooltip";
 import { HintComic } from "./hints";
-import { Btn, Pill } from "./primitives";
+import { Btn, Pill, SwitchItem } from "./primitives";
 import { AudioDeviceSelect } from "./AudioDeviceSelect";
 import { CameraSources, useCameraSources } from "./CameraSources";
 import { CaptureSourceCard } from "./CaptureSourceCard";
@@ -45,6 +45,7 @@ export type NativeSourceList =
       renderEndpoints?: { id: string; label: string }[] | null;
       processAudioExclusion?: boolean;
       captureBorderControl?: boolean;
+      captureCursorControl?: boolean;
     };
 
 export function RenderEndpointSelect({ devices, value, disabled, onChange, onRefresh }: {
@@ -80,6 +81,7 @@ export function CaptureSourcePicker({
   loadCameras,
   initialAudio = true,
   initialShowCaptureBorder = false,
+  initialShowCursor,
   initialExcludeAudio,
   initialRenderEndpointId,
   selectionDisabled = false,
@@ -106,6 +108,7 @@ export function CaptureSourcePicker({
   initialTab?: SourceTab;
   initialAudio?: boolean;
   initialShowCaptureBorder?: boolean;
+  initialShowCursor?: boolean;
   initialRenderEndpointId?: string;
   initialExcludeAudio?: NativeCaptureTarget;
   selectionDisabled?: boolean;
@@ -118,6 +121,7 @@ export function CaptureSourcePicker({
   const [tab, setTab] = useState<SourceTab | null>(null);
   const [shareAudio, setShareAudio] = useState(initialAudio);
   const [showCaptureBorder, setShowCaptureBorder] = useState(initialShowCaptureBorder);
+  const [showCursor, setShowCursor] = useState(initialShowCursor);
   const [renderEndpointId, setRenderEndpointId] = useState(initialRenderEndpointId);
   const [excludeAudio, setExcludeAudio] = useState(initialExcludeAudio);
   const appDetected = nativeAppDetected(nativeSources);
@@ -139,6 +143,7 @@ export function CaptureSourcePicker({
   const browserCapture = activeTab === "browser";
   const cameraSources = useCameraSources(activeTab === "camera", activeCameraVideo, loadCameras);
   const supportsCaptureBorder = nativeTab && nativeSources.kind === "ready" && nativeSources.captureBorderControl === true;
+  const supportsCaptureCursor = (activeTab === "window" || activeTab === "display") && nativeSources.kind === "ready" && nativeSources.captureCursorControl === true;
   const issueKey = !nativeTab ? null : nativeSources.kind === "incompatible" ? "native.incompatible"
     : (nativeSources.kind === "unsupported" || nativeSources.kind === "failed")
       ? `host.sourcePicker.${nativeSources.kind}` as const
@@ -274,7 +279,7 @@ export function CaptureSourcePicker({
         >
           {nativeTab &&
           nativeSources.kind === "ready" &&
-          (supportsCaptureBorder || sources.length > 0) ? (
+          (supportsCaptureBorder || supportsCaptureCursor || sources.length > 0) ? (
             <div className="lr-source-picker-options" data-tooltip-controls>
               {supportsCaptureBorder ? (
                 <div className="lr-source-picker-option">
@@ -294,6 +299,10 @@ export function CaptureSourcePicker({
                   </Tooltip>
                 </div>
               ) : null}
+              {supportsCaptureCursor && <div className="lr-source-picker-option">
+                <Glyph name="mouse" size={19} />
+                <SwitchItem checked={showCursor ?? true} onChange={setShowCursor} disabled={selectionDisabled} label={t("host.sourcePicker.showCursor")} />
+              </div>}
               {computerCarrier ? <p className="lr-source-picker-status" role="status">
                 {t("screen.computerSoundInUse", { title: computerCarrier })}
               </p> : sources.length > 0 ? (
@@ -373,6 +382,7 @@ export function CaptureSourcePicker({
                     onPreview={onPreview}
                     onSelect={() =>
                       onNative({ target, audio: shareAudio && supportsAudio(target) && !carrier, showCaptureBorder: supportsCaptureBorder && showCaptureBorder,
+                        showCursor: supportsCaptureCursor && target.kind !== "picker" ? showCursor : undefined,
                         excludeAudio: target.kind === "display" ? excludeAudio : undefined,
                         renderEndpointId: target.kind === "display" ? renderEndpointId : undefined })
                     }

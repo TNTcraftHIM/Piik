@@ -19,6 +19,13 @@ pub fn activation_url() -> anyhow::Result<Option<String>> {
     Ok(None)
 }
 
+pub fn capture_cursor_control() -> bool {
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    return windows::capture_cursor_control();
+    #[cfg(not(all(feature = "capture", target_os = "windows")))]
+    false
+}
+
 pub fn capture_border_control() -> bool {
     #[cfg(all(feature = "capture", target_os = "windows"))]
     return windows::capture_border_control();
@@ -417,6 +424,7 @@ pub struct CaptureOptions {
     pub exclude_audio: Option<Target>,
     pub render_endpoint_id: Option<String>,
     pub show_capture_border: bool,
+    pub show_cursor: Option<bool>,
 }
 
 #[derive(Debug)]

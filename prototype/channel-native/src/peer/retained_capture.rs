@@ -165,6 +165,7 @@ impl Driver {
                     producer,
                     pending_audio: None,
                     show_capture_border: false,
+                    show_cursor: None,
                 }),
             },
         );

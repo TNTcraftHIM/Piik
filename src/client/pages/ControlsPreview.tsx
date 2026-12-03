@@ -69,6 +69,7 @@ export function ControlsPreview() {
     ? [{ kind: "picker", sourceId: "1", title: "System chooser" }] : SOURCES.sources;
   const [sourceState, setSourceState] = useState<NativeSourceList["kind"] | "refreshing" | "empty">("ready");
   const [captureBorderAvailable, setCaptureBorderAvailable] = useState(true);
+  const [showCursor, setShowCursor] = useState<boolean>();
   const [showCaptureBorder, setShowCaptureBorder] = useState(false);
   const [feedback, setFeedback] = useState("");
   const notify = () => setFeedback(en ? "Got it. This is a preview." : "收到，只在预览里演示。" );
@@ -263,10 +264,10 @@ export function ControlsPreview() {
         <img className="cp-poster" src={POSTER} alt="" />
         {sourceOpen ? <CaptureSourcePicker key={sourceRevision} nativeSources={sourceState === "empty" ? { ...SOURCES, sources: [], captureBorderControl: captureBorderAvailable }
           : sourceState === "ready" ? systemSourcePicker
-            ? { ...SOURCES, sources: sourceTargets, processAudio: false, processAudioExclusion: false, captureBorderControl: false }
+            ? { ...SOURCES, sources: sourceTargets, processAudio: false, processAudioExclusion: false, captureBorderControl: false, captureCursorControl: undefined }
             : { ...SOURCES, captureBorderControl: captureBorderAvailable }
           : sourceState === "refreshing" ? { kind: "loading", appDetected: true, sources: sourceTargets } : { kind: sourceState }}
-          initialShowCaptureBorder={showCaptureBorder}
+          initialShowCaptureBorder={showCaptureBorder} initialShowCursor={showCursor}
           browserSupported={browserCaptureSupported}
           initialTab={displayPreview ? "display" : "window"}
           onBrowser={() => { setSourceOpen(false); notify(); }}
@@ -274,7 +275,8 @@ export function ControlsPreview() {
           onExternalInput={sourceState === "ready" || sourceState === "refreshing" || sourceState === "empty"
             ? () => { setSourceOpen(false); notify(); } : undefined}
           loadCameras={previewCameras}
-          onNative={({ target, showCaptureBorder: showBorder }) => {
+          onNative={({ target, showCaptureBorder: showBorder, showCursor: cursor }) => {
+            setShowCursor(cursor);
             setShowCaptureBorder(showBorder); setSourceOpen(false);
             setNativePermissionPreview(target.kind === "picker");
             if (target.kind !== "picker") notify();
