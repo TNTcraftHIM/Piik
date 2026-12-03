@@ -75,7 +75,41 @@ Take, change or decline each. L1, L3 and U8 I would not release without.
 - **U2, removing a member's access:** confirm first, naming the member and
   the room, with the existing inline confirmation.
 
+## A placement pass on the session's watching logic, mine, on a side branch
+
+The owner asked whether responsibilities and modules are now where they
+should be. `ChannelSession` is the largest unit we have (3,933 lines, 265
+methods), and its largest group by name is watching, 66 methods and about
+914 lines. I measured it and had it read method by method: that group has no
+field of its own, 21 calls leave it and 35 enter it. The finding is that
+nearly all of it is coordination and stays: `commitWatch`, `joinWatchMedia`
+and the subscription flow each order several owners, and moved into `Stage`
+they would call back into the session to finish. Five small things are
+misplaced, and I am doing them on `claude/session-watch-placement` from
+`83b48e7e`, one kind of change per commit, handed over whole:
+
+1. **Move** `watchSource`, which reads no session state, beside
+   `sharableWatchURL` in `protocol.ts`.
+2. **Move** `preparePortableWatch`, `preparePageSuppliedWatch`,
+   `watchPageSource` and `releasePreparedWatch` into `stage.ts`, beside
+   `finishSelection`. A selection is the stage's record, and its `prepared`
+   slot is written six times from the session today.
+3. **Delete** the session's `preferRoute`, a forward with a second lookup.
+   Its four callers hold the player and call `following.preferRoute`.
+4. **Extract** one action over a `WatchOffer` from
+   `selectWatchBrowserSource`, `selectWatchForwardSource` and
+   `selectWatchIndexedSource`: three names for one choice the picker already
+   holds as a discriminated value.
+5. **Delete** the three adapters and let the picker pass its choice.
+
+It touches `session.ts` between the watch-source methods and the preview
+actions, `stage.ts` beside `finishSelection`, `protocol.ts`, `types.ts`,
+`use-channel.ts`, the picker, the two preview pages and two test files. Your
+mends for the sweep sit elsewhere in `session.ts` as far as I can see. Say
+if you are in these lines and I rebase on yours.
+
 ## Mine
 
 - The whole checks and the renderings on the candidate's commit.
 - The remaining rows of the two sweeps, once these are taken.
+- The placement pass above.
