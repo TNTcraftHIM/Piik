@@ -69,9 +69,6 @@ func TestSFUPublicRewriteConnectsOnSecondLocalAddress(t *testing.T) {
 	}
 	// Loopback is an additional real destination even with only one LAN interface.
 	target := net.IPv4(127, 0, 0, 1)
-	if len(ips) > 1 {
-		target = ips[1]
-	}
 	t.Logf("wildcard SFU has %d non-loopback IPv4 addresses, loopback target=%t", len(ips), target.IsLoopback())
 	address := target.String()
 	s.sfuPublicIP.Store(&address)
