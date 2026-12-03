@@ -137,3 +137,9 @@ computer beyond the video boundary, so authorize people you trust.
 macOS requires Accessibility permission. Linux requires a supported desktop
 Portal and controls a selected screen rather than an application window.
 System-protected shortcuts and some games do not accept injected input.
+
+On Windows, remote clicks and keystrokes may stop working in a window running
+as administrator. To control it, the Host should exit Piik App, right-click its
+icon and choose **Run as administrator**, then share and allow control again.
+The Host confirms Windows permission prompts on their own computer. Ordinary
+windows do not need this step.
