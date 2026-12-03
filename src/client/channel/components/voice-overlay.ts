@@ -15,6 +15,6 @@ export const VoiceOverlay = createContext<{
 declare global {
   interface Window {
     piikVoiceOverlay?: boolean;
-    piikSetVoiceOverlay?: (mode: OverlayMode) => boolean;
+    piikSetVoiceOverlay?: { (mode: OverlayMode): boolean; readonly supportedModes?: readonly OverlayMode[] };
   }
 }

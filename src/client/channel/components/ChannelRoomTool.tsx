@@ -48,11 +48,13 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
     refresh(); window.addEventListener("piik-overlay-available", refresh);
     return () => window.removeEventListener("piik-overlay-available", refresh);
   }, []);
+  const bridge = detached && available && readyDocument === surface.document ? readyDocument?.defaultView?.piikSetVoiceOverlay : undefined;
+  const canPinPanel = bridge?.supportedModes?.includes("panel-pinned");
   const overlay = isSpeakerOverlay(mode);
   const panelPinned = mode === "panel-pinned";
   const panelOpen = surface.open && !overlay;
   const presentation = (next: OverlayMode): boolean => {
-    if (!detached || readyDocument !== surface.document || !readyDocument?.defaultView?.piikSetVoiceOverlay?.(next)) return false;
+    if (!bridge?.(next)) return false;
     setMode(next);
     return true;
   };
@@ -91,8 +93,8 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
       <div ref={couchSlot} className="c3-room-slot" />
       <div ref={conversationSlot} className="c3-room-slot" />
       <div ref={voiceSlot} className="c3-room-slot" />
-      {panelOpen && detached && available && readyDocument === surface.document && readyDocument?.defaultView?.piikSetVoiceOverlay && <div className="c3-room-tool-modes">
-        <Btn icon="pip" size="compact" quiet cap="channel.voiceDock.pinOverlay" title="channel.roomTool.pinHelp" textTooltip onClick={() => presentation("panel-pinned")} />
+      {panelOpen && bridge && (canPinPanel || voiceRoomName) && <div className="c3-room-tool-modes">
+        {canPinPanel && <Btn icon="pip" size="compact" quiet cap="channel.voiceDock.pinOverlay" title="channel.roomTool.pinHelp" textTooltip onClick={() => presentation("panel-pinned")} />}
         {voiceRoomName && <Btn icon="pip" size="compact" quiet cap="channel.voiceDock.speakersOverlay"
           title={{ text: t("channel.voiceDock.openRoomOverlay", { name: voiceRoomName }) }} textTooltip onClick={() => presentation("editing")} />}
       </div>}
