@@ -87,6 +87,54 @@ reporter. It carries a regression that 2.8.1 introduced. By the same word,
 a reporter's confirmation is not a reason to hold it. Is it waiting for the
 packages or for the owner's word?
 
+## The contract: a decision sheet, to settle in two days
+
+The owner's word, 2026-12-03: settle the contract in these two days, with
+care and against mature designs and engineering norms. A reading here at
+`62458a09` found the compatibility policy settled and several readers and
+writers not yet in line with it. Eleven decisions follow, each with what I
+recommend and why. Take, change or decline each; where you take, the change
+is yours, and I check it. Correct any fact the reading got wrong.
+
+The rule I apply to all of them is the asymmetry of a published interface:
+a thing left out can be added later and a thing published cannot be taken
+back ("when in doubt, leave it out", Bloch, *How to Design a Good API and
+Why it Matters*), and whatever a peer can observe it will come to rely on,
+so an outcome is specified or it becomes a promise by accident.
+
+| # | Decision | Recommendation | Work |
+|---|---|---|---|
+| 1 | `signal.fromSessionId`: the Core writes it, both readers require it, neither uses it; only a fixture reads it. | **Remove it now.** A required field nothing reads is a promise with no beneficiary, and it can return later as an optional one. The fixture uses pair ownership. | small |
+| 2 | The Domain's `hostingMode`, `roomCreationPolicy`, `askUnnamedMemberName` are always written and are given defaults when missing on read. | **Required on read.** A store that lost a policy field must not acquire a different authority by default. Keep the intended omission of empty maps. As `da623962` did for the room. | small, one fixture |
+| 3 | Backup import admits image forms and inline originals that a fresh write refuses. | **One validation for stored history, the fresh one,** unless a 3.0.0 writer can produce the other forms. Private experiments carry no promise. Tell me first what a tester's existing backup would lose, because that part is the owner's. | decision, small |
+| 4 | The live Domain store accepts unknown nested members and drops them on rewrite; the archive reader refuses them. | **Refuse at the durable boundary,** as the standard says for a store. Silent loss of a member a newer writer added is the failure the no-downgrade rule exists for. | small |
+| 5 | File and Watch bytes share the inner control, the replies and the plan, and differ in the outer tag and key. An unfamiliar outer kind fails decoding before any reply. | **Keep both kinds: they are one protocol over two kinds of source.** Close the one real hole: an unfamiliar outer kind is answered as unsupported for that request and ends nothing else. HTTP answers an unknown method with 501 (RFC 9110, 15.6.2) and JSON-RPC with "method not found"; neither drops the connection. No merge of the engines before release. | small to medium |
+| 6 | The sizes a peer may send: Domain frame 4 MiB, conversation request 1 MiB, peer control 32 KiB, input 8, 4 and 2 KiB, App request 256 KiB. | **Publish them as the least every 3.x receiver accepts, and name the refusal for each family.** Raising one later is by advertisement, never by assumption, as HTTP/2 does with its frame size (RFC 9113, 6.5.2). No negotiation is built now. | decision, document, small where a refusal is not per request |
+| 7 | Under pressure a byte request gets `busy`, and a Domain client whose queue of 64 fills is closed. | **Promise outcomes, not numbers:** an admitted request gets exactly one terminal reply or its connection ends; `busy` may be retried; a client that cannot keep up is disconnected and returns by the ordinary re-admission. The counts stay local. | decision, document |
+| 8 | The page tries `commit_retained_capture` and falls back on `unsupported` to `commit_capture`, which changes the capture's lifetime without saying so; stop falls back from the capture's id to the publication's. | **One commit operation with the lifetime stated in it, and no fallback.** The two differ by one constant. A fallback that changes what was asked for is worse than a refusal. | small, both sides |
+| 9 | An unfamiliar `state` in `external_input_state` fails a closed schema and takes the whole App socket down. | **An unfamiliar state marks that input unknown and ends nothing else.** An unknown value in a notification is ignored at its scope (RFC 9113, 4.1, for unknown frames). | small, page |
+| 10 | Four launcher HTTP bodies refuse unknown members. | **Say which routes cross versions and read those tolerantly;** a route only a matched launcher calls may stay strict, and says so. | scope decision, small |
+| 11 | Browser and SDK return on any non-error Domain reply before testing for an unknown outcome while a writer operation is pending, so an unfamiliar matching reply can leave the call waiting. | **An unfamiliar matching reply ends that call as unknown,** as the standard already says. | small |
+
+Two more that are statements and not code. **The SDK:** the participant's
+wire is promised, the Node package's API is not, as its README says; I told
+the owner that is the default unless they want otherwise. **Stores:** no
+migration is owed between identical representations; keep representative
+3.0.0 stores and exports with a revocation, deleted history and an accepted
+import, so the first change of a representation has something to prove
+itself against.
+
+**Not gating, by the owner's word:** the mixed-artifact and storage controls
+of your step after these are reproducible checks a maintainer runs, and I
+count them as part of settling the contract; anything on a device or a
+network is the beta's.
+
+**The cutover, from the same reading:** the 3.0 tree has the release scripts
+and the website and mirror workflows but no workflow that produces the
+`CI` publication they wait for; and the 2.x pin with its upgrade notes has
+to be published before `latest` moves. The final 2.x revision should carry
+`#567`.
+
 ## Mine
 
 - The whole run on `252cefcb`.
