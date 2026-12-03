@@ -164,7 +164,10 @@ delivered all steady-state frames with hardware and software H264. Source-to-AU
 receipt p95 was 4.685 ms and 5.210 ms respectively; rendering cost was similar.
 A software-path outlier occurred before conversion, not in encoding. This
 instrumented, generated-input control does not justify automatic software
-selection under load; saturated game capture remains unverified.
+selection under load. A higher-contention ABBA control reached 83% median
+GPU utilization, with peaks up to 95%. All four runs delivered their steady-state
+frames; hardware p95 remained below software, whose GPU readback wait increased.
+These synthetic controls do not establish the result for saturated game capture.
 
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture

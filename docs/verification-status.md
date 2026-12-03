@@ -151,16 +151,14 @@ ZIP with page and Native records through the integrated WebView2 menu, with
 matching build identity and no collector errors. A disconnected App retained
 page-only export. Physical audio and independent-network checks remain open.
 
-Three Android APKs were checked separately on an API 35 x86_64 emulator. The
-first opened its system-browser interface and passed local room chat with an
-independent matching text participant, image preview and system Back from
-sharing settings and image preview. Its live MediaProjection/MediaCodec path
-remains unverified. The second passed local site startup, chat between two
-independent browser identities, notification Stop and saved-room/history
-restoration. The third, unmodified, connected its App with Chrome 124 and
-saved a combined diagnostic ZIP through the actual page button and MediaStore
-Downloads; the archive held App events and the page report with matching
-package identities.
+On an API 35 x86_64 emulator, Android App checks covered system-browser
+startup, local chat, image preview, system Back, notification Stop and saved
+room/history restoration. The page saved a combined diagnostic ZIP to
+MediaStore Downloads with matching App and page identities.
+
+With matched beta.94 packages, Android Browser chat reached the Windows room,
+and the Android Browser displayed an image sent from Windows. It decoded
+video and the generated source tone from Windows Native capture.
 
 Matched Windows WebView2 and Android Chrome endpoints exchanged chat, video
 and synthetic audio on local P2P UDP, with the Android endpoint on the same
@@ -176,8 +174,7 @@ but could fail to produce a relayed picture. [Android capture](./research/cross-
 
 Windows package checks covered native window capture, attended pointer/keyboard
 input to an owned window, WebView fallback, saved-site navigation, local HTTPS
-entry, orderly shutdown and a signed update using a temporary identity and
-local providers. WebView permission and speaking-indicator controls used fake
+entry and orderly shutdown. WebView permission and speaking-indicator controls used fake
 devices. Closing a detached room panel preserved an actual attachment save and
 its room-owned progress and receipt. Saved bytes matched the source and
 cancellation left no saved file. Simulated microphone voice continued between
@@ -189,7 +186,7 @@ dismissal also passed. Native checks with synthetic speaking states confirmed
 Background opening preserved another owned window's foreground state.
 Physical microphone/camera behavior, permission reset across process
 restart or active capture, protected/admin windows, manual source selection on
-the reporter's setup, window audio and production update distribution remain
+the reporter's setup and physical window audio remain
 outside those checks. An isolated shutdown stall remains unexplained.
 [Desktop runtime](./research/cross-platform-client-runtime.md#30-system-webview-client-evaluation) ·
 [Attended input](./research/room-interactions.md#attended-remote-control-prototype)
