@@ -1,6 +1,7 @@
 //! Page players belong to one approved App WebSocket, never to website messages.
 #[path = "app_page/mpd_selection.rs"]
 mod mpd_selection;
+use crate::app::ControlEvent;
 use anyhow::{anyhow, bail, ensure, Result};
 use futures_util::{
     future::{AbortHandle, AbortRegistration, Abortable, BoxFuture},
@@ -269,11 +270,11 @@ pub fn valid_url(value: &str) -> bool {
 #[derive(Clone)]
 pub struct Events {
     pub(crate) origin: String,
-    queue: mpsc::Sender<Value>,
+    queue: mpsc::Sender<ControlEvent>,
     overflow: watch::Sender<bool>,
 }
 impl Events {
-    pub fn send(&self, event: Value) {
+    pub fn send(&self, event: ControlEvent) {
         if matches!(
             self.queue.try_send(event),
             Err(mpsc::error::TrySendError::Full(_))
@@ -353,10 +354,14 @@ impl Drop for ResourceRead {
 }
 impl Connection {
     #[cfg(test)]
-    pub fn new(dispatch: Option<Dispatcher>, events: mpsc::Sender<Value>) -> Self {
+    pub fn new(dispatch: Option<Dispatcher>, events: mpsc::Sender<ControlEvent>) -> Self {
         Self::for_site(dispatch, events, String::new())
     }
-    pub fn for_site(dispatch: Option<Dispatcher>, events: mpsc::Sender<Value>, origin: String) -> Self {
+    pub fn for_site(
+        dispatch: Option<Dispatcher>,
+        events: mpsc::Sender<ControlEvent>,
+        origin: String,
+    ) -> Self {
         let (overflow, failed) = watch::channel(false);
         Self {
             owner: Uuid::new_v4(),
@@ -401,7 +406,8 @@ impl Connection {
             removed
         };
         drop(removed); // Cancels this reader's in-flight origin reads before notifying the page.
-        self.events.send(serde_json::json!({"type":"page_media_changed","pageId":page}));
+        self.events
+            .send(ControlEvent::PageMediaChanged { page_id: page });
     }
     pub fn stop_media(&self, page: Uuid) {
         self.media.lock().unwrap().remove(&(page, None));
@@ -509,7 +515,9 @@ impl Connection {
                         'registrations: loop {
                             let _ = retired.wait_for(|value| *value).await;
                             let Some(connection) = owner.upgrade() else { return; };
-                            connection.events.send(json!({"type":"page_media_changed","pageId":page}));
+                            connection.events.send(
+                                ControlEvent::PageMediaChanged { page_id: page },
+                            );
                             drop(connection);
                             let Some(ready) = ready.as_mut() else { break; };
                             loop {
@@ -527,7 +535,9 @@ impl Connection {
                                     active.source.session_id = provider.session_id;
                                     retired = provider.retired;
                                     active.provider_retired = retired.clone();
-                                    connection.events.send(json!({"type":"page_media_changed","pageId":page}));
+                                    connection.events.send(
+                                        ControlEvent::PageMediaChanged { page_id: page },
+                                    );
                                     break;
                                 }
                                 if ready.changed().await.is_err() { break 'registrations; }
@@ -929,8 +939,8 @@ mod tests {
         peers.close().await.unwrap();
         assert!(connection.scoped_source(page, None).is_none());
         let event = tokio::time::timeout(Duration::from_secs(2), changed.recv()).await.unwrap().unwrap();
-        assert_eq!(event["type"], "page_media_changed");
-        assert_eq!(event["pageId"], page.to_string());
+        assert!(matches!(event, ControlEvent::PageMediaChanged { .. }));
+        assert!(matches!(event, ControlEvent::PageMediaChanged { page_id } if page_id == page));
         assert!(!waiting.is_finished());
         assert!(commands.try_recv().is_err());
         let local = connection.read_resource(page, old.resource_id, old.resource_id, Uuid::new_v4(), 0, 1).unwrap().await.unwrap();
@@ -945,7 +955,7 @@ mod tests {
         let retired = next.register_watch_reader(resource_id, reader).await.unwrap();
         result.send(Ok(WatchReaderRegistration { session_id: new_session, retired })).unwrap();
         let event = tokio::time::timeout(Duration::from_secs(2), changed.recv()).await.unwrap().unwrap();
-        assert_eq!(event["type"], "page_media_changed");
+        assert!(matches!(event, ControlEvent::PageMediaChanged { .. }));
         let fresh = connection.scoped_source(page, None).unwrap();
         assert_eq!(fresh.session_id, new_session);
         assert_eq!(fresh.resource_id, old.resource_id);
@@ -1456,7 +1466,7 @@ mod tests {
 
         let _ = super::super::control_event_message(
             &connection,
-            json!({"type":"page_closed","pageId":page}),
+            ControlEvent::PageClosed { page_id: page },
         );
         assert!(Abortable::new(std::future::ready(()), cancelled).await.is_err());
         assert!(Abortable::new(std::future::ready(()), retained).await.is_ok());
@@ -1604,10 +1614,10 @@ mod tests {
         let connection = Connection::new(None, events);
         connection
             .events
-            .send(serde_json::json!({"type":"page_sample"}));
+            .send(ControlEvent::PageMediaChanged { page_id: Uuid::nil() });
         connection
             .events
-            .send(serde_json::json!({"type":"page_closed"}));
+            .send(ControlEvent::PageClosed { page_id: Uuid::nil() });
         tokio::time::timeout(Duration::from_millis(100), connection.overflowed())
             .await
             .unwrap();

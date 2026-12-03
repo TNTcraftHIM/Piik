@@ -2,6 +2,7 @@
 mod media;
 // UI-thread ownership for website windows. Only the App connection supplies commands.
 use super::{caption, Language, ServiceEvent, Theme, WindowAction, WindowControls};
+use crate::app::events::{CandidateCatalog, CandidateDescription, ControlEvent, MediaEvent};
 use crate::app::page::{self, Command, MediaState, Operation};
 use anyhow::{anyhow, bail, Result};
 use serde::Deserialize;
@@ -85,22 +86,6 @@ struct ReportedCandidate {
     title: String,
     url: Option<String>,
     duration: Option<f64>,
-}
-#[derive(Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-enum MediaEvent {
-    Emptied,
-    Loadedmetadata,
-    Loadeddata,
-    Play,
-    Playing,
-    Pause,
-    Seeked,
-    Ratechange,
-    Volumechange,
-    Ended,
-    Waiting,
-    Error,
 }
 struct Candidate {
     view: Uuid,
@@ -217,7 +202,7 @@ struct Page {
     picker_document: Option<u64>,
     pending: BTreeMap<Uuid, Pending>,
     /// The catalog the room was last told.
-    reported: Option<Value>,
+    reported: Option<CandidateCatalog>,
 }
 impl Page {
     fn selected_view(&self) -> Uuid {
@@ -225,8 +210,8 @@ impl Page {
             .and_then(|id| self.candidates.get(&id))
             .map_or(self.root, |c| c.view)
     }
-    fn emit(&self, value: Value) {
-        self.events.send(value);
+    fn emit(&self, event: ControlEvent) {
+        self.events.send(event);
     }
     fn record_retirement(&self, reason: &'static str) {
         piik_channel_native::diagnostics::app_retired(self.owner, Some(self.id), reason);
@@ -242,7 +227,10 @@ impl Page {
         if mounted { view.window.set_visible(true); }
         self.root = view_key;
         self.selected = None;
-        self.emit(json!({"type":"page_selection_lost","pageId":self.id,"candidateId":candidate_id}));
+        self.emit(ControlEvent::PageSelectionLost {
+            page_id: self.id,
+            candidate_id,
+        });
         true
     }
     fn candidates(&mut self) {
@@ -258,7 +246,7 @@ impl Page {
         // A site's document changes all the time and its bridge reports each batch of changes.
         // The room renders its whole page for every catalog it is told, so it is told a changed one.
         if catalog_changed(&mut self.reported, &catalog) {
-            self.emit(catalog);
+            self.emit(ControlEvent::PageCandidates(catalog));
         }
     }
     fn request(&mut self, candidate_id: Option<Uuid>, original_page: bool, selection: PendingSelection, patch: Option<page::Patch>, reply: Reply) {
@@ -305,7 +293,7 @@ impl Drop for Page {
         for (_, pending) in std::mem::take(&mut self.pending) {
             let _ = pending.reply.send(Err("page_player_closed".into()));
         }
-        self.emit(json!({"type":"page_closed","pageId":self.id}));
+        self.emit(ControlEvent::PageClosed { page_id: self.id });
     }
 }
 pub(super) struct Pages {
@@ -385,7 +373,7 @@ impl Pages {
                 if view.window.id() != id || !page.candidates.values().any(|candidate| candidate.view == *key) {
                     return false;
                 }
-                page.emit(json!({"type":"page_share_requested","pageId":page.id}));
+                page.emit(ControlEvent::PageShareRequested { page_id: page.id });
                 true
             })
         })
@@ -918,7 +906,7 @@ impl Pages {
                     .borrow_mut()
                     .frame(message.frame, message.ancestors, urls);
                 if changed {
-                    page.emit(json!({"type":"page_media_changed","pageId":page.id}));
+                    page.emit(ControlEvent::PageMediaChanged { page_id: page.id });
                 }
             }
             PageEvent::Removed { removed } => {
@@ -991,11 +979,18 @@ impl Pages {
                     candidate.source.resource = resource;
                 }
                 candidate.source.set_current_url(url);
-                page.emit(json!({"type":"page_sample","pageId":page.id,"candidateId":candidate_id,"event":event}));
+                page.emit(ControlEvent::PageSample {
+                    page_id: page.id,
+                    candidate_id,
+                    event,
+                });
             }
             PageEvent::Blocked { media } => {
                 if let Some(candidate_id) = media_candidate_id(&page.candidates, view_key, message.frame, media) {
-                    page.emit(json!({"type":"page_blocked","pageId":page.id,"candidateId":candidate_id}));
+                    page.emit(ControlEvent::PageBlocked {
+                        page_id: page.id,
+                        candidate_id,
+                    });
                 }
             }
             PageEvent::Reply {
@@ -1064,7 +1059,7 @@ fn media_candidate_id(candidates: &BTreeMap<Uuid, Candidate>, view: Uuid, frame:
 }
 
 /// Whether `catalog` differs from the one last reported, which it then replaces.
-fn catalog_changed(reported: &mut Option<Value>, catalog: &Value) -> bool {
+fn catalog_changed(reported: &mut Option<CandidateCatalog>, catalog: &CandidateCatalog) -> bool {
     if reported.as_ref() == Some(catalog) {
         return false;
     }
@@ -1075,17 +1070,30 @@ fn catalog_changed(reported: &mut Option<Value>, catalog: &Value) -> bool {
 fn candidate_catalog(
     page_id: Uuid, selected_view: Uuid, requested_url: &str,
     candidates: &BTreeMap<Uuid, Candidate>, page_urls: &BTreeMap<Uuid, String>,
-) -> Value {
+) -> CandidateCatalog {
     // The catalog keeps a display address while about:blank has no original-page action.
     let url = page_urls.get(&selected_view).map(String::as_str).unwrap_or(requested_url);
-    json!({"type":"page_candidates","pageId":page_id,"url":url,"candidates":candidate_descriptions(candidates, page_urls)})
+    CandidateCatalog {
+        page_id,
+        url: url.to_owned(),
+        candidates: candidate_descriptions(candidates, page_urls),
+    }
 }
 
-fn candidate_descriptions(candidates: &BTreeMap<Uuid, Candidate>, page_urls: &BTreeMap<Uuid, String>) -> Vec<Value> {
-    candidates.iter().map(|(id, candidate)| {
-        json!({"id":id,"pageURL":page_urls.get(&candidate.view),"title":candidate.source.title,
-            "url":candidate.source.url,"duration":candidate.source.duration})
-    }).collect()
+fn candidate_descriptions(
+    candidates: &BTreeMap<Uuid, Candidate>,
+    page_urls: &BTreeMap<Uuid, String>,
+) -> Vec<CandidateDescription> {
+    candidates
+        .iter()
+        .map(|(id, candidate)| CandidateDescription {
+            id: *id,
+            page_url: page_urls.get(&candidate.view).cloned(),
+            title: candidate.source.title.clone(),
+            url: candidate.source.url.clone(),
+            duration: candidate.source.duration,
+        })
+        .collect()
 }
 
 fn retire_changed_candidate(
@@ -1485,7 +1493,10 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
     );
     pages.publish(window, reply);
     assert!(pages.pages.is_empty());
-    assert_eq!(events.try_recv().unwrap()["type"], "page_closed");
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        ControlEvent::PageClosed { .. }
+    ));
 
     let mut loaded = Box::pin(connection.request(prepare.clone()));
     assert!(futures_util::poll!(&mut loaded).is_pending());
@@ -1518,7 +1529,7 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
     send(&mut pages, sample("blob:second"));
     assert!(pages.pages.is_empty());
     assert!(
-        std::iter::from_fn(|| events.try_recv().ok()).any(|event| event["type"] == "page_closed")
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event, ControlEvent::PageClosed { .. }))
     );
 
     let mut retry = Box::pin(connection.request(prepare));
@@ -1614,6 +1625,7 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
                 pages.command(command, target, proxy.clone());
             }
             for event in std::iter::from_fn(|| events.try_recv().ok()) {
+                let event = json!(event);
                 assert_ne!(event["type"], "page_closed", "page closed during {stage}");
                 assert_ne!(event["type"], "page_selection_lost", "selection lost during {stage}");
                 complete |= done(pages, Some(&event));
@@ -1734,7 +1746,7 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
 
     let page = pages.pages.values().next().unwrap();
     let opener_view = page.root;
-    let catalog = page.reported.clone().unwrap();
+    let catalog = json!(ControlEvent::PageCandidates(page.reported.clone().unwrap()));
     assert_eq!(catalog["url"], fixture_url);
     assert_eq!(catalog["candidates"].as_array().unwrap().len(), 1);
     assert_eq!(catalog["candidates"][0]["id"], json!(candidate));
@@ -1755,8 +1767,11 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         page.id, child, &page.requested_url, &page.candidates,
         &BTreeMap::from([(child, child_url)]),
     );
-    assert_eq!(remaining, catalog);
-    assert_eq!(events.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+    assert_eq!(
+        json!(ControlEvent::PageCandidates(remaining)),
+        catalog
+    );
+    assert!(matches!(events.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
 
     // A frame can report candidate loss before the next catalog, or the catalog can arrive first.
     let mut read = Box::pin(connection.request(Operation::PageRead { page_id, candidate_id: Some(candidate) }));
@@ -1775,14 +1790,14 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
     assert!(futures_util::poll!(&mut select).is_pending());
     pages.operation(commands.try_recv().unwrap(), &target, target.create_proxy());
     // Selecting the same player keeps the published catalog until its candidate disappears.
-    assert_eq!(events.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+    assert!(matches!(events.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
     pages.message(child, &json!({
         "kind":"candidates", "document":child_frame, "frame":child_frame,
         "candidates":[], "removed":[child_media]
     }).to_string());
     let catalog_error = select.await.unwrap_err().to_string();
-    let selection_lost = events.try_recv().unwrap();
-    let empty_catalog = events.try_recv().unwrap();
+    let selection_lost = json!(events.try_recv().unwrap());
+    let empty_catalog = json!(events.try_recv().unwrap());
     let page = pages.pages.values().next().unwrap();
     let retired = page.views.borrow()[&child].media.borrow().retired.subscribe();
     assert!(!*retired.borrow(), "media lifetime already retired before page close");
@@ -1794,7 +1809,10 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
     pages.operation(commands.try_recv().unwrap(), &target, target.create_proxy());
     assert!(pages.pages.is_empty());
     assert!(*retired.borrow());
-    assert_eq!(events.try_recv().unwrap()["type"], "page_closed");
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        ControlEvent::PageClosed { .. }
+    ));
     drop(pages);
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut pump_events = 0;
@@ -1894,8 +1912,13 @@ mod candidate_tests {
             view, frame, ancestors: vec![], source: report(Uuid::new_v4(), "https://media.test/video.mp4"),
         })));
         let mut addresses = BTreeMap::from([(root, "https://site.test/home".into()), (popup, "https://popup.test/episode".into())]);
-        let describe = |addresses: &BTreeMap<Uuid, String>, id| candidate_descriptions(&candidates, addresses)
-            .into_iter().find(|value| value["id"] == json!(id)).unwrap();
+        let describe = |addresses: &BTreeMap<Uuid, String>, id| {
+            let candidate = candidate_descriptions(&candidates, addresses)
+                .into_iter()
+                .find(|candidate| candidate.id == id)
+                .unwrap();
+            serde_json::to_value(candidate).unwrap()
+        };
         assert_eq!(describe(&addresses, b)["pageURL"], "https://popup.test/episode");
         assert_eq!(describe(&addresses, b)["url"], "https://media.test/video.mp4");
         assert!(describe(&addresses, c)["pageURL"].is_null());
@@ -1916,13 +1939,25 @@ mod candidate_tests {
         // about:blank is excluded from the per-window navigable addresses.
         let mut addresses = BTreeMap::from([(popup, popup_url.to_owned())]);
         let mut candidates = BTreeMap::from([(id, candidate)]);
-        let event = candidate_catalog(page_id, opener, requested_url, &candidates, &addresses);
+        let event = json!(ControlEvent::PageCandidates(candidate_catalog(
+            page_id,
+            opener,
+            requested_url,
+            &candidates,
+            &addresses,
+        )));
         assert_eq!(event["candidates"][0]["pageURL"], popup_url);
         assert_eq!(event["url"], requested_url);
 
         addresses.remove(&popup);
         candidates.remove(&id);
-        let event = candidate_catalog(page_id, opener, requested_url, &candidates, &addresses);
+        let event = json!(ControlEvent::PageCandidates(candidate_catalog(
+            page_id,
+            opener,
+            requested_url,
+            &candidates,
+            &addresses,
+        )));
         assert_eq!(event, json!({"type":"page_candidates","pageId":page_id,"url":requested_url,"candidates":[]}));
     }
     #[test]

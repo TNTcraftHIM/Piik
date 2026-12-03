@@ -48,6 +48,15 @@ pub(super) struct PageCaptures<'a> {
     publications: BTreeMap<Uuid, Capture>,
 }
 
+pub(super) enum CaptureOutput {
+    Event(ControlEvent),
+    Reply(Value),
+}
+
+fn control_reply(id: String, result: Result<Value>) -> CaptureOutput {
+    CaptureOutput::Reply(super::control_reply(id, result))
+}
+
 enum Completion {
     Authorized(Authorization),
     Revoked((Uuid, Uuid)),
@@ -148,12 +157,12 @@ impl<'a> PageCaptures<'a> {
         }
     }
 
-    pub(super) fn next(&mut self) -> impl Future<Output = Vec<Value>> + use<'_, 'a> {
+    pub(super) fn next(&mut self) -> impl Future<Output = Vec<CaptureOutput>> + use<'_, 'a> {
         self.publications.retain(|_, capture| capture.pending.is_some() || capture.active.is_some());
         self.next_completion()
     }
 
-    async fn next_completion(&mut self) -> Vec<Value> {
+    async fn next_completion(&mut self) -> Vec<CaptureOutput> {
         let completion = {
             let mut observations: FuturesUnordered<_> = self
                 .publications
@@ -180,18 +189,26 @@ impl<'a> PageCaptures<'a> {
             Completion::Observed(publication, observation) => self
                 .finish_observation(publication, observation)
                 .into_iter()
+                .map(CaptureOutput::Event)
                 .collect(),
         }
     }
 
-    fn finish_observation(&mut self, publication: Uuid, observation: Observation) -> Option<Value> {
+    fn finish_observation(
+        &mut self,
+        publication: Uuid,
+        observation: Observation,
+    ) -> Option<ControlEvent> {
         let capture = self.publications.get_mut(&publication).unwrap();
         match observation {
             Observation::Mixer(state) => {
                 if state.is_none() {
                     capture.audio.as_mut().unwrap().updates = None;
                 }
-                state.map(|state| json!({"type":"capture_audio_state","publicationId":publication,"state":state}))
+                state.map(|state| ControlEvent::CaptureAudioState {
+                    publication_id: publication,
+                    state,
+                })
             }
             Observation::Ignored => None,
             Observation::Rebound(binding) => {
@@ -210,17 +227,23 @@ impl<'a> PageCaptures<'a> {
                 lease.input_state = binding.input_state;
                 *input_updates = lease.input_state.clone();
                 let destination = lease.scope.publication_id;
-                let event = json!({"type":"capture_rebound","previousPublicationId":publication,
-                    "publicationId":destination, "captureId":lease.id,"sessionId":lease.session_id,"roomId":lease.scope.room_id});
+                let event = ControlEvent::CaptureRebound {
+                    previous_publication_id: publication,
+                    publication_id: destination,
+                    capture_id: lease.id,
+                    session_id: lease.session_id,
+                    room_id: lease.scope.room_id.clone(),
+                };
                 self.publications.insert(destination, capture);
                 Some(event)
             }
-            Observation::Input(state) => {
-                Some(json!({"type":"input_state","publicationId":publication,"state":state}))
-            }
-            Observation::AudioError => {
-                Some(json!({"type":"capture_audio_failed","publicationId":publication}))
-            }
+            Observation::Input(state) => Some(ControlEvent::InputState {
+                publication_id: publication,
+                state,
+            }),
+            Observation::AudioError => Some(ControlEvent::CaptureAudioFailed {
+                publication_id: publication,
+            }),
             Observation::Ended(capture_id, result) => {
                 capture.active = None;
                 Some(capture_end_event(publication, capture_id, result))
@@ -231,7 +254,7 @@ impl<'a> PageCaptures<'a> {
     fn finish_preparation(
         &mut self,
         (id, publication_id, request, result): Preparation,
-    ) -> Vec<Value> {
+    ) -> Vec<CaptureOutput> {
         if request.is_aborted() {
             drop(result);
             return vec![control_reply(id, Err(anyhow!("capture_cancelled")))];
@@ -250,7 +273,7 @@ impl<'a> PageCaptures<'a> {
     fn finish_commit(
         &mut self,
         (id, publication_id, request, result): CommitCompletion,
-    ) -> Vec<Value> {
+    ) -> Vec<CaptureOutput> {
         if request.is_aborted() {
             drop(result);
             return vec![control_reply(id, Err(anyhow!("capture_cancelled")))];
@@ -279,17 +302,16 @@ impl<'a> PageCaptures<'a> {
                 input_updates,
             }) => {
                 let (audio, input) = capture.install_native(lease, input_updates);
-                let closed = self
-                    .external_page
-                    .remove(publication_id)
-                    .then(|| external_input_event(publication_id, None, None, true, None));
+                let closed = self.external_page.remove(publication_id).then(|| {
+                    external_input_event(publication_id, None, None, true, None, None)
+                });
                 (closed, audio, input, Ok(Value::Null))
             }
             Ok(SourceLease::External(lease)) => {
                 capture.pending = None;
                 capture.audio = None;
                 capture.active = Some(SourceLease::External(lease));
-                let event = capture.external_event(publication_id, false, false, None);
+                let event = capture.external_event(publication_id, false, false, None, None);
                 (Some(event), None, None, Ok(Value::Null))
             }
             Err(error) => {
@@ -303,6 +325,7 @@ impl<'a> PageCaptures<'a> {
                                 false,
                                 false,
                                 Some("external_input_failed"),
+                                None,
                             )
                         },
                     )
@@ -313,22 +336,28 @@ impl<'a> PageCaptures<'a> {
             }
         };
         let mut events = Vec::new();
-        events.extend(external_event);
+        events.extend(external_event.map(CaptureOutput::Event));
         // The commit reply lets the Browser expose the new selection and its
         // controls. Its mixer snapshot must already describe the selected source.
         if let Some(state) = initial_audio {
-            let event =
-                json!({"type":"capture_audio_state","publicationId":publication_id,"state":state});
-            events.push(event);
+            events.push(CaptureOutput::Event(ControlEvent::CaptureAudioState {
+                publication_id,
+                state,
+            }));
         }
         let response = control_reply(id, result);
         events.push(response);
         if let Some(generation) = ended {
-            events.extend(self.retire_external(publication_id, generation));
+            events.extend(
+                self.retire_external(publication_id, generation)
+                    .map(CaptureOutput::Event),
+            );
         }
         if let Some(state) = initial_input {
-            let event = json!({"type":"input_state","publicationId":publication_id,"state":state});
-            events.push(event);
+            events.push(CaptureOutput::Event(ControlEvent::InputState {
+                publication_id,
+                state,
+            }));
         }
         events
     }
@@ -340,7 +369,7 @@ impl<'a> PageCaptures<'a> {
         room_id: String,
         options: CaptureOptions,
         audio_settings: SourceAudioSettings,
-        picker: Option<&mpsc::Sender<Value>>,
+        picker: Option<&mpsc::Sender<ControlEvent>>,
     ) -> Result<()> {
         let capture = self.publications.entry(publication_id).or_default();
         let (cancel, registration) = capture.prepare(SourceKind::Capture, audio_settings)?;
@@ -530,11 +559,10 @@ impl<'a> PageCaptures<'a> {
         Ok(())
     }
 
-    pub(super) fn retire_page_capture(&mut self, publication_id: Uuid) -> Option<Value> {
-        let closed = self
-            .external_page
-            .remove(publication_id)
-            .then(|| external_input_event(publication_id, None, None, true, None));
+    pub(super) fn retire_page_capture(&mut self, publication_id: Uuid) -> Option<ControlEvent> {
+        let closed = self.external_page.remove(publication_id).then(|| {
+            external_input_event(publication_id, None, None, true, None, None)
+        });
         if let Some(capture) = self.publications.remove(&publication_id) {
             if let Some(CapturePhase::Committing(generation)) =
                 capture.pending.as_ref().map(|p| &p.phase)
@@ -552,7 +580,7 @@ impl<'a> PageCaptures<'a> {
         closed
     }
 
-    pub(super) fn stop_selected(&mut self, capture_id: Uuid) -> Option<Value> {
+    pub(super) fn stop_selected(&mut self, capture_id: Uuid) -> Option<ControlEvent> {
         let publication = self.publications.iter().find_map(|(publication, capture)| {
             matches!(&capture.active, Some(SourceLease::Capture { lease, .. }) if lease.id == capture_id)
                 .then_some(*publication)
@@ -560,7 +588,7 @@ impl<'a> PageCaptures<'a> {
         publication.and_then(|id| self.retire_page_capture(id))
     }
 
-    fn retire_external(&mut self, publication: Uuid, generation: Uuid) -> Option<Value> {
+    fn retire_external(&mut self, publication: Uuid, generation: Uuid) -> Option<ControlEvent> {
         let mut resource = self.external_page.resources.remove(&generation)?;
         let ended = resource.termination.result.take()?;
         let capture = self.publications.get_mut(&publication)?;
@@ -580,18 +608,19 @@ impl<'a> PageCaptures<'a> {
         if retired {
             self.external_page.remove(publication);
         }
-        Some(external_format_event(
-            capture.external_event(
-                publication,
-                false,
-                retired,
-                ended.as_ref().err().map(String::as_str),
-            ),
+        Some(capture.external_event(
+            publication,
+            false,
+            retired,
+            ended.as_ref().err().map(String::as_str),
             resource.control.unsupported_video_format(),
         ))
     }
 
-    pub(super) fn cancel_external_input(&mut self, publication: Uuid) -> Result<Option<Value>> {
+    pub(super) fn cancel_external_input(
+        &mut self,
+        publication: Uuid,
+    ) -> Result<Option<ControlEvent>> {
         self.refuse_while_committing(publication)?;
         let active = self.publications.get_mut(&publication).and_then(|capture| {
             if capture
@@ -607,18 +636,25 @@ impl<'a> PageCaptures<'a> {
                 .and_then(SourceLease::external_identity)
         });
         Ok(if active.is_some() {
-            Some(external_input_event(publication, active, None, false, None))
+            Some(external_input_event(
+                publication,
+                active,
+                None,
+                false,
+                None,
+                None,
+            ))
         } else {
-            self.external_page
-                .remove(publication)
-                .then(|| external_input_event(publication, None, None, true, None))
+            self.external_page.remove(publication).then(|| {
+                external_input_event(publication, None, None, true, None, None)
+            })
         })
     }
 
     fn finish_stop(
         &mut self,
         (id, publication_id, capture_id, result): StopCompletion,
-    ) -> Vec<Value> {
+    ) -> Vec<CaptureOutput> {
         let result = result.and_then(|()| {
             let capture = self
                 .publications
@@ -936,7 +972,8 @@ impl Capture {
         prepared: bool,
         closed: bool,
         error: Option<&str>,
-    ) -> Value {
+        format: Option<piik_channel_native::peer::UnsupportedVideoFormat>,
+    ) -> ControlEvent {
         external_input_event(
             publication,
             self.active
@@ -952,6 +989,7 @@ impl Capture {
                 .flatten(),
             closed,
             error,
+            format,
         )
     }
     fn lease(&self) -> Option<&CaptureLease> {
@@ -1000,12 +1038,16 @@ impl Drop for PendingCapture {
     }
 }
 
-fn capture_end_event(
+pub(super) fn capture_end_event(
     publication_id: Uuid,
     capture_id: Uuid,
     result: Option<Result<(), String>>,
-) -> Value {
-    json!({"type":"capture_ended","publicationId":publication_id,"captureId":capture_id,"failed":result.is_some_and(|result| result.is_err())})
+) -> ControlEvent {
+    ControlEvent::CaptureEnded {
+        publication_id,
+        capture_id,
+        failed: result.is_some_and(|result| result.is_err()),
+    }
 }
 
 pub(super) async fn prepare_capture(
@@ -1014,7 +1056,7 @@ pub(super) async fn prepare_capture(
     room_id: String,
     options: CaptureOptions,
     replaces: Option<Uuid>,
-    picker: Option<(&mpsc::Sender<Value>, &str)>,
+    picker: Option<(&mpsc::Sender<ControlEvent>, &str)>,
 ) -> Result<(CaptureLease, VideoCodec)> {
     options.settings.validate()?;
     let mut lease = session::request(commands.reserve().await, |result| {
@@ -1030,7 +1072,10 @@ pub(super) async fn prepare_capture(
     .map_err(anyhow::Error::msg)?;
     if let Some((events, request_id)) = picker {
         events
-            .send(json!({"type":"picker_ready","requestId":request_id,"captureId":lease.id}))
+            .send(ControlEvent::PickerReady {
+                request_id: request_id.to_owned(),
+                capture_id: lease.id,
+            })
             .await?;
     }
     lease.ready().await.map_err(|error| {
@@ -1153,14 +1198,18 @@ mod tests {
             .send(Err("private codec failure".to_owned()))
             .unwrap();
         assert_eq!(
-            capture_end_event(publication, audio_replacement, ended.await.ok()),
+            json!(capture_end_event(
+                publication,
+                audio_replacement,
+                ended.await.ok()
+            )),
             json!({
                 "type":"capture_ended", "publicationId":publication, "captureId":audio_replacement, "failed":true,
             })
         );
         for result in [Some(Ok(())), None] {
             assert_eq!(
-                capture_end_event(publication, audio_replacement, result)["failed"],
+                json!(capture_end_event(publication, audio_replacement, result))["failed"],
                 false
             );
         }

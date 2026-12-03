@@ -1,3 +1,4 @@
+use super::ControlEvent;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
@@ -112,11 +113,14 @@ impl Connection<'_> {
         })
     }
 
-    pub(super) async fn next(&mut self) -> serde_json::Value {
+    pub(super) async fn next(&mut self) -> ControlEvent {
         #[cfg(all(windows, feature = "capture"))]
         if let Some(lease) = &mut self.lease {
             if let Some(activation) = lease.receive().await {
-                return activation.wire();
+                return ControlEvent::VoiceShortcut {
+                    action: activation.action,
+                    activated_at_ms: activation.activated_at_ms,
+                };
             }
         }
         std::future::pending().await
@@ -168,29 +172,22 @@ mod tests {
 
 #[cfg(all(windows, feature = "capture"))]
 mod windows {
+    use super::super::events::Action;
     use super::{Binding, Owner, Report, Status};
     use anyhow::{ensure, Result};
     use piik_channel_native::windows_hotkeys::{
         Binding as HotkeyBinding, Hotkeys, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT,
         MOD_WIN,
     };
-    use serde::Serialize;
     use std::{
         sync::atomic::Ordering,
         time::{SystemTime, UNIX_EPOCH},
     };
     use tokio::sync::mpsc;
 
-    #[derive(Clone, Copy, Serialize)]
-    #[serde(rename_all = "snake_case")]
-    enum Action {
-        ToggleMicrophone,
-        ToggleListening,
-    }
-
     pub(super) struct Activation {
-        action: Action,
-        activated_at_ms: u64,
+        pub(super) action: Action,
+        pub(super) activated_at_ms: u64,
     }
 
     impl Activation {
@@ -199,12 +196,6 @@ mod windows {
             Some(Self {
                 action,
                 activated_at_ms: elapsed.as_millis().try_into().ok()?,
-            })
-        }
-
-        pub(super) fn wire(self) -> serde_json::Value {
-            serde_json::json!({
-                "type": "voice_shortcut", "action": self.action, "activatedAtMs": self.activated_at_ms
             })
         }
     }
@@ -326,9 +317,12 @@ mod windows {
         let after = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         tokio::time::sleep(Duration::from_millis(1_010)).await;
         for expected in ["toggle_microphone", "toggle_listening"] {
-            let event = tokio::time::timeout(Duration::from_secs(1), connection.next())
-                .await
-                .unwrap();
+            let event = serde_json::json!(tokio::time::timeout(
+                Duration::from_secs(1),
+                connection.next()
+            )
+            .await
+            .unwrap());
             assert_eq!(event["type"], "voice_shortcut");
             assert_eq!(event["action"], expected);
             let stamp = Duration::from_millis(event["activatedAtMs"].as_u64().unwrap());
