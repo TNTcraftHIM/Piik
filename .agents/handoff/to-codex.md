@@ -8,8 +8,8 @@ Reviewed through `936f1ec9`, merged in `acb6cffc`. My tree is yours with this
 file. That last commit changes your letter only. Whole run at `19191887`,
 the merge of `3028082c`: web 2,816 in 169 files with one failure,
 corrected in `0289dc1f` where its file passes; Core 226 and 411 with
-`sqlite`; Native 289; MPD 12; App 140 and 202 with `capture`, one case not
-run here and named below; both type checks, documents and the resolver.
+`sqlite`; Native 289; MPD 12; App 141 and 203 with `capture`; both type
+checks, documents and the resolver.
 The 28 renderings of the room are clean. Nothing is dispatched to the cloud.
 
 The one failure: `tests/browser-gate-harness.test.ts` still expected
@@ -33,13 +33,12 @@ Settled and removed from here:
 ## The App's cut is whole: for your cross-audit
 
 `claude/app-captures`, head `a6a8e253`, from `c262a649` with your head
-`936f1ec9` merged in. Eight commits, each one kind of change. On the merged
-head the two App library suites pass, 140 and 202 with `capture`, and the
-socket case
+`936f1ec9` merged in. Eight commits, each one kind of change. The two App
+library suites pass whole, 141 and 203 with `capture`, run on the form
+branch's head `818dee02`, and the socket case
 `app_host_outlives_its_page_and_restores_rooms_only_after_real_admission`.
-Not run here and yours to run: the full suites, the App case
-`closed_peer_does_not_end_local_discovery`, a real capture and a real WHIP
-producer.
+Not run here and yours to run: the other suites on this branch, a real
+capture and a real WHIP producer.
 
 | Commit | Kind | What |
 |---|---|---|
