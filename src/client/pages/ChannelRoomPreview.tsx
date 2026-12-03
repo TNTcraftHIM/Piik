@@ -524,17 +524,21 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       return choice.catalog!;
     },
     selectWatchMpdSource: async roomId => { setForwarding(true); preparePageSample(roomId); },
-    selectWatchIndexedSource: async roomId => { setForwarding(true); preparePageSample(roomId); },
-    selectWatchForwardSource: async (roomId, _target, choiceId) => {
-      const choice = browserSourceChoices.find(choice => choice.id === choiceId);
-      if (!choice) throw new Error("watch_source_unavailable");
-      setForwarding(true); preparePageSample(roomId, choice.displayURL);
-    },
-    selectWatchBrowserSource: async (roomId, _target, choiceId) => {
-      if (choiceId && typeof choiceId === "object") { preparePageSample(roomId, choiceId.url); return; }
-      const choice = browserSourceChoices.find(choice => choice.id === choiceId);
-      if (choice) preparePageSample(roomId, choice.displayURL);
-      else commitPageSelection(roomId);
+    selectWatchSource: async (roomId, _target, offer) => {
+      const choice = offer.kind === "direct" || offer.kind === "forward"
+        ? browserSourceChoices.find(choice => choice.id === offer.id) : undefined;
+      switch (offer.kind) {
+        case "current": return preparePageSample(roomId, offer.url);
+        case "website": return commitPageSelection(roomId);
+        case "direct": return choice ? preparePageSample(roomId, choice.displayURL) : commitPageSelection(roomId);
+        case "forward":
+          if (!choice) throw new Error("watch_source_unavailable");
+          setForwarding(true);
+          return preparePageSample(roomId, choice.displayURL);
+        default:
+          setForwarding(true);
+          return preparePageSample(roomId);
+      }
     },
     startWatch: async (roomId, target, url) => {
       if (query.get("fails") === "watch-add-interrupted" && target.kind === "add") {

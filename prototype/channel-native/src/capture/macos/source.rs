@@ -26,10 +26,14 @@ impl Capture {
         let thread = thread::Builder::new()
             .name("piik-mac-source".into())
             .spawn(move || {
-                let mut result = Ok(());
-                objc::ar_pool(|| result = runtime.block_on(run(target, fps, &source, receiver)));
-                source.finish(result.as_ref().err().map(|e| format!("{e:#}")));
-                result
+                crate::capture::source_thread::run(
+                    || {
+                        let mut result = Ok(());
+                        objc::ar_pool(|| result = runtime.block_on(run(target, fps, &source, receiver)));
+                        result
+                    },
+                    |error| { source.finish(error); Ok(()) },
+                )
             })?;
         Ok(Self {
             frames,

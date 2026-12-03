@@ -4,7 +4,7 @@ import { WatchEmbedPreview } from "./WatchEmbedPreview";
 import { canMoveWatchEmbed, watchEmbed } from "../watch-embed-source";
 import { directWatchFormat } from "../../../shared/watch-format";
 import { WatchIndexedTrackPicker, WatchMpdSourcePicker } from "./WatchIndexedTrackPicker";
-import { defaultIndexedTracks } from "../watch-plan";
+import { defaultIndexedTracks, type WatchOffer } from "../watch-plan";
 import { indexedMediaSelection } from "../watch-indexed-source";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CaptureSourcePicker, RenderEndpointSelect, type NativeSourceList } from "../../components/living/CaptureSourcePicker";
@@ -34,6 +34,7 @@ import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, U32_MAX, MAX_WATCH_URL_BYTES } 
 import "./channel-share-control.css";
 import "./channel-interface-control.css";
 import { CaptureSourceCard } from "../../components/living/CaptureSourceCard";
+import { LoadingStatus } from "../../components/living/WaitingStatus";
 import { BrandLoader } from "../../components/living/BrandMark";
 import { Tooltip } from "../../components/living/Tooltip";
 
@@ -320,6 +321,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const liveRow = row && switchSource;
   const actionTone = switchSource || another || target ? undefined : "primary";
   const tonal = split && !actionTone ? " is-tonal" : "";
+  const commitLabel = actionTarget?.kind === "add" ? "screen.startingShare" : "screen.switchingSource";
   const cancelLabel = preparation ? "host.capture.cancelPreparation" : "common.cancel";
   const sourcePickerButton = <Btn icon={switchSource ? "switchSource" : another ? "plus" : "cast"} title={{ text: sourceTitle }} cap={compact || liveRow ? undefined : { text: label }}
       className={split ? "is-split-main" + tonal : undefined} size="compact" tone={actionTone} quiet={!split && compact}
@@ -354,7 +356,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   } else if (row && cancellable) {
     primaryButton = cancelButton;
   } else if (row && !switchSource && target) {
-    primaryButton = committing ? <BrandLoader /> : null;
+    primaryButton = committing ? <Tooltip text={t(commitLabel) + " " + t("screen.commitSubmitted")}><span tabIndex={0} aria-label={t(commitLabel)}><BrandLoader /></span></Tooltip> : null;
   }
   const sourceControl = <span ref={trigger} className="c3-share-control">
     {primaryButton}{!row && !split && cancellable && cancelButton}
@@ -382,7 +384,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       label={externalInputFailed ? t("screen.obsFailed") : externalInput.state === "live" ? "OBS" : t("screen.obsWaiting")}
       quiet hasPopup="dialog" onClick={() => onExternal(target)} />}
     </span>
-    {preparation ? <span className={split ? "visually-hidden" : "c3-share-wait"} role="status" aria-live="polite">
+    {committing ? <span className={split ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">{t(commitLabel)} {t("screen.commitSubmitted")}</span>
+      : preparation ? <span className={split ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">
       <span>{t(preparation === "picker" ? "host.capture.chooseInSystem" : "host.capture.preparingPicture")} {t("host.capture.cancelPreparationHint")}</span>
     </span> : actionTarget && <ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(actionTarget)} />}</span>
     <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card lr-anchored-dialog c3-quality-picker"
@@ -601,7 +604,7 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
       : retained ? <Btn icon="share" title="watch.forward.resume" cap="watch.forward.resume" disabled={disabled || busy} busy={busy}
         onClick={() => forward(retained.resourceId)} />
       : sources === null ? <>
-        {busy ? <div className="lr-source-picker-status" role="status"><BrandLoader /><span>{t("common.loading")}</span></div>
+        {busy ? <LoadingStatus label="watch.forward.findingSources" compact />
           : <Btn icon="share" title="watch.forward.prepare" cap="watch.forward.prepare" disabled={disabled}
             onClick={() => { discovery.current?.abort(); const controller = discovery.current = new AbortController();
               const publish = (value: WatchMediaSources) => { if (!controller.signal.aborted) setSources(value); };
@@ -675,11 +678,8 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
   const appPageAvailable = channel.appConnected && channel.pagePlayer;
   const pageSources = !activityId ? page?.watchSources : undefined;
   const sourceCandidate = page?.candidates.find(candidate => candidate.id === pageSources?.candidateId);
-  type SourceChoice =
-    | { kind: "direct" | "forward"; id: string }
-    | { kind: "current"; url: string }
-    | { kind: "website" }
-    | { kind: "indexed"; videoId: string; audioId?: string }
+  /** What the page offers, with a manifest's tracks named by the person instead of taken by default. */
+  type SourceChoice = Exclude<WatchOffer, { kind: "mpd" }>
     | { kind: "mpd"; selection: Parameters<ChannelController["selectWatchMpdSource"]>[2] };
   const [sourceDraft, setSourceDraft] = useState<{ pageId: string; candidateId: string; choice: SourceChoice }>();
   const videos = page?.candidates ?? [];
@@ -744,14 +744,8 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
   };
   const commitSource = (choice: SourceChoice) => {
     if (!sourceTarget) return Promise.resolve();
-    switch (choice.kind) {
-      case "current": return channel.selectWatchBrowserSource(roomId, sourceTarget, choice);
-      case "website": return channel.selectWatchBrowserSource(roomId, sourceTarget, null);
-      case "direct": return channel.selectWatchBrowserSource(roomId, sourceTarget, choice.id);
-      case "forward": return channel.selectWatchForwardSource(roomId, sourceTarget, choice.id);
-      case "indexed": return channel.selectWatchIndexedSource(roomId, sourceTarget, choice.videoId, choice.audioId);
-      case "mpd": return channel.selectWatchMpdSource(roomId, sourceTarget, choice.selection);
-    }
+    return choice.kind === "mpd" ? channel.selectWatchMpdSource(roomId, sourceTarget, choice.selection)
+      : channel.selectWatchSource(roomId, sourceTarget, choice);
   };
   const pageSourcesHeading = useRef<HTMLHeadingElement>(null);
   const pageInstruction = useRef<HTMLParagraphElement>(null);
@@ -799,6 +793,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
     onClose();
   };
   return <ChannelSettingsDialog compact className="c3-watch-source-dialog" title={t(replacing ? "watch.switchVideo" : "watch.start")} caption={currentName ? t("watch.currentlySharing", { name: currentName }) : channel.state?.channel.rooms.find(room => room.id === roomId && can(room, "read"))?.name} error={failure} onClose={close} closeDisabled={committing}>
+    {committing && <p className="c3-share-commit-status" role="status">{t(replacing ? "screen.switchingSource" : "screen.startingShare")} {t("screen.commitSubmitted")}</p>}
     {sourceTarget && preview?.presentation?.kind === "embed" ? <WatchEmbedPreview media={preview} busy={busy}
       confirmLabel={confirmLabel} onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, sourceTarget, preview), onClose); }} onCancel={close}
       onOriginalPage={appPageAvailable ? () => { void run(async () => {

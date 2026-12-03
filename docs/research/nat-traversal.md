@@ -197,9 +197,15 @@ Initial pool priming uses a 5 ms gap after each completed send, following the
 mapping-creation baseline discussed in [RFC 8445 Appendix B.1](https://www.rfc-editor.org/rfc/rfc8445.html#appendix-B.1).
 The existing native deadline timer prevents delayed work from becoming a burst.
 This choice is scoped to priming; it does not establish aggregate ICE pacing.
-The ready pool stays with its pair until handoff or cancellation. Active search
-gets five seconds after peer readiness and search-slot acquisition, independently
-of preparation and queue wait. External mapping yield still needs field evidence.
+The active search gets five seconds from peer readiness. External mapping yield
+still needs field evidence.
+
+The [Native pool](../../prototype/channel-native/src/peer/preparation.rs) keeps
+its sockets until both peers confirm their checks or preparation ends.
+In a controlled Native run, the pool authenticated on one socket and the peer's
+own check reached another. Keeping both sockets allowed the original RTCs to
+exchange data over DTLS. Closing the other candidates after local success left
+the peer waiting for a response until its search expired.
 
 The search divides ports 1,024–65,535 into 1,024 strata of 63 ports. It visits
 strata in bit-reversed order with a random rotation and draws an independent,

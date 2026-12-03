@@ -76,3 +76,27 @@ export function useKeyedSettingsAction(owner: string, rows?: readonly { id: stri
   }, [clearError]);
   return { errors, run, clearError };
 }
+
+/** Dismissing a submitted form hands its result to the surrounding page. */
+export type ClosedFormSuccess = "room.create.createdUncached" | "channel.backupControls.siteRestored" | "channel.backupControls.roomRestored" | "channel.backupControls.roomRestoredWithoutFiles";
+export type ClosedFormOutcome = (target: string, error: unknown, success?: ClosedFormSuccess) => void;
+export function useSubmittedForm(open: boolean, onClose: () => void, report?: ClosedFormOutcome) {
+  const view = useRef({ dismissed: false });
+  useLayoutEffect(() => { if (open) view.current = { dismissed: false }; }, [open]);
+  return {
+    close() { view.current.dismissed = true; onClose(); },
+    async submit<T>(target: string, work: () => Promise<T>, closedResult?: (value: T) => ClosedFormSuccess | undefined): Promise<T> {
+      const submitted = view.current;
+      try {
+        const value = await work();
+        const result = submitted.dismissed && closedResult?.(value);
+        if (result) report?.(target, undefined, result);
+        return value;
+      }
+      catch (error) {
+        if (submitted.dismissed) report?.(target, error);
+        throw error;
+      }
+    },
+  };
+}

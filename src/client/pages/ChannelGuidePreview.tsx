@@ -318,8 +318,7 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
       ], indexed: [], mpd: [] } });
       return false;
     },
-    selectWatchBrowserSource: async () => received(),
-    selectWatchForwardSource: async () => received(),
+    selectWatchSource: async () => received(),
     focusWatchPage: async () => received(),
     cancelScreenSelection: async () => setWatchPage(undefined),
   };

@@ -124,6 +124,12 @@ export type WatchSource = z.infer<typeof watchSourceSchema>;
 /** Validate a locally authored media address before submission. */
 export const sharableWatchURL = (url: string) => utf8.encode(url).byteLength <= MAX_WATCH_URL_BYTES
   && watchURLSchema.safeParse(url).success;
+/** The media source an address a person entered names, in canonical form. */
+export function watchMediaSource(rawURL: string): Extract<WatchSource, { kind: "media" }> {
+  const url = URL.canParse(rawURL) ? new URL(rawURL).href : "";
+  if (!sharableWatchURL(url)) throw new Error("invalid_watch_url");
+  return { kind: "media", url };
+}
 export const watchByteSourceSchema = z.object({ sessionId: z.uuid(), resourceId: z.uuid(), format: watchFormatSchema });
 export type WatchByteSource = z.infer<typeof watchByteSourceSchema>;
 export type WatchMode = "direct" | "peer";

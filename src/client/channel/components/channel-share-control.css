@@ -6,6 +6,7 @@
 .c3-share-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .c3-share-feedback { display: inline-flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; }
 .c3-share-wait { max-width: 34ch; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.c3-share-commit-status { margin: 0 24px 12px; color: var(--muted); }
 .c3-share-failure { display: inline-flex; align-items: center; gap: 4px; }
 .c3-share-failure > .c3-settings-error { margin: 0; }
 .c3-share-dock, .c3-share-instance {

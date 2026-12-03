@@ -1,5 +1,6 @@
 import type { NativeCaptureSelection } from "../native/capture-selection";
 import type { WatchMediaSources } from "./watch-page-media";
+import type { WatchOffer } from "./watch-plan";
 import type { NativePageCandidate, NativePageMpdCatalog, NativePageMpdSelection } from "../native/wire";
 import type { WatchMedia } from "./watch-media";
 import type { WatchPlayer } from "./watch-playback";
@@ -180,15 +181,13 @@ export interface ChannelActions {
   prepareWatchPage(roomId: string, target: SourceTarget | string, url: string): Promise<void>;
   watchPage(roomId: string, target: SourceTarget | string): { pageId: string; url: string; candidates: readonly NativePageCandidate[]; activityId?: string; sharesVideoLink?: boolean; watchSources?: WatchMediaSources & { candidateId: string } } | undefined;
   selectWatchPage(roomId: string, target: SourceTarget | string, candidateId: string, mode?: "choose-source" | "original-page"): Promise<boolean>;
-  selectWatchBrowserSource(roomId: string, target: SourceTarget, source: string | { kind: "current"; url: string } | null): Promise<void>;
+  selectWatchSource(roomId: string, target: SourceTarget, offer: WatchOffer): Promise<void>;
   focusWatch(id: string): Promise<void>;
   focusWatchPage(roomId: string, target: SourceTarget | string): Promise<void>;
   joinWatch(id: string, mode?: WatchMode): Promise<void>;
   watchMediaChoices(id: string, signal: AbortSignal, onChange?: (sources: WatchMediaSources) => void): Promise<WatchMediaSources>;
   inspectWatchMpdSource(roomId: string, target: SourceTarget | string, choiceId: string, signal: AbortSignal): Promise<NativePageMpdCatalog>;
   selectWatchMpdSource(roomId: string, target: SourceTarget, selection: NativePageMpdSelection): Promise<void>;
-  selectWatchIndexedSource(roomId: string, target: SourceTarget, videoId: string, audioId?: string): Promise<void>;
-  selectWatchForwardSource(roomId: string, target: SourceTarget, choiceId: string): Promise<void>;
   setWatchByteSource(id: string, choice: AppPageMediaSelection | null, signal?: AbortSignal): Promise<void>;
   watchEmbedPreparation(id: string): import("./watch-media").WatchMedia | undefined;
   cancelWatchPage(id: string): void;

@@ -1,6 +1,7 @@
 import type { CopyKey, PlayfulCatalog } from "./zh";
 
 export const ja = {
+  "room.create.reviewResult": "ルーム作成の結果を確認",
   "watch.forward.mainHelp": "Piik で再生位置を操作し、動画はお使いの App から転送されます。元のページのウィンドウは非表示になります。このウィンドウを閉じると、全員の同時視聴が終了します。",
   "watch.forward.tracksHelp": "映像と必要な音声を個別に選んでください。確認すると、この端末のアップロード帯域を使って転送を開始します。",
   "watch.forward.noVideoTrack": "転送できる映像トラックがありません。元のウェブページでは引き続き視聴できます。",
@@ -121,6 +122,7 @@ export const ja = {
   "room.offline.empty": "ルームはオフラインです。現在、メッセージは表示できません。",
   "room.settings.members": "アクセス権のあるユーザー",
   "room.settings.revokeAccess": "ルームへのアクセス権を削除",
+  "room.settings.confirmRevokeAccess": "{member} さんの「{room}」へのアクセス権を削除しますか？",
   "room.settings.profilesFailed": "プロフィールを読み込めませんでした。開き直して再試行してください。",
   "room.settings.offlineHostedManager": "この部屋はオフラインです。部屋とサイト内に保存されたデータを削除できます。",
   "room.settings.confirmHostedDelete": "「{name}」とこのサイトに保存された部屋のデータを完全に削除しますか？ダウンロード済みのファイルは残ります。",
@@ -265,6 +267,10 @@ export const ja = {
   "screen.switchRoomSource": "{room}のソースを切り替え",
   "screen.shares": "{count} 件の共有",
   "screen.screenSharing": "画面共有",
+  "screen.startingShare": "共有を開始しています…",
+  "screen.switchingSource": "共有元を切り替えています…",
+  "screen.commitSubmitted": "完了後は共有を停止できます。",
+  "watch.forward.findingSources": "動画のソースを探しています…",
   "screen.obsWaiting": "OBS を待っています",
   "screen.obsFailed": "OBS の入力に失敗しました",
   "screen.shareSettingsHelp": "{room}での自分の共有に適用します。",

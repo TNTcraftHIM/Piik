@@ -1,4 +1,6 @@
 //! Native capture producers, independent of rooms and RTP.
+#[cfg(any(feature = "capture", test))]
+mod source_thread;
 mod preview;
 pub use preview::{preview, MAX_PREVIEW_BYTES};
 #[cfg(all(feature = "capture", target_os = "android"))]

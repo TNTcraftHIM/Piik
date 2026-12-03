@@ -66,6 +66,15 @@ export interface SourceSelection {
   discovery?: ReturnType<typeof observeWatchSources>;
 }
 
+/** Gives up the preview a selection holds and leaves the selection open for another. */
+export async function releasePreparedWatch(selection: SourceSelection): Promise<void> {
+  const prepared = selection.prepared;
+  if (!prepared) return;
+  delete selection.prepared;
+  prepared.media.close();
+  if (prepared.media.retainedByteSource) await selection.page?.stopMedia(selection.pendingCandidateId);
+}
+
 interface HostWatchCandidate {
   readonly selection: SourceSelection;
   readonly id: string;

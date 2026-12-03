@@ -2,6 +2,7 @@ import type { CopyKey, PlayfulCatalog } from "./zh";
 
 // English stays complete against the canonical Chinese key set.
 export const en: Record<CopyKey, string> = {
+  "room.create.reviewResult": "Review creation result",
   "room.transit.title": "Site forwarding assistance",
   "room.transit.allow": "Use site forwarding",
   "room.transit.note": "Piik can use site forwarding when participants can’t deliver this room’s screens, voice or files.",
@@ -157,6 +158,7 @@ export const en: Record<CopyKey, string> = {
   "room.list.offline": "Offline rooms",
   "room.settings.members": "Users with access",
   "room.settings.revokeAccess": "Remove room access",
+  "room.settings.confirmRevokeAccess": "Remove access to “{room}” for {member}?",
   "room.settings.profilesFailed": "Could not load user profiles. Reopen to retry.",
   "room.settings.offlineHostedManager": "This room is offline. You can delete the room and its data stored on this site.",
   "room.settings.confirmHostedDelete": "Permanently delete “{name}” and its data stored on this site? Saved downloads are kept.",
@@ -328,6 +330,10 @@ export const en: Record<CopyKey, string> = {
   "screen.switchNamedSource": "Switch source for {title}",
   "screen.namedShareSettings": "Settings for {title}",
   "screen.shares": "{count} shares",
+  "screen.startingShare": "Starting sharing…",
+  "screen.switchingSource": "Switching sources…",
+  "screen.commitSubmitted": "You can stop sharing once this finishes.",
+  "watch.forward.findingSources": "Finding video sources…",
   "screen.preparingShare": "Preparing share",
   "screen.computerSoundInUse": "{title} is sharing what this computer plays.",
   "screen.stopWatching": "Stop watching {title}",

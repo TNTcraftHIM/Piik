@@ -1,6 +1,7 @@
 import type { CopyKey, PlayfulCatalog } from "./zh";
 
 export const zhHant = {
+  "room.create.reviewResult": "查看建房結果",
   "watch.forward.mainHelp": "在 Piik 中播放及調整進度，由你的 App 轉發影片。Piik 會隱藏原網頁視窗。關閉該視窗會結束所有人的同步觀看。",
   "watch.forward.tracksHelp": "分別選擇畫面及可選的聲音。確認後開始使用本機上傳頻寬。",
   "watch.forward.noVideoTrack": "沒有可轉發的影片軌道。你仍可在原網頁中觀看。",
@@ -121,6 +122,7 @@ export const zhHant = {
   "room.offline.empty": "房間離線，暫時無法查看房間訊息。",
   "room.settings.members": "已獲准的使用者",
   "room.settings.revokeAccess": "移除房間資格",
+  "room.settings.confirmRevokeAccess": "確定移除「{member}」在「{room}」的存取權限嗎？",
   "room.settings.profilesFailed": "無法讀取使用者資料，請重新開啟後再試。",
   "room.settings.offlineHostedManager": "房間目前離線。你仍可刪除房間及本站儲存的資料。",
   "room.settings.confirmHostedDelete": "要永久刪除「{name}」及本站儲存的房間資料嗎？已下載的檔案仍會保留。",
@@ -265,6 +267,10 @@ export const zhHant = {
   "screen.switchRoomSource": "切換{room}的分享來源",
   "screen.shares": "{count} 路分享",
   "screen.screenSharing": "分享畫面",
+  "screen.startingShare": "正在開始分享…",
+  "screen.switchingSource": "正在切換來源…",
+  "screen.commitSubmitted": "完成後可以停止分享。",
+  "watch.forward.findingSources": "正在尋找影片來源…",
   "screen.obsWaiting": "等待 OBS",
   "screen.obsFailed": "OBS 輸入失敗",
   "screen.shareSettingsHelp": "調整你在{room}中的分享。",

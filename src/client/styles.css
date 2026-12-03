@@ -85,7 +85,8 @@ ul { margin: 0; padding: 0; list-style: none; }
   border-radius: 8px;
 }
 
-.visually-hidden {
+.visually-hidden,
+.c3-share-dock[data-density="rail"] > .c3-share-list-inline .c3-share-phase {
   position: absolute;
   width: 1px; height: 1px;
   overflow: hidden;

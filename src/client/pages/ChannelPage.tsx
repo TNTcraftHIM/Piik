@@ -1,7 +1,7 @@
 import { memberName } from "../channel/member-name";
 import { canWatchInBrowser, originalWatchURL } from "../channel/watch-embed-source";
 import { roomAvailabilityGroups, useRoomOrder } from "../channel/room-order";
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { DiagnosticsButton, HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
@@ -26,7 +26,7 @@ import { useTheaterMode } from "../components/living/use-theater-mode";
 import { ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
 import { ChannelRemovableRoom } from "../channel/components/ChannelRemovableRoom";
 import { can, type ChannelPublication } from "../channel/protocol";
-import { useKeyedSettingsAction, useSettingsAction } from "../ui/use-settings-action";
+import { type ClosedFormOutcome, type ClosedFormSuccess, settingsActionFailure, useKeyedSettingsAction, useSettingsAction } from "../ui/use-settings-action";
 import { WatchEmbedPreview } from "../channel/components/WatchEmbedPreview";
 import { ChannelShareControl, ChannelShareListDisclosure, type PublicationActions, type ShareStartAction, WatchSourceDialog } from "../channel/components/ChannelShareControl";
 import { ChannelExternalInput } from "../channel/components/ChannelExternalInput";
@@ -172,6 +172,20 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const siteHome = useRef<HTMLButtonElement>(null);
   const [managedRoomId, setManagedRoomId] = useState<string | null>(null);
   const [newRoom, setNewRoom] = useState<string | RoomCreationInterrupted | null>(null);
+  const [closedOutcome, setClosedOutcome] = useState<{ target: string; code: string | null; success?: ClosedFormSuccess; interruption?: RoomCreationInterrupted }>();
+  const owner = useMemo(() => ({}), [state?.channel.id, channel.self?.id, sessionId]);
+  const feedbackOwner = useRef<object | null>(owner);
+  useLayoutEffect(() => {
+    feedbackOwner.current = owner;
+    setClosedOutcome(undefined);
+    return () => { feedbackOwner.current = null; };
+  }, [owner]);
+  const reportClosedOutcome: ClosedFormOutcome = (target, error, success) => {
+    const code = success ? null : settingsActionFailure(error);
+    if ((code || success) && feedbackOwner.current === owner) {
+      setClosedOutcome({ target, code, success, interruption: error instanceof RoomCreationInterrupted ? error : undefined });
+    }
+  };
   const closeRoomSettings = useCallback(() => setManagedRoomId(null), []);
   const previousDrawer = useRef<typeof mobilePane>("room");
   const [toolSurface, setToolSurface] = useState<RoomToolSurface>({ open: false, document: null });
@@ -703,11 +717,17 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       ? joinItems(lang, [errorRoomName, failure.message]) : failure.message}</span>
       <Btn icon="x" title="notice.dismiss" hint="hint-close" size="compact" quiet onClick={channel.clearError} />
     </div>}
+    {closedOutcome && <div className={closedOutcome.success ? "c3-notice" : "c3-notice is-error"} role={closedOutcome.success ? "status" : "alert"}>
+      <Glyph name={closedOutcome.success ? "check" : "alert"} size={20} /><div className="c3-notice-message"><strong>{closedOutcome.target}</strong>{closedOutcome.success ? <p>{t(closedOutcome.success)}</p> : <ChannelSettingsError error={closedOutcome.code} />}</div>
+      {closedOutcome.interruption && <Btn icon="couch" title="room.create.reviewResult" cap="room.create.reviewResult" size="compact"
+        onClick={() => { setNewRoom(closedOutcome.interruption!); setClosedOutcome(undefined); }} />}
+      <Btn icon="x" title="notice.dismiss" hint="hint-close" size="compact" quiet onClick={() => setClosedOutcome(undefined)} />
+    </div>}
     {roomRemoval.error && managedRoom?.id !== removalRoom?.id && <div className="c3-notice is-error">
       <Glyph name="alert" size={20} /><div className="c3-notice-message"><strong>{removalRoom?.name}</strong><ChannelSettingsError error={roomRemoval.error} /></div>
       <Btn icon="x" title="notice.dismiss" hint="hint-close" size="compact" quiet onClick={roomRemoval.clearError} />
     </div>}
-    {managedRoom && <ChannelRoomSettingsDialog key={managedRoom.id} channel={channel} room={managedRoom}
+    {managedRoom && <ChannelRoomSettingsDialog key={managedRoom.id} channel={channel} room={managedRoom} onClosedOutcome={reportClosedOutcome}
       deleteError={managedRoom.id === removalRoom?.id ? roomRemoval.error : null} deleting={roomRemovalPending}
       onDelete={deleteData => {
         const deleting = { id: managedRoom.id, name: managedRoom.name };
@@ -721,7 +741,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         });
       }}
       onClose={closeRoomSettings} />}
-    {newRoom !== null && <ChannelRoomCreateDialog channel={channel} creationPolicy={creationPolicy}
+    {newRoom !== null && <ChannelRoomCreateDialog channel={channel} creationPolicy={creationPolicy} onClosedOutcome={reportClosedOutcome}
       initialName={typeof newRoom === "string" ? newRoom : ""} initialInterruption={newRoom instanceof RoomCreationInterrupted ? newRoom : null}
       onCreated={id => { selectRoom(id); if (newRoom instanceof RoomCreationInterrupted) { rememberSimpleShareRoom(simpleShareKey, id); setPickerRoom(id); } }} onClose={() => setNewRoom(null)} />}
     <main ref={workspaceElement} className="c3-shell lr-workspace-shell" data-app-shell data-layout="living" data-pane={mobilePane}
@@ -733,7 +753,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           <button ref={siteHome} className={`lr-btn ${phone ? "is-compact" : "is-dense"} is-quiet c3-site-home`} type="button" aria-label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")}>
             <BrandMark size={30} motion="once" />
           </button>
-          <div className="c3-site-name"><ChannelSiteSettings channel={channel} /></div>
+          <div className="c3-site-name"><ChannelSiteSettings channel={channel} onClosedOutcome={reportClosedOutcome} /></div>
           {!connected && <LedStrip state={connection === "closed" ? "bad" : "busy"}
             label={connectionLabel} comic={connection === "closed" ? "signal-failed"
               : connection === "reconnecting" ? "signal-recovering" : "signal-connecting"} />}
