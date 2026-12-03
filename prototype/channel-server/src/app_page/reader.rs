@@ -536,22 +536,39 @@ fn low_latency_line(line: &str) -> bool {
     )
 }
 
-fn parse_hls(bytes: Vec<u8>, was_live: bool) -> Result<(m3u8_rs::Playlist, bool, Duration)> {
+fn parse_hls(mut bytes: Vec<u8>, was_live: bool) -> Result<(m3u8_rs::Playlist, bool, Duration)> {
     use m3u8_rs::Playlist;
     let source = std::str::from_utf8(&bytes)?;
     // The room player reloads ordinary complete segments. Omit part resources and
     // delivery directives before the parser can attach them to a segment as unknown tags.
-    let complete = source.lines().any(low_latency_line).then(|| {
-        source.split_inclusive('\n').filter(|line| !low_latency_line(line)).collect::<String>()
-    });
-    let text = complete.as_deref().unwrap_or(source);
+    let has_parts = source.lines().any(low_latency_line);
+    let pending = has_parts && source.lines().rev()
+        .take_while(|line| line.is_empty() || line.starts_with('#'))
+        .any(|line| line.starts_with("#EXT-X-PART:"));
+    if has_parts {
+        let mut kept = 0;
+        let mut start = 0;
+        while start < bytes.len() {
+            let remaining = &bytes[start..];
+            let length = remaining.iter().position(|&byte| byte == b'\n')
+                .map_or(remaining.len(), |n| n + 1);
+            let end = start + length;
+            if !low_latency_line(std::str::from_utf8(&bytes[start..end])?) {
+                bytes.copy_within(start..end, kept);
+                kept += length;
+            }
+            start = end;
+        }
+        bytes.truncate(kept);
+    }
+    let text = std::str::from_utf8(&bytes)?;
     let (rest, playlist) = m3u8_rs::parse_playlist(text.as_bytes())
         .map_err(|_| anyhow!("watch_invalid_manifest"))?;
     ensure!(
         rest.iter().all(u8::is_ascii_whitespace),
         "watch_invalid_manifest"
     );
-    if complete.is_some() {
+    if has_parts {
         ensure!(
             matches!(&playlist, Playlist::MediaPlaylist(media) if !media.segments.is_empty()
                 && media.segments.iter().all(|s| s.duration.is_finite() && s.duration > 0.)),
@@ -585,9 +602,6 @@ fn parse_hls(bytes: Vec<u8>, was_live: bool) -> Result<(m3u8_rs::Playlist, bool,
         if live || was_live {
             // A pending parent may have its own PDT. It enters the shared timeline
             // on the reload that publishes its full segment URI.
-            let pending = complete.is_some() && source.lines().rev()
-                .take_while(|line| line.is_empty() || line.starts_with('#'))
-                .any(|line| line.starts_with("#EXT-X-PART:"));
             ensure!(
                 text.lines().rev()
                     .skip_while(|line| pending && (line.is_empty() || line.starts_with('#')))

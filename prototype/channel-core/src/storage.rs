@@ -76,6 +76,8 @@ pub struct Storage {
     connection: Connection,
 }
 impl Storage {
+    const SCHEMA_VERSION: u32 = 12;
+
     pub(crate) fn reclaim_space(&mut self) -> StoreResult<()> {
         self.connection.execute_batch("VACUUM")?;
         Ok(())
@@ -100,17 +102,19 @@ impl Storage {
     }
 
     fn open_with_flags(path: &Path, flags: OpenFlags, no_wait: bool) -> StoreResult<Self> {
-        let connection = open_connection(path, flags)?;
+        let mut connection = open_connection(path, flags)?;
         if no_wait {
             connection.busy_timeout(std::time::Duration::ZERO)?;
         }
         let version: u32 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(read_error)?;
-        if version != 12 && (version != 0 || !flags.contains(OpenFlags::SQLITE_OPEN_CREATE)) {
+        if version != Self::SCHEMA_VERSION
+            && (version != 0 || !flags.contains(OpenFlags::SQLITE_OPEN_CREATE))
+        {
             return Err(StorageDataError("unsupported_storage_version".into()).into());
         }
-        if version == 12 {
+        if version == Self::SCHEMA_VERSION {
             let tables: u32 = connection.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('checkpoint','message','deleted_message')", [], |row| row.get(0)).map_err(read_error)?;
             if tables != 3 {
                 return Err(StorageDataError("invalid_storage_schema".into()).into());
@@ -118,23 +122,23 @@ impl Storage {
         }
         connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
         if version == 0 {
-            connection.execute_batch(
-            "BEGIN IMMEDIATE;
-             CREATE TABLE checkpoint (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL, history_lineage TEXT);
-             CREATE TABLE message (
-               room_id TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL UNIQUE,
-               user_id TEXT NOT NULL, nonce TEXT NOT NULL, text TEXT NOT NULL,
-               time INTEGER NOT NULL, attachments TEXT NOT NULL, reactions TEXT NOT NULL,
-               archived_author_name TEXT, inline_images TEXT NOT NULL, mentions TEXT NOT NULL, reply TEXT, edited_at INTEGER,
-               PRIMARY KEY(room_id,seq), UNIQUE(room_id,user_id,nonce)
-             );
-             CREATE TABLE deleted_message (
-               room_id TEXT NOT NULL, seq INTEGER NOT NULL, retry_key TEXT NOT NULL,
-               PRIMARY KEY(room_id,seq), UNIQUE(room_id,retry_key)
-             );
-             PRAGMA user_version=12;
-             COMMIT;",
-        )?;
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            tx.execute_batch(
+                "CREATE TABLE checkpoint (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL, history_lineage TEXT);
+                 CREATE TABLE message (
+                   room_id TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL UNIQUE,
+                   user_id TEXT NOT NULL, nonce TEXT NOT NULL, text TEXT NOT NULL,
+                   time INTEGER NOT NULL, attachments TEXT NOT NULL, reactions TEXT NOT NULL,
+                   archived_author_name TEXT, inline_images TEXT NOT NULL, mentions TEXT NOT NULL, reply TEXT, edited_at INTEGER,
+                   PRIMARY KEY(room_id,seq), UNIQUE(room_id,user_id,nonce)
+                 );
+                 CREATE TABLE deleted_message (
+                   room_id TEXT NOT NULL, seq INTEGER NOT NULL, retry_key TEXT NOT NULL,
+                   PRIMARY KEY(room_id,seq), UNIQUE(room_id,retry_key)
+                 );",
+            )?;
+            tx.pragma_update(None, "user_version", Self::SCHEMA_VERSION)?;
+            tx.commit()?;
         }
         connection.execute_batch(
             "CREATE TEMP VIEW message_read AS
