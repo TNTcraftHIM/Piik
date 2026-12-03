@@ -102,11 +102,12 @@ awaiting reproduction and planned features remain in Now or Next.
   and source-setting operations. Review
   acquisition and release at the actual resource owner. Keep room-request
   coordination and uncertain outcomes separate from Stage-owned players.
-- [ ] **App exit during active hosting or sharing.** Confirm an intentional
-  exit that would interrupt others. Offer continued operation through a
-  reachable tray, Dock or visible window/terminal. Track App-provided Watch media
-  with the local App-page connection alongside hosted rooms and screen capture, and keep system shutdown
-  responsive. Idle exit remains immediate.
+- [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
+  Dock entry after continuing, and system termination in the packaged App.
+- [ ] **Room-writer request admission.** Finish the runtime control for a valid
+  message with more than 64 attachments. Verify the candidate removal of the
+  outstanding-reply count refusal alongside existing socket backpressure and
+  request retirement.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
   playback and produces audible sound on physical hardware. Reuse the
   [Driver and SDK controls](./research/network-lab.md#native-desired-capacity).

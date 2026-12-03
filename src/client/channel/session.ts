@@ -1560,7 +1560,7 @@ export class ChannelSession {
           return this.requestHistory(roomId, undefined, false, { clearError: false, signal: follow, reportError: () => !follow.aborted });
       }).catch(() => {});
     return sent;
-  });
+  }, false);
 
   private async sendChat(roomId: string, text: string, files: DraftFile[], signal: AbortSignal | undefined, options: ChatOptions,
     preparation?: ChatAttachmentPreparation): Promise<void> {
