@@ -1,5 +1,5 @@
 //! A local monotonic coordinate for one source, paired with its own NTP clock.
-use super::{SourceClockReport, SourceReport};
+use super::SourceReport;
 use rtc_shared::time::SystemInstant;
 use std::{
     sync::{Arc, Mutex},
@@ -49,7 +49,12 @@ impl SourceTime {
     /// Correlate another SSRC of the same source through its sender report.
     /// Until the reference SSRC has a report, its arrival-based origin cannot
     /// establish a relationship with another independently randomized RTP clock.
-    pub fn incoming_layer(&self, timestamp: u32, report: &SourceClockReport) -> Option<Self> {
+    pub fn incoming_layer(&self, timestamp: u32, reports: &SourceReport) -> Option<Self> {
+        if matches!(&*self.clock, Clock::Incoming { report, .. } if Arc::ptr_eq(report, reports)) {
+            // Rebuilding the input on the same SSRC must keep advancing its RTP anchor.
+            return Some(self.clone());
+        }
+        let report = reports.lock().unwrap().as_ref()?.0.clone();
         let origin = self.ntp(self.epoch)?;
         let delta = report.ntp_time.wrapping_sub(origin) as i64;
         let elapsed =
@@ -101,12 +106,12 @@ impl SourceTime {
                 let report = report.lock().unwrap();
                 let (sr, projected) = report.as_ref()?;
                 let ticks = signed_nanos(at, anchored) * 90_000 / 1_000_000_000;
-                let rtp = timestamp.wrapping_add(ticks as u32);
-                let delta = rtp.wrapping_sub(sr.rtp_time) as i32 as i64;
+                // Unwrap only the nearby RTP anchor and sender report. The requested
+                // source Instant can be hours away (e.g. the epoch for a new RID).
+                let delta = i128::from(timestamp.wrapping_sub(sr.rtp_time) as i32) + ticks;
                 Some((
-                    advance(*projected, delta, 90_000),
-                    sr.ntp_time
-                        .wrapping_add(((i128::from(delta) << 32) / 90_000) as u64),
+                    advance(*projected, i64::try_from(delta).ok()?, 90_000),
+                    sr.ntp_time.wrapping_add(((delta << 32) / 90_000) as u64),
                 ))
             }
         }
@@ -120,7 +125,11 @@ pub(super) fn signed_nanos(at: Instant, anchor: Instant) -> i128 {
     }
 }
 pub(crate) fn advance(at: Instant, ticks: i64, rate: u64) -> Instant {
-    let elapsed = Duration::from_nanos(ticks.unsigned_abs() * 1_000_000_000 / rate);
+    let magnitude = ticks.unsigned_abs();
+    let elapsed = Duration::new(
+        magnitude / rate,
+        ((magnitude % rate) * 1_000_000_000 / rate) as u32,
+    );
     if ticks >= 0 {
         at + elapsed
     } else {
@@ -131,13 +140,16 @@ pub(crate) fn advance(at: Instant, ticks: i64, rate: u64) -> Instant {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::SourceClockReport;
     #[test]
     fn remote_clock_keeps_source_ntp_across_wrap_and_static_idr_without_wall_sync() {
         let epoch = Instant::now();
         let report: SourceReport = Default::default();
         let rtp = u32::MAX - 8_999;
         let source = SourceTime::incoming(epoch, rtp, report.clone());
-        let second = source.presentation(rtp.wrapping_add(9_000));
+        let rebuilt = source.incoming_layer(rtp, &report).unwrap();
+        assert!(Arc::ptr_eq(&source.clock, &rebuilt.clock));
+        let second = rebuilt.presentation(rtp.wrapping_add(9_000));
         assert_eq!(second - epoch, Duration::from_millis(100));
         assert_eq!(source.ntp(second), None);
         // Deliberately unrelated to this machine's wall clock; arriving late
@@ -159,6 +171,35 @@ mod tests {
     }
 
     #[test]
+    fn joining_layer_keeps_source_time_after_long_running_reference() {
+        let epoch = Instant::now();
+        let ntp = 100_000u64 << 32;
+        let first_rtp = 0xffff_0000u32;
+        let report: SourceReport = Default::default();
+        let source = SourceTime::incoming(epoch, first_rtp, report.clone());
+        let mut input = source.clone();
+        // Advance in unambiguous steps across several 32-bit wraps.
+        for hour in 1u64..=72 {
+            let seconds = hour * 3600;
+            let at = epoch + Duration::from_secs(seconds);
+            let rtp = first_rtp.wrapping_add((seconds * 90_000) as u32);
+            assert_eq!(input.presentation(rtp), at);
+            let current_ntp = ntp.wrapping_add(seconds << 32);
+            *report.lock().unwrap() = Some((
+                SourceClockReport { ssrc: 1, ntp_time: current_ntp, rtp_time: rtp },
+                at,
+            ));
+            let other = SourceClockReport { ssrc: 2, ntp_time: current_ntp, rtp_time: 78_000 };
+            let other = Arc::new(Mutex::new(Some((other, at))));
+            let layer = source.incoming_layer(87_000, &other).unwrap();
+            if hour == 7 {
+                input = source.incoming_layer(rtp, &report).unwrap();
+            }
+            assert_eq!(layer.presentation(87_000), at + Duration::from_millis(100));
+        }
+    }
+
+    #[test]
     fn simulcast_layers_share_source_time_despite_independent_rtp_origins() {
         let epoch = Instant::now();
         let report: SourceReport = Default::default();
@@ -170,6 +211,7 @@ mod tests {
             ntp_time: ntp + (1u64 << 31),
             rtp_time: layer_rtp,
         };
+        let layer_report = Arc::new(Mutex::new(Some((layer_report, epoch))));
         assert!(source.incoming_layer(layer_rtp, &layer_report).is_none());
         *report.lock().unwrap() = Some((
             SourceClockReport {

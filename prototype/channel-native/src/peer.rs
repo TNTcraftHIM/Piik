@@ -3355,17 +3355,7 @@ impl Driver {
                                     continue;
                                 }
                                 let next_time = match &time {
-                                    Some(root) => {
-                                        let report = layer
-                                            .report
-                                            .lock()
-                                            .unwrap()
-                                            .as_ref()
-                                            .map(|(sr, _)| sr.clone());
-                                        report.as_ref().and_then(|sr| {
-                                            root.incoming_layer(packet.header.timestamp, sr)
-                                        })
-                                    }
+                                    Some(root) => root.incoming_layer(packet.header.timestamp, &layer.report),
                                     None => track
                                         .presentation(packet.header.timestamp, packet_ssrc)
                                         .map(|at| {
