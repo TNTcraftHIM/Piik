@@ -133,6 +133,16 @@ impl RoomRecipient {
         self.can.contains(&Permission::Manage)
     }
 
+    pub(crate) fn transits_bytes(&self) -> bool {
+        self.files
+            .iter()
+            .any(|file| file.upstream.is_some() && !file.downstream.is_empty())
+            || self
+                .watch_bytes
+                .iter()
+                .any(|plan| plan.upstream.is_some() && !plan.downstream.is_empty())
+    }
+
     /// This session receives or supplies the bytes of a file or of a watched video.
     pub(crate) fn receives_or_supplies_bytes(&self, session: Uuid) -> bool {
         self.files.iter().any(|plan| plan.receiving || plan.source_id == Some(session))
