@@ -3,14 +3,14 @@ set -Eeuo pipefail
 umask 022
 
 if [ "$#" -ne 1 ]; then
-  printf 'usage: PIIK_PUBLIC_ORIGIN=https://share.example.com %s /opt/piik/uploads/<release>.release.json\n' "$0" >&2
+  printf 'usage: PIIK_PUBLIC_ORIGIN=https://share.example.com %s /opt/piik3/uploads/<release>.release.json\n' "$0" >&2
   exit 2
 fi
 
-upload_root='/opt/piik/uploads'
-release_root='/opt/piik/releases'
-current='/opt/piik/current'
-lock='/opt/piik/deploy.lock'
+upload_root='/opt/piik3/uploads'
+release_root='/opt/piik3/releases'
+current='/opt/piik3/current'
+lock='/opt/piik3/deploy.lock'
 public_origin="${PIIK_PUBLIC_ORIGIN:-}"
 descriptor="$(realpath -e -- "$1")"
 stage=''
@@ -116,7 +116,7 @@ recover() {
   trap - ERR HUP INT TERM EXIT
   set +e
   if [ "$cutover_phase" = switching ]; then
-    systemctl stop piik.service || ok=0
+    systemctl stop piik3.service || ok=0
     if [ "$(readlink -f -- "$current" 2>/dev/null)" != "$old_release" ]; then
       link="${current}.recover-${release_id}-$$"
       if [ -e "$link" ] || [ -L "$link" ]; then
@@ -126,7 +126,7 @@ recover() {
       fi
     fi
     test "$(readlink -f -- "$current" 2>/dev/null)" = "$old_release" || ok=0
-    systemctl start piik.service || ok=0
+    systemctl start piik3.service || ok=0
     wait_for_health || ok=0
   fi
   rm -f -- "${current}.${release_id}-$$" "${current}.recover-${release_id}-$$" || ok=0
@@ -137,7 +137,7 @@ recover() {
   printf 'deployment_failed=%s phase=%s cleanup_ok=%s current=%s active=%s\n' \
     "$code" "$cutover_phase" "$ok" \
     "$(readlink -f -- "$current" 2>/dev/null || true)" \
-    "$(systemctl show piik.service -p ActiveState --value 2>/dev/null || true)" >&2
+    "$(systemctl show piik3.service -p ActiveState --value 2>/dev/null || true)" >&2
   if [ "$ok" -ne 1 ]; then
     exit 90
   fi
@@ -161,12 +161,12 @@ test -f "$artifact"
 test -f "$manifest"
 test "$(sha256sum "$artifact" | awk '{print $1}')" = "$artifact_sha"
 test "$(sha256sum "$manifest" | awk '{print $1}')" = "$manifest_sha"
-for service in piik nginx; do
+for service in piik3 nginx; do
   test "$(systemctl show "${service}.service" -p ActiveState --value)" = 'active'
   test "$(systemctl show "${service}.service" -p NRestarts --value)" = '0'
 done
 test -x "$old_release/piik-server"
-old_pid="$(systemctl show piik.service -p MainPID --value)"
+old_pid="$(systemctl show piik3.service -p MainPID --value)"
 test "$old_pid" -gt 1
 test "$(readlink -f "/proc/${old_pid}/exe")" = "$old_release/piik-server"
 
@@ -240,25 +240,25 @@ nginx_restarts="$(systemctl show nginx.service -p NRestarts --value)"
 cutover_since="$(date '+%Y-%m-%d %H:%M:%S')"
 cutover_start="$(date +%s%3N)"
 cutover_phase=switching
-systemctl stop piik.service
-test "$(systemctl show piik.service -p ActiveState --value)" = 'inactive'
+systemctl stop piik3.service
+test "$(systemctl show piik3.service -p ActiveState --value)" = 'inactive'
 ln -s "$release" "${current}.${release_id}-$$"
 mv -Tf "${current}.${release_id}-$$" "$current"
 test "$(readlink -f -- "$current")" = "$release"
 # From the start attempt onward the new Server may have written durable state.
 cutover_phase=starting
 release_owned=0
-systemctl start piik.service
+systemctl start piik3.service
 cutover_phase=postflight
 wait_for_health
 health_ready="$(date +%s%3N)"
 
-test "$(systemctl show piik.service -p ActiveState --value)" = 'active'
-test "$(systemctl show piik.service -p NRestarts --value)" = '0'
+test "$(systemctl show piik3.service -p ActiveState --value)" = 'active'
+test "$(systemctl show piik3.service -p NRestarts --value)" = '0'
 test "$(systemctl show nginx.service -p NRestarts --value)" = "$nginx_restarts"
 test "$(nft --stateless list ruleset | sha256sum | awk '{print $1}')" = "$firewall_before"
 test "$(readlink -f -- "$current")" = "$release"
-pid="$(systemctl show piik.service -p MainPID --value)"
+pid="$(systemctl show piik3.service -p MainPID --value)"
 test "$pid" -gt 1
 test "$(readlink -f "/proc/${pid}/cwd")" = "$release"
 test "$(curl -fsS --max-time 5 http://127.0.0.1:8787/healthz)" = 'piik-channel-prototype'
@@ -269,7 +269,7 @@ test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "$public_origin/$ma
 if [ "$old_asset" != "$main_asset" ]; then
   test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "$public_origin/$old_asset")" = '404'
 fi
-test -z "$(journalctl -u piik.service --since "$cutover_since" -p warning --no-pager --output=cat)"
+test -z "$(journalctl -u piik3.service --since "$cutover_since" -p warning --no-pager --output=cat)"
 
 asset_sha="$(curl --compressed -fsS --max-time 8 "$public_origin/$main_asset" | sha256sum | awk '{print $1}')"
 expected_asset_sha="$(awk -F'\t' -v path="web/$main_asset" '$3 == path { print $1 }' "$manifest")"

@@ -520,6 +520,6 @@ impl LiveHistoryRow {
             time: message.time,
         }
         .validate(true)?;
-        Ok(())
+        crate::conversation::admit_history_message(&self.message)
     }
 }

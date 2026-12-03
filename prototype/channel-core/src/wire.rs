@@ -333,9 +333,12 @@ impl Request {
             None => None,
             _ => return Err((None, "invalid_request_id")),
         };
-        if object.get("type").and_then(Value::as_str) == Some("conversation")
-            && frame_bytes > crate::conversation::CONVERSATION_FRAME_BYTES
-        {
+        let limit = match object.get("type").and_then(Value::as_str) {
+            Some("conversation") => Some(crate::conversation::CONVERSATION_FRAME_BYTES),
+            Some("observe_files") => Some(CHANNEL_MESSAGE_BYTES),
+            _ => None,
+        };
+        if limit.is_some_and(|limit| frame_bytes > limit) {
             return Err((request_id, "control_frame_too_large"));
         }
         let command: Command =
@@ -1038,14 +1041,22 @@ pub struct RoomCapabilities {
     pub attachments: bool,
 }
 
-pub const FILE_AVAILABILITY_LIMIT: usize =
-    crate::history::HISTORY_PAGE * crate::attachment::ATTACHMENT_LIMITS.max_attachments_per_message;
-
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FileAvailability {
     pub observation_id: Uuid,
     pub available: Vec<bool>,
+}
+
+#[cfg(test)]
+#[test]
+fn oversized_file_observation_fails_before_dispatch() {
+    let id = Uuid::from_u128(1);
+    let mut frame = serde_json::json!({"type":"observe_files","roomId":"r","requestId":"r","observationId":id,"keys":[[1,id]]}).to_string();
+    frame.push_str(&" ".repeat(CHANNEL_MESSAGE_BYTES - frame.len()));
+    assert!(Request::parse(&frame).is_ok());
+    frame.push(' ');
+    assert_eq!(Request::parse(&frame).err(), Some((Some("r".into()), "control_frame_too_large")));
 }
 
 #[cfg(test)]

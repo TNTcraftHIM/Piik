@@ -335,9 +335,11 @@ export class ChannelSession {
     complete: key => this.attachments.complete(key),
     failed: (key, code) => this.attachments.failed(key, code),
   });
-  readonly attachments = new ChannelAttachments(command => this.request(command), this.delivery,
+  readonly attachments = new ChannelAttachments(command => this.request(command).catch(error => {
+    if (command.type === "observe_files" && error instanceof Error && error.message === "control_frame_too_large") this.reportActionError(error);
+    throw error;
+  }), this.delivery,
     key => messageRemoved(this.readers.get(key.roomId)?.history.changes, key.messageSeq),
-    () => this.conversation.fileAvailabilityLimit(),
     key => this.readers.get(key.roomId)?.history.messages?.find(message => message.seq === key.messageSeq),
     (peer, roomId) => this.media.fileDataReady(peer, roomId));
 

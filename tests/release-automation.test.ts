@@ -280,7 +280,7 @@ describe("release automation", () => {
 
   it("accepts only a complete same-build package set before contacting GitHub", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-release-assets-"));
-    const version = "v1.0.0";
+    const version = "v3.0.0";
     const revision = "a".repeat(40);
     const run = () => spawnSync(process.execPath, [publisher, root, version, revision, "--dry-run"], { encoding: "utf8" });
     try {
@@ -295,19 +295,25 @@ describe("release automation", () => {
         if (server) writeFileSync(join(root, server.manifest), "manifest");
         else writeFileSync(join(root, `${artifact}.sha256`), `${sha(target)}  ${artifact}\n`);
       }
+      expect(run().stderr).toContain("every registered release target");
+      const sdk = `piik-text-participant-${version.slice(1)}.tgz`;
+      writeFileSync(join(root, sdk), "sdk");
+      writeFileSync(join(root, `${sdk}.sha256`), `${sha("sdk")}  ${sdk}\n`);
+      writeFileSync(join(root, "text-participant.release.json"), JSON.stringify({ schema: 2, version,
+        revision, target: "text-participant", artifact: sdk, artifactSha256: sha("sdk") }));
       const complete = run();
       expect(complete.status, complete.stderr).toBe(0);
-      expect(JSON.parse(complete.stdout).targets).toHaveLength(9);
-      expect(JSON.parse(complete.stdout).files).toBe(9);
+      expect(JSON.parse(complete.stdout).targets).toHaveLength(10);
+      expect(JSON.parse(complete.stdout).files).toBe(10);
       const androidDescriptor = join(root, "android-universal.release.json");
       const androidMetadata = readFileSync(androidDescriptor, "utf8");
       rmSync(androidDescriptor);
-      expect(run().stderr).toContain("every registered Server and App target");
+      expect(run().stderr).toContain("every registered release target");
       writeFileSync(androidDescriptor, androidMetadata);
       const checksum = join(root, "piik-app-windows-amd64.zip.sha256");
       const originalChecksum = readFileSync(checksum, "utf8");
       writeFileSync(checksum, "wrong checksum");
-      expect(run().stderr).toContain("App checksum file mismatch");
+      expect(run().stderr).toContain("Package checksum file mismatch");
       writeFileSync(checksum, originalChecksum);
       const path = join(root, "windows-amd64.release.json");
       const original = readFileSync(path, "utf8");

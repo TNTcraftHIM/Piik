@@ -9,6 +9,24 @@ shutdown come first; UI polish, terminal presentation and alternative views do
 not delay that delivery. Defects that also apply to published 2.x go to its
 maintenance line.
 
+## First public 3.0 release
+
+The release waits for the public contract, the major-version cutover and any
+confirmed blocking defect a maintainer can reproduce. Field checks, reports
+awaiting reproduction and planned features remain in Now or Next.
+
+- [ ] **Freeze the first public 3.0 contract.** Record same-major compatibility
+  for the documented Node SDK and preserve the published storage, configuration
+  and archive formats using their existing version counters. Keep overload
+  and unknown request outcomes with their protocol owners.
+  [Public compatibility](./standards/versioning.md#public-compatibility-promise)
+- [ ] **Cut over to 3.0.** Maintainers prepare a separate 3.0 deployment,
+  refuse recognized incompatible configuration at startup, publish the 2.x
+  pinning instructions and pin historical guides to the final 2.x revision.
+  Connect the Rust release jobs and align the homepage, help, downloads and
+  Demo with the published packages. End separate 2.x maintenance at the
+  accepted cutover. The owner reviews the first share on the candidate.
+
 ## Now
 
 ### Active work
@@ -124,20 +142,6 @@ maintenance line.
   is reachable, correlate the reported connection replacement, about every 22
   seconds, with receiver frame counters and the first flow-retirement event.
   Host capture and encoding continue during the cycle.
-- [ ] **Freeze the first public 3.0 contract.** Check the
-  [rule for extending interfaces](./standards/versioning.md#extending-interfaces)
-  against actual readers, writers and release storage fixtures. Complete
-  Browser/App mixed-version artifact acceptance before publication alongside
-  the SDK/Server controls.
-  Review remaining frame budgets and request admission independently of the
-  forwarding settings before the first public contract is frozen.
-  Complete artifact controls for the unknown
-  outcomes and baseline writer projections.
-  Confirm the [module and connection-pool owners](./standards/engineering.md#architecture-baseline)
-  and [public compatibility boundary](./standards/versioning.md#public-compatibility-promise).
-  Verify unknown request outcomes cannot confirm work in the selected Native,
-  Browser and SDK readers. [Adopted architecture](./adr/0016-shared-rust-core.md) ·
-  [Design review](./research/clean-room-design-review.md)
 - [ ] **Remaining ownership reductions.** Preserve platform queue retirement
   semantics and the destination writer's validation when sharing their owners.
   Review a full byte-tree wire change only with its concrete ownership benefit
@@ -332,17 +336,6 @@ maintenance line.
   a full Server from a Vercel-hosted frontend that still needs an external Server,
   and its [Fly.io candidate](./deployment.md#flyio-candidate) lists what
   acceptance requires.
-- [ ] **Accept the unified 3.0 sharing experience.** Review the optional
-  screen-centred view with the owner and repeat the first share on the release
-  candidate. At integration, resolve main CI against the Rust release jobs and
-  align the homepage, public source links, Pages guides, latest downloads and
-  Demo with the published version. Pin historical 2.x references at the final
-  2.x revision.
-  Publish the 2.x pinning guidance and verify clear startup refusal for recognized
-  incompatible configuration before changing the default major
-  ([evidence](./research/container-tags.md)).
-  End separate 2.x maintenance at the accepted 3.0 cutover. Decide
-  separately whether to offer a short room-code locator.
 - [ ] **3.0 playable-route improvement.** Define when a sustained limit warrants
   replacing a playable upstream and what proof of benefit the current switch
   owner needs. Account for disruption on a rejected trial and delayed natural
@@ -459,6 +452,8 @@ maintenance line.
   owns alternatives and tradeoffs.
 
 ## Parked Product Work
+
+A short room-code locator remains a separate product decision.
 
 - **First-Join pacing.** Reopen only on an observed admission burst that closes a room writer; review
   the directory visibility and synchronization contract before adding a queue.

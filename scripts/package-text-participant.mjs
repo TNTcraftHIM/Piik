@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { writeChannelWebLicenseNotices } from "./package-licenses.mjs";
+import { sha256 } from "./package-files.mjs";
 import { buildVersion } from "./release-version.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -18,7 +19,7 @@ const revision = git("rev-parse", "HEAD");
 const productVersion = buildVersion(root, revision);
 const dirty = Boolean(git("status", "--porcelain"));
 const version = productVersion === "development" ? `0.0.0-development.${revision}` : productVersion.slice(1);
-const { devDependencies, engines, license } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const { devDependencies, license } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const dependencies = { ws: devDependencies.ws, zod: devDependencies.zod };
 execFileSync(process.execPath, [join(root, browser, "build.mjs")], {
   cwd: root, stdio: "inherit", windowsHide: true,
@@ -65,11 +66,11 @@ try {
   writeFileSync(join(staging, "package.json"), JSON.stringify({
     name: "piik-text-participant",
     version,
-    description: "Internal Piik 3.0 beta text participant for Node.js",
+    description: "Piik text participant SDK for Node.js",
     private: true,
     type: "module",
     license,
-    engines,
+    engines: { node: ">=24.0.0" },
     exports: { ".": { types: `./${entry}.d.ts`, import: `./${entry}.js` } },
     dependencies,
     piikBuild: { version: productVersion, revision, dirty },
@@ -79,6 +80,12 @@ try {
   execFileSync(process.execPath, [npm, "pack", "--ignore-scripts", "--pack-destination", output], {
     cwd: staging, stdio: "inherit", windowsHide: true,
   });
+  const artifact = `piik-text-participant-${version}.tgz`;
+  const artifactSha256 = sha256(join(output, artifact));
+  writeFileSync(join(output, `${artifact}.sha256`), `${artifactSha256}  ${artifact}\n`);
+  writeFileSync(join(output, "text-participant.release.json"), JSON.stringify({
+    schema: 2, version: productVersion, revision, target: "text-participant", artifact, artifactSha256,
+  }, null, 2) + "\n");
 } finally {
   rmSync(staging, { recursive: true, force: true });
 }

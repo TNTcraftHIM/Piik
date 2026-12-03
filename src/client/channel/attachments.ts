@@ -11,7 +11,7 @@ import { MAX_ATTACHMENT_NAME_CODE_POINTS } from "../../shared/core-limits";
 import { inlineImageFile, prepareInlineImage } from "./image-preview";
 import { openTransferStorage, type TransferStorage } from "./transfer-storage";
 
-export const attachmentLimitsSchema = z.object({ maxFileBytes: z.number().positive(), maxAttachmentsPerMessage: z.number().positive(), maxRetainedBytes: z.number().positive(), maxRetainedFiles: z.number().positive(), maxInlineImageBytes: z.number().int().positive(), maxInlineImageEdge: z.number().int().positive() });
+export const attachmentLimitsSchema = z.object({ maxFileBytes: z.number().positive(), maxRetainedBytes: z.number().positive(), maxRetainedFiles: z.number().positive(), maxInlineImageBytes: z.number().int().positive(), maxInlineImageEdge: z.number().int().positive() });
 export type AttachmentLimits = z.infer<typeof attachmentLimitsSchema>;
 export interface DraftFile { id: string; file: File }
 export interface PreparedFile extends DraftFile { attachment: ChannelAttachment; inlineImage?: ImageRendition }
@@ -62,7 +62,7 @@ export class ChannelAttachments implements FileOwner {
   private plans: ChannelFilePlan[] = [];
   private rooms: ChannelRoom[] = [];
   private availability = new VisibleFileAvailability(() => this.rooms, command => this.command(command),
-    () => this.changed(), key => this.messageRemoved(key), () => this.observationLimit());
+    () => this.changed(), key => this.messageRemoved(key));
   private sources = new Map<string, Source>();
   private scope: FileScope | null = null;
   private store: FileStore | null = null;
@@ -78,7 +78,6 @@ export class ChannelAttachments implements FileOwner {
   constructor(private command: (command: ChannelCommand) => Promise<void>,
     private delivery: FileDelivery,
     private messageRemoved: (key: Pick<ChannelFileKey, "roomId" | "messageSeq">) => boolean = () => false,
-    private observationLimit: () => number = () => 0,
     private confirmedMessage?: (key: ChannelFileKey) => ChannelMessage | undefined,
     private fileDataReady: (peer: string, roomId: string) => boolean = () => false) {}
 
@@ -456,20 +455,26 @@ export class ChannelAttachments implements FileOwner {
     const module = await this.module(), limits = attachmentLimitsSchema.parse(JSON.parse(module.attachment_limits()));
     preparation.throwIfAborted();
     // Validate upload metadata before reading and hashing the files.
-    if (files.length > limits.maxAttachmentsPerMessage || files.some(entry => entry.file.size > limits.maxFileBytes
+    if (files.some(entry => entry.file.size > limits.maxFileBytes
       || Array.from(entry.file.name).length > MAX_ATTACHMENT_NAME_CODE_POINTS)) throw new Error("invalid_attachments");
     const prepared: PreparedFile[] = [];
     let inlineBytes = 0;
     const totalBytes = files.reduce((total, entry) => total + entry.file.size, 0);
     let hashedBytes = 0, reportedPercent = 0;
-    const mediaTypes = await Promise.all(files.map(async ({ file }) => {
-      const detected = module.attachment_media_type(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
-      if (canPreviewImage(detected)) return detected;
-      const declared = attachmentMediaTypeSchema.safeParse(file.type.split(";", 1)[0].trim());
-      return declared.success && !canPreviewImage(declared.data) ? declared.data : "application/octet-stream";
-    }));
-    preparation.throwIfAborted();
-    let remainingImages = mediaTypes.filter(canPreviewImage).length;
+    const mediaTypes: string[] = [];
+    let remainingImages = 0;
+    for (const { file } of files) {
+      const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+      preparation.throwIfAborted();
+      const detected = module.attachment_media_type(bytes);
+      if (canPreviewImage(detected)) {
+        mediaTypes.push(detected);
+        remainingImages++;
+      } else {
+        const declared = attachmentMediaTypeSchema.safeParse(file.type.split(";", 1)[0].trim());
+        mediaTypes.push(declared.success && !canPreviewImage(declared.data) ? declared.data : "application/octet-stream");
+      }
+    }
     for (const [index, entry] of files.entries()) {
       let hash: AttachmentHash | null = new module.AttachmentHash();
       try {

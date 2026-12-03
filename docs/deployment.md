@@ -23,7 +23,7 @@ outside the cutover window. See [nft output options](https://netfilter.org/proje
 On the Server host, use the command for your deployment. The example systemd service runs as `piik`.
 
 ```sh
-sudo -u piik env PIIK_CHANNEL_DATA_DIR=/var/lib/piik /opt/piik/current/piik-server owner-link
+sudo -u piik env PIIK_CHANNEL_DATA_DIR=/var/lib/piik3 /opt/piik3/current/piik-server owner-link
 ```
 
 For the example Compose deployment, run this from the repository root.
@@ -159,7 +159,7 @@ native server binary (or linux/arm64 with `--arch arm64`) from that exact revisi
 full revision, emits a runtime archive plus path/size/SHA-256 manifest and release descriptor, and
 extracts its own artifact to verify it. The archive contains
 `piik-server`, `web/`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`, and `REVISION`. Upload
-the archive, manifest, and descriptor together to `/opt/piik/uploads`.
+the archive, manifest, and descriptor together to `/opt/piik3/uploads`.
 ARM64 file names include `-linux-arm64` after the revision; x64 names stay
 unchanged. The deployment wrapper rejects a package for another host architecture.
 
@@ -292,6 +292,23 @@ The Rust Server provides a [one-shot operator check](../prototype/channel-server
 and one non-blocking startup notice for released builds. Checks fetch metadata
 only; they do not install an update, replace files or interrupt a running share.
 
+## Keep 2.x And 3.0 Installations Separate
+
+For a 2.x installation, keep using the [v2.8.1 release](https://github.com/TNTcraftHIM/Piik/releases/tag/v2.8.1)
+and its matching configuration. If an older Compose file or local override
+uses a floating image, set `PIIK_IMAGE=ghcr.io/tntcrafthim/piik:v2.8.1` in
+that installation before pulling again. Keep its existing project, volumes,
+environment file, and data. Back up persistent state before switching the
+public address.
+
+Install 3.0 with fresh data and the matching App and Server packages. The 3.0
+Compose project is `piik3` and mounts its own volumes. The systemd example
+installs as `piik3.service`, with environment in `/etc/piik3/piik.env`, releases
+under `/opt/piik3`, and data under `/var/lib/piik3`. Both examples default to
+TCP port 8787, so stage on a separate host or choose nonconflicting ports if
+the 2.x service is still running. The atomic wrapper below updates an
+existing 3.0 systemd service after its first installation.
+
 ## Atomic Cutover
 
 The wrapper requires an already running packaged Rust release and the service
@@ -303,7 +320,7 @@ Run the tracked server entry with the uploaded descriptor:
 ```sh
 sudo env PIIK_PUBLIC_ORIGIN=https://share.example.com \
   bash /path/to/repository/deploy/release-server.sh \
-  /opt/piik/uploads/piik-<revision>.release.json
+  /opt/piik3/uploads/piik-<revision>.release.json
 ```
 
 The wrapper:
@@ -315,7 +332,7 @@ The wrapper:
 3. extracts to a new release directory and verifies every file hash and size;
 4. verifies the executable, bundled frontend and required runtime libraries;
 5. proves the old and new releases share no regular-file inode;
-6. atomically switches `/opt/piik/current`, starts the service, and polls
+6. atomically switches `/opt/piik3/current`, starts the service, and polls
    bounded local/public health; and
 7. restores the prior service on cutover failure until the new Server start is attempted.
 

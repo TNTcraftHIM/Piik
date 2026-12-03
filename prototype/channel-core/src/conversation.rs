@@ -638,6 +638,52 @@ impl ConversationAddress {
     }
 }
 
+/// A confirmed row must remain readable after allowed edits, reactions and room copies.
+/// Size the actual one-row history envelope, including its two levels of request IDs.
+pub(crate) fn admit_history_message(stored: &StoredMessage) -> Result<(), &'static str> {
+    use crate::history::{Mention, MESSAGE_MENTION_LIMIT, MESSAGE_TEXT_CHARS};
+    use crate::wire::{Command, Request, ID_BYTES};
+
+    let mut row = stored.clone();
+    let id = Uuid::from_u128(1);
+    // NUL has a six-byte JSON escape. Each legal mention needs at least two
+    // text units, with the latest possible offsets giving the longest integers.
+    let prefix = MESSAGE_TEXT_CHARS - 2 * MESSAGE_MENTION_LIMIT;
+    row.message.text = "\0".repeat(prefix) + &"@\0".repeat(MESSAGE_MENTION_LIMIT);
+    row.message.mentions = (0..MESSAGE_MENTION_LIMIT).map(|i| {
+        let start = prefix + 2 * i;
+        Mention { user_id: id, start, end: start + 2 }
+    }).collect();
+    row.message.edited_at = Some(u64::MAX);
+    row.message.archived_author_name = Some("\0".repeat(crate::MEMBER_NAME_UTF16_LIMIT));
+    if let Some(reply) = &mut row.message.reply {
+        // Stored references are hydrated from the current target on each read.
+        *reply = crate::history::MessageReply::from_original(
+            reply.seq, id, &row.message.text, row.message.archived_author_name.clone(), false,
+        );
+        reply.edited_at = Some(u64::MAX);
+    }
+    row.reactions.revision = u64::MAX;
+    row.reactions.counts = INTERACTION_REACTIONS.iter().map(|key| ((*key).into(), u64::MAX)).collect();
+
+    let longest_id = "\0".repeat(ID_BYTES);
+    let reply = ConversationReply {
+        address: ConversationAddress {
+            room_id: longest_id.clone(), binding_id: id, sender: id, recipient: id,
+            request_id: longest_id.clone(),
+        },
+        body: WriterBody::Record(ConversationRecord::HistoryPage {
+            parts: vec![HISTORY_INLINE_IMAGES.into()], messages: vec![row],
+            has_more: false, oldest_seq: Some(u64::MAX), before: Some(u64::MAX),
+        }),
+    };
+    let packet = ConversationPacket::from_message(&reply)?;
+    let frame = Request { request_id: Some(longest_id), command: Command::Conversation { packet } };
+    let bytes = serde_json::to_vec(&frame).map_err(|_| "invalid_conversation")?;
+    if bytes.len() > CONVERSATION_FRAME_BYTES { return Err("control_frame_too_large"); }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,6 +714,63 @@ mod tests {
         assert!(decode_control(&vec![0; CONTROL_FRAME_BYTES + 1]).is_err());
     }
     #[test]
+    fn attachment_request_that_fits_must_still_allow_history_after_edits() {
+        use crate::history::{ConfirmationInput, MessageDraft};
+        let mut request = request();
+        let mut attachments = Vec::new();
+        let descriptor = AttachmentDescriptor {
+            id: Uuid::new_v4(), name: "a".repeat(crate::attachment::ATTACHMENT_NAME_CHARS),
+            size: 1, media_type: "application/octet-stream".into(), sha256: "a".repeat(64),
+        };
+        let encoded = |request: &ConversationRequest| {
+            let packet = ConversationPacket::from_message(request).unwrap();
+            serde_json::to_vec(&crate::wire::Command::Conversation { packet }).unwrap().len()
+        };
+        request.command = ConversationCommand::Chat {
+            nonce: "send".into(), text: String::new(), attachments: vec![],
+            mentions: vec![], reply: None, inline_images: Default::default(),
+        };
+        let empty = encoded(&request);
+        let each = serde_json::to_vec(&descriptor).unwrap().len() + 1; // array separator
+        for _ in 0..(CONVERSATION_FRAME_BYTES - empty) / each {
+            attachments.push(AttachmentDescriptor { id: Uuid::new_v4(), ..descriptor.clone() });
+        }
+        let ConversationCommand::Chat { attachments: sent, .. } = &mut request.command else { unreachable!() };
+        sent.clone_from(&attachments);
+        assert!(encoded(&request) <= CONVERSATION_FRAME_BYTES);
+        let draft = MessageDraft::new(Uuid::new_v4(), "send".into(), String::new(), attachments,
+            Default::default(), vec![], None, 1).unwrap();
+        assert!(matches!(draft.prepare_confirmation(ConfirmationInput::New { last_seq: 0, reply: None }),
+            Err("control_frame_too_large")));
+
+        // Find the largest prefix admitted without a reply. Its unhydrated
+        // reference is tiny on disk, but the target may later be edited/copied.
+        let mut row = crate::backup::LiveHistoryRow {
+            nonce: "archive".into(),
+            message: StoredMessage {
+                message: ChatMessage {
+                    seq: 2, id: Uuid::new_v4(), user_id: draft.user_id, time: 1,
+                    text: String::new(), mentions: vec![], reply: None, edited_at: None,
+                    archived_author_name: None, attachments: draft.attachments, inline_images: Default::default(),
+                },
+                reactions: MessageReactions::default(),
+            },
+        };
+        let descriptors = std::mem::take(&mut row.message.message.attachments);
+        let (mut fits, mut exceeds) = (0, descriptors.len());
+        while exceeds - fits > 1 {
+            let count = (fits + exceeds) / 2;
+            row.message.message.attachments = descriptors[..count].to_vec();
+            if admit_history_message(&row.message).is_ok() { fits = count; } else { exceeds = count; }
+        }
+        row.message.message.attachments = descriptors[..fits].to_vec();
+        assert!(row.validate().is_ok());
+        row.message.message.reply = Some(crate::history::MessageReply::reference(1, false));
+        assert_eq!(row.validate(), Err("control_frame_too_large"));
+
+    }
+
+    #[test]
     fn worst_legal_message_reactions_and_history_fit_actual_conversation_frames() {
         use crate::history::{MESSAGE_MENTION_LIMIT, MESSAGE_TEXT_CHARS, REPLY_TEXT_UTF16_LIMIT};
         use crate::wire::ID_BYTES;
@@ -676,9 +779,9 @@ mod tests {
         request.address.room_id = "\0".repeat(ID_BYTES);
         request.address.request_id = "\0".repeat(ID_BYTES);
         use base64ct::{Base64, Encoding};
-        let mut image = vec![0; crate::ATTACHMENT_LIMITS.max_inline_image_bytes / 8];
+        let mut image = vec![0; crate::ATTACHMENT_LIMITS.max_inline_image_bytes / 9];
         image[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
-        let attachments: Vec<_> = (0..8)
+        let attachments: Vec<_> = (0..9)
             .map(|_| AttachmentDescriptor {
                 id: Uuid::new_v4(),
                 name: "\u{10ffff}".repeat(crate::attachment::ATTACHMENT_NAME_CHARS),
@@ -777,6 +880,14 @@ mod tests {
             if stored.reactions == message.reactions)
         );
 
+        let confirmation_bytes = bytes.len();
+        let live = ConversationReply {
+            address: receipt.address.clone(),
+            body: WriterBody::Notice(ConversationRecord::LiveMessage { message: message.message.clone() }),
+        };
+        let packet = ConversationPacket::from_message(&live).unwrap();
+        let live_bytes = serde_json::to_vec(&crate::wire::Command::Conversation { packet }).unwrap().len();
+
         // Read through the byte-bounded page owner, including an oversized
         // first row. It keeps the accepted large message reachable on its own page.
         let mut page = crate::history::HistoryPage::new(true);
@@ -796,6 +907,7 @@ mod tests {
         for reply in replies {
             let packet = ConversationPacket::from_message(&reply).unwrap();
             let bytes = serde_json::to_vec(&crate::wire::Command::Conversation { packet }).unwrap();
+            assert!(bytes.len() >= confirmation_bytes && bytes.len() >= live_bytes);
             assert!(bytes.len() <= CONVERSATION_FRAME_BYTES);
         }
     }

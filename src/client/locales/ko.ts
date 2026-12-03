@@ -184,7 +184,6 @@ export const ko = {
   "room.entry.unlistedNote": "방 비밀번호를 입력하거나 소유자에게 비밀번호 없는 초대 링크 전체를 요청하세요.",
   "room.entry.back": "방 목록으로",
   "room.relay.defaultLimit": "직접 전송 대상 수",
-  "conversation.attachmentLimit": "메시지당 파일을 최대 {max}개까지 첨부할 수 있어요.",
   "conversation.attachmentSizeLimit": "파일이 너무 커서 처리할 수 없어요.",
   "conversation.sendFailed": "이전 메시지의 전송을 확인하지 못했어요.",
   "conversation.preparationCancelled": "첨부 파일 준비를 취소했어요.",

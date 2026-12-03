@@ -22,7 +22,7 @@ and the [published 2.x contract](#published-2x).
 
 Do not reset storage or authorization counters at the first public release:
 resetting them for visual consistency can invalidate data or stale-work fences.
-The private tooling-only npm package carries no independent product version.
+The private repository tooling package carries no independent product version. The Node text participant SDK uses the Piik product version.
 Local test candidates may set an explicit prerelease version in
 `PIIK_BUILD_VERSION`. This prerelease build identity does not declare a public
 release: stable-tag selection and publication remain stable-only. The handshake
@@ -56,7 +56,12 @@ storage identity when its representation changes and explain any required reset.
 
 The protected surface is documented App/Server startup and configuration, room
 and invitation behavior, persisted authority, and the Browser/Server/App
-interfaces needed for established sharing and viewing. Internal Rust/TypeScript
+interfaces needed for established sharing and viewing. Starting with stable 3.0,
+the documented package-root API of the Node text participant SDK is also protected.
+Within a public major, preserve documented imports, calls, result shapes,
+event meanings and ordinary participant authority. SDK-to-site connections
+follow the existing product handshake and interface extension rules.
+Internal Rust/TypeScript
 symbols, capture sidecar details within a matched bundle, and undocumented
 diagnostic fields are not separately supported public APIs.
 
@@ -210,7 +215,8 @@ mirror rules. [Android build instructions](../../mobile/README.md#signed-release
 own signing input and installation details.
 
 Public Release attachments contain the App ZIPs/APK and Server runtime archives
-for the registered package targets.
+for the registered package targets. Starting with stable 3.0, they also contain
+`piik-text-participant-<version>.tgz` for Node.js.
 Package descriptors (`.release.json`), file manifests (`.manifest.tsv`)
 and standalone `.sha256` files stay in the local output and CI artifacts as
 build and deployment inputs; publishers validate them and do not upload them to

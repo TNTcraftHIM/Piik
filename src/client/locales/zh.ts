@@ -235,7 +235,6 @@ export const zh = {
   "room.entry.unlistedNote": "输入房间密码，或向房主索取完整的免密邀请链接。",
   "room.entry.back": "返回房间总览",
   "room.relay.defaultLimit": "直连接收端上限",
-  "conversation.attachmentLimit": "每条消息最多附带 {max} 个文件。",
   "conversation.attachmentSizeLimit": "文件过大，无法处理。",
   "conversation.preparingAttachments": "正在准备文件",
   "conversation.cancelAttachmentPreparation": "取消文件准备",

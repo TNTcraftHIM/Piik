@@ -237,7 +237,6 @@ export const en: Record<CopyKey, string> = {
   "room.entry.unlistedNote": "Enter the room password, or ask the owner for a complete password-free invitation.",
   "room.entry.back": "Back to rooms",
   "room.relay.defaultLimit": "Direct recipients",
-  "conversation.attachmentLimit": "Add up to {max} files per message.",
   "conversation.attachmentSizeLimit": "This file is too large to process.",
   "conversation.preparingAttachments": "Preparing files",
   "conversation.cancelAttachmentPreparation": "Cancel file preparation",

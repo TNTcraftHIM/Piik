@@ -8,10 +8,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-// Maximum distinct live attachment registrations retained by one room.
-// Holders and receivers of the same message attachment share one registration.
-pub(crate) const FILE_REGISTRATION_LIMIT: usize = 1000;
-
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileKey {
@@ -76,9 +72,6 @@ impl FileRoom {
                 .is_none_or(|file| file.holders.is_empty())
         {
             return Err("attachment_unavailable");
-        }
-        if !self.files.contains_key(&key) && self.files.len() >= FILE_REGISTRATION_LIMIT {
-            return Err("file_sources_full");
         }
         let file = self.files.entry(key).or_insert_with(|| File {
             author_id,
@@ -279,6 +272,35 @@ mod tests {
             limits,
         );
     }
+    #[test]
+    fn live_offers_follow_withdrawal_membership_and_history() {
+        let [author, copy, reader] = [1, 2, 3].map(Uuid::from_u128);
+        let mut files = FileRoom::default();
+        let attachment = AttachmentDescriptor {
+            id: Uuid::from_u128(10),
+            name: "file.bin".into(),
+            size: 3,
+            media_type: "application/octet-stream".into(),
+            sha256: crate::attachment::sha256_hex(b"abc"),
+        };
+        for seq in 1..=1001 {
+            files.install(author, seq, author, attachment.clone(), true).unwrap();
+        }
+        files.install(copy, 1001, author, attachment.clone(), true).unwrap();
+        files.install(reader, 1001, author, attachment.clone(), false).unwrap();
+
+        files.remove(author, 1, attachment.id, true);
+        files.remove(author, 1001, attachment.id, true);
+        assert!(files.remove_messages(1, 1).is_empty());
+        assert_eq!(files.remove_messages(2, 500), [author].into());
+
+        files.reconcile(&[copy, reader].into(), None);
+        assert!(files.remove_messages(501, 1000).is_empty());
+        assert_eq!(files.remove_messages(1001, 1001), [copy, reader].into());
+        assert!(files.remove_messages(1001, 1001).is_empty());
+        assert_eq!(files.install(reader, 1001, author, attachment, false), Err("attachment_unavailable"));
+    }
+
     #[test]
     fn ending_a_transfer_wakes_the_other_rooms_displaced_file_branch_once() {
         use super::*;

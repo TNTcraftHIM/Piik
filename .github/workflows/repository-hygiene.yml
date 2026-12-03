@@ -409,6 +409,19 @@ jobs:
           PIIK_BUILD_VERSION: ${{ steps.release.outputs.version }}
           PIIK_BUILD_REVISION: ${{ github.sha }}
           VITE_PIIK_REVISION: ${{ github.sha }}
+      - name: Upload verified shared Web
+        if: >-
+          steps.release.outputs.publish == 'true' ||
+          (github.event_name == 'workflow_dispatch' && inputs.app_checks == true)
+        uses: actions/upload-artifact@v7
+        with:
+          name: piik-web-${{ github.sha }}
+          path: |
+            build/channel-web
+            build/channel-web.build.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
 
   release-server:
     needs: validate
@@ -446,11 +459,20 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
+      - name: Download verified shared Web
+        uses: actions/download-artifact@v8
+        with:
+          name: piik-web-${{ github.sha }}
+          path: ${{ runner.temp }}/shared-web
       - name: Install Rust packaging tools
         run: |
-          rustup toolchain install 1.91.0 --profile minimal --target wasm32-unknown-unknown
-          cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
+          rustup toolchain install 1.91.0 --profile minimal
           cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
+      - name: Install WebAssembly tools for the Text SDK
+        if: matrix.os == 'linux' && matrix.arch == 'amd64' && needs.validate.outputs.publish == 'true'
+        run: |
+          rustup target add --toolchain 1.91.0 wasm32-unknown-unknown
+          cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
       - name: Install static Server toolchain
         if: matrix.os == 'linux'
         run: |
@@ -464,12 +486,14 @@ jobs:
         run: >-
           node scripts/package-server-release.mjs "$RUNNER_TEMP/server-release"
           --os "${{ matrix.os }}" --arch "${{ matrix.arch }}"
+          --web "$RUNNER_TEMP/shared-web/channel-web"
           --container-image "piik-candidate:$GITHUB_SHA-${{ matrix.arch }}"
       - name: Package Windows Server release
         if: matrix.os == 'windows'
         run: >-
           node scripts/package-server-release.mjs "$RUNNER_TEMP/server-release"
           --os "${{ matrix.os }}" --arch "${{ matrix.arch }}"
+          --web "$RUNNER_TEMP/shared-web/channel-web"
       - name: Check the container and deployment recipe
         if: matrix.os == 'linux'
         run: npm run check:container -- "piik-candidate:$GITHUB_SHA-${{ matrix.arch }}" "$GITHUB_SHA"
@@ -484,6 +508,9 @@ jobs:
           path: ${{ runner.temp }}/piik-container-${{ matrix.arch }}.tar
           if-no-files-found: error
           retention-days: 14
+      - name: Package the Node text participant SDK once
+        if: matrix.os == 'linux' && matrix.arch == 'amd64' && needs.validate.outputs.publish == 'true'
+        run: npm run package:text-participant -- "$RUNNER_TEMP/server-release"
       - name: Upload Server release
         uses: actions/upload-artifact@v7
         with:
@@ -536,10 +563,14 @@ jobs:
           cache: false
       - name: Install dependencies
         run: npm ci
+      - name: Download verified shared Web
+        uses: actions/download-artifact@v8
+        with:
+          name: piik-web-${{ github.sha }}
+          path: ${{ runner.temp }}/shared-web
       - name: Install Rust packaging tools
         run: |
-          rustup toolchain install 1.91.0 --profile minimal --target wasm32-unknown-unknown
-          cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
+          rustup toolchain install 1.91.0 --profile minimal
           cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
       - name: Install Linux packaging and native capture dependencies
         if: startsWith(matrix.target, 'linux-')
@@ -558,6 +589,7 @@ jobs:
           node scripts/package-app-candidate.mjs
           "${{ matrix.target }}"
           "${{ runner.temp }}/app-release"
+          --web "${{ runner.temp }}/shared-web/channel-web"
       - name: Set up Android Java
         if: matrix.target == 'android-universal'
         uses: actions/setup-java@v5
@@ -605,7 +637,7 @@ jobs:
           PIIK_ANDROID_STORE_PASSWORD: ${{ needs.validate.outputs.publish == 'true' && secrets.PIIK_ANDROID_STORE_PASSWORD || 'candidate-password' }}
           PIIK_ANDROID_KEY_ALIAS: ${{ needs.validate.outputs.publish == 'true' && secrets.PIIK_ANDROID_KEY_ALIAS || 'piik-candidate' }}
           PIIK_ANDROID_KEY_PASSWORD: ${{ needs.validate.outputs.publish == 'true' && secrets.PIIK_ANDROID_KEY_PASSWORD || 'candidate-password' }}
-        run: node scripts/build-android.mjs --release --output "$RUNNER_TEMP/app-release"
+        run: node scripts/build-android.mjs --release --output "$RUNNER_TEMP/app-release" --web "$RUNNER_TEMP/shared-web/channel-web"
       - name: Remove temporary Android signing material
         if: always() && matrix.target == 'android-universal'
         run: rm -f -- "$RUNNER_TEMP/piik-android.keystore"

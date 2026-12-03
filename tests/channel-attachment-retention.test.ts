@@ -46,11 +46,11 @@ test("retention cancels the source when permission is withdrawn while reading", 
 function setup(command = async (_command: ChannelCommand) => {}, confirmedMessage?: () => ChannelMessage | undefined,
   fileDataReady?: (peer: string, roomId: string) => boolean) {
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeRuntime: async () => {},
-    attachment_limits: () => JSON.stringify({ maxFileBytes: 1024, maxAttachmentsPerMessage: 8, maxRetainedBytes: 1024, maxRetainedFiles: 8, maxInlineImageBytes: 65536, maxInlineImageEdge: 1280 }),
+    attachment_limits: () => JSON.stringify({ maxFileBytes: 1024, maxRetainedBytes: 1024, maxRetainedFiles: 8, maxInlineImageBytes: 65536, maxInlineImageEdge: 1280 }),
   } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   delivery = fakeDelivery();
-  const files = new ChannelAttachments(command, delivery, undefined, () => 2, confirmedMessage, fileDataReady);
+  const files = new ChannelAttachments(command, delivery, undefined, confirmedMessage, fileDataReady);
   files.update("endpoint", { domainId: "domain", userId: "self" }, [],
     [{ id: key.roomId, can: ["read"], available: true }] as ChannelRoom[]);
   return files;
@@ -69,7 +69,7 @@ function setupObservations() {
   return { files, room, update, command, observations };
 }
 
-test("reader observations batch by room, match current binding and fit within the host limit", async () => {
+test("reader observations batch by room, match the current binding and clear the full replacement set", async () => {
   const { files, room, update, command, observations } = setupObservations();
   const retain = vi.spyOn(FileStore.prototype, "retain");
   const second = { ...key, messageSeq: 2 }, overflow = { ...key, messageSeq: 3 };
@@ -80,12 +80,12 @@ test("reader observations batch by room, match current binding and fit within th
     await Promise.resolve();
     const [first] = observations();
     expect(observations()).toHaveLength(1);
-    expect(first).toMatchObject({ roomId: key.roomId, observationId: expect.stringMatching(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i), keys: [[1, attachment.id], [2, attachment.id]] });
+    expect(first).toMatchObject({ roomId: key.roomId, observationId: expect.stringMatching(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i), keys: [[1, attachment.id], [2, attachment.id], [3, attachment.id]] });
     update({ fileAvailability: { observationId: first.observationId, available: [true] } });
     expect(availability()).toBeUndefined();
-    const report = { observationId: first.observationId, available: [true, false] };
+    const report = { observationId: first.observationId, available: [true, false, true] };
     update({ fileAvailability: report });
-    expect([availability(), availability(second), availability(overflow)]).toEqual([true, false, undefined]);
+    expect([availability(), availability(second), availability(overflow)]).toEqual([true, false, true]);
 
     release();
     await Promise.resolve();
@@ -114,6 +114,39 @@ test("reader observations batch by room, match current binding and fit within th
     expect(observations().at(-1)?.keys).toEqual([]);
     expect(command.mock.calls.map(([event]) => event)).toEqual(observations());
     expect(retain).not.toHaveBeenCalled();
+  } finally { files.reset(); }
+});
+
+test("all 401 visible files share one observation and its last key follows the matching report", async () => {
+  const { files, update, observations } = setupObservations();
+  const keys = Array.from({ length: 401 }, (_, i) => ({ ...key, messageSeq: i + 1 }));
+  try {
+    const release = keys.map(file => files.observe(file));
+    await Promise.resolve();
+    const [observation] = observations();
+    expect(observations()).toHaveLength(1);
+    expect(observation.keys).toEqual(keys.map(file => [file.messageSeq, file.attachmentId]));
+    update({ fileAvailability: { observationId: observation.observationId, available: keys.map(file => file === keys.at(-1)) } });
+    expect(files.originalAvailability(keys[400], attachment, false)).toBe(true);
+    release.forEach(release => release());
+    await Promise.resolve();
+    expect(observations().map(observation => observation.keys.length)).toEqual([401, 0]);
+  } finally { files.reset(); }
+});
+
+test("a rejected replacement restores the previous file observation", async () => {
+  const { files, update, command, observations } = setupObservations();
+  try {
+    files.observe(key);
+    await Promise.resolve();
+    const [first] = observations();
+    update({ fileAvailability: { observationId: first.observationId, available: [true] } });
+    command.mockRejectedValueOnce(new Error("control_frame_too_large"));
+    files.observe({ ...key, messageSeq: 2 });
+    await vi.waitFor(() => {
+      expect(observations()).toHaveLength(2);
+      expect(files.originalAvailability(key, attachment, false)).toBe(true);
+    });
   } finally { files.reset(); }
 });
 
@@ -1107,7 +1140,7 @@ test("small and animated images retain their original file and send a separate t
   const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
   vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ initializeRuntime: async () => {},
-    attachment_limits: () => JSON.stringify({ maxFileBytes: 2048, maxAttachmentsPerMessage: 8, maxRetainedBytes: 4096, maxRetainedFiles: 8, maxInlineImageBytes: 1024, maxInlineImageEdge: 1280 }),
+    attachment_limits: () => JSON.stringify({ maxFileBytes: 2048, maxRetainedBytes: 4096, maxRetainedFiles: 8, maxInlineImageBytes: 1024, maxInlineImageEdge: 1280 }),
     attachment_media_type: core.attachment_media_type,
     AttachmentHash: class { update() {} finish() { return "a".repeat(64); } },
   } as never);
