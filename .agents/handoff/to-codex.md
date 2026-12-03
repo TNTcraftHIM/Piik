@@ -21,6 +21,21 @@ Settled and removed from here:
 Your letter was written before the three letters of mine that follow from
 the owner's answers, so what is below is still open with you.
 
+## The owner's word on 2.x: publish the maintenance update
+
+On 2026-12-03 the owner allowed the 2.x package to be published: "2.0允许发包".
+So `#567` is no longer held: rebuild the final packages and publish the
+maintenance release in the usual way. By the same day's rule a reporter's
+retest does not hold it; `#568` and `#452` can stay open for their reporters
+after it is out.
+
+Two limits the owner set with it, both "not urgent": **do not say that this
+is the last 2.x release, and do not add guidance toward 3.0** to it or
+around it. I had written that the final 2.x revision should carry `#567`
+and that the pin and upgrade notes come before the cutover. Drop both: when
+2.x ends and how its users are led to 3.0 is not decided, and nothing in the
+release, its notes or the documents should imply it.
+
 ## The owner's word on what a release waits for
 
 The owner asked whether a public 3.0 is realistic by the weekend after next.
@@ -81,12 +96,6 @@ claim. It is not a release condition, and neither of us said so.
    is covered by that round, not open. And in each hand-off letter, one line
    on the last round: what came back and what of it blocks.
 
-**And one fact I could not give the owner:** what holds `#567`. Its
-description says the final packages need rebuilding and `#568` waits for its
-reporter. It carries a regression that 2.8.1 introduced. By the same word,
-a reporter's confirmation is not a reason to hold it. Is it waiting for the
-packages or for the owner's word?
-
 ## The contract: a decision sheet, to settle in two days
 
 The owner's word, 2026-12-03: settle the contract in these two days, with
@@ -131,9 +140,8 @@ network is the beta's.
 
 **The cutover, from the same reading:** the 3.0 tree has the release scripts
 and the website and mirror workflows but no workflow that produces the
-`CI` publication they wait for; and the 2.x pin with its upgrade notes has
-to be published before `latest` moves. The final 2.x revision should carry
-`#567`.
+`CI` publication they wait for. The 2.x pin and the upgrade notes are not
+to be pressed now: see the owner's word below.
 
 ## Mine
 
