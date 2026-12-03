@@ -159,6 +159,13 @@ capture/copy, codec service and downstream waiting, and a Software benefit
 needs complete input-to-AU delivery compared under the same contention. The
 explicit Software choice and typed `E_FAIL` recovery are unchanged.
 
+A paired 1080p30 control with moderate same-adapter rendering contention
+delivered all steady-state frames with hardware and software H264. Source-to-AU
+receipt p95 was 4.685 ms and 5.210 ms respectively; rendering cost was similar.
+A software-path outlier occurred before conversion, not in encoding. This
+instrumented, generated-input control does not justify automatic software
+selection under load; saturated game capture remains unverified.
+
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture
 time, as the [media-quality standard](../standards/media-quality.md#framework-owned-adaptation)
