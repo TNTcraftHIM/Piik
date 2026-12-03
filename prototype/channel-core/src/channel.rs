@@ -1416,7 +1416,7 @@ impl Channel {
         id: &str,
         session: Uuid,
         connection: Uuid,
-        mut output: HostOutput,
+        output: HostOutput,
         now: u64,
     ) -> Result<HostAcceptance, &'static str> {
         let binding = self.host_binding(id, session, connection, output.binding_id, output.revision)?;
@@ -1933,9 +1933,6 @@ impl Channel {
         let room = self.remote.get_mut(id).unwrap();
         let previous_scope = room.planning_sessions(self.service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
-        for view in output.projection.views.values_mut() {
-            view.can.retain(|permission| !matches!(permission, Permission::Other(_)));
-        }
         let unchanged_projection = room.apply_output(output.revision, output.projection);
         // A room can project a lease after another activity exhausted this edge.
         let mut invalidated = false;

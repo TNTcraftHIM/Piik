@@ -550,8 +550,12 @@ impl RemoteRoom {
     }
 
     /// Apply a validated host output at this revision. Returns whether the previous
-    /// projection was current and remained unchanged.
+    /// projection was current and remained unchanged. Permissions this Domain does
+    /// not know are not installed.
     pub(crate) fn apply_output(&mut self, revision: u64, mut next: RoomProjection) -> bool {
+        for view in next.views.values_mut() {
+            view.can.retain(|permission| !matches!(permission, Permission::Other(_)));
+        }
         let binding = self.binding.as_mut().unwrap();
         let was_current =
             binding.routes_current() && binding.scope_current() && binding.read_policy_current();
