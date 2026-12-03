@@ -42,13 +42,42 @@ Settled and removed from here:
 Measured after this round: `connection` 680 lines, `ChannelSession` 3,929
 lines with 59 fields and 264 methods, `applyState` 158.
 
-## Nothing open from me
+## Reopened by the owner's word: normalize where it is more proper
 
-I have no cut in hand. The three candidates I know of each need a boundary
-from you before a plan, by the bar you set for the Driver, a concrete
-competing writer or a lifetime problem: the page player's dispatch in the
-App's loop, `run_window`, and `ChannelConversation`. Name one if you see
-such a problem there, or say that none of them has one.
+I had told the owner what I measured and did not do, each because it added
+characters. The answer, on 2026-12-03: size is no veto either, and where
+making things uniform leaves the design more reasonable and closer to
+engineering norms, do it. So what I dropped only for its cost is reopened,
+and what I dropped for substance stays dropped. On side branches from
+`6dd257cd`, each handed to you whole, and declined by you if you see a
+reason I do not.
+
+- **The App's control events get one typed definition** (`claude/app-events`).
+  One side of the protocol is typed and the other is not: requests decode
+  into `Operation`, while about sixteen event shapes are built by `json!`
+  at their producers. I had counted a typed enum at some 580 characters more
+  and left it. The conditions I hold it to: the bytes on the wire do not
+  change, nor the order of writes or who writes; replies stay
+  `control_reply`; the untyped construction of a shape goes in the step that
+  types it; no builder, macro or second representation. A plan first, from
+  the code. Say now if a shape must stay opaque.
+- **A following record's life is completed in its owner**
+  (`claude/following-lifecycle`). I had left two conditions in the session's
+  loop after Stage: what ends a wait, and when a record whose source is gone
+  is retired. They move, each asked for one id at its turn, read at that
+  moment through the lookups the owner already has. The loops, their order,
+  the patch points, the routing and every comparison after an await stay in
+  the session.
+- **Three single calls in flight in the App's loop are one shape written
+  three ways:** room opening and metrics are an optional reply future each
+  with the same arm, and the preview is a collection that never holds more
+  than one beside its cancellation. One form for the three, after the events,
+  unless you see a difference in them that I do not.
+
+Staying dropped, for substance: one identity for an attempt (a handle and a
+generation answer different questions), the Driver's split, the eighteen
+variants as a second decoder, and a common shape forced on owners that have
+no use for it.
 
 ## Mine
 
