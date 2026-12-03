@@ -84,6 +84,9 @@ own behavior; research and Git/PRs own evidence and completed history.
 
 ## Next
 
+- [ ] **Windows H.264 on Intel hardware.** If the reporting setup is available,
+  check startup and live bitrate changes after an output format change.
+  [#452](https://github.com/TNTcraftHIM/Piik/issues/452)
 - [ ] **2.x optional SFU provider.** Implement and verify the
   [deployment-owned Cloudflare SFU adapter](./research/embedded-media.md#cloudflare-realtime-sfu).
 
@@ -152,9 +155,3 @@ own behavior; research and Git/PRs own evidence and completed history.
 - **Multiple simultaneous sharers.** Define publication/subscription ownership
   before prototyping. The [party-mode assessment](./research/room-interactions.md#multiple-sharers-assessment-not-implemented)
   owns the proposal; the current one-Host contract remains.
-
-## Optional field follow-up
-
-- [ ] **Windows H.264 on Intel hardware.** If the reporting setup is available,
-  check startup and live bitrate changes after an output format change.
-  [#452](https://github.com/TNTcraftHIM/Piik/issues/452)
