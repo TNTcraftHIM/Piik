@@ -382,7 +382,7 @@ export function createRoomCommand(settings: RoomSettings, serverHosted: boolean)
 }
 
 export type ChannelCommand =
-  | { type: "start_watch"; replaceId?: string; roomId: string; id: string; source: WatchSource; playback: WatchPlayback; byteSource?: WatchByteSource }
+  | { type: "start_watch"; replaceId?: string; previousId?: string; roomId: string; id: string; source: WatchSource; playback: WatchPlayback; byteSource?: WatchByteSource }
   | { type: "update_watch"; roomId: string; id: string; playback: WatchPlayback }
   | { type: "join_watch"; roomId: string; id: string; mode: WatchMode | null }
   | { type: "set_watch_byte_source"; roomId: string; id: string; byteSource: WatchByteSource | null }

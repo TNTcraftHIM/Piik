@@ -10,7 +10,7 @@ import type { WatchMedia } from "./watch-media";
 import type { WatchPlayer } from "./watch-playback";
 import type { WatchMediaSources, observeWatchSources } from "./watch-page-media";
 import { debugEvent, debugOperation } from "../lib/debug";
-import type { ChannelCommand, ChannelSnapshot, ScreenSource, WatchSource } from "./protocol";
+import type { ChannelCommand, ChannelSnapshot, ScreenSource, WatchSource, WatchActivity } from "./protocol";
 import { sameWatchByteSource } from "./watch-bytes";
 import { can } from "./protocol";
 import { MAX_NAME_UNITS } from "../../shared/core-limits";
@@ -158,6 +158,7 @@ export class Stage {
   readonly screens = new Map<string, ScreenShare>();
   private readonly watchOrder = new WeakMap<WatchPlayer, number>();
   private nextOrder = 0;
+  private readonly watchReadmissions = new WeakMap<WatchPlayer, { id: string; previous: WatchActivity; lifetime: AbortController; submitted?: () => boolean }>();
   private readonly players = new Map<string, WatchPlayer>();
   private readonly preparations = new Map<string, WatchPlayer>();
 
@@ -867,6 +868,10 @@ export class Stage {
 
   retireWatch(id: string, reason?: string): void {
     const player = this.players.get(id);
+    if (player) {
+      this.watchReadmissions.get(player)?.lifetime.abort();
+      this.watchReadmissions.delete(player);
+    }
     if (player?.owner && reason) {
       const pageId = player.media.page?.id;
       debugEvent("channel", "watch-owner-retired", { activityId: id, reason, ...(pageId && { pageId }) });
@@ -883,6 +888,7 @@ export class Stage {
       if (!available || !state.watchActivities.some(activity => activity.id === id)) this.retireCandidate(id);
     }
     for (const [id, player] of this.players) {
+      if (this.watchReadmissions.has(player)) continue;
       const activity = state.watchActivities.find(value => value.id === id);
       const previousActivity = previous?.watchActivities.find(value => value.id === id);
       if (!can(room, "read") || (!activity && (!available || previousActivity || ![...this.selections.values()].some(selection => selection.watchCandidate?.player === player)))) {
@@ -891,7 +897,7 @@ export class Stage {
         && previous?.watchSubscriptions.some(value => value.id === id)) this.retireWatch(id);
       else if (activity) {
         const retained = player.media.retainedByteSource;
-        if (player.owner && retained && !state.sessions.some(session => session.id === retained.sessionId)) {
+        if (player.owner && retained && activity.byteSource && !state.sessions.some(session => session.id === activity.byteSource?.sessionId)) {
           stopOwner(id);
           continue;
         }
@@ -906,10 +912,35 @@ export class Stage {
     }
   }
 
-  keepBrowserCaptures(publications: ChannelSnapshot["publications"], sessionId: string): void {
+  watchId(player: WatchPlayer): string | undefined {
+    return [...this.players].find(([, candidate]) => candidate === player)?.[0];
+  }
+
+  watchReadmission(player: WatchPlayer) { return this.watchReadmissions.get(player); }
+
+  confirmWatchReadmission(player: WatchPlayer, id: string): void {
+    if (this.watchReadmissions.get(player)?.id === id) this.watchReadmissions.delete(player);
+  }
+
+  keepBrowserCaptures(snapshot: ChannelSnapshot | undefined, sessionId: string): void {
+    const publications = snapshot?.publications ?? [];
     for (const selection of this.selections.values()) this.finishSelection(selection);
     for (const id of this.preparations.keys()) this.retireCandidate(id);
-    for (const id of this.players.keys()) this.retireWatch(id, "session-released");
+    for (const [id, player] of [...this.players]) {
+      const pending = this.watchReadmissions.get(player);
+      const previous = snapshot?.watchActivities.find(activity => activity.id === id && activity.roomId === this.roomId
+        && activity.sessionId === sessionId) ?? pending?.previous;
+      if (!player.owner || !player.mode || player.signal.aborted || !previous) {
+        this.retireWatch(id, "session-released");
+        continue;
+      }
+      pending?.lifetime.abort();
+      player.activate(null);
+      this.players.delete(id);
+      const nextId = crypto.randomUUID();
+      this.players.set(nextId, player);
+      this.watchReadmissions.set(player, { id: nextId, previous, lifetime: new AbortController() });
+    }
     for (const [id, share] of [...this.screens]) {
       const old = share.browser;
       if (!old) { this.screens.delete(id); continue; }

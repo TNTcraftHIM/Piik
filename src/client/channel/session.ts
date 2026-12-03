@@ -468,7 +468,7 @@ export class ChannelSession {
       nativeShares: [...this.nativeShares].map(([id, { roomId, roomName, title }]) => ({ id, roomId, roomName, title })),
       recoveringViews: new Map([...this.intents].flatMap(([id, intent]) => intent.confirmed?.recovering
         ? [[id, { roomId: intent.roomId, kind: intent.confirmed.kind }] as const] : [])),
-      hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: new Set([...this.waitingSources()].map(([id]) => id)), watchPlayers: new Map(this.watchPlayers()), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
+      hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: new Set([...this.waitingSources()].map(([id]) => id)), watchPlayers: new Map(this.watchPlayers()), pendingOwnedWatches: this.pendingOwnedWatches(), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
       appPort: this.app?.connected ? this.app.port : undefined,
       canManageSiteAddress: this.app?.connected === true && this.app.canManageSiteAddress,
       backgroundVoiceShortcuts: this.app?.connected ? this.app.backgroundVoiceShortcuts : undefined,
@@ -685,6 +685,7 @@ export class ChannelSession {
           void stage.readmitBrowserCaptures((signal, attempt) => this.admitRetainedSource(stage.roomId, signal, attempt),
             id => this.hasRetainedPublication(stage.roomId, id, "screen"), this.reportActionError);
         }
+        this.readmitOwnedWatches();
         this.voice.readmitMicrophones((roomId, signal, attempt) => this.admitRetainedSource(roomId, signal, attempt), this.reportActionError);
       }
       void this.syncAppWatching(resumed);
@@ -1050,7 +1051,7 @@ export class ChannelSession {
     if (bindingId && command.type !== "chat" && reading !== this.readings.get(roomId!)) throw new DOMException("Read cancelled", "AbortError");
     if (this.view.connection !== "connected" || this.socket !== socket) throw new Error("disconnected");
     if (conversation && (!expectedBinding || this.conversationBinding(roomId) !== expectedBinding)) throw new Error("room_unavailable");
-    const tracksRoomBinding = command.type === "browse" || command.type === "room_topology" || command.type === "publish" || command.type === "voice" || command.type === "set_paused" || command.type === "set_title" || command.type === "set_screen_direct_limit";
+    const tracksRoomBinding = command.type === "browse" || command.type === "room_topology" || command.type === "publish" || command.type === "voice" || command.type === "set_paused" || command.type === "set_title" || command.type === "set_screen_direct_limit" || command.type === "start_watch";
     const replyBinding = expectedBinding ?? (tracksRoomBinding
       ? this.view.state?.channel.rooms.find(room => room.id === roomId)?.delivery?.bindingId : undefined);
     const requestId = crypto.randomUUID();
@@ -2700,7 +2701,8 @@ export class ChannelSession {
     if (this.view.connection !== "connected") return;
     await Promise.all([...this.watchPlayers()].map(async ([id, player]) => {
       // Once the candidate requests its mode, it owns the subscription until commit or cancellation.
-      if (player.mode === null || player.signal.aborted || this.stages.get(player.roomId)?.hasJoiningCandidate(id)
+      if (player.mode === null || player.signal.aborted || this.stages.get(player.roomId)?.watchReadmission(player)
+        || this.stages.get(player.roomId)?.hasJoiningCandidate(id)
         || this.waitingFor(id)?.browser && this.pendingActions.has(`watch-video:${id}`)) return;
       try {
         await this.joinWatchAndSyncClock(id, player, player.mode);
@@ -2713,8 +2715,9 @@ export class ChannelSession {
   private makeWatchPlayer(id: string, roomId: string, owner: boolean, media: WatchMedia,
     sourceKind: WatchSource["kind"], mode: WatchMode): WatchPlayer {
     const player = new WatchPlayer(roomId, owner, media, () => { this.patch({}); void this.followWatchFailure(id, player); }, () => {
-      if (this.watchPlayer(id) === player)
-        void (owner ? this.stopWatchResource(id, "media-closed") : this.leaveWatchResource(id)).catch(() => {});
+      const current = owner ? this.stages.get(roomId)?.watchId(player) : id;
+      if (current && this.watchPlayer(current) === player)
+        void (owner ? this.stopWatchResource(current, "media-closed") : this.leaveWatchResource(current)).catch(() => {});
       else if (this.pendingWatchPlayer(id) === player) this.cancelWatchPage(id);
     }, { activityId: id, sourceKind, route: media instanceof AppPageMedia ? "original-page"
       : media instanceof PageSuppliedMedia ? "app-resource" : mode });
@@ -3529,11 +3532,14 @@ export class ChannelSession {
       if (activity) await this.request({ type: "stop_watch", roomId: activity.roomId, id }, undefined, activity.roomId);
       return;
     }
-    if (this.view.connection === "connected") player.stopRequested = true;
+    const pending = this.stages.get(player.roomId)?.watchReadmission(player);
+    const canStop = this.view.connection === "connected" && (!pending || pending.submitted?.() ||
+      this.roomSnapshot?.watchActivities.some(activity => activity.id === id && activity.sessionId === this.view.sessionId));
+    if (canStop) player.stopRequested = true;
     this.retireWatchPlayer(id, reason);
     this.refreshActivity();
     this.browseRooms();
-    if (this.view.connection === "connected") await this.request({ type: "stop_watch", roomId: player.roomId, id }, undefined, player.roomId);
+    if (canStop) await this.request({ type: "stop_watch", roomId: player.roomId, id }, undefined, player.roomId);
   }
   private async finishScreenSelection(roomId: string, screenId: string, selection: SourceSelection): Promise<void> {
     selection.controller.signal.throwIfAborted();
@@ -3569,10 +3575,79 @@ export class ChannelSession {
       await player.editPlayback(patch);
     });
   };
+  private async readmitWatchBytes(previous: WatchActivity, player: WatchPlayer, signal: AbortSignal): Promise<WatchByteSource | undefined> {
+    const page = player.media.page;
+    const declared = previous.byteSource;
+    if (!declared || !(page instanceof AppPage)) return;
+    for (;;) {
+      const actual = (await page.mediaSources(undefined, signal)).byteSource;
+      signal.throwIfAborted();
+      if (actual?.resourceId === declared.resourceId && actual.format === declared.format
+        && this.roomSnapshot?.sessions.some(endpoint => endpoint.id === actual.sessionId && endpoint.online && endpoint.userId === this.view.self?.id)) {
+        if (player.media instanceof PageSuppliedMedia) player.media.updateProvider(actual);
+        return actual;
+      }
+      await new Promise<void>((resolve, reject) => {
+        const finish = () => {
+          release(); unsubscribe(); signal.removeEventListener("abort", finish);
+          if (signal.aborted) reject(signal.reason); else resolve();
+        };
+        const release = page.listenMediaSources(finish);
+        const unsubscribe = this.subscribe(finish);
+        if (signal.aborted) finish(); else signal.addEventListener("abort", finish, { once: true });
+      });
+    }
+  }
+
+  private pendingOwnedWatches(): NonNullable<ChannelView["pendingOwnedWatches"]> {
+    const sessionId = this.view.sessionId;
+    if (!sessionId) return [];
+    return [...this.watchPlayers()].flatMap(([id, player]) => {
+      const pending = this.stages.get(player.roomId)?.watchReadmission(player);
+      if (!pending) return [];
+      const { roomId, userId, source, playback } = pending.previous;
+      return [{ id, roomId, userId, sessionId, source, playback }];
+    });
+  }
+
+  private readmitOwnedWatches(): void {
+    for (const [id, player] of this.watchPlayers()) {
+      const stage = this.stages.get(player.roomId)!;
+      const pending = stage.watchReadmission(player);
+      if (!pending) continue;
+      const signal = pending.lifetime.signal;
+      const { previous } = pending;
+      const source = previous.source;
+      const roomId = player.roomId;
+      void this.admitRetainedSource(roomId, signal, async current => {
+        const byteSource = await this.readmitWatchBytes(previous, player, signal);
+        const playback = await player.sample();
+        signal.throwIfAborted();
+        if (!current()) return;
+        const start = performance.now();
+        await this.request({ type: "start_watch", roomId, id, source, previousId: previous.id,
+          playback, ...(byteSource ? { byteSource } : {}) }, event => {
+          if (event.type === "watch_ready" && !signal.aborted) player.calibrate(event.serverTime, start);
+        }, roomId, { signal, begin: () => { pending.submitted = current; } });
+      }).then(() => {
+        if (signal.aborted || this.watchPlayer(id) !== player) return;
+        stage.confirmWatchReadmission(player, id);
+        this.activateWatchOwner(id, player);
+        this.patch({});
+        void player.publish(true).catch(() => {});
+      }, error => {
+        if (signal.aborted || this.watchPlayer(id) !== player) return;
+        stage.retireWatch(id, "start-cancelled");
+        this.reportActionError(error);
+        this.refreshActivity();
+      });
+    }
+  }
   private activateWatchOwner(id: string, player: WatchPlayer): void {
     const page = player.media.page;
+    let releaseRegistration: (() => void) | undefined;
     if (page instanceof AppPage) {
-      page.onSharePicker = () => {
+      const onSharePicker = page.onSharePicker = () => {
         const activity = this.view.state?.watchActivities.find(value => value.id === id && value.sessionId === this.view.sessionId);
         if (!activity || this.watchPlayer(id) !== player || !player.owner || player.signal.aborted
           || this.stages.get(player.roomId)?.selectionFor({ kind: "watch", id })) return;
@@ -3593,13 +3668,16 @@ export class ChannelSession {
         if (declared) reconcile();
       };
       const unsubscribe = this.subscribe(publicationChanged);
-      player.signal.addEventListener("abort", () => { release(); unsubscribe(); }, { once: true });
+      releaseRegistration = () => {
+        if (page.onSharePicker === onSharePicker) delete page.onSharePicker;
+        release(); unsubscribe();
+      };
       publicationChanged();
     }
     player.activate(async playback => {
       if (this.watchPlayer(id) === player && this.view.connection === "connected")
         await this.request({ type: "update_watch", roomId: player.roomId, id, playback }, undefined, player.roomId);
-    });
+    }, releaseRegistration);
   }
   resumeWatch = async (id: string): Promise<void> => {
     const player = this.watchPlayer(id);
@@ -4025,7 +4103,7 @@ export class ChannelSession {
     this.captureLifetime.abort();
     this.captureLifetime = new AbortController();
     if (readmit) {
-      for (const stage of this.stages.values()) stage.keepBrowserCaptures(previous?.publications ?? [], this.view.sessionId!);
+      for (const stage of this.stages.values()) stage.keepBrowserCaptures(previous, this.view.sessionId!);
       this.voice.keepMicrophones(id => this.media.takeLocal(id));
     } else {
       for (const stage of this.stages.values()) stage.close();

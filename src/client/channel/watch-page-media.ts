@@ -139,8 +139,10 @@ export async function preparePageSuppliedWatchMedia(page: AppPage, byteSource: W
 export class PageSuppliedMedia extends HTMLVideoMedia {
   private readonly unlistenPage: () => void;
   private readonly releasePage: () => void;
-  constructor(readonly page: AppPage, readonly retainedByteSource: WatchByteSource, timeline?: WatchTimeline) {
-    const { resourceId, format } = retainedByteSource;
+  get retainedByteSource() { return this.byteSource; }
+  updateProvider(source: WatchByteSource): void { this.byteSource = source; }
+  constructor(readonly page: AppPage, private byteSource: WatchByteSource, timeline?: WatchTimeline) {
+    const { resourceId, format } = byteSource;
     super({ resourceId, deadline: "player",
       read: (id, offset, length, signal) => page.readMediaResource(resourceId, id, offset, length, signal) }, format, timeline);
     try { this.releasePage = page.hold(); }

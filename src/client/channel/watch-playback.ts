@@ -21,6 +21,7 @@ export function watchPosition(playback: Omit<WatchPlayback, "timeline">, now: nu
 export class WatchPlayer {
   get presentation() { return this.media.presentation ?? { kind: "external" as const }; }
   get video(): HTMLVideoElement | null { return this.presentation.kind === "video" ? this.presentation.element : null; }
+  readonly presentationKey = crypto.randomUUID();
   mode: WatchMode | null = null;
   /** The route this player took over from when that one failed. */
   fallbackFrom: WatchMode | null = null;
@@ -273,7 +274,12 @@ export class WatchPlayer {
     }
     if (!this.owner) void this.align(true);
   }
-  activate(publish: (playback: WatchPlayback) => Promise<void>): void { this.publishPlayback = publish; }
+  private releaseRegistration?: () => void;
+  activate(publish: ((playback: WatchPlayback) => Promise<void>) | null, release?: () => void): void {
+    this.releaseRegistration?.();
+    this.releaseRegistration = release;
+    this.publishPlayback = publish;
+  }
   publish(force = false): Promise<void> {
     return this.serialize(async () => {
       const send = this.publishPlayback;
@@ -463,7 +469,7 @@ export class WatchPlayer {
     if (this.signal.aborted) return;
     this.alignmentRequest = null;
     this.lifetime.abort();
-    this.publishPlayback = null;
+    this.activate(null);
     clearInterval(this.timer);
     this.unlisten();
     this.media.close();

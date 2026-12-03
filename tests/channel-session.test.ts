@@ -20765,3 +20765,60 @@ test("fresh same-author screen publications retain separate predecessors when pr
       .toEqual(["new-two", "new-one"]);
   } finally { session.close(); }
 });
+
+test.each(["ready", "stop", "deny"] as const)("owned Watch can %s with the same media after fresh admission", async outcome => {
+  const { session, socket } = await setup(1000, false);
+  const video = new WatchTestVideo();
+  vi.stubGlobal("document", { createElement: () => video });
+  const base = session.getSnapshot().state!;
+  const reply = (request: Record<string, unknown>, result: unknown) =>
+    socket.receive({ type: "reply", requestId: request.requestId, result });
+  try {
+    const opening = session.startWatch("first", fixtureAdd, "https://media.test/video.mp4");
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === "start_watch")).toBe(true));
+    const first = socket.sent.findLast(command => command.type === "start_watch")!;
+    const id = first.id as string;
+    const player = session.getSnapshot().watchPlayers.get(id)!;
+    const activity = { id, roomId: "first", userId: "self", sessionId: "endpoint", viewerSessionIds: [],
+      source: first.source, playback: first.playback };
+    socket.receive({ type: "state", state: { ...base, watchActivities: [activity] } });
+    reply(first, { type: "watch_ready", serverTime: 1000 });
+    await opening;
+    video.currentTime = 17;
+    video.paused = true;
+    video.playbackRate = 1.25;
+    const rooms = base.channel.rooms.map(room => ({ ...room, available: false, delivery: undefined }));
+    const state = { ...base, sessions: base.sessions.map(value => ({ ...value, id: "fresh" })), channel: { ...base.channel, rooms } };
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, sessionId: "fresh", credential: "credential", state });
+    const target = session.shareTargets("first").find(value => value.kind === "watch")!;
+    expect(target.id).not.toBe(id);
+    expect(session.getSnapshot().watchPlayers.get(target.id)).toBe(player);
+    expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(1);
+    if (outcome === "stop") {
+      const stopping = session.stopWatch(target.id);
+      const request = socket.sent.findLast(command => command.type === "stop_watch");
+      if (request) reply(request, { type: "done" });
+      await stopping;
+    }
+    socket.receive({ type: "state", state: { ...state, channel: base.channel } });
+    if (outcome !== "stop") {
+      await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(2));
+      const next = socket.sent.findLast(command => command.type === "start_watch")!;
+      expect(next).toMatchObject({ id: target.id, previousId: id, source: first.source, playback: { position: 17, paused: true, rate: 1.25 } });
+      if (outcome === "ready") {
+        socket.receive({ type: "state", state: { ...state, channel: base.channel,
+          watchActivities: [{ ...activity, id: target.id, sessionId: "fresh", playback: next.playback }] } });
+        reply(next, { type: "watch_ready", serverTime: 2000 });
+        expect(session.getSnapshot().watchPlayers.get(target.id)).toBe(player);
+        expect(video.src).toBe("https://media.test/video.mp4");
+      } else {
+        reply(next, { type: "error", code: "forbidden" });
+        await vi.waitFor(() => expect(session.getSnapshot().watchPlayers.has(target.id)).toBe(false));
+        expect(video.src).toBe("");
+      }
+    } else {
+      expect(video.src).toBe("");
+      expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(1);
+    }
+  } finally { session.close(); }
+});
