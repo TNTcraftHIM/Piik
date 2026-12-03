@@ -299,8 +299,11 @@ picture, and personal voice controls keep their own activity scope.
 The existing room tool moves the same conversation, presence and voice content
 outside the workspace. Its action opens the compact external window directly
 when supported, with the existing in-page panel as the named alternative. Its
-selected trigger returns the same content to the page on a second activation,
-as does closing the window.
+selected trigger returns an interactive panel's content to the page on a second
+activation, as does closing the window.
+On a supported Native window, pinning the room panel makes it translucent and
+passes pointer input through without changing its layout. Its main-page entry
+unlocks and focuses that same window, retaining the conversation and draft.
 The compact Windows App voice overlay uses the same external window and
 represents the selected voice activity. It opens ready to move and adjust.
 Pinning makes it translucent and passes pointer input through to applications
@@ -512,6 +515,12 @@ requests the tool's current rendered size, within browser window limits. The
 native title bar replaces the floating panel's header; body spacing and control
 sizes match the in-page tool. Visibility, placement, dismissal and focus go
 through these existing owners rather than a window manager per feature.
+
+An intentional App exit asks for confirmation while the App hosts active rooms
+or provides a confirmed share. The default keeps it running through a reachable
+tray, Dock or visible window/terminal. A source preview or armed input alone
+does not count as sharing. Idle exit is immediate, and process termination
+still follows the runtime's normal cleanup.
 
 The application language control has segmented Simplified Chinese and English
 shortcuts, followed by one language menu; all extra languages share that third

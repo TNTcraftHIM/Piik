@@ -244,6 +244,7 @@ export const en: Record<CopyKey, string> = {
   "conversation.cancelAttachmentPreparation": "Cancel file preparation",
   "channel.attachment.storageFull": "Not enough space on this device. Free up some space, then try downloading again.",
   "channel.attachment.storageUnavailable": "Browser storage is unavailable. Check this site’s storage settings or try another browser.",
+  "conversation.messageTooLarge": "This message is too large. Split it into several messages.",
   "conversation.sendFailed": "Previous message couldn't be confirmed.",
   "conversation.preparationCancelled": "Attachment preparation was cancelled.",
   "conversation.retryPrevious": "Retry previous message",

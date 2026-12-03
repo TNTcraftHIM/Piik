@@ -7935,6 +7935,30 @@ test.each(["binding", "replacement"])("a deliberate retry after reconnect scopes
   } finally { session.close(); }
 });
 
+test("a late attachment preparation failure belongs to its original composer", async () => {
+  const { session, socket, peer } = await setup();
+  let fail!: (error: Error) => void;
+  vi.spyOn(session.attachments, "describe").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  const file = new File(["old"], "a.txt");
+  try {
+    const first = session.sendMessage("first", "", [{ id: crypto.randomUUID(), file }]);
+    const rejected = first.catch(error => error);
+    session.browse("second");
+    const second = session.sendMessage("second", "new message");
+    void second.catch(() => {});
+    const browse = socket.sent.findLast(command => command.type === "browse" && command.active)!;
+    socket.receive({ type: "reply", requestId: browse.requestId, result: { type: "done" } });
+    const sent = await peer.next();
+    expect(sent).toMatchObject({ type: "chat", roomId: "second", attachments: [], text: "new message" });
+    fail(new Error("file_read_failed"));
+    expect(await rejected).toMatchObject({ message: "file_read_failed" });
+    expect(session.getSnapshot().error).toBeNull();
+    expect(peer.sent.filter(entry => entry.type === "chat")).toEqual([sent]);
+    peer.reply(sent, { type: "confirmed", message: { ...message(1), text: "new message" }, inserted: true });
+    await second;
+  } finally { session.close(); }
+});
+
 test("edited drafts replace one pending send and cancelled preparation never installs a replacement", async () => {
   const { session, peer } = await setup();
   const firstFile = new File(["first"], "note.txt"), secondFile = new File(["second"], "note.txt");

@@ -490,7 +490,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         setFailedSend({ bindingId, draft: { ...submitted, reply: undefined }, message: "conversation.replyTargetGone" });
       } else {
         setFailedSend({ bindingId, draft: submitted, message: error instanceof BrowserUpdateRequired
-          ? "channel.error.browserUpdateRequired" : "conversation.sendFailed" });
+          ? "channel.error.browserUpdateRequired" : error instanceof Error && error.message === "control_frame_too_large"
+            ? "conversation.messageTooLarge" : "conversation.sendFailed" });
       }
     } finally {
       if (controller) progress(null);
