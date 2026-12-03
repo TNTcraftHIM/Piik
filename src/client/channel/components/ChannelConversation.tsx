@@ -93,7 +93,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const mentionId = useId();
-  const [jump, setJump] = useState<{ scope: string; seq: number; id?: string } | null>(null);
+  const [jump, setJump] = useState<{ scope: string; bindingId?: string; seq: number; id?: string } | null>(null);
   const jumpRequest = useRef<object | null>(null);
   const [jumpFailed, setJumpFailed] = useState(false);
   const unreadLookup = useRef<AbortController | null>(null);
@@ -288,7 +288,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     };
   }, [conversationScope, messages, hidden, available, loadingHistory, history?.atLatest, history?.emptyThrough, lastMessageSeq, unreadLookupBusy, jump?.id, surfaceDocument, onRead]);
   useLayoutEffect(() => {
-    if (!jump || jump.scope !== conversationScope || hidden || loadingHistory) return;
+    if (!jump || jump.scope !== conversationScope || jump.bindingId !== bindingId || hidden || loadingHistory) return;
     const target = log.current?.querySelector<HTMLElement>(`[data-message-seq="${jump.seq}"]`);
     if (target && (!jump.id || target.dataset.messageId === jump.id)) {
       target.scrollIntoView({ block: "center" }); target.focus({ preventScroll: true });
@@ -297,8 +297,9 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       setFollowing(false);
       setJump(null);
     }
-  }, [jump, conversationScope, hidden, loadingHistory, messages, setFollowing]);
-  useLayoutEffect(() => { setSelection(null); setJump(null); jumpRequest.current = null; setJumpFailed(false); composing.current = false; }, [conversationScope]);
+  }, [jump, conversationScope, bindingId, hidden, loadingHistory, messages, setFollowing]);
+  useLayoutEffect(() => { setSelection(null); composing.current = false; }, [conversationScope]);
+  useLayoutEffect(() => { setJump(null); jumpRequest.current = null; setJumpFailed(false); }, [conversationScope, bindingId]);
   const cancelUnreadLookup = useCallback(() => {
     unreadLookup.current?.abort();
     unreadLookup.current = null;
@@ -312,14 +313,14 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   const showMessage = useCallback(async (seq: number) => {
     cancelUnreadLookup();
     setJumpFailed(false); readingAnchor.current = null; setFollowing(false);
-    const request = { scope: conversationScope, seq };
+    const request = { scope: conversationScope, bindingId, seq };
     jumpRequest.current = request; setJump(request);
     try {
       if (onMessage) await onMessage(roomId, seq);
       else if (!committedMessages.current.some(message => message.seq === seq)) throw new Error("unavailable");
     }
     catch { if (jumpRequest.current === request) { setJump(null); setJumpFailed(true); } }
-  }, [cancelUnreadLookup, conversationScope, onMessage, roomId, setFollowing]);
+  }, [cancelUnreadLookup, conversationScope, bindingId, onMessage, roomId, setFollowing]);
   async function jumpToUnread() {
     const target = messages.find(message => message.id === unreadMessage);
     if (target) { await showMessage(target.seq); return; }
@@ -334,7 +335,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       setUnreadLookupResult({ through: lastSeq, target: message?.id });
       if (message) {
         readingAnchor.current = null; setFollowing(false);
-        setJump({ scope: conversationScope, seq: message.seq, id: message.id });
+        setJump({ scope: conversationScope, bindingId, seq: message.seq, id: message.id });
       }
     } catch (error) {
       if (!controller.signal.aborted) setUnreadLookupError(error instanceof Error ? error.message : "operation_failed");
