@@ -1932,7 +1932,7 @@ async fn capture_ended_preserves_replacement_and_audio_only() -> Result<()> {
 #[cfg(all(feature = "capture", target_os = "windows"))]
 #[tokio::test]
 async fn retained_source_republishes_only_after_current_writer_confirmation() -> Result<()> {
-    for end in ["confirmed", "done_first", "lost_reply", "room_denied", "offline_stop", "same_session"] {
+    for end in ["confirmed", "done_first", "lost_reply", "room_denied", "offline_stop", "stop_before_publish_reply", "same_session"] {
         let (mut session, mut socket, mut remote, mut state) = capture_projection_session().await;
         let old = session.live.as_ref().unwrap().session;
         let old_pub = Uuid::new_v4();
@@ -2004,6 +2004,25 @@ async fn retained_source_republishes_only_after_current_writer_confirmation() ->
                 let before = *requests.borrow();
                 let done = Event::Reply { request_id: request, room_id: Some("target".into()), result: ReplyResult::Done };
                 match end {
+                    "stop_before_publish_reply" => {
+                        session.event(Event::State { state }, &mut socket).await?;
+                        fixture.control.stop();
+                        session.reap_stopped_captures().await;
+                        fixture.ended.await?.map_err(anyhow::Error::msg)?;
+                        session.event(done, &mut socket).await?;
+                        time::timeout(Duration::from_secs(2), async {
+                            loop {
+                                let frame = remote.next().await.ok_or_else(|| anyhow!("missing unpublish"))??;
+                                let value: serde_json::Value = serde_json::from_str(frame.to_text()?)?;
+                                if value["type"] == "unpublish" {
+                                    assert_eq!(value["publicationId"], new_pub.to_string());
+                                    return Ok::<_, anyhow::Error>(());
+                                }
+                            }
+                        }).await??;
+                        session.release().await?;
+                        continue;
+                    }
                     "done_first" => {
                         session.event(done, &mut socket).await?;
                         assert!(fixture.changed.borrow().is_none() && session.pending_captures.is_empty());

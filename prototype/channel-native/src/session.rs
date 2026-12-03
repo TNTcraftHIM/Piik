@@ -1529,7 +1529,7 @@ impl Session {
             }
             match (request, result) {
                 #[cfg(feature = "capture")]
-                (PendingCapture::Restore { producer, step, .. }, result) => {
+                (PendingCapture::Restore { producer, publication, step, .. }, result) => {
                     match result {
                         ReplyResult::Done => match step {
                             RestoreCaptureStep::Enter => self.retained.entered(producer),
@@ -1545,6 +1545,12 @@ impl Session {
                         }
                     }
                     self.restore_captures(socket).await?;
+                    if let Some(live) = &mut self.live {
+                        live.room.retire_orphan_publications(
+                            Some(publication), &mut live.commands, &live.pairs, &live.peers,
+                            &self.pending_captures, socket,
+                        ).await?;
+                    }
                 }
                 (PendingCapture::Prepare(request), ReplyResult::Done) => {
                     self.prepare_source(request, socket).await?
