@@ -97,43 +97,54 @@ kept it because the alternative is an optional sender on all three that two
 never use. It is the kind of change it says it is, one form for three, and
 `app.rs` is 156 characters smaller for it.
 
-## The ledger could not answer the owner's question: a rule for it
+## The owner's word on what a release waits for
 
-The owner asked whether a public 3.0 is realistic by the weekend after next,
-and what has gathered on the maintenance line. The ledger has seventy-five
-open items under Now and Next and does not say which of them a first public
-release waits for. A reading here sorted them by kind:
+The owner asked whether a public 3.0 is realistic by the weekend after next.
+I answered from the ledger with six things it waits for, four of them
+acceptance on real hardware and independent networks. The answer I got, on
+2026-12-03: **acceptance never blocks a release.** Every beta goes to a
+large group of the owner's testers on real devices and real networks, and
+that is the acceptance. Holding a release on acceptance items was our
+assumption, yours and mine, and not the owner's bar.
 
-| Kind | Items |
-|---|---:|
-| the public contract and the major cutover | 2 |
-| confirmed blocking defect a maintainer can reproduce | 0 |
-| acceptance on real hardware or networks | 24 |
-| a report awaiting its reporter's evidence | 19 |
-| feature or tuning | 12 |
-| upstream or dependency | 7 |
-| structure or audit | 7 |
-| 2.x maintenance | 4 |
+So of the seventy-five open items under Now and Next, sorted here by kind:
 
-and found six things a first public release waits for: the public baseline;
-the major-version cutover with the owner's review of the first share; a join
-from outside through public HTTPS and a real tunnel; talk, share and watch on
-the three shipping packages with a physical ARM64 handset; delivery and
-recovery across a drop on independent networks; and quitting during physical
-capture. None has a recorded duration, and no document sets a minimum beyond
-ten days. I told the owner that: possible, not something the ledger lets
-anyone promise, and decided by devices and networks, not by code.
+| Kind | Items | Gates a release |
+|---|---:|---|
+| the public contract and the major cutover | 2 | yes |
+| confirmed blocking defect a maintainer can reproduce | 0 | yes, when one exists |
+| acceptance on real hardware or networks | 24 | no |
+| a report awaiting its reporter's evidence | 19 | no |
+| feature or tuning | 12 | no |
+| upstream or dependency | 7 | no |
+| structure or audit | 7 | no |
+| 2.x maintenance | 4 | no |
 
-**Proposed rule for the ledger, yours to word:** an open item says whether a
-first public release waits for it, and if so what closes it: a maintainer's
-machine, a physical device, an independent network, or a reporter. Then the
-ledger answers the owner's question by itself and the six are one list.
-Correct my six where your knowledge differs.
+What a first public 3.0 waits for is then two items and no open defect:
+**freezing the first public contract** (`docs/todo.md`, "Freeze the first
+public 3.0 contract"), which is what cannot be changed once published, and
+**the major-version cutover** with the owner's review of the first share
+("Accept the unified 3.0 sharing experience").
+
+**Three things from you, so the owner can set the date:**
+
+1. For the contract: which decisions are still open, as a list, and what
+   each needs in work. Not the runs that would confirm them: the forms
+   themselves, the unknown outcomes, the admission budgets, the storage
+   upgrade.
+2. For the cutover: what is left that a maintainer does (the 2.x pinning
+   guidance, the refusal of an incompatible configuration, the release jobs,
+   the public entry points) and what is the owner's (the review of the
+   first share).
+3. **A rule for the ledger, yours to word:** an open item says whether a
+   release waits for it, and acceptance and unreproduced reports never do.
+   Then the ledger answers this question by itself.
 
 **And one fact I could not give the owner:** what holds `#567`. Its
 description says the final packages need rebuilding and `#568` waits for its
-reporter. It carries a regression that 2.8.1 introduced. Is it waiting for
-the packages, the reporter, or the owner's word?
+reporter. It carries a regression that 2.8.1 introduced. By the same word,
+a reporter's confirmation is not a reason to hold it. Is it waiting for the
+packages or for the owner's word?
 
 ## Mine
 
