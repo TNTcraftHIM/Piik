@@ -1890,21 +1890,8 @@ impl Channel {
                 current = flows[&input_id];
             }
         }
-        if !projection.delivery_frontiers.is_empty() {
-            let waiting = projection.requested_pairs();
-            if projection.delivery_frontiers.iter().any(|f| {
-                let ordinary = |id: &Uuid| projection.relay_session_ids.contains(id);
-                f.before.get(&f.source) != Some(&f.source) || f.before.len()+f.after.len() > sessions
-                    || !f.after.windows(2).all(|w| w[0]<w[1])
-                    || f.before.iter().any(|(id,parent)| (*id != f.source && !ordinary(id)) || !f.before.contains_key(parent))
-                    || f.after.iter().any(|id| f.before.contains_key(id) || (!ordinary(id) && !relay_scope.contains(id)))
-                    || f.waiting.iter().any(|&id| f.after.binary_search(&id).is_err()
-                        || !waiting.get(&(f.source.min(id),f.source.max(id))).is_some_and(|demand| demand.waiting_route))
-                    || f.before.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.bridges.len())
-                    || f.terminal_bridges.iter().any(|&(i,j)| i >= f.before.len() || j >= f.after.len())
-                    || f.after.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.suffix.len())
-                    || f.terminal.iter().any(|&(i,j)| i >= f.after.len() || j >= f.after.len() || !ordinary(&f.after[i]))
-            }) { return Err("invalid_room_projection"); }
+        if !projection.frontiers_valid(sessions, &relay_scope) {
+            return Err("invalid_room_projection");
         }
         let room = self.remote.get_mut(id).unwrap();
         let previous_scope = room.planning_sessions(self.service_endpoint, None);

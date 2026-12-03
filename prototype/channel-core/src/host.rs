@@ -534,6 +534,28 @@ impl PairDemand {
 }
 
 impl RoomProjection {
+    /// Every delivery frontier is well formed for a channel of `sessions` sessions
+    /// whose relays beyond the nominated ones may come only from `relay_scope`.
+    pub(crate) fn frontiers_valid(&self, sessions: usize, relay_scope: &BTreeSet<Uuid>) -> bool {
+        if self.delivery_frontiers.is_empty() {
+            return true;
+        }
+        let waiting = self.requested_pairs();
+        !self.delivery_frontiers.iter().any(|f| {
+            let ordinary = |id: &Uuid| self.relay_session_ids.contains(id);
+            f.before.get(&f.source) != Some(&f.source) || f.before.len()+f.after.len() > sessions
+                || !f.after.windows(2).all(|w| w[0]<w[1])
+                || f.before.iter().any(|(id,parent)| (*id != f.source && !ordinary(id)) || !f.before.contains_key(parent))
+                || f.after.iter().any(|id| f.before.contains_key(id) || (!ordinary(id) && !relay_scope.contains(id)))
+                || f.waiting.iter().any(|&id| f.after.binary_search(&id).is_err()
+                    || !waiting.get(&(f.source.min(id),f.source.max(id))).is_some_and(|demand| demand.waiting_route))
+                || f.before.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.bridges.len())
+                || f.terminal_bridges.iter().any(|&(i,j)| i >= f.before.len() || j >= f.after.len())
+                || f.after.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.suffix.len())
+                || f.terminal.iter().any(|&(i,j)| i >= f.after.len() || j >= f.after.len() || !ordinary(&f.after[i]))
+        })
+    }
+
     /// Each physical pair has one demand entry. A waiting delivery can use a repair trial.
     pub(crate) fn requested_pairs(&self) -> BTreeMap<(Uuid, Uuid), PairDemand> {
         let publishers: BTreeMap<_, _> = self
