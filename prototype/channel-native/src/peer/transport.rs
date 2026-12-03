@@ -140,7 +140,7 @@ struct Datagram {
 struct Socket {
     socket: Arc<UdpIo>,
     owner: Option<(Uuid, Uuid)>,
-    task: JoinHandle<()>,
+    task: tokio::task::AbortHandle,
 }
 // An idle reader would otherwise keep its socket bound after an aborted pump.
 impl Drop for Socket {
@@ -151,6 +151,8 @@ impl Drop for Socket {
 pub(super) struct UdpIo {
     socket: UdpSocket,
     state: noq_udp::UdpSocketState,
+    #[cfg(test)]
+    read_fault: AtomicU8,
 }
 impl UdpIo {
     pub(super) fn new(socket: UdpSocket) -> std::io::Result<Self> {
@@ -158,7 +160,7 @@ impl UdpIo {
         if state.recv_buffer_size((&socket).into()).unwrap_or(0) < 2 * 1024 * 1024 {
             let _ = state.set_recv_buffer_size((&socket).into(), 2 * 1024 * 1024);
         }
-        Ok(Self { socket, state })
+        Ok(Self { socket, state, #[cfg(test)] read_fault: AtomicU8::new(0) })
     }
     fn local_addr(&self) -> std::io::Result<SocketAddr> {
         self.socket.local_addr()
@@ -537,11 +539,12 @@ impl Runtime {
             };
             let mut gateway: Option<super::mapping::Mapping> = None;
             let mut mapped: Option<Candidate> = None;
+            let mut readers = JoinSet::new();
             let mut sockets: Vec<Socket> = vec![];
             let mut engines: HashMap<Uuid, Box<Engine>> = HashMap::new();
             if let Some(fixed) = &fixed_run {
                 for socket in &fixed.sockets {
-                    add_reader(&mut sockets, socket.clone(), None, network.clone());
+                    add_reader(&mut readers, &mut sockets, socket.clone(), None, network.clone());
                 }
             }
             loop {
@@ -549,12 +552,6 @@ impl Runtime {
                     .values_mut()
                     .flat_map(|e| std::mem::take(&mut e.retired_turn))
                     .collect();
-                for socket in &mut sockets {
-                    if retired.contains(&(Arc::as_ptr(&socket.socket) as usize)) {
-                        socket.task.abort();
-                        let _ = (&mut socket.task).await;
-                    }
-                }
                 sockets.retain(|s| !retired.contains(&(Arc::as_ptr(&s.socket) as usize)));
                 let next = engines
                     .values()
@@ -568,7 +565,7 @@ impl Runtime {
                                 if !sockets.iter().any(|s|Arc::ptr_eq(&s.socket,socket)) {
                                     let shared = engine.handle.shares(socket);
                                     let owner = (!shared).then_some((id, engine.handle.instance));
-                                    add_reader(&mut sockets, socket.clone(), owner, network.clone());
+                                    add_reader(&mut readers, &mut sockets, socket.clone(), owner, network.clone());
                                 }
                             }
                             if engine.handle.shared_v4.is_some() {
@@ -634,7 +631,7 @@ impl Runtime {
                             while let Ok(mut endpoint)=engine.turn_setup.try_recv() {
                                 if let Err(error)=endpoint.allocate(){eprintln!("Native TURN allocation: {error}");continue;}
                                 if let Some(socket)=endpoint.udp() {
-                                    add_reader(&mut sockets,socket.clone(),Some((id,instance)),network.clone());
+                                    add_reader(&mut readers, &mut sockets,socket.clone(),Some((id,instance)),network.clone());
                                 }
                                 engine.turn.insert(endpoint.key(),endpoint);
                             }
@@ -656,7 +653,7 @@ impl Runtime {
                                 // The pump cannot poll ICE between admission and reader installation.
                                 if engine.rtc.add_local_candidate(local).is_none() { return Ok(false); }
                                 engine.sockets.push(socket.clone());
-                                add_reader(&mut sockets, socket, Some((id, instance)), network.clone());
+                                add_reader(&mut readers, &mut sockets, socket, Some((id, instance)), network.clone());
                                 engine.rtc.add_remote_candidate(remote);
                                 engine.prepared_path = Some((local_addr, target.into()));
                                 engine.drain();
@@ -682,12 +679,23 @@ impl Runtime {
                                 mapped = None;
                             }
                             let removed = |s: &Socket| s.owner == Some((id,instance)) || (fixed_run.is_none() && s.owner.is_none() && retire_shared);
-                            for socket in sockets.iter_mut().filter(|s| removed(s)) {
-                                socket.task.abort(); let _ = (&mut socket.task).await;
+                            let mut closing = HashSet::new();
+                            sockets.retain(|s| {
+                                if !removed(s) { return true; }
+                                closing.insert(s.task.id());
+                                false
+                            });
+                            // Keep the close acknowledgement ordered after release of its ports.
+                            while !closing.is_empty() {
+                                let completion = readers.join_next_with_id().await.expect("registered UDP reader");
+                                closing.remove(&reader_finished(completion, &mut sockets, &mut engines));
                             }
-                            sockets.retain(|s| !removed(s)); let _=done.send(());
+                            let _=done.send(());
                         }
                         Some(Command::Stop)|None=>break,
+                    },
+                    Some(completion)=readers.join_next_with_id(), if !readers.is_empty()=> {
+                        reader_finished(completion, &mut sockets, &mut engines);
                     },
                     Some(packet)=incoming.recv()=> {
                         let mut relayed=false;
@@ -739,10 +747,7 @@ impl Runtime {
                 engine.close().await;
             }
             engines.clear();
-            for mut socket in sockets {
-                socket.task.abort();
-                let _ = (&mut socket.task).await;
-            }
+            readers.shutdown().await;
         });
         Self {
             tx,
@@ -1170,14 +1175,34 @@ impl Drop for Runtime {
         self.task.abort();
     }
 }
+fn reader_finished(
+    completion: Result<(tokio::task::Id, ()), tokio::task::JoinError>,
+    sockets: &mut Vec<Socket>,
+    engines: &mut HashMap<Uuid, Box<Engine>>,
+) -> tokio::task::Id {
+    let task = match completion { Ok((id, ())) => id, Err(error) => error.id() };
+    if let Some(index) = sockets.iter().position(|s| s.task.id() == task) {
+        let reader = sockets.swap_remove(index);
+        for engine in engines.values_mut() {
+            if engine.sockets.iter().any(|s| Arc::ptr_eq(s, &reader.socket)) {
+                engine.fail(TransportFailure::UdpReaderStopped);
+            } else {
+                engine.retire_turn_endpoint(turn::Key::Udp(Arc::as_ptr(&reader.socket) as usize));
+            }
+        }
+    }
+    task
+}
+
 fn add_reader(
+    readers: &mut JoinSet<()>,
     sockets: &mut Vec<Socket>,
     socket: Arc<UdpIo>,
     owner: Option<(Uuid, Uuid)>,
     network: mpsc::Sender<Datagram>,
 ) {
     let reader = socket.clone();
-    let task = tokio::spawn(async move {
+    let task = readers.spawn(async move {
         let mut buffer = vec![0; 65536];
         loop {
             if reader.socket.readable().await.is_err() {
@@ -1186,6 +1211,12 @@ fn add_reader(
             let mut meta = [noq_udp::RecvMeta::default()];
             let mut bufs = [std::io::IoSliceMut::new(&mut buffer)];
             match reader.socket.try_io(tokio::io::Interest::READABLE, || {
+                #[cfg(test)]
+                match reader.read_fault.swap(0, Ordering::Relaxed) {
+                    1 => return Err(std::io::Error::other("injected UDP read failure")),
+                    2 => panic!("injected UDP reader panic"),
+                    _ => {}
+                }
                 reader
                     .state
                     .recv((&reader.socket).into(), &mut bufs, &mut meta)
@@ -2150,17 +2181,20 @@ impl Engine {
                     .is_some_and(|endpoint| endpoint.flush().is_err());
             }
             if failed {
-                if let Some(mut endpoint) = self.turn.remove(&key) {
-                    if let Some(relay) = endpoint.relay {
-                        if let Ok(candidate) = Candidate::relayed(relay, endpoint.local(), "udp") {
-                            self.rtc.direct_api().invalidate_candidate(&candidate);
-                        }
-                    }
-                    endpoint.close();
+                self.retire_turn_endpoint(key);
+            }
+        }
+    }
+    fn retire_turn_endpoint(&mut self, key: turn::Key) {
+        if let Some(mut endpoint) = self.turn.remove(&key) {
+            if let Some(relay) = endpoint.relay {
+                if let Ok(candidate) = Candidate::relayed(relay, endpoint.local(), "udp") {
+                    self.rtc.direct_api().invalidate_candidate(&candidate);
                 }
-                if let turn::Key::Udp(key) = key {
-                    self.retired_turn.push(key);
-                }
+            }
+            endpoint.close();
+            if let turn::Key::Udp(key) = key {
+                self.retired_turn.push(key);
             }
         }
     }

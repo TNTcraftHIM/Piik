@@ -284,7 +284,12 @@ it("shows each person's room activity across endpoints and keeps chat presence i
     return (ids?.split(/\s+/) ?? []).map(id => html.match(new RegExp('id="' + id + '"[^>]*>([^<]+)<'))?.[1]);
   };
   const voiceJoined = say("channel.joinVoice.voiceJoined");
-  expect(navigationDescriptions()).toEqual([`${voiceJoined}、${say("screen.sharedScreens")} 1`]);
+  expect(navigationDescriptions()).toEqual([`${voiceJoined}、${say("screen.shares", { count: "1" })}`]);
+  state.watchActivities.push(watchActivitySchema.parse({ id: "watch", roomId: "room", sessionId: "route-peer", userId: "route",
+    source: { kind: "website", url: "https://video.test/movie" }, viewerSessionIds: [],
+    playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 0 } }));
+  expect(navigationDescriptions()).toEqual([`${voiceJoined}、${say("screen.shares", { count: "2" })}`]);
+  state.watchActivities.pop();
   state.subscriptions.push("screen");
   picture.audience.push({ sessionId: "self-helper", state: "active" });
   room.lastMessageSeq = 1;

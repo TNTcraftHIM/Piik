@@ -233,10 +233,10 @@ export class BrowserRoomHost implements HostedRoom {
     } finally { db.close(); }
   }
 
-  static async open(databaseName: string, policy: string): Promise<BrowserRoomHost> {
+  static async open(databaseName: string, policy: string, beforeCreate?: () => void): Promise<BrowserRoomHost> {
     await initializeRuntime();
     const room = new RoomHost(policy);
-    return this.loadRoom(databaseName, room.room_id(), room);
+    return this.loadRoom(databaseName, room.room_id(), room, beforeCreate);
   }
 
   static async openExisting(databaseName: string, id: string): Promise<BrowserRoomHost> {
@@ -244,7 +244,7 @@ export class BrowserRoomHost implements HostedRoom {
     return this.loadRoom(databaseName, id);
   }
 
-  private static async loadRoom(databaseName: string, id: string, room?: RoomHost): Promise<BrowserRoomHost> {
+  private static async loadRoom(databaseName: string, id: string, room?: RoomHost, beforeCreate?: () => void): Promise<BrowserRoomHost> {
     let db: IDBDatabase | undefined;
     try {
       db = await openDatabase(databaseName);
@@ -253,7 +253,10 @@ export class BrowserRoomHost implements HostedRoom {
         const rooms = tx.objectStore("rooms");
         read(rooms.get(id), value => {
           saved = value;
-          if (!saved && room) rooms.add({ id, policy: room.policy(), historyLineage: crypto.randomUUID() } satisfies RoomRecord);
+          if (!saved && room) {
+            beforeCreate?.();
+            rooms.add({ id, policy: room.policy(), historyLineage: crypto.randomUUID() } satisfies RoomRecord);
+          }
         }, abort);
       }, () => {}, { durability: room ? "strict" : undefined });
       if (saved) { const previous = room; room = savedRoom(saved, id); previous?.free(); }

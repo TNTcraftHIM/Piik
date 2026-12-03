@@ -21,7 +21,7 @@ export async function browserRoomStorage(channelId: string, userId: string) {
   return {
     storedRoomIds: () => runtime.BrowserRoomHost.storedRoomIds(database),
     openExisting: (id: string) => runtime.BrowserRoomHost.openExisting(database, id),
-    open: (policy: string) => runtime.BrowserRoomHost.open(database, policy),
+    open: (policy: string, beforeCreate: () => void) => runtime.BrowserRoomHost.open(database, policy, beforeCreate),
   };
 }
 

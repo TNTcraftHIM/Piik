@@ -1,5 +1,6 @@
 :root {
   --workspace-rail: 72px;
+  --workspace-rail-heading-height: 46px;
   --workspace-rail-inset: calc((var(--workspace-rail) - var(--control-dense-size)) / 2);
 }
 .lr-workspace-shell {
@@ -16,7 +17,7 @@
   background: var(--surface-frame);
 }
 .lr-sidebar-heading.is-rail-heading {
-  min-height: 46px;
+  min-height: var(--workspace-rail-heading-height);
   gap: 6px;
   padding-inline: var(--workspace-rail-inset) 8px;
 }

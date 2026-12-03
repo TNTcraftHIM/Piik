@@ -17,6 +17,7 @@ import { channelErrorPresentation } from "../ui/error-presentation";
 import { diagnoseChannelFact } from "../ui/diagnosis";
 import { selectedRoom } from "../channel/navigation";
 import { useRoomPane } from "../channel/use-room-pane";
+import { useLayer } from "../ui/layer-history";
 import { useSurfaceDocument } from "../ui/panel-window";
 import { composeDocumentTitle, usePageTitle } from "../ui/document-title";
 import { ChannelAudio } from "../channel/components/ChannelMedia";
@@ -363,9 +364,19 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const roomListForced = phone || !workspace.roomListFits || (hasPictures && !workspace.picturesFitWithRoomList);
   const roomListRail = !phone && (roomListFolded || roomListForced);
   const roomListOpen = roomListForced && mobilePane === "rooms";
-  const roomListCompact = roomListRail && !roomListOpen;
+  const minimalRail = minimal && roomListRail && !roomListOpen;
+  const [roomListPeek, setRoomListPeek] = useState(false);
+  if (!minimalRail && roomListPeek) setRoomListPeek(false);
+  const roomListCompact = roomListRail && !roomListOpen && !minimal;
+  const roomListHidden = minimalRail && !roomListPeek;
+  const roomSidebar = useRef<HTMLElement>(null);
   const roomListTrigger = useCallback(() => ownerDocument?.getElementById("c3-rooms-trigger"), [ownerDocument]);
+  useLayer(roomListPeek, () => {
+    if (roomSidebar.current?.contains(ownerDocument?.activeElement ?? null)) roomListTrigger()?.focus();
+    setRoomListPeek(false);
+  });
   const toggleRoomList = () => {
+    setRoomListPeek(false);
     if (roomListForced) {
       setMobilePane(roomListOpen ? "room" : "rooms");
       return;
@@ -570,7 +581,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   </div>;
   const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"} hint="hint-room-list"
     title={{ text: t("channel.previewPage.roomList") }} controls="c3-room-list"
-    expanded={roomListForced ? roomListOpen : !roomListFolded} onClick={toggleRoomList} />;
+    expanded={roomListPeek || (roomListForced ? roomListOpen : !roomListFolded)} onClick={toggleRoomList} />;
   const roomHeading = <div className="c3-room-heading">
     {phone && <span className="c3-pane-navigation lr-embedded-actions">{roomListToggle}</span>}
     <div className="c3-room-name"><ChannelIdentityMark icon={room?.icon ?? "couch"} picture={room?.picture} size={25} />
@@ -622,7 +633,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   });
   const shareActions = room && can(room, "read") && <div className="c3-share-dock"
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
-    <ChannelShareListDisclosure count={shareTargets.length} compact={compactShareDock}>
+    <ChannelShareListDisclosure rowCount={shareTargets.length} publishedCount={mine.filter(screen => screen.roomId === roomId).length
+      + confirmedWatches.filter(watch => watch.roomId === roomId && watch.sessionId === sessionId).length} compact={compactShareDock}>
       {orderedShareTargets.map(target => shareControl(target, phone || railDock))}
     </ChannelShareListDisclosure>
     {shareControl(undefined, phone || railDock)}
@@ -714,7 +726,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       onCreated={id => { selectRoom(id); if (newRoom instanceof RoomCreationInterrupted) { rememberSimpleShareRoom(simpleShareKey, id); setPickerRoom(id); } }} onClose={() => setNewRoom(null)} />}
     <main ref={workspaceElement} className="c3-shell lr-workspace-shell" data-app-shell data-layout="living" data-pane={mobilePane}
       data-sidebars={phone ? "phone" : roomListRail ? "rail" : "list"}
-      data-minimal={minimal || undefined} data-main-chat={mainChatOpen && can(room, "read") || undefined} data-room-list-open={roomListOpen || undefined} data-overview={overview || undefined}
+      data-room-list-peek={roomListPeek || undefined} data-minimal={minimal || undefined} data-main-chat={mainChatOpen && can(room, "read") || undefined} data-room-list-open={roomListOpen || undefined} data-overview={overview || undefined}
       data-companion={visibleCompanion}>
       <header className="c3-site-bar" data-tooltip-controls>
         <div className="c3-site-identity lr-embedded-actions">
@@ -734,10 +746,16 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         </div>
       </header>
       <div className="c3-room-sidebar">
-      <WorkspaceSidebar id="c3-room-list" className="c3-sidebar" aria-label={t("channel.previewPage.rooms")}
+      <WorkspaceSidebar ref={roomSidebar} id="c3-room-list"
+        onPointerEnter={event => { if (minimalRail && event.pointerType === "mouse") setRoomListPeek(true); }}
+        onPointerLeave={event => { if (!event.currentTarget.querySelector(":focus-visible")) setRoomListPeek(false); }}
+        onFocus={event => { if (minimalRail && event.target.matches(":focus-visible")) setRoomListPeek(true); }}
+        onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(":hover")) setRoomListPeek(false); }} className="c3-sidebar" aria-label={t("channel.previewPage.rooms")}
         hidden={phone && !roomListOpen} inert={phone && !roomListOpen || undefined}>
+        {minimal && !phone && <div className="c3-minimal-nav-entry lr-embedded-actions">{roomListToggle}</div>}
+        <div className="c3-room-list-surface" inert={roomListHidden || undefined}>
         <SidebarHeading className="is-rail-heading c3-room-list-heading lr-embedded-actions">
-          {!phone && roomListToggle}
+          {!phone && !minimal && roomListToggle}
           <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
           {!roomListCompact && <div className="c3-room-list-actions">
               <ChannelInterfaceMenu value={layout} onChange={onLayoutChange} narrow={phone} fallbackFocus={roomListTrigger} />
@@ -765,7 +783,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                   onDrag: () => setDraggedRoom({ id: value.id, available }), onEnd: () => setDraggedRoom(null),
                   onDrop: () => { if (activeDrag) reorderRoom(activeDrag.available, activeDrag.id, value.id); setDraggedRoom(null); },
                   onMove: direction => { const target = groupedRooms[index + direction]; if (target) reorderRoom(available, value.id, target.id); } } : undefined}
-                onSelect={() => openRoomChat(value.id)} onManage={() => setManagedRoomId(value.id)} />),
+                onSelect={() => openRoomChat(value.id)} onManage={() => {
+                  // The modal restores focus to this entry even if its temporary room list retracts.
+                  if (roomListPeek) roomListTrigger()?.focus({ preventScroll: true });
+                  setManagedRoomId(value.id);
+                }} />),
             ])}
             {removableRooms.length > 0 && <h3 className={roomListCompact ? "visually-hidden" : "c3-section-label c3-room-group-heading"}>
               {t("room.list.notJoined")}<span>{removableRooms.length}</span>
@@ -773,6 +795,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             {removableRooms.map(value => <ChannelRemovableRoom key={`removable-${value.id}`} channel={channel} room={value} compact={roomListCompact} />)}
           </nav>
           {!roomListCompact && state && !rooms.length && <p className="c3-room-list-empty">{t("channel.previewPage.noRoomsAvailableYet")}</p>}
+        </div>
         </div>
         </div>
       </WorkspaceSidebar>
@@ -834,7 +857,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 disabled={!connected || busy("create-room")} busy={busy("create-room")} onClick={() => { void prepareShare(); }} />
                 <ChannelSettingsError error={quickStart.error} /></div>
             </div></StageTv> : rooms.length ? <div className="c3-overview-rooms">{rooms.map(value => <ChannelRoomItem key={value.id}
-              room={value} selected={false} sourceCount={screens.filter(source => source.roomId === value.id).length + watches.filter(source => source.roomId === value.id).length}
+              room={value} selected={false} sourceCount={screens.filter(source => source.roomId === value.id).length + confirmedWatches.filter(source => source.roomId === value.id).length}
               unread={roomHasUnread(value, channel.readByRoom[value.id])} unopened={channel.roomOpenFailures.has(value.id)}
               onSelect={() => openRoomChat(value.id)} onManage={() => setManagedRoomId(value.id)} />)}</div>
               : <div className="c3-first-room"><span className="c3-room-start-mark"><ChannelIdentityMark icon="couch" size={46} /></span>
@@ -896,6 +919,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
               return remote && { ...remote, requests: remote.requests.map(request => ({ ...request,
                 name: nameOfUser(state?.sessions.find(session => session.id === request.peerId)?.userId ?? request.peerId) })) };
             })(),
+            unwatchPending: channel.screenUnwatchPending?.(publication.id),
             pending: busy(channel.ownedScreens.has(publication.id) ? "stop" : "watch", publication.id) || busy("retry-picture", publication.id),
           })), ...watchSources, ...waitingSources.map(source => ({ ...source, hidden: source.roomId !== roomId, onClose: () => closeWaiting(source.id) }))]} focusedId={focusedScreen} onFocus={id => setSourceView({ roomId, focusedId: id })} canSubscribe={connected}
             onWatch={id => { showSource(roomId, id); attemptPicture(id, () => channel.watch(id)); }} onUnwatch={id => attemptPicture(id, () => channel.unwatch(id))}

@@ -158,6 +158,7 @@ Portal and controls a selected screen rather than an application window.
 System-protected shortcuts and some games do not accept injected input.
 
 On Windows, remote clicks and keystrokes may stop working in a window running
-as administrator. To control that window, the Host needs to run Piik App with
-the same privilege. For ordinary windows, start Piik App as usual. The Host
-responds to any Windows User Account Control (UAC) prompt on their own computer.
+as administrator. To control it, the Host should exit Piik App, right-click its
+icon and choose **Run as administrator**, then share and allow control again.
+The Host confirms Windows permission prompts on their own computer. Ordinary
+windows do not need this step.

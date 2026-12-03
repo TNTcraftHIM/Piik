@@ -10,7 +10,7 @@ import { AppConnectionButton } from "../src/client/components/living/AppConnecti
 import type { AppNavigationIssue } from "../src/client/components/living/OpenInClient";
 import { AppReleaseNotice } from "../src/client/components/living/AppReleaseNotice";
 import { CaptureSourcePicker } from "../src/client/components/living/CaptureSourcePicker";
-import { ChannelShareControl } from "../src/client/channel/components/ChannelShareControl";
+import { ChannelShareControl, ChannelShareListDisclosure } from "../src/client/channel/components/ChannelShareControl";
 import { DEFAULT_QUALITY_SETTINGS } from "../src/shared/protocol";
 import { sourceActionKey, type ChannelController } from "../src/client/channel/types";
 import type { AppDiscoveryOptions } from "../src/client/native/discovery";
@@ -234,7 +234,10 @@ describe("Native sharing capabilities", () => {
       browserCapturePreparation: () => phase, sourceSelectionCommitting: () => false,
       nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined,
     } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(ChannelShareControl, { target: adding, row: true, startAction: idleStart, channel, roomId: "room", disabled: false, onWatch() {} }));
+    const html = renderToStaticMarkup(createElement(ChannelShareListDisclosure, { rowCount: 3, publishedCount: 2, compact: true, children:
+      createElement(ChannelShareControl, { target: adding, row: true, startAction: idleStart, channel, roomId: "room", disabled: false, onWatch() {} }) }));
+    expect(html).toContain('aria-label="Sharing controls · 2 shares"');
+    expect(html).not.toContain("3 shares");
     expect(html).toContain('role="status" aria-live="polite"');
     expect(html).toContain(t("en", phase === "picker" ? "host.capture.chooseInSystem" : "host.capture.preparingPicture"));
     expect(html).toContain(t("en", "host.capture.cancelPreparationHint"));

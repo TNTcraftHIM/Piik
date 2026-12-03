@@ -96,6 +96,10 @@ awaiting reproduction and planned features remain in Now or Next.
   and source-setting operations. Review
   acquisition and release at the actual resource owner. Keep room-request
   coordination and uncertain outcomes separate from Stage-owned players.
+- [ ] **Settings completion feedback.** Allow a submitted form to close without
+  claiming to cancel its write. Retain the result with the existing page owner,
+  name the affected object when the form is closed, and keep room-creation
+  recovery distinct from resending an uncertain request.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
   playback and produces audible sound on physical hardware. Reuse the
   [Driver and SDK controls](./research/network-lab.md#native-desired-capacity).

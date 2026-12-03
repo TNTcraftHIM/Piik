@@ -518,7 +518,7 @@ function ShareFailure({ error, onDismiss }: { error?: string; onDismiss(): void 
   </span>;
 }
 
-export function ChannelShareListDisclosure({ count, compact, children }: { count: number; compact: boolean; children: ReactNode }) {
+export function ChannelShareListDisclosure({ rowCount, publishedCount, compact, children }: { rowCount: number; publishedCount: number; compact: boolean; children: ReactNode }) {
   const { t } = useCopy();
   const id = useId();
   const trigger = useRef<HTMLSpanElement>(null);
@@ -527,12 +527,12 @@ export function ChannelShareListDisclosure({ count, compact, children }: { count
   const [engaged, setEngaged] = useState(false);
   // Inline controls can already own focus or a nested picker when space changes.
   // Keep the list in its current presentation until that interaction ends.
-  const disclosed = open || compact && count > 1 && !engaged;
+  const disclosed = open || compact && rowCount > 1 && !engaged;
   const panelRef = useAnchoredPopover(trigger, panel, { side: "above", align: "start", minVisibleHeight: 120, enabled: disclosed });
   useLayoutEffect(() => {
-    if (!count && panel.current?.matches(":popover-open")) panel.current.hidePopover();
-  }, [count]);
-  const label = t("screen.shares", { count: String(count) });
+    if (!rowCount && panel.current?.matches(":popover-open")) panel.current.hidePopover();
+  }, [rowCount]);
+  const label = publishedCount ? `${t("host.shareControls")} · ${t("screen.shares", { count: String(publishedCount) })}` : t("host.shareControls");
   const updateEngagement = useCallback(() => {
     const list = panel.current;
     setEngaged(!!list && (list.contains(list.ownerDocument.activeElement)
@@ -546,7 +546,7 @@ export function ChannelShareListDisclosure({ count, compact, children }: { count
   }, [disclosed, updateEngagement]);
   return <>
     {disclosed && <span ref={trigger} className="c3-share-list-trigger">
-      <Btn size="compact" quiet icon="cast" cap={{ text: String(count) }} title={{ text: label }} textTooltip
+      <Btn size="compact" quiet icon="cast" cap={publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
         hasPopup="dialog" expanded={open} controls={id} popoverTarget={id} />
     </span>}
     <div ref={panelRef} id={id} popover={disclosed ? "auto" : undefined}
@@ -560,7 +560,7 @@ export function ChannelShareListDisclosure({ count, compact, children }: { count
       onToggle={event => {
         if (event.target !== event.currentTarget) return;
         setOpen(event.newState === "open");
-        if (event.newState === "open" || compact && count > 1) return;
+        if (event.newState === "open" || compact && rowCount > 1) return;
         const list = event.currentTarget;
         const dock = list.closest(".c3-share-dock");
         const doc = list.ownerDocument;
