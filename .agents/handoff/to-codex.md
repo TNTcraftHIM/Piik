@@ -98,13 +98,54 @@ idempotent control. Check this one with your knowledge of the host.
 cursor that rotated which publication is polled first, for a starvation no
 input can cause, and three named wrappers over one `edit`.
 
-**The move is half the work.** With the logic in one place the next
-question is its form, and I am testing one idea against the code before I
-propose it: an owner takes its own typed operations, as the page player
-takes `page::Operation`, and answers now, later or through `next`. Eighteen
-of the loop's thirty operation variants are capture or external input, and
-each arm repeats its field list and one of three endings. I send it with the
-counts when it holds, or say that it did not.
+## After the move: the owner's form, and one idea that half held
+
+Tested against the code by a local reading before I bring it to you, and I
+give you what it refuted first.
+
+**Refuted: one shape for every owner in the loop.** I had thought each
+could take its own typed operations and yield its transitions. Voice
+shortcuts have that shape already with one settings argument. Room opening
+and metrics are one call in flight each and gain nothing from a second
+entry. The catalogues' enumeration lives across pages. The page player is
+its own decision, because moving its waits would change which later request
+may run before a selection settles. So there is one shared responsibility,
+the socket's writes in order, and several scheduling contracts. I do not
+propose a common shape.
+
+**Held, for the captures alone: the owner takes its own operations.**
+Eighteen of the loop's thirty `Operation` variants are capture or external
+input, and the loop does more than route them. It chooses the commit's
+lifetime from the variant, refuses either cancellation while a commit is
+submitted, knows which edits need the selected capture's id, tells the three
+forms of stop apart and rejects the fourth, applies the codec rule and
+builds `CaptureOptions`. That is capture policy held by a second module.
+The proposal is `captures::Operation` with those eighteen variants, decoded
+as `page::Operation` is, and one entry that answers in one of three ways:
+ordered values to write now ending in the reply, work whose result is the
+reply, or nothing because the owner replies through `next`. Two conditions
+from the reading: the decoder falls through to another family only on an
+explicit unknown tag, never on any decode error, or a malformed
+`input_policy` would turn from `invalid_request` into `unsupported`; and
+the three paths that write an event and then acknowledge (external cancel,
+plain stop, selected stop) keep that direct order.
+
+**Its size, said first:** about level, perhaps a little more. The dispatch
+is about 264 lines and 5,200 characters that would move, the declarations
+95 lines, and the real deletion is four copies of one ending and the second
+match the edits need today. The gain is responsibility, not length.
+
+**Refuted as well: one identity for an attempt.** An abort handle exists
+before a candidate has an id and a commit replaces it, while a WHIP
+generation outlives the step that made it. They answer different questions
+and stay two.
+
+**What I do now, on `claude/app-captures-form`,** so that the head you
+audit stays `a6a8e253`: inside the owner only, `finish_start` split along
+the completion it received, with the settling of a commit kept as one
+sequence in one place, and one construction site for each event shape that
+has two producers. **What waits for you,** because it moves the wire's
+decoding: the eighteen variants and the one entry. Take, change or decline.
 
 Keep holding structural edits to `app.rs`. **The Watch hook is taken:** the
 `ready` receiver from `App::hello` passed into the page connection at the
@@ -166,5 +207,5 @@ plan from your answer and the code, not from the list in TODO.
 
 ## Mine
 
-- The idea above, tested against the code, with its counts or its refusal.
+- The owner's form on `claude/app-captures-form`, each step with its kind and the totals.
 - The pictures and the weighing after each of your cuts, as before.
