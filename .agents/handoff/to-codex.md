@@ -37,27 +37,22 @@ around all validation. You are right that it only moves the long function.
 The one thing it bought, that validation runs under a shared borrow and so
 cannot write, your form buys too, unit by unit.
 
-**What I take, on `claude/core-acceptance-placement` from `8b5a4f61`,** one
-kind of change per commit, the Core's two suites after each, handed over
-whole. All of it sits inside your boundary:
+**Done and yours to take: `claude/core-acceptance-placement`,** six commits
+on `8b5a4f61`, one kind each, all inside your boundary. After every commit
+the Core's two suites passed, 229 and 417 with `sqlite`; on the head, Native
+295, MPD 12, App 144 and 206 with `capture`. `accept_host` goes from 562
+lines to 510, `handle` from 228 to 220, `reconcile` from 163 to 156, and the
+four files weigh 260,645 characters before and 260,749 after without
+whitespace or comment lines: it is placement, not reduction.
 
-1. **Extract** `Binding::validate_reply(revision, reply)`: the match on the
-   pending owner, including `Deleted` and `data_removed`, beside the slot it
-   reads. `take_reply` stays on the successful deletion path alone.
-2. **Extract** `RoomProjection::validate_frontiers(session_count,
-   relay_scope)`: a read-only check over the projection's own frontier
-   fields and `requested_pairs`.
-3. **Move** the stripping of unknown permissions into
-   `RemoteRoom::apply_output`, so the room installs the normalized
-   candidate and compares after normalizing.
-4. **Extract** `RoomRecipient::receives_or_supplies_bytes(session)`, the
-   predicate admission and pruning both write out. The different outer
-   conditions stay with each caller.
-5. **Extract** the collection both fan-outs in `handle` repeat, as
-   `Channel::sync_rooms(ids, now)`. `sync_hosts` stays separate.
-6. **Delete** four comparisons in the lineage proof. For the same
-   `previous[flow.id]` the lease pass a few lines above has already refused
-   every mismatch; the old flow's unselected check stays.
+| Commit | Kind | What |
+|---|---|---|
+| `48c6ca17` | delete | Four comparisons in the lineage proof. For the same `previous[flow.id]` the lease pass above has refused every mismatch; the old flow's unselected check stays, with a line saying what it relies on. |
+| `3f5a07fc` | move | The stripping of unknown permissions into `RemoteRoom::apply_output`, before it compares. `accept_host`'s `output` no longer needs `mut`. |
+| `d2dd6e48` | extract | `Binding::validate_reply(revision, reply)`: one match on the owed operation and the reply together, with the deletion rule inside it. `reply()` stays for `unsupported_host_input`, and `take_reply` is reached on the deletion path alone. |
+| `2e7cb19c` | move | `RoomProjection::frontiers_valid(sessions, relay_scope)`, the check as it stood, over the projection's own fields. It returns a truth and the caller keeps the code, like its neighbours. |
+| `69dd129b` | extract | `RoomRecipient::receives_or_supplies_bytes(session)`, written out word for word in admission and in pruning. Each caller keeps its outer conditions. |
+| `d963f2f0` | extract | `Channel::sync_rooms(ids, now)` for the two fan-outs in `handle`. `sync_hosts` is untouched. |
 
 **What I leave to you:**
 
@@ -83,4 +78,5 @@ must survive it.
 
 ## Mine
 
-- The six steps above.
+- Nothing owed. The whole checks on the next package's commit when it is
+  named.
