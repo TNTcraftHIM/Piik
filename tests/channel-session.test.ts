@@ -20882,3 +20882,66 @@ test.each(["ready", "stop", "deny"] as const)("owned Watch can %s with the same 
     }
   } finally { session.close(); }
 });
+
+test("Leave cancels a peer-only Watch while route probing has no player", async () => {
+  const { session, socket } = await setup(1000, false);
+  const { default: Hls } = await import("hls.js");
+  const support = vi.spyOn(Hls, "isSupported").mockReturnValue(false);
+  await watchMedia.probeWatchHls();
+  let finish!: () => void;
+  const blocked = new Promise<Awaited<ReturnType<typeof watchMedia.probeWatchHls>>>(resolve => { finish = () => resolve(null); });
+  vi.spyOn(watchMedia, "canReceivePeerWatch").mockReturnValue(true);
+  vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://media.test/fixture.mp4", "file"));
+  vi.spyOn(watchMedia, "needsPeerWatchProbe").mockReturnValue(true);
+  const probe = vi.spyOn(watchMedia, "probeWatchHls").mockReturnValue(blocked);
+  vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
+  const activity = { id: "probing-watch", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+    source: { kind: "website", url: "https://fixture.test/page" }, byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" },
+    playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
+  try {
+    socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
+    const joining = session.joinWatch(activity.id).catch(error => error);
+    expect(probe).toHaveBeenCalledOnce();
+    const leaving = session.leaveWatch(activity.id);
+    const request = socket.sent.findLast(command => command.type === "join_watch" && command.mode === null);
+    if (request) confirmWatchJoinOrLeave(socket);
+    await leaving;
+    finish();
+    await Promise.resolve(); await Promise.resolve();
+    if (socket.sent.some(command => command.type === "join_watch" && command.mode !== null)) confirmWatchJoinOrLeave(socket);
+    expect(await joining).toMatchObject({ name: "AbortError" });
+    expect(socket.sent.some(command => command.type === "join_watch" && command.mode !== null)).toBe(false);
+  } finally { session.close(); probe.mockRestore(); support.mockRestore(); }
+});
+
+test("a player installed after automatic fallback keeps its own route provenance", async () => {
+  const { session, socket } = await setup(1000, false);
+  const direct = new WatchTestVideo();
+  vi.stubGlobal("document", { createElement: vi.fn().mockReturnValueOnce(direct).mockImplementation(() => new WatchTestVideo()) });
+  vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://media.test/peer.mp4", "file"));
+  vi.spyOn(watchMedia, "canReceivePeerWatch").mockReturnValue(true);
+  const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
+  const activity = { id: "fallback-provenance", roomId: "first", userId: "other", sessionId: source.sessionId, viewerSessionIds: [],
+    source: { kind: "media", url: "https://media.test/direct.mp4" }, byteSource: source,
+    playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
+  try {
+    socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
+    const first = session.joinWatch(activity.id);
+    confirmWatchJoinOrLeave(socket); await first;
+    Object.assign(direct, { error: { code: 2, message: "" } }); direct.dispatchEvent(new Event("error"));
+    await vi.waitFor(() => expect(socket.sent.findLast(command => command.type === "join_watch")?.mode).toBe("peer"));
+    let replacement: Promise<void> | undefined;
+    const unsubscribe = session.subscribe(() => {
+      if (session.getSnapshot().pending.has("watch-video:" + activity.id)) return;
+      unsubscribe();
+      const leaving = session.leaveWatch(activity.id);
+      confirmWatchJoinOrLeave(socket); void leaving;
+      replacement = session.joinWatch(activity.id, "direct");
+      confirmWatchJoinOrLeave(socket);
+    });
+    confirmWatchJoinOrLeave(socket);
+    await vi.waitFor(() => expect(replacement).toBeDefined());
+    await replacement;
+    expect(session.getSnapshot().watchPlayers.get(activity.id)).toMatchObject({ mode: "direct", fallbackFrom: null });
+  } finally { session.close(); }
+});
