@@ -268,6 +268,21 @@ fn control_reply(id: String, result: Result<Value>) -> Value {
     }
 }
 
+struct PendingReply<C> {
+    id: String,
+    cancel: C,
+    work: BoxFuture<'static, Result<Value>>,
+}
+
+async fn next_reply<C>(slot: &mut Option<PendingReply<C>>) -> Value {
+    let Some(call) = slot.as_mut() else {
+        return std::future::pending().await;
+    };
+    let result = (&mut call.work).await;
+    let call = slot.take().expect("completed call");
+    control_reply(call.id, result)
+}
+
 async fn catalog_reply(pending: &mut Option<(String, CaptureTargets)>) -> Value {
     let Some((_, read)) = pending.as_mut() else { return std::future::pending().await; };
     let result = match read.wait_for(Option::is_some).await {
@@ -1562,12 +1577,11 @@ async fn connection(
             let mut voice_shortcuts = app.voice_shortcuts.connect();
             let mut captures = PageCaptures::new(host.clone(), &app.external_inputs, app.port);
             let mut operations = FuturesUnordered::new();
-            let mut opening: Option<BoxFuture<'static, Value>> = None;
-            let mut metrics: Option<BoxFuture<'static, Value>> = None;
+            let mut opening = None;
+            let mut metrics = None;
             let mut targets = None;
             let mut microphones = None;
-            let mut previews = FuturesUnordered::new();
-            let mut preview: Option<(String, Option<oneshot::Sender<()>>)> = None;
+            let mut preview = None;
             loop {
                 let message = tokio::select! {
                     _ = pages.overflowed() => return Ok::<_, anyhow::Error>("page_event_queue_full"),
@@ -1595,14 +1609,12 @@ async fn connection(
                         timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
                         continue;
                     }
-                    response = async { opening.as_mut().expect("room open pending").await }, if opening.is_some() => {
-                        opening = None;
-                        timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
+                    response = next_reply(&mut opening) => {
+                        send_control(&mut writer, response).await?;
                         continue;
                     }
-                    response = async { metrics.as_mut().expect("metrics pending").await }, if metrics.is_some() => {
-                        metrics = None;
-                        timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
+                    response = next_reply(&mut metrics) => {
+                        send_control(&mut writer, response).await?;
                         continue;
                     }
                     Some(response) = operations.next(), if !operations.is_empty() => {
@@ -1610,11 +1622,8 @@ async fn connection(
                         timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
                         continue;
                     }
-                    Some((id, result)) = previews.next(), if !previews.is_empty() => {
-                        let result: Result<Option<String>> = result;
-                        preview = None; // The capture has stopped and its worker has joined.
-                        let response = control_reply(id, result.map(|image| json!(image)));
-                        timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
+                    response = next_reply(&mut preview) => {
+                        send_control(&mut writer, response).await?;
                         continue;
                     }
                     events = captures.next() => {
@@ -1793,9 +1802,12 @@ async fn connection(
                             Err(anyhow!("request_pending"))
                         } else {
                             let commands = host.clone();
-                            opening = Some(async move {
-                                control_reply(request.id, open(&commands, room, creator_id).await)
-                            }.boxed());
+                            opening = Some(PendingReply {
+                                id: request.id,
+                                cancel: (),
+                                work: async move { open(&commands, room, creator_id).await }
+                                    .boxed(),
+                            });
                             continue;
                         }
                     }
@@ -1834,15 +1846,20 @@ async fn connection(
                             Err(anyhow!("request_pending"))
                         } else {
                             let commands = host.clone();
-                            metrics = Some(async move {
+                            let work = async move {
                                 let measured = timeout(IO_TIMEOUT, async {
                                     let measured = session::request(commands.reserve().await, |result| {
                                         HostCommand::ConnectionMetrics { room_id, publication_id, result }
                                     }).await?.map_err(anyhow::Error::msg)?;
                                     Ok::<_, anyhow::Error>(serde_json::to_value(measured)?)
                                 }).await;
-                                control_reply(request.id, measured.unwrap_or_else(|_| Err(anyhow!("request_timeout"))))
-                            }.boxed());
+                                measured.unwrap_or_else(|_| Err(anyhow!("request_timeout")))
+                            };
+                            metrics = Some(PendingReply {
+                                id: request.id,
+                                cancel: (),
+                                work: work.boxed(),
+                            });
                             continue;
                         }
                     }
@@ -1862,23 +1879,23 @@ async fn connection(
                             Err(anyhow!("preview_busy"))
                         } else {
                             let (cancel, cancelled) = oneshot::channel();
-                            preview = Some((request.id.clone(), Some(cancel)));
-                            previews.push(async move {
-                                (
-                                    request.id,
-                                    piik_channel_native::capture::preview(
-                                        target, cancelled,
-                                    )
-                                    .await,
-                                )
+                            preview = Some(PendingReply {
+                                id: request.id,
+                                cancel: Some(cancel),
+                                work: async move {
+                                    piik_channel_native::capture::preview(target, cancelled)
+                                        .await
+                                        .map(|image| json!(image))
+                                }
+                                .boxed(),
                             });
                             continue;
                         }
                     }
                     Operation::CancelPreview { request_id } => {
-                        if let Some((id, cancel)) = &mut preview {
-                            if *id == request_id {
-                                if let Some(cancel) = cancel.take() {
+                        if let Some(call) = &mut preview {
+                            if call.id == request_id {
+                                if let Some(cancel) = call.cancel.take() {
                                     let _ = cancel.send(());
                                 }
                             }
@@ -2249,6 +2266,35 @@ async fn capture_targets() -> Result<Value> {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pending_preview_survives_a_cancelled_reply_poll() {
+        let (cancel, cancelled) = oneshot::channel::<()>();
+        let (finish, finished) = oneshot::channel::<()>();
+        let mut preview = Some(PendingReply {
+            id: "preview".into(),
+            cancel: Some(cancel),
+            work: Box::pin(async move {
+                cancelled.await?;
+                finished.await?;
+                Ok(Value::Null)
+            }),
+        });
+
+        tokio::select! {
+            biased;
+            response = next_reply(&mut preview) => panic!("unexpected reply: {response}"),
+            () = std::future::ready(()) => {}
+        }
+
+        preview.as_mut().unwrap().cancel.take().unwrap().send(()).unwrap();
+        assert!(preview.as_ref().is_some_and(|call| call.cancel.is_none()));
+        finish.send(()).unwrap();
+
+        assert_eq!(next_reply(&mut preview).await, json!({"id": "preview", "result": null}));
+        assert!(preview.is_none());
+        assert!(futures_util::poll!(Box::pin(next_reply(&mut preview))).is_pending());
+    }
 
     /// A site for the App's record to hold: the record reads its invitation from the site.
     fn test_site(origin: &str, invitation: &str) -> crate::domain::Domain {
