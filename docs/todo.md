@@ -18,6 +18,11 @@ maintenance line.
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
+- [ ] **Live codec changes.** Connect the Browser sender operation and reversible
+  encoding-pool membership to the existing share controls, then complete Native
+  producer and transport changes. Keep actual output distinct from an accepted
+  preference and preserve existing outputs on refusal. Automatic selection
+  remains a separate evidence step.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate
@@ -391,8 +396,6 @@ maintenance line.
   choosing automatic execution changes. Review the
   [codec interoperability proposal](./research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
   before extending codec or conversion implementations.
-  Compare reversible manual codec changes through the actual sender and shared
-  encoding pool before implementing automatic selection.
 - [ ] **Browser content and pool tradeoffs.** Compare text/motion hints through
   the actual startup, clone and pool paths. Compare pooled and ordinary
   Host/relay delivery at matching quality, separating sender encoding from

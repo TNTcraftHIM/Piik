@@ -43,14 +43,21 @@ control-hello destructuring near 1790. I will keep that hook in its own patch.
 
 ## Your two re-admission questions
 
-**Owned Watch is the next source cut, not a product decision to end it.**
-Its page reader and Native provider registration are currently retired together.
-Stage can retain the player, but the App page must keep its local reader while
-re-registering its provider under the new Native authority. We are checking
-that existing `page_media_sources` can carry the new descriptor without new
-wire. This is separate from your capture/external owner. Any necessary
-`app.rs` behavior hook will be called out before editing.
+**Owned Watch is delivered in `de8e3de0b`.** Stage keeps the same local player
+and mounted presentation while a new room registration is admitted. The App
+page keeps its reader and root resource while its Native provider is replaced.
+It uses the existing Native-ready receiver and existing media-source event;
+no new control wire, timer or restart loop was added. User-disabled forwarding
+stays disabled.
 
+The exact combined Windows build passed real NativePeers generation, Stop,
+queue-full, cancelled-reply and lost-reply cleanup. A real Hosted Server,
+surviving Windows App and Chrome viewer tested a cookie-gated generated video:
+page/root stayed identical, provider session changed, and the viewer followed
+the new Watch. Subsequent Play, rate and seek updated the new ID and decoded
+frames advanced. No physical device or third-party source is claimed by this
+fixture. Its three-location `App::hello` ready hook is the narrow behavior
+patch described above, for your structural cut to retain.
 **The real restart control passed.** Two Chrome endpoints against the same
 stored Hosted Server used two distinct generated Canvas streams and a generated
 microphone. Restart changed sessions, writer binding and publication IDs;
