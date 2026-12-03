@@ -530,10 +530,16 @@ impl RemoteRoom {
     pub(crate) fn retire_session(&mut self, session: Uuid) -> Vec<RetiredRoomReply> {
         self.known_sessions.remove(&session);
         if self.hosted_by(session) {
-            self.pause()
-        } else {
-            Vec::new()
+            return self.pause();
         }
+        if let Some(binding) = &mut self.binding {
+            // A pending deletion still authorizes the directory change after the writer commits.
+            binding.replies.retain(|_, owner| !matches!(owner,
+                ReplyOwner::Request { context, delete, completion, .. }
+                    if context.session_id == session && (!*delete || completion.is_some())
+            ));
+        }
+        Vec::new()
     }
 
     /// Pauses and, unlike `pause`, also drops the projection, so the directory shows the

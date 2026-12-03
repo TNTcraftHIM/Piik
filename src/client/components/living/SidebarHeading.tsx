@@ -1,4 +1,4 @@
-import type { ComponentProps, ComponentPropsWithoutRef, ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Btn } from "./primitives";
 import "./sidebar-heading.css";
 
@@ -11,6 +11,6 @@ export function SidebarHeading({ className, children }: { className: string; chi
   return <div className={`lr-sidebar-heading ${className}`}>{children}</div>;
 }
 
-export function WorkspaceSidebar({ className, ...props }: ComponentPropsWithoutRef<"aside">) {
+export function WorkspaceSidebar({ className, ...props }: ComponentProps<"aside">) {
   return <aside className={`lr-workspace-sidebar ${className ?? ""}`} {...props} />;
 }

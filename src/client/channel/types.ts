@@ -122,6 +122,7 @@ export interface ChannelView {
   streams: ReadonlyMap<string, MediaStream>;
   screenInputs: ReadonlyMap<string, readonly ChannelScreenInput[]>;
   receiveStage(publicationId: string): ReceiveStage | undefined;
+  screenUnwatchPending?(publicationId: string): boolean;
   inputChannels: ReadonlyMap<string, InputTransport>;
   remoteControls: ReadonlyMap<string, ChannelRemoteControlState>;
   error: string | null;

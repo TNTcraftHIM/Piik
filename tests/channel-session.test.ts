@@ -14521,24 +14521,32 @@ test("dismissing a screen successor withdraws its pending Browser subscription b
   const base = session.getSnapshot().state!;
   const screen = { id: "old", userId: "other", sessionId: "source", roomId: "first", kind: "screen", paused: false,
     audience: [], source: { kind: "screen", name: "Display" }, title: null };
+  const sibling = { ...screen, id: "sibling" };
   const next = { ...screen, id: "next", predecessor: { kind: "screen", id: screen.id } };
   const reply = (command: Record<string, unknown>) => socket.receive({ type: "reply", roomId: "first", requestId: command.requestId, result: { type: "done" } });
   try {
-    socket.receive({ type: "state", state: { ...base, publications: [screen] } });
+    socket.receive({ type: "state", state: { ...base, publications: [screen, sibling] } });
     const watching = session.watch(screen.id);
     reply(socket.sent.at(-1)!); await watching;
-    socket.receive({ type: "state", state: { ...base, publications: [screen], subscriptions: [screen.id] } });
-    socket.receive({ type: "state", state: { ...base, publications: [next] } });
+    const watchingSibling = session.watch(sibling.id);
+    reply(socket.sent.at(-1)!); await watchingSibling;
+    socket.receive({ type: "state", state: { ...base, publications: [screen, sibling], subscriptions: [screen.id, sibling.id] } });
+    socket.receive({ type: "state", state: { ...base, publications: [next, sibling], subscriptions: [sibling.id] } });
     const commands = () => socket.sent.filter(c => c.type === "subscribe" && c.publicationId === next.id);
     const [enable] = commands();
     expect(enable).toMatchObject({ enabled: true });
 
+    socket.receive({ type: "state", state: { ...base, publications: [next, sibling], subscriptions: [next.id, sibling.id] } });
+    expect(session.getSnapshot().pending.has(`watch:${next.id}`)).toBe(true);
+    expect(session.getSnapshot().receiveStage(next.id)?.step).toBe("routing");
+    expect(session.getSnapshot().screenUnwatchPending?.(next.id)).toBe(false);
     const dismissed = session.unwatch(next.id).catch(error => error);
     await vi.waitFor(() => expect(commands().map(c => c.enabled)).toEqual([true, false]));
+    expect(session.getSnapshot().screenUnwatchPending?.(next.id)).toBe(true);
     reply(commands()[1]); expect(await dismissed).toBeUndefined();
     reply(enable);
-    socket.receive({ type: "state", state: { ...base, publications: [next], subscriptions: [next.id] } });
-    expect(session.getSnapshot().state?.subscriptions).not.toContain(next.id);
+    socket.receive({ type: "state", state: { ...base, publications: [next, sibling], subscriptions: [next.id, sibling.id] } });
+    expect(session.getSnapshot().state?.subscriptions).toEqual([sibling.id]);
     expect(session.getSnapshot().error).toBeNull();
     expect(commands().map(c => c.enabled)).toEqual([true, false]);
   } finally { session.close(); }
@@ -20992,4 +21000,27 @@ test.each(["reply", "older"])("a %s navigation waiting for cancelled automatic h
     peer.page(fresh, [message(9)], false, 9, "new-history-owner");
     await vi.waitFor(() => expect(session.getSnapshot().messagesByRoom.first).toEqual([message(9)]));
   } finally { session.close(); }
+});
+test.each(["exit", "reconnect"])("Browser creation does not submit its room record after %s during storage preparation", async transition => {
+  const { session, stage, open } = await setupRoomBackup();
+  const runtime = await hosting.loadRoomHosting();
+  vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ ...runtime, createRoomPolicy: async () => stage.policy });
+  let continueOpen!: () => void;
+  const prepared = new Promise<void>(resolve => { continueOpen = resolve; });
+  const write = vi.fn();
+  open.mockImplementationOnce(async (_database, _policy, beforeCreate?: () => void) => {
+    await prepared;
+    beforeCreate?.();
+    write();
+    return { close: vi.fn(async () => {}) };
+  });
+  const creating = session.createRoom({ name: "Browser room", icon: "couch", access: "public", hidden: false }).catch(error => error);
+  try {
+    await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    if (transition === "exit") session.close();
+    else session.reconnect();
+    continueOpen();
+    expect(await creating).toMatchObject({ message: "disconnected" });
+    expect(write).not.toHaveBeenCalled();
+  } finally { continueOpen(); session.close(); }
 });

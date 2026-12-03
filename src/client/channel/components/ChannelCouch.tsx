@@ -116,7 +116,7 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
     style={{ "--c3-couch-seat": `${seatWidth}px`, "--c3-couch-gutter": `${SEAT_GUTTER}px` } as CSSProperties}>
     <div ref={container} className="c3-couch-width">
       <div ref={area} className="c3-couch-scene" style={{ width }}>
-        <div className="c3-couch-bench"><CouchBench width={width / 0.75} /></div>
+        <div className="c3-couch-bench"><CouchBench width={width / 0.75} compact={compact || floating} /></div>
         <div className="c3-couch-people">
           <div ref={guests} className="c3-couch-guests" style={{ width: guestWidth }} onScroll={event => {
             setOffset(event.currentTarget.scrollLeft);

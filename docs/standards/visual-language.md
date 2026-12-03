@@ -233,13 +233,23 @@ The player owns the recovery action.
 The people panel on the right covers the whole site. It uses the same presence
 for its current-room group, then lists other online people and offline people.
 Background forwarding and cached copies belong to connection and file details.
-The couch anchors the bottom of the central body. The personal area sits at the
-bottom of the left sidebar and sizes to its own controls. Sidebars collapse
+The couch anchors the bottom of the central body and reserves the full height
+of its people, owner crowns, self markers and names outside the picture.
+The personal area sizes to its controls; voice and sharing rows share the same
+main-action and secondary-action columns. Sidebars collapse
 independently. Full, Minimal and the launcher share the left navigation frame:
 the identity above, then the sidebar toggle inside the navigation column.
-On desktop, folding preserves a narrow rail and its useful navigation targets;
-it never hides that column or turns it into a row above the content. The room
-sidebar's expanded heading offers the Full and Minimal choice; its folded rail
+Full and the launcher preserve useful targets in a folded desktop rail. Minimal
+uses the main canvas colour for navigation, the brand area and the personal
+area, with the controls retaining their semantic colours. Its folded room list
+is entirely outside the left edge. Hovering or focusing the shared entry reveals
+the same sidebar without changing the saved preference; leaving the entry and
+pane, or dismissing it, retracts it. Clicking pins the sidebar open; touch uses
+the same explicit toggle. Transient navigation does not reflow the media.
+The Minimal room-heading icon is visible only while navigation is revealed;
+its name and action targets keep their positions. Personal voice and sharing
+controls stay available. The room sidebar's expanded heading offers the Full
+and Minimal choice; its folded rail
 does not. The launcher contains saved-site navigation and no room-view choice.
 Narrow layouts use temporary drawers without replacing those desktop preferences.
 In a narrow room, Back dismisses the uppermost share picker or settings dialog,
@@ -313,8 +323,8 @@ handles site entry and hosting.
 Changing or dismissing the suggestion returns focus to the next primary action.
 
 Full is the default room layout. It keeps the room list and conversation in reach.
-Minimal puts sharing and playback first, retaining the shared navigation rail
-and allowing the room list and chat to expand on demand.
+Minimal puts sharing and playback first, retaining the shared navigation entry
+and revealing the room list and chat on demand.
 Both use the same room header, media stage, couch, room tool and joined voice controls.
 The room tool opens in a separate window when available and in the page on other browsers.
 Room access settings remain reachable from the invitation panel.
@@ -431,6 +441,7 @@ that every popup should acquire.
 | Complete a task that blocks the page | Existing native modal dialog, such as share-failure help; contain focus and return it on close |
 | Choose a source inside the television | TV-local nonmodal dialog; keep its own Tab loop, inner guidance before Escape cancellation, and return focus to the current share action on close. Surrounding room controls remain available to the pointer |
 | Keep a room tool available while watching or working | `FloatingPanel`, as used for interactions and Host remote permissions; retain its position without reflowing the room |
+| Configure or monitor an OBS input while continuing room activity | The same modeless `FloatingPanel`; closing hides its details, and the share's original entry reopens them. Cancel input and Stop sharing remain explicit actions |
 | Use a tool outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
 
 A card groups an object's details and actions. Keep immediate adjustments beside

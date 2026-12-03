@@ -672,6 +672,40 @@ async fn aborted_runtime_closes_in_progress_turn_tls_setup() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopped_udp_reader_fails_its_pairs_and_a_successor_receives() -> Result<()> {
+    use crate::peer::tests::support::{endpoint, exchange, open};
+    for fault in [1, 2] {
+        let fixed = ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?;
+        let runtime = Runtime::new(Some(fixed.clone()));
+        let remote = Runtime::ipv4_loopback();
+        let (first, mut first_events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let (second, mut second_events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let socket = &fixed.sockets[0];
+        socket.read_fault.store(fault, Ordering::Relaxed);
+        UdpSocket::bind("127.0.0.1:0").await?.send_to(b"wake reader", socket.local_addr()?).await?;
+        for (id, events) in [(first.pair, &mut first_events), (second.pair, &mut second_events)] {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while let Some(event) = events.recv().await {
+                    if matches!(event, Event::State(pair, PeerState::Failed) if pair == id) { return Ok(()); }
+                }
+                anyhow::bail!("reader termination did not reach the pair")
+            }).await??;
+        }
+        let (successor, _events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        first.close().await?;
+        second.close().await?;
+        let (peer, mut peer_events) = endpoint(&remote, Uuid::new_v4()).await?;
+        let (send, receive) = open(&successor, &peer, &mut peer_events).await?;
+        exchange(&receive, &send, "successor receives through replacement reader").await?;
+        successor.close().await?;
+        peer.close().await?;
+        runtime.close().await;
+        remote.close().await;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn aborted_runtimes_release_their_sockets_and_server_udp_lease() -> Result<()> {
     use crate::peer::tests::support::{endpoint, exchange, open};
     let fixed = ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?;

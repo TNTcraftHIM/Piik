@@ -625,14 +625,16 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-pawn:is(:hover, :focus-visible):not(.is-static) { transform: translateY(-3px); }
 .lr-pawn > .lr-person { width: 48px; height: 56px; display: block; }
-.lr-pawn.is-you::after {
+/* The marker row keeps neighboring figures aligned and sizes the pawn. */
+.lr-pawn::before {
   content: "";
-  position: absolute;
-  top: -13px; left: 50%;
-  width: 13px; height: 10px;
+  width: 13px;
+  height: 10px;
+  margin-block-end: 3px;
+}
+.lr-pawn.is-you::before {
   background: var(--you);
   clip-path: polygon(50% 100%, 0 0, 100% 0);
-  transform: translateX(-50%);
 }
 .lr-pawn.is-you { z-index: 1; }
 .lr-pawn.is-static { cursor: default; }

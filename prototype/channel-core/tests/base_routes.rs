@@ -5679,6 +5679,77 @@ fn in_flight_room_updates_merge_at_the_room_host() {
 }
 
 #[test]
+fn retired_reader_releases_waiters_without_completing_a_new_sessions_request() {
+    use piik_channel_core::wire::{Command, Request};
+
+    let mut network = RoomNetwork::new();
+    let writer = Uuid::new_v4();
+    let reader = Uuid::new_v4();
+    join(&mut network, writer, None);
+    let (retired, credential) = join(&mut network, reader, None);
+    let room = network.create(writer, RoomAccess::Public, false);
+    let browse = || Request {
+        request_id: Some("browse".into()),
+        command: Command::Browse { room_id: room.clone(), active: true },
+    };
+    let mut delayed = None;
+    for _ in 0..64 {
+        let events = network.authority.handle(reader, browse(), 100).events;
+        let input = events.into_iter().find_map(|(_, event)| match event {
+            Event::HostInput { input, .. } => Some(input),
+            _ => None,
+        }).unwrap();
+        let output = network.host_turn(&room, input);
+        delayed.get_or_insert(output);
+    }
+    let full = network.authority.handle(reader, browse(), 100);
+    assert!(full.events.iter().any(|(_, event)| matches!(event,
+        Event::Reply { result: ReplyResult::Error { code }, .. } if code == "room_busy")));
+
+    command(&mut network, reader, json!({"type":"leave"}));
+    let (current, _) = join(&mut network, reader, Some(&credential));
+    assert_ne!(current, retired);
+    let pending = network.authority.handle(reader, browse(), 100);
+    assert!(pending.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+    let stale = network.authority.handle(writer, Request { request_id: None,
+        command: Command::HostOutput { room_id: room.clone(), output: delayed.unwrap() },
+    }, 100);
+    assert!(stale.events.iter().all(|(target, _)| *target != reader));
+    let accepted = network.deliver(pending);
+    assert!(accepted.events.iter().any(|(target, event)| *target == reader && matches!(event,
+        Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "browse")));
+}
+
+#[test]
+fn retired_requesters_committed_delete_still_removes_the_directory_entry() {
+    use piik_channel_core::wire::{Command, Request};
+
+    let mut network = RoomNetwork::new();
+    let writer = Uuid::new_v4();
+    let other_device = Uuid::new_v4();
+    let (_, credential) = join(&mut network, writer, None);
+    let room = network.create(writer, RoomAccess::Public, false);
+    join(&mut network, other_device, Some(&credential));
+    let deletion = network.authority.handle(other_device, Request {
+        request_id: Some("delete".into()),
+        command: Command::DeleteRoom { room_id: room.clone(), delete_data: true },
+    }, 100);
+    let input = deletion.events.into_iter().find_map(|(_, event)| match event {
+        Event::HostInput { input, .. } => Some(input),
+        _ => None,
+    }).unwrap();
+    let committed = network.host_turn(&room, input);
+    command(&mut network, other_device, json!({"type":"leave"}));
+    let applied = network.authority.handle(writer, Request { request_id: None,
+        command: Command::HostOutput { room_id: room.clone(), output: committed },
+    }, 100);
+    assert!(applied.checkpoint.is_some());
+    let delivered = network.deliver(applied);
+    assert!(!delivered.events.iter().any(|(target, event)| *target == other_device && matches!(event, Event::Reply { .. })));
+    assert!(network.state(writer).channel.rooms.iter().all(|row| row.id != room));
+}
+
+#[test]
 fn busy_room_retries_the_personal_limit_on_the_next_snapshot() {
     use piik_channel_core::{forwarding::ForwardingBudget, wire::Request};
     let mut network = RoomNetwork::new();

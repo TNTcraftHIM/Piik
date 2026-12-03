@@ -25,7 +25,7 @@ export function ChannelRoomItem({ room, selected, voice = false, sharing = false
   const settingsLabel = t("room.item.settings", { name: room.name });
   const offlineLabel = t(unopened ? "room.item.unopened" : "room.item.offline");
   const activity = sharing ? t("channel.roomParticipants.sharing") : viewing ? participantViewingLabel(viewing, t)
-    : sourceCount > 0 ? `${t("screen.sharedScreens")} ${sourceCount}` : "";
+    : sourceCount > 0 ? t("screen.shares", { count: String(sourceCount) }) : "";
   const activityLabel = joinItems(lang, [
     room.access === "private" ? t("room.settings.private") : "",
     voice ? t("channel.joinVoice.voiceJoined") : "",
@@ -49,7 +49,7 @@ export function ChannelRoomItem({ room, selected, voice = false, sharing = false
           {!room.available && <span>{offlineLabel}</span>}
           {voice && <Glyph name="headphones" size={14} />}
           {sharing ? <Glyph name="cast" size={14} /> : viewing ? <ViewingGlyph state={viewing} size={14} />
-            : sourceCount > 0 ? <span>{sourceCount}<Glyph name="tv" size={14} /></span> : null}
+            : sourceCount > 0 ? <span>{sourceCount}<Glyph name="cast" size={14} /></span> : null}
           {peopleFaces}
         </span>}
       </button>

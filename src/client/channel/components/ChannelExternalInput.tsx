@@ -1,11 +1,12 @@
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
+import { useSurfaceDocument } from "../../ui/panel-window";
 import { useCopy } from "../../ui/copy";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import type { NativeExternalInput } from "../app-link";
 import { channelErrorPresentation } from "../../ui/error-presentation";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { ChannelAction } from "./ChannelAction";
-import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
+import { FloatingPanel } from "../../components/living/FloatingPanel";
 import "./channel-share-control.css";
 
 function ConnectionField({ label, value }: { label: string; value: string }) {
@@ -23,13 +24,23 @@ export function ChannelExternalInput({ input, busy, onStop, onClose }: {
   input: NativeExternalInput; busy: boolean; onStop(): void; onClose(): void;
 }) {
   const { t } = useCopy();
+  const owner = useSurfaceDocument();
+  const panelId = useId();
+  const trigger = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!owner?.defaultView) return;
+    const panel = owner.getElementById(panelId);
+    trigger.current = owner.activeElement instanceof owner.defaultView.HTMLElement ? owner.activeElement : null;
+    panel?.showPopover();
+  }, [owner, panelId]);
   const state = input.state === "live" ? t("screen.obsLive")
     : input.state === "prepared" ? t("screen.obsConnecting")
       : t("screen.obsWaitingToStart");
   const { message } = channelErrorPresentation(input.error ?? (input.state === "error" ? "external_input_failed" : null), t,
     "channel.error.externalInputFailed", input.unsupportedVideoFormat);
-  return <ChannelSettingsDialog title="OBS / WHIP" compact onClose={onClose}>
-    <div className="c3-settings-panels c3-external-input">
+  return <FloatingPanel id={panelId} trigger={trigger} title="OBS / WHIP" compact anchorOnOpen
+    onOpenChange={open => { if (!open) onClose(); }}>
+    <div className="c3-external-input c3-obs-panel-body">
       {message ? <>
         <p className="c3-settings-error" role="alert">{message}</p>
         <ChannelDiagnosisHelp diagnosis={{ topic: "obs" }} />
@@ -37,8 +48,12 @@ export function ChannelExternalInput({ input, busy, onStop, onClose }: {
       <p>{t("screen.obsInstructions")}</p>
       <ConnectionField label="Server" value={input.endpoint} />
       <ConnectionField label="Bearer Token" value={input.token} />
+      <details className="c3-settings-details">
+        <summary>{t("screen.obsFormat")}</summary>
+        <p>{t("screen.obsFormatHelp")}</p>
+      </details>
       <p>{t("screen.obsLifecycle")}</p>
       <ChannelAction icon="stop" danger label={t(input.state === "live" ? "screen.obsStop" : "screen.obsCancel")} busy={busy} onClick={onStop} />
     </div>
-  </ChannelSettingsDialog>;
+  </FloatingPanel>;
 }

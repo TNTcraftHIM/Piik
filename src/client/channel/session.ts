@@ -211,6 +211,8 @@ export class ChannelSession {
     localScreens: new Set(),
     state: null, sessionId: null, self: null, profiles: new Map(), connection: "connecting", messagesByRoom: {}, historyChangesByRoom: {}, historyByRoom: {}, readByRoom: {},
     streams: new Map(), screenInputs: new Map(), inputChannels: new Map(), remoteControls: new Map(), error: null, roomOpenFailures: new Map(), siteURL: null, pending: new Set(),
+    screenUnwatchPending: id => this.pendingActions.has(`watch:${id}`) && !this.watching.has(id)
+      && this.following.current(id)?.state === "left",
     receiveStage: id => this.media.receiveStage(id, this.watching.has(id)
       || this.view.pending.has(`watch:${id}`) && this.following.current(id)?.state !== "left"),
   };
@@ -1751,7 +1753,7 @@ export class ChannelSession {
       current();
       const storage = await browserRoomStorage(state.channel.id, self.id);
       current();
-      const host = await storage.open(policy);
+      const host = await storage.open(policy, current);
       creation = "committed";
       requestBrowserRoomPersistence();
       await this.hosting.register(room.id, host, current);

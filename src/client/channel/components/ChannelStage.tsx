@@ -141,6 +141,7 @@ export interface ScreenStageSource extends StagePictureSource {
   input?: InputTransport;
   remoteControl?: Omit<ChannelRemoteControlState, "requests"> & { requests: (ChannelRemoteControlState["requests"][number] & { name: string })[] };
   pending?: boolean;
+  unwatchPending?: boolean;
   pausePending?: boolean;
   pauseAvailable?: boolean;
   available?: boolean;
@@ -445,6 +446,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
             compactCaption={compactCaption} focusable={focusable} style={tileStyle} onFocus={onFocus} theaterMode={theater && isFocused}
             onToggleTheater={() => { onFocus(source.id); setTheater(!theater); }} />;
           const waiting = source.kind === "waiting";
+          const unwatchBusy = !waiting && source.unwatchPending;
           const microphone = !waiting && source.sourceMicrophone;
           const title = stageTitle(source, t);
           const sourceLabel = `${title} / ${source.name} / ${source.roomName}${!waiting && source.localSource ? ` / ${t("screen.localPreview")}` : ""}`;
@@ -529,7 +531,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                   </div>}
                   {(waiting || !source.owned) && <span className="c3-monitor-close"><Btn icon="x" quiet size="dense"
                     title={{ text: t("screen.stopWatching", { title }) }}
-                    hint="hint-close" busy={!waiting && source.pending} disabled={!waiting && source.pending} onClick={waiting ? source.onClose : () => onUnwatch(source.id)} /></span>}
+                    hint="hint-close" busy={unwatchBusy} disabled={unwatchBusy} onClick={waiting ? source.onClose : () => onUnwatch(source.id)} /></span>}
                 </div>
               </div>
               {microphone && <ChannelSettingsError error={microphone.error ?? null} />}

@@ -103,6 +103,7 @@ pub(crate) enum TransportFailure {
     SendSourceUnavailable,
     RtcOutputFailed,
     DeadlineWaitFailed,
+    UdpReaderStopped,
     ConnectionEventUnavailable,
 }
 #[derive(Clone, Copy, Default, Serialize)]
