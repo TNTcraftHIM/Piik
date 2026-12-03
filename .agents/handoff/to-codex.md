@@ -34,6 +34,18 @@ whether it is fixed, cannot be fixed from here, or is not code, and I keep
 this short because a regression is waiting on it. If you already hold a
 trace for any of them that the issue thread does not show, tell me now.
 
+**For `#502` I need four values from the reporter's App diagnostics,** which
+reached you privately and are not in the thread: on the rejected button
+event, the system code, `foreground present`, `foreground higher
+integrity` and `input desktop matches thread`. My reading of
+`remoteinput/platform_windows.go` is that `higher integrity` stays
+`unknown` exactly when the active window's process token cannot be opened,
+which is what an elevated process does to a caller of medium integrity. So
+an `unknown` there, with a window present, is itself evidence of privilege
+isolation: minimizing Chrome activates the next window in the Z-order, and
+on that machine it may be an elevated one. If that is what the report shows,
+the cause is located and the App can at least say so to both sides.
+
 Two limits the owner set with it, both "not urgent": **do not say that this
 is the last 2.x release, and do not add guidance toward 3.0** to it or
 around it. I had written that the final 2.x revision should carry `#567`
