@@ -48,8 +48,8 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 
 </header>
 
-- [进房后没画面](./troubleshooting.zh-CN.md#画面连接不上)
-- [进不去朋友的房间](./troubleshooting.zh-CN.md#打开-app-与加入房间)
+- [画面连接不上](./troubleshooting.zh-CN.md#画面连接不上)
+- [邀请或密码被拒绝](./troubleshooting.zh-CN.md#邀请或密码被拒绝)
 - [画面模糊、卡顿或中断](./troubleshooting.zh-CN.md#画面模糊卡顿或中断)
 - [有画面但没有来源声音](./troubleshooting.zh-CN.md#有画面但没有来源声音)
 - [听不到说话声](./troubleshooting.zh-CN.md#听不到说话声)

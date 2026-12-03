@@ -41,8 +41,9 @@ The [Server/App reference](../prototype/channel-server/README.md),
 Published 2.x compatibility is owned by the
 [maintenance contract](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/status.md#accepted-release-contract)
 and its [versioning rules](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/versioning.md).
-The 3.0 candidate uses the product-version handshake, and its first public
-contract is [open work](./todo.md#now).
+The 3.0 candidate uses the product-version handshake. Its first public baseline
+is defined in the versioning standard; the [release cutover](./todo.md#first-public-30-release)
+remains open.
 [3.0 versioning](./standards/versioning.md)
 
 ## Accepted Interaction Phase

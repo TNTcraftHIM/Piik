@@ -49,9 +49,9 @@ remains available separately.
 
 </header>
 
-- [No picture after joining a room](./troubleshooting.md#when-video-will-not-connect)
-- [I can’t join my friend’s room](./troubleshooting.md#opening-app-and-joining-a-room)
-- [The picture blurs, stutters or stops](./troubleshooting.md#picture-blurs-stutters-or-stops)
+- [When video will not connect](./troubleshooting.md#when-video-will-not-connect)
+- [An invitation or password is rejected](./troubleshooting.md#an-invitation-or-password-is-rejected)
+- [Picture blurs, stutters or stops](./troubleshooting.md#picture-blurs-stutters-or-stops)
 - [Picture but no source sound](./troubleshooting.md#picture-but-no-source-sound)
 - [Cannot hear someone speaking](./troubleshooting.md#cannot-hear-someone-speaking)
 

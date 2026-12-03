@@ -140,6 +140,7 @@ export const sectionAnchors = {
     ["flyio-candidate", null],
     ["build-host", null],
     ["update-check", null],
+    ["keep-2x-and-30-installations-separate", null],
     ["atomic-cutover", null],
     ["persistent-state", null],
     ["postflight", null],
