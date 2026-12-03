@@ -99,6 +99,38 @@ test("returning a detached conversation to collapsed chat preserves its message 
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
+test.each(["reused sequence", "missing sequence"])("same-room rebinding retires an off-page reply jump with %s", async scenario => {
+  let reject!: (error: Error) => void;
+  const onMessage = vi.fn(() => new Promise<void>((_, fail) => { reject = fail; }));
+  const props = conversationProps([1]);
+  props.messages[0].seq = 8;
+  props.messages[0].reply = { seq: 3, userId: "author", text: "Original", notify: false };
+  const { container, root, dispatch } = mountReactDOM();
+  const render = (bindingId: string, messages = props.messages) => act(() =>
+    root.render(createElement(ConversationView, { ...props, onMessage, bindingId, messages })));
+  const focus = vi.fn(), scroll = vi.fn(), animate = vi.fn();
+  const status = "The original message is unavailable.";
+  try {
+    await render("old");
+    const reference = Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("class") === "c3-message-reference");
+    expect(reference).toBeDefined();
+    await act(() => dispatch("click", reference));
+    expect(onMessage).toHaveBeenCalledExactlyOnceWith("room", 3);
+
+    const log = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "log")!;
+    const getStyle = () => ({ backgroundColor: "transparent", getPropertyValue: () => "0ms" });
+    const replacement = { ownerDocument: { defaultView: { getComputedStyle: getStyle } },
+      dataset: { messageId: "replacement" }, focus, scrollIntoView: scroll, animate };
+    Object.assign(log, { querySelector: (selector: string) => scenario === "reused sequence" && selector === '[data-message-seq="3"]' ? replacement : null });
+    vi.stubGlobal("getComputedStyle", getStyle);
+    await render("new", [{ ...props.messages[0], id: "replacement", seq: scenario === "reused sequence" ? 3 : 4 }]);
+    await act(async () => { reject(new Error("old binding interrupted")); });
+    expect(focus).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
+    expect(animate).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain(status);
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
 const fileLimits = { maxFileBytes: 100, maxAttachmentsPerMessage: 2, maxRetainedBytes: 200,
   maxRetainedFiles: 2, maxInlineImageBytes: 100, maxInlineImageEdge: 10 };
 
