@@ -50,7 +50,7 @@ import { ChannelCouch } from "../channel/components/ChannelCouch";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, compareShareKeys, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
+import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, compareShareKeys, shareTitle, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
 import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-playback";
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
@@ -331,7 +331,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const watched = screens.filter(value => !channel.ownedScreens.has(value.id)
     && (state?.subscriptions.includes(value.id) || screenStages.get(value.id)?.step === "requesting"));
   const activeScreens = [...mine, ...watched];
-  const watches = state?.watchActivities ?? [];
+  const confirmedWatches = state?.watchActivities ?? [];
+  const pendingWatches = channel.pendingOwnedWatches ?? [];
+  const watches = [...confirmedWatches, ...pendingWatches.filter(activity => !confirmedWatches.some(value => value.id === activity.id))];
   const ownsWatch = (id: string) => watches.some(activity => activity.id === id && activity.sessionId === sessionId);
   const activeWatches = watches.filter(activity => ownsWatch(activity.id) || channel.waitingWatchPages?.has(activity.id) || state?.watchSubscriptions.some(value => value.id === activity.id));
   const sharesIn = (id: string) => mine.some(source => source.roomId === id) || activeWatches.some(source => source.roomId === id && ownsWatch(source.id));
@@ -501,22 +503,25 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     stopped.run(shareTitleKey("watch", id), () => channel.stopWatch(id), titles.get(shareTitleKey("watch", id))?.text ?? nameOfRoom(origin));
   const stageWatches = watches.filter(activity => activity.roomId === roomId || activeWatches.includes(activity));
   const [, refreshPeerSupport] = useReducer(value => value + 1, 0);
-  const inspectHls = stageWatches.some(activity => activity.sessionId !== sessionId && needsPeerWatchProbe(activity.byteSource?.format));
+  const inspectHls = stageWatches.some(activity => activity.sessionId !== sessionId && needsPeerWatchProbe(confirmedWatches.find(value => value.id === activity.id)?.byteSource?.format));
   useEffect(() => {
     if (inspectHls) void probeWatchHls().then(refreshPeerSupport, () => {});
   }, [inspectHls]);
   const watchSources: WatchStageSource[] = stageWatches.map(activity => {
-    const displayTitle = titles.get(shareTitleKey("watch", activity.id))!;
+    const fallback = shareTitle(activity, t);
+    const displayTitle = titles.get(shareTitleKey("watch", activity.id)) ?? { text: fallback, base: fallback };
     const title = displayTitle.text;
     const target = { kind: "watch", id: activity.id } as const;
     const player = channel.watchPlayers.get(activity.id);
     const browserSource = canWatchInBrowser(activity.source, player);
     const originalPage = originalWatchURL(activity.source);
     const owned = ownsWatch(activity.id);
+    const readmitting = pendingWatches.some(value => value.id === activity.id);
+    const confirmed = confirmedWatches.find(value => value.id === activity.id);
     const subscription = state?.watchSubscriptions.find(value => value.id === activity.id);
-    const available = connected && !!rooms.find(room => room.id === activity.roomId)?.available;
+    const available = !readmitting && connected && !!rooms.find(room => room.id === activity.roomId)?.available;
     return {
-      kind: "watch", id: activity.id, roomId: activity.roomId, predecessor: activity.predecessor, pictureAdmitted: rooms.some(room => room.id === activity.roomId && can(room, "read")), userId: activity.userId, name: nameOfUser(activity.userId), title, displayTitle,
+      kind: "watch", id: activity.id, roomId: activity.roomId, predecessor: confirmed?.predecessor, pictureAdmitted: rooms.some(room => room.id === activity.roomId && can(room, "read")), userId: activity.userId, name: nameOfUser(activity.userId), title, displayTitle,
       website: activity.source.kind === "website", originalPageAvailable: !!originalPage && activity.playback.timeline === "media" && (!channel.appConnected || channel.pagePlayer), onFocusWindow: () => channel.focusWatch(activity.id),
       originalPageUnavailable: originalPage && activity.source.kind === "website" && activity.playback.timeline === "media" && channel.appConnected && !channel.pagePlayer
         ? t("watch.pageUnsupported") : undefined,
@@ -526,8 +531,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         setAppWatchId(activity.id);
       } : undefined,
       roomName: nameOfRoom(activity.roomId), avatar: userProfile(state, channel.profiles, activity.userId)?.avatar ?? undefined,
-      owned, awaitingSource: channel.waitingWatchPages?.has(activity.id), subscribed: !!subscription || !!channel.waitingWatchPages?.has(activity.id), audience: state ? watchAudience(state, activity, channel.profiles, channel) : [],
-      receiving: !owned ? { peerAvailable: !!activity.byteSource, peerUnavailable: peerWatchUnavailable(activity.byteSource?.format),
+      owned, awaitingSource: channel.waitingWatchPages?.has(activity.id), subscribed: !!subscription || !!channel.waitingWatchPages?.has(activity.id), audience: state && confirmed ? watchAudience(state, confirmed, channel.profiles, channel) : [],
+      receiving: !owned ? { peerAvailable: !!confirmed?.byteSource, peerUnavailable: peerWatchUnavailable(confirmed?.byteSource?.format),
         failed: !!player?.error, mode: player?.mode ?? subscription?.mode ?? "direct",
         fellBack: player?.mode === "peer" && player.fallbackFrom === "direct",
         connecting: player?.mode === "peer" && state?.watchBytes.some(plan => plan.roomId === activity.roomId
@@ -594,13 +599,13 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const displayTitle = target && target.kind !== "add" ? titles.get(shareTitleKey(target.kind, target.id)) : undefined;
     const title = target && (displayTitle?.text ?? failed?.title ?? (channel.externalInput(roomId, target) ? "OBS" : t("screen.preparingShare")));
     const ownScreen = target?.kind === "screen" && channel.ownedScreens.has(target.id);
-    const ownWatch = target?.kind === "watch" && ownsWatch(target.id);
+    const ownWatch = target?.kind === "watch" && (ownsWatch(target.id) || channel.watchPlayers.get(target.id)?.owner);
     const canStop = target && (ownScreen || ownWatch);
     return <ChannelShareControl key={target ? sourceActionKey(roomId, target) : roomId} channel={channel} roomId={roomId}
       target={target} title={title} displayTitle={displayTitle} row={!!target} failed={!!failed}
       variant="split" another={!target && shareTargets.length > 0} compact={compact} disabled={!connected || !room?.available}
       stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
-        busy: busy("stop", target.id), disabled: !connected && !nativeShares.some(share => share.id === target.id) } : undefined}
+        busy: busy("stop", target.id), disabled: !connected && !ownWatch && !nativeShares.some(share => share.id === target.id) } : undefined}
       openRequested={!target && pickerRoom === roomId} onPickerRequestHandled={() => setPickerRoom(null)}
       onWatch={(target, onOtherSources) => openWatchSource(roomId, target, onOtherSources)}
       onExternal={target => openExternalSource(roomId, target)} startAction={shareStartAction(roomId, target)}
@@ -792,8 +797,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             const watch = "playback" in source;
             const ended = !("source" in source);
             const owned = watch ? ownsWatch(source.id) : channel.ownedScreens.has(source.id);
-            const title = ended ? source.title : titles.get(shareTitleKey(watch ? "watch" : "screen", source.id))!.text;
-            const viewing = !ended && !owned ? roomSessionViewing(watch ? [] : [source], watch ? [source] : [], state?.subscriptions ?? [], channel) : undefined;
+            const title = ended ? source.title : titles.get(shareTitleKey(watch ? "watch" : "screen", source.id))?.text ?? shareTitle(source, t);
+            const viewing = !ended && !owned ? roomSessionViewing(watch ? [] : [source], watch ? confirmedWatches.filter(activity => activity.id === source.id) : [], state?.subscriptions ?? [], channel) : undefined;
             const appearance = viewingAppearance[viewing ?? "preparing"];
             const failure = sourceAction.errors.get(`${watch ? "watch" : "picture"}:${source.id}`);
             return <div key={source.id} className="c3-other-activity"><Glyph name={owned ? "cast" : ended ? "eye" : appearance.icon} size={17} />

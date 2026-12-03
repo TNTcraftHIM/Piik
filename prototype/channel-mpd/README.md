@@ -23,7 +23,9 @@ caller does not synchronously join an already-running blocking worker.
 engine heap and stack budgets. The App currently supplies a 64 MiB heap and
 1 MiB stack engineering budget; these are not DASH requirements. The App's
 reader admits the selected tracks' distinct resources under its own resource
-limit (`prototype/channel-server/src/app_page/mpd_native.rs`). Encoded fragment
+limit (`prototype/channel-server/src/app_page/mpd_native.rs`). Each admitted
+resource ID represents its complete URL; the player requests byte ranges from
+it. Encoded fragment
 limits belong to the shared wire definitions
 (`prototype/channel-core/src/wire.rs`), and read windows to byte delivery
 (`prototype/channel-core/src/byte_delivery.rs`).

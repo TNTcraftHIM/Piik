@@ -278,14 +278,15 @@ impl App {
         user: Uuid,
         credential: String,
         name: String,
-    ) -> Result<(mpsc::Sender<HostCommand>, PreparationView)> {
+    ) -> Result<(mpsc::Sender<HostCommand>, PreparationView, watch::Receiver<Option<Result<(), String>>>)> {
         let (commands, mut ready, preparation) = self
             .ensure_host(site, permission, channel, user, credential, name)
             .await?;
         loop {
-            if let Some(result) = ready.borrow().clone() {
+            let current = ready.borrow_and_update().clone();
+            if let Some(result) = current {
                 result.map_err(anyhow::Error::msg)?;
-                return Ok((commands, preparation));
+                return Ok((commands, preparation, ready));
             }
             ready
                 .changed()
@@ -1787,7 +1788,7 @@ async fn connection(
             site.to_owned(),
         ));
         let processing = async {
-            let ((host, mut preparation), creator_id) = loop {
+            let ((host, mut preparation, ready), creator_id) = loop {
                 let Some(text) = queue.recv().await else {
                     return Ok("request_queue_closed");
                 };
@@ -1813,6 +1814,7 @@ async fn connection(
                     Err(error) => send_control(&mut writer, control_reply(request.id, Err(error))).await?,
                 }
             };
+            pages.set_provider_ready(ready);
             let initial = json!({"type":"native_preparation", "attempts": &*preparation.borrow_and_update()});
             send_control(&mut writer, initial).await?;
             let mut voice_shortcuts = app.voice_shortcuts.connect();

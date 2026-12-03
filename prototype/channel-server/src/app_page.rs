@@ -328,6 +328,7 @@ pub struct Connection {
     dispatch: Option<Dispatcher>,
     events: Events,
     overflow: watch::Receiver<bool>,
+    provider_ready: std::sync::OnceLock<watch::Receiver<Option<Result<(), String>>>>,
     media: Mutex<BTreeMap<(Uuid, Option<Uuid>), MediaSlot>>,
     resource_reads: Mutex<BTreeMap<Uuid, (Uuid, AbortHandle)>>,
 }
@@ -366,10 +367,15 @@ impl Connection {
                 overflow,
             },
             overflow: failed,
+            provider_ready: Default::default(),
             media: Mutex::new(BTreeMap::new()),
             resource_reads: Mutex::new(BTreeMap::new()),
         }
     }
+    pub(super) fn set_provider_ready(&self, ready: watch::Receiver<Option<Result<(), String>>>) {
+        self.provider_ready.set(ready).expect("one Native host per page connection");
+    }
+
     pub(super) fn owner(&self) -> Uuid {
         self.owner
     }
@@ -487,34 +493,63 @@ impl Connection {
                         (reader.root, Format::Hls, reader, retired)
                     }
                 };
-                let (lifetime, provider_ready) = oneshot::channel::<watch::Receiver<bool>>();
+                let (lifetime, admitted) = oneshot::channel::<watch::Receiver<bool>>();
                 let owner = Arc::downgrade(&connection);
                 let mut watching = retired.clone();
                 let mut stop = cancel.subscribe();
-                let revoke = host.clone();
+                let commands = host.clone();
+                let retained = reader.clone();
+                let mut ready = connection.provider_ready.get().cloned();
                 let registered = session::request(host.reserve().await, |result| HostCommand::RegisterWatchReader {
                     resource_id: root, reader: reader.clone(), result,
                 });
                 tokio::spawn(async move {
-                    let provider = async {
-                        if let Ok(mut retired) = provider_ready.await {
+                    let registrations = async {
+                        let Ok(mut retired) = admitted.await else { return; };
+                        'registrations: loop {
                             let _ = retired.wait_for(|value| *value).await;
+                            let Some(connection) = owner.upgrade() else { return; };
+                            connection.events.send(json!({"type":"page_media_changed","pageId":page}));
+                            drop(connection);
+                            let Some(ready) = ready.as_mut() else { break; };
+                            loop {
+                                if ready.wait_for(|state| matches!(state, Some(Ok(())))).await.is_err() {
+                                    break 'registrations;
+                                }
+                                let response = session::request(commands.reserve().await, |result| HostCommand::RegisterWatchReader {
+                                    resource_id: root, reader: retained.clone(), result,
+                                }).await;
+                                if let Ok(Ok(provider)) = response {
+                                    let Some(connection) = owner.upgrade() else { return; };
+                                    let mut slots = connection.media.lock().unwrap();
+                                    let Some(active) = slots.iter_mut().filter(|((p, _), _)| *p == page)
+                                        .filter_map(|(_, slot)| slot.active.as_mut()).find(|a| a.source.resource_id == root) else { return; };
+                                    active.source.session_id = provider.session_id;
+                                    retired = provider.retired;
+                                    active.provider_retired = retired.clone();
+                                    connection.events.send(json!({"type":"page_media_changed","pageId":page}));
+                                    break;
+                                }
+                                if ready.changed().await.is_err() { break 'registrations; }
+                            }
                         }
+                        // The host can end before the page. Only source retirement stops local reads.
+                        std::future::pending::<()>().await;
                     };
                     tokio::select! {
+                        biased;
                         _ = watching.wait_for(|value| *value) => {},
                         _ = stop.wait_for(|value| *value) => {},
-                        _ = provider => {},
+                        _ = registrations => {},
                     }
                     if let Some(connection) = owner.upgrade() {
                         connection.retire_media(page, root);
                     }
-                    let _ = revoke.send(HostCommand::RevokeWatchReader { resource_id: root }).await;
+                    let _ = commands.send(HostCommand::RevokeWatchReader { resource_id: root }).await;
                 });
                 let provider = registered.await?.map_err(anyhow::Error::msg)?;
                 let source = piik_channel_core::wire::WatchByteSource { session_id: provider.session_id, resource_id: root, format };
                 let registration = Registration { reader, source: source.clone(), retired, cancel: cancel.clone(), provider_retired: provider.retired.clone() };
-                let _ = lifetime.send(provider.retired);
                 {
                     let mut sources = connection.media.lock().unwrap();
                     anyhow::ensure!(
@@ -540,6 +575,7 @@ impl Connection {
                     slot.active = Some(registration);
                     slot.pending = None;
                 }
+                let _ = lifetime.send(provider.retired);
                 Ok(serde_json::to_value(source)?)
             };
             let result = tokio::select! {
@@ -585,7 +621,6 @@ impl Connection {
                 .filter(|active| {
                     !*active.cancel.borrow()
                         && !*active.retired.borrow()
-                        && !*active.provider_retired.borrow()
                 })
                 .ok_or_else(|| anyhow!("watch_source_retired"))?;
             active.reader.clone()
@@ -765,6 +800,25 @@ mod tests {
         let session = Uuid::new_v4();
         let mut peers = NativePeers::new(session, vec![], events);
         let page = Uuid::new_v4();
+        // Lose the initial reply after the actual native bank has accepted the reader.
+        // The next prepare (below) also confirms that this slot is selectable again.
+        let lost_reader = if !full_queue {
+            let preparing = connection.prepare_media(page, None, Uuid::new_v4(), host.clone()).unwrap();
+            let accept = async {
+                let Some(HostCommand::RegisterWatchReader { resource_id, reader, result }) = commands.recv().await else { panic!("register expected") };
+                let weak = Arc::downgrade(&reader);
+                peers.register_watch_reader(resource_id, reader).await.unwrap();
+                drop(result);
+                (resource_id, weak)
+            };
+            let (failed, (root, weak)) = tokio::join!(preparing, accept);
+            assert_eq!(failed.unwrap_err().to_string(), "hosting_unavailable");
+            let Some(HostCommand::RevokeWatchReader { resource_id }) = commands.recv().await else { panic!("revoke expected") };
+            assert_eq!(resource_id, root);
+            assert!(weak.upgrade().is_some());
+            peers.revoke_watch_reader(root).await.unwrap();
+            Some(weak)
+        } else { None };
         let mut preparing = connection.prepare_media(page, None, Uuid::new_v4(), host.clone()).unwrap();
         if full_queue {
             let blocked = host.reserve().await.unwrap();
@@ -795,6 +849,8 @@ mod tests {
         };
         let HostCommand::RegisterWatchReader { resource_id, reader, result } = command else { panic!("register expected") };
         let retired = peers.register_watch_reader(resource_id, reader.clone()).await.unwrap();
+        // Registration is acknowledged on the same native queue, after revoking the old reader.
+        assert!(lost_reader.unwrap().upgrade().is_none());
         result.send(Ok(WatchReaderRegistration { session_id: session, retired })).unwrap();
         // No poll of the App future occurs between accepted reply and cancellation.
         connection.stop_media(page);
@@ -809,7 +865,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn native_generation_retirement_releases_page_source_reads_and_allows_explicit_prepare() {
+    async fn fresh_native_provider_registers_the_same_live_page_reader() {
         use piik_channel_native::{peer::NativePeers, session::WatchReaderRegistration};
         let _ = rustls::crypto::ring::default_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -842,6 +898,8 @@ mod tests {
         });
         let (events, mut changed) = mpsc::channel(8);
         let connection = Arc::new(Connection::new(Some(dispatch), events));
+        let (ready, next_ready) = watch::channel(Some(Ok(())));
+        connection.set_provider_ready(next_ready);
         let page = Uuid::new_v4();
         let (host, mut commands) = mpsc::channel(8);
         let (peer_events, _peer_queue) = mpsc::channel(8);
@@ -867,45 +925,34 @@ mod tests {
         let read = connection.read_resource(page, old.resource_id, old.resource_id, Uuid::new_v4(), 2, 1).unwrap();
         let waiting = tokio::spawn(read);
         tokio::time::timeout(Duration::from_secs(2), requests.recv()).await.unwrap().unwrap();
+        ready.send_replace(None);
         peers.close().await.unwrap();
         assert!(connection.scoped_source(page, None).is_none());
         let event = tokio::time::timeout(Duration::from_secs(2), changed.recv()).await.unwrap().unwrap();
         assert_eq!(event["type"], "page_media_changed");
         assert_eq!(event["pageId"], page.to_string());
-        assert_eq!(waiting.await.unwrap().unwrap_err().to_string(), "watch_source_retired");
-        assert!(connection.media.lock().unwrap().get(&(page, None)).is_none());
-        assert!(connection.read_resource(page, old.resource_id, old.resource_id, Uuid::new_v4(), 0, 1).is_err());
-        let Some(HostCommand::RevokeWatchReader { resource_id }) = commands.recv().await else { panic!("revoke expected") };
-        assert_eq!(resource_id, old.resource_id);
+        assert!(!waiting.is_finished());
+        assert!(commands.try_recv().is_err());
+        let local = connection.read_resource(page, old.resource_id, old.resource_id, Uuid::new_v4(), 0, 1).unwrap().await.unwrap();
+        assert_eq!(local["bytesBase64"], "Kg==");
 
-        let prepare = connection.prepare_media(page, None, Uuid::new_v4(), host.clone()).unwrap();
-        let lost_reply = async {
-            let Some(HostCommand::RegisterWatchReader { resource_id, .. }) = commands.recv().await else { panic!("register expected") };
-            resource_id
-        };
-        let (failed, unconfirmed) = tokio::join!(prepare, lost_reply);
-        assert_eq!(failed.unwrap_err().to_string(), "hosting_unavailable");
-        let Some(HostCommand::RevokeWatchReader { resource_id }) = commands.recv().await else { panic!("revoke expected") };
-        assert_eq!(resource_id, unconfirmed);
-
-        // Only a subsequent explicit prepare registers a fresh reader in the next bank.
         let new_session = Uuid::new_v4();
         let (events, _queue) = mpsc::channel(8);
         let mut next = NativePeers::new(new_session, vec![], events);
-        let prepare = connection.prepare_media(page, None, Uuid::new_v4(), host.clone()).unwrap();
-        let register = async {
-            let Some(HostCommand::RegisterWatchReader { resource_id, reader, result }) = commands.recv().await else { panic!("new register expected") };
-            let retired = next.register_watch_reader(resource_id, reader).await.unwrap();
-            result.send(Ok(WatchReaderRegistration { session_id: new_session, retired })).unwrap();
-        };
-        let (prepared, ()) = tokio::join!(prepare, register);
-        let fresh: piik_channel_core::wire::WatchByteSource = serde_json::from_value(prepared.unwrap()).unwrap();
+        ready.send_replace(Some(Ok(())));
+        let Some(HostCommand::RegisterWatchReader { resource_id, reader, result }) = commands.recv().await else { panic!("new register expected") };
+        assert_eq!(resource_id, old.resource_id);
+        let retired = next.register_watch_reader(resource_id, reader).await.unwrap();
+        result.send(Ok(WatchReaderRegistration { session_id: new_session, retired })).unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(2), changed.recv()).await.unwrap().unwrap();
+        assert_eq!(event["type"], "page_media_changed");
+        let fresh = connection.scoped_source(page, None).unwrap();
         assert_eq!(fresh.session_id, new_session);
-        assert_ne!(fresh.resource_id, old.resource_id);
-        connection.retire_media(page, old.resource_id);
-        assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, fresh.resource_id);
-        assert!(changed.try_recv().is_err());
+        assert_eq!(fresh.resource_id, old.resource_id);
         connection.stop_media(page);
+        assert_eq!(waiting.await.unwrap().unwrap_err().to_string(), "watch_source_retired");
+        let Some(HostCommand::RevokeWatchReader { resource_id }) = commands.recv().await else { panic!("revoke expected") };
+        assert_eq!(resource_id, old.resource_id);
         next.close().await.unwrap();
         server.abort();
         let _ = server.await;

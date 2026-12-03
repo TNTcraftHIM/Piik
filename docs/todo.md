@@ -52,13 +52,6 @@ maintenance line.
   datagrams.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
   with matching newly built executables and record their outcomes.
-- [ ] **Watch source re-admission.** Retain an active webpage source separately
-  from its room registration when the same site and person obtain a fresh
-  session. Re-establish any byte-provider grant under the new authority and
-  preserve local Stop. The confirmed viewer-intent path is shared with screens;
-  the current Watch producer still retires its player on fresh admission.
-  Preserve `replaceId` for atomic source changes.
-  [Producer lifetime](./research/channel-network-design.md#synchronized-video-sources)
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
   Retest the reported Cloudflare startup exit using the new diagnostic stage

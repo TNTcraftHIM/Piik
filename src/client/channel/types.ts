@@ -84,6 +84,7 @@ export interface ChannelView {
   recoveringViews?: ReadonlyMap<string, { roomId: string; kind: "screen" | "watch" }>;
   waitingWatchPages?: ReadonlySet<string>;
   watchPlayers: ReadonlyMap<string, WatchPlayer>;
+  pendingOwnedWatches?: readonly Pick<import("./protocol").WatchActivity, "id" | "roomId" | "userId" | "sessionId" | "source" | "playback">[];
   pagePlayer: boolean;
   canManageSiteAddress?: boolean;
   externalScreenInputAvailable: boolean;

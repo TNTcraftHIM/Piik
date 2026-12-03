@@ -438,7 +438,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
             "--stage-picture-width": size && `${size.width}px`,
             "--stage-picture-height": size && `${size.height}px`,
           } as CSSProperties;
-          if (source.kind === "watch") return <WatchStageTile key={source.id} source={source} thumbnail={thumbnail} focused={isFocused} automaticPlayback={source.id === automaticEmbed}
+          if (source.kind === "watch") return <WatchStageTile key={source.owned ? source.player?.presentationKey ?? source.id : source.id} source={source} thumbnail={thumbnail} focused={isFocused} automaticPlayback={source.id === automaticEmbed}
             compactCaption={compactCaption} focusable={focusable} style={tileStyle} onFocus={onFocus} theaterMode={theater && isFocused}
             onToggleTheater={() => { onFocus(source.id); setTheater(!theater); }} />;
           const waiting = source.kind === "waiting";

@@ -295,6 +295,14 @@ or a different identity retires the source. Waiting voice remains visible and
 can be left; it is not presented as an admitted room member. This does not
 restore old subscriptions, remote-input grants or stopped capture devices.
 
+An accepted, live Watch keeps its player and media under the same local owner.
+Fresh admission creates a new Watch ID with its predecessor and current playback
+state. Its local presentation remains mounted while the room is unavailable.
+An App page reader outlives a replaced Native provider registration; the same
+reader and resource IDs are registered under the new endpoint. Re-admission
+preserves the user's forwarding choice. Stop, page or source retirement and
+terminal rejection end the source and its current registration.
+
 A viewer's selected stage window can outlive its media. When a source stops,
 the window retains its title and sharer while playback resources retire.
 Explicitly closing the window or losing room access ends this local selection.

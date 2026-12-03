@@ -83,7 +83,7 @@ export function compareShareKeys(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-export function shareTitle(source: ShareMetadata, t: Copy["t"]): string {
+export function shareTitle(source: Pick<WatchActivity, "playback" | "source"> | Exclude<ShareMetadata, WatchActivity>, t: Copy["t"]): string {
   if (!("playback" in source)) return screenTitle(source, t);
   if (!source.source.url) return t("watch.video");
   const url = new URL(source.source.url);
