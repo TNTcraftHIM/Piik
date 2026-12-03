@@ -599,20 +599,21 @@
   display: grid;
   place-items: center;
   padding: var(--room-inset);
+  --tv-frame-block: calc(2 * var(--tv-frame-border) + var(--tv-frame-inset) + var(--tv-frame-chin));
   container: room-empty-stage / size;
 }
 [data-layout="living"] .c3-living-tv .lr-tv {
   /* Fit the 16:9 picture after reserving the frame above and below it. */
-  --tv-frame-block: calc(2 * var(--tv-frame-border) + var(--tv-frame-inset) + var(--tv-frame-chin));
   --tv-frame-inline: calc(2 * (var(--tv-frame-border) + var(--tv-frame-inset)));
   width: min(100%, 880px);
   max-width: calc(max(0px, 100cqb - var(--tv-frame-block)) * 16 / 9 + var(--tv-frame-inline));
 }
+[data-layout="living"] .c3-living-tv .lr-tv-screen.has-entry { aspect-ratio: 16 / 9; min-height: 0; }
 [data-layout="living"] .c3-living-tv p { max-width: 28em; text-align: center; text-wrap: balance; }
 
 .c3-shell[data-minimal]:not([data-sidebars="phone"]) {
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto auto;
-  grid-template-areas: "top top top" "rooms stage side" "rooms couch side" "rooms self side";
+  grid-template-areas: "top top top" "rooms stage side" "rooms couch side" "self self side";
 }
 [data-minimal]:not([data-sidebars="phone"]) .c3-sidebar {
   width: var(--room-list-edge);
@@ -624,6 +625,7 @@
   padding: 0;
   pointer-events: none;
 }
+[data-minimal][data-room-list-peek] .c3-sidebar { pointer-events: auto; }
 .c3-minimal-nav-entry {
   position: absolute;
   z-index: 1;
@@ -640,21 +642,22 @@
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  width: var(--room-list);
+  width: var(--room-list-edge);
   padding-block-end: var(--room-list-padding-end);
   border-inline-end: 1px solid var(--line);
-  background: var(--surface-room);
+  background: var(--surface-frame);
   pointer-events: auto;
-  transition: translate var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
+  translate: 0;
+  transition: translate var(--motion-surface) cubic-bezier(.2, 0, 0, 1), visibility var(--motion-surface);
 }
 [data-minimal]:not([data-sidebars="phone"]) .c3-room-list-heading { padding-inline-start: var(--workspace-rail); }
-[data-minimal]:not([data-sidebars="phone"]) .c3-site-identity,
 .c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-personal { background: var(--surface-room); }
-[data-minimal][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity {
+[data-minimal][data-sidebars="rail"]:not([data-room-list-open], [data-room-list-peek]) .c3-site-identity {
+  background: var(--surface-room);
   border-color: transparent;
 }
 [data-minimal][data-sidebars="rail"]:not([data-room-list-open], [data-room-list-peek]) {
-  & .c3-room-list-surface { translate: -100% 0; pointer-events: none; }
+  & .c3-room-list-surface { translate: -100% 0; visibility: hidden; pointer-events: none; }
   & .c3-room-name > .c3-identity-mark { visibility: hidden; }
 }
 /* The bar has three places: who I am at its start, my controls at its centre, and an equal place at its end
@@ -668,7 +671,12 @@
   min-height: 64px;
   border-inline-end: 0;
   padding: 6px var(--room-inset);
+  padding-inline-start: calc(var(--room-list-edge) + var(--room-inset));
   container: living-bar / inline-size;
+}
+.c3-shell[data-minimal][data-overview]:not([data-sidebars="phone"]) .c3-personal:not(:has(.c3-voice-dock-rooms)) {
+  grid-template-columns: auto minmax(0, 1fr);
+  min-height: 0;
 }
 /* Words are the first thing a narrow bar gives up: the icons and their names for assistive technology stay. */
 @container living-bar (max-width: 860px) {
@@ -691,8 +699,16 @@
   width: auto; min-width: 0; max-width: 100%; padding-inline: 4px; color: var(--ink);
 }
 .c3-profile-name strong { overflow: hidden; text-overflow: ellipsis; }
-[data-minimal] .c3-site-overview:has(> .lr-tv) { flex: 1; display: grid; place-items: center; padding: var(--room-inset); }
-[data-minimal] .c3-site-overview > .lr-tv { width: min(100%, 880px); max-height: 100%; }
+[data-minimal] .c3-site-overview:has(> .c3-living-tv) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+[data-minimal] .c3-site-overview > .c3-living-tv {
+  min-block-size: calc(var(--c3-stage-picture-min) + var(--tv-frame-block) + 2 * var(--room-inset));
+}
+[data-minimal] .c3-site-overview .lr-tv-screen.has-entry { min-block-size: min-content; }
 [data-minimal] .c3-quick-start { align-content: center; gap: 16px; }
 [data-minimal] .c3-quick-start p { margin: 0; max-width: 28em; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
 [data-minimal] .c3-quick-start .lr-btn { border-radius: var(--c3-inset-radius); }

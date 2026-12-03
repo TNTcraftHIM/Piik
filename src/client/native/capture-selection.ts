@@ -4,6 +4,7 @@ export interface NativeCaptureSelection {
   target: NativeCaptureTarget;
   audio: boolean;
   showCaptureBorder: boolean;
+  showCursor?: boolean;
   excludeAudio?: NativeCaptureTarget;
   renderEndpointId?: string;
 }

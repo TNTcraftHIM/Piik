@@ -1381,6 +1381,7 @@ enum Operation {
         render_endpoint_id: Option<String>,
         #[serde(default)]
         show_capture_border: bool,
+        show_cursor: Option<bool>,
     },
     CommitPreparedCapture {
         publication_id: Uuid,
@@ -1929,6 +1930,7 @@ async fn connection(
                         exclude_audio,
                         render_endpoint_id,
                         show_capture_border,
+                        show_cursor,
                     } => {
                         let options = CaptureOptions {
                             target,
@@ -1939,6 +1941,7 @@ async fn connection(
                             exclude_audio,
                             render_endpoint_id,
                             show_capture_border,
+                            show_cursor,
                         };
                         let picker = cfg!(target_os = "android").then_some(&control_events);
                         match captures.prepare(
@@ -2253,6 +2256,9 @@ async fn capture_targets() -> Result<Value> {
             let mut result = json!({"sources": sources, "codecs": codecs, "softwareEncodingCodecs": piik_channel_native::capture::software_video_codecs()?, "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion, "systemAudio": audio.system_audio, "captureBorderControl": piik_channel_native::capture::capture_border_control(), "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
             #[cfg(target_os = "windows")]
             {
+                if piik_channel_native::capture::capture_cursor_control() {
+                    result["captureCursorControl"] = json!(true);
+                }
                 result["renderEndpoints"] = json!(piik_channel_native::capture::render_endpoints().ok());
             }
             if let Some(activation) = piik_channel_native::capture::activation_url()? {
@@ -4457,6 +4463,7 @@ mod tests {
             "audioSettings": {"bitrate":192000,"gain":0.5},
             "audio": true,
             "showCaptureBorder": true,
+            "showCursor": false,
             "excludeAudio": {"kind":"window","sourceId":"2","title":"Excluded app","pid":42,"creationTime":"1234"}
         });
         let request: Request = serde_json::from_value(wire.clone()).unwrap();
@@ -4472,6 +4479,7 @@ mod tests {
             exclude_audio,
             render_endpoint_id,
             show_capture_border,
+            show_cursor,
         } = request.operation
         else {
             panic!("expected capture request");
@@ -4499,6 +4507,7 @@ mod tests {
                 exclude_audio,
                 render_endpoint_id,
                 show_capture_border,
+                show_cursor,
             },
             None,
             Some((&picker_events, "selected-profile")),
@@ -4512,6 +4521,7 @@ mod tests {
             let options = request.options;
             assert!(options.audio);
             assert!(options.show_capture_border);
+            assert_eq!(options.show_cursor, Some(false));
             assert_eq!(options.codec_mode, VideoCodecMode::Vp8);
             assert_eq!(options.encoding_execution, EncodingExecution::Software);
             assert_eq!(
@@ -4547,6 +4557,7 @@ mod tests {
                 exclude_audio: None,
                 render_endpoint_id: None,
                 show_capture_border: false,
+                show_cursor: None,
             },
             None,
             None,

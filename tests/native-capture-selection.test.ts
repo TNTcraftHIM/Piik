@@ -376,4 +376,22 @@ describe("native capture source selection", () => {
     }
     expect(render(true, "browser", true)).not.toContain(label);
   });
+  it.each(["en", "zh"] as const)("shows the active cursor preference only on advertised App display/window capture in %s", lang => {
+    setCopy({ lang });
+    const label = t(lang, "host.sourcePicker.showCursor");
+    const render = (captureCursorControl: boolean | undefined, initialTab: "window" | "display" | "browser" | "picker", initialShowCursor?: boolean) =>
+      renderToStaticMarkup(createElement(CaptureSourcePicker, {
+        nativeSources: { kind: "ready", sources: initialTab === "picker" ? [{ kind: "picker", title: "System picker", sourceId: "0" }] : [game],
+          processAudio: true, systemAudio: true, captureCursorControl },
+        initialTab, initialShowCursor, onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+      }));
+    for (const tab of ["display", "window"] as const) {
+      expect(render(true, tab)).toContain('aria-checked="true" aria-label="' + label + '"');
+      expect(render(true, tab, false)).toContain('aria-checked="false" aria-label="' + label + '"');
+      expect(render(false, tab, true)).not.toContain(label);
+      expect(render(undefined, tab)).not.toContain(label);
+    }
+    expect(render(true, "browser")).not.toContain(label);
+    expect(render(true, "picker")).not.toContain(label);
+  });
 });

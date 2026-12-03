@@ -3733,12 +3733,12 @@ export class ChannelSession {
   sourceAudio = (publicationId: string) => this.screenStage(publicationId)?.sourceAudio(publicationId);
   setSourceAudio = (publicationId: string, settings: { bitrate?: number; level?: number; muted?: boolean }): Promise<void> =>
     this.screenStage(publicationId)?.setSourceAudio(publicationId, settings) ?? Promise.reject(new Error("capture_unavailable"));
-  startNativeScreen = (roomId: string, sourceTarget: SourceTarget, { target, audio, excludeAudio, showCaptureBorder, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.action(sourceActionKey(roomId, sourceTarget), async () => {
+  startNativeScreen = (roomId: string, sourceTarget: SourceTarget, { target, audio, excludeAudio, showCaptureBorder, showCursor, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.action(sourceActionKey(roomId, sourceTarget), async () => {
     requireAbortSignalAny();
     const stage = this.stage(roomId);
     const { share, selection, current } = stage.selectScreen(sourceTarget, this.screenDefaults());
     const signal = selection.controller.signal;
-    const native = { target, audio, renderEndpointId, excludeAudio: target.kind === "display" ? excludeAudio : undefined, showCaptureBorder };
+    const native = { target, audio, renderEndpointId, excludeAudio: target.kind === "display" ? excludeAudio : undefined, showCaptureBorder, showCursor };
     let app: ChannelApp | undefined;
     let ownsPreparation = false;
     try {

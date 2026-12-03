@@ -3657,6 +3657,7 @@ test.each([
     const selecting = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false }).catch(error => error);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     expect(app.sent.at(-1)?.codecMode).toBe(expected);
+    expect(app.sent.at(-1)).not.toHaveProperty("showCursor");
     const publicationId = app.sent.at(-1)!.publicationId as string;
     app.receive({ id: app.sent.at(-1)!.id, result: { captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(),
       codec: expected === "auto" ? "h264" : expected } });
@@ -5123,7 +5124,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     const previousTargetsId = app.sent.at(-1)!.id;
     const currentListing = session.nativeSources();
     await vi.waitFor(() => expect(app.sent.at(-1)?.id).not.toBe(previousTargetsId));
-    const sources = { sources: [target, excluded], codecs: ["h264", "vp8"], softwareEncodingCodecs: ["h264", "vp8"], videoAdaptation: true, processAudio: true, processAudioExclusion: true, systemAudio: true, captureBorderControl: true, activationURL };
+    const sources = { sources: [target, excluded], codecs: ["h264", "vp8"], softwareEncodingCodecs: ["h264", "vp8"], videoAdaptation: true, processAudio: true, processAudioExclusion: true, systemAudio: true, captureBorderControl: true, captureCursorControl: true, activationURL };
     app.receive({ id: app.sent.at(-1)!.id, result: sources });
     await expect(currentListing).resolves.toEqual(sources);
     const abort = new AbortController();
@@ -5137,10 +5138,10 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     await Promise.resolve();
     expect(app.sent.filter(command => command.type === "preview")).toHaveLength(1);
     session.setEncodingExecution("software");
-    const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: true, showCaptureBorder: true, excludeAudio: excluded });
+    const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: true, showCaptureBorder: true, showCursor: false, excludeAudio: excluded });
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
     const publicationId = app.sent.at(-1)!.publicationId as string;
-    expect(app.sent.at(-1)).toMatchObject({ type: "prepare_capture", publicationId, roomId: "first", target, audio: true, excludeAudio: excluded, showCaptureBorder: true, encodingExecution: "software" });
+    expect(app.sent.at(-1)).toMatchObject({ type: "prepare_capture", publicationId, roomId: "first", target, audio: true, excludeAudio: excluded, showCaptureBorder: true, showCursor: false, encodingExecution: "software" });
     expect(app.sent.at(-1)).not.toHaveProperty("renderEndpointId");
     expect(session.nativeCaptureSelection("first", fixtureAdd)).toBeUndefined();
     expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
@@ -5165,7 +5166,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     await starting;
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
     expect(session.getSnapshot().state?.subscriptions).toEqual([publicationId]);
-    expect(session.nativeCaptureSelection("first", fixtureAdd)).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, current: true });
+    expect(session.nativeCaptureSelection("first", fixtureAdd)).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, showCursor: false, current: true });
 
     const microphone = { enabled: false, deviceId: "", volume: 1 };
     app.receive({ type: "capture_audio_state", publicationId, state: { sourceAudio: true, microphone } });
@@ -5174,14 +5175,14 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     app.receive({ type: "capture_audio_failed", publicationId });
     for (const error of ["capture_cancelled", "capture_failed"]) {
       const previousRequest = app.sent.at(-1)?.id;
-      const replacement = session.startNativeScreen("first", fixtureScreen, { target, audio: false, showCaptureBorder: false }).catch(error => error);
+      const replacement = session.startNativeScreen("first", fixtureScreen, { target, audio: false, showCaptureBorder: false, showCursor: true }).catch(error => error);
       await vi.waitFor(() => expect(app.sent.at(-1)?.id).not.toBe(previousRequest));
-      expect(app.sent.at(-1)?.type).toBe("prepare_capture");
-      expect(session.nativeCaptureSelection("first", fixtureScreen)).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, current: true });
+      expect(app.sent.at(-1)).toMatchObject({ type: "prepare_capture", showCursor: true });
+      expect(session.nativeCaptureSelection("first", fixtureScreen)).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, showCursor: false, current: true });
       app.receive({ id: app.sent.at(-1)!.id, error });
       expect(await replacement).toMatchObject(error === "capture_cancelled" ? { name: "AbortError" } : { message: error });
       expect(session.sourceAudio(publicationId)).toMatchObject({ hasAudio: true, available: true });
-      expect(session.nativeCaptureSelection("first", fixtureScreen)).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, current: true });
+      expect(session.nativeCaptureSelection("first", fixtureScreen)).toEqual({ target, audio: true, excludeAudio: excluded, showCaptureBorder: true, showCursor: false, current: true });
       expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false);
       expect(session.getSnapshot().error).toBe("capture_audio_failed");
     }
@@ -5487,7 +5488,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
         await off;
       }
       app.receive({ type: "input_state", publicationId, state: heldInput });
-      expect(session.nativeCaptureSelection("first", fixtureAdd)).toEqual({ target, audio, excludeAudio: exclusion, renderEndpointId, showCaptureBorder: true, current: true });
+      expect(session.nativeCaptureSelection("first", fixtureAdd)).toEqual({ target, audio, excludeAudio: exclusion, renderEndpointId, showCaptureBorder: true, showCursor: false, current: true });
       expect(session.getSnapshot().remoteControls.get(publicationId)).toEqual(heldInput);
       expect(session.sourceAudio(publicationId)).toMatchObject({ hasAudio: audio, available: audio });
       expect(socket.sent).toEqual(routeCommands);

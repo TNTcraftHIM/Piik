@@ -240,15 +240,19 @@ main-action and secondary-action columns. Sidebars collapse
 independently. Full, Minimal and the launcher share the left navigation frame:
 the identity above, then the sidebar toggle inside the navigation column.
 Full and the launcher preserve useful targets in a folded desktop rail. Minimal
-uses the main canvas colour for navigation, the brand area and the personal
-area, with the controls retaining their semantic colours. Its folded room list
-is entirely outside the left edge. Hovering or focusing the shared entry reveals
-the same sidebar without changing the saved preference; leaving the entry and
-pane, or dismissing it, retracts it. Clicking pins the sidebar open; touch uses
-the same explicit toggle. Transient navigation does not reflow the media.
+has a concealed state, a temporarily revealed compact rail and a pinned full
+list. Concealed navigation and its Piika area match the main canvas. Hovering
+or focusing the shared entry slides the compact rail in from the left; leaving
+the entry and rail, or dismissing it, retracts it entirely. Clicking opens the
+full list until explicitly closed. Both revealed forms reuse Full's navigation
+colours and contents. Touch uses the same explicit toggle. Transient navigation
+does not change the saved preference or reflow the media.
 The Minimal room-heading icon is visible only while navigation is revealed;
 its name and action targets keep their positions. Personal voice and sharing
-controls stay available. The room sidebar's expanded heading offers the Full
+controls stay available. Minimal's personal bar stays on the canvas colour and
+its upper divider spans to the window's left edge. Without a selected room, a
+voice entry opens the existing room list for an explicit room choice; active
+voice controls continue to name their actual room. The room sidebar's expanded heading offers the Full
 and Minimal choice; its folded rail
 does not. The launcher contains saved-site navigation and no room-view choice.
 Narrow layouts use temporary drawers without replacing those desktop preferences.

@@ -405,6 +405,7 @@ struct CaptureProducer {
     target: crate::capture::Target,
     #[cfg(target_os = "windows")]
     show_capture_border: bool,
+    show_cursor: Option<bool>,
     producer: crate::media::local::Producer,
     pending_audio: Option<(Uuid, crate::media::local::AudioLeaseControl)>,
 }
@@ -1716,7 +1717,12 @@ impl Driver {
             exclude_audio,
             render_endpoint_id,
             show_capture_border,
+            show_cursor,
         } = options;
+        anyhow::ensure!(
+            show_cursor.is_none() || crate::capture::capture_cursor_control(),
+            "capture_cursor_control_unavailable"
+        );
         let audio = crate::capture::AudioScope::from_request(
             &target, audio, exclude_audio, render_endpoint_id,
         )?;
@@ -1755,6 +1761,7 @@ impl Driver {
                     && capture.selected
                     && details.target.same_source(&target)
                     && details.show_capture_border == show_capture_border
+                    && details.show_cursor == show_cursor
                     && details.producer.settings() == settings
                     && details.producer.control.encoding.borrow().is_some_and(|(codec, current)| {
                         current == execution && (mode == crate::capture::VideoCodecMode::Auto || codec == mode.initial())
@@ -1807,6 +1814,7 @@ impl Driver {
             mixer.clone(),
             audio,
             show_capture_border,
+            show_cursor,
             self.ready_sources.clone(),
             self.events.clone(),
             self.cancel.clone(),
@@ -1844,6 +1852,7 @@ impl Driver {
                     target,
                     #[cfg(target_os = "windows")]
                     show_capture_border,
+                    show_cursor,
                     producer,
                     pending_audio: None,
                 }),

@@ -32,6 +32,9 @@ awaiting reproduction and planned features remain in Now or Next.
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
+- [ ] **Cursor visibility backport.** Finish the 2.x picker control and actual
+  Windows capture check for the optional cursor setting. Preserve Wire 24
+  interoperability with Apps that do not advertise cursor control.
 - [ ] **Automatic encoding under load.** Compare capture, encoder service and
   output waiting under the same workload before choosing a switching policy.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with

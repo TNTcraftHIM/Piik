@@ -599,6 +599,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-source-exclusion summary svg { flex-shrink: 0; }
 .lr-source-exclusion[open] summary > svg:last-child { transform: rotate(180deg); }
 .lr-source-exclusion summary:is(:hover, :focus-visible) { background: var(--control-hover); }
+.lr-source-picker-option > .lr-switch-item { flex-direction: row-reverse; }
 .lr-source-picker-option .lr-switch {
   width: 50px;
   height: 30px;

@@ -119,6 +119,11 @@ Piik does not automatically mute either microphone or switch between them.
   unsupported, pending, denied or failed access must leave ordinary capture and
   stop controls usable. Other capture sessions can keep the border visible.
   Browser indicators remain browser-owned.
+- Native screen/window capture offers **Show mouse pointer** only when its
+  source capability supports it. Omission preserves the platform default;
+  an explicit choice follows that capture source through replacement and
+  recovery. The choice changes the captured picture, not remote-input permission.
+  Browser and unsupported native sources do not offer an inactive substitute.
 - Display/window/tab capture requests ask the Browser for available audio by
   default; [ADR-0008](../adr/0008-window-scoped-audio-capture.md) owns missing
   audio. Native screen capture can include system playback audio and native

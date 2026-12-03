@@ -465,7 +465,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       {open && actionTarget && <CaptureSourcePicker roomName={roomName} nativeSources={pickerSources} browserSupported={browserSupported} cameraSupported={cameraSupported}
         loadCameras={channel.cameraPreviews} initialCamera={currentCamera}
         initialTab="window" selectionDisabled={disabled || busy || qualityPending || microphonePending}
-        initialAudio={selectedNative?.audio} initialRenderEndpointId={selectedNative?.renderEndpointId} initialExcludeAudio={selectedNative?.excludeAudio} initialShowCaptureBorder={selectedNative?.showCaptureBorder}
+        initialAudio={selectedNative?.audio} initialRenderEndpointId={selectedNative?.renderEndpointId} initialExcludeAudio={selectedNative?.excludeAudio} initialShowCaptureBorder={selectedNative?.showCaptureBorder} initialShowCursor={selectedNative?.showCursor}
         soundCarrier={soundCarrier}
         onBrowser={() => start(() => startScreen(roomId, actionTarget))}
         onWatch={openWatchSource}
