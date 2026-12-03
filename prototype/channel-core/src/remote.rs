@@ -85,6 +85,25 @@ impl Binding {
         self.replies.get(&revision)
     }
 
+    /// An output's reply answers what this revision is owed and nothing else: a
+    /// request's own context, once; no reply for a route wake or an unowned
+    /// revision; a deletion only with its data removed, for a request to delete.
+    pub(crate) fn validate_reply(&self, revision: u64, reply: Option<&RoomReply>) -> Result<(), &'static str> {
+        let valid = match (self.replies.get(&revision), reply) {
+            (Some(ReplyOwner::Request { context, completion, delete, .. }), Some(reply)) => {
+                &reply.context == context
+                    && completion.is_none()
+                    && match reply.result {
+                        RoomResult::Deleted { data_removed } => data_removed && *delete,
+                        _ => true,
+                    }
+            }
+            (Some(ReplyOwner::Request { .. }), None) => false,
+            (Some(ReplyOwner::RouteWake) | None, reply) => reply.is_none(),
+        };
+        valid.then_some(()).ok_or("invalid_room_reply")
+    }
+
     pub(crate) fn route_wake_pending(&self) -> bool {
         self.replies
             .values()

@@ -1420,36 +1420,12 @@ impl Channel {
         now: u64,
     ) -> Result<HostAcceptance, &'static str> {
         let binding = self.host_binding(id, session, connection, output.binding_id, output.revision)?;
-        let reply_valid = match binding.reply(output.revision) {
-            Some(ReplyOwner::Request {
-                context,
-                completion,
-                ..
-            }) => {
-                output
-                    .reply
-                    .as_ref()
-                    .is_some_and(|reply| &reply.context == context)
-                    && completion.is_none()
-            }
-            Some(ReplyOwner::RouteWake) | None => output.reply.is_none(),
-        };
-        if !reply_valid {
-            return Err("invalid_room_reply");
-        }
+        binding.validate_reply(output.revision, output.reply.as_ref())?;
         if let Some(reply) = output
             .reply
             .as_ref()
             .filter(|reply| matches!(reply.result, RoomResult::Deleted { .. }))
         {
-            if !matches!(reply.result, RoomResult::Deleted { data_removed: true })
-                || !matches!(
-                    binding.reply(output.revision),
-                    Some(ReplyOwner::Request { delete: true, .. })
-                )
-            {
-                return Err("invalid_room_reply");
-            }
             let Some(ReplyOwner::Request { member, .. }) = self
                 .remote
                 .get_mut(id)
