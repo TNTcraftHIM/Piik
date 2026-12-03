@@ -1512,7 +1512,8 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
   pointer-events: none;
   transition: opacity var(--motion-feedback) ease, transform var(--motion-control) ease;
 }
-.lr-comic-tip * { animation-play-state: paused !important; }
+.lr-comic-tip { animation-play-state: paused; }
+.lr-comic-tip * { animation-play-state: inherit !important; }
 .lr-comic-tip.is-text {
   padding: 10px 14px;
   color: var(--ink);
@@ -1579,26 +1580,16 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 /* channel 1: fine-pointer hover */
 @media (hover: hover) and (pointer: fine) {
   .lr-comic-tip-wrap.is-hover-open .lr-comic-tip { opacity: 1; pointer-events: auto; transform: translate(var(--tooltip-offset-x, 0px), 0); }
-  .lr-comic-tip-wrap.is-hover-open .lr-comic-tip * { animation-play-state: running !important; }
+  .lr-comic-tip-wrap.is-hover-open .lr-comic-tip { animation-play-state: running; }
 
-  /* Panel mutex: keyboard focus (channel 2) can hold one wrap's panel open
-     while the pointer hovers a neighboring trigger, and two 320px panels at
-     the same z-index would overlap (stacking decided by DOM order alone).
-     While a wrap in the same container carries focus-visible, suppress
-     hover-open on the others; the suppressed wrap re-arms the moment focus
-     moves, so keyboard and pointer handoff stays a clean one-panel relay.
-     Scoped to the containers that hold adjacent wrapped triggers; the guard
-     keys on the component-owned focus state, so plain mouse clicks (no panel
-     held open) never suppress anything. */
+  /* A tooltip held by keyboard focus hides neighboring hover tips.
+     Use the tooltip's own focus-visible state, not ordinary button focus. */
   :is(.lr-row-group, .lr-route, .lr-header-controls):has(.lr-comic-tip-wrap.is-focus-open)
     .lr-comic-tip-wrap:not(.is-focus-open).is-hover-open .lr-comic-tip {
     opacity: 0;
     pointer-events: none;
     transition-delay: 0s;
-  }
-  :is(.lr-row-group, .lr-route, .lr-header-controls):has(.lr-comic-tip-wrap.is-focus-open)
-    .lr-comic-tip-wrap:not(.is-focus-open).is-hover-open .lr-comic-tip * {
-    animation-play-state: paused !important;
+    animation-play-state: paused;
   }
 }
 
@@ -1608,9 +1599,9 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
   opacity: 1;
   transform: translate(var(--tooltip-offset-x, 0px), 0);
 }
-.lr-comic-tip-wrap.is-focus-open .lr-comic-tip *,
-.lr-comic-tip-wrap.is-tip-open .lr-comic-tip * {
-  animation-play-state: running !important;
+.lr-comic-tip-wrap.is-focus-open .lr-comic-tip,
+.lr-comic-tip-wrap.is-tip-open .lr-comic-tip {
+  animation-play-state: running;
 }
 
 /* Below-placement: header controls sit at the viewport top. */
