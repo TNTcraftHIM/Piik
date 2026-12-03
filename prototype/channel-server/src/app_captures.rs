@@ -652,18 +652,31 @@ impl<'a> PageCaptures<'a> {
             .configure_audio(settings)
     }
 
+    fn selected_lease(&self, publication_id: Uuid, capture_id: Uuid) -> Result<&CaptureLease> {
+        self.publications
+            .get(&publication_id)
+            .and_then(Capture::lease)
+            .filter(|lease| lease.id == capture_id)
+            .ok_or_else(|| anyhow!("capture_unavailable"))
+    }
+
+    pub(super) fn configure_encoding(
+        &self,
+        publication_id: Uuid,
+        capture_id: Uuid,
+        mode: VideoCodecMode,
+        execution: EncodingExecution,
+    ) -> Result<impl Future<Output = Result<VideoCodec>> + Send + 'static> {
+        self.selected_lease(publication_id, capture_id)?.configure_encoding(mode, execution)
+    }
+
     pub(super) fn configure_video(
         &self,
         publication_id: Uuid,
         capture_id: Uuid,
         settings: Settings,
     ) -> Result<impl Future<Output = Result<()>> + Send + 'static> {
-        let lease = self
-            .publications
-            .get(&publication_id)
-            .and_then(Capture::lease)
-            .filter(|lease| lease.id == capture_id)
-            .ok_or_else(|| anyhow!("capture_unavailable"))?;
+        let lease = self.selected_lease(publication_id, capture_id)?;
         let commands = self.commands.clone();
         let scope = lease.scope.clone();
         let producer = lease.producer_id();

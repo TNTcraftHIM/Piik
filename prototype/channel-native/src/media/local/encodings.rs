@@ -17,6 +17,17 @@ struct Prepared {
     first: crate::EncodedFrame,
 }
 
+/// Negotiation constrains formats. The live bandwidth grant separately tells
+/// the pool which bitrate to reuse or allocate when the new family commits.
+fn accepts_replacement(demands: &[VideoDemand], high: &Video, incumbent_low: &Video, low: Option<&Video>) -> bool {
+    demands.iter().all(|demand| {
+        let forwarding_low = demand.encoding == crate::media::encodings::EncodingRequest::Forward
+            && demand.source.as_ref().is_some_and(|feed| feed.same(incumbent_low));
+        let feed = if forwarding_low { low.unwrap_or(high) } else { high };
+        demand.codecs.is_empty() || feed.codec().is_some_and(|codec| demand.accepts(codec))
+    })
+}
+
 fn first_codec(codec: VideoCodec, frame: &crate::EncodedFrame) -> Result<RtpCodec> {
     anyhow::ensure!(
         frame.keyframe,
@@ -32,15 +43,26 @@ fn first_codec(codec: VideoCodec, frame: &crate::EncodedFrame) -> Result<RtpCode
     }
 }
 
+fn encode(capture: &Capture, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
+    #[cfg(target_os = "windows")]
+    return capture.encode_with_execution(settings, codec, execution);
+    #[cfg(not(target_os = "windows"))]
+    {
+        execution.validate()?;
+        capture.encode(settings, codec)
+    }
+}
+
 async fn initial(
     capture: &Capture,
     control: &VideoControl,
     settings: Settings,
     codec: VideoCodec,
+    execution: EncodingExecution,
     deadline: Option<Duration>,
     cancelled: &mut watch::Receiver<bool>,
 ) -> Result<(Prepared, RtpCodec)> {
-    let mut encoding = capture.encode(settings, codec)?;
+    let mut encoding = encode(capture, settings, codec, execution)?;
     let frame = async {
         if let Some(deadline) = deadline {
             #[cfg(target_os = "android")]
@@ -73,12 +95,9 @@ async fn prepare(
     frames: &Video,
     control: &VideoControl,
     codec: VideoCodec,
-    mut request: VideoSettingsRequest,
-) -> (VideoSettingsRequest, Result<Prepared>) {
-    let mut encoding = match candidate {
-        Ok(encoding) => encoding,
-        Err(error) => return (request, Err(error)),
-    };
+    request: &mut VideoSettingsRequest,
+) -> Result<Prepared> {
+    let mut encoding = candidate?;
     let result = tokio::select! {
         biased;
         _ = control.stopped() => Err(anyhow!("capture_unavailable")),
@@ -89,10 +108,10 @@ async fn prepare(
         Ok(frame)
     });
     match result {
-        Ok(first) => (request, Ok(Prepared { encoding, first })),
+        Ok(first) => Ok(Prepared { encoding, first }),
         Err(error) => {
             let _ = stop(encoding).await;
-            (request, Err(error))
+            Err(error)
         }
     }
 }
@@ -137,6 +156,7 @@ pub(super) async fn run(
     capture: Capture,
     mut settings: Settings,
     mode: VideoCodecMode,
+    mut execution: EncodingExecution,
     publication_id: Uuid,
     source_id: Uuid,
     time: SourceTime,
@@ -144,13 +164,13 @@ pub(super) async fn run(
     ready: oneshot::Sender<Result<()>>,
     ready_sources: mpsc::Sender<SourceReady>,
     route: watch::Receiver<Option<CaptureOutput>>,
-    published_source: Arc<OnceLock<Source>>,
+    published_source: watch::Sender<Option<Source>>,
     mut cancelled: watch::Receiver<bool>,
     mut demands: watch::Receiver<Vec<VideoDemand>>,
     mut changes: mpsc::Receiver<VideoSettingsRequest>,
 ) -> Option<String> {
     let changed = Arc::new(Notify::new());
-    let frames = Video::new(time.clone(), changed.clone());
+    let mut frames = Video::new(time.clone(), changed.clone());
     let requests = frames.requests();
     let mut encoding = None;
     let mut encodings = None;
@@ -159,33 +179,33 @@ pub(super) async fn run(
     let result = async {
         let mut codec = mode.initial();
         let fallback = mode == VideoCodecMode::Auto && VideoCodec::Vp8.supported();
-        let prepared = initial(&capture, &control.video, settings, codec,
+        let prepared = initial(&capture, &control.video, settings, codec, execution,
             fallback.then_some(Duration::from_secs(4)), &mut cancelled).await;
         let (prepared, rtp) = match prepared {
             Err(error) if fallback && !error.is::<Aborted>() && !control.video.is_stopped() && !*cancelled.borrow() => {
                 eprintln!("Native Auto H264 startup was not proved: {error:#}; trying VP8");
                 log::warn!(target: "piik.encoder", "H264 startup proof failed: {error:#}");
                 codec = VideoCodec::Vp8;
-                initial(&capture, &control.video, settings, codec, None, &mut cancelled).await?
+                initial(&capture, &control.video, settings, codec, execution, None, &mut cancelled).await?
             }
             result => result?,
         };
-        let _ = control.codec.set(codec);
+        control.encoding.send_replace(Some((codec, execution)));
         frames.set_codec(rtp)?;
         let encodings = encodings.insert(Encodings::new(time.clone(), changed.clone(), codec));
         encoding = Some(prepared.encoding);
         let frame = prepared.first;
-        let low = Video::new(time.clone(), changed.clone());
+        let mut low = Video::new(time.clone(), changed.clone());
         // Keep the declared RIDs when the lower encoder is unavailable.
         let layers = Layers::new(vec!["q".into(), "h".into()]);
         layers.insert("h".into(), frames.clone());
-        install_lower(encodings, &layers, &low, capture.encode(settings.lower_layer(), codec));
+        install_lower(encodings, &layers, &low, encode(&capture, settings.lower_layer(), codec, execution));
         let source = Source {
             id: source_id, publication_id, origin: SourceOrigin::Local, kind: MediaKind::Video,
             layers: Some(layers.clone()),
             feed: SourceFeed::Video(frames.clone()),
         };
-        let _ = published_source.set(source.clone());
+        published_source.send_replace(Some(source.clone()));
         tokio::select! {
             _ = control.video.stopped() => return Ok(()),
             _ = cancelled.changed() => return Ok(()),
@@ -202,17 +222,45 @@ pub(super) async fn run(
                 request = changes.recv(), if preparing.is_none() => {
                     let Some(request) = request else { return Ok(()); };
                     if request.result.is_closed() { continue; }
-                    if request.settings == settings {
-                        let _ = request.result.send(Ok(()));
+                    let (next_settings, next_codec, next_execution) = match request.change {
+                        VideoChange::Quality(next) => (next, codec, execution),
+                        VideoChange::Encoding(mode, next_execution) => {
+                            let target = if mode == VideoCodecMode::Auto { codec } else { mode.initial() };
+                            if !target.supported() {
+                                let _ = request.result.send(Err(anyhow!("capture_codec_unsupported")));
+                                continue;
+                            }
+                            (settings, target, next_execution)
+                        }
+                    };
+                    if (next_settings, next_codec, next_execution) == (settings, codec, execution) {
+                        let _ = request.result.send(Ok(codec));
                     } else {
-                        let candidate = capture.encode(request.settings, codec);
-                        preparing = Some(Box::pin(prepare(candidate, &frames, &control.video, codec, request)));
+                        let candidate = encode(&capture, next_settings, next_codec, next_execution);
+                        let target = if next_codec == codec { frames.clone() } else { Video::new(time.clone(), changed.clone()) };
+                        let video = control.video.clone();
+                        let manual = matches!(request.change, VideoChange::Encoding(..));
+                        let next_low = if next_codec == codec { low.clone() } else { Video::new(time.clone(), changed.clone()) };
+                        let incumbent_low = low.clone();
+                        let capture = &capture;
+                        preparing = Some(Box::pin(async move {
+                            let mut request = request;
+                            let prepared = async {
+                                let high = prepare(candidate, &target, &video, next_codec, &mut request).await?;
+                                let lower = if manual && incumbent_low.needed() {
+                                    let candidate = encode(capture, next_settings.lower_layer(), next_codec, next_execution);
+                                    Some(prepare(candidate, &next_low, &video, next_codec, &mut request).await?)
+                                } else { None };
+                                Ok::<_, anyhow::Error>((high, lower))
+                            }.await;
+                            (request, prepared, target, next_low, next_settings, next_codec, next_execution)
+                        }));
                     }
                 },
                 prepared = async { preparing.as_mut().unwrap().await }, if preparing.is_some() => {
                     preparing = None;
-                    let (request, prepared) = prepared;
-                    let prepared = match prepared {
+                    let (request, prepared, target, next_low, next_settings, next_codec, next_execution) = prepared;
+                    let (prepared, prepared_low) = match prepared {
                         Ok(prepared) => prepared,
                         Err(error) => { let _ = request.result.send(Err(error)); continue; },
                     };
@@ -220,14 +268,42 @@ pub(super) async fn run(
                         let _ = stop(prepared.encoding).await;
                         continue;
                     }
-                    if request.settings.fps != settings.fps {
-                        if let Err(error) = capture.set_fps(request.settings.fps).await {
+                    let family_changed = codec != next_codec;
+                    let encoding_changed = family_changed || execution != next_execution;
+                    let mut next = demands.borrow().clone();
+                    if encoding_changed && !accepts_replacement(&next, &target, &low, prepared_low.as_ref().map(|_| &next_low)) {
+                        let _ = stop(prepared.encoding).await;
+                        let _ = request.result.send(Err(anyhow!("capture_codec_not_negotiated")));
+                        continue;
+                    }
+                    if next_settings.fps != settings.fps {
+                        if let Err(error) = capture.set_fps(next_settings.fps).await {
                             let _ = stop(prepared.encoding).await;
                             let _ = request.result.send(Err(error));
                             continue;
                         }
                     }
-                    let next = demands.borrow().clone();
+                    let (lower, lower_first) = match prepared_low {
+                        Some(prepared) => (Ok(prepared.encoding), Some(prepared.first)),
+                        None => (encode(&capture, next_settings.lower_layer(), next_codec, next_execution), None),
+                    };
+                    if encoding_changed && low.needed() && lower.is_err() {
+                        let _ = stop(prepared.encoding).await;
+                        let _ = request.result.send(Err(lower.err().unwrap()));
+                        continue;
+                    }
+                    if family_changed {
+                        for demand in &mut next {
+                            if let Some(feed) = &demand.source {
+                                if feed.same(&frames) { demand.source = Some(target.clone()); }
+                                else if feed.same(&low) { demand.source = Some(next_low.clone()); }
+                            }
+                        }
+                        frames = target;
+                        low = next_low;
+                    }
+                    codec = next_codec;
+                    execution = next_execution;
                     // Reuse the existing fresh-IDR admission boundary. A prepared
                     // AU can precede the incumbent's last sent source timestamp.
                     for demand in &next {
@@ -236,27 +312,39 @@ pub(super) async fn run(
                     let previous = std::mem::replace(encodings, Encodings::new(time.clone(), changed.clone(), codec));
                     previous.stop().await;
                     ended = Ok(());
-                    settings = request.settings;
+                    settings = next_settings;
                     encodings.baseline(prepared.encoding, frames.clone(), frames.requests());
                     layers.insert("h".into(), frames.clone());
-                    install_lower(encodings, &layers, &low, capture.encode(settings.lower_layer(), codec));
+                    install_lower(encodings, &layers, &low, lower);
                     control.video_settings.send_replace(settings);
                     let failed = encodings.reconcile(&next, None, |bitrate| {
-                        capture.encode(Settings { bitrate, ..settings }, codec)
+                        encode(&capture, Settings { bitrate, ..settings }, codec, execution)
                     }).await;
+                    if family_changed {
+                        let mut source = published_source.borrow().as_ref().unwrap().clone();
+                        source.feed = SourceFeed::Video(frames.clone());
+                        published_source.send_replace(Some(source.clone()));
+                        let output = route.borrow().clone();
+                        if let Some(output) = output {
+                            source.publication_id = output.publication;
+                            let _ = output.sources.send(SourceReady { source, media: InitialMedia::AttachedVideo }).await;
+                        }
+                    }
+                    if let Some(first) = lower_first { low.write(first); }
                     frames.write(prepared.first);
+                    control.encoding.send_replace(Some((codec, execution)));
                     if let Some(output) = route.borrow().as_ref() { output.bandwidth.notify_one(); }
                     for (video, result) in failed {
                         ended = result;
                         report_failure(&route, &control.video, source_id, video, &layers).await?;
                     }
-                    let _ = request.result.send(Ok(()));
+                    let _ = request.result.send(Ok(codec));
                 },
                 update = demands.changed() => {
                     if update.is_err() { return Ok(()); }
                     let next = demands.borrow_and_update().clone();
                     let failed = encodings.reconcile(&next, None, |bitrate| {
-                        capture.encode(Settings { bitrate, ..settings }, codec)
+                        encode(&capture, Settings { bitrate, ..settings }, codec, execution)
                     }).await;
                     for (video, result) in failed {
                         ended = result;
@@ -284,12 +372,13 @@ pub(super) async fn run(
     }
     control.stop();
     if let Some(preparing) = preparing.take() {
-        let (request, prepared) = preparing.await;
-        if let Ok(prepared) = prepared {
+        let (request, prepared, ..) = preparing.await;
+        if let Ok((prepared, _)) = prepared {
             let _ = stop(prepared.encoding).await;
         }
         let _ = request.result.send(Err(anyhow!("capture_unavailable")));
     }
+    drop(preparing);
     if let Some(encodings) = encodings {
         encodings.stop().await;
     }
@@ -320,6 +409,62 @@ pub(super) async fn run(
 mod tests {
     use super::*;
     use crate::capture::{DegradationPreference, FrameTiming, Frames};
+
+    #[tokio::test]
+    async fn changing_bandwidth_during_codec_preparation_uses_the_latest_grant() -> Result<()> {
+        use crate::media::{
+            encodings::{demands, EncodingRequest},
+            video::{EncodingDemand, VideoAllocation},
+            RtpCodecParameters,
+        };
+        let now = Instant::now();
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let changed = Arc::new(Notify::new());
+        let incumbent = Video::new(time.clone(), changed.clone());
+        let vp8 = Video::new(time.clone(), changed.clone());
+        let h264 = RtpCodec::h264([0x42, 0xe0, 0x1f]);
+        incumbent.set_codec(h264.clone())?;
+        let codecs = [
+            RtpCodecParameters { rtp_codec: h264, payload_type: 108 },
+            RtpCodecParameters { rtp_codec: RtpCodec { mime_type: "video/VP8".into(), clock_rate: 90_000, ..Default::default() }, payload_type: 96 },
+        ];
+        let reader = incumbent.subscribe();
+        let frame = |bytes, at| crate::EncodedFrame { bytes, vp8: None, keyframe: true, presentation_time: at };
+        incumbent.write(frame(vec![1; 125_000], now));
+        let source = Source { id: Uuid::new_v4(), publication_id: Uuid::new_v4(), origin: SourceOrigin::Local,
+            kind: MediaKind::Video, layers: None, feed: SourceFeed::Video(incumbent.clone()) };
+        let resolve = |grant, codecs: &[RtpCodecParameters]| demands(&source, Uuid::nil(),
+            vec![(String::new(), Arc::downgrade(&reader))],
+            VideoAllocation { forwarding: grant, encoder_bps: 500_000 }, codecs, now + Duration::from_secs(2));
+        let original = resolve(EncodingDemand::Limited(200_000), &codecs);
+        assert_eq!(original[0].encoding, EncodingRequest::Encode(200_000));
+        let first = frame(vec![0x10, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0], now + Duration::from_secs(1));
+        vp8.set_codec(first_codec(VideoCodec::Vp8, &first)?)?;
+        let next = resolve(EncodingDemand::Limited(300_000), &codecs);
+        assert_eq!(next[0].encoding, EncodingRequest::Encode(300_000));
+        assert!(accepts_replacement(&next, &vp8, &incumbent, None));
+        assert!(!accepts_replacement(&resolve(EncodingDemand::Paused, &codecs[..1]), &vp8, &incumbent, None));
+        let newly_needed = resolve(EncodingDemand::Original, &codecs);
+        assert!(accepts_replacement(&newly_needed, &vp8, &incumbent, None));
+        assert!(!accepts_replacement(&resolve(EncodingDemand::Original, &codecs[..1]), &vp8, &incumbent, None));
+        let mut pool = Encodings::new(time, changed, VideoCodec::Vp8);
+        let mut worker = Some(Encoding::with_test_frame(first));
+        let failures = pool.reconcile(&next, None, |rate| {
+            assert_eq!(rate, 300_000);
+            Ok(worker.take().expect("one shared encoder for the current bitrate"))
+        }).await;
+        assert!(failures.is_empty() && worker.is_none());
+        let (feed, received) = tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::select! {
+                received = reader.recv_with_source() => received.unwrap(),
+                _ = pool.pumps.next() => panic!("worker ended before delivering the candidate AU"),
+            }
+        }).await?;
+        assert_eq!(feed.codec().unwrap().mime_type, "video/VP8");
+        assert!(received.keyframe && received.presentation_time > now);
+        pool.stop().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn failed_initial_lower_allocation_keeps_a_recoverable_rid() -> Result<()> {
@@ -376,6 +521,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn candidate_family_admission_preserves_incumbent_feed_and_capture() -> Result<()> {
+        let frames = Frames::new(FrameTiming::Source)?;
+        let now = Instant::now();
+        let incumbent = Video::new(SourceTime::local(now, SystemInstant::now(now)), Arc::new(Notify::new()));
+        let incumbent_codec = RtpCodec::h264([0x42, 0xe0, 0x1f]);
+        incumbent.set_codec(incumbent_codec.clone())?;
+        let candidate = Video::new(incumbent.time(), incumbent.changed());
+        for independent in [false, true] {
+            let frame = crate::EncodedFrame {
+                presentation_time: now, keyframe: independent, vp8: None,
+                bytes: vec![0x10, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0],
+            };
+            let (result, _reply) = oneshot::channel();
+            let prepared = prepare(Ok(Encoding::with_test_frame(frame)), &candidate, &frames.control(),
+                VideoCodec::Vp8, &mut VideoSettingsRequest {
+                    change: VideoChange::Encoding(VideoCodecMode::Vp8, EncodingExecution::Software), result,
+                }).await;
+            if independent {
+                let prepared = prepared?;
+                assert_eq!(candidate.codec().unwrap().mime_type, "video/VP8");
+                stop(prepared.encoding).await?;
+            } else {
+                assert!(prepared.is_err());
+                assert!(candidate.codec().is_none());
+            }
+            assert!(!frames.control().is_stopped());
+            assert_eq!(incumbent.codec().unwrap().mime_type, incumbent_codec.mime_type);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn replacement_first_au_preserves_the_live_profile() -> Result<()> {
         let now = Instant::now();
         let video = Video::new(
@@ -411,12 +588,12 @@ mod tests {
             next_ms += 1;
             let candidate_control = candidate.control();
             let (result, _receiver) = oneshot::channel();
-            let (_, prepared) = prepare(
+            let prepared = prepare(
                 Ok(candidate),
                 &video,
                 &control,
                 VideoCodec::H264,
-                VideoSettingsRequest { settings, result },
+                &mut VideoSettingsRequest { change: VideoChange::Quality(settings), result },
             )
             .await;
             assert_eq!(prepared.is_ok(), compatible, "candidate {profile:x?}");

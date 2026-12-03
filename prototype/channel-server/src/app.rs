@@ -1387,6 +1387,12 @@ enum Operation {
         room_id: String,
         settings: SourceMicrophoneSettings,
     },
+    CaptureEncoding {
+        publication_id: Uuid,
+        capture_id: Uuid,
+        codec_mode: VideoCodecMode,
+        encoding_execution: EncodingExecution,
+    },
     CaptureVideoSettings {
         publication_id: Uuid,
         capture_id: Uuid,
@@ -1993,6 +1999,17 @@ async fn connection(
                     } => captures
                         .configure_audio(publication_id, settings)
                         .map(|()| Value::Null),
+                    Operation::CaptureEncoding { publication_id, capture_id, codec_mode, encoding_execution } => {
+                        match captures.configure_encoding(publication_id, capture_id, codec_mode, encoding_execution) {
+                            Ok(work) => {
+                                operations.push(async move {
+                                    control_reply(request.id, work.await.map(|codec| json!({ "codec": codec })))
+                                }.boxed());
+                                continue;
+                            }
+                            Err(error) => Err(error),
+                        }
+                    }
                     Operation::CaptureVideoSettings {
                         publication_id,
                         capture_id,
@@ -2182,7 +2199,7 @@ async fn open(commands: &mpsc::Sender<HostCommand>, room: NewRoom, creator_id: U
 
 #[cfg(any(test, not(feature = "capture")))]
 fn empty_capture_catalog() -> Value {
-    json!({"sources": [], "codecs": [], "softwareEncodingCodecs": [], "processAudio": false, "processAudioExclusion": false, "systemAudio": false, "captureBorderControl": false, "videoAdaptation": false})
+    json!({"sources": [], "codecs": [], "softwareEncodingCodecs": [], "processAudio": false, "processAudioExclusion": false, "systemAudio": false, "captureBorderControl": false, "videoAdaptation": false, "liveEncoding": false})
 }
 
 async fn capture_targets() -> Result<Value> {
@@ -2199,7 +2216,7 @@ async fn capture_targets() -> Result<Value> {
                     .collect()
             };
             let audio = piik_channel_native::capture::audio_capabilities();
-            let mut result = json!({"sources": sources, "codecs": codecs, "softwareEncodingCodecs": piik_channel_native::capture::software_video_codecs()?, "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion, "systemAudio": audio.system_audio, "captureBorderControl": piik_channel_native::capture::capture_border_control(), "videoAdaptation": true});
+            let mut result = json!({"sources": sources, "codecs": codecs, "softwareEncodingCodecs": piik_channel_native::capture::software_video_codecs()?, "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion, "systemAudio": audio.system_audio, "captureBorderControl": piik_channel_native::capture::capture_border_control(), "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
             #[cfg(target_os = "windows")]
             {
                 result["renderEndpoints"] = json!(piik_channel_native::capture::render_endpoints().ok());
@@ -4419,6 +4436,14 @@ mod tests {
         assert!(serde_json::from_value::<Request>(wire).is_err());
 
         let capture_id = Uuid::new_v4();
+        let mut encoding = json!({ "id": "live-codec", "type": "capture_encoding",
+            "publicationId": publication, "captureId": capture_id, "codecMode": "vp8", "encodingExecution": "software" });
+        let change: Request = serde_json::from_value(encoding.clone()).unwrap();
+        assert!(matches!(change.operation, Operation::CaptureEncoding {
+            publication_id, capture_id: selected, codec_mode: VideoCodecMode::Vp8, encoding_execution: EncodingExecution::Software
+        } if publication_id == publication && selected == capture_id));
+        encoding["codecMode"] = json!("unknown");
+        assert!(serde_json::from_value::<Request>(encoding).is_err());
         let update: Request = serde_json::from_value(json!({
             "id":"live-profile", "type":"capture_video_settings",
             "publicationId":publication, "captureId":capture_id, "settings":settings,

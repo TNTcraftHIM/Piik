@@ -9,7 +9,7 @@ use anyhow::{ensure, Result};
 use bytes::Bytes;
 use rtc_rtp::{
     packetizer::{new_packetizer, Packetizer as RtpPacketizer},
-    sequence::new_random_sequencer,
+    sequence::{new_random_sequencer, Sequencer},
     Packet,
 };
 use std::{sync::Arc, time::Instant};
@@ -30,6 +30,9 @@ pub(crate) struct Packetizer {
     clock_rate: u32,
     time: SourceTime,
     previous_ticks: i128,
+    sequencer: Box<dyn Sequencer>,
+    payload_type: u8,
+    timestamp_origin: Option<u32>,
     source: Option<Video>,
     pub(super) dimensions: Option<(u32, u32)>,
     offset: i128,
@@ -43,6 +46,32 @@ impl Packetizer {
         time: SourceTime,
         report: SourceReport,
     ) -> Result<Self> {
+        let sequencer: Box<dyn Sequencer> = Box::new(new_random_sequencer());
+        let (inner, vp8) = Self::inner(codec, payload_type, ssrc, time.epoch, sequencer.clone())?;
+        Ok(Self {
+            inner,
+            vp8,
+            sequencer,
+            payload_type,
+            timestamp_origin: None,
+            ssrc,
+            clock_rate: codec.clock_rate,
+            time,
+            previous_ticks: 0,
+            source: None,
+            dimensions: None,
+            offset: 0,
+            report,
+        })
+    }
+
+    fn inner(
+        codec: &RtpCodec,
+        payload_type: u8,
+        ssrc: u32,
+        epoch: Instant,
+        sequencer: Box<dyn Sequencer>,
+    ) -> Result<(Box<dyn RtpPacketizer>, Option<vp8::Descriptor>)> {
         let vp8 = codec.mime_type.eq_ignore_ascii_case("video/VP8");
         let payloader: Box<dyn rtc_rtp::packetizer::Payloader> = if vp8 {
             let mut payloader = rtc_rtp::codec::vp8::Vp8Payloader::default();
@@ -55,27 +84,18 @@ impl Packetizer {
         } else {
             return Err(rtc_shared::error::Error::ErrNoPayloaderForCodec.into());
         };
-        Ok(Self {
-            inner: Box::new(new_packetizer(
-                time.epoch,
-                // The rewritten VP8 descriptor can add TL0 and T/K bytes.
+        Ok((
+            Box::new(new_packetizer(
+                epoch,
                 1200 - if vp8 { vp8::DESCRIPTOR_GROWTH } else { 0 },
                 payload_type,
                 ssrc,
                 payloader,
-                Box::new(new_random_sequencer()),
+                sequencer,
                 codec.clock_rate,
             )),
-            vp8: vp8.then(vp8::Descriptor::default),
-            ssrc,
-            clock_rate: codec.clock_rate,
-            time,
-            previous_ticks: 0,
-            source: None,
-            dimensions: None,
-            offset: 0,
-            report,
-        })
+            vp8.then(vp8::Descriptor::default),
+        ))
     }
 
     fn source_ticks(&self, presentation_time: Instant) -> i128 {
@@ -93,6 +113,21 @@ impl Packetizer {
             .as_ref()
             .is_none_or(|current| !current.same(video))
         {
+            if let Some(codec) = video.codec() {
+                if codec.mime_type.eq_ignore_ascii_case("video/VP8") != self.vp8.is_some() {
+                    ensure!(
+                        frame.keyframe && codec.clock_rate == self.clock_rate,
+                        "format change requires independent video at the sender clock rate"
+                    );
+                    (self.inner, self.vp8) = Self::inner(
+                        codec,
+                        self.payload_type,
+                        self.ssrc,
+                        self.time.epoch,
+                        self.sequencer.clone(),
+                    )?;
+                }
+            }
             self.offset = if self.source.is_some() {
                 (self.previous_ticks + 1 - self.source_ticks(frame.presentation_time)).max(0)
             } else {
@@ -168,7 +203,14 @@ impl Packetizer {
         let Some(first) = packets.first() else {
             return Ok(packets);
         };
-        let timestamp = first.header.timestamp;
+        // Each SDK packetizer chooses a random RTP epoch; this SSRC retains its first one.
+        let origin = self
+            .timestamp_origin
+            .get_or_insert_with(|| first.header.timestamp.wrapping_sub(ticks as u32));
+        let timestamp = origin.wrapping_add(ticks as u32);
+        for packet in &mut packets {
+            packet.header.timestamp = timestamp;
+        }
         *self.report.lock().unwrap() = Some((
             SourceClockReport {
                 ssrc: self.ssrc,
@@ -186,6 +228,59 @@ mod tests {
     use super::*;
     use rtc_shared::time::SystemInstant;
     use std::time::Duration;
+
+    #[test]
+    fn codec_change_preserves_sender_sequence_and_timestamp() -> Result<()> {
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let h = Video::new(time.clone(), Default::default());
+        h.set_codec(RtpCodec::h264([0x42, 0xe0, 0x1f]))?;
+        let v = Video::new(time.clone(), Default::default());
+        v.set_codec(RtpCodec {
+            mime_type: "video/VP8".into(),
+            clock_rate: 90_000,
+            ..Default::default()
+        })?;
+        let h264: &[u8] = &[
+            0, 0, 0, 1, 103, 66, 192, 11, 140, 104, 66, 73, 168, 8, 104, 8, 60, 34, 17, 168, 0, 0,
+            0, 1, 104, 206, 60, 128, 0, 0, 0, 1, 101, 184, 0, 4, 9, 255, 255, 248, 34, 191, 28, 0,
+            4, 7, 35, 128, 0, 129, 188, 152, 172, 156, 157, 98, 181, 215, 93, 117, 215, 93, 117,
+            215, 94,
+        ];
+        let mut sender = Packetizer::new(h.codec().unwrap(), 96, 42, time, Default::default())?;
+        let mut previous: Option<(u16, u32)> = None;
+        for (i, (video, bytes)) in [
+            (&h, h264),
+            (&v, super::super::vp8::KEYFRAME_16X16),
+            (&h, h264),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let frame = Arc::new(EncodedFrame {
+                bytes: bytes.to_vec(),
+                presentation_time: epoch + Duration::from_millis(20 * i as u64),
+                keyframe: true,
+                vp8: None,
+            });
+            let packets = sender.packetize_source(video, &frame)?;
+            let first = packets.first().unwrap();
+            let last = packets.last().unwrap();
+            assert!(last.header.marker);
+            assert_eq!(first.header.ssrc, 42);
+            if let Some((seq, timestamp)) = previous {
+                assert_eq!(first.header.sequence_number, seq.wrapping_add(1));
+                assert_eq!(first.header.timestamp.wrapping_sub(timestamp), 1800);
+            }
+            if i == 1 {
+                assert!(last.payload.ends_with(bytes));
+            } else {
+                assert_eq!(last.payload[0] & 31, 5);
+            }
+            previous = Some((last.header.sequence_number, last.header.timestamp));
+        }
+        Ok(())
+    }
 
     #[test]
     fn early_layer_switch_preserves_frames_before_the_reference_epoch() -> Result<()> {

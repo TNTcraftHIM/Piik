@@ -159,7 +159,7 @@ async fn retained_capture_transfers_its_single_completion_to_the_new_lease() {
                 binding_id: Uuid::new_v4(),
             },
             ready,
-            codec: Arc::new(std::sync::OnceLock::new()),
+            encoding: watch::channel(None).1,
             required_audio: None,
             audio: None,
             audio_error: None,

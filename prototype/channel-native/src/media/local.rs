@@ -17,7 +17,7 @@ use crate::{
 use anyhow::{anyhow, Result};
 use rtc_shared::time::SystemInstant;
 use std::{
-    sync::{Arc, OnceLock},
+    sync::Arc,
     time::Instant,
 };
 use tokio::{
@@ -61,13 +61,18 @@ impl CaptureOutput {
 #[derive(Clone)]
 pub(crate) struct Control {
     video: VideoControl,
-    pub(crate) codec: Arc<OnceLock<VideoCodec>>,
+    pub(crate) encoding: watch::Sender<Option<(VideoCodec, EncodingExecution)>>,
     video_settings: watch::Sender<Settings>,
     video_requests: mpsc::Sender<VideoSettingsRequest>,
 }
+#[derive(Clone, Copy)]
+enum VideoChange {
+    Quality(Settings),
+    Encoding(VideoCodecMode, EncodingExecution),
+}
 struct VideoSettingsRequest {
-    settings: Settings,
-    result: oneshot::Sender<Result<()>>,
+    change: VideoChange,
+    result: oneshot::Sender<Result<VideoCodec>>,
 }
 
 impl Control {
@@ -78,10 +83,17 @@ impl Control {
         let _ = self.video.stopped().await;
     }
     pub async fn configure_video(&self, settings: Settings) -> Result<()> {
+        self.change_video(VideoChange::Quality(settings)).await.map(|_| ())
+    }
+    pub async fn configure_encoding(&self, mode: VideoCodecMode, execution: EncodingExecution) -> Result<VideoCodec> {
+        execution.validate()?;
+        self.change_video(VideoChange::Encoding(mode, execution)).await
+    }
+    async fn change_video(&self, change: VideoChange) -> Result<VideoCodec> {
         anyhow::ensure!(!self.is_stopped(), "capture_unavailable");
         let (result, applied) = oneshot::channel();
         self.video_requests
-            .try_send(VideoSettingsRequest { settings, result })
+            .try_send(VideoSettingsRequest { change, result })
             .map_err(|_| anyhow!("capture_unavailable"))?;
         applied.await.map_err(|_| anyhow!("capture_unavailable"))?
     }
@@ -169,9 +181,7 @@ impl AudioProducer {
 pub(crate) struct Producer {
     pub video: Uuid,
     pub output: watch::Sender<Option<CaptureOutput>>,
-    pub source: Arc<OnceLock<Source>>,
-    #[cfg(target_os = "windows")]
-    pub execution: EncodingExecution,
+    pub source: watch::Sender<Option<Source>>,
     pub control: Control,
     task: Option<JoinHandle<Option<String>>>,
     demands: watch::Sender<Vec<VideoDemand>>,
@@ -226,7 +236,6 @@ impl Producer {
             target.clone(),
             settings.fps,
             show_capture_border,
-            execution,
         );
         #[cfg(not(any(target_os = "windows", target_os = "android")))]
         let capture = {
@@ -266,13 +275,13 @@ impl Producer {
         let (video_requests, changes) = mpsc::channel(1);
         let control = Control {
             video: video_control,
-            codec: Arc::new(OnceLock::new()),
+            encoding: watch::channel(None).0,
             video_settings,
             video_requests,
         };
         let (ready, started) = oneshot::channel();
         let (demands, requests) = watch::channel(Vec::new());
-        let source = Arc::new(OnceLock::new());
+        let source = watch::channel(None).0;
         let (output, route) = watch::channel(Some(CaptureOutput {
             publication: publication_id,
             sources: ready_sources.clone(),
@@ -284,6 +293,7 @@ impl Producer {
             capture,
             settings,
             mode,
+            execution,
             publication_id,
             video,
             SourceTime::local(now, clock),
@@ -301,8 +311,6 @@ impl Producer {
                 video,
                 output,
                 source,
-                #[cfg(target_os = "windows")]
-                execution,
                 control,
                 task: Some(task),
                 demands,
@@ -434,12 +442,12 @@ pub(crate) mod tests {
         let video = Uuid::new_v4();
         let source = Source { id: video, publication_id: publication, origin: SourceOrigin::Local,
             kind: MediaKind::Video, layers: None, feed: SourceFeed::Video(feed) };
-        let control = Control { video: frames.control(), codec: Arc::new(OnceLock::from(VideoCodec::Vp8)),
+        let control = Control { video: frames.control(), encoding: watch::channel(Some((VideoCodec::Vp8, EncodingExecution::Auto))).0,
             video_settings: watch::channel(Settings { width: 640, height: 360, fps: 30, bitrate: 1_000_000,
                 degradation_preference: crate::capture::DegradationPreference::Balanced }).0, video_requests: mpsc::channel(1).0 };
         let stopping = control.clone();
         let task = tokio::spawn(async move { stopping.stopped().await; None });
-        Ok(Producer { video, execution: EncodingExecution::Auto, source: Arc::new(OnceLock::from(source)),
+        Ok(Producer { video, source: watch::channel(Some(source)).0,
             output: watch::channel(None).0, task: Some(task), demands: watch::channel(vec![]).0, control,
             system_audio: Some(AudioControl::fixture().1) })
     }
@@ -496,7 +504,7 @@ pub(crate) mod tests {
             let next = Settings { degradation_preference: piik_channel_core::wire::DegradationPreference::MaintainFramerate, ..previous };
             let (video_settings, _) = watch::channel(previous);
             let (video_requests, mut requests) = mpsc::channel(1);
-            let control = Control { video: frames.control(), codec: Arc::new(OnceLock::new()),
+            let control = Control { video: frames.control(), encoding: watch::channel(None).0,
                 video_settings, video_requests };
 
             // The existing encoder acknowledgement is separate from room authority.
@@ -512,9 +520,10 @@ pub(crate) mod tests {
                 result = &mut update => panic!("configuration completed before encoder: {result:?}"),
             };
             assert!(matches!(started.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
-            assert_eq!(request.settings, next);
-            control.video_settings.send_replace(request.settings);
-            request.result.send(Ok(())).unwrap();
+            assert!(matches!(request.change, VideoChange::Quality(value) if value == next));
+            let VideoChange::Quality(value) = request.change else { panic!("expected quality request") };
+            control.video_settings.send_replace(value);
+            request.result.send(Ok(VideoCodec::Vp8)).unwrap();
             tokio::select! {
                 result = started => result.unwrap(),
                 result = &mut update => panic!("configuration completed before room reply: {result:?}"),
@@ -529,15 +538,16 @@ pub(crate) mod tests {
                 request = requests.recv() => request.unwrap(),
                 result = &mut rejected => panic!("missing local apply: {result:?}"),
             };
-            control.video_settings.send_replace(request.settings);
-            request.result.send(Ok(())).unwrap();
+            let VideoChange::Quality(value) = request.change else { panic!("expected quality request") };
+            control.video_settings.send_replace(value);
+            request.result.send(Ok(VideoCodec::Vp8)).unwrap();
             let rollback = tokio::select! {
                 request = requests.recv() => request.unwrap(),
                 result = &mut rejected => panic!("room rejection escaped before rollback: {result:?}"),
             };
-            assert_eq!(rollback.settings, next);
-            control.video_settings.send_replace(rollback.settings);
-            rollback.result.send(Ok(())).unwrap();
+            assert!(matches!(rollback.change, VideoChange::Quality(value) if value == next));
+            control.video_settings.send_replace(next);
+            rollback.result.send(Ok(VideoCodec::Vp8)).unwrap();
             assert_eq!(rejected.await.unwrap_err().to_string(), "room_rejected");
             assert_eq!(control.settings(), next);
 
@@ -548,8 +558,9 @@ pub(crate) mod tests {
                 request = requests.recv() => request.unwrap(),
                 result = &mut retired => panic!("missing last apply: {result:?}"),
             };
-            control.video_settings.send_replace(request.settings);
-            request.result.send(Ok(())).unwrap();
+            let VideoChange::Quality(value) = request.change else { panic!("expected quality request") };
+            control.video_settings.send_replace(value);
+            request.result.send(Ok(VideoCodec::Vp8)).unwrap();
             control.stop(); // Stop and replacement retire this exact Control.
             assert!(!audio.is_stopped(), "picture retirement must retain the share mixer");
             accepted.send(Ok(())).unwrap();

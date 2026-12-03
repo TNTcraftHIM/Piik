@@ -255,9 +255,10 @@ defect and does not justify a new quality floor.
 
 ## Codec Decision
 
-The pre-share Browser selector is `VP8 | Auto | H264`, defaults to Auto, and is
-locked while sharing. It is local UI state and is not persisted or carried as a
-room quality setting.
+The codec selector is `VP8 | Auto | H264` and defaults to Auto. Before sharing
+it sets the next source's preference; during sharing it edits the selected
+source when that runtime supports the operation. This preference is local
+state, separate from each output's observed codec and from room quality.
 
 Auto clones the live video track and tries H.264 on a temporary local WebRTC
 pair: [WebRTC codec discovery](https://www.w3.org/TR/webrtc/#rtcrtpsender-interface)
@@ -267,9 +268,17 @@ encoded frame selects H.264 with VP8 fallback. Unsupported, failed or
 inconclusive probes select VP8. Manual VP8 or H264 strictly selects that codec.
 The four-second probe deadline covers setup, negotiation and statistics.
 Cancellation retires its resources even when a Browser operation remains
-pending. The result stays fixed for the current share and is reconsidered for a
-new share. The [codec preflight](../../src/client/webrtc/video-codec-preflight.ts)
+pending. Auto runs this selection for a new Browser share or when the person
+selects Auto on an existing share. The [codec preflight](../../src/client/webrtc/video-codec-preflight.ts)
 owns probe mechanics.
+
+During Browser sharing, the operation applies a negotiated codec to each
+sender and checks its parameter readback. An output that cannot switch keeps
+its current encoding; new outputs use the source's accepted preference.
+The encoding pool returns affected members to ordinary sending before the
+change and groups them again from their actual format. This operation keeps
+the existing external connection and media section. Browsers without this
+sender capability retain initial codec selection.
 
 Codec selection preserves the negotiated repair stream associated with the
 selected primary codec. Codec restrictions must not strip recovery or disable
@@ -279,8 +288,9 @@ The Browser chooses the concrete encoder implementation. A reported H.264 codec
 does not by itself prove hardware acceleration, and Web content cannot select a
 specific MFT, NVENC, AMF, or QSV implementation.
 
-Windows native capture uses the same VP8/Auto/H264 controls. H264 selects the
-hardware path and VP8 the bundled libvpx encoder. Native Auto opens the real
+Native capture uses the same VP8/Auto/H264 controls. Windows H264 supports
+automatic or explicit software execution; VP8 uses the bundled libvpx encoder.
+Native Auto opens the real
 capture encoder and admits its first independent frame, with a parseable initial
 SPS for H.264. Where VP8 is supported, Auto allows four seconds for H.264 output
 and retires a failed encoder before starting VP8. Android waits for capture
@@ -288,6 +298,16 @@ input before starting that output timeout. Manual H264 requires valid H.264
 output and reports failure. Successful startup reuses the encoder and its first
 frame. The selected codec owns the shared source, preview and relay and carries
 through live quality and source changes.
+
+A live Native change proves the candidate's independent frame and checks its
+actual format against the current outputs' negotiated formats, including
+paused outputs. Refusal keeps the incumbent. Acceptance retains the capture,
+sound, publication and RTP timeline. The encoding pool continues to allocate
+derived representations from current bandwidth demand; a moving bitrate is
+not codec incompatibility. Allocation failure affects that representation's
+consumers under the existing failure boundary. Selecting Auto during Native
+sharing retains the working codec family. Automatic switching under load
+requires separate evidence.
 
 ## Framework-Owned Adaptation
 

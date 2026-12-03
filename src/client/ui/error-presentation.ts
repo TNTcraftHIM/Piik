@@ -111,6 +111,7 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["voice_microphone_permission_denied", "microphone_authorization_cancelled"], "voice.error.microphoneDenied"],
   [["unsupported_encoding_execution"], "channel.error.captureEncodingUnsupported"],
   [["capture_codec_unsupported"], "channel.error.captureCodecUnsupported"],
+  [["capture_codec_not_negotiated"], "channel.error.captureCodecNotNegotiated"],
   [["video_codec_unsupported"], "channel.error.videoCodecUnsupported"],
   [["owner_mismatch"], "channel.error.ownerMismatch"],
   [["room_host_conflict", "room_storage_in_use"], "channel.error.roomHostConflict"],

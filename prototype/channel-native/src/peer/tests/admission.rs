@@ -150,7 +150,7 @@ pub async fn run() -> Result<serde_json::Value> {
         .context("missing local answer")?;
     let sdp = sdp.unwrap();
     tx.accept(kind, sdp).await?;
-    output.confirm(tx.confirm(output.id).await?.flatten());
+    output.confirm(tx.confirm(output.id).await?.flatten(), None);
     output.select_layers(&layers, EncodingDemand::Original, now)?;
     tokio::time::timeout(Duration::from_secs(5), async {
         while !tx.call(|e| Ok(e.rtc.is_connected())).await? {
