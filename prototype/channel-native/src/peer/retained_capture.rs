@@ -20,6 +20,10 @@ struct HeldCapture {
 }
 
 impl RetainedCaptures {
+    pub(crate) fn is_sharing(&self) -> bool {
+        self.0.lock().unwrap().values().any(|held| !held.capture.producer.is_stopped())
+    }
+
     pub(crate) fn candidates(&self, session: Uuid) -> Vec<(Uuid, PublicationInfo, Option<Uuid>, bool, bool)> {
         let mut held = self.0.lock().unwrap();
         held.iter_mut()

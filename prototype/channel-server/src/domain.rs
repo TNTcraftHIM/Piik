@@ -619,6 +619,10 @@ impl Domain {
         })
     }
 
+    pub(crate) fn has_online_rooms(&self) -> bool {
+        self.hub.lock().unwrap().authority.has_online_rooms()
+    }
+
     /// The channel and its owner's user ID; neither carries admission secrets.
     pub fn identity(&self) -> (Uuid, Uuid) {
         self.hub.lock().unwrap().authority.identity()

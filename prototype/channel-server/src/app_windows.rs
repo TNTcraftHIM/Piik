@@ -147,6 +147,7 @@ enum ContentMessage {
     /// The second press of a double click there.
     Maximize,
     SystemMenu,
+    Sharing { active: bool },
 }
 
 #[derive(Clone, Deserialize)]
@@ -184,6 +185,9 @@ fn disable_drag_regions(view: &WebView) {
 enum ServiceEvent {
     #[cfg(test)]
     TestBrowserExited,
+    AskQuit,
+    QuitImpact(app::QuitImpact),
+    PageSharing(bool, String, u64),
     WindowLoopProbe(Instant, Arc<AtomicBool>),
     ResetWebsitePermissions(
         std::sync::Arc<
@@ -237,6 +241,7 @@ impl WindowControls {
 }
 
 struct Core {
+    quit: app::QuitCheck,
     stop: Option<oneshot::Sender<()>>,
     worker: Option<thread::JoinHandle<std::thread::Result<Result<()>>>>,
 }
@@ -289,6 +294,7 @@ fn window_failure_keeps_checkpoint_after_service_exits_cleanly() -> Result<()> {
         assert!(with_session(directory.path(), |_| panic!("duplicate profile admitted")).is_err());
         assert_eq!(std::fs::read(&current)?, running);
         let core = Core {
+            quit: Default::default(),
             stop: None,
             worker: Some(thread::spawn(|| Ok(Ok(())))),
         };
@@ -308,6 +314,8 @@ impl Core {
         has_window: bool,
     ) -> Result<Self> {
         let (stop, stopped) = oneshot::channel();
+        let quit = app::QuitCheck::default();
+        let worker_quit = quit.clone();
         let worker = thread::Builder::new().name("piik-app".into()).spawn(move || {
             let completed = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
                 let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
@@ -318,7 +326,7 @@ impl Core {
                     let (ready, entry) = oneshot::channel();
                     let service = app::serve_owned(listener, config, async {
                         tokio::select! { _ = stopped => {}, _ = signal => {} }
-                    }, Some(ready));
+                    }, Some(ready), worker_quit);
                     let service = async {
                         tokio::pin!(service);
                         tokio::select! {
@@ -346,6 +354,7 @@ impl Core {
         Ok(Self {
             stop: Some(stop),
             worker: Some(worker),
+            quit,
         })
     }
     fn stop(&mut self) {
@@ -523,6 +532,7 @@ fn workspace_navigation(view: &WebView, origins: Rc<RefCell<WorkspaceOrigins>>) 
 struct PopupWindow {
     overlay_document: Option<u64>,
     overlay_token: uuid::Uuid,
+    overlay_mode: std::cell::Cell<popup::Mode>,
     panel_geometry: std::cell::Cell<Option<(LogicalSize<f64>, bool)>>,
     caption: caption::Caption,
     content: WebView,
@@ -601,17 +611,18 @@ impl PopupWindow {
         }
         Ok(Self {
             overlay_document, overlay_token: token,
-            panel_geometry: Default::default(), caption, content: webview, window,
+            overlay_mode: std::cell::Cell::new(popup::Mode::Panel), panel_geometry: Default::default(), caption, content: webview, window,
         })
     }
 
     fn set_overlay_mode(&self, mode: popup::Mode, controls: &WindowControls, opener: &MainWindow) {
-        let pinned = matches!(mode, popup::Mode::Pinned);
+        let pinned = matches!(mode, popup::Mode::Pinned | popup::Mode::PanelPinned);
         if self.window.set_ignore_cursor_events(pinned).is_err() {
             return;
         }
+        let previous = self.overlay_mode.replace(mode);
         self.window.set_focusable(!pinned);
-        if matches!(mode, popup::Mode::Panel) {
+        if matches!(mode, popup::Mode::Panel | popup::Mode::PanelPinned) {
             if let Some((size, maximized)) = self.panel_geometry.take() {
                 self.window.set_maximized(false);
                 self.window.set_inner_size(size);
@@ -639,7 +650,7 @@ impl PopupWindow {
             let hwnd = HWND(self.window.hwnd() as _);
             let _ = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), PINNED_OVERLAY_ALPHA, LWA_ALPHA) };
         }
-        if matches!(mode, popup::Mode::Editing) {
+        if matches!(mode, popup::Mode::Editing) || matches!((previous, mode), (popup::Mode::PanelPinned, popup::Mode::Panel)) {
             self.window.set_focus();
             let _ = self.content.focus();
         } else if pinned && activity::foreground(&self.window) {
@@ -743,7 +754,11 @@ impl MainWindow {
                     return;
                 }
                 if let Ok(message) = serde_json::from_str::<ContentMessage>(request.body()) {
-                    let _ = content_events.send_event(ServiceEvent::Content(message));
+                    let event = match message {
+                        ContentMessage::Sharing { active } => ServiceEvent::PageSharing(active, request.uri().to_string(), ipc_document.get()),
+                        other => ServiceEvent::Content(other),
+                    };
+                    let _ = content_events.send_event(event);
                 }
             })
             .with_new_window_req_handler(move |url, features| {
@@ -991,6 +1006,8 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     let permission_events = events.create_proxy();
     let page_events = events.create_proxy();
     let mut samples = window_loop::Samples::default();
+    let mut asking_quit = false;
+    let mut sharing_document = None;
     events.run_return(|event, target, flow| {
         *flow = ControlFlow::Wait;
         let event = match event {
@@ -1005,6 +1022,37 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
         let present_permission = matches!(&event, Event::UserEvent(ServiceEvent::Permission));
         let had_prompt = prompt.is_some();
         match event {
+            Event::UserEvent(ServiceEvent::AskQuit) => {
+                if !asking_quit && prompt.is_none() && core.stop.is_some() {
+                    asking_quit = true;
+                    let events = permission_events.clone();
+                    core.quit.ask(move |impact| { let _ = events.send_event(ServiceEvent::QuitImpact(impact)); });
+                } else if let Some(dialog) = &prompt { dialog.show(); }
+            }
+            Event::UserEvent(ServiceEvent::PageSharing(active, source, generation)) => {
+                if let Some(main) = &window {
+                    let origin = url::Url::parse(&source).ok().map(|u| u.origin());
+                    if generation == main.document.get() && origin.is_some() && origin == main.origins.borrow().site
+                        && main.content.url().ok().and_then(|u| url::Url::parse(&u).ok()).map(|u| u.origin()) == origin {
+                        sharing_document = active.then_some(generation);
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::QuitImpact(mut impact)) => {
+                asking_quit = false;
+                if let Some(main) = &window {
+                    impact.sharing |= sharing_document == Some(main.document.get()) || pages.sharing();
+                    if !impact.rooms && !impact.sharing { core.stop(); }
+                    else if prompt.is_none() {
+                        main.present();
+                        match Prompt::new(target, permission_events.clone(), &mut context, permission::Action::Quit(impact),
+                            main.window.clone(), &theme, language) {
+                            Ok(next) => prompt = Some(next),
+                            Err(error) => eprintln!("Open quit confirmation: {error:#}"),
+                        }
+                    }
+                }
+            }
             Event::UserEvent(ServiceEvent::Reveal(request, source, generation)) => {
                 if let Some(main) = &window {
                     if let Some(confirm) = reveal::Confirmation::prepare(main, request, &source, generation) {
@@ -1083,13 +1131,13 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     main.position_caption(&controls, slot);
                     drop(origins);
                     let retires = |id| popups.borrow().iter().any(|child| {
-                        child.window.id() == id && (switch_site || child.panel_geometry.get().is_some())
+                        child.window.id() == id && (switch_site || !matches!(child.overlay_mode.get(), popup::Mode::Panel))
                     });
                     if prompt.as_ref().is_some_and(|dialog| retires(dialog.owner())) {
                         prompt.take();
                     }
                     permission::retire_pending(&pending, |request| retires(request.owner));
-                    popups.borrow_mut().retain(|child| !switch_site && child.panel_geometry.get().is_none());
+                    popups.borrow_mut().retain(|child| !switch_site && matches!(child.overlay_mode.get(), popup::Mode::Panel));
                     main.caption.content_loading();
                 }
             }
@@ -1132,7 +1180,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         (tray::Event::Open, Some(_)) => main.present(),
                         (tray::Event::Menu, Some(shell)) => match shell.menu(language) {
                             Ok(Some(tray::Choice::Open)) => main.present(),
-                            Ok(Some(tray::Choice::Exit)) => core.stop(),
+                            Ok(Some(tray::Choice::Exit)) => { let _ = permission_events.send_event(ServiceEvent::AskQuit); }
                             Ok(None) => {}
                             Err(error) => eprintln!("Open Piik tray menu: {error:#}"),
                         },
@@ -1167,7 +1215,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             }
             Event::UserEvent(ServiceEvent::Caption(id, action)) => {
                 if matches!(action, WindowAction::Close) {
-                    if window.as_ref().is_some_and(|main| main.window.id() == id) { core.stop(); }
+                    if window.as_ref().is_some_and(|main| main.window.id() == id) { let _ = permission_events.send_event(ServiceEvent::AskQuit); }
                     else { let _ = permission_events.send_event(ServiceEvent::PopupClosed(id)); }
                 } else if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
                     caption::apply(&main.window, &action);
@@ -1250,8 +1298,15 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 if prompt.as_ref().is_some_and(|prompt| prompt.id() == id) {
                     let current = prompt.take().unwrap();
                     let owner = current.owner();
+                    let quitting = current.is_quit();
                     current.answer(allowed, window.as_ref(), &pending);
-                    if let Some(main) = window.as_ref().filter(|main| main.window.id() == owner) {
+                    if quitting {
+                        if allowed { core.stop(); }
+                        else if let Some(main) = &window {
+                            if tray.as_ref().is_some_and(tray::Tray::can_hide) { main.window.set_visible(false); }
+                            else { main.window.set_visible(true); main.window.set_minimized(true); }
+                        }
+                    } else if let Some(main) = window.as_ref().filter(|main| main.window.id() == owner) {
                         let _ = main.content.focus();
                     } else if let Some(child) = popups
                         .borrow()
@@ -1344,7 +1399,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 if let Some(size) = message.panel_size() {
                     if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
                         child.caption.set_panel();
-                        if child.panel_geometry.get().is_some() { return; }
+                        if !matches!(child.overlay_mode.get(), popup::Mode::Panel) { return; }
                         child.window.set_always_on_top(true);
                         child.window.set_inner_size(caption::window_size(size, &controls));
                     }
@@ -1403,7 +1458,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     .as_ref()
                     .is_some_and(|main| main.window.id() == window_id)
                 {
-                    core.stop();
+                    let _ = permission_events.send_event(ServiceEvent::AskQuit);
                 } else {
                     if prompt
                         .as_ref()

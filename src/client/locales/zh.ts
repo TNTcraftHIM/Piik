@@ -484,6 +484,8 @@ export const zh = {
   "channel.roomStart.createHint": "从房间列表创建第一间房间。",
   "channel.roomStart.sayHello": "打个招呼吧。",
   "channel.roomTool.returnRoomToPage": "收回房间小窗",
+  "channel.roomTool.unlock": "解锁房间小窗",
+  "channel.roomTool.pinHelp": "固定为半透明小窗，让点击穿过。在主房间可解锁。",
   "channel.roomTool.roomPanel": "房间交流面板",
   "channel.roomTool.popOutRoom": "弹出房间小窗",
   "channel.siteEntry.connectionHelp": "连接问题排查",

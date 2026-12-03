@@ -175,6 +175,10 @@ impl Authority {
         self.channel.set_room_creation_policy(policy);
     }
 
+    pub fn has_online_rooms(&self) -> bool {
+        self.channel.remote.keys().any(|id| self.channel.room_online(id))
+    }
+
     pub fn hosting_mode(&self) -> wire::HostingMode {
         self.channel.hosting_mode
     }

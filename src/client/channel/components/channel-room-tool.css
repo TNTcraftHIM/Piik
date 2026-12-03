@@ -24,3 +24,6 @@
 .c3-room-tool .c3-room-start p { margin: 0; }
 .c3-room-tool .c3-voice-entry { padding: 8px 2px 0; gap: 8px; border-top: 1px solid var(--line); }
 .c3-room-tool .c3-voice-entry small { display: none; }
+
+.c3-room-tool-modes { display: flex; flex-wrap: wrap; gap: 4px; }
+.c3-room-tool.is-room-pinned :is(.c3-chat-compose-layout, .c3-room-tool-modes) { visibility: hidden; }

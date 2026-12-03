@@ -57,11 +57,11 @@ const close = document.getElementById('close');
 const deny = document.getElementById('deny');
 const allow = document.getElementById('allow');
 const scope = document.getElementById('permission-scope');
-if (!request.filename) {
+if (!request.filename && !request.quit) {
   scope.hidden = false;
   document.querySelector('dialog').setAttribute('aria-describedby', 'permission-origin permission-scope');
 }
-for (const [selector, icon] of [['#close svg', 'close'], ['.permission-glyph', request.filename ? 'folder' : request.camera ? 'camera' : 'microphone']]) {
+for (const [selector, icon] of [['#close svg', 'close'], ['.permission-glyph', request.quit ? 'close' : request.filename ? 'folder' : request.camera ? 'camera' : 'microphone']]) {
   for (const geometry of controls.icons[icon]) {
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', geometry);
@@ -75,11 +75,18 @@ window.updateAppearance = (theme, language) => {
   document.documentElement.lang = language;
   const copy = controls.labels[language];
   document.getElementById('permission-title').textContent = request.filename ? copy.revealQuestion : request.camera ? copy.camera : copy.microphone;
-  if (!request.filename) scope.textContent = controls.permissionScope[language] ?? controls.permissionScope.en;
+  if (!request.filename && !request.quit) scope.textContent = controls.permissionScope[language] ?? controls.permissionScope.en;
   close.title = copy.permissionClose;
   close.setAttribute('aria-label', copy.permissionClose);
   deny.textContent = request.filename ? copy.permissionClose : copy.deny;
   allow.textContent = request.filename ? copy.reveal : copy.allow;
+  if (request.quit) {
+    const [rooms, sharing] = request.quit;
+    document.getElementById('permission-title').textContent = copy.quitQuestion;
+    document.getElementById('permission-origin').textContent = rooms && sharing ? copy.quitBoth : rooms ? copy.quitRooms : copy.quitSharing;
+    deny.textContent = copy.keepRunning;
+    allow.textContent = copy.quit;
+  }
 };
 const answer = allowed => window.ipc.postMessage(allowed ? 'allow' : 'deny');
 close.onclick = deny.onclick = () => answer(false);

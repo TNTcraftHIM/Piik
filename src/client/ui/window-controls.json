@@ -17,6 +17,12 @@
   },
   "labels": {
     "en": {
+      "quitQuestion": "Quit Piik?",
+      "quitRooms": "A room is online.",
+      "quitSharing": "Sharing is active.",
+      "quitBoth": "A room is online and sharing is active.",
+      "keepRunning": "Keep running",
+      "quit": "Quit",
       "share": "Share…",
       "bookmarks": "My sites",
       "revealQuestion": "Show the downloaded file in File Explorer?",
@@ -33,6 +39,12 @@
       "permissionClose": "Cancel"
     },
     "zh": {
+      "quitQuestion": "退出 Piik？",
+      "quitRooms": "仍有房间在线。",
+      "quitSharing": "仍在分享。",
+      "quitBoth": "仍有房间在线，且正在分享。",
+      "keepRunning": "继续运行",
+      "quit": "退出",
       "share": "分享…",
       "bookmarks": "我的站点",
       "revealQuestion": "在文件资源管理器中显示下载的文件？",
@@ -49,6 +61,12 @@
       "permissionClose": "取消"
     },
     "zh-Hant": {
+      "quitQuestion": "退出 Piik？",
+      "quitRooms": "仍有房間在線。",
+      "quitSharing": "仍在分享。",
+      "quitBoth": "仍有房間在線，且正在分享。",
+      "keepRunning": "繼續執行",
+      "quit": "退出",
       "share": "分享…",
       "bookmarks": "站點管理",
       "revealQuestion": "在檔案總管中顯示下載的檔案？",
@@ -65,6 +83,12 @@
       "permissionClose": "取消"
     },
     "ja": {
+      "quitQuestion": "Piik を終了しますか？",
+      "quitRooms": "オンラインの部屋があります。",
+      "quitSharing": "共有中です。",
+      "quitBoth": "オンラインの部屋があり、共有中です。",
+      "keepRunning": "実行を続ける",
+      "quit": "終了",
       "share": "共有…",
       "bookmarks": "サイトの管理",
       "revealQuestion": "ダウンロードしたファイルをエクスプローラーに表示しますか？",
@@ -81,6 +105,12 @@
       "permissionClose": "キャンセル"
     },
     "ko": {
+      "quitQuestion": "Piik을 종료할까요?",
+      "quitRooms": "온라인인 방이 있습니다.",
+      "quitSharing": "공유 중입니다.",
+      "quitBoth": "온라인인 방이 있고 공유 중입니다.",
+      "keepRunning": "계속 실행",
+      "quit": "종료",
       "share": "공유…",
       "bookmarks": "사이트 관리",
       "revealQuestion": "다운로드한 파일을 파일 탐색기에 표시할까요?",

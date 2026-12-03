@@ -206,6 +206,7 @@ export class ChannelSession {
     feedbackSound: readRoomPreferences("feedbackSound"),
     appConnected: false,
     forwardingLimit: -1,
+    browserScreenActive: false,
     ownedScreens: new Set(),
     nativeShares: [],
     localScreens: new Set(),
@@ -429,10 +430,13 @@ export class ChannelSession {
     for (const [id, capture] of this.nativeShares) {
       if (this.app?.captureId(id) !== capture.captureId) this.nativeShares.delete(id);
     }
+    let browserScreenActive = false;
     const ownedScreens = new Set(this.app?.screens);
     const pending = new Set(this.pendingActions);
     for (const stage of this.stages.values()) for (const share of stage.screens.values()) {
       ownedScreens.add(share.id);
+      const capture = share.browser;
+      if (capture && (capture.admitted || capture.readmission) && capture.stream.getVideoTracks()[0]?.readyState === "live") browserScreenActive = true;
       if (share.audioChange) pending.add(`source-audio:${share.id}`);
       if (share.microphoneChange?.current()) pending.add(`source-microphone:${share.id}`);
       if (share.qualityEdit?.current()) pending.add(`quality:${share.id}`);
@@ -456,7 +460,7 @@ export class ChannelSession {
       appPort: this.app?.connected ? this.app.port : undefined,
       canManageSiteAddress: this.app?.connected === true && this.app.canManageSiteAddress,
       backgroundVoiceShortcuts: this.app?.connected ? this.app.backgroundVoiceShortcuts : undefined,
-      externalScreenInputAvailable: this.app?.connected === true && this.app.externalScreenInputAvailable, ownedScreens, localScreens, remoteControls };
+      externalScreenInputAvailable: this.app?.connected === true && this.app.externalScreenInputAvailable, browserScreenActive, ownedScreens, localScreens, remoteControls };
     for (const listener of this.listeners) listener();
   }
 
@@ -3525,6 +3529,7 @@ export class ChannelSession {
     const page = player.media.page;
     let releaseRegistration: (() => void) | undefined;
     if (page instanceof AppPage) {
+      if (!page.onSharePicker) page.setShareUsage(true);
       const onSharePicker = page.onSharePicker = () => {
         const activity = this.view.state?.watchActivities.find(value => value.id === id && value.sessionId === this.view.sessionId);
         if (!activity || this.watchPlayer(id) !== player || !player.owner || player.signal.aborted
@@ -3547,7 +3552,10 @@ export class ChannelSession {
       };
       const unsubscribe = this.subscribe(publicationChanged);
       releaseRegistration = () => {
-        if (page.onSharePicker === onSharePicker) delete page.onSharePicker;
+        if (page.onSharePicker === onSharePicker) {
+          delete page.onSharePicker;
+          page.setShareUsage(false);
+        }
         release(); unsubscribe();
       };
       publicationChanged();

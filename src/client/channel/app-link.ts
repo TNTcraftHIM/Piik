@@ -138,7 +138,7 @@ function checkAppVersion(major: number): void {
 type AppCommand = { type: string; publicationId?: string; roomId?: string; [key: string]: unknown };
 
 const nullResultCommands = new Set([
-  "hello", "page_patch_candidate", "page_focus", "page_hide", "page_media_stop", "page_close", "cancel_preview",
+  "hello", "page_share_usage", "page_patch_candidate", "page_focus", "page_hide", "page_media_stop", "page_close", "cancel_preview",
   "capture_audio_settings", "capture_video_settings", "capture_paused", "capture_direct_limit", "capture_title",
   "commit_prepared_capture", "transfer_source", "cancel_external_input", "cancel_capture", "stop_capture", "stop_selected_capture", "input_policy", "input_decide",
 ]);
@@ -172,6 +172,9 @@ export class AppPage implements AppPagePort {
     return () => { if (!released) { released = true; this.releaseOwner(); } };
   }
   onSharePicker?: () => void;
+  setShareUsage(active: boolean): void {
+    void this.command("page_share_usage", { active }).catch(() => {});
+  }
   enableSharePicker(): void {
     if (typeof window !== "undefined" && window.piikMountWatchPage)
       window.ipc?.postMessage(JSON.stringify({ kind: "watchSharePicker", pageId: this.id, open: true }));

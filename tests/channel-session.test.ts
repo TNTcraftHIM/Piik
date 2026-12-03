@@ -3244,6 +3244,7 @@ test.each(["stop offline", "readmit the same identity", "replace identity"])("a 
     expect(pending.sent[0]).toMatchObject({ type: "join", sessionId: "endpoint" });
     await vi.advanceTimersByTimeAsync(29_000);
     expect(oldTrack.stop).not.toHaveBeenCalled();
+    expect(session.getSnapshot().browserScreenActive).toBe(true);
     expect(session.getSnapshot().sessionId).toBe("endpoint");
     const welcome = { type: "welcome", ...PRODUCT_VERSION, credential: "credential", state };
     const fresh = pending;
@@ -3263,6 +3264,7 @@ test.each(["stop offline", "readmit the same identity", "replace identity"])("a 
       fresh.receive({ ...welcome, sessionId: "new-endpoint", state });
       const command = await next;
       expect(command.publication).toMatchObject({ roomId: "first", kind: "screen" });
+      expect(session.getSnapshot().browserScreenActive).toBe(true);
       expect((command.publication as { id: string }).id).not.toBe(first.id);
       fresh.receive({ type: "reply", requestId: command.requestId, result: { type: "done" } });
       await vi.advanceTimersByTimeAsync(0);
@@ -3482,10 +3484,12 @@ test("a screen capture replaces a prepared webpage and survives a second start w
     await Promise.race([starting, vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"))]);
     const publish = socket.sent.at(-1)!;
     await expect(session.startScreen("first", fixtureAdd)).rejects.toThrow("operation_pending");
+    expect(session.getSnapshot().browserScreenActive).toBe(false);
     socket.receive({ type: "reply", requestId: publish.requestId, result: { type: "done" } });
     await starting;
     expect(getDisplayMedia).toHaveBeenCalledOnce();
     expect(closePage).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().browserScreenActive).toBe(true);
     expect(session.watchPage("first", fixtureAdd)).toBeUndefined();
     expect(session.getSnapshot().ownedScreens.has((publish.publication as { id: string }).id)).toBe(true);
   } finally { session.close(); }
@@ -15436,7 +15440,7 @@ async function websiteSourceSelection(discover: () => Promise<unknown>) {
   const pageId = crypto.randomUUID(), candidateId = crypto.randomUUID();
   const request = vi.fn(async (command: { type: string }): Promise<unknown> => {
     if (command.type === 'page_media_sources') return { mpdCandidates: [], ...(await discover() as object) };
-    if (command.type === 'page_patch_candidate' || command.type === 'page_media_stop' || command.type === 'page_hide' || command.type === 'page_focus') return null;
+    if (command.type === 'page_share_usage' || command.type === 'page_patch_candidate' || command.type === 'page_media_stop' || command.type === 'page_hide' || command.type === 'page_focus') return null;
     if (command.type === 'page_read' || command.type === "page_read_element" || command.type === 'page_select') return { position: 0, paused: true, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [[0, 60]] };
     throw new Error('Unexpected page command: ' + command.type);
   });
@@ -15454,6 +15458,8 @@ async function websiteSourceSelection(discover: () => Promise<unknown>) {
 test("two original-page shares retain separate windows, players and stop targets", async () => {
   const { session, socket, page, candidateId, commit, request, dispose } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
   commit.mockRestore();
+  const usage = () => request.mock.calls.map(([command]) => command).filter(command => command.type === "page_share_usage");
+  expect(usage()).toEqual([]);
   const secondClosed = vi.fn();
   const secondPage = new appLink.AppPage(crypto.randomUUID(), "https://video.test/second", request, secondClosed, () => {});
   const secondCandidate = crypto.randomUUID();
@@ -15477,11 +15483,37 @@ test("two original-page shares retain separate windows, players and stop targets
     expect(session.getSnapshot().watchPlayers.get(fixtureWatch.id)?.media.page).toBe(page);
     expect(session.getSnapshot().watchPlayers.get(secondShare.id)?.media.page).toBe(secondPage);
     await session.stopWatch(secondShare.id);
+    expect(usage()).toEqual([
+      { type: "page_share_usage", pageId: page.id, active: true },
+      { type: "page_share_usage", pageId: secondPage.id, active: true },
+      { type: "page_share_usage", pageId: secondPage.id, active: false },
+    ]);
     expect(secondClosed).toHaveBeenCalledOnce();
     expect(dispose).not.toHaveBeenCalled();
     await session.focusWatch(fixtureWatch.id);
     expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ type: "page_focus", pageId: page.id }), expect.any(AbortSignal));
   } finally { session.close(); }
+});
+
+test("releasing an old owner registration cannot clear the same page's successor", async () => {
+  const { session, page, candidateId } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
+  const usage = vi.spyOn(page, "setShareUsage");
+  const owner = session as unknown as { activateWatchOwner(id: string, player: WatchPlayer): void };
+  await page.select(candidateId, true);
+  const make = async () => {
+    const media = new AppPageMedia(page, candidateId, page.hold());
+    await media.opening;
+    return new WatchPlayer("first", true, media, () => {});
+  };
+  const old = await make(), next = await make();
+  try {
+    owner.activateWatchOwner("old", old);
+    owner.activateWatchOwner("next", next);
+    old.close();
+    expect(usage.mock.calls).toEqual([[true]]);
+    next.close();
+    expect(usage.mock.calls).toEqual([[true], [false]]);
+  } finally { old.close(); next.close(); session.close(); }
 });
 
 function mpdSelectionFixture() {
@@ -15501,6 +15533,7 @@ test('MPD whole-track selection stays private until explicit confirmation and us
   const { candidate, catalog, selected } = mpdSelectionFixture();
   const { session, page, socket, candidateId, commit, dispose } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], mpdCandidates: [candidate], byteSource: null }));
   commit.mockRestore();
+  const usage = vi.spyOn(page, 'setShareUsage');
   const inspect = vi.spyOn(page, 'inspectMpd').mockResolvedValue(catalog);
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'dash' as const };
   const prepare = vi.spyOn(page, 'prepareMedia').mockResolvedValue(source);
@@ -15519,6 +15552,7 @@ test('MPD whole-track selection stays private until explicit confirmation and us
     expect(prepare).toHaveBeenCalledWith(selected, expect.any(AbortSignal), undefined);
     const start = socket.sent.findLast(command => command.type === 'start_watch')!;
     expect(start.source).toEqual({ kind: 'website', url: page.url }); expect(start.byteSource).toEqual(source);
+    expect(usage).not.toHaveBeenCalled();
     expect(socket.sent.filter(command => command.type === 'start_watch')).toHaveLength(1);
     expect(socket.sent.some(command => command.type === 'set_watch_byte_source')).toBe(false);
     socket.receive({ type: 'reply', roomId: 'first', requestId: start.requestId, result: { type: 'watch_ready', serverTime: 1000 } });
@@ -15527,6 +15561,7 @@ test('MPD whole-track selection stays private until explicit confirmation and us
     socket.receive({ type: 'reply', roomId: 'first', requestId: update.requestId, result: { type: 'done' } });
     await confirming;
     expect(session.getSnapshot().watchPlayers.get(start.id as string)?.media.retainedByteSource).toEqual(source);
+    expect(usage.mock.calls).toEqual([[true]]);
     expect(dispose).not.toHaveBeenCalled();
     const state = structuredClone(session.getSnapshot().state!);
     const native = { ...state.sessions[0], id: source.sessionId, online: true };
@@ -15543,6 +15578,7 @@ test('MPD whole-track selection stays private until explicit confirmation and us
       socket.receive({ type: 'state', state: structuredClone(state) });
       expect(session.getSnapshot().state?.watchActivities[0]?.viewerSessionIds).toEqual(audience);
       expect(session.getSnapshot().watchPlayers.get(activity.id)).toBe(ownerPlayer);
+      expect(usage.mock.calls).toEqual([[true]]);
       expect(dispose).not.toHaveBeenCalled();
       expect(socket.sent.some(command => command.type === 'stop_watch')).toBe(false);
     }
@@ -15554,6 +15590,7 @@ test('MPD whole-track selection stays private until explicit confirmation and us
     expect(session.getSnapshot().watchPlayers.has(String(start.id))).toBe(false);
     const stop = socket.sent.findLast(command => command.type === 'stop_watch')!;
     expect(stop.id).toBe(start.id);
+    expect(usage.mock.calls).toEqual([[true], [false]]);
     expect(diagnostic.mock.calls.filter(([, event]) => event === 'watch-owner-retired')).toEqual([
       ['channel', 'watch-owner-retired', { activityId: start.id, reason: 'provider-session-ended', pageId: page.id }],
     ]);
@@ -16852,7 +16889,7 @@ test.each(['creator', 'viewer'] as const)('the %s focuses and retires its acquir
 });
 
 test('committing a portable webpage source retires its original page only after room confirmation', async () => {
-  const { session, page, socket, candidateId, commit, dispose } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
+  const { session, page, socket, candidateId, commit, dispose, request } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
   const video = new WatchTestVideo();
   vi.stubGlobal('document', { createElement: () => video });
   commit.mockRestore();
@@ -16880,6 +16917,7 @@ test('committing a portable webpage source retires its original page only after 
     expect(dispose).toHaveBeenCalledOnce();
     expect(session.getSnapshot().watchPlayers.has(start.id as string)).toBe(true);
     expect(preview).toBeInstanceOf(HTMLVideoMedia);
+    expect(request.mock.calls.some(([c]) => c.type === 'page_share_usage')).toBe(false);
     expect(session.getSnapshot().watchPlayers.get(start.id as string)?.media).toBe(preview);
     expect(closeMedia).not.toHaveBeenCalled();
     session.close();
@@ -18546,6 +18584,7 @@ test.each(["cancel screen", "reject then OBS ready", "OBS ready then reject"] as
     });
     await opening;
     const original = session.externalInput("first", fixtureAdd);
+    expect(session.getSnapshot().browserScreenActive).toBe(false);
     const selecting = session.startNativeScreen("first", fixtureScreen, { target: { kind: "display", sourceId: "owned-native-B", title: "Owned Native B" }, audio: false, showCaptureBorder: false });
     const rejected = expect(selecting).rejects.toMatchObject(order === "cancel screen" ? { name: "AbortError" } : { message: "capture_pending" });
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));

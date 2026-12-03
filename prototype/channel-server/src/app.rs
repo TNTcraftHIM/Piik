@@ -103,6 +103,25 @@ impl WindowNavigation {
     }
 }
 
+pub use session::QuitImpact;
+
+/// The native shell asks the running App only when its user requests Quit.
+#[derive(Clone, Default)]
+pub struct QuitCheck(Arc<std::sync::OnceLock<(Weak<App>, tokio::runtime::Handle)>>);
+
+impl QuitCheck {
+    pub fn ask(&self, reply: impl FnOnce(QuitImpact) + Send + 'static) {
+        if let Some((app, runtime)) = self.0.get() {
+            let app = app.upgrade();
+            runtime.spawn(async move {
+                reply(match app { Some(app) => app.quit_impact().await, None => QuitImpact::default() });
+            });
+        } else {
+            reply(QuitImpact::default());
+        }
+    }
+}
+
 pub struct Config {
     pub data_root: PathBuf,
     pub assets: PathBuf,
@@ -421,6 +440,24 @@ impl App {
         }
     }
 
+    async fn quit_impact(&self) -> QuitImpact {
+        let registry = self.registry.lock().await;
+        let mut result = QuitImpact {
+            rooms: registry.local.as_ref().is_some_and(|site| site.domain.has_online_rooms()),
+            sharing: false,
+        };
+        let hosts: FuturesUnordered<_> = registry.hosts.values().map(|host| {
+            let commands = host.commands.clone();
+            async move { session::request(commands.reserve().await, HostCommand::QuitImpact).await }
+        }).collect();
+        drop(registry);
+        tokio::pin!(hosts);
+        while let Some(host) = hosts.next().await {
+            if let Ok(host) = host { result.rooms |= host.rooms; result.sharing |= host.sharing; }
+        }
+        result
+    }
+
     async fn shutdown(&self) {
         self.closing.send_replace(true);
         let hosts = {
@@ -506,10 +543,20 @@ pub async fn serve(
     stop: impl Future<Output = ()> + Send + 'static,
     ready: Option<oneshot::Sender<String>>,
 ) -> Result<()> {
+    serve_with_quit_check(listener, config, stop, ready, QuitCheck::default()).await
+}
+
+pub async fn serve_with_quit_check(
+    listener: TcpListener,
+    config: Config,
+    stop: impl Future<Output = ()> + Send + 'static,
+    ready: Option<oneshot::Sender<String>>,
+    quit: QuitCheck,
+) -> Result<()> {
     let _owner = lock_directory(&config.data_root)?;
     #[cfg(not(target_os = "android"))]
     let session = session_history::Session::for_profile(&config.data_root);
-    let service = serve_owned(listener, config, stop, ready);
+    let service = serve_owned(listener, config, stop, ready, quit);
     #[cfg(not(target_os = "android"))]
     if let Some(session) = session {
         let result = service.await;
@@ -524,6 +571,7 @@ pub(crate) async fn serve_owned(
     config: Config,
     stop: impl Future<Output = ()> + Send + 'static,
     ready: Option<oneshot::Sender<String>>,
+    quit: QuitCheck,
 ) -> Result<()> {
     // The App keeps its history from the start of its service, on every platform: the
     // desktop binary and the Android runtime both enter here. A later start in the same
@@ -573,6 +621,7 @@ pub(crate) async fn serve_owned(
         closing: watch::channel(false).0,
         launch: Mutex::new(None),
     });
+    let _ = quit.0.set((Arc::downgrade(&app), tokio::runtime::Handle::current()));
     // A site that has never started has no record, and so nothing to start with the App.
     if matches!(startup_intent, sites::StartupIntent::Owned) {
         hosted::begin_published(&app)
@@ -649,7 +698,10 @@ pub(crate) async fn serve_owned(
         tokio::pin!(stop);
         let mut closing = app.closing.subscribe();
         let mut desktop_timer = None;
+        let mut confirming_quit = false;
         let mut refresh = tokio::time::interval(Duration::from_secs(1));
+        let mut refreshing = None;
+        let mut force_refresh = false;
         loop {
             if *closing.borrow() {
                 break;
@@ -658,23 +710,44 @@ pub(crate) async fn serve_owned(
                 _ = &mut stop => break,
                 _ = closing.changed() => break,
                 _ = app.desktop.tick_when_needed(&mut desktop_timer) => {}
-                state = async { refresh.tick().await; launcher_view(&app).await }, if terminal.is_some() => {
-                    terminal.as_mut().unwrap().show(state, false);
+                _ = refresh.tick(), if terminal.is_some() && refreshing.is_none() => {
+                    refreshing = Some(Box::pin(launcher_view(&app)));
+                }
+                state = async { refreshing.as_mut().unwrap().await }, if refreshing.is_some() => {
+                    refreshing = None;
+                    terminal.as_mut().unwrap().show(state, std::mem::take(&mut force_refresh));
                 }
                 Some(action) = async { match terminal.as_mut() {
                     Some(view) => view.next().await,
                     None => std::future::pending().await,
                 }} => match action {
-                    terminal::Command::Quit => { app.closing.send_replace(true); break; }
+                    terminal::Command::Quit => {
+                        if confirming_quit { continue; }
+                        let impact = tokio::select! {
+                            _ = &mut stop => break,
+                            _ = closing.changed() => break,
+                            impact = app.quit_impact() => impact,
+                        };
+                        if !impact.rooms && !impact.sharing { break; }
+                        confirming_quit = true;
+                        terminal.as_ref().unwrap().ask_quit(impact);
+                    }
+                    terminal::Command::ConfirmQuit if confirming_quit => break,
+                    terminal::Command::ConfirmQuit | terminal::Command::Continue => { confirming_quit = false; }
                     terminal::Command::Diagnostics => {
                         if report.is_some() { continue; }
                         report = Some(diagnostics::export_to_directory(app.config.data_root.join("diagnostics")).boxed());
                     }
+                    terminal::Command::Refresh => {
+                        force_refresh = true;
+                        refreshing.get_or_insert_with(|| Box::pin(launcher_view(&app)));
+                    }
                     action => {
-                        if action != terminal::Command::Refresh && opening.is_some() { continue; }
+                        confirming_quit = false;
+                        if opening.is_some() { continue; }
                         let url = if action == terminal::Command::Launcher {
                             format!("http://127.0.0.1:{}/client", app.port)
-                        } else if action == terminal::Command::Site {
+                        } else {
                             match hosted::owner_target(&app).await {
                                 Ok(target) => target,
                                 Err((_, error)) => {
@@ -682,21 +755,6 @@ pub(crate) async fn serve_owned(
                                     continue;
                                 }
                             }
-                        } else {
-                            let state = tokio::select! {
-                                _ = &mut stop => break,
-                                _ = closing.changed() => break,
-                                Some(next) = terminal.as_mut().unwrap().next() => {
-                                    if next == terminal::Command::Quit {
-                                        app.closing.send_replace(true);
-                                        break;
-                                    }
-                                    continue;
-                                }
-                                state = launcher_view(&app) => state,
-                            };
-                            terminal.as_mut().unwrap().show(state, true);
-                            continue;
                         };
                         match terminal::open_browser(url) {
                             Ok(request) => opening = Some(request),
@@ -2410,6 +2468,18 @@ mod lifecycle_tests {
             },
             voice_shortcuts: voice_shortcuts::Owner::default(),
         });
+        // An admitted idle session may coexist with a host that actually serves rooms or shares.
+        for expected in [QuitImpact::default(), QuitImpact { rooms: true, sharing: true }] {
+            let inspect = app.quit_impact();
+            let answer = async {
+                for activity in [QuitImpact::default(), expected] {
+                    let HostCommand::QuitImpact(reply) = receiver.recv().await.unwrap() else { panic!("quit activity query"); };
+                    reply.send(activity).unwrap();
+                }
+            };
+            let (actual, ()) = tokio::join!(inspect, answer);
+            assert_eq!(actual, expected);
+        }
         // The Native readiness producer is held before Welcome/bindings. Restoring
         // a retained runtime must not wait for that remote fact in the Domain loop.
         let (restored, pending, _) = app

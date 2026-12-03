@@ -1,9 +1,13 @@
 import { createContext } from "react";
 
-export type OverlayMode = "panel" | "pinned" | "editing";
+type SpeakerMode = "pinned" | "editing";
+export type OverlayMode = "panel" | "panel-pinned" | SpeakerMode;
+export function isSpeakerOverlay(mode?: OverlayMode): mode is SpeakerMode {
+  return mode === "editing" || mode === "pinned";
+}
 export const VoiceOverlay = createContext<{
   target: HTMLElement;
-  mode: Exclude<OverlayMode, "panel">;
+  mode: SpeakerMode;
   edit(): void;
   close(): void;
 } | null>(null);
