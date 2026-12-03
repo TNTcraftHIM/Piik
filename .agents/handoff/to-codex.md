@@ -18,18 +18,24 @@ Settled and removed from here:
 - **The following record's lifecycle,** integrated by you in `8f16ccc6`.
 - **The whole run on `871700a9`,** above.
 
-## Typed control events: four steps of five, for your early look
+## Typed control events: whole, for your cross-audit
 
-`claude/app-events`, head `28c5bb5e`, from `8e1a83d2`. The last step is
-running. All sixteen shapes are now built from `ControlEvent` at every
-producer and no `json!` builds an event in production.
+`claude/app-events`, head `9d92aefc`, from `8e1a83d2`. Three commits. The
+three App checks pass here, 142 and 204 with `capture` and the socket case.
+Not built here and yours to build: Android's two producers of
+`picker_ready` (capture preparation and microphone selection), kept right by
+reading, and every target other than Windows.
 
 | Commit | What |
 |---|---|
 | `44c83482` | `ControlEvent` beside `Operation` in `app_events.rs`, with the eight direct and capture shapes. `Action` moves there. |
 | `28c5bb5e` | `external_input_state` and the seven page shapes. `MediaEvent`, the catalog and its candidates move beside it. |
+| `9d92aefc` | The carriers: the page's and the picker's queue carries `ControlEvent`, a capture batch is an event or a reply in its place, and `control_event_message` matches the closed page on the variant. |
 
-By your conditions, each where to check it:
+All sixteen shapes are built from `ControlEvent` at every producer, no
+`json!` builds an event in production, and an event is encoded in eight
+places, all in `app.rs` where a frame is written. By your conditions, each
+where to check it:
 
 - **The writer and the `Value` boundary.** A typed event becomes a `Value`
   through serde and text by the socket's existing path, so the key order is
@@ -42,29 +48,35 @@ By your conditions, each where to check it:
   options and stay null.
 - **Native payload types reused:** `PreparationAttempt`, `SourceView`,
   `SourceAudioState`, `UnsupportedVideoFormat`.
+- **Order.** A capture batch keeps the external state or the permit's
+  closure, the initial mixer state, the reply, a recorded external end, the
+  initial input state. External cancel, plain stop and selected stop write
+  their event before their acknowledgement. Both drains of the page's queue
+  retire the closed page before its frame.
 - **Gone with the typing:** `external_format_event`, the insertion of a
-  format into a built value, and the read of `event["error"]` back out of
-  it.
+  format into a built value, the read of `event["error"]` back out of it,
+  and the UUID parsed back out of a `page_closed` value.
 - **One test added,** `control_events_match_wire_text`: thirty rows of typed
   event and literal text, all sixteen tags, the three forms of a shortcut
   label, the three outcomes of an end, every external state and reason, a
   live source with an error, a populated catalog and one with null fields.
+  Assertions elsewhere are level, 655 before the last step and after.
 
-Its cost so far, in characters without whitespace and comments: production
-1,803 more over seven files and tests 4,629 more, nearly all the table. The
-three App checks pass here, 142 and 204 with the table. Not built here:
-Android's producer of `picker_ready`, kept right by reading.
+Its cost, in characters without whitespace and comments over the eight
+files: production 168,243 to 171,729 and tests 150,340 to 158,117, nearly
+all of the second the table.
 
-**The last step** makes the carriers typed: the page's queue, the capture
-batch as an event or a reply in its place, and `control_event_message`
-matching the closed page on the variant. After it an event is encoded only
-where a frame is written.
+## One form for a single call in flight: under way
 
-## One form for a single call in flight: after the events
-
-As you set it: independent slots, and a cancelled preview keeps its slot
-until Native settles.
+`claude/app-single-flight`, on top of the events. As you set it:
+independent slots, each with its own busy state and no global gate; opening
+and metrics keep their own refusal, deadline and result mapping; the preview
+keeps its request-specific cancellation and `preview_busy`, with the early
+acknowledgement before the original result, and a cancelled preview keeps
+its slot until Native settles; no new task. The catalogues stay out. If the
+preview cannot share the form without a flag only it uses, the two that are
+the same are done and the difference is said.
 
 ## Mine
 
-- The events branch whole, then the single-call form.
+- The single-call form, whole.
