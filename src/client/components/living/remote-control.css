@@ -94,7 +94,7 @@
 .lr-remote-navigation-actions { flex: 1; min-width: 0; }
 .lr-remote-navigation-actions.is-text { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .lr-remote-navigation-actions.is-editing { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.lr-remote-navigation-actions.is-editing:has(> :nth-child(5):last-child) > :first-child { grid-column: 2; }
+.lr-remote-navigation-actions.is-editing > :first-child:nth-last-child(5) { grid-column: 2; }
 .lr-remote-arrows { flex: 0 0 36%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .lr-remote-arrows [data-key="ArrowUp"] { grid-column: 2; }
 .lr-remote-arrows [data-key="ArrowLeft"] { grid-column: 1; }

@@ -35,7 +35,7 @@ impl Message {
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Mode {
     #[serde(rename = "panel-pinned")]
@@ -53,15 +53,19 @@ pub(super) struct Overlay {
 }
 
 pub(super) fn overlay_script(token: uuid::Uuid) -> String {
+    let modes = serde_json::json!([Mode::Panel, Mode::Editing, Mode::Pinned, Mode::PanelPinned]);
     format!(r#"(() => {{
       if (location.href !== 'about:blank' || window !== top) return;
 
-      Object.defineProperty(window, 'piikSetVoiceOverlay', {{value(mode) {{
+      const supportedModes = Object.freeze({modes});
+      function setOverlay(mode) {{
         if (window.opener?.documentPictureInPicture?.window !== window ||
-            !document.querySelector('.c3-room-tool') || !['pinned','editing','panel','panel-pinned'].includes(mode)) return false;
+            !document.querySelector('.c3-room-tool') || !supportedModes.includes(mode)) return false;
         window.opener.ipc.postMessage(JSON.stringify({{token:'{token}',voice_overlay:mode}}));
         return true;
-      }} }});
+      }}
+      Object.defineProperty(setOverlay, 'supportedModes', {{value: supportedModes}});
+      Object.defineProperty(window, 'piikSetVoiceOverlay', {{value: setOverlay}});
     }})()"#)
 }
 
