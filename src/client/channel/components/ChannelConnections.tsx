@@ -16,16 +16,27 @@ import "./channel-connections.css";
 import "./channel-room-controls.css";
 import { can } from "../protocol";
 
-function WatchConnectionStatus({ channel, watch }: { channel: ChannelController; watch: WatchActivity }) {
+export function WatchConnectionStatus({ channel, watch }: { channel: Pick<ChannelController, "state" | "sessionId" | "watchPlayers">; watch: WatchActivity }) {
   const { t } = useCopy();
   const mode = channel.watchPlayers.get(watch.id)?.mode
     ?? channel.state?.watchSubscriptions.find(subscription => subscription.id === watch.id)?.mode;
   const bytes = channel.state?.watchBytes.find(plan => plan.roomId === watch.roomId && plan.activityId === watch.id);
   const viewing = roomSessionViewing([], [watch], [], channel);
+  const route = bytes?.downstream.length ? [...(bytes.upstream ? [bytes.upstream] : []), ...bytes.downstream] : [];
+  const users = new Map(channel.state?.sessions.map(session => [session.id, session.userId]));
+  const names = connectionMemberNames(channel.state?.users ?? [], route.flatMap(id => users.get(id) ?? []));
   return <div className="c3-connection-report">
     <p className="c3-connection-note">{t(mode === "peer"
       ? bytes?.upstream ? "connection.watchRoomPath" : "watch.forward.connecting"
       : mode === "direct" || !watch.byteSource ? "connection.watchDirect" : "connection.watchRoomAvailable")}</p>
+    {route.length > 0 && <div>
+      <p className="c3-connection-note">{t("connection.watchAssignedRoute")}</p>
+      <ul className="c3-connection-note c3-route-legend">{route.map((id, index) => <li key={id}>
+        {t(id === bytes?.upstream ? "voice.details.receiveFrom" : "voice.details.sendTo", {
+          name: names.get(users.get(id) ?? "") ?? t("connection.endpoint", { number: String(index + 1) }),
+        })}
+      </li>)}</ul>
+    </div>}
     {viewing && <p className="c3-connection-note">{participantViewingLabel(viewing, t)}</p>}
   </div>;
 }

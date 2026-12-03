@@ -1225,6 +1225,7 @@ export const ko = {
   "connection.voicePresent": "음성 참여 인원: {count}명",
   "connection.watchDirect": "원래 사이트에서 영상을 재생하고 Piik이 재생 위치를 동기화해요.",
   "connection.watchRoomAvailable": "이 영상은 방 연결을 통해 받을 수도 있어요.",
+  "connection.watchAssignedRoute": "할당된 동영상 전달 경로",
   "connection.watchRoomPath": "이 기기에 방을 통해 영상을 받을 경로가 할당됐어요.",
   "connection.noMedia": "아직 미디어 측정값이 없어요.",
   "connection.siteForwarding": "사이트 중계",

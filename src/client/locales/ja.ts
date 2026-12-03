@@ -1210,6 +1210,7 @@ export const ja = {
   "connection.voicePresent": "通話の参加者：{count} 人",
   "connection.watchDirect": "元のサイトから動画を再生し、Piik が再生位置を同期します。",
   "connection.watchRoomAvailable": "この動画はルーム接続経由でも受信できます。",
+  "connection.watchAssignedRoute": "割り当てられた動画の転送経路",
   "connection.watchRoomPath": "この端末にはルーム経由で動画を受信する経路が割り当てられています。",
   "connection.noMedia": "メディアの計測値はまだありません。",
   "connection.siteService": "サイトサービス",

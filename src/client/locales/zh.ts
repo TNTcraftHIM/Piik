@@ -13,6 +13,7 @@ export const zh = {
   "connection.voicePresent": "已加入语音的人数：{count}",
   "connection.watchDirect": "视频从原网站播放，Piik 同步播放进度。",
   "connection.watchRoomAvailable": "此视频支持通过房间连接接收。",
+  "connection.watchAssignedRoute": "已分配的视频转发路径",
   "connection.watchRoomPath": "本机已分配通过房间接收视频的路径。",
   "watch.chooseVideoTrack": "选择画面",
   "watch.chooseAudioTrack": "选择声音",

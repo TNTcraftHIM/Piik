@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ChannelConnectionReport } from "../src/client/channel/components/ChannelConnections";
+import { ChannelConnectionReport, WatchConnectionStatus } from "../src/client/channel/components/ChannelConnections";
 import { channelConnectionGraph, channelConnectionRows, connectionMemberNames } from "../src/client/channel/components/channel-connection-data";
 import { channelConnectionPreview } from "../src/client/pages/ChannelConnectionsPreview";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../src/client/channel/native-connection-metrics";
@@ -419,5 +419,28 @@ describe("channel connection presentation", () => {
     stream.sampleTimestampMs = 3000; stream.bytes = 3000;
     expect(collectNativeConnectionMetrics(report, previous)[0]!.metrics.bitrateKbps).toBe(8);
     expect(previous.size).toBe(1);
+  });
+});
+
+describe("Watch connection scope", () => {
+  it.each([
+    { origin: true, recipients: ["friend"], expected: ["to"] },
+    { origin: false, recipients: ["friend"], expected: ["from", "to"] },
+    { origin: true, recipients: [], expected: [] },
+  ])("separates local playback from the assigned forwarding path ($origin, $recipients)", ({ origin, recipients, expected }) => {
+    const { state, roomId, sessionId } = channelConnectionPreview("room");
+    const source = { sessionId: origin ? sessionId : "host", resourceId: "resource", format: "file" as const };
+    const watch = { id: "watch", roomId, userId: origin ? "self-user" : "host-user", sessionId: source.sessionId,
+      source: { kind: "media" as const, url: "https://example.test/video.mp4" }, byteSource: source, viewerSessionIds: [],
+      playback: { timeline: "media" as const, position: 0, paused: false, rate: 1, anchorTime: 0 } };
+    state.watchBytes = [{ roomId, activityId: watch.id, source, upstream: origin ? null : "host", downstream: recipients, receiving: false }];
+    state.watchSubscriptions = origin ? [{ id: watch.id, mode: "direct" }] : [];
+    const html = renderToStaticMarkup(createElement(WatchConnectionStatus,
+      { channel: { state, sessionId, watchPlayers: new Map() }, watch }));
+    if (origin) expect(html).toContain(say("connection.watchDirect"));
+    else expect(html).not.toContain(say("connection.watchRoomPath"));
+    expect(html.includes(say("connection.watchAssignedRoute"))).toBe(expected.length > 0);
+    expect(html.includes(say("voice.details.receiveFrom", { name: "Momo" }))).toBe(expected.includes("from"));
+    expect(html.includes(say("voice.details.sendTo", { name: "Kiki" }))).toBe(expected.includes("to"));
   });
 });

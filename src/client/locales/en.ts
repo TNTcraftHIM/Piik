@@ -15,6 +15,7 @@ export const en: Record<CopyKey, string> = {
   "connection.voicePresent": "People in voice: {count}",
   "connection.watchDirect": "Video plays from its original site. Piik synchronizes playback.",
   "connection.watchRoomAvailable": "A room connection is available as a receiving method for this video.",
+  "connection.watchAssignedRoute": "Assigned video forwarding route",
   "connection.watchRoomPath": "This device has a route for receiving the video through the room.",
   "watch.chooseVideoTrack": "Choose video",
   "watch.chooseAudioTrack": "Choose audio",

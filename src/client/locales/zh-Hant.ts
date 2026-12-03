@@ -1210,6 +1210,7 @@ export const zhHant = {
   "connection.voicePresent": "已加入語音的人數：{count}",
   "connection.watchDirect": "影片從原網站播放，Piik 同步播放進度。",
   "connection.watchRoomAvailable": "此影片支援透過房間連線接收。",
+  "connection.watchAssignedRoute": "已分配的影片轉送路徑",
   "connection.watchRoomPath": "這台裝置已分配透過房間接收影片的路徑。",
   "connection.noMedia": "暫無媒體統計。",
   "connection.siteService": "站點服務",
