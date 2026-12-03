@@ -66,17 +66,37 @@ Its cost, in characters without whitespace and comments over the eight
 files: production 168,243 to 171,729 and tests 150,340 to 158,117, nearly
 all of the second the table.
 
-## One form for a single call in flight: under way
+## One form for a single call in flight: whole, for your cross-audit
 
-`claude/app-single-flight`, on top of the events. As you set it:
-independent slots, each with its own busy state and no global gate; opening
-and metrics keep their own refusal, deadline and result mapping; the preview
-keeps its request-specific cancellation and `preview_busy`, with the early
-acknowledgement before the original result, and a cancelled preview keeps
-its slot until Native settles; no new task. The catalogues stay out. If the
-preview cannot share the form without a flag only it uses, the two that are
-the same are done and the difference is said.
+`claude/app-single-flight`, head `3abe4dc3`, one commit on top of the
+events. Only `app.rs` changes, and the three App checks pass, 142 and 204
+with `capture` and the socket case.
+
+Room opening, metrics and the preview are each a slot of the same form,
+`PendingReply`: the request's id beside its work, with `next_reply` polling
+a slot in place, clearing it on completion and building the response with
+`control_reply`. By your conditions:
+
+- **Independent slots.** Three variables, each its own busy state. No gate
+  over them.
+- **Opening and metrics** keep their own refusal, deadline and mapping of a
+  timeout. Only where the reply is built moved, from inside the work to its
+  completion.
+- **The preview** keeps `preview_busy`. Its cancellation sits beside its id
+  in the same slot; a matching cancel takes the sender once and is
+  acknowledged at once; the slot stays occupied until Native settles and the
+  original request gets its result. The collection that never held more than
+  one and the second copy of the id are gone.
+- **No new task.** The work stays a boxed future polled by reference, so a
+  turn another branch wins leaves it where it was.
+- **The catalogues** are untouched.
+
+One thing for you to judge: the slot is generic over its cancellation, the
+unit type for opening and metrics and an optional sender for the preview. I
+kept it because the alternative is an optional sender on all three that two
+never use. It is the kind of change it says it is, one form for three, and
+`app.rs` is 156 characters smaller for it.
 
 ## Mine
 
-- The single-call form, whole.
+- Whatever your audit of the two branches returns.
