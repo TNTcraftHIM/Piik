@@ -652,7 +652,22 @@ async fn a_reused_sender_preserves_the_remote_sending_half_of_its_media() -> Res
 #[tokio::test]
 async fn rejected_fixed_codec_reuses_inactive_media_after_the_answer() -> Result<()> {
     let runtime = Runtime::new(None);
-    let (pc, _) = endpoint(&runtime, Uuid::new_v4()).await?;
+    use crate::media::{Output, Source, SourceFeed, SourceOrigin};
+    let pair = Uuid::new_v4();
+    let (pc, _) = endpoint(&runtime, pair).await?;
+    let source = Source {
+        id: Uuid::new_v4(),
+        publication_id: Uuid::new_v4(),
+        origin: SourceOrigin::Local,
+        kind: MediaKind::Video,
+        feed: SourceFeed::Rtp {
+            codec: h264(),
+            keyframes: watch::channel(0).0,
+            report: Default::default(),
+        },
+        layers: None,
+    };
+    let (events, _events) = mpsc::channel(8);
     let mut remote = Rtc::builder()
         .clear_codecs()
         .enable_vp8(true)
@@ -666,16 +681,19 @@ async fn rejected_fixed_codec_reuses_inactive_media_after_the_answer() -> Result
         let mut carrier = None;
         let mut initial_size = 0;
         for attempt in 0..12 {
-            let id = Uuid::new_v4();
-            let (_, _, stream) = pc
-                .add_output(
-                    id,
-                    h264(),
-                    MediaKind::Video,
-                    Uuid::new_v4().to_string(),
-                    vec![String::new()],
-                )
-                .await?;
+            let output = Output::new(
+                &pc,
+                &source,
+                Uuid::new_v4().to_string(),
+                pair,
+                (Uuid::new_v4(), MediaKind::Video),
+                events.clone(),
+                Default::default(),
+                false,
+                false,
+            ).await?;
+            let id = output.id;
+            let stream = output.stream.clone();
             let offer = pc.offer()
                 .await?
                 .and_then(|offer| offer.sdp)
@@ -704,7 +722,7 @@ async fn rejected_fixed_codec_reuses_inactive_media_after_the_answer() -> Result
             );
             pc.accept("answer".into(), answer.to_sdp_string()).await?;
             ensure!(
-                matches!(pc.confirm(id).await?, Some(None)),
+                !output.confirm(pc.confirm(id).await?.context("missing negotiated MID")?, None),
                 "fixed H264 was not rejected"
             );
             let mid = pc
@@ -724,7 +742,7 @@ async fn rejected_fixed_codec_reuses_inactive_media_after_the_answer() -> Result
             } else {
                 carrier = Some((mid, stream));
             }
-            pc.retire_output(id).await?;
+            output.close(&pc).await;
             let offer = pc.offer()
                 .await?
                 .and_then(|offer| offer.sdp)
