@@ -1,5 +1,6 @@
 // Canonical keys; English stays complete and other languages may be partial.
 export const zh = {
+  "room.create.reviewResult": "查看建房结果",
   "room.transit.title": "站点转发协助",
   "room.transit.allow": "使用站点转发",
   "room.transit.note": "参与者无法传送本房间的画面、语音或文件时，可用站点转发兜底。",
@@ -155,6 +156,7 @@ export const zh = {
   "room.list.offline": "离线房间",
   "room.settings.members": "已获准的用户",
   "room.settings.revokeAccess": "移除房间资格",
+  "room.settings.confirmRevokeAccess": "确定移除“{member}”在“{room}”的访问权限吗？",
   "room.settings.profilesFailed": "未能读取用户资料，请重新打开重试。",
   "room.settings.offlineHostedManager": "房间当前离线。你仍可删除房间及本站保存的数据。",
   "room.settings.confirmHostedDelete": "永久删除“{name}”及本站保存的房间数据？已下载的文件仍会保留。",
@@ -326,6 +328,10 @@ export const zh = {
   "screen.switchNamedSource": "切换 {title} 的来源",
   "screen.namedShareSettings": "{title} 的分享设置",
   "screen.shares": "{count} 路分享",
+  "screen.startingShare": "正在开始分享…",
+  "screen.switchingSource": "正在切换来源…",
+  "screen.commitSubmitted": "完成后可以停止分享。",
+  "watch.forward.findingSources": "正在查找视频来源…",
   "screen.preparingShare": "正在准备分享",
   "screen.computerSoundInUse": "{title} 正在分享这台电脑播放的声音。",
   "screen.stopWatching": "停止观看 {title}",

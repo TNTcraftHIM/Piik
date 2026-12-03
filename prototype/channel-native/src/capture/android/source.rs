@@ -55,9 +55,10 @@ impl Capture {
         let thread = thread::Builder::new()
             .name("piik-android-source".into())
             .spawn(move || {
-                let result = run(&projection, &worker, &rate);
-                worker.stop(result.as_ref().err().map(|e| format!("{e:#}")));
-                result.and(dispose(&projection))
+                crate::capture::source_thread::run(
+                    || run(&projection, &worker, &rate),
+                    |error| { worker.stop(error); dispose(&projection) },
+                )
             })
             .inspect_err(|_| {
                 if let Err(error) = dispose(&platform) {
@@ -96,20 +97,17 @@ impl Capture {
         }
     }
     pub fn stop(mut self) -> Result<()> {
-        self.control().stop();
-        self.join()
+        self.stop_and_join()
     }
-    fn join(&mut self) -> Result<()> {
-        self.thread.take().map_or(Ok(()), |t| {
-            t.join()
-                .map_err(|_| anyhow!("Android capture worker panicked"))?
-        })
+    fn stop_and_join(&mut self) -> Result<()> {
+        let Some(thread) = self.thread.take() else { return Ok(()); };
+        self.control().stop();
+        thread.join().map_err(|_| anyhow!("Android capture worker panicked"))?
     }
 }
 impl Drop for Capture {
     fn drop(&mut self) {
-        self.control().stop();
-        if let Err(e) = self.join() {
+        if let Err(e) = self.stop_and_join() {
             eprintln!("Android capture cleanup: {e:#}");
         }
     }

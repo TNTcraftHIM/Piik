@@ -593,8 +593,21 @@
     & .c3-site-identity { grid-area: 1 / 3 / 2 / -1; padding-inline-end: var(--heading-caption); }
   }
 }
-[data-layout="living"] .c3-living-tv { flex: 1; min-height: 0; display: grid; place-items: center; padding: var(--room-inset); }
-[data-layout="living"] .c3-living-tv .lr-tv { width: min(100%, 880px); max-height: 100%; }
+[data-layout="living"] .c3-living-tv {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--room-inset);
+  container: room-empty-stage / size;
+}
+[data-layout="living"] .c3-living-tv .lr-tv {
+  /* Fit the 16:9 picture after reserving the frame above and below it. */
+  --tv-frame-block: calc(2 * var(--tv-frame-border) + var(--tv-frame-inset) + var(--tv-frame-chin));
+  --tv-frame-inline: calc(2 * (var(--tv-frame-border) + var(--tv-frame-inset)));
+  width: min(100%, 880px);
+  max-width: calc(max(0px, 100cqb - var(--tv-frame-block)) * 16 / 9 + var(--tv-frame-inline));
+}
 [data-layout="living"] .c3-living-tv p { max-width: 28em; text-align: center; text-wrap: balance; }
 
 .c3-shell[data-minimal]:not([data-sidebars="phone"]) {

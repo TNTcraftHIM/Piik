@@ -65,9 +65,10 @@ impl Capture {
         let thread = thread::Builder::new()
             .name("piik-capture".into())
             .spawn(move || {
-                let result = run(target, rate, worker.clone(), show_capture_border, runtime);
-                worker.stop(result.as_ref().err().map(|error| format!("{error:#}")));
-                result
+                super::source_thread::run(
+                    || run(target, rate, worker.clone(), show_capture_border, runtime),
+                    |error| { worker.stop(error); Ok(()) },
+                )
             })?;
         Ok(Self {
             frames,

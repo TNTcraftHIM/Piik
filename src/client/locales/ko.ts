@@ -2,6 +2,7 @@ import type { CopyKey, PlayfulCatalog } from "./zh";
 
 // Existing translations may be partial; keys are checked against zh.
 export const ko = {
+  "room.create.reviewResult": "방 생성 결과 보기",
   "watch.forward.mainHelp": "Piik에서 재생하고 재생 위치를 조절해요. 영상은 내 앱에서 전달하며 원본 웹페이지 창은 숨겨져요. 이 창을 닫으면 모두의 함께 보기가 끝나요.",
   "watch.forward.tracksHelp": "영상과 선택할 음성을 따로 고르세요. 확인하면 이 기기의 업로드 대역폭을 사용해 전송합니다.",
   "watch.forward.noVideoTrack": "전송할 수 있는 영상 트랙이 없습니다. 원래 웹페이지에서 계속 시청할 수 있습니다.",
@@ -122,6 +123,7 @@ export const ko = {
   "room.offline.empty": "방이 오프라인 상태예요. 지금은 메시지를 볼 수 없어요.",
   "room.settings.members": "입장 권한이 있는 사용자",
   "room.settings.revokeAccess": "방 입장 권한 제거",
+  "room.settings.confirmRevokeAccess": "{member}님의 ‘{room}’ 입장 권한을 제거할까요?",
   "room.settings.profilesFailed": "사용자 프로필을 불러오지 못했어요. 다시 열어 시도해 주세요.",
   "room.settings.offlineHostedManager": "오프라인 상태인 방이에요. 방과 이 사이트에 저장된 데이터를 삭제할 수 있어요.",
   "room.settings.confirmHostedDelete": "“{name}” 방과 이 사이트에 저장된 방 데이터를 영구 삭제할까요? 이미 다운로드한 파일은 그대로 남아요.",
@@ -266,6 +268,10 @@ export const ko = {
   "screen.switchRoomSource": "{room}에서 소스 전환",
   "screen.shares": "공유 {count}개",
   "screen.screenSharing": "화면 공유",
+  "screen.startingShare": "공유를 시작하고 있어요…",
+  "screen.switchingSource": "공유 소스를 전환하고 있어요…",
+  "screen.commitSubmitted": "완료되면 공유를 중지할 수 있어요.",
+  "watch.forward.findingSources": "동영상 소스를 찾고 있어요…",
   "screen.obsWaiting": "OBS 기다리는 중",
   "screen.obsFailed": "OBS 입력 실패",
   "screen.shareSettingsHelp": "{room}에서 내 공유에 적용돼요.",

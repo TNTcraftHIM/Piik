@@ -6,13 +6,13 @@ import type { ChannelController } from "../types";
 import { can, roomCreationPolicySchema, type RoomCreationPolicy } from "../protocol";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsDialog, ChannelSettingsTabs } from "./ChannelSettingsDialog";
-import { useSettingsAction } from "../../ui/use-settings-action";
+import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
 import { ChannelIdentityFields, ChannelIdentityMark } from "./ChannelIdentity";
 import { BackupControls } from "./BackupControls";
 import "./channel-room-controls.css";
 
 /** Whoever the site lets manage it maintains its identity and hosted metadata. */
-export function ChannelSiteSettings({ channel }: { channel: ChannelController }) {
+export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: ChannelController; onClosedOutcome?: ClosedFormOutcome }) {
   const { t } = useCopy();
   const current = channel.state?.channel ?? null;
   const manages = can(current, "manage_site");
@@ -54,6 +54,7 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
   const canSaveRooms = !disabled && policyChanged;
   const close = () => { setOpen(false); setRestoring(false); setPolicyDraft(null); };
   useLayoutEffect(() => { if (!manages && !restoring) setOpen(false); }, [manages, restoring]);
+  const formResult = useSubmittedForm(open, close, onClosedOutcome);
   const tasks = [
     { value: "site", label: t("channel.siteSettings.site"), icon: "globe", hint: "hint-advanced" },
     { value: "rooms", label: t("channel.siteSettings.rooms"), icon: "couch" },
@@ -65,7 +66,7 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
         iconOverlay={<ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} />}
         onClick={() => { resetDraft(); setTask("site"); setOpen(true); }} />
     </Tooltip> : <Tooltip overflow={{ text: current?.name ?? "Piik", selector: "strong" }}><span className="c3-site-name-readonly"><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{current?.name ?? "Piik"}</strong></span></Tooltip>}
-    {open && (manages || restoring) && <ChannelSettingsDialog title={current?.name ?? title} caption={current ? title : undefined} error={task === "site" ? siteError : task === "rooms" ? roomsError : null} onClose={close}>
+    {open && (manages || restoring) && <ChannelSettingsDialog title={current?.name ?? title} caption={current ? title : undefined} error={task === "site" ? siteError : task === "rooms" ? roomsError : null} onClose={formResult.close}>
       <div className="c3-settings-body">
         {manages && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}
         <div className="c3-settings-panels">
@@ -75,7 +76,7 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
             }} onSubmit={event => {
               event.preventDefault();
               setSubmittedForm("site");
-              void runSiteSave(() => channel.updateDomain({ name: changedName, icon: changedIcon, askUnnamedMemberName: changedAskName }), resetSiteDraft);
+              void runSiteSave(() => formResult.submit(current?.name ?? title, () => channel.updateDomain({ name: changedName, icon: changedIcon, askUnnamedMemberName: changedAskName })), resetSiteDraft);
             }}>
               <ChannelIdentityFields name={name} icon={icon} label={t("channel.siteSettings.siteName")} disabled={disabled}
                 onName={setName} onIcon={setIcon} imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
@@ -84,7 +85,7 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
                 {t("channel.siteSettings.askUnnamedMemberName")}
               </label></div>
               <div className="c3-form-actions">
-                <ChannelAction icon="x" quiet label={t("channel.siteSettings.cancel")} onClick={close} />
+                <ChannelAction icon="x" quiet label={t(busy && submittedForm ? "room.action.close" : "channel.siteSettings.cancel")} onClick={formResult.close} />
                 <ChannelAction icon="check" primary type="submit" label={t("channel.siteSettings.save")} busy={busy && submittedForm === "site"} disabled={!canSaveSite} />
               </div>
             </form>
@@ -93,7 +94,7 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
             <form className="c3-room-form" onSubmit={event => {
               event.preventDefault();
               setSubmittedForm("rooms");
-              void runRoomsSave(() => channel.setRoomCreationPolicy(policy), () => setPolicyDraft(null));
+              void runRoomsSave(() => formResult.submit(current?.name ?? title, () => channel.setRoomCreationPolicy(policy)), () => setPolicyDraft(null));
             }}>
               <fieldset className="c3-site-creation-options" disabled={disabled}>
                 <legend>{t("channel.siteSettings.guestCreation")}</legend>
@@ -104,7 +105,7 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
               </fieldset>
               <p>{t(`channel.siteSettings.creationNote.${policy}`)}</p>
               <div className="c3-form-actions">
-                <ChannelAction icon="x" quiet label={t("channel.siteSettings.cancel")} onClick={close} />
+                <ChannelAction icon="x" quiet label={t(busy && submittedForm ? "room.action.close" : "channel.siteSettings.cancel")} onClick={formResult.close} />
                 <ChannelAction icon="check" primary type="submit" label={t("channel.siteSettings.save")} busy={busy && submittedForm === "rooms"}
                   disabled={!canSaveRooms} />
               </div>
@@ -113,7 +114,7 @@ export function ChannelSiteSettings({ channel }: { channel: ChannelController })
           <section id={`${id}-backup`} role={manages ? "tabpanel" : undefined} aria-labelledby={manages ? `${id}-backup-tab` : undefined} hidden={task !== "backup"}>
             <h3>{t("channel.siteSettings.siteBackup")}</h3>
             <BackupControls kind="domain" busy={backupBusy} disabled={unavailable || busy}
-              onExport={channel.exportDomainBackup} onRestore={async file => { setRestoring(true); await channel.restoreDomainBackup(file); }}
+              onExport={channel.exportDomainBackup} onRestore={async file => { setRestoring(true); await formResult.submit(current?.name ?? file.name, () => channel.restoreDomainBackup(file), () => "channel.backupControls.siteRestored"); }}
               onRestoreCommitted={resetDraft} />
           </section>
         </div>

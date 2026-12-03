@@ -66,7 +66,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
     choices = [b];
     changed();
     await vi.waitFor(() => expect(sources.choices).toEqual([b]));
-    await expect(session.selectWatchForwardSource("room", target, b.id)).rejects.toThrow("watch_media_access_denied");
+    await expect(session.selectWatchSource("room", target, { kind: "forward", id: b.id })).rejects.toThrow("watch_media_access_denied");
     choices = [c];
     changed();
     await vi.waitFor(() => expect(sources.choices).toEqual([c]));
@@ -74,7 +74,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
     expect(request).not.toHaveBeenCalled();
 
     const read = vi.spyOn(page, "read").mockRejectedValueOnce(new Error("page_candidate_unavailable"));
-    await expect(session.selectWatchBrowserSource("room", target, null)).rejects.toThrow("page_candidate_unavailable");
+    await expect(session.selectWatchSource("room", target, { kind: "website" })).rejects.toThrow("page_candidate_unavailable");
     read.mockRestore();
     expect(session.watchPage("room", target)?.watchSources).toBe(sources);
     expect(dispose).not.toHaveBeenCalled();
@@ -84,12 +84,12 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
     changed();
     expect(catalog).toHaveBeenCalledTimes(4);
     if (finish === "commit") {
-      await session.selectWatchBrowserSource("room", target, null);
+      await session.selectWatchSource("room", target, { kind: "website" });
       expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", source: { kind: "website", url: page.url } }), expect.any(Function), "room", expect.objectContaining({ signal: expect.any(AbortSignal) }));
       expect(dispose).not.toHaveBeenCalled();
     } else if (finish === "unknown") {
       request.mockRejectedValueOnce(new Error("unknown_outcome"));
-      await expect(session.selectWatchBrowserSource("room", target, null)).rejects.toThrow("unknown_outcome");
+      await expect(session.selectWatchSource("room", target, { kind: "website" })).rejects.toThrow("unknown_outcome");
       expect(dispose).toHaveBeenCalledOnce();
     } else {
       await session.cancelScreenSelection("room", target);
@@ -176,9 +176,9 @@ test("a player address is previewed even before its response joins the frame cat
     page.receive({ type: "page_candidates", pageId: page.id, url: page.url, candidates: [{ pageURL: page.url, id: candidateId, title: "Player", url, duration: 20 }] });
     await expect(session.startPageWatch("room", target, candidateId)).rejects.toThrow("fixture_playback");
     expect(portable).toHaveBeenCalledWith(page, url, expect.any(AbortSignal), undefined, undefined);
-    await expect(session.selectWatchBrowserSource("room", target, { kind: "current", url: "https://source.test/ad.mp4" }))
+    await expect(session.selectWatchSource("room", target, { kind: "current", url: "https://source.test/ad.mp4" }))
       .rejects.toThrow("watch_source_unavailable");
-    await expect(session.selectWatchBrowserSource("room", target, { kind: "current", url })).rejects.toThrow("fixture_playback");
+    await expect(session.selectWatchSource("room", target, { kind: "current", url })).rejects.toThrow("fixture_playback");
     expect(portable).toHaveBeenCalledTimes(2);
     expect(prepare).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
@@ -200,7 +200,7 @@ test("a blob player with an early frame advertisement keeps the private source p
     expect(session.watchPreview("room", target)).toBeUndefined();
     expect(prepare).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
-    await expect(session.selectWatchForwardSource("room", target, film.id)).rejects.toThrow("watch_media_range_unsupported");
+    await expect(session.selectWatchSource("room", target, { kind: "forward", id: film.id })).rejects.toThrow("watch_media_range_unsupported");
     expect(prepare.mock.calls).toEqual([[film.id]]);
   } finally { session.close(); }
 });

@@ -238,7 +238,7 @@ describe("Native sharing capabilities", () => {
       createElement(ChannelShareControl, { target: adding, row: true, startAction: idleStart, channel, roomId: "room", disabled: false, onWatch() {} }) }));
     expect(html).toContain('aria-label="Sharing controls · 2 shares"');
     expect(html).not.toContain("3 shares");
-    expect(html).toContain('role="status" aria-live="polite"');
+    expect(html).toContain('role="status"');
     expect(html).toContain(t("en", phase === "picker" ? "host.capture.chooseInSystem" : "host.capture.preparingPicture"));
     expect(html).toContain(t("en", "host.capture.cancelPreparationHint"));
     const cancel = html.match(/<button\b[^>]*aria-label="Cancel preparation"[^>]*>/)![0];

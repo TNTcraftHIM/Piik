@@ -1402,10 +1402,19 @@ async function roomsAndFiles() {
   const memberName = (await view(1)).self.name;
   await roomSettings(0, room.id, "room");
   await browser(0, "click", "dialog.c3-settings-dialog[open] .c3-room-members > summary");
-  const memberRows = await evaluate(0, "[...document.querySelectorAll('dialog.c3-settings-dialog[open] .c3-room-members > div')].map(row => row.querySelector(':scope > span')?.textContent)");
-  const memberRow = memberRows.indexOf(memberName);
+  const rows = "dialog.c3-settings-dialog[open] .c3-room-members > .c3-room-member";
+  const memberRows = await evaluate(0, `[...document.querySelectorAll(${JSON.stringify(rows)})].map(row => row.querySelector('.c3-room-member-action > span').textContent)`);
+  const memberRow = memberRows.findIndex(label => label.startsWith(memberName + " #"));
   assert(memberRow >= 0, "the admitted member has a real access-management row");
-  await browser(0, "click", `dialog.c3-settings-dialog[open] .c3-room-members > div:nth-of-type(${memberRow + 1}) button[aria-label="Remove room access"]`);
+  const row = `${rows}:nth-of-type(${memberRow + 1})`;
+  await browser(0, "click", `${row} button`);
+  const question = await evaluate(0, `document.querySelector(${JSON.stringify(row + " .c3-inline-confirm-panel p")}).textContent`);
+  assert(question.includes(memberRows[memberRow]) && question.includes(room.name));
+  await browser(0, "press", "Escape");
+  assert(await evaluate(0, `document.activeElement === document.querySelector(${JSON.stringify(row + " button")})`));
+  assert((await view(1)).state.channel.rooms.some(value => value.id === room.id));
+  await browser(0, "click", `${row} button`);
+  await browser(0, "click", `${row} .c3-inline-confirm-panel button[aria-label="Remove room access"]`);
   await until("revocation retires capture and history", async () => ({ view: await view(1), probe: await sample(1),
     history: await evaluate(1, `${hook}.snapshot().messagesByRoom[${JSON.stringify(room.id)}]`) }),
     value => !value.view.state.channel.rooms.some(value => value.id === room.id) && !value.history && value.probe.captures.every(track => track.state === "ended"));

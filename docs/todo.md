@@ -96,10 +96,11 @@ awaiting reproduction and planned features remain in Now or Next.
   and source-setting operations. Review
   acquisition and release at the actual resource owner. Keep room-request
   coordination and uncertain outcomes separate from Stage-owned players.
-- [ ] **Settings completion feedback.** Allow a submitted form to close without
-  claiming to cancel its write. Retain the result with the existing page owner,
-  name the affected object when the form is closed, and keep room-creation
-  recovery distinct from resending an uncertain request.
+- [ ] **App exit during active hosting or sharing.** Confirm an intentional
+  exit that would interrupt others. Offer continued operation through a
+  reachable tray, Dock or visible window/terminal. Count actual App-provided
+  Watch media as well as rooms and screen capture, and keep system shutdown
+  responsive. Idle exit remains immediate.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
   playback and produces audible sound on physical hardware. Reuse the
   [Driver and SDK controls](./research/network-lab.md#native-desired-capacity).

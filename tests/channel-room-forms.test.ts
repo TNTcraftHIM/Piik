@@ -2,6 +2,7 @@ import { mountReactDOM } from "./fixtures/react-dom";
 import { act, createElement, type KeyboardEvent, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
+import { BackupControls } from "../src/client/channel/components/BackupControls";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog } from "../src/client/channel/components/ChannelRoomControls";
 import { ChannelUnlistedRoomEntry } from "../src/client/channel/components/ChannelRoomEntry";
 import { protectRoomComposition } from "../src/client/channel/components/room-form-interaction";
@@ -125,5 +126,74 @@ test("a submitted room backup keeps its result through creator admission", async
     await act(async () => finish({ roomId: "restored", cached: true }));
     expect(onCreated).toHaveBeenCalledExactlyOnceWith("restored");
     expect(onClose).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test.each(["failed", "created", "interrupted"])("dismissed create hands off only its own result: %s", async outcome => {
+  const { root, container, dispatch } = mountReactDOM();
+  const onCreated = vi.fn(), onClose = vi.fn(), onClosedOutcome = vi.fn();
+  let resolve!: (id: string) => void, reject!: (error: Error) => void;
+  const createRoom = vi.fn(() => new Promise<string>((done, fail) => { resolve = done; reject = fail; }));
+  const channel = { connection: "connected", pending: new Set(), createRoom } as unknown as ChannelController;
+  const render = (name: string) => act(() => root.render(createElement(ChannelRoomCreateDialog, {
+    key: name, initialName: name, channel, creationPolicy: "ordinary", onClose, onCreated, onClosedOutcome,
+  })));
+  try {
+    await render("Garden");
+    await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+    expect(createRoom).toHaveBeenCalledTimes(1);
+    const close = Array.from(container.getElementsByTagName("button")).find(button => button.textContent === say("room.action.close"));
+    expect(close).toBeDefined();
+    await act(() => dispatch("click", close));
+    expect(onClose).toHaveBeenCalledOnce();
+    await render("Terrace");
+    const problem = outcome === "interrupted" ? new RoomCreationInterrupted("garden", true) : new Error("room_unavailable");
+    await act(async () => { if (outcome === "created") resolve("garden"); else reject(problem); });
+    if (outcome === "created") expect(onClosedOutcome).not.toHaveBeenCalled();
+    else expect(onClosedOutcome).toHaveBeenCalledExactlyOnceWith("Garden", problem);
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(createRoom).toHaveBeenCalledTimes(1);
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test("restoring into a dismissed form reports its archive result without selecting the room", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  let finish!: (value: { roomId: string; cached: boolean }) => void;
+  const restoreRoomBackup = vi.fn(() => new Promise<{ roomId: string; cached: boolean }>(done => { finish = done; }));
+  const onCreated = vi.fn(), onClosedOutcome = vi.fn();
+  const channel = { connection: "connected", pending: new Set(), restoreRoomBackup } as unknown as ChannelController;
+  try {
+    await act(() => root.render(createElement(ChannelRoomCreateDialog, {
+      channel, creationPolicy: "ordinary", onCreated, onClosedOutcome, onClose: () => root.render(null),
+    })));
+    const section = Array.from(container.getElementsByTagName("section")).find(x => x.getAttribute("class") === "c3-backup-controls")!;
+    const file = new File(["fixture"], "Garden.zip");
+    const input = section.getElementsByTagName("input")[0]!;
+    Object.assign(input, { type: "file", files: [file] });
+    await act(() => dispatch("change", input));
+    await act(() => dispatch("click", Array.from(section.getElementsByTagName("button")).find(x => x.textContent === say("channel.backupControls.confirm"))));
+    await act(() => dispatch("click", Array.from(container.getElementsByTagName("form")[0]!.getElementsByTagName("button")).find(x => x.textContent === say("room.action.close"))));
+    await act(async () => finish({ roomId: "garden", cached: false }));
+    expect(onClosedOutcome).toHaveBeenCalledExactlyOnceWith("Garden.zip", undefined, "channel.backupControls.roomRestoredWithoutFiles");
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(restoreRoomBackup).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test("the backup result's Close dismisses an unconfirmed restore without submitting again", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const onClose = vi.fn(), onRestore = vi.fn(async () => { throw new Error("room_restore_unconfirmed"); });
+  try {
+    await act(() => root.render(createElement(BackupControls, { busy: false, onClose, onRestore })));
+    const input = container.getElementsByTagName("input")[0]!;
+    Object.assign(input, { type: "file", files: [new File(["fixture"], "Garden.zip")] });
+    await act(() => dispatch("change", input));
+    const button = (label: string) => Array.from(container.getElementsByTagName("button")).find(x => x.textContent === label);
+    await act(() => dispatch("click", button(say("channel.backupControls.confirm"))));
+    expect(onClose).not.toHaveBeenCalled();
+    await act(() => dispatch("click", button(say("room.action.close"))));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onRestore).toHaveBeenCalledOnce();
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });

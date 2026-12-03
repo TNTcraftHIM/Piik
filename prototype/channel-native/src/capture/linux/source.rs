@@ -123,9 +123,10 @@ impl Capture {
         let thread = thread::Builder::new()
             .name("piik-linux-capture".into())
             .spawn(move || {
-                let result = runtime.block_on(run(&worker, fps, receiver));
-                worker.finish(result.as_ref().err().map(|e| format!("{e:#}")));
-                result
+                crate::capture::source_thread::run(
+                    || runtime.block_on(run(&worker, fps, receiver)),
+                    |error| { worker.finish(error); Ok(()) },
+                )
             })?;
         Ok(Self {
             frames,
