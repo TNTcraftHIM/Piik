@@ -388,11 +388,7 @@ impl Channel {
                             room.failed_pair(session_id, peer).then(|| id.clone())
                         })
                         .collect();
-                    for id in affected {
-                        if let Ok(event) = self.host_input(&id, HostAction::Sync, now) {
-                            events.push(event);
-                        }
-                    }
+                    events.extend(self.sync_rooms(affected, now));
                     broadcast = true;
                 }
             }
@@ -433,11 +429,7 @@ impl Channel {
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
-            for room in rooms {
-                if let Ok(event) = self.host_input(&room, HostAction::Sync, now) {
-                    events.push(event);
-                }
-            }
+            events.extend(self.sync_rooms(rooms, now));
         }
         Ok(Outcome {
             checkpoint,
@@ -1338,6 +1330,14 @@ impl Channel {
             }
         }
         events
+    }
+
+    /// Asks the writer of each of these rooms to plan again. A room that cannot
+    /// take the input now is passed over.
+    fn sync_rooms(&mut self, ids: Vec<String>, now: u64) -> Vec<(Uuid, Event)> {
+        ids.iter()
+            .filter_map(|id| self.host_input(id, HostAction::Sync, now).ok())
+            .collect()
     }
 
     pub(crate) fn sync_hosts(&mut self, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
