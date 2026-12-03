@@ -689,9 +689,6 @@ impl RemoteRoom {
             HostAction::RouteWake => Some(ReplyOwner::RouteWake),
             _ => None,
         };
-        if owner.is_some() && binding.replies.len() >= 64 {
-            return Err("room_busy");
-        }
         binding.revision += 1;
         match &action {
             HostAction::Revoke { context, .. }
