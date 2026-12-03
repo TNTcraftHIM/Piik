@@ -55,7 +55,7 @@ site, not the entry for this test version.
 4. [Invite your friends](#invite-friends), then select **Start sharing**.
    Use **Browser → Share a screen**, **Camera**, or an available App window or screen.
    Select the actual source and enable source sound if offered.
-5. Your friends enter the room and select **Watch** on your picture.
+5. Your friends enter the room and select **Watch** on your picture. If the room opens but the picture does not appear, follow [When video will not connect](./troubleshooting.md#when-video-will-not-connect).
    Each person joins voice separately; picture sharing does not start a call.
 
 ### Choose an App mode
@@ -90,6 +90,8 @@ and chat connection. Picture, voice and peer file transfers still need their
 own [connections](./network.md); the HTTP tunnel does not provide those paths.
 
 ### Invite friends
+
+If the invitation says Piik is getting a public address, wait for the link to appear in the same panel.
 
 - **To the site:** send its address. Friends can open it and choose a public room.
 - **To a public room:** use the invitation button beside its title and **Copy room link**.

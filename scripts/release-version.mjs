@@ -15,8 +15,10 @@ export function stableTags(root, ...filter) {
 // Known standalone surfaces do not change the shipped App/Server. Everything
 // else stays eligible, including shared UI, public assets, licenses and build
 // inputs, including Rust runtime checks and native capture packaging.
+const exclude = (path) => `:(top,glob,exclude)${path}`;
+const documentationPaths = ["site/**", "docs/**"].map(exclude);
 const nonProductPaths = [
-  "site/**", "docs/**", "tests/**", ".agents/**", ".codex/**", ".githooks/**",
+  "tests/**", ".agents/**", ".codex/**", ".githooks/**",
   "*.md", ".gitignore", ".env.example", "vitest.config.ts",
   "cmd/**/*.md", "native/**/*.md", "src/**/*.md", "mobile/**/*.md",
   ".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md",
@@ -31,7 +33,18 @@ const nonProductPaths = [
   "scripts/*-gate.*", "scripts/*-probe.*", "scripts/browser-*", "scripts/encoded-*",
   "scripts/network-lab.ts", "scripts/network-lab/**", "scripts/media-gate-geometry.ts",
   "deploy/release-server.sh",
-].map((path) => `:(top,glob,exclude)${path}`);
+].map(exclude).concat(documentationPaths);
+
+function documentationOnlyPush(root, before, head) {
+  if (!/^[a-f0-9]{40}$/.test(before ?? "")) return false;
+  try {
+    execFileSync("git", ["merge-base", "--is-ancestor", before, head], { cwd: root, stdio: "ignore" });
+    const diff = ["diff", "--name-only", "--no-renames", before, head, "--", "."];
+    return git(root, ...diff) !== "" && git(root, ...diff, ...documentationPaths) === "";
+  } catch {
+    return false;
+  }
+}
 
 export function hasProductChanges(root, base, head) {
   if (![base, head].every(value => /^[a-f0-9]{40}$/.test(value))) {
@@ -111,8 +124,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     : { version: buildVersion(root, revision), revision, publish: false };
   if (process.argv.includes("--github-output")) {
     if (!process.env.GITHUB_OUTPUT) throw new Error("GITHUB_OUTPUT is missing");
+    const fullValidation = identity.publish || !documentationOnlyPush(root, process.env.PIIK_PUSH_BEFORE_SHA, revision);
     appendFileSync(process.env.GITHUB_OUTPUT,
-      Object.entries(identity).map(([key, value]) => `${key}=${value}\n`).join(""));
+      Object.entries({ ...identity, full_validation: fullValidation }).map(([key, value]) => `${key}=${value}\n`).join(""));
   }
   process.stdout.write(`${JSON.stringify(identity)}\n`);
 }

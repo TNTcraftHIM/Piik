@@ -32,9 +32,12 @@ awaiting reproduction and planned features remain in Now or Next.
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
-- [ ] **Cursor visibility backport.** Finish the 2.x picker control and actual
-  Windows capture check for the optional cursor setting. Preserve Wire 24
-  interoperability with Apps that do not advertise cursor control.
+- [ ] **2.x Windows cursor visibility (#565).** Integrate the verified backport
+  and include it in a maintenance release. Preserve the published
+  App control handshake and interoperate with Apps that do not advertise it.
+- [ ] **2.x Linux capture discovery (#572).** The startup helper timed out
+  after three seconds. Obtain the standalone probe result from the reporting
+  machine to identify where discovery stops.
 - [ ] **Automatic encoding under load.** Compare capture, encoder service and
   output waiting under the same workload before choosing a switching policy.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
@@ -101,8 +104,8 @@ awaiting reproduction and planned features remain in Now or Next.
   coordination and uncertain outcomes separate from Stage-owned players.
 - [ ] **App exit during active hosting or sharing.** Confirm an intentional
   exit that would interrupt others. Offer continued operation through a
-  reachable tray, Dock or visible window/terminal. Count actual App-provided
-  Watch media as well as rooms and screen capture, and keep system shutdown
+  reachable tray, Dock or visible window/terminal. Track App-provided Watch media
+  with the local App-page connection alongside hosted rooms and screen capture, and keep system shutdown
   responsive. Idle exit remains immediate.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
   playback and produces audible sound on physical hardware. Reuse the

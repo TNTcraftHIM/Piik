@@ -179,6 +179,14 @@ describe("release automation", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-release-plan-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
     const plan = () => JSON.parse(execFileSync(process.execPath, [planner, "plan"], { cwd: root, encoding: "utf8" }));
+    const fullValidation = (before: string, mode = "build") => {
+      const output = join(root, ".git", "ci-outputs");
+      writeFileSync(output, "");
+      execFileSync(process.execPath, [planner, mode, "--github-output"], {
+        cwd: root, env: { ...process.env, GITHUB_OUTPUT: output, PIIK_PUSH_BEFORE_SHA: before },
+      });
+      return readFileSync(output, "utf8").split("\n").find(line => line.startsWith("full_validation="));
+    };
     const commit = (message: string, path = "index.html") => {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), message);
@@ -200,6 +208,14 @@ describe("release automation", () => {
       git("tag", "v1.0.0");
       // The tag might belong to an unfinished draft: publication can resume.
       expect(plan()).toMatchObject({ version: "v1.0.0", publish: true });
+      const tagged = git("rev-parse", "HEAD");
+      commit("docs: explain room admission", "docs/guide.md");
+      commit("docs(site): update guide", "site/guide.html");
+      expect(fullValidation(tagged, "plan")).toBe("full_validation=false");
+      expect(fullValidation("0".repeat(40))).toBe("full_validation=true");
+      expect(fullValidation("")).toBe("full_validation=true");
+      const docsHead = git("rev-parse", "HEAD");
+      expect(fullValidation(docsHead)).toBe("full_validation=true");
       commit("fix(ops): validate deployment rollback", "deploy/release-server.sh");
       expect(plan()).toMatchObject({ version: "development", publish: false });
       for (const path of ["site/film/art.js", "site/docs/package.json", "site/docs/package-lock.json",
@@ -217,13 +233,17 @@ describe("release automation", () => {
       git("add", ".");
       git("commit", "-m", "feat(site)!: redesign the website\n\nBREAKING CHANGE: website layout only");
       expect(plan()).toMatchObject({ version: "development", publish: false });
+      expect(fullValidation(docsHead)).toBe("full_validation=true");
       git("rm", ".github/workflows/gitee-mirror.yml");
       git("commit", "-m", "chore(mirror): remove retired workflow");
       expect(plan()).toMatchObject({ version: "development", publish: false });
       commit("fix: repair playback\n\nExample text:\nfeat: is not this commit's type");
       expect(plan().version).toBe("v1.0.1");
+      expect(fullValidation(git("rev-parse", "HEAD^"))).toBe("full_validation=true");
+      const product = git("rev-parse", "HEAD");
       commit("feat(site)!: refresh the film", "site/film/art.js");
       expect(plan()).toMatchObject({ version: "v1.0.1", revision: git("rev-parse", "HEAD"), publish: true });
+      expect(fullValidation(product, "plan")).toBe("full_validation=true");
       commit("feat(app): add a sharing option");
       expect(plan().version).toBe("v1.1.0");
       commit("refactor!: replace the public contract");
