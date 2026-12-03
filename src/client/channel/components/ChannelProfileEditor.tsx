@@ -10,11 +10,10 @@ import type { ProfileUpdate } from "../protocol";
 import { MAX_USER_NAME_UNITS } from "../../../shared/core-limits";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
-import { memberName } from "../member-name";
 import "./channel-profile-editor.css";
 
 export function ChannelProfileEditor({ name, avatar, color, disabled, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle }: {
-  userId: string; siteId?: string; askUnnamedMemberName: boolean; triggerStyle: "name" | "pencil" | "pawn";
+  userId: string; siteId?: string; askUnnamedMemberName: boolean; triggerStyle: "pencil" | "pawn";
   name: string; avatar: string | null; color: string; disabled: boolean; profileReady: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>;
 }) {
@@ -43,17 +42,13 @@ export function ChannelProfileEditor({ name, avatar, color, disabled, profileRea
     setOpen(null);
   };
   const editLabel = t("channel.profileEditor.editProfile");
-  const displayName = memberName(userId, name);
-  const hint = triggerStyle === "name"
-    ? { text: editLabel, overflow: { text: displayName, selector: "strong" } }
-    : { kind: "hint-rename" as const, text: editLabel };
   return <>
     <span className="c3-profile-editor">
-      <Tooltip {...hint} disabled={!!open}>
+      <Tooltip kind="hint-rename" text={editLabel} disabled={!!open}>
         <button ref={trigger} type="button" className={"lr-btn is-dense is-quiet c3-profile-" + triggerStyle} disabled={disabled}
-          aria-label={triggerStyle === "name" ? undefined : editLabel} aria-haspopup="dialog" aria-expanded={!!open}
+          aria-label={editLabel} aria-haspopup="dialog" aria-expanded={!!open}
           onClick={() => setOpen("edit")}>
-          {triggerStyle === "name" ? <strong>{displayName}</strong> : triggerStyle === "pawn"
+          {triggerStyle === "pawn"
             ? <PawnSvg centered color={color} identity={userId} avatar={avatar ?? undefined} /> : <Glyph name="pencil" />}
         </button>
       </Tooltip>

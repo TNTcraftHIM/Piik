@@ -527,7 +527,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     }}>
     <div className="c3-chat-history-layout">
     <div className="c3-chat-heading">{onBack ? <BackButton onClick={onBack} /> : <><Glyph name="chat" size={18} /><strong>{t("conversation.chat")}</strong></>}
-      <span>{roomName}</span></div>
+      {onBack && <span>{roomName}</span>}</div>
     {(unreadLookupBusy || (unreadMessage ? offscreenUnread === unreadMessage : canSeekUnread)) &&
       <div className="c3-history-more"><ChannelAction icon="chat" quiet busy={unreadLookupBusy || loadingHistory} disabled={!available}
         label={t("conversation.jumpToNew")} onClick={() => { void jumpToUnread(); }} /></div>}
@@ -542,6 +542,9 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         readVisible();
       }}>
       <div className="c3-message-content" ref={content}>
+        {(!roomId || roomName) && <ChannelRoomStart name={roomName} icon={roomIcon} picture={roomPicture} canSend={canSend}
+          entry={!roomId ? entry ?? { kind: "entry" } : undefined}
+          empty={available && !!history && !loadingHistory && !history.hasMore && messages.length === 0} />}
         {history?.hasMore && <div className="c3-history-more"><ChannelAction icon="arrowUp" quiet label={t("conversation.earlier")}
           busy={loadingHistory} disabled={!available} onClick={() => {
             cancelUnreadLookup();
@@ -552,8 +555,6 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
               if (readingAnchor.current === anchor) readingAnchor.current = null;
             });
           }} /></div>}
-        {(!roomId || available) && !history?.hasMore && !messages.length && (!roomId || (!!history && !loadingHistory)) &&
-          <ChannelRoomStart icon={roomIcon} picture={roomPicture} canSend={canSend} entry={!roomId ? entry ?? { kind: "entry" } : undefined} />}
         {roomId && loadingHistory && !messages.length && <div className="c3-conversation-loading" role="status">
           <Glyph name="loader" className="lr-spin" size={18} /><span>{t("conversation.loading")}</span>
         </div>}

@@ -218,7 +218,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     : label;
   // The inner grid scrolls independently, so its clipped outer scrollHeight cannot size placement.
   const sourceButton = useCallback(() => trigger.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]'), []);
-  const panelRef = useAnchoredPopover(trigger, panel, { maxHeight: 560, preferredHeight: 560, minVisibleHeight: 360, returnFocus: sourceButton });
+  const panelRef = useAnchoredPopover(trigger, panel, { side: "viewport", maxHeight: 560, returnFocus: sourceButton });
   const split = variant === "split" && !row && !another && !target;
   const settingsPanelRef = useAnchoredPopover(split ? splitTrigger : settingsTrigger, settingsPanel, { maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
   const closePicker = useCallback(() => panel.current?.hidePopover(), []);

@@ -204,7 +204,8 @@ launcher's **Saved sites** list opens saved addresses. Language, theme and help
 share the same More options menu in the launcher and room workspace, identified
 by the ellipsis rather than a settings icon.
 
-The room invitation sits beside the upper room title, and Share with its
+The upper room title uses the room's name without a repeated room icon in either
+layout. The room invitation sits beside that title, and Share with its
 parameters on the opposite side. Personal voice and identity stay lower left.
 The left list contains the site's rooms. The Piik mark returns to the site
 overview, with the site name visible beside it and maintenance actions attached
@@ -241,17 +242,20 @@ independently. Full, Minimal and the launcher share the left navigation frame:
 the identity above, then the sidebar toggle inside the navigation column.
 Full and the launcher preserve useful targets in a folded desktop rail. Minimal
 has a concealed state, a temporarily revealed compact rail and a pinned full
-list. Concealed navigation and its Piika area match the main canvas. Hovering
-or focusing the shared entry slides the compact rail in from the left; leaving
+list. Concealed navigation and its Piika area match the main canvas. Its body
+column releases its width; media and selection surfaces align to the full usable
+content area. Hovering or focusing the shared entry slides the compact rail in
+from the left; leaving
 the entry and rail, or dismissing it, retracts it entirely. Clicking opens the
 full list until explicitly closed. Both revealed forms reuse Full's navigation
 colours and contents. Touch uses the same explicit toggle. Transient navigation
 does not change the saved preference or reflow the media.
-The Minimal room-heading icon is visible only while navigation is revealed;
-its name and action targets keep their positions. Personal voice and sharing
-controls stay available. Minimal's personal bar stays on the canvas colour and
-its upper divider spans to the window's left edge. Without a selected room, a
-voice entry opens the existing room list for an explicit room choice; active
+Personal voice and sharing controls stay available. Identity uses the same name
+and pencil editing entry in both layouts. Minimal's personal controls stay on
+the canvas colour and size to their contents. With no room or voice activity,
+identity does not create an empty full-width control strip. When the room dock
+is present, its upper divider spans to the window's left edge. Without a selected
+room, a voice entry opens the existing room list for an explicit room choice; active
 voice controls continue to name their actual room. The room sidebar's expanded heading offers the Full
 and Minimal choice; its folded rail
 does not. The launcher contains saved-site navigation and no room-view choice.
@@ -338,6 +342,12 @@ Room access settings remain reachable from the invitation panel.
 Changing the view never creates a room or starts, stops or reassigns an activity.
 Activities already in progress retain a visible status and an explicit exit.
 
+The empty Minimal television offers Start sharing before and after room creation.
+Before creation, that action creates a room named for the person's displayed
+name and screen sharing; afterward, it uses the selected room. Both reach the
+same sharing operation and source picker. Source selection uses the shared
+surface bounds, independent of the sidebar's reveal state.
+
 ### Content Rows And Embedded Actions
 
 Content rows and controls have different emphasis. Apply the same distinction
@@ -357,9 +367,12 @@ message actions stay close to their content and appear on hover or focus;
 tapping a focusable message reveals the same controls on touch. Existing reaction
 counts remain visible when those actions are hidden. Showing the actions keeps
 the message layout stable; their reaction picker uses the shared floating surface.
-Consecutive messages within an author group sit close, with a larger break
-between groups. In 3.0 history, a localized date including the year precedes
-each day's first loaded message, including the first group. Local calendar-day
+The conversation begins with the room's icon or picture and name, including
+when it already has messages. This context stays with the conversation when
+it moves into a companion pane or detached room tool. Empty-history guidance
+is supplementary to that identity. Consecutive messages within an author group
+sit close, with a larger break between groups. In 3.0 history, a localized date
+including the year precedes each day's first loaded message, including the first group. Local calendar-day
 boundaries break author groups. Today's messages show the time. Older messages
 also show the date, with the year for a different calendar year. All timestamps
 expose their full date and time as details.

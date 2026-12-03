@@ -436,7 +436,7 @@ export const ja = {
   "channel.invitationLink.copyInvitation": "招待をコピー",
   "channel.invitationLink.copyFailed": "上のリンクを手動でコピーしてください。",
   "channel.invitationLink.qrCode": "QR コード",
-  "channel.previewPage.screenSharing": "画面共有",
+  "channel.previewPage.screenSharing": "{name}の画面共有",
   "channel.previewPage.connected": "サイトに接続済み",
   "channel.previewPage.connecting": "接続中",
   "channel.previewPage.reconnecting": "再接続中",

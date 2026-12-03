@@ -19,9 +19,6 @@
 .c3-room-tool .c3-composer textarea { max-height: calc(3lh + 14px); overflow-y: auto; }
 .c3-room-tool .c3-chat-heading { display: none; }
 .c3-room-tool .c3-message { gap: 8px; }
-.c3-room-tool .c3-room-start:not(.is-empty), .c3-room-tool .c3-room-start-mark, .c3-room-tool .c3-room-start h3 { display: none; }
-.c3-room-tool .c3-room-start.is-empty { padding: 8px; }
-.c3-room-tool .c3-room-start p { margin: 0; }
 .c3-room-tool .c3-voice-entry { padding: 8px 2px 0; gap: 8px; border-top: 1px solid var(--line); }
 .c3-room-tool .c3-voice-entry small { display: none; }
 

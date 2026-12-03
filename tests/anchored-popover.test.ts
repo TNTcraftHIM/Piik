@@ -18,7 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function surface({ native = false, anchorTop = 600, startsOpen = true } = {}) {
+function surface({ native = false, anchorTop = 600, startsOpen = true, centered = false } = {}) {
   const frame = new Map<number, FrameRequestCallback>();
   let sequence = 0, visible = true, open = startsOpen;
   const field = {};
@@ -46,6 +46,7 @@ function surface({ native = false, anchorTop = 600, startsOpen = true } = {}) {
   });
   Object.defineProperty(menu, "offsetHeight", { get: () => Math.min(700, parseFloat(style.maxHeight) || 700) });
   useAnchoredPopover({ current: anchor as unknown as HTMLElement }, { current: menu as unknown as HTMLElement }, {
+    ...(centered ? { side: "viewport" as const, maxHeight: 560 } : {}),
     returnFocus: () => opener as unknown as HTMLElement,
   });
   const show = () => {
@@ -68,6 +69,13 @@ function surface({ native = false, anchorTop = 600, startsOpen = true } = {}) {
 }
 
 describe("Anchored popover input ownership", () => {
+  it("centers a selection surface in the available viewport below the native caption", () => {
+    const current = surface({ native: true, anchorTop: 5, centered: true });
+    expect(current.style).toMatchObject({ left: "45px", top: "171px", maxHeight: "560px" });
+    current.resize(400);
+    expect(current.style).toMatchObject({ left: "45px", top: "66px", maxHeight: "326px" });
+  });
+
   it("tracks viewport movement only while open and cancels pending placement on close", () => {
     const current = surface({ startsOpen: false });
     const view = current.owner.defaultView;

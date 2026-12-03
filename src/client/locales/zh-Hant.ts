@@ -436,7 +436,7 @@ export const zhHant = {
   "channel.invitationLink.copyInvitation": "複製邀請",
   "channel.invitationLink.copyFailed": "請手動複製上方連結。",
   "channel.invitationLink.qrCode": "QR Code",
-  "channel.previewPage.screenSharing": "螢幕共享",
+  "channel.previewPage.screenSharing": "{name}的螢幕共享",
   "channel.previewPage.connected": "站點已連線",
   "channel.previewPage.connecting": "正在連線",
   "channel.previewPage.reconnecting": "正在重新連線",
