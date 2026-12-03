@@ -1657,12 +1657,6 @@ impl Transport {
                 .iter()
                 .filter(|p| media.remote_pts().contains(&p.pt()))
                 .map(codec)
-                .filter(|c| {
-                    c.rtp_codec
-                        .mime_type
-                        .eq_ignore_ascii_case(&out.codec.mime_type)
-                        && c.rtp_codec.clock_rate == out.codec.clock_rate
-                })
                 .collect();
             Ok(Some((!codecs.is_empty()).then_some(codecs)))
         })
@@ -1784,6 +1778,7 @@ impl Transport {
             }
             if count_video {
                 let video = out.video_outputs.entry(rid).or_default();
+                out.codec = actual_codec;
                 video.frames += 1;
                 video.dimensions = dimensions;
             }

@@ -206,8 +206,11 @@ export interface ChannelActions {
   setVideoCodecMode(mode: BrowserVideoCodecMode): void;
   setEncodingExecution(mode: EncodingExecution): void;
   screenEncodingExecution(publicationId: string): EncodingExecution | undefined;
+  screenEncodingExecutionEditable(publicationId: string): boolean;
+  setScreenEncodingExecution(publicationId: string, execution: EncodingExecution): Promise<void>;
   screenQuality(publicationId: string): { applied: QualityProfile; requested: QualityProfile } | undefined;
-  screenCodec(publicationId: string): { mode: BrowserVideoCodecMode; primary?: BrowserVideoCodec } | undefined;
+  screenCodec(publicationId: string): { mode: BrowserVideoCodecMode; primary?: BrowserVideoCodec; editable?: boolean } | undefined;
+  setScreenCodec(id: string, mode: BrowserVideoCodecMode): Promise<void>;
   setScreenQuality(publicationId: string, profile: QualityProfile): Promise<void>;
   setScreenPaused(publicationId: string, paused: boolean): Promise<void>;
   setScreenDirectLimit(publicationId: string, limit: number | null): Promise<void>;

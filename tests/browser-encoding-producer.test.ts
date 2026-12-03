@@ -301,7 +301,7 @@ describe("Browser encoding producer startup", () => {
       ]) as unknown as RTCStatsReport);
       const output = { snapshot: () => ({ frames: 0 }), select: vi.fn(), passthrough: vi.fn() } as unknown as BrowserEncodingOutput;
       const fatal = vi.fn();
-      const handle = pool.create(source as unknown as MediaStreamTrack, { getStats } as unknown as RTCRtpSender,
+      const handle = pool.create(source as unknown as MediaStreamTrack, { getStats, getParameters: () => ({ encodings: [{}] }) } as unknown as RTCRtpSender,
         { connectionState: "connected", getStats } as unknown as RTCPeerConnection, QUALITY_PROFILES["1080p30"],
         output, async () => true, async () => undefined, fatal)!;
       return { handle, getStats, fatal };

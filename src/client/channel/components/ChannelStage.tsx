@@ -151,6 +151,7 @@ export interface WatchStageSource extends StagePictureSource {
   displayTitle?: ShareDisplayTitle;
   clearActionFailure?(): void;
   awaitingSource?: boolean;
+  leaving?: boolean;
   kind: "watch";
   id: string; userId: string; name: string; title: string; roomName: string; avatar?: string;
   owned: boolean; subscribed: boolean; hidden?: boolean; paused: boolean; pending?: boolean; available?: boolean;
@@ -187,6 +188,8 @@ function SourceOfferAction({ source, disabled, onWatch }: {
   let join = () => onWatch(source.id);
   if (source.kind === "watch") {
     const { receiving } = source;
+    if (receiving?.pending || source.leaving) return <ChannelAction icon="x" label={t("common.cancel")}
+      disabled={source.leaving} busy={source.leaving} onClick={source.onLeave} />;
     if (source.browserSource || receiving?.peerAvailable && !receiving.peerUnavailable) join = source.onJoin;
     else if (source.onAppWatch) return <ChannelAction icon="window" label={t("watch.openPage")}
       disabled={disabled} busy={source.pending} onClick={source.onAppWatch} />;
@@ -616,7 +619,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
             title={{ text: t("screen.stopSharing", { title: source.title }) }} busy={source.pending} disabled={source.pending} onClick={source.onStop} /></span>
         </div> :
         <span className="c3-monitor-close"><Btn icon="x" quiet size="dense"
-          title="watch.leave" busy={source.pending} disabled={source.pending}
+          title={source.subscribed ? "watch.leave" : "common.cancel"} busy={source.leaving} disabled={source.leaving}
           onClick={source.onLeave} /></span>}
       </div>
     </div></footer>

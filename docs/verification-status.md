@@ -86,6 +86,11 @@ Delivery readiness and published 2.x verification have separate records.
   file and retry succeeded. The Browser transfer exceeded 16 MiB. The 256 MiB
   result used a WASM range-buffer control. Device storage determines writable
   capacity. [Relay workload](./research/network-lab.md#file-forwarding-during-a-room-call)
+  Generated-file controls through real Browser DataChannels and slow OPFS writes
+  covered direct and relayed delivery. Saved hashes matched; cancellation
+  discarded late chunks without further writes or a completed-file result.
+  Adjacent-range coalescing reduced source reads but showed no consistent
+  timing benefit, so concurrent range delivery remains unchanged.
   Windows WebView retained picture-in-picture across a source replacement.
   Closing its system window kept the viewer joined, and the next source played
   inside the page without reopening picture-in-picture.
@@ -97,6 +102,14 @@ Delivery readiness and published 2.x verification have separate records.
   recovered the same waiting byte read without another room projection; Native
   reopened that lane while retaining the control channel and video track/SSRC.
   These are controlled local connections, not evidence of a regional NAT success rate.
+- **Live encoding changes.** Real Chrome room controls changed H264 and VP8
+  while retaining the publication, external connection and media section. A
+  VP8-only viewing connection continued using VP8 after an H264 preference.
+  Windows App controls changed the actual capture codec and selected software
+  execution with generated window content and source sound. Decoded frames and
+  audio continued on the same tracks and SSRC. Linux capture tests covered
+  GStreamer encoding and negotiated-format admission; physical capture and the
+  remaining platform controls stay in [TODO](./todo.md#now).
 - **Microphone modes.** Real Chrome AudioWorklet/WebRTC loopback with synthetic
   PCM verified push-to-talk release, changed bindings, detached room-tool focus
   and voice-activation threshold/hold. Open mode loaded no gate worklet.

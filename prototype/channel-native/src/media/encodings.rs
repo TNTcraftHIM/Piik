@@ -26,6 +26,7 @@ pub(crate) enum EncodingRequest {
 
 #[derive(Clone)]
 pub(crate) struct VideoDemand {
+    pub codecs: Arc<[RtpCodecParameters]>,
     pub output: Uuid,
     pub rid: String,
     pub input: Weak<Input>,
@@ -33,6 +34,11 @@ pub(crate) struct VideoDemand {
     pub source: Option<Video>,
 }
 impl VideoDemand {
+    pub fn accepts(&self, codec: &super::RtpCodec) -> bool {
+        self.codecs
+            .iter()
+            .any(|format| super::compatible(codec, &format.rtp_codec))
+    }
     fn key(&self) -> (Uuid, String) {
         (self.output, self.rid.clone())
     }
@@ -40,6 +46,7 @@ impl VideoDemand {
 impl PartialEq for VideoDemand {
     fn eq(&self, other: &Self) -> bool {
         self.output == other.output
+            && self.codecs == other.codecs
             && self.rid == other.rid
             && self.input.ptr_eq(&other.input)
             && self.encoding == other.encoding
@@ -60,6 +67,7 @@ pub(crate) fn demands(
     codecs: &[RtpCodecParameters],
     now: Instant,
 ) -> Vec<VideoDemand> {
+    let negotiated: Arc<[RtpCodecParameters]> = codecs.into();
     let grant = allocation.forwarding;
     let accepts = |codec: &super::RtpCodec| {
         codecs
@@ -171,6 +179,7 @@ pub(crate) fn demands(
                 _ => EncodingRequest::Paused,
             };
             VideoDemand {
+                codecs: negotiated.clone(),
                 output,
                 rid,
                 input,
@@ -614,6 +623,7 @@ mod tests {
             }));
             let input = Input::new(time.clone(), changed.clone());
             let demands = [VideoDemand {
+                codecs: Default::default(),
                 output: Uuid::new_v4(),
                 rid: String::new(),
                 input: Arc::downgrade(&input),

@@ -422,19 +422,32 @@ impl Output {
             },
         )
     }
-    pub fn confirm(&self, codecs: Option<Vec<RtpCodecParameters>>) -> bool {
+    pub fn confirm(
+        &self,
+        codecs: Option<Vec<RtpCodecParameters>>,
+        capture: Option<&RtpCodec>,
+    ) -> bool {
+        let incumbent = |format: &RtpCodecParameters| {
+            if let Some(current) = capture {
+                return super::compatible(current, &format.rtp_codec)
+                    || super::encoding_codec(current)
+                        .is_some_and(|encoder| super::compatible(&encoder, &format.rtp_codec));
+            }
+            super::compatible(&self.source_codec, &format.rtp_codec)
+                || self
+                    .encoder_codec
+                    .as_ref()
+                    .is_some_and(|encoder| super::compatible(encoder, &format.rtp_codec))
+        };
         let codecs = codecs
-            .map(|mut codecs| {
-                codecs.retain(|codec| {
-                    super::compatible(&self.source_codec, &codec.rtp_codec)
-                        || self
-                            .encoder_codec
-                            .as_ref()
-                            .is_some_and(|encoder| super::compatible(encoder, &codec.rtp_codec))
+            .filter(|formats| formats.iter().any(incumbent))
+            .map(|mut formats| {
+                formats.retain(|format| {
+                    incumbent(format)
+                        || (capture.is_some() && super::encoding_codec(&format.rtp_codec).is_some())
                 });
-                codecs
-            })
-            .filter(|codecs| !codecs.is_empty());
+                formats
+            });
         let available = codecs.is_some();
         self.negotiated.send_replace(codecs);
         available

@@ -236,7 +236,7 @@ pub struct CaptureLease {
     pub scope: CaptureScope,
     pub binding: Option<watch::Receiver<Option<CaptureBinding>>>,
     ready: oneshot::Receiver<Result<()>>,
-    codec: Arc<std::sync::OnceLock<crate::capture::VideoCodec>>,
+    encoding: watch::Receiver<Option<(crate::capture::VideoCodec, crate::capture::EncodingExecution)>>,
     required_audio: Option<oneshot::Receiver<Result<()>>>,
     pub audio: Option<CaptureAudio>,
     pub audio_error: Option<oneshot::Receiver<String>>,
@@ -460,9 +460,7 @@ impl LocalProducer {
 }
 impl CaptureLease {
     pub fn video_codec(&self) -> Result<crate::capture::VideoCodec> {
-        self.codec
-            .get()
-            .copied()
+        self.encoding.borrow().map(|(codec, _)| codec)
             .context("capture has no admitted video codec")
     }
     pub fn audio_state(&self) -> Option<watch::Receiver<SourceAudioState>> {
@@ -501,6 +499,25 @@ impl CaptureLease {
             #[cfg(not(feature = "capture"))]
             {
                 let _ = published;
+                anyhow::bail!("capture_unavailable")
+            }
+        })
+    }
+    pub fn configure_encoding(
+        &self,
+        mode: crate::capture::VideoCodecMode,
+        execution: crate::capture::EncodingExecution,
+    ) -> Result<impl std::future::Future<Output = Result<crate::capture::VideoCodec>> + Send + 'static> {
+        #[cfg(feature = "capture")]
+        let control = self.control.clone().context("capture_unavailable")?;
+        Ok(async move {
+            #[cfg(feature = "capture")]
+            {
+                return control.configure_encoding(mode, execution).await;
+            }
+            #[cfg(not(feature = "capture"))]
+            {
+                let _ = (mode, execution);
                 anyhow::bail!("capture_unavailable")
             }
         })
@@ -810,7 +827,7 @@ impl Pair {
         self.outputs.values().map(|output| output.id).collect()
     }
 
-    async fn confirm_outputs(&mut self, offered: HashSet<Uuid>) -> Result<()> {
+    async fn confirm_outputs(&mut self, offered: HashSet<Uuid>, capture_codec: impl Fn(Uuid) -> Option<RtpCodec>) -> Result<()> {
         let mut stable = HashSet::new();
         for output in self
             .outputs
@@ -820,7 +837,7 @@ impl Pair {
             let Some(codec) = self.pc.confirm(output.id).await? else {
                 continue;
             };
-            if output.confirm(codec) {
+            if output.confirm(codec, capture_codec(output.source).as_ref()) {
                 stable.insert(output.id);
             }
         }
@@ -1738,10 +1755,9 @@ impl Driver {
                     && capture.selected
                     && details.target.same_source(&target)
                     && details.show_capture_border == show_capture_border
-                    && details.producer.execution == execution
                     && details.producer.settings() == settings
-                    && details.producer.control.codec.get().is_some_and(|codec| {
-                        mode == crate::capture::VideoCodecMode::Auto || *codec == mode.initial()
+                    && details.producer.control.encoding.borrow().is_some_and(|(codec, current)| {
+                        current == execution && (mode == crate::capture::VideoCodecMode::Auto || codec == mode.initial())
                     })
             })
             .map(|(id, _)| *id)
@@ -1765,7 +1781,7 @@ impl Driver {
                 session_id: self.session,
                 scope,
                 ready,
-                codec: capture.producer.control.codec.clone(),
+                encoding: capture.producer.control.encoding.subscribe(),
                 required_audio: None,
                 audio: audio_owner,
                 audio_error,
@@ -1806,7 +1822,7 @@ impl Driver {
             session_id: self.session,
             scope: scope.clone(),
             ready,
-            codec: producer.control.codec.clone(),
+            encoding: producer.control.encoding.subscribe(),
             required_audio: audio_required.then_some(required_audio),
             audio: audio_owner,
             audio_error,
@@ -2594,6 +2610,15 @@ impl Driver {
             for c in p.candidates.drain(..) {
                 let _ = p.pc.add_candidate(c).await;
             }
+            #[cfg(feature = "capture")]
+            let capture_codec = |source| {
+                let prepared = self.local_producers.get(&source)?;
+                let capture = prepared.producer.capture()?;
+                let current = capture.producer.source.borrow();
+                current.as_ref().filter(|current| current.id == source).map(|current| current.codec().clone())
+            };
+            #[cfg(not(feature = "capture"))]
+            let capture_codec = |_| None;
             if let Some(description) = answer {
                 let answer = Self::local_signal(p, exchange, description);
                 let confirmed = if collision {
@@ -2601,13 +2626,13 @@ impl Driver {
                 } else {
                     p.output_ids()
                 };
-                p.confirm_outputs(confirmed).await?;
+                p.confirm_outputs(confirmed, capture_codec).await?;
                 p.answer = Some(answer.clone());
                 self.send_signal(id, answer).await;
             } else {
                 let offered = p.pending_offer.take().unwrap().outputs;
                 p.answer = None;
-                p.confirm_outputs(offered).await?;
+                p.confirm_outputs(offered, capture_codec).await?;
             }
             if self.pairs[&id].negotiate {
                 self.offer(id).await?;
@@ -3498,6 +3523,8 @@ impl Driver {
 
     async fn source_ready(&mut self, ready: SourceReady) {
         #[cfg(feature = "capture")]
+        let mut ready = ready;
+        #[cfg(feature = "capture")]
         if matches!(ready.source.origin, SourceOrigin::Local) {
             let captured_audio = ready.source.kind == MediaKind::Audio
                 && self
@@ -3515,6 +3542,15 @@ impl Driver {
                 };
                 if capture.producer.is_stopped() {
                     return;
+                }
+                if let Some(raw) = capture.producer.capture() {
+                    let current = raw.producer.source.borrow();
+                    let Some(current) = current.as_ref() else { return };
+                    if !ready.source.video().zip(current.video()).is_some_and(|(old, live)| old.same(live)) {
+                        ready.source = current.clone();
+                        ready.source.publication_id = capture.scope.publication_id;
+                        ready.media = InitialMedia::AttachedVideo;
+                    }
                 }
                 if !capture.selected {
                     capture.prepared.push(ready);

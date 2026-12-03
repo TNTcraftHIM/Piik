@@ -1160,8 +1160,10 @@ async fn restricted_profile_confirmation_retains_alternatives_but_rejects_wrong_
             .await?
             .flatten()
             .context("baseline alternative was rejected with preferred High")?;
-        ensure!(alternatives.len() == 1);
-        ensure!(!crate::media::compatible(&high, &alternatives[0].rtp_codec));
+        let baseline = RtpCodec::h264([0x42, 0xe0, 0x1f]);
+        ensure!(alternatives.iter().any(|p| crate::media::compatible(&baseline, &p.rtp_codec)));
+        ensure!(alternatives.iter().any(|p| p.rtp_codec.mime_type.eq_ignore_ascii_case("video/VP8")));
+        ensure!(alternatives.iter().all(|p| !crate::media::compatible(&high, &p.rtp_codec)));
         ensure!(
             tx.write_au(id, String::new(), high, vec![], Instant::now(), None)
                 .await

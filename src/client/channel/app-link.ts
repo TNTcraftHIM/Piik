@@ -89,6 +89,7 @@ const captureSourcesSchema = z.object({ sources: z.array(z.looseObject({ kind: z
   }),
   codecs: advertisedCodecs,
   softwareEncodingCodecs: advertisedCodecs,
+  liveEncoding: z.boolean().optional(),
   videoAdaptation: z.boolean(),
   renderEndpoints: z.array(z.object({ id: z.string(), label: z.string() })).nullish(),
   processAudio: z.boolean(), processAudioExclusion: z.boolean(), systemAudio: z.boolean(), captureBorderControl: z.boolean(), activationURL: z.string().url().max(512).optional() });
@@ -405,6 +406,7 @@ export class ChannelApp {
   private renderEndpoints?: { id: string }[];
   private processAudioExclusion = false;
   private captureCodecs: NativeCaptureSources["codecs"] = [];
+  private liveEncoding = false;
   private previewTail: Promise<void> = Promise.resolve();
   private pendingSources?: { reading: AbortController; result: Promise<NativeCaptureSources>; readers: number };
   private readonly roomHosting: NativeRoomHosting;
@@ -421,6 +423,9 @@ export class ChannelApp {
   captureId(publicationId: string): string | undefined { return this.captures.get(publicationId)?.id; }
   externalInput(publicationId: string): NativeExternalInput | undefined { return this.externalInputs.get(publicationId); }
   supportsCaptureCodec(codec: NativeCaptureSources["codecs"][number]): boolean { return this.captureCodecs.includes(codec); }
+  supportsLiveCaptureEncoding(publicationId: string): boolean {
+    return this.connected && this.liveEncoding && this.captures.get(publicationId)?.kind === "capture";
+  }
 
   private screenPreparation(publicationId: string) {
     const pending = this.prepared.get(publicationId);
@@ -756,6 +761,7 @@ export class ChannelApp {
       this.renderEndpoints = sources.renderEndpoints ?? undefined;
       this.processAudioExclusion = sources.processAudioExclusion;
       this.captureCodecs = sources.codecs;
+      this.liveEncoding = sources.liveEncoding === true;
       complete("ready");
       return sources;
     } catch (error) {
@@ -868,20 +874,23 @@ export class ChannelApp {
     this.handlers.onCaptureControlsChanged?.(publicationId);
   }
 
-  private async editCapture(publicationId: string, command: AppCommand): Promise<void> {
+  private async editCapture(publicationId: string, command: AppCommand, signal?: AbortSignal): Promise<unknown> {
     const captureId = this.captureId(publicationId);
     if (!captureId) throw new Error("capture_unavailable");
+    let result: unknown;
     try {
-      await this.request({ ...command, publicationId, captureId });
+      result = await this.request({ ...command, publicationId, captureId }, undefined, signal);
     } catch (error) {
       if (!this.connected || this.captureId(publicationId) === captureId) throw error;
       throw new DOMException("Capture replaced", "AbortError");
     }
     if (this.captureId(publicationId) !== captureId) throw new DOMException("Capture replaced", "AbortError");
+    signal?.throwIfAborted();
+    return result;
   }
 
-  setCapturePaused(publicationId: string, paused: boolean): Promise<void> {
-    return this.editCapture(publicationId, { type: "capture_paused", paused });
+  async setCapturePaused(publicationId: string, paused: boolean): Promise<void> {
+    await this.editCapture(publicationId, { type: "capture_paused", paused });
   }
 
   async setCaptureDirectLimit(publicationId: string, limit: number | null): Promise<void> {
@@ -889,15 +898,21 @@ export class ChannelApp {
     await this.request({ type: "capture_direct_limit", publicationId, limit });
   }
 
-  setCaptureTitle(publicationId: string, title: string | null): Promise<void> {
-    return this.editCapture(publicationId, { type: "capture_title", title });
+  async setCaptureTitle(publicationId: string, title: string | null): Promise<void> {
+    await this.editCapture(publicationId, { type: "capture_title", title });
   }
 
-  setCaptureQuality(publicationId: string, profile: QualityProfile): Promise<void> {
-    return this.editCapture(publicationId, { type: "capture_video_settings", settings: {
+  async setCaptureQuality(publicationId: string, profile: QualityProfile): Promise<void> {
+    await this.editCapture(publicationId, { type: "capture_video_settings", settings: {
       width: profile.resolution.width, height: profile.resolution.height, fps: profile.maxFramerate, bitrate: profile.maxBitrate,
       degradationPreference: profile.degradationPreference,
     } });
+  }
+
+  async setCaptureEncoding(publicationId: string, codecMode: BrowserVideoCodecMode, encodingExecution: EncodingExecution, signal: AbortSignal) {
+    if (!this.supportsLiveCaptureEncoding(publicationId)) throw new Error("capture_unavailable");
+    const result = await this.editCapture(publicationId, { type: "capture_encoding", codecMode, encodingExecution }, signal);
+    return z.object({ codec: z.enum(["h264", "vp8"]) }).parse(result).codec;
   }
 
   async commitCapture(publicationId: string, captureId: string): Promise<void> {

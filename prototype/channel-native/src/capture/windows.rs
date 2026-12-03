@@ -47,7 +47,6 @@ use windows_capture::{
 
 pub struct Capture {
     frames: Frames,
-    execution: EncodingExecution,
     fps: Arc<AtomicU32>,
     thread: Option<thread::JoinHandle<Result<()>>>,
 }
@@ -56,7 +55,6 @@ impl Capture {
         target: Target,
         fps: u32,
         show_capture_border: bool,
-        execution: EncodingExecution,
     ) -> Result<Self> {
         ensure!(fps > 0, "capture fps must be positive");
         let frames = Frames::new(FrameTiming::Capture)?;
@@ -73,14 +71,13 @@ impl Capture {
             })?;
         Ok(Self {
             frames,
-            execution,
             fps,
             thread: Some(thread),
         })
     }
-    pub fn encode(&self, settings: Settings, codec: VideoCodec) -> Result<Encoding> {
+    pub fn encode_with_execution(&self, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
         self.frames
-            .encode_with_execution(settings, codec, self.execution)
+            .encode_with_execution(settings, codec, execution)
     }
     pub fn control(&self) -> Control {
         self.frames.control()

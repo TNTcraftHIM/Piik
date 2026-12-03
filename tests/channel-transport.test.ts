@@ -17,7 +17,7 @@ function setup() {
   });
   const add = vi.fn((track: MediaStreamTrack, init: RTCRtpTransceiverInit) => ({
     sender: { track, setStreams() {}, async replaceTrack(next: MediaStreamTrack) { this.track = next; }, stream: init.streams![0], getParameters: () => ({ encodings: [] }) },
-    receiver: { track: { kind: track.kind } }, currentDirection: "sendrecv",
+    receiver: { track: { kind: track.kind } }, currentDirection: "sendrecv", setCodecPreferences: vi.fn(),
   }));
   vi.stubGlobal("RTCPeerConnection", class extends EventTarget {
     signalingState = "stable";
@@ -93,5 +93,21 @@ test.each(["attach", "rebind"] as const)("a refused companion %s preserves the p
     await vi.waitFor(() => expect(wrapper.getTracks()).toEqual(failure === "rebind" ? [sibling, picture] : [picture]));
     if (failure === "rebind") expect(add.mock.results[1].value.sender.track).toBe(sibling);
     expect(outgoingFailed).not.toHaveBeenCalled();
+  } finally { transport.close(); }
+});
+
+test("manual H264 with no local FMTP uses the existing single-family offer", async () => {
+  const { add, outgoingFailed, transport } = setup();
+  const h264 = { mimeType: "video/H264", clockRate: 90000 };
+  const vp8 = { mimeType: "video/VP8", clockRate: 90000 };
+  vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [vp8, h264] }) });
+  try {
+    transport.setOutgoing(new Map([["screen", {
+      kind: "screen", stream: new MediaStream([track("video")]), codec: { primary: "h264", vp8Fallback: false },
+    }]]));
+    expect(add).toHaveBeenCalledOnce();
+    expect(add.mock.results[0].value.setCodecPreferences).toHaveBeenCalledWith([h264]);
+    expect(outgoingFailed).not.toHaveBeenCalled();
+    expect(await transport.configureVideoCodec("screen", "vp8")).toEqual(["refused"]);
   } finally { transport.close(); }
 });

@@ -395,6 +395,7 @@ pub(crate) mod tests {
         let mut owner = Encodings::new(source.time(), source.changed(), VideoCodec::Vp8);
         let readers = [source.subscribe(), source.subscribe()];
         let mut demands = readers.each_ref().map(|input| VideoDemand {
+            codecs: Default::default(),
             output: Uuid::new_v4(),
             rid: String::new(),
             input: Arc::downgrade(input),
@@ -532,6 +533,7 @@ pub(crate) mod tests {
         let first = baseline.subscribe();
         let second = baseline.subscribe();
         let mut next = [&first, &second].map(|viewer| VideoDemand {
+            codecs: Default::default(),
             output: Uuid::new_v4(),
             rid: String::new(),
             input: Arc::downgrade(viewer),
@@ -655,6 +657,7 @@ pub(crate) mod tests {
         let limited = baseline.subscribe();
         let current = vec![
             VideoDemand {
+                codecs: Default::default(),
                 output: Uuid::new_v4(),
                 rid: String::new(),
                 source: Some(baseline.clone()),
@@ -662,6 +665,7 @@ pub(crate) mod tests {
                 encoding: EncodingRequest::Forward,
             },
             VideoDemand {
+                codecs: Default::default(),
                 output: Uuid::new_v4(),
                 rid: String::new(),
                 source: Some(baseline.clone()),

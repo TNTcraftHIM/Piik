@@ -3,7 +3,7 @@ import type { AppPage, ChannelApp } from "./app-link";
 import type { NativeCaptureTarget, EncodingExecution } from "../native/wire";
 import { HostAudio, type CommentaryInput } from "../media/host-audio";
 import { captureBrowserSource, setMediaPaused, screenVideoSettings, screenContentHint, type BrowserCaptureSource, screenAudioBitrate, supportsCaptureProfile, type QualityProfile } from "../media/quality";
-import { automaticVideoCodecPreference, manualVideoCodecPreference, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { switchableCodecPreferences, automaticVideoCodecPreference, manualVideoCodecPreference, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import { audioApplicationKey, type NativeCaptureSelection } from "../native/capture-selection";
 import { sourceActionKey, type SourceTarget, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
 import type { WatchMedia } from "./watch-media";
@@ -146,7 +146,7 @@ function makeScreen(id: string, order: number, defaults: ScreenDefaults): Screen
 
 interface ScreenCaptureEffects {
   app(): ChannelApp | undefined;
-  media: Pick<ChannelMedia, "setLocal" | "hasLocal" | "takeLocal" | "removeLocal" | "configureLocal" | "configureLocalAudio" | "localProfile" | "setLocalPaused">;
+  media: Pick<ChannelMedia, "setLocal" | "hasLocal" | "takeLocal" | "removeLocal" | "configureLocal" | "configureLocalCodec" | "configureLocalAudio" | "localProfile" | "setLocalPaused">;
   request(command: Extract<ChannelCommand, { type: "publish" | "set_paused" | "set_title" | "set_screen_direct_limit" }>, signal?: AbortSignal): Promise<void>;
   remember(edit: { picture: QualityProfile } | { audioBitrate: number }): void;
   retire(id: string, expected: BrowserPublication): Promise<void>;
@@ -220,6 +220,56 @@ export class Stage {
     const share = this.screens.get(id);
     if (!share) return undefined;
     return { applied: share.profile, requested: share.qualityEdit?.current() ? share.qualityEdit.requested : share.profile };
+  }
+
+  screenEncodingExecutionEditable(id: string): boolean {
+    const share = this.screens.get(id);
+    return !!share?.native && !share.browser && !!this.capture.app()?.supportsLiveCaptureEncoding(id);
+  }
+
+  async setScreenEncodingExecution(id: string, execution: EncodingExecution, signal: AbortSignal): Promise<void> {
+    const share = this.screens.get(id);
+    if (!share) throw new Error("capture_unavailable");
+    await this.setNativeEncoding(share, share.codecMode, execution, signal);
+  }
+
+  private async setNativeEncoding(share: ScreenShare, mode: BrowserVideoCodecMode, execution: EncodingExecution, signal: AbortSignal): Promise<void> {
+    const { id } = share;
+    const app = this.capture.app();
+    const capture = share.native;
+    if (!capture || share.browser || !app?.supportsLiveCaptureEncoding(id) || this.sourceEditPending(id)) {
+      throw new Error("capture_unavailable");
+    }
+    if (share.codecMode === mode && share.encodingExecution === execution) return;
+    const codec = await app.setCaptureEncoding(id, mode, execution, signal);
+    if (this.screens.get(id) !== share || share.browser || share.native !== capture || this.capture.app() !== app) {
+      throw new DOMException("Capture replaced", "AbortError");
+    }
+    share.codec = mode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
+    share.codecMode = mode;
+    share.encodingExecution = execution;
+    this.changed();
+  }
+
+  async setScreenCodec(id: string, mode: BrowserVideoCodecMode, signal: AbortSignal): Promise<void> {
+    const share = this.screens.get(id);
+    if (share && !share.browser) return this.setNativeEncoding(share, mode, share.encodingExecution, signal);
+    const source = share?.browser;
+    const track = source?.stream.getVideoTracks()[0];
+    if (!share || !source?.admitted || !track || track.readyState !== "live") throw new Error("capture_unavailable");
+    if (share.codecMode === mode) return;
+    const codec = mode === "auto"
+      ? automaticVideoCodecPreference(await preferredVideoCodecForTrack(track, signal,
+        screenContentHint(share.profile.degradationPreference, source.source?.kind === "screen")))
+      : manualVideoCodecPreference(mode);
+    signal.throwIfAborted();
+    if (share.browser !== source || track.readyState !== "live") throw new DOMException("Capture cancelled", "AbortError");
+    if (!switchableCodecPreferences(codec.primary)) throw new Error("video_codec_unsupported");
+    const applying = this.capture.media.configureLocalCodec(id, codec);
+    share.codec = codec;
+    share.codecMode = mode;
+    this.changed();
+    await applying;
   }
 
   setScreenQuality(id: string, requested: QualityProfile): Promise<void> {

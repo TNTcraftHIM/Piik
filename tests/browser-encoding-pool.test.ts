@@ -35,8 +35,8 @@ function member(budget = 2_000_000, configureCarrier = async () => true, sharedC
     select, cancelSelection, push: vi.fn(), passthrough: vi.fn(() => { producerId = null; }), setPaused: vi.fn(),
     snapshot: () => ({ frames: producerId ? 30 : 0, width: 1920, height: 1080, timestamp: Date.now(), lastProducerId: producerId }),
   } as unknown as BrowserEncodingOutput;
-  const getStats = vi.fn(async () => stats({ active: demand.active, targetBitrate: demand.budget }, demand.codec));
-  const sender = { getStats } as unknown as RTCRtpSender;
+  const getStats = vi.fn(async () => stats({ active: demand.active, targetBitrate: demand.budget, frameWidth: 1920, frameHeight: 1080, framesPerSecond: 30 }, demand.codec));
+  const sender = { getStats, getParameters: () => ({ encodings: [{}] }) } as unknown as RTCRtpSender;
   const connection = sharedConnection ?? { connectionState: "connected", getStats } as unknown as RTCPeerConnection;
   const fatal = vi.fn();
   const handle = pool.create(source, sender, connection, profile,
@@ -282,6 +282,66 @@ describe("Browser encoding pool ownership", () => {
     expect(later.handle).not.toBeNull();
     await sample(3);
     expect(later.producerId()).toBe(producer.id);
+  });
+
+  it("reconsiders a disabled member only after its selected format changes", async () => {
+    const moving = member();
+    const h264 = { mimeType: "video/H264", clockRate: 90_000, sdpFmtpLine: "packetization-mode=1;profile-level-id=42e01f" };
+    let selected: RTCRtpCodec = codec;
+    vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [codec, h264] }) });
+    vi.spyOn(moving.sender, "getParameters").mockImplementation(() => ({ encodings: [{ codec: selected }] }) as unknown as RTCRtpSendParameters);
+    vi.spyOn(moving.encoded, "snapshot").mockImplementation(() => ({ frames: 30, width: 1920, height: 1080, timestamp: Date.now(), lastProducerId: moving.producerId() }));
+    await sample(4);
+    moving.demand.codec = { ...codec, sdpFmtpLine: "unavailable" };
+    await sample(3);
+    expect(moving.encoded.passthrough).toHaveBeenCalledOnce();
+    moving.demand.codec = codec;
+    expect(await moving.handle.changeCodec(async () => "refused")).toBe("refused");
+    expect(await moving.handle.changeCodec(async () => "applied")).toBe("applied");
+    await sample(4);
+    expect(moving.producerId()).toBeNull();
+    expect(await moving.handle.changeCodec(async () => {
+      moving.demand.codec = selected = h264;
+      return "applied";
+    })).toBe("applied");
+    await sample(4);
+    expect(moving.producerId()).toBeTruthy();
+  });
+
+  it("waits for RTP to match the accepted codec before selecting a producer", async () => {
+    const moving = member(), sibling = member();
+    const h264 = { mimeType: "video/H264", clockRate: 90_000, sdpFmtpLine: "packetization-mode=1;profile-level-id=42e01f" };
+    vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [codec, h264] }) });
+    await sample(4);
+    const original = sibling.producerId();
+    vi.spyOn(moving.encoded, "snapshot").mockImplementation(() => ({ frames: 30, width: 1920, height: 1080, timestamp: Date.now(), lastProducerId: moving.producerId() }));
+    const result = await moving.handle.changeCodec(async () => {
+      vi.spyOn(moving.sender, "getParameters").mockReturnValue({ encodings: [{ codec: h264 }] } as unknown as RTCRtpSendParameters);
+      return "applied";
+    });
+    expect(result).toBe("applied");
+    await sample(3);
+    expect(moving.producerId()).toBeNull();
+    moving.demand.codec = h264;
+    await sample(4);
+    expect(moving.producerId()).toBeTruthy();
+    expect(moving.producerId()).not.toBe(original);
+    expect(sibling.producerId()).toBe(original);
+  });
+
+  it("keeps the sibling producer while an interrupted codec change retires its member", async () => {
+    const moving = member(), sibling = member();
+    await sample(4);
+    const shared = sibling.producerId();
+    const apply = vi.fn(() => new Promise<never>(() => {}));
+    const result = moving.handle.changeCodec(apply);
+    await sample(2);
+    expect(apply).toHaveBeenCalledOnce();
+    expect(moving.producerId()).toBeNull();
+    expect(sibling.producerId()).toBe(shared);
+    moving.handle.dispose();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+    expect(sibling.producerId()).toBe(shared);
   });
 
   it("pauses a shared producer only when all of its members pause", async () => {

@@ -355,7 +355,7 @@ pub enum VideoCodecMode {
     Vp8,
 }
 
-/// Local execution intent, fixed for one capture and independent of its codec.
+/// Local encoder execution intent, independent of its codec family.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EncodingExecution {

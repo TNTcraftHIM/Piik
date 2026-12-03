@@ -141,7 +141,7 @@ impl Driver {
         let publication = scope.publication_id;
         let producer = crate::media::local::tests::selected_video(publication)?;
         let id = producer.video;
-        let feed = producer.source.get().unwrap().video().unwrap().clone();
+        let feed = producer.source.borrow().as_ref().unwrap().video().unwrap().clone();
         let control = producer.control.clone();
         let (binding, changed) = watch::channel(None);
         let (completion, ended) = oneshot::channel();
@@ -267,10 +267,12 @@ impl Driver {
             bandwidth: self.bandwidth_changed.clone(),
         };
         let details = held.capture.producer.capture_mut().unwrap();
+        details.producer.output.send_replace(Some(output.clone()));
         let mut source = details
             .producer
             .source
-            .get()
+            .borrow()
+            .as_ref()
             .expect("committed capture has a proven source")
             .clone();
         source.publication_id = scope.publication_id;
@@ -285,7 +287,6 @@ impl Driver {
             remote,
             input_state,
         }));
-        details.producer.output.send_replace(Some(output.clone()));
         held.audio.output.send_replace(Some(output));
         held.capture.scope = scope.clone();
         self.local_producers.insert(id, held.capture);
@@ -298,4 +299,36 @@ impl Driver {
         .await;
         Ok(())
     }
+}
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+async fn queued_raw_source_ready_uses_the_current_capture_feed() -> Result<()> {
+    use super::tests::support::{h264, Fixture};
+    let mut fixture = Fixture::new(h264()).await?;
+    let result = async {
+        let driver = &mut fixture.driver;
+        let mut publication = fixture.publication.clone();
+        publication.id = Uuid::new_v4();
+        publication.session_id = driver.session;
+        let scope = CaptureScope { room_id: publication.room_id.clone(), publication_id: publication.id, binding_id: Uuid::new_v4() };
+        driver.publications.insert(publication.id, publication);
+        let retained = driver.selected_fixture(scope.clone(), CaptureLifetime::PageControl)?;
+        let producer = driver.local_producers.values().find(|p| p.scope.publication_id == scope.publication_id).unwrap()
+            .producer.capture().unwrap();
+        let old = producer.producer.source.borrow().clone().unwrap();
+        let live = crate::media::video::Video::new(retained.feed.time(), retained.feed.changed());
+        live.set_codec(h264())?;
+        producer.producer.source.send_replace(Some(Source { feed: SourceFeed::Video(live.clone()), ..old.clone() }));
+        let reader = live.subscribe();
+        let id = old.id;
+        driver.source_ready(SourceReady { source: old, media: InitialMedia::Video(crate::EncodedFrame {
+            bytes: vec![1], vp8: None, presentation_time: std::time::Instant::now(), keyframe: true,
+        }) }).await;
+        assert!(driver.sources[&id].video().unwrap().same(&live));
+        assert!(futures_util::poll!(Box::pin(reader.recv())).is_pending(), "old AU crossed into new feed");
+        Ok(())
+    }.await;
+    fixture.close().await;
+    result
 }

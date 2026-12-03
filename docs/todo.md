@@ -18,11 +18,8 @@ maintenance line.
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
-- [ ] **Live codec changes.** Connect the Browser sender operation and reversible
-  encoding-pool membership to the existing share controls, then complete Native
-  producer and transport changes. Keep actual output distinct from an accepted
-  preference and preserve existing outputs on refusal. Automatic selection
-  remains a separate evidence step.
+- [ ] **Automatic encoding under load.** Compare capture, encoder service and
+  output waiting under the same workload before choosing a switching policy.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate
@@ -86,13 +83,9 @@ maintenance line.
 - [ ] **Browser session ownership.** Continue accepted
   [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with remaining
   history ownership, operation feedback, capture, embed
-  and source-setting operations. Move screen and Watch operations to the Stage
-  instances before cutting the App's capture and external-input owners. Review
+  and source-setting operations. Review
   acquisition and release at the actual resource owner. Keep room-request
   coordination and uncertain outcomes separate from Stage-owned players.
-- [ ] **File transfer window.** Compare contiguous reads and concurrent ranges
-  under the same byte budget, including completed bytes awaiting local writes.
-  Verify direct and relayed downloads, cancellation and a slow destination.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
   playback and produces audible sound on physical hardware. Reuse the
   [Driver and SDK controls](./research/network-lab.md#native-desired-capacity).
@@ -422,6 +415,7 @@ maintenance line.
 - [ ] **3.0 Native platform acceptance.** Complete same-room Windows/Android
   admission, two-way chat, Android image preview and live audio/video on the
   matched packages. Verify physical Android capture and media-path recovery,
+  live codec controls on Android and the other desktop capture paths,
   and the Windows WebView entry with physical microphones
   and cameras. Check owner entry through the matching App's launcher, terminal
   and automatic startup. Investigate the observed WebView renderer exit during room
