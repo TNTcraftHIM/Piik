@@ -104,10 +104,6 @@ awaiting reproduction and planned features remain in Now or Next.
   coordination and uncertain outcomes separate from Stage-owned players.
 - [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
   Dock entry after continuing, and system termination in the packaged App.
-- [ ] **Room-writer request admission.** Finish the runtime control for a valid
-  message with more than 64 attachments. Verify the candidate removal of the
-  outstanding-reply count refusal alongside existing socket backpressure and
-  request retirement.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
   playback and produces audible sound on physical hardware. Reuse the
   [Driver and SDK controls](./research/network-lab.md#native-desired-capacity).

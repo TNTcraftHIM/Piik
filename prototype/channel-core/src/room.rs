@@ -132,6 +132,12 @@ impl RoomRecipient {
     pub fn manages(&self) -> bool {
         self.can.contains(&Permission::Manage)
     }
+
+    /// This session receives or supplies the bytes of a file or of a watched video.
+    pub(crate) fn receives_or_supplies_bytes(&self, session: Uuid) -> bool {
+        self.files.iter().any(|plan| plan.receiving || plan.source_id == Some(session))
+            || self.watch_bytes.iter().any(|plan| plan.receiving || plan.source.session_id == session)
+    }
 }
 
 impl RoomRuntime {

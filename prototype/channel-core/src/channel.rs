@@ -388,11 +388,7 @@ impl Channel {
                             room.failed_pair(session_id, peer).then(|| id.clone())
                         })
                         .collect();
-                    for id in affected {
-                        if let Ok(event) = self.host_input(&id, HostAction::Sync, now) {
-                            events.push(event);
-                        }
-                    }
+                    events.extend(self.sync_rooms(affected, now));
                     broadcast = true;
                 }
             }
@@ -433,11 +429,7 @@ impl Channel {
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
-            for room in rooms {
-                if let Ok(event) = self.host_input(&room, HostAction::Sync, now) {
-                    events.push(event);
-                }
-            }
+            events.extend(self.sync_rooms(rooms, now));
         }
         Ok(Outcome {
             checkpoint,
@@ -510,14 +502,7 @@ impl Channel {
                     let ordinary = !was_transit
                         || host == Some(*session)
                         || projection.participant_session_ids.contains(session)
-                        || view
-                            .files
-                            .iter()
-                            .any(|file| file.receiving || file.source_id == Some(*session))
-                        || view
-                            .watch_bytes
-                            .iter()
-                            .any(|plan| plan.receiving || plan.source.session_id == *session);
+                        || view.receives_or_supplies_bytes(*session);
                     if endpoints[session].can_use_peer_transport && (view.transit_endpoint.is_some() || (view.reads() && ordinary)) {
                         routable_sessions.insert(*session);
                     }
@@ -1347,6 +1332,14 @@ impl Channel {
         events
     }
 
+    /// Asks the writer of each of these rooms to plan again. A room that cannot
+    /// take the input now is passed over.
+    fn sync_rooms(&mut self, ids: Vec<String>, now: u64) -> Vec<(Uuid, Event)> {
+        ids.iter()
+            .filter_map(|id| self.host_input(id, HostAction::Sync, now).ok())
+            .collect()
+    }
+
     pub(crate) fn sync_hosts(&mut self, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
         let ids: Vec<_> = self.remote.keys().cloned().collect();
         ids.into_iter()
@@ -1416,40 +1409,16 @@ impl Channel {
         id: &str,
         session: Uuid,
         connection: Uuid,
-        mut output: HostOutput,
+        output: HostOutput,
         now: u64,
     ) -> Result<HostAcceptance, &'static str> {
         let binding = self.host_binding(id, session, connection, output.binding_id, output.revision)?;
-        let reply_valid = match binding.reply(output.revision) {
-            Some(ReplyOwner::Request {
-                context,
-                completion,
-                ..
-            }) => {
-                output
-                    .reply
-                    .as_ref()
-                    .is_some_and(|reply| &reply.context == context)
-                    && completion.is_none()
-            }
-            Some(ReplyOwner::RouteWake) | None => output.reply.is_none(),
-        };
-        if !reply_valid {
-            return Err("invalid_room_reply");
-        }
+        binding.validate_reply(output.revision, output.reply.as_ref())?;
         if let Some(reply) = output
             .reply
             .as_ref()
             .filter(|reply| matches!(reply.result, RoomResult::Deleted { .. }))
         {
-            if !matches!(reply.result, RoomResult::Deleted { data_removed: true })
-                || !matches!(
-                    binding.reply(output.revision),
-                    Some(ReplyOwner::Request { delete: true, .. })
-                )
-            {
-                return Err("invalid_room_reply");
-            }
             let Some(ReplyOwner::Request { member, .. }) = self
                 .remote
                 .get_mut(id)
@@ -1633,14 +1602,7 @@ impl Channel {
                     || binding.session() == *recipient
                     || view.transit_endpoint.is_some()
                     || projection.participant_session_ids.contains(recipient)
-                    || view
-                        .files
-                        .iter()
-                        .any(|f| f.receiving || f.source_id == Some(*recipient))
-                    || view
-                        .watch_bytes
-                        .iter()
-                        .any(|p| p.receiving || p.source.session_id == *recipient))
+                    || view.receives_or_supplies_bytes(*recipient))
             {
                 return Err("invalid_room_projection");
             }
@@ -1885,13 +1847,8 @@ impl Channel {
             // attaches to the same unchanged input (or the publication source).
             if !flow.selected
                 && ((!inputs.contains(&(flow.publication_id, flow.receiver, true))
-                    && !previous.get(&flow.id).is_some_and(|old| {
-                        !old.selected
-                            && old.sender == flow.sender
-                            && old.receiver == flow.receiver
-                            && old.publication_id == flow.publication_id
-                            && old.input_flow_id == flow.input_flow_id
-                    })
+                    // The lease pass refused a reused id whose lineage changed.
+                    && !previous.get(&flow.id).is_some_and(|old| !old.selected)
                     && !projection
                         .flows
                         .iter()
@@ -1919,28 +1876,12 @@ impl Channel {
                 current = flows[&input_id];
             }
         }
-        if !projection.delivery_frontiers.is_empty() {
-            let waiting = projection.requested_pairs();
-            if projection.delivery_frontiers.iter().any(|f| {
-                let ordinary = |id: &Uuid| projection.relay_session_ids.contains(id);
-                f.before.get(&f.source) != Some(&f.source) || f.before.len()+f.after.len() > sessions
-                    || !f.after.windows(2).all(|w| w[0]<w[1])
-                    || f.before.iter().any(|(id,parent)| (*id != f.source && !ordinary(id)) || !f.before.contains_key(parent))
-                    || f.after.iter().any(|id| f.before.contains_key(id) || (!ordinary(id) && !relay_scope.contains(id)))
-                    || f.waiting.iter().any(|&id| f.after.binary_search(&id).is_err()
-                        || !waiting.get(&(f.source.min(id),f.source.max(id))).is_some_and(|demand| demand.waiting_route))
-                    || f.before.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.bridges.len())
-                    || f.terminal_bridges.iter().any(|&(i,j)| i >= f.before.len() || j >= f.after.len())
-                    || f.after.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.suffix.len())
-                    || f.terminal.iter().any(|&(i,j)| i >= f.after.len() || j >= f.after.len() || !ordinary(&f.after[i]))
-            }) { return Err("invalid_room_projection"); }
+        if !projection.frontiers_valid(sessions, &relay_scope) {
+            return Err("invalid_room_projection");
         }
         let room = self.remote.get_mut(id).unwrap();
         let previous_scope = room.planning_sessions(self.service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
-        for view in output.projection.views.values_mut() {
-            view.can.retain(|permission| !matches!(permission, Permission::Other(_)));
-        }
         let unchanged_projection = room.apply_output(output.revision, output.projection);
         // A room can project a lease after another activity exhausted this edge.
         let mut invalidated = false;

@@ -5679,6 +5679,49 @@ fn in_flight_room_updates_merge_at_the_room_host() {
 }
 
 #[test]
+fn confirmed_attachment_batch_completes_after_writer_delay() {
+    use piik_channel_core::wire::Request;
+
+    let mut network = RoomNetwork::new();
+    let writer = Uuid::new_v4();
+    let sender = Uuid::new_v4();
+    join(&mut network, writer, None);
+    join(&mut network, sender, None);
+    let room = network.create(writer, RoomAccess::Public, false);
+    let attachments: Vec<_> = (0..65)
+        .map(|i| AttachmentDescriptor {
+            id: Uuid::new_v4(),
+            name: format!("file-{i}.bin"),
+            size: 1,
+            media_type: "application/octet-stream".into(),
+            sha256: piik_channel_core::attachment::sha256_hex(&[i]),
+        })
+        .collect();
+    let Ok(ConversationResult::History(HistoryResult::Sent(sent))) = network.peer_request(
+        sender, &room, ConversationCommand::Chat {
+            mentions: vec![], reply: None, inline_images: Default::default(),
+            text: String::new(), nonce: "small-attachment-batch".into(), attachments: attachments.clone(),
+        },
+    ).result else { panic!("authorized attachment batch was not confirmed"); };
+    let seq = sent.message.message.seq;
+    let offer = |i: usize| {
+        let file = &attachments[i];
+        Request::parse(&json!({"type":"file_offer","roomId":room,"messageSeq":seq,"attachmentId":file.id,
+            "sha256":file.sha256,"available":true,"requestId":format!("offer-{i}")}).to_string()).unwrap()
+    };
+    let mut delayed = Vec::new();
+    for i in 0..attachments.len() {
+        let effects = network.authority.handle(sender, offer(i), 100);
+        assert!(effects.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+        delayed.push(effects);
+    }
+    for (i, effect) in delayed.into_iter().enumerate() {
+        assert!(network.deliver(effect).events.iter().any(|(target, event)| *target == sender && matches!(event,
+            Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == &format!("offer-{i}"))));
+    }
+}
+
+#[test]
 fn retired_reader_releases_waiters_without_completing_a_new_sessions_request() {
     use piik_channel_core::wire::{Command, Request};
 
@@ -5702,10 +5745,6 @@ fn retired_reader_releases_waiters_without_completing_a_new_sessions_request() {
         let output = network.host_turn(&room, input);
         delayed.get_or_insert(output);
     }
-    let full = network.authority.handle(reader, browse(), 100);
-    assert!(full.events.iter().any(|(_, event)| matches!(event,
-        Event::Reply { result: ReplyResult::Error { code }, .. } if code == "room_busy")));
-
     command(&mut network, reader, json!({"type":"leave"}));
     let (current, _) = join(&mut network, reader, Some(&credential));
     assert_ne!(current, retired);
@@ -5750,7 +5789,7 @@ fn retired_requesters_committed_delete_still_removes_the_directory_entry() {
 }
 
 #[test]
-fn busy_room_retries_the_personal_limit_on_the_next_snapshot() {
+fn personal_limit_applies_after_delayed_writer_updates() {
     use piik_channel_core::{forwarding::ForwardingBudget, wire::Request};
     let mut network = RoomNetwork::new();
     let socket = Uuid::new_v4();
@@ -5766,16 +5805,10 @@ fn busy_room_retries_the_personal_limit_on_the_next_snapshot() {
     let mut budget = ForwardingBudget::default();
     let update = budget.capacity_updates(session, Some(1), network.state(socket)).into_iter()
         .find(|u| matches!(&u.command, piik_channel_core::wire::Command::RelayCapacity { room_id, .. } if room_id == &room)).unwrap();
-    let refused = network.command(socket, serde_json::to_value(update).unwrap());
-    let id = refused.events.iter().find_map(|(_, event)| match event {
-        Event::Reply { request_id, result: ReplyResult::Error { code }, .. } if code == "room_busy" => Some(request_id.as_str()),
-        _ => None,
-    }).unwrap();
-    budget.capacity_reply(id);
+    let effect = network.authority.handle(socket, Request::parse(&serde_json::to_string(&update).unwrap()).unwrap(), 100);
+    assert!(effect.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
     for effect in pending { network.deliver(effect); }
-    for update in budget.capacity_updates(session, Some(1), network.state(socket)) {
-        command(&mut network, socket, serde_json::to_value(update).unwrap());
-    }
+    network.deliver(effect);
     assert_eq!(network.state(socket).channel.rooms.iter().find(|r| r.id == room).unwrap().relay_override, Some(1));
 }
 

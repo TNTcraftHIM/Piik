@@ -39,8 +39,10 @@ control, then refuses the 65th as room_busy. The pending slots hold correlation
 metadata, not those command payloads. No measured or external basis for 64 was
 found. Under the owner's no-self-imposed-limit rule, a candidate removes this
 refusal and retains existing request retirement and transport backpressure.
-The Core control passes; the real Server check is in progress. This is separate
-from your extraction, and changes only the count guard in RemoteRoom::input.
+The Core control and real Server WebSocket check pass: the Browser room writer
+kept reading all inputs, delayed outputs, then all 65 requests completed without
+closing either socket. The count guard is now removed. This is separate from
+your extraction, and changes only that guard in RemoteRoom::input.
 Do not preserve that arbitrary value solely because a hypothetical silent writer
 can retain requests; any necessary resource policy needs its actual basis.
 

@@ -85,6 +85,25 @@ impl Binding {
         self.replies.get(&revision)
     }
 
+    /// An output's reply answers what this revision is owed and nothing else: a
+    /// request's own context, once; no reply for a route wake or an unowned
+    /// revision; a deletion only with its data removed, for a request to delete.
+    pub(crate) fn validate_reply(&self, revision: u64, reply: Option<&RoomReply>) -> Result<(), &'static str> {
+        let valid = match (self.replies.get(&revision), reply) {
+            (Some(ReplyOwner::Request { context, completion, delete, .. }), Some(reply)) => {
+                &reply.context == context
+                    && completion.is_none()
+                    && match reply.result {
+                        RoomResult::Deleted { data_removed } => data_removed && *delete,
+                        _ => true,
+                    }
+            }
+            (Some(ReplyOwner::Request { .. }), None) => false,
+            (Some(ReplyOwner::RouteWake) | None, reply) => reply.is_none(),
+        };
+        valid.then_some(()).ok_or("invalid_room_reply")
+    }
+
     pub(crate) fn route_wake_pending(&self) -> bool {
         self.replies
             .values()
@@ -550,8 +569,12 @@ impl RemoteRoom {
     }
 
     /// Apply a validated host output at this revision. Returns whether the previous
-    /// projection was current and remained unchanged.
+    /// projection was current and remained unchanged. Permissions this Domain does
+    /// not know are not installed.
     pub(crate) fn apply_output(&mut self, revision: u64, mut next: RoomProjection) -> bool {
+        for view in next.views.values_mut() {
+            view.can.retain(|permission| !matches!(permission, Permission::Other(_)));
+        }
         let binding = self.binding.as_mut().unwrap();
         let was_current =
             binding.routes_current() && binding.scope_current() && binding.read_policy_current();
@@ -689,9 +712,6 @@ impl RemoteRoom {
             HostAction::RouteWake => Some(ReplyOwner::RouteWake),
             _ => None,
         };
-        if owner.is_some() && binding.replies.len() >= 64 {
-            return Err("room_busy");
-        }
         binding.revision += 1;
         match &action {
             HostAction::Revoke { context, .. }
