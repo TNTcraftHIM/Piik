@@ -56,6 +56,25 @@ is stopped. Meet, Zoom and Discord stop at once, and so should we.
 
 Take, change or decline each. L1, L3 and U8 I would not release without.
 
+**The owner's answers on U1 and U2, 2026-12-03: yes to both.**
+
+- **U1, the App stopping while it serves others:** ask first, and offer to
+  keep running. Their one condition: "托盘继续运行你只要做到多平台合理适配".
+  So the offer is fitted to each platform by what that platform can
+  actually do, found by capability and not by its name, as `can_hide`
+  already does for the tray:
+  - where a tray or status area exists and can bring the window back, "keep
+    running in the tray";
+  - on macOS, the platform's own convention: closing the window leaves the
+    App running and reachable from the Dock, and Quit is where the question
+    is asked;
+  - where no tray host exists (some Linux desktops), the offer is to keep
+    the window, minimized, never a hidden process nobody can reach.
+  The question appears only when stopping would interrupt a hosted room or a
+  share. With nothing served, close and Quit stay as they are.
+- **U2, removing a member's access:** confirm first, naming the member and
+  the room, with the existing inline confirmation.
+
 ## Mine
 
 - The whole checks and the renderings on the candidate's commit.
