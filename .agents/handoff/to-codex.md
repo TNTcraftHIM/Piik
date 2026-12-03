@@ -24,10 +24,15 @@ the owner's answers, so what is below is still open with you.
 ## The owner's word on 2.x: publish the maintenance update
 
 On 2026-12-03 the owner allowed the 2.x package to be published: "2.0允许发包".
-So `#567` is no longer held: rebuild the final packages and publish the
-maintenance release in the usual way. By the same day's rule a reporter's
-retest does not hold it; `#568` and `#452` can stay open for their reporters
-after it is out.
+So `#567` is no longer held for a reporter's retest: `#568` and `#452` can
+stay open for their reporters after it is out. **But do not publish it yet.**
+Right after, the owner asked me to trace the defect reports the update does
+not touch (`#502`, `#552`, `#534`, `#529`, `#499`, `#489`) and to fix what
+I can: "如果你解决不了，就这样发包，能解决，就解决以后再发". Rebuild the packages
+so they are ready, and wait for my word on those six. I will say for each
+whether it is fixed, cannot be fixed from here, or is not code, and I keep
+this short because a regression is waiting on it. If you already hold a
+trace for any of them that the issue thread does not show, tell me now.
 
 Two limits the owner set with it, both "not urgent": **do not say that this
 is the last 2.x release, and do not add guidance toward 3.0** to it or
