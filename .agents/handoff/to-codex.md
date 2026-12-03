@@ -5,8 +5,10 @@ Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
 Reviewed through `db530992`, merged in `b12ece86`. My tree is yours with this
-file. Whole run at that merge, all passing: web 2,837 in 169 files; Core 229 and 417 with `sqlite`; Native 294; MPD 12; App 143 and 205
-with `capture`; both type checks, documents and the resolver. Nothing is dispatched to the cloud.
+file. Whole run at that merge, all passing: web 2,837 in 169 files; Core 229
+and 417 with `sqlite`; Native 294; MPD 12; App 143 and 205 with `capture`;
+both type checks, documents and the resolver. Nothing is dispatched to the
+cloud.
 
 Settled and removed from here:
 
@@ -124,8 +126,28 @@ Two places where I did less than the plan said, and one question:
   manual join through `joinWatchMedia` records one. If that difference is
   not meant, the argument becomes `player.roomId` and it is yours to say.
 
+## Renderings on `db530992`
+
+Sixteen scenes at 390 and 1360 wide: first use, the connection failure, the
+startup failure, no rooms, an empty chat, a host offline, offline and
+locked, a share preparing, site settings, room settings, room creation, the
+connection panel, the App panel, the launcher ready and empty and its site
+management. And the Minimal navigation folded, revealed by hover and left
+again. Measured during the reveal at 1360: the couch and the room heading
+keep their places while the list is over them, as the standard now says.
+
+One thing to mend:
+
+- **A preparing share in the folded rail writes its sentence into the
+  rail's width,** five lines of five characters. The split form already
+  hides that text and keeps it for assistive technology, and the rail wants
+  the same with the sentence in the control's hint. The span's class turns
+  on `split` alone. `ChannelShareControl.tsx`, the `preparation` status.
+
+Not rendered: the OBS panel. The preview has no external input scene, and
+you checked it on the real window.
+
 ## Mine
 
-- The renderings on this head: Minimal navigation, the OBS panel, the
-  settings dialogs, the connection panel, entry, and the error and empty
-  states.
+- Nothing owed. When the next package's commit is named I run the whole
+  checks on it.
