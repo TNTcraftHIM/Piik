@@ -545,6 +545,14 @@ impl PairDemand {
 }
 
 impl RoomProjection {
+    pub(crate) fn advance_history(&mut self, seq: u64) -> bool {
+        if seq <= self.last_message_seq {
+            return false;
+        }
+        self.last_message_seq = seq;
+        true
+    }
+
     /// Every delivery frontier is well formed for a channel of `sessions` sessions
     /// whose relays beyond the nominated ones may come only from `relay_scope`.
     pub(crate) fn frontiers_valid(&self, sessions: usize, relay_scope: &BTreeSet<Uuid>) -> bool {
