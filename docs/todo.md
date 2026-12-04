@@ -48,7 +48,9 @@ awaiting reproduction and planned features remain in Now or Next.
 - [ ] **Additional codecs from actual demand.** Extend the demand-driven
   representation and per-output playback checks to H.265. Verify AV1 on other
   capture adapters and receiving browsers before choosing when to enable the
-  Windows picture trial by default.
+  Windows picture trial by default. Allow reconsideration after the sending
+  eligibility changes without repeatedly retrying an unchanged failed trial;
+  preserve the compatible picture and independent audio during retirement.
   Compare hardware and software under matched contention before choosing an
   automatic execution policy. Settle H264 receive-level admission against the
   actual negotiated format and decoder evidence before changing the existing
