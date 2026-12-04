@@ -1,7 +1,8 @@
 /* The figure of a wait. Its box in the flow is the same at rest and in play, so what the host shows around it stays where it is. */
 .c3-waiting-game { display: grid; place-items: center; max-inline-size: 100%; pointer-events: auto; }
 .c3-waiting-piika { position: relative; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--c3-inset-radius); background: none; color: inherit; cursor: pointer; transition: transform .4s ease-out; }
-.c3-waiting-piika:disabled { cursor: default; }
+/* The waiting figure remains a status illustration when play is unavailable. */
+.c3-waiting-piika:disabled { cursor: default; opacity: 1; }
 /* The host's drawing and Piika stand in one place, and the drawing keeps its room while a round runs. */
 .c3-waiting-piika > * { grid-area: 1 / 1; }
 /* Piika's body takes the colour of the surface under it: unseen at rest, a solid figure in front of the couch. */
