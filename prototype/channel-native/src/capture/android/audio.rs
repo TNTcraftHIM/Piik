@@ -52,7 +52,10 @@ impl AudioCapture {
             .name("piik-android-audio".into())
             .spawn(move || {
                 let mut ready = Some(ready);
-                let result = run(&worker, clock, frames, &mut ready);
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run(&worker, clock, frames, &mut ready)
+                }))
+                .unwrap_or_else(|_| Err(anyhow!("Android audio worker panicked")));
                 if let Some(ready) = ready {
                     let error = match result.as_ref().err() {
                         Some(error) => match error.downcast_ref::<jni::errors::Error>() {
@@ -112,24 +115,27 @@ impl AudioCapture {
             None => {
                 let result = self.completion.as_mut()?.await;
                 self.completion = None;
-                result.ok()?.err().map(Err)
+                result.context("Android audio worker ended without completion")
+                    .and_then(|result| result).err().map(Err)
             }
         }
     }
     pub fn stop(mut self) -> Result<()> {
-        self.control.stop();
-        self.join()
+        self.stop_and_join()
     }
-    fn join(&mut self) -> Result<()> {
-        self.thread.take().map_or(Ok(()), |thread| {
-            thread.join().map_err(|_| anyhow!("audio worker panicked"))
-        })
+    fn stop_and_join(&mut self) -> Result<()> {
+        let Some(thread) = self.thread.take() else { return Ok(()); };
+        self.control.stop();
+        thread.join().map_err(|_| anyhow!("Android audio worker panicked"))?;
+        if let Some(mut completion) = self.completion.take() {
+            completion.try_recv().context("Android audio worker ended without completion")??;
+        }
+        Ok(())
     }
 }
 impl Drop for AudioCapture {
     fn drop(&mut self) {
-        self.control.stop();
-        if let Err(error) = self.join() {
+        if let Err(error) = self.stop_and_join() {
             eprintln!("Android audio cleanup: {error:#}");
         }
     }
