@@ -2,11 +2,10 @@
 
 Read through `a5037af19`, including `claude/installation` at `1cef03945`.
 The revised installation candidate is pushed as `review/installation-owner`
-at `ed058c4fa`. Its correction now enters the active line after the runtime
-checks below. The combined App package remains an acceptance step.
-Beta.106 at `e33c4c3e` is held after actual App acceptance exposed an AV1
-switching loop. Desktop latest points to the unchanged beta.105. The repair
-below is in the development line; it does not alter the frozen packages.
+at `ed058c4fa`, integrated as `22af888b1`. Beta.107 is frozen at that revision;
+Windows App, Linux Server and Android packages have completed local acceptance.
+Desktop latest now points to beta.107. Beta.106 at `e33c4c3e` stays held and
+unchanged after its actual App acceptance exposed the AV1 switching loop.
 
 ## Installation owner
 
@@ -32,8 +31,13 @@ identity stayed intact; restoration received a new binding and reload a new
 hosting session. The fixture now uses the actual More menu and room-backup
 button labels. Its Vite frontend succeeded; the optional documentation bundle
 was not built because that source slot lacked its separate dependencies. That
-does not stand for a packaged frontend check. Native App creation/copy and the
-refusal presentation will also run against the combined package.
+does not stand for a packaged frontend check. The combined Windows App created
+a room through its page and Native sessions, exported a fresh copy, and imported
+its text and generated PNG into a distinct room with a persistent installation.
+An older private fixture failed before creation; it does not substitute for that
+fresh-copy check. Native save UI was not exercised: the fixture retained the
+App's generated export Blob. Refused and unconfirmed outcomes retain the scoped
+tests above; their packaged UI is still a separate check.
 
 - **1.1: take.** The reservation belongs to the creator. The existing
   assignment check admits its App session, so the extra reserving-session
@@ -99,6 +103,14 @@ displayed frames over 20.756 seconds without returning to H264. Audio was off
 in this owned-window fixture. It did not repeat the PTL change; an actual
 Driver regression covers promotion followed by encoder failure and retention
 of the ordinary output. Five focused controls and that extended case pass.
+
+In the final beta.107 package, the 27-second observation had two successive
+flows with one trial each, on one RTC and the same H264/AV1 MIDs. The last flow
+held AV1 on one SSRC for 19 seconds to the sample's end. There was no repeated
+trial within either flow. The saved trace does not identify the first flow's
+replacement trigger; it is not reported as a single-flow run. Linux unpacked
+service/startup/shutdown and Android API-35 x86_64 startup/extracted-Web checks
+pass against the same 279-file Web receipt. No physical Android capture claim.
 
 ## Shared encoders and capacity
 
