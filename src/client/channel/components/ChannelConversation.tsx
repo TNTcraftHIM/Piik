@@ -117,7 +117,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   const [failedByRoom, setFailedByRoom] = useState<Partial<Record<string, FailedSend>>>({});
   const [limits, setLimits] = useState<AttachmentLimits | null>();
   const [limitsRetry, setLimitsRetry] = useState(0);
-  const [draftErrors, setDraftErrors] = useState<Record<string, string>>({});
+  const [draftErrors, setDraftErrors] = useState<Record<string, boolean>>({});
   const [preparations, setPreparations] = useState<Record<string, { percent: number; cancel: () => void }>>({});
   const preparationProgressId = useId();
   const percentFormat = useMemo(() => new Intl.NumberFormat(lang, { style: "percent" }), [lang]);
@@ -225,8 +225,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   const textTooLong = textLength > MAX_MESSAGE_CODE_POINTS;
   const textErrorId = useId();
   const files = draft.files;
-  const fileError = draftErrors[conversationScope] ?? "";
-  const setFileError = (error: string) => setDraftErrors(previous => ({ ...previous, [conversationScope]: error }));
+  const fileError = draftErrors[conversationScope];
+  const setFileError = (error: boolean) => setDraftErrors(previous => ({ ...previous, [conversationScope]: error }));
   const preparation = preparations[conversationScope];
   const working = sending || !!preparation;
   const failedSend = failedByRoom[conversationScope];
@@ -414,10 +414,10 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   function addFiles(incoming: File[]) {
     if (!attachmentsAvailable || !limits || !canSend) return;
     if (incoming.some(file => file.size > limits.maxFileBytes)) {
-      setFileError(t("conversation.attachmentSizeLimit"));
+      setFileError(true);
       return;
     }
-    setFileError("");
+    setFileError(false);
     const selected = incoming.map(file => ({ id: crypto.randomUUID(), file }));
     updateDraft(value => ({ ...value, files: [...value.files, ...selected] }));
   }
@@ -453,7 +453,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     input.current?.focus({ preventScroll: true });
     updateDraft(() => emptyDraft);
     setSelection(null);
-    setFileError("");
+    setFileError(false);
     void submitDraft(draftReply ? draft : { ...draft, reply: undefined });
   }
   async function submitDraft(submitted: Draft) {
@@ -498,7 +498,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     }
   }
   function removeFile(entry: DraftFile) {
-    setFileError("");
+    setFileError(false);
     updateDraft(value => ({ ...value, files: value.files.filter(file => file.id !== entry.id) }));
   }
   const canMention = available && belowMentionLimit;
@@ -613,7 +613,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         }} />
       </div>
     </div>}
-    {fileError && <p className="c3-file-error" role="status">{fileError}</p>}
+    {fileError && <p className="c3-file-error" role="status">{t("conversation.attachmentSizeLimit")}</p>}
     {textTooLong && <p id={textErrorId} className="c3-file-error" role="status">{t("conversation.textTooLong", { max: String(MAX_MESSAGE_CODE_POINTS), count: String(textLength) })}</p>}
     {hasRoom && fileLimitsFailed && <div className="c3-file-retry">
       <div role="status">

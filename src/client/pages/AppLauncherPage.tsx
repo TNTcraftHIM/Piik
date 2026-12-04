@@ -10,7 +10,7 @@ import { LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls } f
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { Btn, Pill } from "../components/living/primitives";
-import { hasCopyPreference, isCopyKey, useCopy } from "../ui/copy";
+import { hasCopyPreference, isCopyKey, useCopy, type CopyKey } from "../ui/copy";
 import { chineseOrEnglish } from "../locales";
 import { Glyph } from "../ui/icons";
 import { currentThemePreference, subscribeTheme } from "../ui/theme";
@@ -18,7 +18,6 @@ import { nativeBookmarkWindow } from "../ui/native-window";
 import { clientLaunchURL, isStartupSite, type AppMode, type ClientLaunchPresentation } from "../lib/app-launch";
 import { useReleaseUpdate } from "../lib/use-release-update";
 import { AppSiteBookmarks } from "./AppSiteBookmarks";
-import type { SiteManagementProps } from "../components/living/SiteManagement";
 import { openLauncherSite, publicSiteOrigin } from "../lib/site-address";
 import { diagnosisGuide } from "../ui/diagnosis";
 import { launcherPost } from "../lib/launcher-request";
@@ -95,7 +94,7 @@ export function AppLauncherPage() {
     ? `${build.version} (${build.revision.slice(0, 7)})` : build?.version;
   const [bookmarksOnly] = useState(() => new URLSearchParams(location.search).has("bookmarks") || new URLSearchParams(location.hash.slice(1)).has("open"));
   const [siteBusy, setSiteBusy] = useState(false);
-  const [siteError, setSiteError] = useState<SiteManagementProps["accessError"] & { startupEnabled?: boolean }>();
+  const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean }>();
   const [panel, setPanel] = useState<"launch">();
   // Background reads cannot replace a newer command's result or optimistic state.
   const stateRead = useRef<AbortController | null>(null);
@@ -321,7 +320,7 @@ export function AppLauncherPage() {
         setServerState(previous => previous && { ...previous, ...result.data, startupMode: result.data.startupMode, localSite: result.data.localSite });
       }
       if (response.status === 409 && result.success) {
-        setSiteError({ site: errorSite, message: t("client.connect.changed") });
+        setSiteError({ site: errorSite, key: "client.connect.changed" });
         return false;
       }
       if (!response.ok || !result.success) throw new Error("Could not save App settings");
@@ -330,7 +329,7 @@ export function AppLauncherPage() {
     try {
       return await save(setting) && (!starAfterApproval || await save("startup-site"));
     } catch {
-      setSiteError({ site: errorSite, message: t(savingStartup ? "client.connect.startupSaveFailed" : "client.connect.saveFailed"),
+      setSiteError({ site: errorSite, key: savingStartup ? "client.connect.startupSaveFailed" : "client.connect.saveFailed",
         ...(savingStartup ? { startupEnabled: enabled } : {}) });
       return false;
     } finally {
@@ -348,7 +347,8 @@ export function AppLauncherPage() {
     if (!await changeSite(site, setting, false, enabled)) throw new Error("Could not save App settings");
   }
   const siteManagement = {
-    sites, startupSite, ownedStartup: startupMode, ownedSites, localSite, busy: siteBusy, accessError: siteError,
+    sites, startupSite, ownedStartup: startupMode, ownedSites, localSite, busy: siteBusy,
+    accessError: siteError && { site: siteError.site, message: t(siteError.key) },
     onApprove: (site: string) => manageSite(site, "site"),
     onRevoke: (site: string) => manageSite(site, "site", false),
     onStartup: (site: string, enabled: boolean) => manageSite(site, "startup-site", enabled),
@@ -428,7 +428,7 @@ export function AppLauncherPage() {
                 : "client.sites.appHint")}</p>
             </div>
             {!validSite && <Pill icon="alert" tone="bad" label={t("client.connect.invalid")} comic="signal-failed" />}
-            {siteError?.site === requestedSite && <p role="alert">{siteError.message}</p>}
+            {siteError?.site === requestedSite && <p role="alert">{t(siteError.key)}</p>}
             {validSite && <label className="lr-client-approval-startup">
               <input type="checkbox" disabled={siteBusy}
                 checked={approvalCurrent ? openSiteOnStart : openOnApproval}
