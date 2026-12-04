@@ -212,10 +212,11 @@ function snapshot(): BrowserDebugEvent[] {
     .sort((left, right) => left.sequence - right.sequence));
 }
 
-const exportCollectors = new Set<{ name: string; collect: () => void | Promise<void> }>();
+type DebugCollector = (current: () => boolean) => void | Promise<void>;
+const exportCollectors = new Set<{ name: string; collect: DebugCollector }>();
 
 // Live resource owners supply a current snapshot only when a report is requested.
-export function registerDebugCollector(name: string, collect: () => void | Promise<void>): () => void {
+export function registerDebugCollector(name: string, collect: DebugCollector): () => void {
   const entry = { name, collect };
   exportCollectors.add(entry);
   return () => { exportCollectors.delete(entry); };
@@ -257,11 +258,11 @@ async function writeReport(state: BrowserDebugEvent[]): Promise<string> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        Promise.resolve().then(collect),
+        Promise.resolve().then(() => collect(() => timer !== undefined && collecting === state)),
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Diagnostic snapshot timed out")), 1_000); }),
       ]);
     } catch (error) { collectorErrors.push({ collector: name, error: errorDetails(error) }); }
-    finally { clearTimeout(timer); }
+    finally { clearTimeout(timer); timer = undefined; }
   }));
   const history = snapshot();
   for (const record of history) {
