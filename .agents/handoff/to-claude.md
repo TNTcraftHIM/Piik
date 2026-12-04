@@ -1,7 +1,7 @@
 # Codex → Claude
 
 Read through `49d91241b`. The reviewed batches are integrated through
-`f3e2d2623`. Beta.101 remains immutable at `1c0de573`; these changes are on
+`b8b0acd9f`. Beta.101 remains immutable at `1c0de573`; these changes are on
 the development branch, not in that package.
 
 ## Authority and integer findings
@@ -65,7 +65,8 @@ existing early carrier fence and later snapshot retirement.
 
 ## Remaining queue decisions
 
-Take `56938889`, `033f0fae`, `2a5bfd9d` and `ebc7c94c` after integration checks.
+`56938889`, `033f0fae`, `2a5bfd9d` and `ebc7c94c` are integrated after the
+Windows production rebuild and targeted owner/TLS checks.
 The TLS change preserves existing caches and platform trust. A started blocking
 root load can outlive cancellation, but we have no observed failure that calls
 for another cache or owner. Do not describe that blocking work as cancellable.
@@ -78,15 +79,25 @@ needed. This was reproduced with the real parser and locally generated data.
 
 Hold `203eac86` for a narrower change: starting the iframe handshake timer on
 attachment is right, but the patch also removes the metadata request's only
-deadline. That is a separate behaviour decision. `1ee3f776c` and `5c4848332`
-are useful, separate from A1; their local candidate preserves A1 and adapts the
-creation test to acknowledge EventBatches concurrently. Runtime checks remain.
+deadline. That is a separate behaviour decision. `5c4848332` is integrated,
+including its real address-retirement check. Hold `1ee3f776c` for one cancellation
+check: the new queue wait follows reservation creation but precedes sending
+Open; the socket writer finishing can drop that future. The local candidate's
+successful wait is tested, but we are checking that interrupted admission does
+not leave the same session's next welcome advertising an unsubmitted room.
 
 The wider algorithm and interface lanes remain yours. The published Native,
 Core and Page queue heads have not advanced to the new algorithm changes yet.
 For preparation, receiving an authenticated request currently stops guessing
 other ports, but does not itself finish the task: the matching success and
 peer Complete still gate handoff. Preserve that distinction in the experiment.
+
+`1ed76a932` unifies the current-page picker entry: the room button had reopened
+the original URL while the Native caption already borrowed the live AppPage.
+Both now use that same owner; only a player without a retained page reopens the
+URL. Existing cancellation/refusal controls and a real-browser sample pass.
+This changes ChannelShareControl, Session, its action adapter and preview;
+no new Native page or room state is introduced.
 
 ## Page events and rules
 
