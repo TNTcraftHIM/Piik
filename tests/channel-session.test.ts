@@ -16943,6 +16943,15 @@ test('committing a portable webpage source retires its original page only after 
     expect(session.getSnapshot().watchPlayers.has(start.id as string)).toBe(true);
     expect(preview).toBeInstanceOf(HTMLVideoMedia);
     expect(request.mock.calls.some(([c]) => c.type === 'page_share_usage')).toBe(false);
+    socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [{
+      id: start.id, roomId: 'first', sessionId: 'endpoint', userId: 'self', viewerSessionIds: [], source: start.source, playback: start.playback,
+    }] } });
+    const reopened = new appLink.AppPage(crypto.randomUUID(), page.url, request, vi.fn(), () => {});
+    const preparePage = vi.mocked(session["app"]!.preparePage).mockResolvedValueOnce(reopened);
+    await session.chooseCurrentWatchPage('first', String(start.id));
+    expect(preparePage).toHaveBeenLastCalledWith(page.url, expect.any(Function), expect.any(AbortSignal));
+    expect(session.watchPage('first', fixtureWatch)?.pageId).toBe(reopened.id);
+    await session.cancelScreenSelection('first', fixtureWatch);
     expect(session.getSnapshot().watchPlayers.get(start.id as string)?.media).toBe(preview);
     expect(closeMedia).not.toHaveBeenCalled();
     session.close();
@@ -20421,7 +20430,10 @@ test.each(["cancel", "refusal"] as const)("a private borrowed-page preview prese
     const oldPlayer = session.getSnapshot().watchPlayers.get(String(old.id));
     expect(oldPlayer).toBeDefined();
     vi.stubGlobal("window", new EventTarget());
-    page.receive({ type: "page_share_requested", pageId: page.id });
+    const preparePage = vi.mocked(session["app"]!.preparePage);
+    await session.chooseCurrentWatchPage("first", String(old.id));
+    expect(preparePage).toHaveBeenCalledOnce(); // The initial page is still open.
+    expect(session.watchPage("first", fixtureWatch)?.pageId).toBe(page.id);
     page.receive({ type: "page_candidates", pageId: page.id, url: page.url, candidates: [candidateId,nextId].map(id => ({ id, title: id, pageURL: page.url, url: null, duration: 60 })) });
     await session.startPageWatch("first", fixtureWatch, nextId);
     const preview = session.watchPreview("first", fixtureWatch)!;

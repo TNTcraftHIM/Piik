@@ -180,6 +180,7 @@ export interface ChannelActions {
   prepareWatchEmbed(roomId: string, target: SourceTarget, url: string): Promise<void>;
   watchPreview(roomId: string, target: SourceTarget): WatchMedia | undefined;
   prepareWatchPage(roomId: string, target: SourceTarget | string, url: string): Promise<void>;
+  chooseCurrentWatchPage(roomId: string, id: string): Promise<void>;
   watchPage(roomId: string, target: SourceTarget | string): { pageId: string; url: string; candidates: readonly NativePageCandidate[]; activityId?: string; sharesVideoLink?: boolean; watchSources?: WatchMediaSources & { candidateId: string } } | undefined;
   selectWatchPage(roomId: string, target: SourceTarget | string, candidateId: string, mode?: "choose-source" | "original-page"): Promise<boolean>;
   selectWatchSource(roomId: string, target: SourceTarget, offer: WatchOffer): Promise<void>;

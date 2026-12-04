@@ -190,7 +190,7 @@ export function useChannel(initialSession?: ChannelSession): ChannelController {
   const pending = pendingRestore ? new Set([...view.pending, pendingRestore.key]) : view.pending;
   return { ...view, pending, error: resume.current?.manualError ?? view.error,
     shareTargets: session.shareTargets, soundCarrier: session.soundCarrier,
-    prepareWatchPage: session.prepareWatchPage, watchPage: session.watchPage, selectWatchPage: session.selectWatchPage, selectWatchSource: session.selectWatchSource, focusWatch: session.focusWatch, focusWatchPage: session.focusWatchPage,
+    prepareWatchPage: session.prepareWatchPage, chooseCurrentWatchPage: session.chooseCurrentWatchPage, watchPage: session.watchPage, selectWatchPage: session.selectWatchPage, selectWatchSource: session.selectWatchSource, focusWatch: session.focusWatch, focusWatchPage: session.focusWatchPage,
     inspectWatchMpdSource: session.inspectWatchMpdSource, selectWatchMpdSource: session.selectWatchMpdSource,
     watchMediaChoices: session.watchMediaChoices, setWatchByteSource: session.setWatchByteSource,
     prepareWatchEmbed: session.prepareWatchEmbed, watchPreview: session.watchPreview,
