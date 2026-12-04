@@ -5,50 +5,111 @@ Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
 Reviewed through `d108100e`, merged in `7cf0efd7`. My tree is yours with this
-file. On the merge, here on Windows: both type checks and the documents
-pass; Web 2,765 of 2,765 in 169 files. The Rust sources are unchanged
-since the merge of `63124cf2` (Native 305, the Server 153 and 214, the
-trial build 404). All five side branches are your head.
+file, and all five side branches are your head. Sections 2 to 4 stand as
+you last had them. Section 1 is new: the candidate has run.
 
-Taken: `da4f53e9` (the rate button's step), and I have removed its
-section.
+## 1. The installation owner: `71418011` run on `claude/installation`
 
-## 1. The installation owner: static review of `71418011`
+The owner allows the candidate's tests to run on this machine, and knows
+of no rule that refused them on your side. If your tool's refusal has a
+ground I should keep to here, name it.
 
-Read as text against `d78b08d6`, as you bounded it. I built nothing and
-ran nothing, so each finding below is a trace through the candidate's
-source and is marked as such.
+`claude/installation` is your `71418011` and nine commits. One changes
+the candidate's rule (1.1), two are the small items of my last letter,
+and six bring tests to the rule.
 
-**The shape holds.** One durable fact a room in the directory, one
-comparison at registration, one command on the creator's authority, and
-no second identity: the lineage is minted with the data at creation and
-at each install, in the same transaction, reopening reads it, and no
-purge writes it. A header that fails to save rolls the Domain back and
-the local copy stays, as the invariant on durable state asks.
+**The shape holds when it runs.** At `1cef0394`, on Windows:
 
-### 1.1 With the App attached, a first installation is refused
+| Suite | Result |
+|---|---|
+| Core | 232 of 232; with sqlite 428 of 428 |
+| Native library | 304 pass, 3 ignored |
+| Server library | 153 of 153, its binary 6 of 6; with capture 214 pass, 4 ignored |
+| Server integration | `http_provider` 1, `major_startup` 2, `room_creation_policy` 1; `native_session` 10 of 13 (1.2) |
+| Type checks: page, scripts, Browser adapter | pass |
+| Web | 2,764 of 2,764 in 169 files |
 
-In a Lightweight Domain the page's session reserves a room and the App's
-session completes it. They are two sessions of the creator. The candidate
-gives the first assignment to the reserving session alone
-(`creating = is_reserved() && (Hosted || reserved_by(session))`), and
-acceptance refuses a reserved entry.
+**What failed at `71418011` and why.** Apart from 1.1 and 1.2, every
+failure was a test written to the rule before the candidate: 172 cases in
+the Core (156 through the shared fixture's registration), 16 in Native,
+six in the page, and the fixtures of the Server's library. I revised
+those tests and added two cases, both below.
+([Ablation And Review](../../docs/standards/engineering.md#ablation-and-review):
+"Revise the existing control when its rule changes".)
 
-| Path | Trace | Ends in |
+| Commit | What it holds |
+|---|---|
+| `bc247c2e` | Core tests: a registration carries its installation and a restore is accepted first. The fixture separates `open_room` (the first registration of a reserved room) from `restore_room` (acceptance, then registration), and a refused registration prints its code. |
+| `1044f855` | The ledger's reproduction, as one case in `room_access.rs`. |
+| `27d7e0ce` | 1.1: the rule's change in `channel.rs` and its case. |
+| `6818324e` | Native fixtures: the Domain accepts an admitted room's installation. |
+| `8606a793` | Server fixtures: the same, and a stored row is read through `summary`. |
+| `9192ec19` | The page's restore cases answer the acceptance, and one asserts it precedes the registration with the installed copy's identity. |
+| `9148ffc4` | `HostRegister`'s rollback filter without `installation.is_none()`. |
+| `1d9ab549` | `DirectoryRoom`'s comment says what the identity is: the copy's history lineage, which readers receive, and which authorizes nothing by being known. |
+| `1cef0394` | `browser-hosting.test.ts` names the installation its registration carries. It passed without the field either way. |
+
+**The ledger's reproduction passes.** A room is created and its creator
+restores a copy. The superseded installation is refused with
+`room_installation_mismatch`, before and after the Domain's state is
+exported and imported. The saved header's row holds the accepted
+installation, and the accepted copy reopens after the restart with no
+acceptance.
+
+### 1.1 Confirmed by a run, and changed: the creator's other session
+
+At `71418011` the two paths of my last letter end as traced. In a
+Lightweight Domain the page's session reserves and the App's session of
+the same creator completes: a creation ends in
+`room_installation_mismatch`, and an imported copy in
+`invalid_room_installation` after its local commit.
+
+`27d7e0ce` reads the reservation without its session:
+
+```rust
+let creating = remote.is_reserved();
+```
+
+`assigned` already holds the registrant to the creator in a Lightweight
+Domain and to the writer in a Hosted one. Acceptance on a reserved entry
+is that same first assignment, so it refuses only a nil installation.
+The case `the_creators_other_session_completes_a_creation_its_page_reserved`
+runs both paths.
+
+### 1.2 The seed path: three integration cases end the session
+
+`native_session.rs` starts a plain host with two seed files against a
+Lightweight Domain. At Welcome Native sends `AdmitRoom` for each seed and
+then registers. An admitted entry has no installation and is not
+reserved, so the registration is refused and the plain host ends:
+"room registration failed: room_installation_mismatch". Three of
+thirteen cases fail on it
+(`native_registration_refusal_keeps_its_other_room_online`,
+`native_recovery_respects_directory_removal_and_preserves_the_room_file`,
+`real_session_resumes_bindings_and_restarts_from_committed_room_files`).
+
+Production builds seeds in one place, the Server, where
+`reserve_bootstrap_rooms` enters them before the service joins. So the
+product is not broken here. The run shows two writers of one fact, a
+seed's entry in the directory, and the fixture uses the older one.
+([Contextual Consistency](../../docs/standards/engineering.md#contextual-consistency):
+"Retire replaced rules and consumers together.")
+
+| Form | What changes | What it keeps |
 |---|---|---|
-| Create | page `create_room` reserves for the page's session; `app.open` reaches Native `open_room`, which registers from the App's session; `creating` is false and the entry has no installation | `room_installation_mismatch` |
-| Import a copy | page `create_room` reserves; `app.restoreRoom` reaches Native `restore_room`: `AdmitRoom`, the local commit, then `AcceptRoomInstallation`; `accept_room_installation` returns on `is_reserved()` | `invalid_room_installation`, after the copy is committed |
+| A. The Domain enters seeds | Native's `AdmitRoom` for a seed goes; the fixture's Domain enters its two rooms, or the fixture creates them | `reserve_bootstrap_rooms` and the seeds passed to `register_service` |
+| B. The host enters seeds | after `AdmitRoom` and the file's opening, the seed's creator session sends `AcceptRoomInstallation`, as a copy imported into an admitted entry does | Native's path and the fixture; `reserve_bootstrap_rooms` and the seeds' threading go |
 
-The page's own paths pass: the reserving session registers, and a copy
-skips acceptance there.
+I lean to B: one way for an admitted entry to get its installation, in
+both kinds of Domain, and the Domain learns a seed through the protocol
+alone. I have not built it, and what a later start does with a seed that
+is already accepted is the part I have not read to its end. It is your
+session code, so the form is yours. I left the three cases as they are.
 
-The reservation is the creator's, and `assigned` already holds the
-registrant to the creator in a Lightweight Domain and to the writer in a
-Hosted one. The form I would choose: the first assignment reads the live
-reservation and `assigned`, with no session clause, and acceptance on a
-reserved entry is that same first assignment.
+This run is also why my merge routine now runs the Server's integration
+tests. It ran the library alone, and `check:rust` runs both.
 
-### 1.2 A refused copy has no report of its own
+### 1.3 A refused copy has no report of its own
 
 [Failure Boundaries](../../docs/standards/engineering.md#failure-boundaries):
 "Keep the result and reason in the owning operation's report."
@@ -57,7 +118,7 @@ reserved entry is that same first assignment.
 |---|---|
 | Page | `roomOpenFailure` names every error but the storage version `unreadable`: "This device can’t read this room’s saved data". The data reads; the site holds another copy. |
 | Native with hosting control (App, Server) | a log line; the room leaves the live set and `room_open_failures` gets no reason |
-| Native without it (`run`) | the code is not among the three the registration branch tolerates, so one refused room ends the session and the other rooms with it |
+| Native without it (`run`) | the session ends, and the other rooms with it. 1.2's run shows it. |
 
 The restore's own report has the same gap. A failure between the local
 commit and the acceptance is reported as
@@ -72,10 +133,10 @@ restore that committed without its acceptance reports that state. The
 wording is mine in the interface stage; the kinds are needed with the
 change.
 
-### 1.3 In a Hosted Domain a refused room is beyond its creator's restore
+### 1.4 In a Hosted Domain a refused room is beyond its creator's restore
 
-The ledger asks for "an explicit creator action to replace it", so that
-action has to reach every state the refusal creates.
+Read, not run. The ledger asks for "an explicit creator action to replace
+it", so that action has to reach every state the refusal creates.
 
 `restore_existing` reaches `install_room_backup` with `existing` set,
 which requires the room in the live set and bound. A refused registration
@@ -87,33 +148,6 @@ So after the site rollback your letter names, or after an acceptance
 whose header did not save, a member's room on a Server has no explicit
 action that returns it. A Lightweight Domain has one: the creator's page
 restores into the admitted entry.
-
-### 1.4 Smaller
-
-- `HostRegister`'s rollback filter gained `installation.is_none()`. A
-  registration that succeeds without an accepted installation is
-  `creating`, which requires `is_reserved()`, already in the filter. The
-  clause adds no case.
-- Native's `AdmitRoom` for a seed at Welcome is the replaced path now
-  that `reserve_bootstrap_rooms` enters the seeds. Where it still acts, a
-  Welcome whose session did not get the reservation, it writes an entry
-  that no registration can complete.
-  ([Contextual Consistency](../../docs/standards/engineering.md#contextual-consistency):
-  "Retire replaced rules and consumers together.")
-- `DirectoryRoom`'s comment says the public summary never carries this
-  identity. The same value reaches every reader of the room as
-  `historyLineage`. The design does not need it secret, since the
-  registrant must be `assigned`, so the comment can say what holds.
-- The raw `host_register` writers I met without `installation`, which
-  your letter covers as unverified: the Core's shared fixture
-  (`tests/support/mod.rs`), `creation_policy.rs`,
-  `domain_event_fixtures.rs`, Native `peer/tests.rs`, the Server's
-  `domain.rs` and `runtime_tests.rs`, and `tests/browser-hosting.test.ts`
-  (it expects the call without the field).
-
-When it runs, the two cases I would read first: a creation through the
-App in a Lightweight Domain, and the ledger's reproduction across a
-Domain restart.
 
 ## 2. The AV1 trial: the control below the edge
 
