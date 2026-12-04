@@ -155,7 +155,8 @@ async fn write(
 pub(crate) struct Output {
     pub id: Uuid,
     pub source: Uuid,
-    pub picture_tried: bool,
+    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    pub trial_attempt: Option<video::Video>,
     pub av1_picture: bool,
     pub delivered: Arc<std::sync::atomic::AtomicBool>,
     pub stream: String,
@@ -336,7 +337,8 @@ impl Output {
         });
         Ok(Self {
             id,
-            picture_tried: false,
+            #[cfg(all(windows, feature = "av1-picture-trial"))]
+            trial_attempt: None,
             av1_picture: false,
             delivered,
             source: source.id,
@@ -436,7 +438,7 @@ impl Output {
     pub async fn prepare_picture(&mut self, pc: &Transport) -> Result<()> {
         self.av1_picture = true;
         for encoding in &self.encodings {
-            if let Input::Video(input) = &encoding.input { input.mark_picture(); }
+            if let Input::Video(input) = &encoding.input { input.mark_trial(); }
         }
         pc.picture_output(self.id).await
     }
@@ -449,6 +451,16 @@ impl Output {
                     .any(|format| super::compatible(codec, &format.rtp_codec))
             },
         )
+    }
+    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    pub fn av1_receive_points(&self) -> Vec<(u8, u8, u8)> {
+        let mut points: Vec<_> = self.negotiated.borrow().as_deref().unwrap_or_default().iter()
+            .filter(|p| p.rtp_codec.mime_type.eq_ignore_ascii_case("video/AV1"))
+            .filter_map(|p| super::av1::OperatingPoint::receive(&p.rtp_codec))
+            .map(|p| (p.profile, p.level, p.tier)).collect();
+        points.sort_unstable();
+        points.dedup();
+        points
     }
     pub fn confirm(
         &self,

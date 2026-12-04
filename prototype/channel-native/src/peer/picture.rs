@@ -76,7 +76,6 @@ pub(super) fn picture_slot(
     pair.plan.outgoing.iter().find_map(|flow| {
         let old = pair.outputs.get(&(flow.id, MediaKind::Video))?;
         if publications.get(&flow.publication_id)?.paused
-            || old.picture_tried
             || old.av1_picture
             || !old.delivered.load(Ordering::Relaxed)
             || !pair.stable_outputs.as_ref()?.contains(&old.id)
@@ -84,11 +83,31 @@ pub(super) fn picture_slot(
             return None;
         }
         let source = live_capture(producers, old.source)?;
+        if source
+            .video()
+            .zip(old.trial_attempt.as_ref())
+            .is_some_and(|(feed, tried)| tried.same(feed))
+        {
+            return None;
+        }
         source
             .encoder_candidates()
             .contains(&crate::capture::VideoCodec::Av1)
             .then_some((flow.id, old.id))
     })
+}
+
+#[cfg(all(windows, feature = "av1-picture-trial"))]
+impl Pair {
+    pub(super) fn clear_trial_attempt(&mut self, trial: &Picture) {
+        if let Some(old) = self
+            .outputs
+            .get_mut(&(trial.flow, MediaKind::Video))
+            .filter(|o| o.id == trial.incumbent)
+        {
+            old.trial_attempt = None;
+        }
+    }
 }
 
 impl Driver {
@@ -155,7 +174,7 @@ impl Driver {
                         .output
                         .video_input()
                         .and_then(|i| i.upgrade())
-                        .is_some_and(|i| i.picture_is_current()) =>
+                        .is_some_and(|i| i.trial_feed_is_current()) =>
             {
                 let trial = p.picture.take().unwrap();
                 let old = p.outputs.insert(key, trial.output).unwrap();
@@ -163,7 +182,12 @@ impl Driver {
                 old.close(&p.pc).await;
             }
             PictureState::Failed | PictureState::Presented => {
-                p.picture.take().unwrap().output.close(&p.pc).await;
+                let trial = p.picture.take().unwrap();
+                #[cfg(all(windows, feature = "av1-picture-trial"))]
+                if !grant {
+                    p.clear_trial_attempt(&trial);
+                }
+                trial.output.close(&p.pc).await;
             }
             _ => {}
         }
@@ -176,6 +200,24 @@ impl Driver {
     ) {
         let now = Instant::now();
         for (id, p) in &mut self.pairs {
+            for flow in &p.plan.outgoing {
+                let Some(output) = p.outputs.get_mut(&(flow.id, MediaKind::Video)) else {
+                    continue;
+                };
+                if output.trial_attempt.is_some()
+                    && (!flow.selected
+                        || !self
+                            .publications
+                            .get(&flow.publication_id)
+                            .is_some_and(|p| !p.paused)
+                        || !live_capture(&self.local_producers, output.source).is_some_and(|s| {
+                            s.encoder_candidates()
+                                .contains(&crate::capture::VideoCodec::Av1)
+                        }))
+                {
+                    output.trial_attempt = None;
+                }
+            }
             if let Some(trial) = &p.picture {
                 let serving = p
                     .outputs
@@ -196,20 +238,23 @@ impl Driver {
                                     .contains(&crate::capture::VideoCodec::Av1)
                         })
                 });
-                if !serving
+                let withdrawn = !serving
                     || !watching
                     || !live_capture(&self.local_producers, trial.output.source)
                         .is_some_and(|s| trial.source_is_current(&s))
-                    || now >= trial.deadline
                     || plans[id].rejected.contains(&trial.output.id)
                     || trial.accepted
                         && plans[id]
                             .video
                             .get(&trial.output.id)
                             .is_none_or(|v| v.encoder_bps == 0)
-                    || !p.connected()
-                {
-                    p.picture.take().unwrap().output.close(&p.pc).await;
+                    || !p.connected();
+                if withdrawn || now >= trial.deadline {
+                    let trial = p.picture.take().unwrap();
+                    if withdrawn {
+                        p.clear_trial_attempt(&trial);
+                    }
+                    trial.output.close(&p.pc).await;
                 }
                 continue;
             }
@@ -236,7 +281,8 @@ impl Driver {
             let Some(source) = live_capture(&self.local_producers, old.source) else {
                 continue;
             };
-            old.picture_tried = true;
+            old.trial_attempt = source.video().cloned();
+            let incumbent = old.id;
             let stream = Uuid::new_v4().to_string();
             if let Ok(mut candidate) = Output::new(
                 &p.pc,
@@ -257,7 +303,7 @@ impl Driver {
                 }
                 p.picture = Some(Picture {
                     flow: key.0,
-                    incumbent: old.id,
+                    incumbent,
                     source_feed: source.video().expect("raw video was selected").clone(),
                     output: candidate,
                     exchange: None,
@@ -267,4 +313,118 @@ impl Driver {
             }
         }
     }
+}
+
+#[cfg(all(test, windows, feature = "av1-picture-trial"))]
+#[tokio::test]
+async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> Result<()> {
+    use crate::capture::{VideoCodec, VideoCodecMode};
+    use crate::peer::tests::support::{h264, Fixture};
+
+    let mut fixture = Fixture::new(h264()).await?;
+    let result = async {
+        fixture
+            .until(|f| f.driver.pairs[&f.sink].connected())
+            .await?;
+        let scope = CaptureScope {
+            room_id: fixture.publication.room_id.clone(),
+            publication_id: fixture.publication.id,
+            binding_id: Uuid::new_v4(),
+        };
+        let _lease = fixture.driver.selected_fixture(
+            scope.clone(),
+            CaptureLifetime::PageControl,
+            VideoCodecMode::Auto,
+        )?;
+        let owner = fixture
+            .driver
+            .local_producers
+            .values()
+            .find(|p| p.scope.publication_id == scope.publication_id)
+            .unwrap();
+        let capture = &owner.producer.capture().unwrap().producer;
+        let mut source = capture.source.borrow().as_ref().unwrap().clone();
+        source.origin = SourceOrigin::Capture(vec![VideoCodec::Vp8, VideoCodec::Av1].into());
+        capture.source.send_replace(Some(source.clone()));
+        fixture
+            .driver
+            .publications
+            .get_mut(&scope.publication_id)
+            .unwrap()
+            .session_id = fixture.driver.session;
+        fixture.driver.sources.insert(source.id, source.clone());
+
+        let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
+        pair.plan.outgoing.retain(|f| f.selected);
+        let flow = &mut pair.plan.outgoing[0];
+        flow.input_flow_id = None;
+        let key = (flow.id, MediaKind::Video);
+        let old = Output::new(
+            &pair.pc,
+            &source,
+            "trial-lifetime".into(),
+            fixture.sink,
+            key,
+            fixture.driver.events.clone(),
+            pair.reports.clone(),
+            false,
+            false,
+        )
+        .await?;
+        let id = old.id;
+        old.delivered.store(true, Ordering::Relaxed);
+        if let Some(other) = pair.outputs.insert(key, old) {
+            other.close(&pair.pc).await;
+        }
+        pair.pending_offer = None;
+        pair.stable_outputs
+            .get_or_insert_with(Default::default)
+            .insert(id);
+        pair.bandwidth = watch::channel(transport::Estimate::Feedback(3_000_000.)).1;
+
+        let drive = |driver: &Driver| driver.bandwidth_plans(Instant::now());
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
+        let first = pair
+            .picture
+            .as_mut()
+            .expect("positive headroom starts a trial");
+        first.accepted = true;
+        pair.bandwidth = watch::channel(transport::Estimate::Feedback(0.)).1;
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
+        fixture
+            .driver
+            .pairs
+            .get_mut(&fixture.sink)
+            .unwrap()
+            .bandwidth = watch::channel(transport::Estimate::Feedback(3_000_000.)).1;
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        let retry = fixture
+            .driver
+            .pairs
+            .get_mut(&fixture.sink)
+            .unwrap()
+            .picture
+            .as_mut()
+            .expect("restored grant rearms");
+        retry.accepted = true;
+        retry.deadline = Instant::now();
+        for _ in 0..3 {
+            let plans = drive(&fixture.driver);
+            fixture.driver.update_pictures(&plans).await;
+            assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
+        }
+        assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, id);
+        Ok(())
+    }
+    .await;
+    fixture.close().await;
+    result
 }
