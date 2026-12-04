@@ -7898,7 +7898,7 @@ test.each(["revoked access", "changed binding", "closed session"] as const)("%s 
   } finally { session.close(); }
 });
 
-test.each(["binding", "replacement"])("a deliberate retry after reconnect scopes its nonce to the %s binding", async binding => {
+test.each(["same writer", "restarted writer", "replaced history"])("a deliberate retry after reconnect follows the history lineage (%s)", async change => {
   const { session, peer } = await setup();
   try {
     const state = structuredClone(session.getSnapshot().state!);
@@ -7913,7 +7913,9 @@ test.each(["binding", "replacement"])("a deliberate retry after reconnect scopes
 
     const resumed = ChannelSocket.current;
     await resumed.onopen?.();
+    const binding = change === "same writer" ? "binding" : "replacement";
     state.channel.rooms[0].delivery!.bindingId = binding;
+    if (change === "replaced history") state.channel.rooms[0].historyLineage = crypto.randomUUID();
     resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
     resumed.receive({ type: "reply", requestId: resumed.sent.findLast(command => command.type === "browse" && command.active)!.requestId, result: { type: "done" } });
     peer.page(await peer.next(), [], false, null, binding);
@@ -7926,12 +7928,13 @@ test.each(["binding", "replacement"])("a deliberate retry after reconnect scopes
     const retry = session.sendMessage("first", saved.text);
     const repeated = await peer.next();
     expect(repeated.requestId).not.toBe(original.requestId);
-    if (binding === "binding") expect(repeated).toEqual({ ...original, requestId: repeated.requestId });
+    const inserted = change === "replaced history";
+    if (!inserted) expect(repeated).toEqual({ ...original, requestId: repeated.requestId });
     else expect(repeated).toMatchObject({ ...original, requestId: repeated.requestId, nonce: expect.not.stringMatching(original.nonce) });
-    peer.reply(repeated, { type: "confirmed", message: saved, inserted: binding === "replacement" }, binding);
+    peer.reply(repeated, { type: "confirmed", message: saved, inserted }, binding);
     await retry;
     expect(session.getSnapshot().messagesByRoom.first).toMatchObject([{ id: saved.id, text: saved.text }]);
-    expect(interaction.getSnapshot().overlayMessages.map(item => item.id)).toEqual(binding === "replacement" ? [saved.id] : []);
+    expect(interaction.getSnapshot().overlayMessages.map(item => item.id)).toEqual(inserted ? [saved.id] : []);
     releaseOverlay();
   } finally { session.close(); }
 });
