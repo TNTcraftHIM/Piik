@@ -303,8 +303,15 @@ SPS for H.264. Where VP8 is supported, Auto allows four seconds for H.264 output
 and retires a failed encoder before starting VP8. Android waits for capture
 input before starting that output timeout. Manual H264 requires valid H.264
 output and reports failure. Successful startup reuses the encoder and its first
-frame. The selected codec owns the shared source, preview and relay and carries
-through live quality and source changes.
+frame as the shared source and preview. Individual outputs can use another
+negotiated representation.
+
+Windows automatic capture can try hardware AV1 for an output when the capture
+adapter supplies it and bandwidth is available. The compatible video remains
+until that receiver decodes and presents the candidate. Manual codec changes
+use the MID's retained negotiated formats; a new representation cannot borrow
+an old candidate's proof. Software execution and manual H264/VP8 keep their
+chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
 
 A live Native change proves the candidate's independent frame and checks its
 actual format against the current outputs' negotiated formats, including

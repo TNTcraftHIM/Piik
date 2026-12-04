@@ -248,7 +248,7 @@ fn transport_codecs(local_input: bool, can_derive_h264: bool) -> str0m::format::
         );
     }
     codecs.enable_vp8(!local_input);
-    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    #[cfg(all(windows, feature = "capture"))]
     codecs.enable_av1(!local_input);
     codecs.add_config(
         111.into(),

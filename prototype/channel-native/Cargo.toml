@@ -17,7 +17,6 @@ rustls-native-certs = "0.8"
 [workspace]
 
 [features]
-av1-picture-trial = ["capture"]
 default = ["capture"]
 capture = [
     "dep:ashpd",

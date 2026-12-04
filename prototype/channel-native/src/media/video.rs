@@ -439,7 +439,7 @@ impl Input {
     pub(crate) fn mark_trial(&self) {
         self.state.lock().unwrap().trial = Some(Av1Trial::Pending(None));
     }
-    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    #[cfg(all(windows, feature = "capture"))]
     pub(crate) fn presented_feed(&self) -> Option<Video> {
         match &self.state.lock().unwrap().trial {
             Some(Av1Trial::Presented(feed, _)) => Some(feed.clone()),
@@ -1076,7 +1076,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    #[cfg(all(windows, feature = "capture"))]
     #[tokio::test]
     async fn presented_frames_follow_the_live_receiver_envelope() -> Result<()> {
         let epoch = Instant::now();

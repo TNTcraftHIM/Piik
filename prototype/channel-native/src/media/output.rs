@@ -156,7 +156,7 @@ async fn write(
 pub(crate) struct Output {
     pub id: Uuid,
     pub source: Uuid,
-    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    #[cfg(all(windows, feature = "capture"))]
     pub trial_attempt: Option<video::Video>,
     /// Whether the latest video batch actually sent was a compatible floor for another AV1 trial.
     pub delivered: Arc<std::sync::atomic::AtomicBool>,
@@ -338,7 +338,7 @@ impl Output {
         });
         Ok(Self {
             id,
-            #[cfg(all(windows, feature = "av1-picture-trial"))]
+            #[cfg(all(windows, feature = "capture"))]
             trial_attempt: None,
             delivered,
             source: source.id,
@@ -447,7 +447,7 @@ impl Output {
         )
         .await
     }
-    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    #[cfg(all(windows, feature = "capture"))]
     pub fn restore_removed_format(&self) {
         let Some(input) = self.video_input().and_then(|i| i.upgrade()) else {
             return;
@@ -499,7 +499,7 @@ impl Output {
             },
         )
     }
-    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    #[cfg(all(windows, feature = "capture"))]
     pub fn av1_receive_points(&self) -> Vec<(u8, u8, u8)> {
         let mut points: Vec<_> = self.negotiated.borrow().as_deref().unwrap_or_default().iter()
             .filter(|p| p.rtp_codec.mime_type.eq_ignore_ascii_case("video/AV1"))

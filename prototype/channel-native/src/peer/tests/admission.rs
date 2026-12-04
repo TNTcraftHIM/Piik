@@ -408,7 +408,7 @@ async fn receive(track: &Track, timestamp: u32) -> Result<()> {
     .await?
 }
 
-#[cfg(all(windows, feature = "av1-picture-trial"))]
+#[cfg(all(windows, feature = "capture"))]
 #[tokio::test]
 async fn withdrawn_av1_batch_drops_before_confirmation_and_keeps_the_floor_output() -> Result<()> {
     use crate::media::EncodedFrame;
