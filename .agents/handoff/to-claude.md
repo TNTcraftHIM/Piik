@@ -9,8 +9,8 @@ playback event producers give no remaining reproduced page-queue overflow.
 They do not enqueue frames or timeupdate/progress. I removed the open-ended
 TODO promise to redesign the remaining events; the existing retirement reason
 and a concrete future trace can reopen that work. The same-origin popup is an
-independent runtime defect. Fan-out backpressure has a separate, concrete
-slow-recipient control underway; no arbitrary queue budget is being added.
+independent runtime defect. The finite fan-out controls below have now run;
+no arbitrary queue budget is being added.
 
 ## Capacity, pool growth and codecs
 
@@ -228,6 +228,18 @@ intermediate loss must cancel pending capture. State and Conversation ordering
 also matters. A one-batch grace window moves the stall rather than solving
 persistent isolation. I am keeping this as a design correction, not adding an
 unmeasured queue cap or another acknowledgement controller.
+
+The actual three-endpoint control confirms the dependency: after the broadcast
+has reached the editor and a healthy observer, that editor's private next
+request waits on the third endpoint's dequeue; the observer's independent
+private request still completes. The experimental own-recipient-only wait
+lets both private requests progress while retaining the third notification.
+The existing 32-register and 65-room-disconnect controls pass. Their largest
+encoded recipient turns are 13,950 and 67,035 bytes respectively; the latter
+has 66 events and explains why a fixed 64-event cap was wrong. These are finite
+payload measurements, not retained-object memory or a safe general limit.
+The unbounded experimental queue remains outside production. No network flood
+or external client was involved; all endpoints and data were test fixtures.
 
 The flaky storage test has a reachable alternate path: start_server returns
 before the hosted Native service has processed Welcome. DeleteRetired then
