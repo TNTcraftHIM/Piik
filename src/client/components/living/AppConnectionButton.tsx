@@ -54,7 +54,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   const helpRef = useAnchoredPopover(trigger, help);
   const pending = useRef<ConnectionAttempt | null>(null);
   const healthCheck = useRef<AbortController | null>(null);
-  const automaticFailed = useRef(false);
+  const automaticSuppressed = useRef(false);
   const [automaticHint, setAutomaticHint] = useState(false);
   const [build, setBuild] = useState<AppReleaseIdentity>();
   const [managementURL, setManagementURL] = useState<string>();
@@ -72,7 +72,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     if (!available) {
       pending.current?.controller.abort(); pending.current?.popup?.close(); pending.current = null;
       setState("idle");
-    } else if (!connected && !automaticFailed.current) void connect(false, true);
+    } else if (!connected && !automaticSuppressed.current) void connect(false, true);
   }, [available, connected]);
   useEffect(() => {
     if (connected === false) rememberBuild(null);
@@ -82,7 +82,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         if (returned) pending.current.recheck?.();
         return;
       }
-      if (automaticFailed.current && !connected) return;
+      if (automaticSuppressed.current && !connected) return;
       if (returned && connected === false && isClientActivated()) {
         await connect(false, true);
         return;
@@ -198,7 +198,8 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       attempt.popup?.close();
       if (pending.current === attempt) {
         pending.current = null;
-        automaticFailed.current = result !== "ready";
+        // Cancel and compatibility errors wait for a user action. A transient miss may recover on return.
+        automaticSuppressed.current = result !== "ready" && result !== "unavailable";
         const failed = isAppConnectionIssue(result);
         setAutomaticHint(false);
         setState(attempt.automatic && failed ? "idle" : result);
