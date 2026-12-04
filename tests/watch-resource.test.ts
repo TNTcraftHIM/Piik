@@ -83,7 +83,7 @@ function worker(holdReads = false, size = 100000, clientReady = Promise.resolve(
           if (data.type === "stat") port.postMessage({ id: data.id, size, mimeType: "video/mp4", window });
           if (data.type === "read") {
             const { id, ...range } = data; reads.push(range);
-            const reply = () => { const bytes = new Uint8Array(data.length).fill(Math.floor(data.offset / 65536) + 1).buffer; port.postMessage({ id, bytes }, [bytes]); };
+            const reply = () => { const bytes = new Uint8Array(Math.max(0, Math.min(data.length, size - data.offset))).fill(Math.floor(data.offset / 65536) + 1).buffer; port.postMessage({ id, bytes, size, mimeType: "video/mp4", window }, [bytes]); };
             if (holdReads) replies.push(reply); else reply();
           }
           if (data.type === "cancel") { cancelled = true; port.close(); }
@@ -109,10 +109,11 @@ describe("page-owned virtual media HTTP", () => {
     vi.stubGlobal("location", { origin: "https://piik.test" });
     vi.stubGlobal("isSecureContext", true);
     const lifetime = new AbortController();
+    let firstRange: number[] = [];
     let release!: () => void, readerSignal!: AbortSignal, first = true;
     const lease = await openWatchResource(rootId, async (_id, offset, length, signal) => {
       if (first) {
-        first = false; readerSignal = signal;
+        first = false; readerSignal = signal; firstRange = [offset, length];
         await new Promise<void>((resolve, reject) => {
           release = resolve;
           signal.addEventListener("abort", () => reject(signal.reason), { once: true });
@@ -127,6 +128,7 @@ describe("page-owned virtual media HTTP", () => {
       const pending = w.fetch("bytes=1-2", "GET", "owner-page", lease.url)!;
       let settled = false; void pending.then(() => { settled = true; });
       await vi.waitFor(() => expect(readerSignal).toBeDefined());
+      expect(firstRange).toEqual([1, 2]);
       await vi.advanceTimersByTimeAsync(25000);
       expect(settled).toBe(false); expect(readerSignal.aborted).toBe(false);
       if (ending === "complete") {
@@ -149,16 +151,16 @@ describe("page-owned virtual media HTTP", () => {
     vi.stubGlobal("isSecureContext", true);
     const lifetime = new AbortController();
     try {
-      let size = 100;
+      let size = 100000;
       const lease = await openWatchResource(rootId, async (_id, _offset, length) => ({
         mimeType: "video/mp4", totalSize: size, bytes: new Uint8Array(length), eof: false,
       }), "player", lifetime.signal);
       const w = worker(false, size, Promise.resolve(), (data, ports) => {
         serviceWorker.dispatchEvent(Object.assign(new Event("message"), { source: controller, data, ports }));
       });
-      const response = await w.fetch("bytes=5-9", "GET", "owner-page", lease.url)!;
-      expect(response.headers.get("content-range")).toBe("bytes 5-9/100");
-      size = 200;
+      const response = await w.fetch("bytes=5-99999", "GET", "owner-page", lease.url)!;
+      expect(response.headers.get("content-range")).toBe("bytes 5-99999/100000");
+      size++;
       await expect(response.arrayBuffer()).rejects.toThrow();
     } finally { lifetime.abort(); vi.unstubAllGlobals(); }
   });
@@ -197,17 +199,19 @@ describe("page-owned virtual media HTTP", () => {
   });
   test.each([4, 2])("the worker keeps the %s reads it is told and stream cancel prefetches none beyond them", async window => {
     const w = worker(false, 6 * 65536, undefined, undefined, window), response = await w.fetch()!, reader = response.body!.getReader();
-    expect(w.reads).toEqual([]);
+    expect(w.reads).toEqual([{ type: "read", offset: 0, length: 65536 }]);
     await reader.read(); await reader.cancel();
     await vi.waitFor(() => expect(w.cancelled()).toBe(true));
     expect(w.reads).toEqual(Array.from({ length: window }, (_, index) => ({ type: "read", offset: index * 65536, length: 65536 })));
   });
   test("adjacent reads overlap but out-of-order replies preserve byte order", async () => {
-    const w = worker(true, 4 * 65536), response = await w.fetch()!, reader = response.body!.getReader();
-    const first = reader.read();
+    const w = worker(true, 4 * 65536), pending = w.fetch()!;
+    await vi.waitFor(() => expect(w.replies).toHaveLength(1));
+    w.replies[0]();
+    const reader = (await pending).body!.getReader();
+    expect((await reader.read()).value).toEqual(new Uint8Array(65536).fill(1));
     await vi.waitFor(() => expect(w.replies).toHaveLength(4));
-    for (const index of [3, 1, 2, 0]) w.replies[index]();
-    expect((await first).value).toEqual(new Uint8Array(65536).fill(1));
+    for (const index of [3, 1, 2]) w.replies[index]();
     for (const value of [2, 3, 4]) expect((await reader.read()).value).toEqual(new Uint8Array(65536).fill(value));
     expect((await reader.read()).done).toBe(true);
   });
