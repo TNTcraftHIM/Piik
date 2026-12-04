@@ -782,15 +782,15 @@ mod tests {
         let changed = Arc::new(Notify::new());
         let high = Video::new(time.clone(), changed.clone());
         let low = Video::new(time.clone(), changed.clone());
-        let mut encodings = Encodings::new(time.clone(), changed.clone(), VideoCodec::Vp8);
+        let mut encodings = Encodings::new(time.clone(), changed.clone());
         let mut high_encoder = proxy();
         high_encoder.thread = Some(thread::spawn(|| Ok(())));
         let high_control = high_encoder.control();
         let mut low_encoder = proxy();
         low_encoder.thread = Some(thread::spawn(|| Ok(())));
         let low_control = low_encoder.control();
-        encodings.baseline(high_encoder, high.clone(), high.requests());
-        encodings.supplied(low_encoder, low.clone());
+        encodings.baseline(VideoCodec::Vp8, high_encoder, high.clone(), high.requests());
+        encodings.supplied(VideoCodec::Vp8, low_encoder, low.clone());
 
         let retired = Video::new(time, changed);
         let dropped = Arc::new(AtomicBool::new(false));

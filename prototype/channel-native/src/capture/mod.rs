@@ -274,7 +274,7 @@ pub enum TargetKind {
     Picker,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VideoCodec {
     H264,
@@ -404,6 +404,21 @@ fn windows_software_codecs(h264: anyhow::Result<bool>) -> Vec<VideoCodec> {
 }
 
 impl VideoCodecMode {
+    #[cfg(feature = "capture")]
+    pub(crate) fn candidates(self, baseline: VideoCodec, execution: EncodingExecution) -> Vec<VideoCodec> {
+        let mut candidates = vec![baseline];
+        if self == Self::Auto {
+            let available = match execution {
+                EncodingExecution::Auto => video_codecs(),
+                EncodingExecution::Software => software_video_codecs(),
+            };
+            if let Ok(available) = available {
+                candidates.extend(available.into_iter().filter(|codec| *codec != baseline));
+            }
+        }
+        candidates
+    }
+
     #[cfg(feature = "capture")]
     pub(crate) fn initial(self) -> VideoCodec {
         match self {

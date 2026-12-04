@@ -230,7 +230,6 @@ async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
         let mut selection = crate::media::encodings::Encodings::new(
             h.time(),
             h.changed(),
-            crate::capture::VideoCodec::Vp8,
         );
         let resolve = || {
             crate::media::encodings::demands(
@@ -248,7 +247,7 @@ async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
         let q_demand = resolve();
         ensure!(q_demand.len() == 1 && q_demand[0].source.as_ref().is_some_and(|v| v.same(&q)));
         ensure!(selection
-            .reconcile(&q_demand, None, |_| anyhow::bail!(
+            .reconcile(&q_demand, None, |_, _| anyhow::bail!(
                 "unexpected encoder allocation"
             ))
             .await
@@ -279,7 +278,7 @@ async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
         let h_demand = resolve();
         ensure!(h_demand != q_demand && h_demand[0].source.as_ref().is_some_and(|v| v.same(&h)));
         ensure!(selection
-            .reconcile(&h_demand, None, |_| anyhow::bail!(
+            .reconcile(&h_demand, None, |_, _| anyhow::bail!(
                 "unexpected encoder allocation"
             ))
             .await

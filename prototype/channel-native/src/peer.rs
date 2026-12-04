@@ -236,7 +236,7 @@ pub struct CaptureLease {
     pub scope: CaptureScope,
     pub binding: Option<watch::Receiver<Option<CaptureBinding>>>,
     ready: oneshot::Receiver<Result<()>>,
-    encoding: watch::Receiver<Option<(crate::capture::VideoCodec, crate::capture::EncodingExecution)>>,
+    encoding: watch::Receiver<Option<(crate::capture::VideoCodec, crate::capture::VideoCodecMode, crate::capture::EncodingExecution)>>,
     required_audio: Option<oneshot::Receiver<Result<()>>>,
     pub audio: Option<CaptureAudio>,
     pub audio_error: Option<oneshot::Receiver<String>>,
@@ -461,7 +461,7 @@ impl LocalProducer {
 }
 impl CaptureLease {
     pub fn video_codec(&self) -> Result<crate::capture::VideoCodec> {
-        self.encoding.borrow().map(|(codec, _)| codec)
+        self.encoding.borrow().map(|(codec, _, _)| codec)
             .context("capture has no admitted video codec")
     }
     pub fn audio_state(&self) -> Option<watch::Receiver<SourceAudioState>> {
@@ -828,7 +828,7 @@ impl Pair {
         self.outputs.values().map(|output| output.id).collect()
     }
 
-    async fn confirm_outputs(&mut self, offered: HashSet<Uuid>, capture_codec: impl Fn(Uuid) -> Option<RtpCodec>) -> Result<()> {
+    async fn confirm_outputs(&mut self, offered: HashSet<Uuid>, capture_source: impl Fn(Uuid) -> Option<Source>) -> Result<()> {
         let mut stable = HashSet::new();
         for output in self
             .outputs
@@ -838,7 +838,7 @@ impl Pair {
             let Some(codec) = self.pc.confirm(output.id).await? else {
                 continue;
             };
-            if output.confirm(codec, capture_codec(output.source).as_ref()) {
+            if output.confirm(codec, capture_source(output.source).as_ref()) {
                 stable.insert(output.id);
             }
         }
@@ -1059,7 +1059,7 @@ impl NativePeers {
                         }
                         #[cfg(all(test, feature = "capture", target_os = "windows"))]
                         Turn::Input(Input::InstallSelected(scope, lifetime, done)) => {
-                            let _ = done.send(d.selected_fixture(scope, lifetime));
+                            let _ = done.send(d.selected_fixture(scope, lifetime, crate::capture::VideoCodecMode::Vp8));
                         }
                         #[cfg(all(test, feature = "capture"))]
                         Turn::Input(Input::InstallCaptureFixture(scope, audio_only, installed)) => {
@@ -1764,8 +1764,8 @@ impl Driver {
                     && details.show_capture_border == show_capture_border
                     && details.show_cursor == show_cursor
                     && details.producer.settings() == settings
-                    && details.producer.control.encoding.borrow().is_some_and(|(codec, current)| {
-                        current == execution && (mode == crate::capture::VideoCodecMode::Auto || codec == mode.initial())
+                    && details.producer.control.encoding.borrow().is_some_and(|(_, current_mode, current)| {
+                        current == execution && current_mode == mode
                     })
             })
             .map(|(id, _)| *id)
@@ -2143,7 +2143,7 @@ impl Driver {
                 && match source.origin {
                     SourceOrigin::Incoming { flow_id, .. } => needed.contains(&flow_id),
                     #[cfg(any(feature = "capture", test))]
-                    SourceOrigin::Local => {
+                    SourceOrigin::Local | SourceOrigin::Capture(_) => {
                         self.publications[&source.publication_id].session_id == self.session
                     }
                 }
@@ -2634,14 +2634,14 @@ impl Driver {
                 let _ = p.pc.add_candidate(c).await;
             }
             #[cfg(feature = "capture")]
-            let capture_codec = |source| {
+            let capture_source = |source| {
                 let prepared = self.local_producers.get(&source)?;
                 let capture = prepared.producer.capture()?;
                 let current = capture.producer.source.borrow();
-                current.as_ref().filter(|current| current.id == source).map(|current| current.codec().clone())
+                current.as_ref().filter(|current| current.id == source).cloned()
             };
             #[cfg(not(feature = "capture"))]
-            let capture_codec = |_| None;
+            let capture_source = |_| None;
             if let Some(description) = answer {
                 let answer = Self::local_signal(p, exchange, description);
                 let confirmed = if collision {
@@ -2649,13 +2649,13 @@ impl Driver {
                 } else {
                     p.output_ids()
                 };
-                p.confirm_outputs(confirmed, capture_codec).await?;
+                p.confirm_outputs(confirmed, capture_source).await?;
                 p.answer = Some(answer.clone());
                 self.send_signal(id, answer).await;
             } else {
                 let offered = p.pending_offer.take().unwrap().outputs;
                 p.answer = None;
-                p.confirm_outputs(offered, capture_codec).await?;
+                p.confirm_outputs(offered, capture_source).await?;
             }
             if self.pairs[&id].negotiate {
                 self.offer(id).await?;
@@ -3523,7 +3523,7 @@ impl Driver {
                 })
                 .map(|_| (*pair, *flow_id)),
             #[cfg(any(feature = "capture", test))]
-            SourceOrigin::Local => None,
+            SourceOrigin::Local | SourceOrigin::Capture(_) => None,
         }
     }
 
@@ -3531,7 +3531,7 @@ impl Driver {
         #[cfg(feature = "capture")]
         let mut ready = ready;
         #[cfg(feature = "capture")]
-        if matches!(ready.source.origin, SourceOrigin::Local) {
+        if matches!(ready.source.origin, SourceOrigin::Local | SourceOrigin::Capture(_)) {
             let captured_audio = ready.source.kind == MediaKind::Audio
                 && self
                     .capture_audio
@@ -3553,10 +3553,10 @@ impl Driver {
                     let current = raw.producer.source.borrow();
                     let Some(current) = current.as_ref() else { return };
                     if !ready.source.video().zip(current.video()).is_some_and(|(old, live)| old.same(live)) {
-                        ready.source = current.clone();
-                        ready.source.publication_id = capture.scope.publication_id;
                         ready.media = InitialMedia::AttachedVideo;
                     }
+                    ready.source = current.clone();
+                    ready.source.publication_id = capture.scope.publication_id;
                 }
                 if !capture.selected {
                     capture.prepared.push(ready);
@@ -3606,7 +3606,7 @@ impl Driver {
                 Some((*pair, *flow_id))
             }
             #[cfg(any(feature = "capture", test))]
-            SourceOrigin::Local => {
+            SourceOrigin::Local | SourceOrigin::Capture(_) => {
                 #[cfg(feature = "capture")]
                 let active = (source.kind == MediaKind::Audio && {
                     self.capture_audio

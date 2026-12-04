@@ -2,7 +2,7 @@
 use super::{
     clock::SourceTime,
     video::{EncodingDemand, Input, Video, VideoAllocation},
-    H264Sps, RtpCodecParameters, Source,
+    H264Sps, RtpCodec, RtpCodecParameters, Source,
 };
 use crate::capture::{Encoding, EncodingControl, VideoCodec};
 use anyhow::Result;
@@ -20,13 +20,14 @@ use uuid::Uuid;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EncodingRequest {
     Forward,
-    Encode(u32),
+    Encode(VideoCodec, std::num::NonZeroU32),
     Paused,
 }
 
 #[derive(Clone)]
 pub(crate) struct VideoDemand {
     pub codecs: Arc<[RtpCodecParameters]>,
+    pub allocation: VideoAllocation,
     pub output: Uuid,
     pub rid: String,
     pub input: Weak<Input>,
@@ -46,6 +47,7 @@ impl VideoDemand {
 impl PartialEq for VideoDemand {
     fn eq(&self, other: &Self) -> bool {
         self.output == other.output
+            && self.allocation == other.allocation
             && self.codecs == other.codecs
             && self.rid == other.rid
             && self.input.ptr_eq(&other.input)
@@ -74,8 +76,9 @@ pub(crate) fn demands(
             .iter()
             .any(|negotiated| super::compatible(codec, &negotiated.rtp_codec))
     };
-    let can_encode = super::encoding_codec(source.codec()).is_some_and(|codec| accepts(&codec));
-    let supply = source.video_supply(|codec| can_encode || accepts(codec));
+    let target = source.encoder_target(accepts);
+    let can_encode = target.is_some();
+    let (supply, _) = source.encoding_supply(accepts, can_encode);
     let feeds: Vec<_> = supply
         .0
         .iter()
@@ -158,28 +161,30 @@ pub(crate) fn demands(
             let forward = selected
                 .as_ref()
                 .is_some_and(|video| accepts(video.codec().unwrap_or(source.codec())));
-            let encoding = match encoding {
-                EncodingDemand::Paused => EncodingRequest::Paused,
-                EncodingDemand::Original if forward => {
+            let encoding = match (encoding, target) {
+                (EncodingDemand::Paused, _) => EncodingRequest::Paused,
+                (EncodingDemand::Original, _) if forward => {
                     let cost = selected.as_ref().and_then(|video| video.bitrate(now));
                     encoder_remaining = cost.map_or(0, |cost| {
                         u64::from(encoder_remaining).saturating_sub(cost) as u32
                     });
                     EncodingRequest::Forward
                 }
-                EncodingDemand::Original if can_encode && encoder_remaining > 0 => {
+                (EncodingDemand::Original, Some(codec)) if encoder_remaining > 0 => {
                     selected = highest.cloned();
                     remaining = 0;
-                    EncodingRequest::Encode(std::mem::take(&mut encoder_remaining))
+                    EncodingRequest::Encode(codec, std::num::NonZeroU32::new(std::mem::take(&mut encoder_remaining)).unwrap())
                 }
-                EncodingDemand::Limited(bitrate) if can_encode => {
-                    encoder_remaining = encoder_remaining.saturating_sub(bitrate);
-                    EncodingRequest::Encode(bitrate)
+                (EncodingDemand::Limited(bitrate), Some(codec)) if bitrate>0 && encoder_remaining>0 => {
+                    let bitrate=bitrate.min(encoder_remaining);
+                    encoder_remaining -= bitrate;
+                    EncodingRequest::Encode(codec, std::num::NonZeroU32::new(bitrate).unwrap())
                 }
                 _ => EncodingRequest::Paused,
             };
             VideoDemand {
                 codecs: negotiated.clone(),
+                allocation,
                 output,
                 rid,
                 input,
@@ -217,11 +222,10 @@ pub(crate) struct Encodings {
     inputs: HashMap<(Uuid, String), Weak<Input>>,
     pub pumps: FuturesUnordered<Pump>,
     time: SourceTime,
-    codec: VideoCodec,
     pub changed: Arc<Notify>,
 }
 impl Encodings {
-    pub fn new(time: SourceTime, changed: Arc<Notify>, codec: VideoCodec) -> Self {
+    pub fn new(time: SourceTime, changed: Arc<Notify>) -> Self {
         Self {
             baseline: None,
             supplied: None,
@@ -229,7 +233,6 @@ impl Encodings {
             inputs: HashMap::new(),
             pumps: FuturesUnordered::new(),
             time,
-            codec,
             changed,
         }
     }
@@ -238,6 +241,7 @@ impl Encodings {
         encoding: Encoding,
         video: Video,
         kind: EncodingRequest,
+        codec: VideoCodec,
         requests: watch::Receiver<u64>,
         external: Option<(&Arc<Input>, DecodedFormat)>,
     ) -> Entry {
@@ -247,7 +251,7 @@ impl Encodings {
             video.clone(),
             requests,
             external.map(|(input, _)| input.clone()),
-            self.codec,
+            codec,
         ));
         Entry {
             video,
@@ -256,14 +260,14 @@ impl Encodings {
             encoding: kind,
         }
     }
-    pub fn baseline(&mut self, encoding: Encoding, video: Video, requests: watch::Receiver<u64>) {
-        self.baseline = Some(self.entry(encoding, video, EncodingRequest::Forward, requests, None));
+    pub fn baseline(&mut self, codec: VideoCodec, encoding: Encoding, video: Video, requests: watch::Receiver<u64>) {
+        self.baseline = Some(self.entry(encoding, video, EncodingRequest::Forward, codec, requests, None));
     }
     /// A source-supplied representation shares the baseline's reader-driven pump
     /// and warm, bounded queue; it does not allocate per downstream output.
-    pub fn supplied(&mut self, encoding: Encoding, video: Video) {
+    pub fn supplied(&mut self, codec: VideoCodec, encoding: Encoding, video: Video) {
         let requests = video.requests();
-        self.supplied = Some(self.entry(encoding, video, EncodingRequest::Forward, requests, None));
+        self.supplied = Some(self.entry(encoding, video, EncodingRequest::Forward, codec, requests, None));
     }
     /// `external` is the decoder's selected upstream Input. Forward demands
     /// reuse their supplied feed; Encode requests allocate a compatible output.
@@ -273,7 +277,7 @@ impl Encodings {
         &mut self,
         next: &[VideoDemand],
         external: Option<(&Arc<Input>, DecodedFormat)>,
-        mut encode: impl FnMut(u32) -> Result<Encoding>,
+        mut encode: impl FnMut(VideoCodec, u32) -> Result<Encoding>,
     ) -> Vec<(Video, Result<()>)> {
         self.inputs.retain(|id, input| {
             let keep = next.iter().any(|d| d.key() == *id && d.input.ptr_eq(input));
@@ -296,10 +300,10 @@ impl Encodings {
                 select(demand, video, false);
             }
         }
-        let mut groups = std::collections::BTreeMap::<u32, Vec<&VideoDemand>>::new();
+        let mut groups = std::collections::BTreeMap::<(VideoCodec, std::num::NonZeroU32), Vec<&VideoDemand>>::new();
         for demand in next {
             match demand.encoding {
-                EncodingRequest::Encode(rate) => groups.entry(rate).or_default().push(demand),
+                EncodingRequest::Encode(codec, rate) => groups.entry((codec, rate)).or_default().push(demand),
                 EncodingRequest::Paused => {
                     if let Some(input) = demand.input.upgrade() {
                         input.set_active(false);
@@ -309,14 +313,14 @@ impl Encodings {
             }
         }
         let format = external.map(|(_, format)| format);
-        for (&rate, readers) in &groups {
-            let request = EncodingRequest::Encode(rate);
+        for (&(codec, rate), readers) in &groups {
+            let request = EncodingRequest::Encode(codec, rate);
             let exact = self
                 .derived
                 .iter()
                 .position(|e| e.format == format && e.encoding == request);
             let incumbent = exact.or_else(|| self.derived.iter().position(|entry| {
-                if entry.format != format || matches!(entry.encoding, EncodingRequest::Encode(old) if groups.contains_key(&old)) {
+                if entry.format != format || matches!(entry.encoding, EncodingRequest::Encode(family, old) if family != codec || groups.contains_key(&(family,old))) {
                     return false;
                 }
                 let mut seen = false;
@@ -335,7 +339,7 @@ impl Encodings {
                     selected |= select(d, &entry.video, true);
                 }
                 if selected && entry.encoding != request {
-                    if let Err(error) = entry.control.set_bitrate(rate) {
+                    if let Err(error) = entry.control.set_bitrate(rate.get()) {
                         let entry = self.derived.swap_remove(i);
                         failed.push((entry.video.clone(), Err(error)));
                         entry.retire();
@@ -353,9 +357,9 @@ impl Encodings {
                 if !video.needed() {
                     continue;
                 }
-                match encode(rate) {
+                match encode(codec, rate.get()) {
                     Ok(encoding) => {
-                        let entry = self.entry(encoding, video, request, requests, external);
+                        let entry = self.entry(encoding, video, request, codec, requests, external);
                         self.derived.push(entry);
                     }
                     Err(error) => failed.push((video, Err(error))),
@@ -461,6 +465,20 @@ pub(crate) async fn stop(encoding: Encoding) -> Result<()> {
     encoding.control().stop();
     tokio::task::spawn_blocking(move || encoding.stop()).await?
 }
+pub(super) fn first_codec(codec: VideoCodec, frame: &crate::EncodedFrame) -> Result<RtpCodec> {
+    anyhow::ensure!(
+        frame.keyframe,
+        "capture encoding did not start independently"
+    );
+    match codec {
+        VideoCodec::H264 => H264Sps::initial_codec(&frame.bytes),
+        VideoCodec::Vp8 => {
+            anyhow::ensure!(super::incoming::vp8_keyframe_dimensions(&frame.bytes).is_some(), "invalid initial VP8 keyframe");
+            Ok(codec.matching_format())
+        }
+    }
+}
+
 fn pump(
     mut encoding: Encoding,
     video: Video,
@@ -478,14 +496,14 @@ fn pump(
                     frame = encoding.recv(), if video.needed() => match frame {
                         Some(frame) => {
                             let frame = frame?;
-                            if codec == VideoCodec::H264 {
+                            if video.codec().is_none() {
+                                let actual = first_codec(codec, &frame)?;
+                                anyhow::ensure!(super::compatible(&actual, &codec.matching_format()),
+                                    "encoder produced a different format than requested");
+                                video.set_codec(actual)?;
+                            } else if codec == VideoCodec::H264 {
                                 sps.access_unit(&frame.bytes)?;
-                                if let Some(codec) = sps.codec() { video.set_codec(codec)?; }
-                            } else if video.codec().is_none() {
-                                video.set_codec(super::RtpCodec {
-                                    mime_type: "video/VP8".into(), clock_rate: 90_000,
-                                    ..Default::default()
-                                })?;
+                                if let Some(actual) = sps.codec() { video.set_codec(actual)?; }
                             }
                             video.write(frame);
                         }
@@ -581,7 +599,7 @@ mod tests {
         };
         let sampled = epoch + Duration::from_secs(2);
         let first = resolve(sampled);
-        assert_eq!(first[0].encoding, EncodingRequest::Encode(100_000));
+        assert_eq!(first[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(100_000).unwrap()));
         select(&first[0], &limited, true);
         limited.write(frame(12_000, 2));
         assert!(!baseline.needed() && limited.needed());
@@ -589,7 +607,7 @@ mod tests {
         // The encoding owner pauses observation when its last reader moves away.
         baseline.observe_rate(false, sampled);
         let asleep = resolve(sampled + Duration::from_secs(60));
-        assert_eq!(asleep[0].encoding, EncodingRequest::Encode(100_000));
+        assert_eq!(asleep[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(100_000).unwrap()));
         assert_eq!(baseline.bitrate(sampled + Duration::from_secs(60)), cost);
         assert!(limited.needed());
         // Another real reader can wake this supply without disturbing that output.
@@ -614,7 +632,7 @@ mod tests {
             let epoch = Instant::now();
             let time = SourceTime::local(epoch, SystemInstant::now(epoch));
             let changed = Arc::new(Notify::new());
-            let mut encodings = Encodings::new(time.clone(), changed.clone(), VideoCodec::Vp8);
+            let mut encodings = Encodings::new(time.clone(), changed.clone());
             let retired = Video::new(time.clone(), changed.clone());
             let (release, joined) = oneshot::channel();
             encodings.pumps.push(Box::pin(async move {
@@ -623,16 +641,17 @@ mod tests {
             }));
             let input = Input::new(time.clone(), changed.clone());
             let demands = [VideoDemand {
+                allocation: VideoAllocation { forwarding: EncodingDemand::Limited(200_000), encoder_bps: 200_000 },
                 codecs: Default::default(),
                 output: Uuid::new_v4(),
                 rid: String::new(),
                 input: Arc::downgrade(&input),
-                encoding: EncodingRequest::Encode(200_000),
+                encoding: EncodingRequest::Encode(VideoCodec::Vp8, std::num::NonZeroU32::new(200_000).unwrap()),
                 source: None,
             }];
             let allocated = Arc::new(AtomicBool::new(false));
             let called = allocated.clone();
-            let mut reconcile = Box::pin(encodings.reconcile(&demands, None, move |_| {
+            let mut reconcile = Box::pin(encodings.reconcile(&demands, None, move |_, _| {
                 called.store(true, Ordering::SeqCst);
                 Err(anyhow::anyhow!("test allocation boundary"))
             }));
@@ -693,7 +712,7 @@ mod tests {
             }],
             epoch,
         );
-        assert_eq!(converted[0].encoding, EncodingRequest::Encode(2_500_000));
+        assert_eq!(converted[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(2_500_000).unwrap()));
         assert_eq!(converted[1].encoding, EncodingRequest::Paused);
         assert!(converted[0].source.as_ref().unwrap().same(&high));
         let frame = |size| EncodedFrame {
@@ -721,7 +740,7 @@ mod tests {
             }],
             epoch + Duration::from_secs(1),
         );
-        assert_eq!(constrained[0].encoding, EncodingRequest::Encode(300_000));
+        assert_eq!(constrained[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(300_000).unwrap()));
         assert_eq!(constrained[1].encoding, EncodingRequest::Paused);
         let original = super::demands(
             &source,
@@ -853,8 +872,8 @@ mod tests {
         };
         let da = resolve(&a, EncodingDemand::Limited(200_000));
         let db = resolve(&b, EncodingDemand::Limited(400_000));
-        assert_eq!(da[0].encoding, EncodingRequest::Encode(200_000));
-        assert_eq!(db[0].encoding, EncodingRequest::Encode(400_000));
+        assert_eq!(da[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(200_000).unwrap()));
+        assert_eq!(db[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(400_000).unwrap()));
         assert!(da[0].source.as_ref().unwrap().same(&h));
         assert!(db[0].source.as_ref().unwrap().same(&h));
         let full = resolve(&healthy, EncodingDemand::Original);
@@ -881,7 +900,7 @@ mod tests {
             now,
         );
         assert_eq!(supply[0].encoding, EncodingRequest::Forward);
-        assert_eq!(supply[1].encoding, EncodingRequest::Encode(300_000));
+        assert_eq!(supply[1].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(300_000).unwrap()));
         assert_ne!(supply[0].rid, supply[1].rid);
         let limited = demands(
             &source,
@@ -890,7 +909,7 @@ mod tests {
             EncodingDemand::Limited(200_000),
             now,
         );
-        assert_eq!(limited[0].encoding, EncodingRequest::Encode(200_000));
+        assert_eq!(limited[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(200_000).unwrap()));
         assert_eq!(limited[1].encoding, EncodingRequest::Paused);
         assert!(
             demands(&source, Uuid::nil(), readers(), EncodingDemand::Paused, now)
@@ -935,7 +954,7 @@ mod tests {
             EncodingDemand::Limited(1),
             now,
         );
-        assert_eq!(local_low[0].encoding, EncodingRequest::Encode(1));
+        assert_eq!(local_low[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(1).unwrap()));
         assert_eq!(local_low[1].encoding, EncodingRequest::Paused);
         assert!(local_low[0].source.as_ref().unwrap().same(&successor));
         // Failure of a per-output encoding is not loss of a supplied RID.

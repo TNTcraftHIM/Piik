@@ -1,6 +1,6 @@
 //! One capture owns its encoders and source clocks, independently of its Outputs.
 use super::{
-    clock::SourceTime, packetizer::Packetizer, video::Video, H264Sps, Relay, Source, SourceFeed,
+    clock::SourceTime, packetizer::Packetizer, video::Video, Relay, Source, SourceFeed,
     SourceOrigin,
 };
 #[cfg(target_os = "windows")]
@@ -61,7 +61,7 @@ impl CaptureOutput {
 #[derive(Clone)]
 pub(crate) struct Control {
     video: VideoControl,
-    pub(crate) encoding: watch::Sender<Option<(VideoCodec, EncodingExecution)>>,
+    pub(crate) encoding: watch::Sender<Option<(VideoCodec, VideoCodecMode, EncodingExecution)>>,
     video_settings: watch::Sender<Settings>,
     video_requests: mpsc::Sender<VideoSettingsRequest>,
 }
@@ -191,6 +191,11 @@ impl Producer {
     pub fn settings(&self) -> Settings {
         self.control.settings()
     }
+    #[cfg(all(test, target_os = "windows"))]
+    pub(crate) fn observe_demands(&self) -> watch::Receiver<Vec<VideoDemand>> {
+        self.demands.subscribe()
+    }
+
     pub fn set_demands(&self, next: Vec<VideoDemand>) {
         self.demands.send_if_modified(|current| {
             if *current == next {
@@ -435,16 +440,18 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     #[cfg(target_os = "windows")]
-    pub(crate) fn selected_video(publication: Uuid) -> Result<Producer> {
+    pub(crate) fn selected_video(publication: Uuid, mode: VideoCodecMode) -> Result<Producer> {
         let frames = crate::capture::Frames::new(crate::capture::FrameTiming::Source)?;
         let epoch = Instant::now();
         let feed = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
         let codec = RtpCodec { mime_type: "video/VP8".into(), clock_rate: 90000, ..Default::default() };
         feed.set_codec(codec)?;
         let video = Uuid::new_v4();
-        let source = Source { id: video, publication_id: publication, origin: SourceOrigin::Local,
+        let family = VideoCodec::Vp8;
+        let execution = EncodingExecution::Auto;
+        let source = Source { id: video, publication_id: publication, origin: SourceOrigin::Capture(mode.candidates(family, execution).into()),
             kind: MediaKind::Video, layers: None, feed: SourceFeed::Video(feed) };
-        let control = Control { video: frames.control(), encoding: watch::channel(Some((VideoCodec::Vp8, EncodingExecution::Auto))).0,
+        let control = Control { video: frames.control(), encoding: watch::channel(Some((family, mode, execution))).0,
             video_settings: watch::channel(Settings { width: 640, height: 360, fps: 30, bitrate: 1_000_000,
                 degradation_preference: crate::capture::DegradationPreference::Balanced }).0, video_requests: mpsc::channel(1).0 };
         let stopping = control.clone();
