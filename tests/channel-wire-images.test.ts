@@ -279,11 +279,13 @@ it("reads what an owner stored beyond today's limits, and still refuses a wrong 
     paused: false, audience: [], directLimit: 0, source: { kind: "screen", name: room.name }, title: room.name };
   expect(snapshotSchema.parse({ ...state, publications: [screen] }).publications[0]).toEqual(screen);
   expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, rooms: [{ ...room, relayCapacity: coreLimits.U32_MAX + 1 }] } }).success).toBe(false);
-  const reserved = { ...room, voiceBitrate: 1, relayCapacity: null };
-  expect(snapshotSchema.parse({ ...state, channel: { ...state.channel, rooms: [reserved] } }))
-    .toMatchObject({ channel: { rooms: [{ voiceBitrate: 1, relayCapacity: null }] } });
-  expect(decode(new ChannelEventDecoder(), { type: "reply", requestId: "create", result: { type: "room_created", room: reserved } }))
-    .toHaveProperty("result.room.relayCapacity", null);
+  for (const relayCapacity of [0, null]) {
+    const reserved = { ...room, voiceBitrate: 1, relayCapacity };
+    expect(snapshotSchema.parse({ ...state, channel: { ...state.channel, rooms: [reserved] } }))
+      .toMatchObject({ channel: { rooms: [{ voiceBitrate: 1, relayCapacity }] } });
+    expect(decode(new ChannelEventDecoder(), { type: "reply", requestId: "create", result: { type: "room_created", room: reserved } }))
+      .toHaveProperty("result.room.relayCapacity", relayCapacity);
+  }
   expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, rooms: [{ ...room, relayCapacity: "many" }] } }).success).toBe(false);
 });
 
