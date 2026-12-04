@@ -329,8 +329,8 @@ are running now.
   could not be removed (nobody waits for the scavenger, and the next open
   runs it again); diagnostic field names past 128 units (no report comes
   out wrong); an `IncompleteReleaseLookup` carrying a partial notice and an
-  `error` on the hook that no caller read; four tests whose only content
-  was that a limit is gone.
+  `error` on the hook that no caller read; three tests and a changed
+  fixture whose only content was that a limit is gone.
 - Recorded decisions the entries question, left: the two 8,192 input
   backlogs that close a route, the 4 MiB history window, a custom sound's
   size and length, the overlay's counts and ranges, the gain's 200%, the
@@ -344,6 +344,6 @@ are running now.
 
 ## Mine
 
-- The design of section 1, to the owner in plain words.
+- The sweep's remaining slices, as commits when each is done.
 - The surfaces still to render, one family at a time.
 - What you send back.
