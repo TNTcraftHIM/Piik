@@ -233,7 +233,8 @@ Browser readings around an admission, each a single run:
   baseline.
 - At 1 Mbit/s the incumbent held 10 fps through admission and removal while the
   two viewers used about 388 kbit/s, yet the carrier's target fell from 2.429
-  to 0.627 Mbit/s. Target reduction alone would reject a healthy trial.
+  to 0.627 Mbit/s. Target reduction did not establish a cadence failure;
+  this run did not measure image fidelity.
 
 A pooled carrier's 16×16 frame size described the carrier, not the received
 picture. A per-flow comparison therefore keeps the selected representation,
@@ -256,6 +257,16 @@ runs. With 640x360 and 320x180 offered at 600 kbit/s, the incumbent kept
 22.3 frames/s and was allocation-limited in 36 of 50 samples, yet its lowest
 representation never exceeded the pair estimate: that reading missed the
 newcomer's adaptation. Its predictive value across workloads remains open.
+
+A separate matched control at `731582de8` kept one Native VP8 source and one
+Chrome viewer on a 12-Mbit/s local path. Reducing the encoder target from
+900 to 225 kbit/s preserved 640×360, about 30 presented frames/s and zero
+new freezes or reported drops. All twenty matched post-change source frames
+nevertheless lost fidelity: median paired luma SSIM fell by 0.02514 and PSNR
+by 12.14 dB, while paired pre-change differences were zero. Actual received
+rate changed from 311.0 to 250.8 kbit/s and median encoder QP from 4 to 30.
+This single synthetic source demonstrates a size/cadence blind spot; it does
+not provide a perceptual threshold or attribute impairment to an added viewer.
 
 ## Room Writer Turn Cost
 

@@ -62,6 +62,15 @@ parent's resource is their cause; that distinction already stands in ADR-0018.
 The granted representation also needs a stable reference through the trial,
 rather than treating a newly reduced grant as proof that the old goal held.
 
+The matched quantization control now demonstrates that blind spot. One Native
+VP8 source and one Chrome viewer stayed at 640×360 and 30 fps, with no new
+freezes or reported drops. After the target changed from 900 to 225 kbit/s,
+all twenty matched post-change frames lost fidelity (paired median SSIM
+−0.02514, PSNR −12.14 dB); pre-change differences were zero. Actual receive
+rate was 311.0 → 250.8 kbit/s and median QP 4 → 30. This is one synthetic
+source, not a perceptual threshold. The four admission/network controls are
+running separately; no controller or 90% rule follows automatically.
+
 The direct socket records WouldBlock in its existing bounded summary before
 returning (`34cf08680`). `833db2201` adds separate TURN permission-capacity,
 service-UDP-backpressure and service-stream-capacity counters under that same
