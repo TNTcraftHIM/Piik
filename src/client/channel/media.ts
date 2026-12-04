@@ -412,7 +412,7 @@ export class ChannelMedia {
   private preparePicture(pairId: string, binding: Av1PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, pt: number): boolean {
     const peer = this.peers.get(pairId), floor = peer?.inputs.get(binding.flowId);
     const flow = peer?.plan.incoming.find(f => f.id === binding.flowId && f.selected);
-    if (!peer || !floor?.ready || !flow || !this.subscriptions.includes(flow.publicationId)
+    if (!peer || !floor?.video || floor.failed || !flow || !this.subscriptions.includes(flow.publicationId)
       || this.publications.find(p => p.id === flow.publicationId)?.paused
       || [...this.peerRuntimes()].some(p => p.plan.outgoing.some(f => f.inputFlowId === flow.id))
       || peer.plan.incoming.some(f => f.publicationId === flow.publicationId && !f.selected)

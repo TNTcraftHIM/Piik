@@ -8871,6 +8871,41 @@ async function receiveScreen(fixture: Awaited<ReturnType<typeof screenFixture>>,
   fixture.pc.ontrack?.({ streams: [stream] });
 }
 
+test("a bound floor can accept an AV1 trial before its first decode proof", async () => {
+  const fixture = await screenFixture();
+  const { media, session, state, pc, sent } = fixture;
+  const format = { mimeType: "video/AV1", clockRate: 90000, payloadType: 45 };
+  vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [format] }) });
+  state.subscriptions = ["screen"];
+  media.update("a", state);
+  const floor = remoteStream("floor", [remoteTrack("video")]);
+  const trial = remoteStream("trial", [remoteTrack("video")]);
+  const pending = Promise.withResolvers<RTCStatsReport>();
+  const floorReceiver = { track: floor.getVideoTracks()[0], getStats: () => pending.promise } as RTCRtpReceiver;
+  const trialReceiver = { track: trial.getVideoTracks()[0], getStats: async () => decodedReport(0),
+    getParameters: () => ({ codecs: [format] }) } as RTCRtpReceiver;
+  try {
+    pc.receivers = [floorReceiver, trialReceiver];
+    await receiveScreen(fixture, floor);
+    const tx = { mid: "trial-mid", receiver: trialReceiver, currentDirection: "recvonly", setCodecPreferences: vi.fn() };
+    vi.spyOn(pc, "getTransceivers").mockReturnValue([tx as unknown as RoomPeerConnection["transceivers"][number]]);
+    const receive = pc.setRemoteDescription.bind(pc);
+    vi.spyOn(pc, "setRemoteDescription").mockImplementationOnce(async description => {
+      await receive(description);
+      pc.ontrack?.({ streams: [trial] });
+    });
+    const exchangeId = crypto.randomUUID();
+    const binding = { flowId: "screen-flow", streamId: trial.id, exchangeId };
+    media.signal("pair", { exchangeId, description: { type: "offer", sdp: "trial" },
+      tracks: [{ flowId: binding.flowId, streamId: floor.id }], picture: { ...binding, state: "offered" } });
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({
+      type: "signal", payload: expect.objectContaining({ picture: { ...binding, state: "accepted" } }),
+    })));
+    expect(sent.some(cmd => cmd.type === "flow_state" && cmd.state === "decoded")).toBe(false);
+    expect(sent.some(cmd => cmd.type === "signal" && cmd.payload.picture?.state === "presented")).toBe(false);
+  } finally { pending.resolve(decodedReport(1)); media.reset(); session.close(); }
+});
+
 test("screen peer names distinguish a person's other endpoint, the hosted writer and an unknown endpoint", async () => {
   const { session } = await setup(1000, false);
   try {
