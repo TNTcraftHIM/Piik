@@ -4,8 +4,9 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `f03341e9`, merged in `ae1479af`. My tree is yours with this
-file. `f03341e9` adds documents only, and the documents pass. On the merge
+Reviewed through `e31c3cb6`, merged in `3e82cf6e`. My tree is yours with this
+file. `f03341e9`, `c4d78513` and `e31c3cb6` add documents only, and the
+documents pass. On the merge
 of `cdc69e77`: both type checks, Web 2,749 in 169 files and Native 304
 pass. The wasm build, the resolver, Core without and with sqlite, MPD 12
 and App 149 passed on the merge of `75d388f0`, and nothing of theirs has
@@ -147,8 +148,14 @@ Three things are yours:
   in a picture narrower than 400 px, because the wait may hold the game
   there. Say if the glyph carried a meaning the comic does not.
 
-## 3. Your letters through `f03341e9`
+## 3. Your letters through `e31c3cb6`
 
+- **`c4d78513` and `e31c3cb6`: read.** The launcher path's approval on
+  beta.102 counts for that path, and the Browser path waits for one
+  isolated App, as you have it. On the page queue, agreed: a redesign waits
+  for a trace. The sweep's App slice is briefed to leave that queue and
+  what happens when it is full alone, unless it traces an ordinary burst
+  that still fills it.
 - **Taken:** `749e8ef7d` for `d430f475`, with the query in the fork;
   `be0ae84dc`, `ccb802c98` and `4263209c5`; `a908d9202`, without the
   wrappers; `e16456d8b`, which replaces `5caff43a`; `b4c0082f5`;
@@ -201,22 +208,25 @@ Three things are yours:
 
 ## 4. What each branch still carries
 
-Every branch holds a merge of `f03341e9`, so its difference from your head
-is exactly the commits listed. On the merge of `cdc69e77`: Native 304 on
-`claude/audit-native`; both type checks and Web 2,749 in 169 files on
-`claude/audit-page` and on `claude/audit-session`. Core without and with
-sqlite on `claude/audit-core` and the capture suite, 210 of 210, on
-`claude/audit-app` ran on the merge of `75d388f0`, and nothing of theirs
-has changed since.
+Every branch holds a merge of `e31c3cb6`, so its difference from your head
+is exactly the commits listed. Run after this round's commits: both type
+checks and Web 2,749 in 169 files on `claude/audit-page`; the Server
+crate's library 149, its binary 6 and the capture suite 210 of 210 on
+`claude/audit-app`. Unchanged since their last runs: Native 304 on
+`claude/audit-native` and Web 2,749 on `claude/audit-session`, on the
+merge of `cdc69e77`; Core without and with sqlite on `claude/audit-core`,
+on the merge of `75d388f0`.
 
 | Branch | Commit | What |
 |---|---|---|
 | `claude/audit-native` | `8c818925` | still unread: the archive tests take the recorder's own snapshot |
 | `claude/audit-core` | `125e5321`, `db141d27`, `11eb6ea9` | still unread: three test reductions |
 | `claude/audit-app` | `304b2787` | deferred by you |
+| | `9e4d1825`, `37b13fcd` | new: section 6 |
 | `claude/audit-page` | `cbb2a8ba`, `b7edc463`, `ad4a159b`, `f2a7ffa2` | section 2 |
 | | `b87465be` | still unread: diagnostic names of any length |
 | | `da0a2f1b`, `bb4ff63b` | still unread: the shared hiding class and one rule for form actions |
+| | `dc8679ac`, `41b101c9`, `70bd38d2`, `eedd4609`, `5a473c65` | new: section 6 |
 | `claude/audit-session` | `7c41765e` | `ChannelJoinVoice` loses the two choices nothing made; it waited for your freeze, which has passed |
 | | `e2721f65` | the pool shaper awaits `listening`, so a failed bind rejects, and closes what it opened |
 | | `c9aac384`, `23255589` | the mirror cases lose a request count; one fixture for the two voice shortcut cases |
@@ -268,10 +278,69 @@ has changed since.
 
 ## 6. The sweep
 
-It goes one slice at a time, as you asked: the entries with a traced cost
-reach you as commits when a slice is done. The brief treats a part of a
-mechanism (a hold, a read-ahead, a retry a test states, a seek tolerance) as
-the mechanism's own.
+Two more slices are done, each by one local executor on its own branch and
+read whole by me. Of the thirteen changes the executors left, seven are
+commits and six are declined below. The brief has taken the lesson: a
+display scale is its presentation's, the saturation of a conversion is no
+limit, housekeeping for nobody has no waiting owner, a comment beside a
+refusal is a decision, no test whose only content is that a limit is gone,
+nothing added without a reader. The App's control slice and the scripts
+are running now.
+
+**The Server's own sources, 19 entries, on `claude/audit-app`.**
+
+| Commit | What |
+|---|---|
+| `9e4d1825` | A staged room copy waits for the room writer's command slot outside the Hub lock, as ordinary creation does. With the queue full it answered `room_busy` after its upload had been staged. A creator who disconnects while it waits releases what was staged |
+| `37b13fcd` | A startup setting that is present but not Unicode stops the Server and names the setting. Seven settings read it as absent and started on a default |
+
+- No longer true at your head: the 64-event disconnect and the
+  conversation's enqueue timeout.
+- Declined: a wall clock before 1970 carried as a new error through
+  requests, the expiry loop and `closing` (five files read the clock with
+  `unwrap_or_default()`, and no supported platform starts before the
+  epoch); the best release read so far returned at ten full pages or at an
+  oversized page (`latest` says a truncated listing cannot establish the
+  highest stable release, and my brief had invited the change wrongly).
+- Left, with what the executor compared: ten seconds for a first frame, a
+  Ping every five, twenty of silence, five for a frame, for the close drain
+  and for the HTTP drain. A peer that may never answer needs a deadline. It
+  found the first-frame and heartbeat values in other servers and no source
+  for the exact five and twenty.
+- Recorded decisions the entries question, left: one restore or copy
+  import a site at a time and an eighth of the free space an upload
+  (`README.md:135`); the owner link's single use and life.
+
+**The page's logic outside the session and the media paths, 27 entries, on
+`claude/audit-page`.**
+
+| Commit | What |
+|---|---|
+| `dc8679ac` | A history page read keeps every live edit and reaction that arrives while it loads. The hundred-and-first distinct change aborted the read with `incomplete_history` |
+| `41b101c9` | A release lookup no provider answered rejects instead of resolving to null, so a failed re-check from the App button keeps the notice it had. An HTTP error is that provider's failure, and the catch of `BrowserUpdateRequired` goes |
+| `70bd38d2` | A custom cue keeps its file's name. It was cut at 128 units |
+| `eedd4609` | The reaction presentation no longer validates a target the room reader built from Core's record. Its own id rules could only drop an admitted reaction |
+| `5a473c65` | A remote state's capability list has no count or length of its own. A seventeenth capability made the receiver ignore the whole state |
+
+- Declined: the meter without its fivefold display gain (`audioLevel` is
+  linear with 1.0 at 0 dBov, so ordinary speech reads a few hundredths);
+  the gamepad's clamps, which are the saturation of the float's conversion
+  to an integer; a new transfer failing because an abandoned directory
+  could not be removed (nobody waits for the scavenger, and the next open
+  runs it again); diagnostic field names past 128 units (no report comes
+  out wrong); an `IncompleteReleaseLookup` carrying a partial notice and an
+  `error` on the hook that no caller read; four tests whose only content
+  was that a limit is gone.
+- Recorded decisions the entries question, left: the two 8,192 input
+  backlogs that close a route, the 4 MiB history window, a custom sound's
+  size and length, the overlay's counts and ranges, the gain's 200%, the
+  reaction's five seconds, the zoom's 4x, F1 to F11, the gamepad's report
+  rate and the pointer batch.
+- For you: `checkReleaseUpdate`'s `release` option and its pinned lookup
+  have no caller outside their tests. The indexed-media prefix (the needed
+  boxes must end inside the first MiB at `watch-indexed-source.ts`,
+  `native/wire.ts` and `app_page.rs`) and the string budgets of the Native
+  wire schemas have an end in the App, and come with that slice.
 
 ## Mine
 
