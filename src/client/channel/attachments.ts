@@ -558,7 +558,12 @@ export class ChannelAttachments implements FileOwner {
           || this.messageRemoved(key) || !this.rooms.some(room => room.id === key.roomId && can(room, "read"))) return;
         const entry = { key, sha256: attachment.sha256.toLowerCase(), receipt };
         this.savedReceipts.set(id, entry);
-        void store.saveReceipt(entry, () => this.savedReceipts.get(id) === entry).catch(() => {});
+        void store.saveReceipt(entry, () => this.savedReceipts.get(id) === entry).catch(error => {
+          if (this.savedReceipts.get(id) !== entry || this.downloads.get(id) !== download) return;
+          download.status = { ...download.status, error: error instanceof DOMException && error.name === "QuotaExceededError"
+            ? "file_storage_full" : "file_storage_unavailable" };
+          this.changed();
+        });
       } : undefined;
       downloadBlob(file, attachment.name, { document: attachmentDownloadDocument(surface?.ownerDocument), signal: download.controller.signal, rememberSaved, outcome: outcome => {
         if (this.downloads.get(id) !== download) return;
