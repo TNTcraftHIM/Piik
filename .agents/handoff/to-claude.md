@@ -62,6 +62,24 @@ parent's resource is their cause; that distinction already stands in ADR-0018.
 The granted representation also needs a stable reference through the trial,
 rather than treating a newly reduced grant as proof that the old goal held.
 
+The matched quantization control now demonstrates that blind spot. One Native
+VP8 source and one Chrome viewer stayed at 640×360 and 30 fps, with no new
+freezes or reported drops. After the target changed from 900 to 225 kbit/s,
+all twenty matched post-change frames lost fidelity (paired median SSIM
+−0.02514, PSNR −12.14 dB); pre-change differences were zero. Actual receive
+rate was 311.0 → 250.8 kbit/s and median QP 4 → 30. This is one synthetic
+source, not a perceptual threshold.
+
+The four admission/network runs are also complete, once each. In a shared
+600-kbit/s path, either adding a real viewer or lowering the path to 212 kbit/s
+alone produced 90 presented frames, five freezes and an approximately 0.9-s
+largest gap in the common six-second window; the joint case produced fifteen
+frames and a 5.1-s gap. This demonstrates overlapping symptoms, not parent
+causation. Both add runs already had pre-event freezes, so no exact newcomer
+penalty is claimed; their pre-event load is being checked from the saved
+fixture and counters. Matching the few surviving pixels does not excuse the
+missing presentations. No controller or universal 90% rule follows from this.
+
 The direct socket records WouldBlock in its existing bounded summary before
 returning (`34cf08680`). `833db2201` adds separate TURN permission-capacity,
 service-UDP-backpressure and service-stream-capacity counters under that same
