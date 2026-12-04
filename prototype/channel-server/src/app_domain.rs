@@ -210,9 +210,7 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
                 state["detail"] = json!(failure.detail);
             }
         }
-    }
-    // A temporary public address can be on its way, there, or gone while its site runs.
-    if let Some(launch) = app.launch.lock().await.as_ref() {
+        // A temporary public address can be on its way, there, or gone while its site runs.
         if let Some(address) = &*launch.address.borrow() {
             state["invitation"] = match address {
                 tunnel::Address::Published { origin, reachable } =>
@@ -690,6 +688,7 @@ async fn run(
         None => service.await,
     };
     if let Some(link) = link {
+        address_state.send_replace(None);
         link.close().await;
     }
     domain_result
@@ -922,6 +921,29 @@ mod tests {
         app.launch.lock().await.take().unwrap().close().await;
         assert!(app.registry.lock().await.local.is_none());
         assert_eq!(ask("replace").await.0, StatusCode::CONFLICT, "no site, nothing to replace");
+    }
+
+    #[tokio::test]
+    async fn retiring_a_published_site_clears_its_launcher_invitation() {
+        use super::super::tunnel::stand_in;
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("index.html"), "Piik").unwrap();
+        let programs = tempfile::tempdir().unwrap();
+        let program = stand_in::create(programs.path(), "retiring");
+        let app = fixture_app(data.path(), program);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = NonZeroU16::new(listener.local_addr().unwrap().port());
+        drop(listener);
+        let mut progress = begin_probing(&app, Request {
+            mode: Mode::Link, port, lan_address: None, language: None, public_origin: None,
+        }, Arc::new(|_| Box::pin(async { true }))).await.unwrap();
+        let mut address = app.launch.lock().await.as_ref().unwrap().address.clone();
+        address.wait_for(|address| matches!(address, Some(tunnel::Address::Published { .. }))).await.unwrap();
+        app.launch.lock().await.as_ref().unwrap().stop.send_replace(true);
+        while progress.changed().await.is_ok() {}
+        let mut state = json!({});
+        describe(&app, &mut state).await.unwrap();
+        assert!(state.get("invitation").is_none(), "{state}");
     }
 
     #[tokio::test]
