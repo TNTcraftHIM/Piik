@@ -279,9 +279,13 @@ pub enum TargetKind {
 pub enum VideoCodec {
     H264,
     Vp8,
+    #[cfg(all(windows, feature = "capture"))]
+    Av1,
 }
 impl VideoCodec {
     pub const fn supported(self) -> bool {
+        #[cfg(all(windows, feature = "capture"))]
+        if matches!(self, Self::Av1) {return false;} // Only an adapter-bound enumeration may nominate AV1.
         cfg!(feature = "capture")
             && (matches!(self, Self::H264)
                 || cfg!(any(target_os = "windows", target_os = "android")))
@@ -298,7 +302,7 @@ impl VideoCodec {
     /// Constrain this encoder's fitted output format. Source-timed transcodes supply
     /// None because their nominal FPS is a decoder hint, not a capture request.
     fn encoding_settings(self, requested: Settings, capture_fps: Option<u32>) -> (Settings, Option<u32>) {
-        if self == Self::Vp8 {
+        if self != Self::H264 {
             return (requested, capture_fps);
         }
         let limits = h264_reader::nal::sps::Level::L5_2.limits().unwrap();

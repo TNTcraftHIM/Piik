@@ -12,6 +12,21 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
 
+fn source_candidates(capture: &Capture, mode: VideoCodecMode, baseline: VideoCodec, execution: EncodingExecution) -> Arc<[VideoCodec]> {
+    let candidates = mode.candidates(baseline, execution);
+    #[cfg(target_os = "windows")]
+    let candidates = {
+        let mut candidates = candidates;
+        if mode == VideoCodecMode::Auto && execution == EncodingExecution::Auto && capture.has_av1_encoder() {
+            candidates.push(VideoCodec::Av1);
+        }
+        candidates
+    };
+    #[cfg(not(target_os = "windows"))]
+    let _ = capture;
+    candidates.into()
+}
+
 struct Prepared {
     encoding: Encoding,
     first: crate::EncodedFrame,
@@ -199,7 +214,7 @@ pub(super) async fn run(
         layers.insert("h".into(), frames.clone());
         install_lower(encodings, codec, &layers, &low, encode(&capture, settings.lower_layer(), codec, execution));
         let source = Source {
-            id: source_id, publication_id, origin: SourceOrigin::Capture(mode.candidates(codec, execution).into()), kind: MediaKind::Video,
+            id: source_id, publication_id, origin: SourceOrigin::Capture(source_candidates(&capture, mode, codec, execution)), kind: MediaKind::Video,
             layers: Some(layers.clone()),
             feed: SourceFeed::Video(frames.clone()),
         };
@@ -269,7 +284,14 @@ pub(super) async fn run(
                     let family_changed = codec != next_codec;
                     let encoding_changed = family_changed || execution != next_execution || mode != next_mode;
                     let next = demands.borrow().clone();
-                    let candidates: Arc<[VideoCodec]> = next_mode.candidates(next_codec, next_execution).into();
+                    let candidates: Arc<[VideoCodec]> = if encoding_changed {
+                        source_candidates(&capture, next_mode, next_codec, next_execution)
+                    } else {
+                        match &published_source.borrow().as_ref().unwrap().origin {
+                            SourceOrigin::Capture(formats) => formats.clone(),
+                            _ => unreachable!("local raw capture"),
+                        }
+                    };
                     if encoding_changed && !accepts_replacement(&next, &target, prepared_low.as_ref().map(|_| &next_low), &candidates) {
                         let _ = stop(prepared.encoding).await;
                         let _ = request.result.send(Err(anyhow!("capture_codec_not_negotiated")));

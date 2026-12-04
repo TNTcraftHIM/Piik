@@ -9,7 +9,7 @@ import { debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
 import { applyVideoCodecPreference, matchesVideoCodec, switchableCodecPreferences, normalizeVideoOfferSdp, type BrowserVideoCodec, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
-import type { ChannelPublication, ChannelSignal } from "./protocol";
+import type { ChannelPublication, Av1PictureSignal, ChannelSignal } from "./protocol";
 import { DEFAULT_ROOM_VOICE_BITRATE } from "../../shared/core-limits";
 import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
 import { BrowserEncodingOutput, supportsBrowserEncoding } from "../media/browser-encoding-output";
@@ -80,6 +80,8 @@ interface TransportOptions {
   videoPool?: BrowserEncodingPool;
   send(payload: ChannelSignal): void;
   receive(flowId: string, stream: MediaStream): void;
+  picture?(binding: Av1PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, pt: number): boolean;
+  pictureRemoved?(binding: Av1PictureSignal, promoted: boolean): void;
   retire?(flowId: string): void;
   outgoingFailed?(flowId: string): void;
   connected(): void;
@@ -114,6 +116,7 @@ export class ChannelTransport {
   // The pair's life: aborted once by close(), and every wait on the platform ends with it.
   private readonly lifetime = new AbortController();
   private get closed(): boolean { return this.lifetime.signal.aborted; }
+  private remotePicture?: Av1PictureSignal;
   private established = false;
   private releaseDebug: () => void;
   private rooms = new Set<string>();
@@ -1020,6 +1023,9 @@ export class ChannelTransport {
         if (this.ignoreOffer) return;
         const previousIds = this.remoteIds;
         const offered = this.pendingOffer;
+        const picture = description.type === "offer" && payload.picture?.state === "offered"
+          && payload.picture.exchangeId === payload.exchangeId ? payload.picture : undefined;
+        const oldPicture = this.remotePicture;
         const remoteIds = new Map((payload.tracks ?? []).map(track => [track.streamId, track.flowId]));
         const flows = new Set(remoteIds.values());
         const added = [...flows].filter(id => !this.frameBaselines.has(id));
@@ -1044,6 +1050,10 @@ export class ChannelTransport {
           if (sdp) this.replayCandidates?.(sdp, true);
         }
         if (description.type === "offer" || description.type === "answer") this.pendingOffer = null;
+        if (oldPicture && (oldPicture.streamId !== picture?.streamId || oldPicture.exchangeId !== picture?.exchangeId)) {
+          this.remotePicture = undefined;
+          this.options.pictureRemoved?.(oldPicture, remoteIds.get(oldPicture.streamId) === oldPicture.flowId);
+        }
         for (const [streamId, stream] of this.receiving) {
           const flowId = this.remoteIds.get(streamId);
           if (flowId) this.options.receive(flowId, stream);
@@ -1057,9 +1067,27 @@ export class ChannelTransport {
         if (description.type === "offer") {
           const senders = new Map([...this.sending.values()].flatMap(output => output.senders.map(({ sender }) => [sender, sender.track] as const)));
           const tracks = this.outgoingTracks();
+          let accepted: Av1PictureSignal | undefined;
+          if (picture && [...remoteIds].some(([stream,flow]) => flow === picture.flowId && stream !== picture.streamId)) {
+            const stream = this.receiving.get(picture.streamId), video = stream?.getVideoTracks()[0];
+            const transceiver = video && this.pc.getTransceivers().find(item => item.receiver.track === video);
+            const codecs = RTCRtpReceiver.getCapabilities?.("video")?.codecs.filter(c => c.mimeType.toLowerCase() === "video/av1");
+            if (stream && transceiver?.mid && codecs?.length && this.options.picture) {
+              try { transceiver.setCodecPreferences(codecs); } catch { /* Candidate participation is optional. */ }
+            }
+          }
           const answer = await waitForConnectionOperation(this.lifetime.signal, () => this.pc.createAnswer());
           await waitForConnectionOperation(this.lifetime.signal, () => this.pc.setLocalDescription(preferOpusStereoReceive(answer)));
-          if (!this.closed) { this.confirmSenders(senders); this.sendDescription(senders, tracks, payload.exchangeId!); }
+          if (!this.closed && picture && [...remoteIds.values()].includes(picture.flowId)) {
+            const stream = this.receiving.get(picture.streamId), track = stream?.getVideoTracks()[0];
+            const tr = track && this.pc.getTransceivers().find(t => t.receiver.track === track);
+            const format = tr?.receiver.getParameters().codecs.find(c => c.mimeType.toLowerCase() === "video/av1");
+            if (stream && tr?.mid && format && tr.currentDirection === "recvonly" && this.options.picture?.(picture, stream, tr.receiver, tr.mid, format.payloadType)) {
+              this.remotePicture = picture;
+              accepted = { ...picture, state: "accepted" };
+            }
+          }
+          if (!this.closed) { this.confirmSenders(senders); this.sendDescription(senders, tracks, payload.exchangeId!, accepted); }
           this.offerChangedTracks(tracks);
         } else this.offerChangedTracks(offered!.payload.tracks!);
       } else if (payload.candidate && !this.ignoreOffer) {
@@ -1116,10 +1144,10 @@ export class ChannelTransport {
       previous.flowId === track.flowId && previous.streamId === track.streamId))) this.offer();
   }
 
-  private sendDescription(senders: Map<RTCRtpSender, MediaStreamTrack | null>, tracks: NonNullable<ChannelSignal["tracks"]>, exchangeId: string = crypto.randomUUID()): void {
+  private sendDescription(senders: Map<RTCRtpSender, MediaStreamTrack | null>, tracks: NonNullable<ChannelSignal["tracks"]>, exchangeId: string = crypto.randomUUID(), picture?: Av1PictureSignal): void {
     const description = this.pc.localDescription;
     if (!description || (description.type !== "offer" && description.type !== "answer")) return;
-    const payload = { exchangeId, description: { type: description.type, sdp: description.sdp }, tracks };
+    const payload = { exchangeId, ...(picture && {picture}), description: { type: description.type, sdp: description.sdp }, tracks };
     if (description.type === "offer") this.pendingOffer = { payload, senders };
     else if (description.type === "answer") this.answer = payload;
     this.replayDescription(payload, description.type === "answer");

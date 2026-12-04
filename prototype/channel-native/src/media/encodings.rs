@@ -289,7 +289,10 @@ impl Encodings {
             keep
         });
         for d in next {
-            self.inputs.insert(d.key(), d.input.clone());
+            let key=d.key();
+            if self.inputs.insert(key,d.input.clone()).is_none() || !matches!(d.encoding, EncodingRequest::Encode(..)) {
+                if let Some(input)=d.input.upgrade() { input.reset_format_rejection(); }
+            }
         }
         let mut failed = Vec::new();
         for demand in next
@@ -455,7 +458,10 @@ pub(crate) fn select(demand: &VideoDemand, video: &Video, required: bool) -> boo
     let Some(input) = demand.input.upgrade() else {
         return false;
     };
-    if input.select(video, required).is_err() {
+    let selection = if required && !demand.codecs.is_empty() {
+        input.select_encoded(video, demand)
+    } else { input.select(video, required) };
+    if selection.is_err() {
         return false;
     }
     input.set_active(true);
@@ -471,6 +477,8 @@ pub(super) fn first_codec(codec: VideoCodec, frame: &crate::EncodedFrame) -> Res
         "capture encoding did not start independently"
     );
     match codec {
+        #[cfg(all(windows, feature = "capture"))]
+        VideoCodec::Av1 => Ok(super::av1::independent_format(&frame.bytes)?.rtp()),
         VideoCodec::H264 => H264Sps::initial_codec(&frame.bytes),
         VideoCodec::Vp8 => {
             anyhow::ensure!(super::incoming::vp8_keyframe_dimensions(&frame.bytes).is_some(), "invalid initial VP8 keyframe");
@@ -498,9 +506,12 @@ fn pump(
                             let frame = frame?;
                             if video.codec().is_none() {
                                 let actual = first_codec(codec, &frame)?;
-                                anyhow::ensure!(super::compatible(&actual, &codec.matching_format()),
+                                anyhow::ensure!(codec.accepts_actual(&actual),
                                     "encoder produced a different format than requested");
                                 video.set_codec(actual)?;
+                            } else if frame.keyframe && video.codec().is_some_and(|c| c.mime_type.eq_ignore_ascii_case("video/AV1")) {
+                                let actual = first_codec(codec, &frame)?;
+                                anyhow::ensure!(video.codec() == Some(&actual), "AV1 format changed on the existing representation");
                             } else if codec == VideoCodec::H264 {
                                 sps.access_unit(&frame.bytes)?;
                                 if let Some(actual) = sps.codec() { video.set_codec(actual)?; }

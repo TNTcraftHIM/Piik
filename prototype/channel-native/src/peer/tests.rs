@@ -580,6 +580,7 @@ async fn pending_udp_preparation_keeps_the_latest_plan_and_retires_with_its_leas
     let task = pending.task.id();
     let retired = pending.task.abort_handle();
     let early = Signal {
+        picture: None,
         udp: None,
         resync: Some(true),
         exchange_id: None,

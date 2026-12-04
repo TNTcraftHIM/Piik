@@ -341,8 +341,16 @@ function mediaRecord(
 export function decodedVideoFrameSamples(
   report: RTCStatsReport,
   selector: StatsMediaSelector | null = null,
+  expected?: { mid: string; mimeType: string; payloadType: number },
 ): Array<{ id: string; framesDecoded: number | null }> {
-  return mediaRecords(report, "receive", selector).map(record => ({
+  const samples = mediaRecords(report, "receive", selector);
+  const accepted = expected ? samples.filter(record => {
+    const codec = linkedMediaCodec(report, record, transportRecord(report, record), "video");
+    return stringValue(record, "mid") === expected.mid
+      && stringValue(codec, "mimeType")?.toLowerCase() === expected.mimeType.toLowerCase()
+      && numberValue(codec, "payloadType") === expected.payloadType;
+  }) : samples;
+  return accepted.map(record => ({
     id: record.id, framesDecoded: numberValue(record, "framesDecoded"),
   }));
 }

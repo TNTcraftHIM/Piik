@@ -278,6 +278,7 @@ async fn actual_vp8_then_h264_on_the_same_ssrc_replaces_only_video_format() -> R
             .signal(
                 pair,
                 Signal {
+                    picture: None,
                     udp: None,
                     description: Some(Description {
                         kind,

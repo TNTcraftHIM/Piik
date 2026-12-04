@@ -304,6 +304,18 @@ impl Channel {
                         payload.udp = Some(UdpSignal::Unavailable {});
                     }
                 }
+                if let Some(picture) = &payload.picture {
+                    let authorized = self.transports.flow(pair_id, picture.flow_id).is_some_and(|flow| {
+                        flow.selected && match picture.state {
+                            crate::wire::PictureState::Offered => flow.sender == session_id,
+                            _ => flow.receiver == session_id,
+                        }
+                    });
+                    if !authorized {
+                        if payload.description.is_none() { return Ok(Outcome { events, broadcast, checkpoint, leave:false, replies:Vec::new() }); }
+                        payload.picture = None;
+                    }
+                }
                 if let Some(tracks) = &mut payload.tracks {
                     // Retired media cannot bind a stream, but must not discard
                     // an in-flight SDP exchange for this still-admitted pair.

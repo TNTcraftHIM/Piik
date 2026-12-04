@@ -11,7 +11,7 @@ const PAUSED: VideoAllocation = VideoAllocation {
 pub(super) struct BandwidthPlan {
     pub waiting: HashSet<Uuid>,
     pub rejected: HashSet<Uuid>,
-    video: HashMap<Uuid, VideoAllocation>,
+    pub(super) video: HashMap<Uuid, VideoAllocation>,
 }
 impl BandwidthPlan {
     /// An optional flow that does not fit ends its trial or waits to start one.
@@ -66,7 +66,7 @@ impl Driver {
                     Some(rate) => known_desired += rate,
                     None => unresolved = true,
                 };
-                let requests = pair
+                let mut requests = pair
                     .plan
                     .outgoing
                     .iter()
@@ -180,6 +180,26 @@ impl Driver {
                         }
                     })
                     .collect::<Vec<_>>();
+                #[cfg(all(windows, feature = "av1-picture-trial"))]
+                {
+                    // Price the unstarted picture using the existing optional-media allocator.
+                    // Use the incumbent Output ID for preflight only. No worker is acquired here.
+                    let picture = if let Some(trial) = &pair.picture {
+                        Some((trial.flow, trial.output.id, trial.accepted))
+                    } else {
+                        super::picture::picture_slot(pair,&self.local_producers,&self.publications)
+                            .map(|(flow,slot)|(flow,slot,false))
+                    };
+                    if let Some((flow,slot,started))=picture {
+                        if let Some(base)=requests.iter().find(|r|r.id==flow) {
+                            let ceiling=base.video.as_ref().and_then(|v|v.ceiling_bps);
+                            requests.push(Request { id:slot, selected:false, present:true,
+                                started, opaque_bps:0, measured:base.measured,
+                                video:Some(VideoRequest {full_bps:None,floor_bps:None,requires_conversion:true,
+                                    ceiling_bps:ceiling,stable:true}) });
+                        }
+                    }
+                }
                 // Sustain selected original supply with estimate-capped SDK padding.
                 // Preferred original supply and source intent remain independent of
                 // this output's current allocation and restricted transmit rate.
@@ -268,6 +288,8 @@ impl Driver {
 
     pub(super) async fn reconcile_encodings(&mut self) {
         let plans = self.bandwidth_plans(Instant::now());
+        #[cfg(all(windows,feature="av1-picture-trial"))]
+        self.update_pictures(&plans).await;
         let mut failed = Vec::new();
         for (id, pair) in &self.pairs {
             for (key, output) in &pair.outputs {
@@ -326,8 +348,9 @@ impl Driver {
         use crate::media::encodings::{self, VideoDemand};
         let mut demands: HashMap<Uuid, Vec<VideoDemand>> = HashMap::new();
         for (id, pair) in &self.pairs {
-            for (key, output) in &pair.outputs {
-                let Some(encoding) = plans[id].video.get(&key.0) else {
+            let carriers=pair.outputs.iter().map(|(key,output)|(key.0,output)).chain(pair.picture.iter().filter(|t|t.accepted).map(|t|(t.output.id,&t.output)));
+            for (request, output) in carriers {
+                let Some(encoding) = plans[id].video.get(&request) else {
                     continue;
                 };
                 if !self.has_video_producer(output.source) {

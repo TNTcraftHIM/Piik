@@ -1,4 +1,4 @@
-use super::Settings;
+use super::{Settings, VideoCodec};
 use anyhow::Result;
 use windows::Win32::{
     Media::MediaFoundation::*,
@@ -61,6 +61,15 @@ pub(super) fn h264_output(settings: Settings) -> Result<IMFMediaType> {
     }
 }
 
+pub(super) fn encoder_output(settings:Settings, codec:VideoCodec)->Result<IMFMediaType> {
+    if codec != VideoCodec::Av1 { return h264_output(settings); }
+    unsafe {
+        let output = media_type(&MFVideoFormat_AV1, settings)?;
+        output.SetUINT32(&MF_MT_AVG_BITRATE, settings.bitrate)?;
+        output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncAV1VProfile_Main_420_8.0 as u32)?;
+        Ok(output)
+    }
+}
 pub(super) fn verify_h264_bitrate(api: &ICodecAPI, target: u32) -> Result<()> {
     let value = unsafe { api.GetValue(&CODECAPI_AVEncCommonMeanBitRate)? };
     let actual = u32::try_from(&value)?;
@@ -71,35 +80,36 @@ pub(super) fn verify_h264_bitrate(api: &ICodecAPI, target: u32) -> Result<()> {
     Ok(())
 }
 
-fn validate_h264_output(required: IMFMediaType, actual: &IMFMediaType) -> Result<()> {
+fn validate_output(required: IMFMediaType, actual: &IMFMediaType) -> Result<()> {
     unsafe {
         // The media type describes an approximate average. CodecAPI owns the live target.
         anyhow::ensure!(
             actual.GetUINT32(&MF_MT_AVG_BITRATE)? > 0,
-            "zero H264 average bitrate"
+            "zero encoder average bitrate"
         );
         required.DeleteItem(&MF_MT_AVG_BITRATE)?;
         anyhow::ensure!(
             required
                 .Compare(actual, MF_ATTRIBUTES_MATCH_OUR_ITEMS)?
                 .as_bool(),
-            "H264 output type differs from configured format"
+            "encoder output type differs from configured format"
         );
     }
     Ok(())
 }
 
-pub(super) fn renegotiate_h264_output(
+pub(super) fn renegotiate_output(
     transform: &IMFTransform,
     settings: Settings,
+    codec: VideoCodec,
 ) -> Result<MFT_OUTPUT_STREAM_INFO> {
-    let required = h264_output(settings)?;
+    let required = encoder_output(settings, codec)?;
     unsafe {
         let mut index = 0;
         loop {
             let offered = transform.GetOutputAvailableType(0, index)?;
             index += 1;
-            if offered.GetGUID(&MF_MT_SUBTYPE)? != MFVideoFormat_H264 {
+            if offered.GetGUID(&MF_MT_SUBTYPE)? != required.GetGUID(&MF_MT_SUBTYPE)? {
                 continue;
             }
             required.CopyAllItems(&offered)?;
@@ -108,7 +118,7 @@ pub(super) fn renegotiate_h264_output(
                 result => result?,
             }
             let actual = transform.GetOutputCurrentType(0)?;
-            validate_h264_output(required, &actual)?;
+            validate_output(required, &actual)?;
             return Ok(transform.GetOutputStreamInfo(0)?);
         }
     }
@@ -166,8 +176,8 @@ mod tests {
             bitrate: 6_000_000,
             ..settings
         })?;
-        validate_h264_output(h264_output(settings)?, &actual)?;
-        assert!(validate_h264_output(
+        validate_output(h264_output(settings)?, &actual)?;
+        assert!(validate_output(
             h264_output(Settings {
                 width: 480,
                 ..settings
@@ -177,9 +187,9 @@ mod tests {
         .is_err());
         unsafe {
             actual.SetUINT32(&MF_MT_AVG_BITRATE, 0)?;
-            assert!(validate_h264_output(h264_output(settings)?, &actual).is_err());
+            assert!(validate_output(h264_output(settings)?, &actual).is_err());
             actual.DeleteItem(&MF_MT_AVG_BITRATE)?;
-            assert!(validate_h264_output(h264_output(settings)?, &actual).is_err());
+            assert!(validate_output(h264_output(settings)?, &actual).is_err());
         }
         Ok(())
     }

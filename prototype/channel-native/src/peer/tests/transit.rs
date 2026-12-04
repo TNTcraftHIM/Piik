@@ -40,6 +40,7 @@ async fn reused_browser_stream_binds_fresh_audio_and_video_readers_to_the_new_fl
                 .signal(
                     pair,
                     Signal {
+                        picture: None,
                         description: Some(Description {
                             kind,
                             sdp: Some(sdp),
@@ -127,6 +128,7 @@ async fn declared_source_withdrawal_remaps_the_same_flow_without_failing_its_pai
             .signal(
                 pair,
                 Signal {
+                    picture: None,
                     udp: None,
                     description: Some(Description {
                         kind,
@@ -195,6 +197,7 @@ async fn declared_source_withdrawal_remaps_the_same_flow_without_failing_its_pai
             .signal(
                 pair,
                 Signal {
+                    picture: None,
                     udp: None,
                     description: Some(Description {
                         kind,
@@ -533,6 +536,7 @@ async fn early_room_data_channels_follow_physical_slots_until_room_projection_ar
                 .signal(
                     f.sink,
                     Signal {
+                        picture: None,
                         udp: None,
                         description: Some(Description {
                             kind,

@@ -77,6 +77,9 @@ impl Capture {
             thread: Some(thread),
         })
     }
+    pub(crate) fn has_av1_encoder(&self) -> bool {
+        self.frames.has_av1_encoder().unwrap_or(false)
+    }
     pub fn encode_with_execution(&self, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
         self.frames
             .encode_with_execution(settings, codec, execution)
