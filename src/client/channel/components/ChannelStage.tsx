@@ -8,7 +8,7 @@ import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type Copy } from "../../ui/copy";
 import { WaitingGame } from "./WaitingGame";
-import { ChannelVideo, ChannelWatchVideo, PictureComic, PictureFailure, ScreenStageCaption, screenStageComic, WatchPeerAction, type ScreenStageStatus, type WatchReceiving } from "./ChannelMedia";
+import { ChannelVideo, ChannelWatchVideo, PictureComic, PictureFailure, ScreenStageCaption, screenStageComic, screenStageHoldsGame, WatchPeerAction, type ScreenStageStatus, type WatchReceiving } from "./ChannelMedia";
 import { ChannelAction } from "./ChannelAction";
 import type { ChannelActions, ChannelScreenInput } from "../types";
 import type { ScreenPlaybackError } from "../../media/viewer-playback";
@@ -479,16 +479,15 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               onClick={() => microphone.onEnabled(!microphone.enabled)} />}
             <ScreenPauseControl source={source} onPause={onPause} resultHost={resultHost} />
           </>;
-          return <ScreenPictureTile key={source.id} data-compact-caption={compactCaption || undefined} hidden={source.hidden} inert={source.hidden} className={`c3-monitor-tile${isFocused ? " is-focused" : ""}${thumbnail ? " is-thumbnail" : ""}`}
+          return <article key={source.id} data-compact-caption={compactCaption || undefined} hidden={source.hidden} inert={source.hidden} className={`c3-monitor-tile${isFocused ? " is-focused" : ""}${thumbnail ? " is-thumbnail" : ""}`}
             style={tileStyle}
             data-publication-id={source.id} data-focusable={focusable || undefined} data-playback-controls-scope
             aria-label={sourceLabel}
             onClick={event => {
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
-            }} gameEligible={canWaitForPicture} comic={comic} canStartGame={!waiting && (source.stage?.step === "routing" || source.stage?.step === "connecting")}>
-            {waitingPicture => [
-            waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : hasPicture(source) ? <ChannelVideo onWaitingPicture={waitingPicture} buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
+            }}>
+            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : hasPicture(source) ? <ChannelVideo waitingGame={canWaitForPicture} buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
@@ -497,9 +496,11 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                 onFocus(source.id); setTheater(!theater);
               }}
               label={sourceLabel} />
-              : <div ref={waitingPicture} className="c3-monitor-wait" data-failed={failed || undefined}>
-                {comic && <PictureComic kind={comic} />}
-                {source.paused || failed || waitingForInput ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
+              : <div className="c3-monitor-wait" data-failed={failed || undefined}>
+                {canWaitForPicture ? <WaitingGame canStart={screenStageHoldsGame(source.stage)}>{comic && <PictureComic kind={comic} />}</WaitingGame> : <>
+                  {comic && <PictureComic kind={comic} />}
+                  {source.paused || failed || waitingForInput ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
+                </>}
                 <span role="status">{source.paused ? t("host.pauseNotice") : playbackFailed && diagnosis ? t(diagnosis.message)
                   : source.deliveryFailed ? t("screen.deliveryRetry") : source.stage ? <ScreenStageCaption stage={source.stage} /> : t("screen.connectingPicture")}</span>
                 {!source.paused && !source.owned && !source.localSource && (retryable || help) &&
@@ -512,7 +513,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                       routeFailed={!playbackFailed && !!source.deliveryFailed}
                       onRetry={onRetryPicture ? () => onRetryPicture(source.id) : undefined} />}
                   </div>}
-                {source.pictureFailure && <PictureFailure error={source.pictureFailure} onDismiss={source.clearPictureFailure} />}</div>,
+                {source.pictureFailure && <PictureFailure error={source.pictureFailure} onDismiss={source.clearPictureFailure} />}</div>}
             <footer>
               <div className="c3-monitor-source-row" data-tooltip-controls>
                 <div className="c3-monitor-source-info">
@@ -547,8 +548,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               </div>
               {microphone && <ChannelSettingsError error={microphone.error ?? null} />}
             </footer>
-            ]}
-          </ScreenPictureTile>;
+          </article>;
         })}
       </div>
     </>}
@@ -573,24 +573,6 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
       </div>
     </section>}
   </section>;
-}
-
-/** The tile draws the figure of a remote picture's wait, so one Piika and one round last while the wait gives way to a video element. The waiting UI itself owns eligibility. */
-function ScreenPictureTile({ children, gameEligible, canStartGame, comic, ...article }: Omit<React.ComponentProps<"article">, "children"> & {
-  children(waitingPicture: (element: HTMLElement | null) => void): [ReactNode, ReactNode];
-  gameEligible: boolean; canStartGame: boolean; comic?: ComicKind;
-}) {
-  const [waitingPicture, setWaitingPicture] = useState<HTMLElement | null>(null);
-  const [picture, caption] = children(setWaitingPicture);
-  return <article {...article}>
-    <div className="c3-screen-picture">
-      {gameEligible && waitingPicture && <div className="c3-screen-wait-figure">
-        <WaitingGame canStart={canStartGame}>{comic && <PictureComic kind={comic} />}</WaitingGame>
-      </div>}
-      {picture}
-    </div>
-    {caption}
-  </article>;
 }
 
 function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable, style, onFocus, theaterMode, onToggleTheater, automaticPlayback }: {

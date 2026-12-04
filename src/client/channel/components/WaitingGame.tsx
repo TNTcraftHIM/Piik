@@ -6,8 +6,8 @@ import "./couch-jump.css";
 
 /**
  * The figure of a wait, which is a game at rest: Space while nothing holds the keyboard, or a press on Piika, starts
- * a round in the figure's own box. The host owns admission, and unmounting this ends the round. The game ships with
- * the page: a wait is often the moment the site cannot be reached.
+ * a round where the figure stands. The host owns admission, and unmounting this ends the round. The game ships with
+ * the page, so a first round asks nothing of a site that may not be answering.
  */
 export function WaitingGame({ canStart = true, children }: {
   canStart?: boolean;
