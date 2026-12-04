@@ -143,8 +143,11 @@ active send-only MID, TX 5/0, future local offer still 9/1. It does not grant
 
 The real Windows AV1 adapter at 640×360/30 naturally produced 0/8/0. Its
 candidate was rejected before the reader switched, and same-source H264 kept
-decoding. We are testing the MFT's explicit level setting next, without SDP
-or bitstream rewriting. Sequence-header priming and per-RID fallback accounting
+decoding. One controlled request for MF_MT_VIDEO_LEVEL=5 on that same transform
+returned MF_E_UNSUPPORTED_D3D_TYPE at SetOutputType; no valid output type or
+AV1 AU resulted. H264 continued to present. No SDP or bitstream was rewritten.
+This disproves that setter path on this device, not every encoder API.
+Sequence-header priming and per-RID fallback accounting
 are verified in the private candidate; neither codec nor dependency is added
 to beta.103. H264's independent MediaCapabilities query says this machine can
 decode 1080p60, but setCodecPreferences rejects a forged higher receive level;
