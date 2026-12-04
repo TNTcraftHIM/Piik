@@ -102,13 +102,11 @@ impl Driver {
                             let producer = self.has_video_producer(source.id);
                             #[cfg(not(feature = "capture"))]
                             let producer = false;
-                            let requires_conversion = producer && !accepts(source.codec());
-                            let encodable = producer
-                                && crate::media::encoding_codec(source.codec())
-                                    .is_some_and(|codec| accepts(&codec));
+                            let encodable = producer && source.encoder_target(accepts).is_some();
+                            let mut requires_conversion = false;
                             let (rate, floor) = if source.video().is_some() {
-                                let supply =
-                                    source.video_supply(|codec| encodable || accepts(codec));
+                                let (supply, needs_encoding) = source.encoding_supply(accepts, encodable);
+                                requires_conversion = producer && needs_encoding;
                                 let (highest, aggregate) = supply.rates(now);
                                 let rate = if pair.plan.can_receive_video_layers {
                                     aggregate
@@ -353,7 +351,8 @@ impl Driver {
             } else {
                 Vec::new()
             };
-            next.sort_unstable_by(|a, b| (&a.output, &a.rid).cmp(&(&b.output, &b.rid)));
+            // Keep each output's declared RID order when its producer resolves the grant again.
+            next.sort_by_key(|d| d.output);
             producer.set_demands(next);
         }
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -888,6 +887,64 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    #[tokio::test]
+    async fn capture_driver_submits_and_removes_a_receiver_format() -> Result<()> {
+        use crate::capture::VideoCodec;
+        use crate::media::encodings::EncodingRequest;
+        use crate::peer::tests::support::{endpoint, Fixture, h264};
+        let mut f = Fixture::new(h264()).await?;
+        let receiver = transport::Runtime::new(None).with_codecs(crate::media::h264_codecs().clone());
+        let (remote, _events) = endpoint(&receiver, Uuid::new_v4()).await?;
+        let result = async {
+            let scope = CaptureScope { room_id: f.publication.room_id.clone(), publication_id: f.publication.id, binding_id: Uuid::new_v4() };
+            let _retained = f.driver.selected_fixture(scope.clone(), CaptureLifetime::PageControl, crate::capture::VideoCodecMode::Auto)?;
+            let capture = f.driver.local_producers.values().find(|p| p.scope.publication_id == scope.publication_id)
+                .unwrap().producer.capture().unwrap();
+            let source = capture.producer.source.borrow().clone().unwrap();
+            let requests = capture.producer.observe_demands();
+            assert_eq!(source.codec().mime_type, "video/VP8");
+            assert_eq!(capture.producer.control.encoding.borrow().unwrap().1, crate::capture::VideoCodecMode::Auto);
+            f.driver.publications.get_mut(&scope.publication_id).unwrap().session_id = f.driver.session;
+            f.driver.source_ready(SourceReady { source: source.clone(), media: InitialMedia::AttachedVideo }).await;
+            assert!(f.driver.sources.contains_key(&source.id));
+            let pair = f.driver.pairs.get_mut(&f.sink).unwrap();
+            pair.plan.outgoing.retain(|flow| flow.selected);
+            let flow = &mut pair.plan.outgoing[0];
+            flow.input_flow_id = None;
+            let key = (flow.id, MediaKind::Video);
+            pair.bandwidth = watch::channel(transport::Estimate::Feedback(500_000.0)).1;
+            let out = Output::new(&pair.pc, &source, "receiver-format".into(), f.sink, key,
+                f.driver.events.clone(), pair.reports.clone(), false, false).await?;
+            let id = out.id;
+            let offer = pair.pc.offer().await?.context("missing output offer")?;
+            let answer = remote.accept(offer.kind, offer.sdp.unwrap()).await?.context("missing H264 answer")?;
+            pair.pc.accept(answer.kind, answer.sdp.unwrap()).await?;
+            pair.outputs.insert(key, out);
+            pair.confirm_outputs(HashSet::from([id]), |_| Some(source.clone())).await?;
+            assert!(pair.stable_outputs.as_ref().unwrap().contains(&id));
+            let codecs = pair.outputs[&key].codecs();
+            assert!(!codecs.is_empty() && codecs.iter().all(|p| p.rtp_codec.mime_type == "video/H264"));
+            let plan = f.driver.bandwidth_plans(Instant::now());
+            let granted = plan[&f.sink].video[&key.0].encoder_bps;
+            let granted = std::num::NonZeroU32::new(granted).expect("positive receiver grant");
+            f.driver.reconcile_producers(&plan).await;
+            assert_eq!(requests.borrow().len(), 1);
+            assert_eq!(requests.borrow()[0].encoding, EncodingRequest::Encode(VideoCodec::H264, granted));
+            let pair = f.driver.pairs.get_mut(&f.sink).unwrap();
+            let removed = pair.outputs.remove(&key).unwrap();
+            removed.close(&pair.pc).await;
+            let plan = f.driver.bandwidth_plans(Instant::now());
+            f.driver.reconcile_producers(&plan).await;
+            assert!(requests.borrow().is_empty());
+            Ok::<(),anyhow::Error>(())
+        }.await;
+        remote.close().await?;
+        receiver.close().await;
+        f.close().await;
+        result
     }
 
     #[tokio::test]

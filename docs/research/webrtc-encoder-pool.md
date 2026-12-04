@@ -108,14 +108,19 @@ independent recording and explicit user format choices. Correct SDP advertisemen
 and automatic encoder selection are separate upstream changes. Respect WHIP's
 [non-ICE renegotiation boundary](https://www.rfc-editor.org/rfc/rfc9725.html#section-4.3.3).
 
-The current Native derivation path couples its input and output codec. A
-cross-codec feature would separate those parameters at the existing
-`Decoding`/`Encodings` boundary, then validate one concrete input/output combination.
-It does not require a new source registry or a second scheduler. Hardware/software
-execution recovery stays with the encoding worker; congestion control stays with
-the RTC SDK. Original-byte website playback does not imply Native RTP, decoding
-or encoding support for that codec. P010-to-NV12 conversion alone is not HDR
-tone mapping.
+Native now separates the input format from the requested H264 or VP8 encoder
+family and its positive bitrate allocation at the existing `Decoding`/`Encodings`
+boundary. A capture source owns its available candidates under the user's
+current mode. The local producer resolves pending requests against that source
+before applying them, so an older Auto request cannot undo a manual choice.
+Compatible supply is forwarded; encoding workers are reused by family and
+allocation. The first access unit establishes the actual output format.
+
+Additional formats extend those owners without a new source registry or a
+second scheduler. Hardware/software execution recovery stays with the worker;
+congestion control stays with the RTC SDK. Original-byte website playback does
+not imply Native RTP, decoding or encoding support for that codec. P010-to-NV12
+conversion alone is not HDR tone mapping.
 
 An isolated Windows AV1 control used adapter-bound hardware
 [MFTEnum2](https://learn.microsoft.com/en-us/windows/win32/api/mfapi/nf-mfapi-mftenum2)

@@ -146,7 +146,7 @@ pub(crate) struct Output {
     pub stream: String,
 
     source_codec: RtpCodec,
-    encoder_codec: Option<RtpCodec>,
+    encoder_formats: Vec<crate::capture::VideoCodec>,
     negotiated: watch::Sender<Option<Vec<RtpCodecParameters>>>,
     paused: watch::Sender<bool>,
     encodings: Vec<Encoding>,
@@ -169,14 +169,14 @@ impl Output {
         let adaptive = source.video().is_some()
             && match &source.origin {
                 #[cfg(any(feature = "capture", test))]
-                SourceOrigin::Local => true,
+                SourceOrigin::Local | SourceOrigin::Capture(_) => true,
                 SourceOrigin::Incoming { .. } => super::derived_codec(source.codec()).is_some(),
             };
         let id = Uuid::new_v4();
         let ssrc = u32::from_be_bytes(id.as_bytes()[..4].try_into().unwrap());
         let supplied = source.layers.as_ref().filter(|_| preserve_layers);
         #[cfg(any(feature = "capture", test))]
-        if matches!(source.origin, SourceOrigin::Local) {
+        if matches!(source.origin, SourceOrigin::Local | SourceOrigin::Capture(_)) {
             anyhow::ensure!(
                 supplied.is_none_or(video::Layers::has_feed),
                 "local source has no surviving supplied encoding"
@@ -319,9 +319,7 @@ impl Output {
             source: source.id,
             stream,
             source_codec: source.codec().clone(),
-            encoder_codec: adaptive
-                .then(|| super::encoding_codec(source.codec()))
-                .flatten(),
+            encoder_formats: source.encoder_candidates().to_vec(),
             negotiated,
             paused,
             encodings,
@@ -425,29 +423,19 @@ impl Output {
     pub fn confirm(
         &self,
         codecs: Option<Vec<RtpCodecParameters>>,
-        capture: Option<&RtpCodec>,
+        capture: Option<&Source>,
     ) -> bool {
-        let incumbent = |format: &RtpCodecParameters| {
-            if let Some(current) = capture {
-                return super::compatible(current, &format.rtp_codec)
-                    || super::encoding_codec(current)
-                        .is_some_and(|encoder| super::compatible(&encoder, &format.rtp_codec));
-            }
-            super::compatible(&self.source_codec, &format.rtp_codec)
-                || self
-                    .encoder_codec
-                    .as_ref()
-                    .is_some_and(|encoder| super::compatible(encoder, &format.rtp_codec))
-        };
-        let codecs = codecs
-            .filter(|formats| formats.iter().any(incumbent))
-            .map(|mut formats| {
-                formats.retain(|format| {
-                    incumbent(format)
-                        || (capture.is_some() && super::encoding_codec(&format.rtp_codec).is_some())
-                });
-                formats
-            });
+        let original = capture.map(Source::codec).unwrap_or(&self.source_codec);
+        let candidates = capture.map(Source::encoder_candidates).unwrap_or(&self.encoder_formats);
+        let codecs = codecs.unwrap_or_default();
+        let viable = codecs.iter().any(|p| super::compatible(original, &p.rtp_codec)
+            || candidates.iter().any(|c| super::compatible(&c.matching_format(), &p.rtp_codec)));
+        // Retain the full negotiated set for a later explicitly requested encoder change.
+        let codecs = viable.then(|| codecs.into_iter().filter(|format| {
+            super::compatible(original, &format.rtp_codec)
+                || candidates.iter().any(|c| super::compatible(&c.matching_format(), &format.rtp_codec))
+                || (capture.is_some() && super::supported(&format.rtp_codec, super::MediaKind::Video))
+        }).collect());
         let available = codecs.is_some();
         self.negotiated.send_replace(codecs);
         available

@@ -70,14 +70,13 @@ pub(crate) fn derived_codec(codec: &RtpCodec) -> Option<crate::capture::VideoCod
     }
 }
 
-/// The existing encoder adapters produce one format for each supported family.
-pub(crate) fn encoding_codec(codec: &RtpCodec) -> Option<RtpCodec> {
-    if codec.mime_type.eq_ignore_ascii_case("video/H264") {
-        Some(RtpCodec::h264([0x42, 0xe0, 0x1f]))
-    } else if codec.mime_type.eq_ignore_ascii_case("video/VP8") {
-        Some(codec.clone())
-    } else {
-        None
+impl crate::capture::VideoCodec {
+    /// Representative family/profile for matching the existing adapters. The first AU owns the actual format and H264 level.
+    pub(crate) fn matching_format(self) -> RtpCodec {
+        match self {
+            Self::H264 => RtpCodec::h264([0x42, 0xe0, 0x1f]),
+            Self::Vp8 => RtpCodec { mime_type: "video/VP8".into(), clock_rate: 90_000, ..Default::default() },
+        }
     }
 }
 
@@ -306,6 +305,8 @@ pub(crate) enum SourceOrigin {
     },
     #[cfg(any(feature = "capture", test))]
     Local,
+    #[cfg(any(feature = "capture", test))]
+    Capture(Arc<[crate::capture::VideoCodec]>),
 }
 #[derive(Clone)]
 pub(crate) enum SourceFeed {
@@ -326,6 +327,27 @@ pub(crate) struct Source {
     pub layers: Option<video::Layers>,
 }
 impl Source {
+    pub(crate) fn encoder_candidates(&self) -> &[crate::capture::VideoCodec] {
+        #[cfg(any(feature = "capture", test))]
+        if let SourceOrigin::Capture(formats) = &self.origin { return formats; }
+        use crate::capture::VideoCodec;
+        match self.video().and_then(|_| derived_codec(self.codec())) {
+            Some(VideoCodec::H264) => &[VideoCodec::H264],
+            Some(VideoCodec::Vp8) => &[VideoCodec::Vp8],
+            None => &[],
+        }
+    }
+
+    pub(crate) fn encoder_target(&self, accepts: impl Fn(&RtpCodec) -> bool) -> Option<crate::capture::VideoCodec> {
+        self.encoder_candidates().iter().copied().find(|codec| accepts(&codec.matching_format()))
+    }
+
+    pub(crate) fn encoding_supply(&self, accepts: impl Fn(&RtpCodec) -> bool, encodable: bool) -> (video::Supply, bool) {
+        let supply = self.video_supply(accepts);
+        let missing = supply.0.iter().all(|(_, video)| video.is_none());
+        if missing && encodable { (self.video_supply(|_| true), true) } else { (supply, missing) }
+    }
+
     pub fn video_supply(&self, accepts: impl Fn(&RtpCodec) -> bool) -> video::Supply {
         let layers = self
             .layers
@@ -356,7 +378,7 @@ impl Source {
             && match &self.origin {
                 SourceOrigin::Incoming { flow_id, .. } => flow.input_flow_id == Some(*flow_id),
                 #[cfg(any(feature = "capture", test))]
-                SourceOrigin::Local => flow.input_flow_id.is_none(),
+                SourceOrigin::Local | SourceOrigin::Capture(_) => flow.input_flow_id.is_none(),
             }
     }
     pub fn request_keyframe(&self) {

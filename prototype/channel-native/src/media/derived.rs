@@ -69,7 +69,6 @@ impl Producer {
 }
 
 struct Decoding {
-    codec: VideoCodec,
     encodings: Encodings,
     frames: Frames,
     input: Arc<Input>,
@@ -124,8 +123,7 @@ impl Decoding {
             crate::capture::decoder::run(access_units, worker, format).await
         });
         Ok(Self {
-            codec,
-            encodings: Encodings::new(baseline.time(), baseline.changed(), codec),
+            encodings: Encodings::new(baseline.time(), baseline.changed()),
             frames,
             input,
             format: formats,
@@ -165,7 +163,7 @@ fn direct(next: &[VideoDemand]) {
 }
 fn needs_decoder(next: &[VideoDemand]) -> bool {
     next.iter().any(|d| {
-        matches!(d.encoding, EncodingRequest::Encode(_))
+        matches!(d.encoding, EncodingRequest::Encode(..))
             && d.input.upgrade().is_some_and(|input| !input.is_closed())
     })
 }
@@ -184,7 +182,7 @@ async fn apply(
     };
     decoding
         .encodings
-        .reconcile(next, Some((&decoding.input, profile)), |bitrate| {
+        .reconcile(next, Some((&decoding.input, profile)), |target, bitrate| {
             decoding.frames.encode(
                 Settings {
                     degradation_preference: preference,
@@ -193,7 +191,7 @@ async fn apply(
                     fps: format.fps,
                     bitrate,
                 },
-                decoding.codec,
+                target,
             )
         })
         .await
@@ -205,7 +203,7 @@ async fn apply(
 // the original feed remains usable.
 fn failed_allocations(next: &[VideoDemand], baseline: &Video) -> Vec<Video> {
     next.iter()
-        .filter(|d| matches!(d.encoding, EncodingRequest::Encode(_)))
+        .filter(|d| matches!(d.encoding, EncodingRequest::Encode(..)))
         .filter_map(|demand| {
             let video = Video::new(baseline.time(), baseline.changed());
             encodings::select(demand, &video, true).then_some(video)
@@ -265,7 +263,7 @@ async fn run(
                 if decoding.is_none() && needs_decoder(&current) {
                     let source = current
                         .iter()
-                        .find(|d| matches!(d.encoding, EncodingRequest::Encode(_)))
+                        .find(|d| matches!(d.encoding, EncodingRequest::Encode(..)))
                         .and_then(|d| d.source.as_ref())
                         .unwrap_or(&baseline);
                     match Decoding::start(source, codec) {
@@ -279,7 +277,7 @@ async fn run(
                 if let Some(decoder) = &mut decoding {
                     if let Some(source) = current
                         .iter()
-                        .find(|d| matches!(d.encoding, EncodingRequest::Encode(_)))
+                        .find(|d| matches!(d.encoding, EncodingRequest::Encode(..)))
                         .and_then(|d| d.source.as_ref())
                     {
                         if let Err(error) = decoder.input.select(source, false) {
@@ -392,18 +390,19 @@ pub(crate) mod tests {
             SourceTime::local(epoch, SystemInstant::now(epoch)),
             Default::default(),
         );
-        let mut owner = Encodings::new(source.time(), source.changed(), VideoCodec::Vp8);
+        let mut owner = Encodings::new(source.time(), source.changed());
         let readers = [source.subscribe(), source.subscribe()];
         let mut demands = readers.each_ref().map(|input| VideoDemand {
+            allocation: crate::media::video::VideoAllocation {forwarding: crate::media::video::EncodingDemand::Original, encoder_bps: 0},
             codecs: Default::default(),
             output: Uuid::new_v4(),
             rid: String::new(),
             input: Arc::downgrade(input),
-            encoding: EncodingRequest::Encode(200_000),
+            encoding: EncodingRequest::Encode(VideoCodec::Vp8, std::num::NonZeroU32::new(200_000).unwrap()),
             source: Some(source.clone()),
         });
         let frame = |n: u8| EncodedFrame {
-            bytes: vec![n],
+            bytes: vec![0x30, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0, n],
             presentation_time: epoch + Duration::from_millis(u64::from(n)),
             keyframe: true,
             vp8: None,
@@ -419,7 +418,7 @@ pub(crate) mod tests {
         let external = Some((&upstream, profile));
         let mut controls = Vec::new();
         assert!(owner
-            .reconcile(&demands, external, |_| {
+            .reconcile(&demands, external, |_, _| {
                 let encoder = crate::capture::Encoding::with_test_frame(frame(1));
                 controls.push(encoder.control());
                 Ok(encoder)
@@ -445,17 +444,17 @@ pub(crate) mod tests {
         assert_eq!(a.presentation_time, frame(1).presentation_time);
         assert_eq!(a.presentation_time, b.presentation_time);
         for d in &mut demands {
-            d.encoding = EncodingRequest::Encode(210_000);
+            d.encoding = EncodingRequest::Encode(VideoCodec::Vp8, std::num::NonZeroU32::new(210_000).unwrap());
         }
         assert!(owner
-            .reconcile(&demands, external, |_| panic!(
+            .reconcile(&demands, external, |_, _| panic!(
                 "shared rate change allocated"
             ))
             .await
             .is_empty());
-        demands[0].encoding = EncodingRequest::Encode(150_000);
+        demands[0].encoding = EncodingRequest::Encode(VideoCodec::Vp8, std::num::NonZeroU32::new(150_000).unwrap());
         assert!(owner
-            .reconcile(&demands, external, |_| {
+            .reconcile(&demands, external, |_, _| {
                 let encoder = crate::capture::Encoding::with_test_frame(frame(2));
                 controls.push(encoder.control());
                 Ok(encoder)
@@ -482,7 +481,7 @@ pub(crate) mod tests {
         assert_eq!(b.presentation_time, frame(3).presentation_time);
         demands[0].encoding = demands[1].encoding;
         assert!(owner
-            .reconcile(&demands, external, |_| panic!("convergence allocated"))
+            .reconcile(&demands, external, |_, _| panic!("convergence allocated"))
             .await
             .is_empty());
         shared.write(frame(4));
@@ -507,7 +506,7 @@ pub(crate) mod tests {
             d.input = Arc::downgrade(input);
         }
         let failed = owner
-            .reconcile(&demands, external, |_| {
+            .reconcile(&demands, external, |_, _| {
                 anyhow::bail!("controlled allocation failure")
             })
             .await;
@@ -533,14 +532,15 @@ pub(crate) mod tests {
         let first = baseline.subscribe();
         let second = baseline.subscribe();
         let mut next = [&first, &second].map(|viewer| VideoDemand {
+            allocation: crate::media::video::VideoAllocation {forwarding: crate::media::video::EncodingDemand::Original, encoder_bps: 0},
             codecs: Default::default(),
             output: Uuid::new_v4(),
             rid: String::new(),
             input: Arc::downgrade(viewer),
-            encoding: EncodingRequest::Encode(300_000),
+            encoding: EncodingRequest::Encode(VideoCodec::Vp8, std::num::NonZeroU32::new(300_000).unwrap()),
             source: Some(baseline.clone()),
         });
-        next[1].encoding = EncodingRequest::Encode(350_000);
+        next[1].encoding = EncodingRequest::Encode(VideoCodec::Vp8, std::num::NonZeroU32::new(350_000).unwrap());
         let format = Format {
             width: 640,
             height: 360,
@@ -548,21 +548,20 @@ pub(crate) mod tests {
         };
         let (formats, rx) = watch::channel(Some(format));
         let mut decoder = Decoding {
-            codec: VideoCodec::Vp8,
-            encodings: Encodings::new(baseline.time(), baseline.changed(), VideoCodec::Vp8),
+            encodings: Encodings::new(baseline.time(), baseline.changed()),
             frames: Frames::new(FrameTiming::Source)?,
             input: baseline.subscribe(),
             format: rx,
             task: tokio::spawn(async { Ok(()) }),
         };
         let frame = |n: u8| EncodedFrame {
-            bytes: vec![n],
+            bytes: vec![0x30, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0, n],
             presentation_time: epoch + Duration::from_millis(u64::from(n)),
             keyframe: true,
             vp8: None,
         };
         let mut controls = Vec::new();
-        let mut allocate = |_| {
+        let mut allocate = |_, _| {
             let worker = Encoding::with_test_frame(frame(1));
             controls.push(worker.control());
             Ok(worker)
@@ -580,8 +579,8 @@ pub(crate) mod tests {
         tokio::time::timeout(Duration::from_secs(1), async {
             tokio::select! {
                 (a,b) = async { tokio::join!(first.recv(), second.recv()) } => {
-                    assert_eq!(a.unwrap().bytes, vec![1]);
-                    assert_eq!(b.unwrap().bytes, vec![1]);
+                    assert_eq!(a.unwrap().bytes, frame(1).bytes);
+                    assert_eq!(b.unwrap().bytes, frame(1).bytes);
                 }
                 _ = decoder.encodings.pumps.next() => panic!("incumbent ended early"),
             }
@@ -605,7 +604,7 @@ pub(crate) mod tests {
         let mut candidate = Some(replacement);
         assert!(decoder
             .encodings
-            .reconcile(&next, Some((&decoder.input, resized)), |_| Ok(candidate
+            .reconcile(&next, Some((&decoder.input, resized)), |_, _| Ok(candidate
                 .take()
                 .unwrap()))
             .await
@@ -614,7 +613,7 @@ pub(crate) mod tests {
         assert!(controls[1].is_stopped());
         tokio::time::timeout(Duration::from_secs(1), async {
             tokio::select! {
-                au = second.recv() => assert_eq!(au.unwrap().bytes, vec![2]),
+                au = second.recv() => assert_eq!(au.unwrap().bytes, frame(2).bytes),
                 _ = decoder.encodings.pumps.next() => panic!("replacement ended early"),
             }
         })
@@ -639,7 +638,7 @@ pub(crate) mod tests {
         decoder.encodings.retire_unused();
         assert!(controls[0].is_stopped() && !new_control.is_stopped());
         baseline.write(frame(3));
-        assert_eq!(second.recv().await.unwrap().bytes, vec![3]);
+        assert_eq!(second.recv().await.unwrap().bytes, frame(3).bytes);
         decoder.encodings.retire_unused();
         assert!(new_control.is_stopped() && !decoder.encodings.has_derived());
         decoder.stop().await;
@@ -657,6 +656,7 @@ pub(crate) mod tests {
         let limited = baseline.subscribe();
         let current = vec![
             VideoDemand {
+                allocation: crate::media::video::VideoAllocation {forwarding: crate::media::video::EncodingDemand::Original, encoder_bps: 0},
                 codecs: Default::default(),
                 output: Uuid::new_v4(),
                 rid: String::new(),
@@ -665,20 +665,20 @@ pub(crate) mod tests {
                 encoding: EncodingRequest::Forward,
             },
             VideoDemand {
+                allocation: crate::media::video::VideoAllocation {forwarding: crate::media::video::EncodingDemand::Original, encoder_bps: 0},
                 codecs: Default::default(),
                 output: Uuid::new_v4(),
                 rid: String::new(),
                 source: Some(baseline.clone()),
                 input: Arc::downgrade(&limited),
-                encoding: EncodingRequest::Encode(500_000),
+                encoding: EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(500_000).unwrap()),
             },
         ];
         let frames = Frames::new(FrameTiming::Source)?;
         let worker = frames.clone();
         let (format, formats) = watch::channel(None);
         let mut decoding = Decoding {
-            codec: VideoCodec::H264,
-            encodings: Encodings::new(baseline.time(), baseline.changed(), VideoCodec::H264),
+            encodings: Encodings::new(baseline.time(), baseline.changed()),
             frames,
             input: baseline.subscribe(),
             format: formats,

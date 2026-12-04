@@ -141,9 +141,9 @@ impl RetainedCaptures {
 
 impl Driver {
     #[cfg(all(test, target_os = "windows"))]
-    pub(super) fn selected_fixture(&mut self, scope: CaptureScope, lifetime: CaptureLifetime) -> Result<SelectedFixture> {
+    pub(super) fn selected_fixture(&mut self, scope: CaptureScope, lifetime: CaptureLifetime, mode: crate::capture::VideoCodecMode) -> Result<SelectedFixture> {
         let publication = scope.publication_id;
-        let producer = crate::media::local::tests::selected_video(publication)?;
+        let producer = crate::media::local::tests::selected_video(publication, mode)?;
         let id = producer.video;
         let feed = producer.source.borrow().as_ref().unwrap().video().unwrap().clone();
         let control = producer.control.clone();
@@ -318,7 +318,7 @@ async fn queued_raw_source_ready_uses_the_current_capture_feed() -> Result<()> {
         publication.session_id = driver.session;
         let scope = CaptureScope { room_id: publication.room_id.clone(), publication_id: publication.id, binding_id: Uuid::new_v4() };
         driver.publications.insert(publication.id, publication);
-        let retained = driver.selected_fixture(scope.clone(), CaptureLifetime::PageControl)?;
+        let retained = driver.selected_fixture(scope.clone(), CaptureLifetime::PageControl, crate::capture::VideoCodecMode::Vp8)?;
         let producer = driver.local_producers.values().find(|p| p.scope.publication_id == scope.publication_id).unwrap()
             .producer.capture().unwrap();
         let old = producer.producer.source.borrow().clone().unwrap();
