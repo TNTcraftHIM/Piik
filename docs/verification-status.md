@@ -5,10 +5,6 @@ Delivery readiness and published 2.x verification have separate records.
 [3.0 status](./status.md#isolated-30-prototype) ·
 [2.x verification](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/verification-status.md)
 
-## Beta tester feedback
-
-A beta.63 tester reported a successful campus connection. The selected route was not recorded. A reported Windows title-bar gesture problem led to a header fix. [Feedback review](https://github.com/TNTcraftHIM/Piik/commit/5fed16a1f) and [header fix](https://github.com/TNTcraftHIM/Piik/commit/023e4ed4).
-
 ## Current Evidence
 
 - **Independent Native shares.** Two owned Windows test windows delivered

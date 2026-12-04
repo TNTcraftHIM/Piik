@@ -173,7 +173,7 @@ Public Release pages expose the runnable packages and put package checksums in
 the release body.
 Retain the original complete build output outside the checkout
 for later managed deployment or mirror retries: descriptors and manifests are
-available in CI artifacts for 14 days and are not public Release attachments.
+available with the other candidate artifacts in CI for 14 days and are not public Release attachments.
 Do not rebuild an existing published version to replace missing metadata or bytes.
 
 Server and App share build identity and the frontend builder.
@@ -265,7 +265,7 @@ Retain the descriptor and successful deployment output as release metadata.
 Manual `app_checks=true` dispatch packages both Server architectures and all App
 candidates after validation. Once [automatic publication](./operations/github.md)
 is explicitly enabled, accepted main merges run that same pipeline and publish
-the verified artifacts. Candidate artifacts are retained for 14 days. Which other
+the verified artifacts. Which other
 events run CI is owned by
 [automatic publication](./standards/versioning.md#automatic-publication). No release-record commit is written back to main: the descriptor and Git own that
 identity. The workflow does not deploy into a running application service.

@@ -322,8 +322,9 @@ after all required artifacts and checks pass. The publisher verifies matching
 version, source SHA and checksums, then creates/uploads/publishes one GitHub draft.
 When there are no unpublished product changes, CI validates a development build
 and skips packaging and publication; it never assigns an old release version to
-a new source SHA. The separate Website and AtomGit mirror workflows follow successful
-main CI independently. Mirror failure must remain visible without blocking GitHub
+a new source SHA. After a push to main, Website deployment requires successful CI.
+The AtomGit mirror checks for a published release when CI completes, regardless
+of its conclusion. Mirror failure must remain visible without blocking GitHub
 publication or Website deployment; retries use the original publishing artifacts.
 Failed draft uploads can resume. An older draft retried after a newer release
 cannot take over `latest`.

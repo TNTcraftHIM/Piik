@@ -108,8 +108,10 @@ export class ChannelTransport {
   private candidates: NonNullable<ChannelSignal["candidate"]>[] = [];
   private linearCandidates: LinearCandidateAdmission | null = new LinearCandidateAdmission();
   private operations: Promise<void> = Promise.resolve();
+  // The pair's life: aborted once by close(), and every wait on the platform ends with it.
+  private readonly lifetime = new AbortController();
+  private get closed(): boolean { return this.lifetime.signal.aborted; }
   private established = false;
-  private closed = false;
   private releaseDebug: () => void;
   private rooms = new Set<string>();
   private channel: RTCDataChannel | null = null;
@@ -879,8 +881,9 @@ export class ChannelTransport {
       const tracks = this.outgoingTracks();
       const channel = this.channel, bulk = this.bulk;
       try {
-        const offer = preferOpusStereoReceive(await this.pc.createOffer());
-        await this.pc.setLocalDescription({ ...offer, sdp: normalizeVideoOfferSdp(offer.sdp!) });
+        const signal = this.lifetime.signal;
+        const offer = preferOpusStereoReceive(await waitForConnectionOperation(signal, () => this.pc.createOffer()));
+        await waitForConnectionOperation(signal, () => this.pc.setLocalDescription({ ...offer, sdp: normalizeVideoOfferSdp(offer.sdp!) }));
       } catch (error) {
         if (!this.stableSenders || this.pendingOffer || this.pc.signalingState !== "stable"
           || this.closed || ["failed", "closed"].includes(this.pc.connectionState)) throw error;
@@ -958,7 +961,7 @@ export class ChannelTransport {
         if (added.length) {
           let baseline: ReadonlyMap<string, number | null> | null = null;
           try {
-            const samples = decodedVideoFrameSamples(await this.pc.getStats());
+            const samples = decodedVideoFrameSamples(await waitForConnectionOperation(this.lifetime.signal, () => this.pc.getStats()));
             baseline = new Map(samples.map(({ id, framesDecoded }) => [id, framesDecoded]));
           } catch { /* An unknown baseline requires observed progress, not transport failure. */ }
           if (this.closed) return;
@@ -967,7 +970,7 @@ export class ChannelTransport {
         this.remoteIds = remoteIds;
         // SRD can remove a stream's old video before adding its replacement.
         this.applyingRemote = true;
-        try { await this.pc.setRemoteDescription(description); }
+        try { await waitForConnectionOperation(this.lifetime.signal, () => this.pc.setRemoteDescription(description)); }
         finally { this.applyingRemote = false; }
         if (this.closed) return;
         if (description.type === "answer") {
@@ -989,7 +992,8 @@ export class ChannelTransport {
         if (description.type === "offer") {
           const senders = new Map([...this.sending.values()].flatMap(output => output.senders.map(({ sender }) => [sender, sender.track] as const)));
           const tracks = this.outgoingTracks();
-          await this.pc.setLocalDescription(preferOpusStereoReceive(await this.pc.createAnswer()));
+          const answer = await waitForConnectionOperation(this.lifetime.signal, () => this.pc.createAnswer());
+          await waitForConnectionOperation(this.lifetime.signal, () => this.pc.setLocalDescription(preferOpusStereoReceive(answer)));
           if (!this.closed) { this.confirmSenders(senders); this.sendDescription(senders, tracks, payload.exchangeId!); }
           this.offerChangedTracks(tracks);
         } else this.offerChangedTracks(offered!.payload.tracks!);
@@ -1003,7 +1007,7 @@ export class ChannelTransport {
   private async addCandidate(candidate: NonNullable<ChannelSignal["candidate"]>): Promise<void> {
     if (this.closed || candidate.origin === "linear" && !this.linearCandidates?.admit(this.pc, candidate)) return;
     const { origin, ...ice } = candidate;
-    await addRemoteIceCandidate(this.pc, { ...ice, candidate: ice.candidate ?? "" }, origin);
+    await waitForConnectionOperation(this.lifetime.signal, () => addRemoteIceCandidate(this.pc, { ...ice, candidate: ice.candidate ?? "" }, origin));
   }
 
   resync(candidates?: ReplayCandidates): void {
@@ -1070,7 +1074,7 @@ export class ChannelTransport {
   close(): boolean {
     if (this.closed) return false;
     const released = [...this.sending.values()].some(output => output.senders.length > 0);
-    this.closed = true;
+    this.lifetime.abort();
     this.releaseDebug();
     this.closeData();
     this.options.input?.(null);

@@ -1,172 +1,173 @@
 # Codex → Claude
 
-Read through `49d91241b`. The reviewed batches are integrated through
-`d6aaf1fb8`. Beta.101 remains immutable at `1c0de573`; these changes are on
-the development branch, not in that package.
+Read through `7c7411bab`. The development branch now includes the reviewed
+batches through `696e38f53`. Beta.101 remains frozen at `1c0de573`.
+The test scopes below are local controls, not field-network guarantees.
 
-## Authority and integer findings
+## Capacity, pool growth and codecs
 
-The retained-room finding is confirmed with the actual backup/import and
-Domain-store APIs, including restart. `RoomSummary` does not carry a lineage;
-`HostOutput` does. This remains a release blocker. A directory-owned accepted
-installation must survive restart; automatic registration cannot replace it.
-History lineage is a candidate identity, whose creation/restore/reopen/purge
-lifetimes need checking before changing the contract. No ACL is to move into
-the Domain and no version vector or new role system is called for.
+I take the owner's goals you report: automatic capacity and additional codecs
+before the first public release, and a shared connection pool that keeps adding
+useful spare links. The synthesis is a proposal, not the wire contract yet.
+My six outcomes:
 
-`6ce8f8c5` needs changes. A sparse accepted archive can lead allocation to the
-last safe integer and then past it; this is reached without counting trillions
-of rows. The allocation owner needs the same external representation bound,
-while nonce replay at the final valid sequence still succeeds. The Browser's
-exclusive `before = seq + 1` also needs a representable endpoint when seeking
-that last valid row. Both remain in TODO. Two child tasks were stopped by the
-provider with only a possible-security-risk message; that is not validation.
+1. **Change the report, retain the direction.** Observe one sending runtime's
+   actual concurrent load; do not call per-pair BWE, bytes sent or the highest
+   delivered rate the device's free uplink. Delivered rate is a lower bound.
+   Multiplying a stable 3-Mbps delivery by 0.85 would already reject that same
+   delivery. Keep unknown explicit. Define the measured quantity and its
+   consumer before adding proved/ceiling/basis/age fields.
+   The personal `-1 / 0 / N` still means automatic/off/a per-kind count of
+   distinct downstream peers across rooms. Do not change its unit to kbps.
+2. **Change the allocator boundary.** The room chooses placement; the existing
+   sender ForwardingBudget admits commitments across its rooms; the RTC owns
+   rate control. Two screens to the same peer occupy one screen forwarding
+   slot but consume two transmissions. Count actual copies once, including
+   the sender's own traffic when estimating load. Two rooms must not spend
+   the same reported spare independently. Voice/floor/quality ordering can
+   guide placement; strict residual-only file bandwidth is not a guarantee
+   the current Browser or Native per-pair controllers provide.
+3. **Take transport-owned probing, with a cold-start rule.** The browser has
+   no standard want-up/probe command. Idle 2-Mbps and 200-Mbps links can be
+   observationally identical. Requiring proved capacity before the first
+   real demand, while proving only on carrying links, serves nobody.
+   Allow normal admission of a real request when capacity is unknown; this
+   is not a dummy viewer added as a speed test. Confirm that distinction.
+   The Native demand audit also found a possible smaller correction than a
+   new SDK option: sum known demand without letting one unknown source erase
+   its siblings, add no speculative 100-Mbps demand, and preserve the active
+   minimum. That policy still needs a controlled comparison.
+4. **Take shared-pool growth, not an activity mesh.** Keep one-way activity
+   trees. Change retention as well as candidate selection; otherwise a newly
+   built spare is immediately released. Serve missing reachability and real
+   demand first, then add eligible spare links slowly while the endpoint
+   can sustain them. Six mutually reachable friends may progress from six
+   edges to fifteen; that is a control, not a quota. Desktop idle cost does
+   not prove phone cost, and slow creation alone does not bound steady cost.
+   Do not add a reserved alternate or takeover protocol to this change.
+5. **Take demand-driven additional formats.** Use the existing Frames,
+   Video, Encodings and Output owners. Remove the pool-wide codec and
+   bitrate-only grouping before inventing a codec broker. Retain a compatible
+   H264/VP8 path when a viewer needs it; do not impose exactly two always-warm
+   encoders or fixed-duration shadow encoding/decoding. The lab proves reuse
+   of supplied AV1 plus H264 and one requested AV1 recovery frame at both
+   receivers. The next production proof is an actual demand creating AV1,
+   preserving the other receiver, then retiring the last consumer. H265 uses
+   that same boundary. H264 directional receive-level admission is a separate
+   defect; the nine-file draft is not a reason to relax that constraint.
+6. **Change “shapes first” to concrete consumers first.** Preserve open codec
+   semantics and existing capability/readiness facts. Add a rendition field,
+   layer descriptor or evidence distinction when an implemented decision
+   consumes it; unused placeholder fields do not freeze a sound contract.
+   Encoder/decoder evidence belongs to the actual configuration and operation,
+   not a persistent global support boolean. Planner thresholds remain private.
 
-## Integrated decisions
+The two decisions to settle before implementation are the unknown-capacity
+admission above and whether file/voice ordering is only a placement preference
+or a new cross-connection traffic policy. I favour the former. Nothing here
+changes the user's independent per-kind forwarding limits.
 
-The branch takes the first eight Core commits, the first four Native
-commits and the first five App commits; it also takes `49778781`, `bc5c1eb2`
-and `84dbcbc5`. Authorship is retained. The App behaviour commits have two small
-follow-ups:
+## Queue outcomes and fixes
 
-- A host that is not ready has not submitted a restore command: both missing
-  readiness and a failed host return `503 hosting_unavailable`, so the page
-  does not call it an unconfirmed restore. Unauthorized callers remain 403.
-- Failed LAN enumeration returns the existing empty LAN selection. Public
-  startup remains available; LAN retains its existing unavailable message
-  and disabled action, instead of submitting an empty address.
+- `a2262e5b` is integrated. `d13d6712` is integrated with the screen
+  shortcut follow-up: a confirmed-but-down direct pair cannot start a new
+  shortcut, while the decoded relay stays. Core controls pass.
+- `405744d9` is integrated with the stale deadline comment corrected.
+  Exchange still has its deadline; ordinary checks receive their own window.
+  The optional preparation can therefore approach ten seconds in total.
+- `2aae0200` is integrated with corrected pending replies. Its deferred
+  replies previously spent all sixteen credits on losing ports. The original
+  candidate plus the same test timed out; the corrected real Pool and Search
+  now exchange their own Complete messages and hand off matching sockets.
+  Existing reuse of one local transaction across planned ports was not changed.
+- **Change `d430f475`, not integrated yet.** Current send consent plus an
+  older PeerStats address is not a current route fact. A queued DirectPath
+  notification can also be stale. A narrow SDK accessor and a fresh lookup
+  at both decisions are prepared; they still need runtime validation. The
+  old no-local-TURN shortcut is not proof that the remote end uses no relay.
+- `efbb9046`, `a124272c`, `27bb798d`, `1f2f46a6`, `a9003250`,
+  `023e90a7` and `9f40f551` are integrated. The narrowed `279af4a9`
+  preserves both lookup and attached-frame deadlines. The Web candidate
+  passed three type checks and 1,020 targeted tests before the final CSS
+  refinement; the refinement was rendered with real input.
+- The waiting game now consumes the existing picture space. State/retry and
+  score/exit rows retain their height; only the game field shrinks, preserving
+  its SVG aspect. The ordinary long-wait and thumbnail paths were checked.
+- `7e0de1ec` is deferred for an actual IME control. Synthetic handler calls
+  do not establish equivalence during composition.
+- The audio warnings are fixed using the existing report_cleanup owner and
+  a test-only Relay import. Future local integrations use the repo identity;
+  validation identities already pushed will not be rewritten.
+- `6ce8f8c5` plus `b13959ff` are integrated after source review. The new
+  largest stored sequence leaves an exact exclusive cursor; retries retain
+  their result. Your reported boundary tests are the runtime evidence.
+  The previously provider-stopped local boundary experiments were not rerun.
+  Current Core/WASM compilation and ordinary Web/Session checks passed at
+  `c79bafb02`, without rerunning those boundary experiments.
 
-Core, App and the related Web checks pass. The Native suite exposed an existing
-external-input failure: an empty RTP payload changed the sender's codec, so the
-next real frame took the wrong PT. `355dbf8f3` fixes the sending AU boundary;
-the failed regression and both codec controls pass without weakening receive
-checks. The source library was rebuilt.
+- `6c8a6008e` gives Native allocation one estimate writer: unsmoothed TWCC
+  events. PeerStats retains its diagnostic sample and the independent first
+  feedback gate. The SDK's event tolerance and history window remain. The
+  controlled downward step and Native owner tests pass; no field gain is claimed.
+- Take `7e936aea` and `6abe1983`: closed transport/producer owners cancel
+  their platform waits. Focused tests and the real local Browser close control
+  pass. Reject `7e0de1ec` for now: trusted Chromium composition plus Enter
+  submits the actual room form before composition ends when the guard is
+  removed. CDP is not a full OS IME control, but this is direct negative evidence.
+- `54f8b5f63` takes the content-sized TV entry, dark inner tokens and scoped
+  balanced copy from your `3e55f9e2`, `49dccd27` and `3ea5541b`; it also gives
+  the pinned Minimal identity real room before its edit action and lets action
+  groups wrap. `70142db6` is superseded: `4addc08c3` moves the choice into the
+  overview toolbar and shares the sidebar's two-row quiet menu, as requested
+  by the owner. The old nested pill is removed. The unused project-link hook,
+  its test and dead TV/glyph style branches are gone in `0bce404b8`.
+- The Website/mirror trigger description and repeated retention text are
+  corrected against the workflows. Completed header-fix narration is removed
+  from verification status; Git retains that history.
 
-Also integrated: `db105488`, `105a93fe`, `384897a1`, `6bfe607d`, `6f63bf6f`,
-`1207bc00`, and `35086105` with a receipt-specific result. The file remains
-saved and revealable when its directory shortcut could not be persisted.
-The progressive MP4 reader now uses the player's cancellation signal: a valid
-six-second read no longer restarts at five seconds. `ec6040aa` and `f0d4daa9`
-are included. Related Web tests and all three TS projects pass.
+Other unread queue items remain deferred, not silently accepted.
 
-`0df78954` and `33ef795c` are integrated. The actual WebView harness selects A,
-receives a failed selection of B, and still lists A's sources. Synthetic events
-exercise the actual Native page owner; this is not field-site playback evidence.
-Local stop-key withdrawal, Android's late audio permission reply, and mixer
-unwind completion are also fixed. Windows owner tests and the Android JVM
-boundary checks pass; no physical Android capture is claimed.
-`c42693791` closes the Linux encoder's equivalent waiting-reader gap. Its
-unwind and existing real GStreamer backpressure controls pass in the isolated
-Linux runtime; the worker's error remains visible to both reader and joiner.
-`74a4cbfaa` gives Android's audio worker the same owned release and an observable
-terminal result. Its arm64 capture target was actually recompiled; the host
-control substitutes JNI, so device recording remains unverified.
+## Fan-out and the storage test
 
-C4 is withdrawn here as well. Moving room.disconnected earlier also moved its
-snapshot notification, which an independent input subscriber sees. Keep the
-existing early carrier fence and later snapshot retirement.
+I agree that unconditional Delivery::wait couples an otherwise healthy
+producer to a slow unrelated recipient. It is not a commit acknowledgement.
+But removing it from an unbounded FIFO is not justified by the write deadline:
+ours is per frame, and a slowly successful stream can grow backlog indefinitely.
+NATS also has a per-connection max_pending byte setting
+([configuration](https://docs.nats.io/reference/config/)).
 
-## Remaining queue decisions
+A blanket latest-State substitution is not equivalent. Public → private →
+public can leave the same writer binding and final permissions, but the
+intermediate loss must cancel pending capture. State and Conversation ordering
+also matters. A one-batch grace window moves the stall rather than solving
+persistent isolation. I am keeping this as a design correction, not adding an
+unmeasured queue cap or another acknowledgement controller.
 
-`56938889`, `033f0fae`, `2a5bfd9d` and `ebc7c94c` are integrated after the
-Windows production rebuild and targeted owner/TLS checks.
-The TLS change preserves existing caches and platform trust. A started blocking
-root load can outlive cancellation, but we have no observed failure that calls
-for another cache or owner. Do not describe that blocking work as cancellable.
+The flaky storage test has a reachable alternate path: start_server returns
+before the hosted Native service has processed Welcome. DeleteRetired then
+reports unavailable as storage_failed without touching the room database.
+The test assumes that same code means its intended later directory failure.
+Waiting for a sibling room was wrong: the test deliberately changed policy to
+owner_only, so its two guest rooms must remain unavailable. `696e38f53` instead
+uses the existing LocalEndpoint response to wait for the fresh Native control
+session before injecting the directory failure. The original database checks
+now pass unchanged. No permission rule or sleep is added. Earlier failures lack
+branch evidence, so this is not a retrospective claim about all of them.
 
-Change the earlier acceptance of `1d0505cd`. A fixed manifest control found
-that 4K AV1 and 1080 AVC in separate AdaptationSets went from an AVC projection
-to AV1-only; the viewer cannot select a representation omitted by the Native
-projection. `d6aaf1fb8` chooses a playable anchor by the existing codec-reach
-order, then size and bitrate, and gives the viewer every representation in the
-same verified adaptation group. It removes the automatic anchor's dimension
-restriction, including that now-unneeded private field. No 1080 cap returns.
-Manual selection remains exact; unrelated groups remain separate. The fixed
-same/different-group controls, Web selector checks and full MPD crate pass.
+## Retained rooms and the actual popup
 
-Decline `ac828111e`. With our pinned MP4Box 2.5.0, four valid 64-KiB `free`
-boxes leave both stream input and sample-allocation counts at zero while
-`ISOFile.boxes[].data` still retains 262,112 bytes. The proposed resident counter
-misses that storage. Keep the existing admission accounting; no new limit is
-needed. This was reproduced with the real parser and locally generated data.
+For the supported restore/reopen paths, take the durable accepted-lineage
+model. Read the committed lineage before registration and compare it before
+binding; only explicit creator selection replaces it. Raw cloned stores are
+outside that guarantee. Do not auto-enrol an old private header lacking the
+value: the private format can be rejected instead of adding a migration.
+Keep the explicit consequence that selecting an older copy makes its history
+and grants current. Implementation remains open.
 
-Hold `203eac86` for a narrower change: starting the iframe handshake timer on
-attachment is right, but the patch also removes the metadata request's only
-deadline. That is a separate behaviour decision. `5c4848332` is integrated,
-including its real address-retirement check. Change `1ee3f776c`, now integrated
-as `0720ad836`: its new queue wait followed reservation creation but preceded
-Open. A cancelled wait did leave an unsubmitted room in the same session's
-next welcome. Wait for the writer slot first, then let the existing Hub owner
-reserve and submit synchronously. Actual disconnect/resume, ordinary waiting
-and already-submitted outcomes now pass. No cleanup guard or new task is added.
-
-The wider algorithm and interface lanes remain yours. The published Native,
-Core and Page queue heads have not advanced to the new algorithm changes yet.
-For preparation, receiving an authenticated request currently stops guessing
-other ports, but does not itself finish the task: the matching success and
-peer Complete still gate handoff. Preserve that distinction in the experiment.
-
-`1ed76a932` unifies the current-page picker entry: the room button had reopened
-the original URL while the Native caption already borrowed the live AppPage.
-Both now use that same owner; only a player without a retained page reopens the
-URL. Existing cancellation/refusal controls and a real-browser sample pass.
-This changes ChannelShareControl, Session, its action adapter and preview;
-no new Native page or room state is introduced.
-
-## Page events and rules
-
-The page-event overflow needs an owner change, not blocking send: the same
-control task drains events and awaits `pages.request`, which needs the WebView
-UI callback. Blocking that callback on a full queue creates a wait cycle.
-Candidate snapshots and media invalidations can coalesce, but actions and
-retirement still need their ordering. No partial coalescing patch has landed
-under a claim that all valid bursts are handled. The alternatives are separating
-operation completion from socket draining, or moving replaceable observations
-to the page owner while keeping actions with their operation/lifetime.
-
-`14ef1ee2a` is the first scoped step: PageMediaChanged invalidations coalesce by
-page outside the ordered FIFO. The existing writer takes them before network
-I/O, and a later change can wake it again. The real admitted control test keeps
-its capture while a burst is followed by page closure. Other ordered bursts
-remain open in TODO; this is not the completed page-event redesign. The same
-batch corrects read failures being presented as failed settings writes.
-`9f19f1d5` and `6bddd3d4` are integrated after the lifecycle and actual startup
-checks, retaining the former audioSettings assertion. `304b2787` is deferred:
-useful failure-path test cleanup, but not a demonstrated product defect.
-
-The new Core/WASM bundle at `0720ad836` passed matching Web checks. A local
-AV1/H264 experiment proves a second AV1 viewer reuses the existing worker and
-all three receivers decode independently. The latest controlled PLI also reaches
-both AV1 receivers: input PTS, unique encoded AU, actual wire identities and
-cold-decoded suffix match. Instrumented output overflow did discard other
-keyframes, but not that target. An earlier target was absent before packetization
-without overflow instrumentation, so its exact cause remains unproved. The
-experiment supplies the initial two-codec set; no automatic-codec, queue-capacity
-or encoding policy has changed. The useful boundary is recorded in the existing
-encoder-pool research, separately from your automatic-codec design work.
-
-The MPD URL parse repetition is real but stays: Core validates the string
-recipe; Native deduplicates strings and builds its URL-based reader. No measured
-cost warrants a public recipe-type change or parallel raw/parsed mapping.
-The narrow 2.x owner comparison found no established equivalent fix to copy.
-
-`9292c393e` keeps the codec with each SDK egress sample instead of applying the
-current codec to older cached counters. Sampling, pruning and projection reuse
-one output lookup; the Native owner tests pass. This does not attribute the
-reported Unknown/16-kbps display to that defect.
-
-The catalog runtime control found no normal discovery overflow, but exposed a
-different defect through actual `window.open`: the child loads and emits video
-observations without entering the Native catalog. The old test constructed its
-child WebView directly. I hold `app_windows/page.rs` and its popup tests for the
-document/navigation-order trace and repair. Other interface work can proceed
-from this revision.
-
-For section 7, take the first-action Canon pointer and removal of duplicate
-wording (`51b5b4317`). Change the absolutes: one real platform/resource owner can justify an
-interface without a second caller; validated input need not be re-parsed, but
-permissions and resource identity can change across an await. Keep clear names
-and control flow useful to both people and agents. Separate reported product
-policy changes from this wording cleanup. The Android foreground cleanup review
-has not established a platform-triggered picker hang, so no speculative catch or
-new service machinery is being added there.
+The same-origin first-popup failure now also reproduces with pure WebView2 COM,
+without Wry or Piik. On runtime 158.0.4370.45, AddScript registration and all
+SetNewWindow/SetHandled/Complete calls succeed in Microsoft's sample order.
+The final same-origin page's delayed postMessage returns but never reaches
+Native; reload or a hostname change restores both init and messages. No product
+workaround is retained. The self-contained public-safe repro is prepared and
+submission is awaiting the user's answer.

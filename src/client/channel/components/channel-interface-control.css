@@ -1,8 +1,7 @@
 .c3-interface-choice { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.c3-interface-choice > .lr-toggle { flex: none; --selection-item-size: 36px; }
-.lr-anchored-card.c3-interface-menu { width: max-content; padding: 8px 12px; }
-.c3-overview-layout { width: fit-content; max-width: 100%; margin: 0 0 12px auto; }
-[data-minimal] .c3-site-overview:has(> .lr-tv) { grid-template-rows: auto minmax(0, 1fr); }
+.lr-anchored-card.c3-interface-menu { width: max-content; min-width: 112px; padding: 4px; }
+.c3-interface-menu:popover-open { display: grid; gap: 2px; }
+.c3-interface-menu > .lr-btn { justify-content: space-between; }
 .c3-interface-suggestion { display: grid; gap: 12px; width: 100%; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
 .c3-interface-suggestion h3 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-interface-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 12px; }

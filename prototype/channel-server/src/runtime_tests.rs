@@ -2380,7 +2380,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     );
     stop.send(()).unwrap();
     task.await.unwrap().unwrap();
-    let (address, stop, task, _) = start_server(folder.path()).await;
+    let (address, stop, task, hub) = start_server(folder.path()).await;
     let (mut operator, _, state) = connect(address, "owner", "Operator").await;
     // The removal is pending: the binding is known only by its identifier.
     assert!(state.channel.managed_room_ids.contains(&room.id));
@@ -2393,6 +2393,16 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
         .rooms
         .iter()
         .all(|entry| entry.id != room.id));
+    // Both guest rooms are intentionally suspended by owner_only. Only the fresh
+    // Native session, not a room binding, must be ready for DeleteRetired.
+    let commands = hub.lock().unwrap().room_commands.clone().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (result, reply) = oneshot::channel();
+            commands.send(piik_channel_native::session::HostCommand::LocalEndpoint(result)).await.unwrap();
+            if reply.await.unwrap().is_some() { break; }
+        }
+    }).await.expect("Native service did not process its Welcome");
     failure.execute_batch("DROP TRIGGER refuse_delete").unwrap();
     // The room database may commit before the directory can acknowledge it.
     let directory_fault = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
