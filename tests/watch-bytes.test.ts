@@ -120,7 +120,7 @@ test("a read whose runtime load outlasts its deadline is rejected and cancelled 
 
 test("the engine's codes become the page's reader outcomes", async () => {
   const { delivery, core, read, answer } = setup();
-  const outcomes = { unavailable: "watch_source_changed", forbidden: "watch_read_forbidden", busy: "watch_read_busy",
+  const outcomes = { unavailable: "watch_source_changed", forbidden: "watch_media_access_denied", busy: "watch_read_busy",
     invalid_range: "invalid_watch_range", invalid_response: "invalid_watch_response", source_failed: "watch_source_failed",
     unsupported: "unsupported", unknown_outcome: "unknown_outcome" };
   try {
