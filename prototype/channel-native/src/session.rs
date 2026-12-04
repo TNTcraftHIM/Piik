@@ -141,6 +141,10 @@ struct RoomTurns {
     retained_forwarding: Option<Snapshot>,
 }
 impl RoomTurns {
+    fn capture_binding(&self, room_id: &str) -> Option<Uuid> {
+        capture_binding(self.snapshot.borrow().as_ref()?, room_id)
+    }
+
     fn address(&self, packet: &ConversationPacket) -> Result<conversation::ConversationAddress> {
         let current = self.snapshot.borrow();
         let snapshot = current
@@ -1579,10 +1583,7 @@ impl Session {
                         self.live
                             .as_ref()
                             .and_then(|live| {
-                                let binding_id =
-                                    live.room.snapshot.borrow().as_ref().and_then(
-                                        |state| capture_binding(state, &room_id),
-                                    )?;
+                                let binding_id = live.room.capture_binding(&room_id)?;
                                 Some(InputAuthority {
                                     scope: CaptureScope {
                                         publication_id,
@@ -2320,13 +2321,7 @@ impl Session {
         if request.result.is_closed() {
             return Ok(());
         }
-        let binding_id = self.live.as_ref().and_then(|live| {
-            live.room
-                .snapshot
-                .borrow()
-                .as_ref()
-                .and_then(|state| capture_binding(state, &request.room_id))
-        });
+        let binding_id = self.live.as_ref().and_then(|live| live.room.capture_binding(&request.room_id));
         let Some(binding_id) = binding_id else {
             let _ = request.result.send(Err("room_unavailable".into()));
             return Ok(());
@@ -2354,13 +2349,7 @@ impl Session {
         if request.result.is_closed() {
             return Ok(());
         }
-        let binding_id = self.live.as_ref().and_then(|live| {
-            live.room
-                .snapshot
-                .borrow()
-                .as_ref()
-                .and_then(|state| capture_binding(state, &request.room_id))
-        });
+        let binding_id = self.live.as_ref().and_then(|live| live.room.capture_binding(&request.room_id));
         let Some(binding_id) = binding_id else {
             let _ = request.result.send(Err("room_unavailable".into()));
             return Ok(());
@@ -2392,14 +2381,7 @@ impl Session {
             let _ = request.result.send(Err("hosting_unavailable".into()));
             return Ok(());
         };
-        if live
-            .room
-            .snapshot
-            .borrow()
-            .as_ref()
-            .and_then(|s| capture_binding(s, &request.scope.room_id))
-            != Some(request.scope.binding_id)
-        {
+        if live.room.capture_binding(&request.scope.room_id) != Some(request.scope.binding_id) {
             let _ = request.result.send(Err("room_unavailable".into()));
             return Ok(());
         }
@@ -2477,13 +2459,7 @@ impl Session {
             peers.capture_current(request.capture_id, true)
         }).await?;
         if !current
-            || live
-                .room
-                .snapshot
-                .borrow()
-                .as_ref()
-                .and_then(|state| capture_binding(state, &request.scope.room_id))
-                != Some(request.scope.binding_id)
+            || live.room.capture_binding(&request.scope.room_id) != Some(request.scope.binding_id)
         {
             let _ = request.result.send(Err("capture_unavailable".into()));
             return Ok(());
