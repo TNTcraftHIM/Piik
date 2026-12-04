@@ -97,7 +97,7 @@ export function CouchJump({ piika, onClose }: { piika: RefObject<HTMLElement | n
       if (event.repeat && (ended !== undefined || !jumpKeys.has(event.code))) return;
       if (jumpKeys.has(event.code)) press.current();
       else if (event.key === "Escape") onClose();
-      else if (event.key === "Enter" && ended !== undefined) again();
+      else if (event.key === "Enter" && (event.target === figure || ended !== undefined)) press.current();
       else return;
       event.preventDefault();
     };
