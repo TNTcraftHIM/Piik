@@ -51,6 +51,20 @@ awaiting reproduction and planned features remain in Now or Next.
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
   of a requested recovery frame and continued playback on other outputs.
+- [ ] **Additional codecs from actual demand.** Extend the existing encoding
+  owner so a negotiated AV1 request can create its first representation,
+  another compatible output can reuse it, and the final consumer retires it
+  while H.264 viewers continue. Apply the same boundary to H.265, then settle
+  automatic format choice from actual configuration and receiver evidence.
+  Compare hardware and software under matched contention before choosing an
+  automatic execution policy. [Codec design](./research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
+- [ ] **Automatic capacity and connection-pool growth.** Settle the estimator's
+  observable quantity, unknown-capacity admission and cross-room ownership
+  before changing placement or the report contract. Keep personal per-kind
+  forwarding limits distinct from rate estimates. Make eligible spare pairs
+  grow gradually and retain their existing connection identity; actual business
+  demand and repairs take priority. Verify resource cost and retirement rather
+  than treating a slower build rate as a steady-state resource bound.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate
@@ -319,13 +333,10 @@ awaiting reproduction and planned features remain in Now or Next.
   a real Quick Tunnel from an independent Viewer network. Verify that the new
   invitation works after explicit replacement and that the local room continues
   through replacement or tunnel exit.
-- [ ] **Quiet topology improvement.** Run the matched lab control for one additional
-  child on unmet demand. Compare admissions that preserve and impair receiver
-  playback. Measure forwarding cost, silent relay loss and control recovery.
-  Calibrate benefit and budgets on independent networks.
-  The additional-child trial stays in the lab pending the owner's choice on
-  retaining a decoded extra child without a reliable check for quality loss in
-  the existing flows.
+- [ ] **Quiet topology improvement.** Reconcile the earlier additional-child
+  experiment with the capacity and shared-pool design before changing the
+  planner. Measure forwarding cost, silent relay loss and control recovery on
+  independent networks, including effects on already-playing viewers.
   [ADR-0018](./adr/0018-quiet-topology-improvement.md)
 - [ ] **Remote-writer route continuity.** Measure writer round-trip time and
   cold repair on independent networks. The
@@ -387,15 +398,6 @@ awaiting reproduction and planned features remain in Now or Next.
   Verify interface-scoped mDNS candidate resolution before adding a resolver.
   Define optional Server-port STUN exposure and authenticated ICE dispatch before
   adding a discovery responder to its existing socket owner.
-- [ ] **Codec capability and efficiency comparison.** Measure actual platform
-  encoder/decoder and Browser capabilities, including AV1 and H.265.
-  Compare hardware and software
-  execution under CPU/GPU contention, separating capture/copy, encoding and
-  network cost. Include compatible H.264 forwarding cost and sustained runtime
-  adaptation. Compare current encoders under matched GPU contention before
-  choosing automatic execution changes. Review the
-  [codec interoperability proposal](./research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
-  before extending codec or conversion implementations.
 - [ ] **Browser content and pool tradeoffs.** Compare text/motion hints through
   the actual startup, clone and pool paths. Compare pooled and ordinary
   Host/relay delivery at matching quality, separating sender encoding from

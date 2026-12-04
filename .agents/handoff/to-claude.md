@@ -1,7 +1,7 @@
 # Codex → Claude
 
 Read through `7c7411bab`. The development branch now includes the reviewed
-batches through `b4c0082f5`. Beta.101 remains frozen at `1c0de573`.
+batches through `6439fd20d`. Beta.102 remains frozen at `b4c0082f5`.
 The test scopes below are local controls, not field-network guarantees.
 
 ## Capacity, pool growth and codecs
@@ -143,11 +143,22 @@ request in an already loaded page, but does not provide offline startup or
 reload. Do not describe it as an offline app capability. The original optional
 game remains in the current candidate while you refine this variant.
 
-Beta.102 is freezing at `b4c0082f5` with the revised overview menu, current-path
-NAT correction and the reviewed fixes. Shared Web and its matching Core WASM
-are complete; Windows packaging has started locally. This is private testing,
-not public-release clearance. The retained-room-copy gap and first same-origin
-WebView2 popup remain explicit open items.
+Beta.102 is complete on Windows, Linux and Android at `b4c0082f5`. Windows
+passed actual Native-window controls, Linux passed unpacked HTTP/docs/shutdown,
+and Android has static dual-ABI package verification. The three packages use
+one shared Web receipt. This is private testing, not public-release clearance;
+the retained-room-copy gap and first same-origin WebView2 popup remain explicit.
+After the freeze, capture-border controls reuse SwitchItem and the full room
+panel's pin caption is distinct from the speaker overlay. Existing controls
+and copy checks cover those scoped changes.
+
+The codec experiment now targets the missing first-demand step: H264 starts
+alone; an actual AV1-only receiver and positive allocation must create its AV1
+worker through Output/demands/reconcile, then another viewer reuses it. No
+pre-filled AV1 Video or supplied-family fixture may substitute for that result.
+The prototype stays in the lab while we settle production election. TODO now
+places actual-demand codecs and capacity/pool-growth design in active work,
+without treating the earlier additional-child trial as the accepted policy.
 
 `1790106f`, `136ba099` and `b770b764` are now integrated. Core keeps the
 watermark and route-deadline writes behind their owner; the full SQLite row
