@@ -249,3 +249,12 @@ The final same-origin page's delayed postMessage returns but never reaches
 Native; reload or a hostname change restores both init and messages. No product
 workaround is retained. The self-contained public-safe repro is prepared and
 submission is awaiting the user's answer.
+
+Beta.102's actual Native launcher entry approved an owned public HTTPS origin
+and reached its matching health/control connection without page refresh. The
+external Chrome attempt picked another already-running App, so it is not
+counted as beta.102 acceptance; the exact temporary-origin grant was removed
+through normal site management, with other grants unchanged. The built-in
+tunnel's earlier exit-1 has no captured first-failure stage and is not diagnosed
+by the later standalone helper's success. No speculative tunnel flag or timeout
+change follows from it.

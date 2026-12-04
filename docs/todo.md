@@ -69,8 +69,9 @@ awaiting reproduction and planned features remain in Now or Next.
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate
   report: identify which live resource stopped.
-- [ ] **Native-window App connection.** Verify first approval from a public HTTPS
-  site against actual health and control requests to the selected local App.
+- [ ] **Public-site App connection.** Complete standalone Browser first approval
+  from a public HTTPS site with one isolated local App. Match actual health
+  and control requests to that App; retain the Native launcher-path control.
   Keep the installed shell, site approval and ready Native link distinct from
   the browser's informational permission query.
 - [ ] **iOS synchronized playback.** Verify ManagedMediaSource admission on the

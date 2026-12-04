@@ -58,6 +58,11 @@ Delivery readiness and published 2.x verification have separate records.
   storage-denied same-page reconnection and narrow-window controls. This
   verifies functional transitions on a hosted desktop, not composed pixels or
   the reported physical-device latency.
+  The packaged beta.102 Windows shell also approved an owned public HTTPS site
+  through its normal launcher activation URL and reached the selected App's
+  health/control connection without refreshing the page. The standalone
+  Browser discovery path still needs an isolated-App control; concurrent local
+  App instances made that attempt identify a different App.
 - **Room access and data.** On Alpine x64 the packaged Server accepted signed
   chat after the creator left, restored the invitee's grant and history on
   restart and hid the room from a stranger. On loopback, the Server applied the
