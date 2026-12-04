@@ -14,6 +14,14 @@ use std::{
 mod owner_link;
 mod release;
 
+fn setting(key: &str) -> anyhow::Result<Option<String>> {
+    match std::env::var(key) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("{key} must be valid Unicode"),
+    }
+}
+
 fn switch(key: &str, default: bool) -> anyhow::Result<bool> {
     match std::env::var(key) {
         Ok(value) if value == "true" => Ok(true),
@@ -89,17 +97,28 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
     };
     let transit = switch("PIIK_CHANNEL_SERVICE_TRANSIT", false)?.then_some(kinds);
     let stop = piik_channel_native::shutdown_signal()?;
-    let port = std::env::var("PIIK_CHANNEL_PORT")
-        .unwrap_or_else(|_| "8791".into())
+    let port = setting("PIIK_CHANNEL_PORT")?
+        .as_deref()
+        .unwrap_or("8791")
         .parse::<u16>()
         .context("PIIK_CHANNEL_PORT must be a port")?;
-    let address = std::env::var("PIIK_CHANNEL_BIND_ADDRESS")
-        .unwrap_or_else(|_| "127.0.0.1".into())
+    let address = setting("PIIK_CHANNEL_BIND_ADDRESS")?
+        .as_deref()
+        .unwrap_or("127.0.0.1")
         .parse::<IpAddr>()
         .context("PIIK_CHANNEL_BIND_ADDRESS must be an IP address")?;
-    let invitation_origin = std::env::var("PIIK_CHANNEL_INVITATION_ORIGIN").ok();
+    let invitation_origin = setting("PIIK_CHANNEL_INVITATION_ORIGIN")?;
     // Existing domain data owns its keys; environment values seed a new domain.
-    let owner = std::env::var("PIIK_CHANNEL_OWNER_KEY").unwrap_or_default();
+    let owner = setting("PIIK_CHANNEL_OWNER_KEY")?.unwrap_or_default();
+    let origin = setting("PIIK_CHANNEL_WEB_ORIGIN")?;
+    let udp_port = setting("PIIK_CHANNEL_UDP_PORT")?
+        .map(|value| value.parse::<u16>())
+        .transpose()
+        .context("PIIK_CHANNEL_UDP_PORT must be a port")?;
+    let advertised = setting("PIIK_CHANNEL_UDP_PUBLIC_ADDRESS")?
+        .map(|value| value.parse::<SocketAddr>())
+        .transpose()
+        .context("PIIK_CHANNEL_UDP_PUBLIC_ADDRESS must be an IP:port")?;
     let ice_servers = piik_channel_prototype::ice_servers_from_environment()?;
     let frontend = std::env::var_os("PIIK_CHANNEL_WEB_DIR")
         .map(PathBuf::from)
@@ -108,14 +127,8 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
         .with_context(|| format!("Load Server frontend from {}", frontend.display()))?;
     let listener = tokio::net::TcpListener::bind((address, port)).await?;
     let bound = listener.local_addr()?;
-    let origin = std::env::var("PIIK_CHANNEL_WEB_ORIGIN")
-        .unwrap_or_else(|_| format!("http://{}", listener_client_address(bound)));
-    let udp_port = std::env::var("PIIK_CHANNEL_UDP_PORT")
-        .ok()
-        .map(|value| value.parse::<u16>())
-        .transpose()
-        .context("PIIK_CHANNEL_UDP_PORT must be a port")?
-        .unwrap_or(bound.port());
+    let origin = origin.unwrap_or_else(|| format!("http://{}", listener_client_address(bound)));
+    let udp_port = udp_port.unwrap_or(bound.port());
     ensure!(
         udp_port != 0,
         "PIIK_CHANNEL_UDP_PORT must be a fixed nonzero port"
@@ -144,11 +157,6 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
         !addresses.is_empty(),
         "PIIK_CHANNEL_UDP_BIND_ADDRESS resolved to no IP addresses"
     );
-    let advertised = std::env::var("PIIK_CHANNEL_UDP_PUBLIC_ADDRESS")
-        .ok()
-        .map(|value| value.parse::<SocketAddr>())
-        .transpose()
-        .context("PIIK_CHANNEL_UDP_PUBLIC_ADDRESS must be an IP:port")?;
     ensure!(
         advertised.is_none_or(|external| addresses
             .iter()
