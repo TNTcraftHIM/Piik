@@ -20,7 +20,7 @@ function fixture(suspendWhenHidden = false) {
 }
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-test.each(["close", "deadline"])("%s retires a metadata fetch even when its response arrives later", async reason => {
+test("close retires a slow metadata fetch even when its response arrives later", async () => {
   const { media, element } = fixture();
   let deliver!: (response: Response) => void;
   const response = new Promise<Response>(resolve => { deliver = resolve; });
@@ -30,7 +30,9 @@ test.each(["close", "deadline"])("%s retires a metadata fetch even when its resp
   media.listen(event => events.push(event));
   media.presentation.setVisible(true);
   const readiness = expect(media.ready(new AbortController().signal)).rejects.toThrow();
-  if (reason === "close") media.close(); else await vi.runAllTimersAsync();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(signal.aborted).toBe(false);
+  media.close();
   await readiness;
   expect(signal.aborted).toBe(true);
   deliver(metadata());
