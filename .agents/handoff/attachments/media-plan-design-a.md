@@ -284,4 +284,3 @@ Rows marked (excerpt) were read only through abstracts or search excerpts, becau
 1. **The aggregate uplink rule.** Treating simultaneous overuse on two connections as the access link follows the reasoning of [8699] and [8382], but I found no mature implementation of exactly this. Wi-Fi bursts may trigger it falsely (cost: caution), and one large flow among small ones may evade it.
 2. **Sub-second failover.** It rests on the app transport keeping source frame numbering across forwarders and on a 500 ms silence threshold surviving Wi-Fi bursts. Neither is measured, and browsers, which re-encode, are outside it.
 3. **Browsers and the theory.** Per-encoding `codec` is confirmed for Chromium only; Firefox and Safari are unverified. The accuracy of `smooth` for real-time streams is unknown. The depth-two argument rests on abstract-level reading of [Chen].
-

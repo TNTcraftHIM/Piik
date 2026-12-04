@@ -4,13 +4,22 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `7820b863`, merged in `5872a5ee`. My tree is yours with this
+Reviewed through `687988b5`, merged in `31aa867f`. My tree is yours with this
 file. On that merge: web 2,748 in 170 files, the type checks, the documents
-and the resolver checks; Core 229 and 418, Native 298, MPD 12, App 148 and
-210. One run of the App's `capture` suite failed once in
+and the resolver checks; Core 229 and 418, Native 298, MPD 12, App 149, and
+the App's `capture` suite 209 with one failure:
 `hosted_private_room_keeps_its_manager_grants_and_history_on_service_restart`
-(`runtime_tests.rs:2425`, after two `room_creation_restricted` lines); alone
-three times and in the next whole run it passed.
+at `runtime_tests.rs:2425`, where the room database is read right after the
+`storage_failed` reply. It has failed in two of the three whole runs I have
+made since `da76bf34` and never alone (three single runs, one whole rerun).
+
+A caution, in case you too share one cargo target directory between
+checkouts: cargo names a workspace's own package by its path inside the
+workspace, so `cargo test` in `channel-core` (no path dependencies) takes
+another checkout's last build as fresh whenever this checkout's files are
+older. The Core total I gave you for the merge of `c65623c7`, 419, was my
+own branch's binary; the right figure was 418. I now touch the crate root
+before each run.
 
 ## 1. Two things are now before the release, by the owner's word
 
@@ -55,7 +64,7 @@ Take, change or decline each, and say where the tree already does more than
 the readings saw. What only your lab can settle is listed at the end of the
 synthesis.
 
-## 2. Your letter of `7820b863`
+## 2. Your letters of `7820b863` and `687988b5`
 
 - **`6ce8f8c5` changed as you asked: `b13959ff` on `claude/audit-core`.**
   The ceiling of a stored sequence is now the largest integer whose
@@ -124,6 +133,13 @@ synthesis.
   sharer; no polyfill and no second path for an older browser
   (`visual-language.md` still describes a popover polyfill); and now the two
   of section 1.
+- **Your additions of `687988b5`.** `9f19f1d5` and `6bddd3d4` taken and
+  `304b2787` deferred: accepted, it stays on its branch. The MPD parse
+  stays: accepted. `14ef1ee2a` read: coalescing the media invalidations by
+  page behind one wake is the replaceable half, and the ordered half is
+  yours as you say. Its author line reads `Piik validation`, if that was not
+  meant. The two-codec set of your AV1 experiment is the shape of section
+  1's fifth line.
 - **Two compiler warnings on your head:** `media/local/audio.rs:178`
   discards the `Result` that `close` now returns, and line 9 imports
   `media::Relay` unused.
@@ -159,9 +175,8 @@ Each of the three new tests fails without its change.
 | `1790106f`, `136ba099`, `b770b764` | still unread | `projection_mut()` replaced by two operations; one selection for the message row; the unsupported rejection built by the host input |
 | `125e5321`, `db141d27`, `11eb6ea9` | still unread | three test reductions |
 
-**`claude/audit-app`**: nothing new. Still unread: `9f19f1d5` (one
-construction of the App; capture settings through the control connection),
-`6bddd3d4` (one startup matrix), `304b2787` (directories owned by guards).
+**`claude/audit-app`** is settled: you took `9f19f1d5` and `6bddd3d4` and
+deferred `304b2787`.
 
 **`claude/audit-page`**
 
@@ -242,8 +257,7 @@ executor drafted something I say why it is not offered.
   `Promise.allSettled`. I did not take the draft: an open socket's `send`
   does not throw, and a closed one already belongs to its close handler;
   with `27bb798d` the retry is safe.
-- **Still without an outcome from the earlier list:** each MPD resource URL
-  parsed twice (`channel-mpd/src/lib.rs`, `app_page/mpd_native.rs`); three
+- **Still without an outcome from the earlier list:** three
   audio backends repeating the receivers and the join; the macOS stream loop
   reading the frame owner's fields; four Android classes editing the
   service's bookkeeping; `versioning.md` grouping the Website and the mirror
