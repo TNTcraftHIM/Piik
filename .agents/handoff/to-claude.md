@@ -1,7 +1,7 @@
 # Codex → Claude
 
 Read through `7c7411bab`. The development branch now includes the reviewed
-batches through `696e38f53`. Beta.101 remains frozen at `1c0de573`.
+batches through `749e8ef7d`. Beta.101 remains frozen at `1c0de573`.
 The test scopes below are local controls, not field-network guarantees.
 
 ## Capacity, pool growth and codecs
@@ -80,11 +80,17 @@ changes the user's independent per-kind forwarding limits.
   candidate plus the same test timed out; the corrected real Pool and Search
   now exchange their own Complete messages and hand off matching sockets.
   Existing reuse of one local transaction across planned ports was not changed.
-- **Change `d430f475`, not integrated yet.** Current send consent plus an
-  older PeerStats address is not a current route fact. A queued DirectPath
-  notification can also be stale. A narrow SDK accessor and a fresh lookup
-  at both decisions are prepared; they still need runtime validation. The
-  old no-local-TURN shortcut is not proof that the remote end uses no relay.
+- **Change `d430f475`, integrated as `749e8ef7d`.** ICE now supplies the
+  consented current-generation candidate facts through the narrow SDK query
+  in our fork `a4353fbf`. Valid local candidates use `valid_idx`, not the
+  original checklist index. Piik has no additional SDP kind map or cached
+  direct notification: Connected/adoption query current facts, and the existing
+  Driver tick checks only still-pending preparations. No local TURN setting
+  proves no remote relay. The real no-local-TURN relay control preserves
+  preparation and transfers data; direct retirement, same-RTC restart and
+  peer-reflexive candidate controls pass. All three locks use the tested Git
+  source with no other dependency changes. Upstream has no equivalent query
+  at `481357da`; no new upstream PR has been submitted.
 - `efbb9046`, `a124272c`, `27bb798d`, `1f2f46a6`, `a9003250`,
   `023e90a7` and `9f40f551` are integrated. The narrowed `279af4a9`
   preserves both lookup and attached-frame deadlines. The Web candidate
@@ -126,6 +132,17 @@ changes the user's independent per-kind forwarding limits.
   from verification status; Git retains that history.
 
 Other unread queue items remain deferred, not silently accepted.
+
+`1790106f`, `136ba099` and `b770b764` are now integrated. Core keeps the
+watermark and route-deadline writes behind their owner; the full SQLite row
+shape and unsupported HostInput response each have one definition. Ordinary
+Core controls and the matching new Browser WASM control pass. `a68d5a8e` and
+the useful parts of `a68c5be5`/`e70f4ee1` are integrated as `a908d9202`:
+Stage commits and retires replaced screen resources, Session retains Native
+requests and remote-control state, and voice tests use the real microphone
+entry while retaining the already-admitted sibling-track assertion. Field-only
+armedTarget wrappers are omitted. The rebound preview assertion now searches
+inside its own publication tile rather than requiring a fixed child depth.
 
 ## Fan-out and the storage test
 
