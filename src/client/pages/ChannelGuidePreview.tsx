@@ -12,7 +12,7 @@ import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitati
 import { ChannelShareControl, WatchSourceDialog } from "../channel/components/ChannelShareControl";
 import { useSettingsAction } from "../ui/use-settings-action";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
-import { snapshotSchema, type ChannelMessage, type ChannelSnapshot, type ChannelTopology, type DomainSettings, type ProfileUpdate, type RoomSettings } from "../channel/protocol";
+import { snapshotSchema, type ChannelMessage, type ChannelSnapshot, type ChannelTopology, type ChannelUser, type DomainSettings, type ProfileUpdate, type RoomSettings } from "../channel/protocol";
 import { messageRemoved, type ChannelController } from "../channel/types";
 import { ChannelAttachments } from "../channel/attachments";
 import { readBackup } from "../channel/backup-archive";
@@ -47,6 +47,12 @@ const roomBackupAvailable = async () => false;
 const appSessionId = "sample-ada-app-session";
 const sources: NativeCaptureSources = { ...SOURCES, codecs: ["h264", "vp8"], softwareEncodingCodecs: ["h264", "vp8"], videoAdaptation: true,
   sources: SOURCES.sources.filter(source => source.kind === "display" || source.sourceId === "101" || source.sourceId === "102") };
+
+export async function queryPreviewProfiles(profiles: readonly ChannelUser[], { after, query }: { after?: string; query?: string }) {
+  const matches = profiles.filter(user => !query || user.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).sort((a, b) => a.id.localeCompare(b.id));
+  const rows = matches.filter(user => !after || user.id > after), page = rows.slice(0, 32);
+  return { profiles: page, total: matches.length, nextCursor: rows.length > page.length ? page.at(-1)!.id : null };
+}
 
 /** Local samples have identities, but no measured or simulated network paths. */
 export function sampleRoomTopology(state: ChannelSnapshot, roomId: string, publicationId?: string): ChannelTopology {
@@ -210,11 +216,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     })),
     state, self: users[0], profiles: new Map(users.map(user => [user.id, user])),
     loadProfiles: async (ids: readonly string[]) => users.filter(user => ids.includes(user.id)),
-    queryProfiles: async ({ after, query }: { after?: string; query?: string }) => {
-      const matches = users.filter(user => !query || user.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).sort((a, b) => a.id.localeCompare(b.id));
-      const rows = matches.filter(user => !after || user.id > after), page = rows.slice(0, 32);
-      return { profiles: page, total: matches.length, nextCursor: rows.length > page.length ? page.at(-1)!.id : null };
-    },
+    queryProfiles: query => queryPreviewProfiles(users, query),
     sessionId: "sample-ada-session", connection: "connected", appConnected: true, pending, attachments, sendMessage: onSend,
     readByRoom: {}, roomOpenFailures: new Map(), markRead: () => {}, loadMessage: async () => {},
     quality, setQuality, encodingExecution, setEncodingExecution, screenEncodingExecution: () => undefined, videoCodecMode: codec, setVideoCodecMode: setCodec, browserScreenActive: false, ownedScreens: new Set<string>(), localScreens: new Set<string>(), streams: new Map<string, MediaStream>(),
