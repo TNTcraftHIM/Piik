@@ -1679,7 +1679,7 @@ async fn connection(
                             response = catalog_reply(&mut microphones) => response,
                         }
                     }, if targets.is_some() || microphones.is_some() => {
-                        timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
+                        send_control(&mut writer, response).await?;
                         continue;
                     }
                     response = next_reply(&mut opening) => {
@@ -1691,8 +1691,7 @@ async fn connection(
                         continue;
                     }
                     Some(response) = operations.next(), if !operations.is_empty() => {
-                        let response: Value = response;
-                        timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
+                        send_control(&mut writer, response).await?;
                         continue;
                     }
                     response = next_reply(&mut preview) => {
@@ -1943,7 +1942,7 @@ async fn connection(
                         };
                         if let Some((id, _)) = pending.replace((request.id, reader.read(kind).await)) {
                             let response = control_reply(id, Err(anyhow!("request_cancelled")));
-                            timeout(IO_TIMEOUT, writer.send(Message::Text(response.to_string().into()))).await??;
+                            send_control(&mut writer, response).await?;
                         }
                         continue;
                     }
