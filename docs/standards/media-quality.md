@@ -184,7 +184,9 @@ The three recommended profiles are ceilings, not delivery guarantees:
 480p, 720p, 1080p, 1440p and 4K are UI shortcuts. Advanced picture settings also
 accept positive even dimensions within the unsigned 32-bit wire format.
 Width and height form one applied edit and preserve the requested frame rate.
-Current controls accept integer 1..240 fps and 0.1..240 Mbps. Capture sources
+Current controls accept integer 1..240 fps and positive whole-bit-per-second
+video ceilings up to 240 Mbps. The Mbps field accepts six decimal places,
+and its adjustment buttons move by 0.1 Mbps. Capture sources
 and encoders determine achievable output. An unsupported request is
 an operation failure, not malformed signaling. An unsupported saved preference
 does not seed capture or overwrite its stored value with a fallback.

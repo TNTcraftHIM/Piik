@@ -76,7 +76,7 @@ export function screenShareEncodings(profile: VideoCeiling, settings: MediaTrack
 }
 export const STARTUP_VIDEO_ENCODED_FRAMES = 5;
 export const MIN_VIDEO_FRAMERATE = 1;
-export const MIN_VIDEO_BITRATE = 100_000;
+export const MIN_VIDEO_BITRATE = 1;
 export interface VideoCaptureLimits {
   maxVideoFramerate: number;
   maxVideoBitrate: number;
