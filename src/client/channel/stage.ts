@@ -3,7 +3,7 @@ import type { AppPage, ChannelApp } from "./app-link";
 import type { NativeCaptureTarget, EncodingExecution } from "../native/wire";
 import { HostAudio, type CommentaryInput } from "../media/host-audio";
 import { captureBrowserSource, setMediaPaused, screenVideoSettings, screenContentHint, type BrowserCaptureSource, screenAudioBitrate, supportsCaptureProfile, type QualityProfile } from "../media/quality";
-import { switchableCodecPreferences, automaticVideoCodecPreference, manualVideoCodecPreference, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { switchableCodecPreferences, automaticVideoCodecPreference, manualVideoCodecPreference, type BrowserVideoCodec, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import { audioApplicationKey, type NativeCaptureSelection } from "../native/capture-selection";
 import { sourceActionKey, type SourceTarget, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
 import type { WatchMedia } from "./watch-media";
@@ -711,6 +711,28 @@ export class Stage {
     if (this.soundCarrier(selection.target, native.target, native)) throw new Error("source_audio_unavailable");
     selection.soundScope = this.soundScope(native.target, native);
     this.changed();
+  }
+
+  beginScreenCommit(selection: SourceSelection, screenId?: string): void {
+    if (screenId !== undefined) selection.screenId = screenId;
+    selection.committing = true;
+    this.changed();
+  }
+
+  commitExternalScreen(share: ScreenShare, selection: SourceSelection, codec: BrowserVideoCodec): void {
+    this.applyScreenSelection(share, selection, { kind: "screen", id: share.id });
+    share.native = undefined;
+    share.paused = undefined;
+    share.codec = automaticVideoCodecPreference(codec);
+    if (share.browser) this.detachBrowser(share.id, share.browser);
+  }
+
+  commitNativeScreen(share: ScreenShare, selection: SourceSelection, native: NativeCaptureSelection, codec: BrowserVideoCodec): void {
+    share.native = native;
+    this.applyScreenSelection(share, selection);
+    share.paused = undefined;
+    share.codec ??= share.codecMode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
+    if (share.browser) this.detachBrowser(share.id, share.browser);
   }
 
   applyScreenSelection(share: ScreenShare, selection: SourceSelection, armedTarget?: SourceTarget): void {

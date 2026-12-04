@@ -108,29 +108,24 @@ export class VoiceParticipation {
     return roomId === undefined ? [...pending].some(key => key === inputKey || key.startsWith("voice:")) : pending.has(roomKey(roomId));
   };
 
-  join = (roomId: string, listenOnly = false, reportError = true, providedStream?: MediaStream): Promise<void> => this.session.action(roomKey(roomId), async () => {
+  join = (roomId: string, listenOnly = false, reportError = true): Promise<void> => this.session.action(roomKey(roomId), async () => {
     if (this.rooms.has(roomId)) return;
     const intent: VoiceIntent = { lifetime: new AbortController(), publicationId: null, muted: listenOnly, deafened: false };
     this.rooms.set(roomId, intent);
-    let supplied = listenOnly ? undefined : providedStream;
     try {
-      const microphone = !listenOnly && !supplied ? await this.waitForMicrophone(intent) : undefined;
+      const microphone = !listenOnly ? await this.waitForMicrophone(intent) : undefined;
       intent.lifetime.signal.throwIfAborted();
       await this.session.request({ type: "voice", roomId, joined: true, muted: intent.muted, deafened: intent.deafened }, intent.lifetime.signal);
       intent.lifetime.signal.throwIfAborted();
-      if (!intent.muted && (supplied || microphone)) {
-        const capture = supplied ?? microphone!.stream.clone();
-        supplied = undefined;
+      if (!intent.muted && microphone) {
+        const capture = microphone.stream.clone();
         const id = intent.publicationId = crypto.randomUUID();
         await this.session.publish(roomId, capture, microphone, id, intent.lifetime.signal);
         intent.lifetime.signal.throwIfAborted();
         capture.getAudioTracks().forEach(track => { track.enabled = !intent.muted; });
         this.refresh();
-      } else {
-        supplied?.getTracks().forEach(track => track.stop());
       }
     } catch (error) {
-      supplied?.getTracks().forEach(track => track.stop());
       const left = this.rooms.get(roomId) !== intent;
       if (!left) this.forgetRoom(roomId);
       if (intent.publicationId) this.session.retire(intent.publicationId);

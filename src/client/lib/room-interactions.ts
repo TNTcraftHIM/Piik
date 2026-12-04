@@ -24,9 +24,10 @@ export interface RoomInteraction {
   contentTarget?: ContentReactionTarget;
 }
 export type Rejection = "rate-limited" | "target-unavailable" | "not-subscribed" | "busy";
+type ReactionPayload = Extract<InteractionPayload, { kind: "reaction" }>;
 type InteractionCommand =
   | { type: "subscribe-room-interactions" }
-  | { type: "send-room-interaction"; requestId: string; payload: InteractionPayload; contentTarget?: ContentReactionTarget; nonce?: number };
+  | { type: "send-room-interaction"; requestId: string; payload: ReactionPayload; contentTarget?: ContentReactionTarget; nonce?: number };
 type InteractionEvent =
   | { type: "room-interactions-ready"; serverTime: number }
   | { type: "room-interaction-rejected"; requestId: string; reason: Rejection }
@@ -45,7 +46,7 @@ interface InteractionState {
   overlayEnabled: boolean;
   overlayAppearance: OverlayAppearance;
   overlayMessages: (RoomInteraction & { expiresAt: number; durationMs: number; lane: number })[];
-  pending: { requestId: string; payload: InteractionPayload; contentTarget?: ContentReactionTarget; nonce?: number } | null;
+  pending: { requestId: string; payload: ReactionPayload; contentTarget?: ContentReactionTarget; nonce?: number } | null;
   coolingDown: boolean;
   error: InteractionError | null;
 }
@@ -198,9 +199,9 @@ export class RoomInteractionSession {
     if (beganAt + feedbackDuration > now) this.onFeedback?.(message);
   }
 
-  send(payload: InteractionPayload, contentTarget?: ContentReactionTarget): boolean {
+  send(payload: ReactionPayload, contentTarget?: ContentReactionTarget): boolean {
     if (this.closed || !this.state.ready || this.state.pending || this.state.coolingDown ||
-      payload.kind === "reaction" && !this.state.reactionIds.includes(payload.reaction)) return false;
+      !this.state.reactionIds.includes(payload.reaction)) return false;
     const previous = this.request;
     const retry = previous?.nonce !== undefined && this.state.error === "unconfirmed" && JSON.stringify([previous.payload, previous.contentTarget]) === JSON.stringify([payload, contentTarget]);
     const request = { requestId: retry ? previous.requestId : createOpaqueId(), payload, ...(contentTarget ? { contentTarget } : {}), ...(retry && previous.nonce !== undefined ? { nonce: previous.nonce } : {}) };
