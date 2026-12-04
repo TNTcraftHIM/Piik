@@ -26,33 +26,33 @@ export const WATCH_MEDIA_RESPONSE_MS = 5_000;
 /** The reader can enforce a per-read deadline or let the player cancel the request. */
 export type WatchReadDeadline = "reader" | "player";
 
-/** A player's reads: one window of them out at once, a read beyond it waits its turn, and with the reader's
- * deadline each read ends `WATCH_MEDIA_RESPONSE_MS` after its call, wherever it waits. */
+/** A player's reads share a window. A queued read waits for a slot or caller cancellation. */
 export function windowWatchReads<L extends number | null>(read: WatchByteReader<L>, deadline: WatchReadDeadline): WatchByteReader<L> {
   let active = 0;
   const waiting = new Set<() => void>();
   return async (resourceId, offset, length, signal) => {
     signal.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      const start = () => { signal.removeEventListener("abort", abort); active++; resolve(); };
+      const abort = () => { waiting.delete(start); reject(signal.reason); };
+      if (active < read_window()) start();
+      else { waiting.add(start); signal.addEventListener("abort", abort, { once: true }); }
+    });
     const expiry = deadline === "reader" ? new AbortController() : undefined;
     const reading = expiry ? anySignal([signal, expiry.signal]) : signal;
     const timer = expiry ? setTimeout(() => expiry.abort(), WATCH_MEDIA_RESPONSE_MS) : undefined;
     try {
-      await new Promise<void>((resolve, reject) => {
-        const start = () => { reading.removeEventListener("abort", abort); active++; resolve(); };
-        const abort = () => { waiting.delete(start); reject(reading.reason); };
-        if (active < read_window()) start();
-        else { waiting.add(start); reading.addEventListener("abort", abort, { once: true }); }
-      });
-      try { reading.throwIfAborted(); return await read(resourceId, offset, length, reading); }
-      finally {
-        active--;
-        const next = waiting.values().next().value;
-        if (next) { waiting.delete(next); next(); }
-      }
+      reading.throwIfAborted();
+      return await read(resourceId, offset, length, reading);
     } catch (error) {
       if (expiry?.signal.aborted && !signal.aborted) throw new Error("watch_media_timeout");
       throw error;
-    } finally { clearTimeout(timer); }
+    } finally {
+      clearTimeout(timer);
+      active--;
+      const next = waiting.values().next().value;
+      if (next) { waiting.delete(next); next(); }
+    }
   };
 }
 
