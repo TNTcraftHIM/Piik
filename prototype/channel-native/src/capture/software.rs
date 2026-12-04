@@ -6,7 +6,7 @@ use super::{
     frame_dropper::FrameDropper,
     frames::RawFrame,
     mf_software,
-    output::{Presentation, Shared},
+    output::{fitted, Presentation, Shared},
     qp, vp8, CaptureClock, FrameTiming, Settings, VideoCodec,
 };
 use anyhow::Result;
@@ -74,12 +74,6 @@ impl Encoder {
     }
 }
 
-fn fitted(settings: Settings, frame: &RawFrame) -> Settings {
-    let mut desc = D3D11_TEXTURE2D_DESC::default();
-    unsafe { frame.texture.GetDesc(&mut desc) };
-    settings.fitted(desc.Width as f64, desc.Height as f64)
-}
-
 /// CPU encoders share scheduling, adaptation and NV12 readback.
 pub(super) fn run(
     shared: &Arc<Shared>,
@@ -89,21 +83,8 @@ pub(super) fn run(
     timing: FrameTiming,
 ) -> Result<()> {
     let requested_max = (timing == FrameTiming::Capture).then_some(settings.fps);
-    let (device, fitted_initial) = {
-        let mut state = shared.state.lock().unwrap();
-        loop {
-            if state.stop {
-                return Ok(());
-            }
-            if let Some(frame) = &state.latest {
-                break (
-                    unsafe { frame.texture.GetDevice()? },
-                    fitted(settings, frame),
-                );
-            }
-            shared.request_frame(&mut state);
-            state = shared.changed.wait(state).unwrap();
-        }
+    let Some((device, fitted_initial)) = shared.first_frame(settings)? else {
+        return Ok(());
     };
     let context = unsafe { device.GetImmediateContext()? };
     let (mut current, initial_limit) = codec.encoding_settings(fitted_initial, requested_max);
