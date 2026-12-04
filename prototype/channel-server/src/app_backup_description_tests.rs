@@ -172,6 +172,13 @@ async fn concurrent_descriptions_follow_current_admission_without_recreating_the
         assert!(unavailable.contains("hosting_unavailable"), "{unavailable}");
         assert!(fixture.inputs.try_recv().is_err());
     }
+    fixture.ready.send_replace(Some(Err("hosting_stopped".into())));
+    let unavailable = response(fixture.request_path("PUT", "backup").await).await;
+    assert!(unavailable.starts_with("HTTP/1.1 503"), "{unavailable}");
+    let body: serde_json::Value = serde_json::from_str(unavailable.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["error"], "hosting_unavailable");
+    assert!(fixture.inputs.try_recv().is_err());
+    fixture.ready.send_replace(None);
     let first = fixture.request().await;
     let second = fixture.request().await;
     fixture.waiters(3).await;

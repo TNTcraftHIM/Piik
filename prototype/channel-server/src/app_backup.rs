@@ -22,8 +22,7 @@ impl Owner {
     fn require_ready(&self) -> Result<(), backup::ApiError> {
         match &*self.ready.borrow() {
             Some(Ok(())) => Ok(()),
-            Some(Err(error)) => Err(backup::error(StatusCode::SERVICE_UNAVAILABLE, error)),
-            None => Err(backup::error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable")),
+            Some(Err(_)) | None => Err(backup::error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable")),
         }
     }
 }
