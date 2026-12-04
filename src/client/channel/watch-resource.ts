@@ -33,8 +33,9 @@ export function windowWatchReads<L extends number | null>(read: WatchByteReader<
   const waiting = new Set<() => void>();
   return async (resourceId, offset, length, signal) => {
     signal.throwIfAborted();
-    const expiry = new AbortController(), reading = anySignal([signal, expiry.signal]);
-    const timer = deadline === "reader" ? setTimeout(() => expiry.abort(), WATCH_MEDIA_RESPONSE_MS) : undefined;
+    const expiry = deadline === "reader" ? new AbortController() : undefined;
+    const reading = expiry ? anySignal([signal, expiry.signal]) : signal;
+    const timer = expiry ? setTimeout(() => expiry.abort(), WATCH_MEDIA_RESPONSE_MS) : undefined;
     try {
       await new Promise<void>((resolve, reject) => {
         const start = () => { reading.removeEventListener("abort", abort); active++; resolve(); };
@@ -49,7 +50,7 @@ export function windowWatchReads<L extends number | null>(read: WatchByteReader<
         if (next) { waiting.delete(next); next(); }
       }
     } catch (error) {
-      if (expiry.signal.aborted && !signal.aborted) throw new Error("watch_media_timeout");
+      if (expiry?.signal.aborted && !signal.aborted) throw new Error("watch_media_timeout");
       throw error;
     } finally { clearTimeout(timer); }
   };
