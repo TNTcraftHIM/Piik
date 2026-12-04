@@ -846,7 +846,7 @@ impl RoomRuntime {
         inline_images: bool,
     ) -> Result<HistoryRequest, &'static str> {
         self.authorize(member, RoomPermission::Read)?;
-        if before.is_some_and(|seq| seq > MAX_HISTORY_SEQ) {
+        if before.is_some_and(|seq| seq > MAX_HISTORY_SEQ + 1) {
             return Err("invalid_history_cursor");
         }
         Ok(HistoryRequest::Read {

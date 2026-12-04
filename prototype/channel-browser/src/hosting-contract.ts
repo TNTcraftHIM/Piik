@@ -5,9 +5,9 @@ export type DeletedHistoryRow = { seq: number; retryKey: string };
 export type RetainedMessage = Omit<ChannelMessage, "reply"> & { reply?: Pick<NonNullable<ChatOptions["reply"]>, "seq" | "notify">; reactions: MessageReactions };
 export type BackupHistoryRow = DeletedHistoryRow | RetainedMessage & { nonce: string };
 
-// Zero is the staging marker. All history consumers in JavaScript need exact sequence keys.
+// Zero is the staging marker, and every stored sequence needs a safe exclusive cursor.
 export function validBackupSequence(seq: number): boolean {
-  return Number.isSafeInteger(seq) && seq > 0;
+  return Number.isInteger(seq) && seq > 0 && Number.isSafeInteger(seq + 1);
 }
 
 export interface BrowserRoomSnapshot {
