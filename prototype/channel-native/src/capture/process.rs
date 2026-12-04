@@ -8,6 +8,7 @@ use super::{
 use crate::EncodedFrame;
 use anyhow::{anyhow, ensure, Context, Result};
 use std::{
+    panic::{catch_unwind, AssertUnwindSafe},
     process::Stdio,
     sync::{Arc, Mutex},
     thread,
@@ -185,7 +186,7 @@ impl Encoding {
         let thread = thread::Builder::new()
             .name("piik-encoding-process".into())
             .spawn(move || {
-                let result = (|| {
+                let result = catch_unwind(AssertUnwindSafe(|| {
                     let rt = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
                         .build()?;
@@ -198,7 +199,8 @@ impl Encoding {
                         codec,
                         execution,
                     ))
-                })();
+                }))
+                .unwrap_or_else(|_| Err(anyhow!("encoding supervisor panicked")));
                 worker.finish(&result);
                 result
             })?;
