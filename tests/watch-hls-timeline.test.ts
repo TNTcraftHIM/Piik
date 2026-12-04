@@ -140,11 +140,22 @@ test("rounded EXTINF keeps playback readable and seeks use the same corrected PD
   expect(timeline.read(video)!.position - origin).toBeCloseTo(3.6, 5);
   expect(timeline.localPosition(origin + 3.6)).toBe(4);
 
+  // Live startup can measure the middle and next fragments before the first PDT anchor.
+  second.setDuration(1.8);
+  second.endPTS = 3.8;
+  third.setStart(3.8);
+  third.startPTS = 3.8;
+  expect(timeline.read(video)!.position - origin).toBeCloseTo(3.6, 5);
+  expect(timeline.localPosition(origin + 3.6)).toBe(3.8);
+  first.startPTS = 0;
+  expect(() => timeline.read(video)).toThrow("watch_live_timeline_unsupported");
+
   // hls.js may retain inferred PDT after its PTS update changes fragment timing.
   first.setDuration(1.8);
   second.setStart(1.8);
   second.setDuration(1.8);
   third.setStart(3.6);
+  second.endPTS = third.startPTS = 3.6;
   video.currentTime = 1.9;
   expect(second.programDateTime! / 1000 - origin).toBe(2);
   expect(timeline.read(video)!.position - origin).toBeCloseTo(1.9, 5);

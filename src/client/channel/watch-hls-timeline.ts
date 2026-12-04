@@ -26,14 +26,14 @@ function programRanges(fragments: MediaFragment[]) {
     const program = anchor.programDateTime! / 1000 + (start - anchor.start);
     if (!Number.isFinite(program) || !Number.isFinite(start) || !Number.isFinite(end) || end <= start)
       throw new Error("watch_live_timeline_unsupported");
-    return { fragment, start, end, program, mappedEnd: end, programLimit: Infinity };
+    return { fragment, anchor, start, end, program, mappedEnd: end, programLimit: Infinity };
   });
 
   let nextAnchor: typeof ranges[number] | undefined;
   for (let i = ranges.length - 1; i >= 0; i--) {
     const range = ranges[i];
     if (nextAnchor && range.program + (range.end - range.start) > nextAnchor.program) {
-      if (Number.isFinite(range.fragment.endPTS) && Number.isFinite(nextAnchor.fragment.startPTS)
+      if (Number.isFinite(range.anchor.startPTS) && Number.isFinite(range.fragment.endPTS) && Number.isFinite(nextAnchor.fragment.startPTS)
         && range.program + (range.end - range.start) > nextAnchor.program + 0.001)
         throw new Error("watch_live_timeline_unsupported");
       range.programLimit = nextAnchor.program;
