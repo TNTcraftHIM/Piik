@@ -3219,10 +3219,25 @@ async fn room_copy_http(
     (status, body)
 }
 
+fn copy_archive(manifest: &Value, history: &str, settings: &Value) -> Vec<u8> {
+    use std::io::Write;
+    let mut archive = Vec::new();
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new_stream(&mut archive);
+    zip.start_file("manifest.json", options).unwrap();
+    zip.write_all(manifest.to_string().as_bytes()).unwrap();
+    zip.start_file("history.ndjson", options).unwrap();
+    zip.write_all(history.as_bytes()).unwrap();
+    zip.start_file("settings.json", options).unwrap();
+    zip.write_all(settings.to_string().as_bytes()).unwrap();
+    zip.finish().unwrap();
+    archive
+}
+
 #[tokio::test]
 async fn hosted_room_copy_installs_history_under_fresh_authority() {
     use piik_channel_core::wire::{HostingMode, RoomCreationPolicy};
-    use std::io::Write;
 
     let folder = tempfile::tempdir().unwrap();
     drop(
@@ -3284,20 +3299,7 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
         "inlineImages":{(image_id.to_string()):{"data":thumbnail,"mediaType":"image/webp","width":48,"height":32}},
         "reactions":{"revision":1,"counts":{"wave":1}}
     });
-    let pack = |history: &str, settings: &Value| {
-        let mut archive = Vec::new();
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        let mut zip = zip::ZipWriter::new_stream(&mut archive);
-        zip.start_file("manifest.json", options).unwrap();
-        zip.write_all(manifest.to_string().as_bytes()).unwrap();
-        zip.start_file("history.ndjson", options).unwrap();
-        zip.write_all(history.as_bytes()).unwrap();
-        zip.start_file("settings.json", options).unwrap();
-        zip.write_all(settings.to_string().as_bytes()).unwrap();
-        zip.finish().unwrap();
-        archive
-    };
+    let pack = |history: &str, settings: &Value| copy_archive(&manifest, history, settings);
     let (status, full) = room_backup_http(address, &backup_path, &owner_credential, None).await;
     assert_eq!(status, 200);
     let settings = json!({
@@ -3467,9 +3469,23 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
     task.await.unwrap().unwrap();
 }
 
+fn copy_creator(domain: &Domain) -> (Endpoint, axum::http::HeaderMap) {
+    use axum::http::{header, HeaderMap};
+    let mut hub = domain.hub.lock().unwrap();
+    let mut creator = Endpoint::connect(&mut hub);
+    creator.request(&mut hub, json!({"type":"join","name":"Creator"}));
+    let welcome = creator.drain().into_iter().find(|event| event["type"] == "welcome").unwrap();
+    let mut headers = HeaderMap::new();
+    let credential = welcome["credential"].as_str().unwrap();
+    headers.insert(header::AUTHORIZATION, format!("Bearer {credential}").parse().unwrap());
+    headers.insert(header::CONTENT_TYPE, "application/zip".parse().unwrap());
+    headers.insert("x-piik-session", welcome["sessionId"].as_str().unwrap().parse().unwrap());
+    (creator, headers)
+}
+
 #[tokio::test]
 async fn leaving_during_copy_releases_upload_scratch() {
-    use axum::{body::{Body, Bytes}, extract::State, http::{header, HeaderMap, StatusCode}};
+    use axum::{body::{Body, Bytes}, extract::State, http::StatusCode};
     use tokio::sync::oneshot;
 
     let folder = tempfile::tempdir().unwrap();
@@ -3477,18 +3493,7 @@ async fn leaving_during_copy_releases_upload_scratch() {
         folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
         RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
     ).unwrap();
-    let (creator, headers) = {
-        let mut hub = domain.hub.lock().unwrap();
-        let mut creator = Endpoint::connect(&mut hub);
-        creator.request(&mut hub, json!({"type":"join","name":"Creator"}));
-        let welcome = creator.drain().into_iter().find(|event| event["type"] == "welcome").unwrap();
-        let mut headers = HeaderMap::new();
-        let credential = welcome["credential"].as_str().unwrap();
-        headers.insert(header::AUTHORIZATION, format!("Bearer {credential}").parse().unwrap());
-        headers.insert(header::CONTENT_TYPE, "application/zip".parse().unwrap());
-        headers.insert("x-piik-session", welcome["sessionId"].as_str().unwrap().parse().unwrap());
-        (creator, headers)
-    };
+    let (creator, headers) = copy_creator(&domain);
     let (started, reading) = oneshot::channel();
     let (producer, finished) = oneshot::channel::<()>();
     let body = Body::from_stream(futures_util::stream::once(async move {
@@ -3506,6 +3511,57 @@ async fn leaving_during_copy_releases_upload_scratch() {
     let _released = tokio::time::timeout(Duration::from_secs(5), domain.room_restore.acquire())
         .await.unwrap().unwrap();
     drop(producer);
+}
+
+#[tokio::test]
+async fn staged_copy_waits_for_writer_or_releases_scratch_on_leave() {
+    use axum::{body::Body, extract::State, http::StatusCode};
+    use piik_channel_core::host::RoomSummary;
+    use piik_channel_native::session::HostCommand;
+
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let (writer, mut commands) = mpsc::channel(1);
+    domain.set_room_commands(Some(writer.clone()));
+    let archive = copy_archive(&json!({"kind":"room_copy","version":2,"authors":{},"retainedFiles":[]}), "",
+        &json!({"type":"create_room","room":{"name":"Queued copy","icon":"couch","access":"public","hidden":false}}));
+
+    for leave in [true, false] {
+        let (creator, headers) = copy_creator(&domain);
+        let occupied = writer.reserve().await.unwrap();
+        let handles = writer.strong_count();
+        let request = tokio::spawn(backup::create_copy(State(domain.clone()), headers, Body::from(archive.clone())));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            // create_copy clones the writer only after the complete upload has been staged.
+            while writer.strong_count() == handles {
+                assert!(!request.is_finished(), "copy failed instead of waiting for its writer");
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        assert_eq!(domain.room_restore.available_permits(), 0);
+        if leave {
+            creator.request(&mut domain.hub.lock().unwrap(), json!({"type":"leave"}));
+            let (status, error) = tokio::time::timeout(Duration::from_secs(5), request).await.unwrap().unwrap().unwrap_err();
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(error.0["error"], "disconnected");
+            drop(occupied);
+            assert!(matches!(commands.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+        } else {
+            drop(occupied);
+            let Some(HostCommand::CreateCopy { snapshot, scratch, result }) =
+                tokio::time::timeout(Duration::from_secs(5), commands.recv()).await.unwrap() else { panic!("expected staged copy") };
+            let room = RoomSummary::from_policy(&snapshot.room.metadata().policy);
+            assert_eq!(room.name, "Queued copy");
+            assert!(!room.creator_id.is_nil());
+            drop((snapshot, scratch));
+            assert!(result.send(Ok(room)).is_ok());
+            assert_eq!(request.await.unwrap().unwrap().status(), StatusCode::CREATED);
+        }
+        assert_eq!(domain.room_restore.available_permits(), 1);
+    }
 }
 
 #[tokio::test]
