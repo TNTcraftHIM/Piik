@@ -4,9 +4,10 @@ use super::{encode_audio, RtpSource, CaptureOutput};
 use std::sync::Arc;
 #[cfg(test)]
 use tokio::sync::Notify;
+#[cfg(test)]
+use crate::media::Relay;
 use crate::{
     capture::{AudioCapture, AudioControl as CaptureControl, AudioFrame},
-    media::Relay,
     peer::{
         Event, InitialMedia, SourceAudioSettings, SourceAudioState, SourceMicrophoneSettings,
         SourceReady,
@@ -175,7 +176,7 @@ impl Control {
             .await
         {
             if let Request::PrepareSystem(Some(input), _, _) = error.0 {
-                close(input).await;
+                report_cleanup(close(input).await);
             }
             return Err(anyhow!("capture_unavailable"));
         }
