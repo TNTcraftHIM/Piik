@@ -2758,6 +2758,69 @@ async fn unscoped_sqlite_at_rooms_root_prevents_http_startup() {
 }
 
 #[tokio::test]
+async fn member_restores_history_after_hosted_registration_refuses_another_installation() {
+    use piik_channel_core::wire::{HostingMode, RoomCreationPolicy};
+
+    let folder = tempfile::tempdir().unwrap();
+    drop(Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap());
+    let (address, stop, task, hub) = start_server(folder.path()).await;
+    let (_owner, _, _, operator) = connect_with_credential(address, "owner", "Operator").await;
+    let (mut creator, session, _, credential) = connect_with_credential(address, "invite", "Creator").await;
+    send_request(&mut creator, json!({
+        "type":"create_room", "room":{"name":"Member room","icon":"couch","access":"public","hidden":false}
+    })).await;
+    let created = state_when(&mut creator, |state| state.channel.rooms.iter().any(|r| r.name == "Member room" && r.available)).await;
+    let room = created.channel.rooms.iter().find(|r| r.name == "Member room").unwrap();
+    let path = format!("/prototype/channel/rooms/{}/backup", room.id);
+    let (status, empty) = room_backup_http(address, &path, &credential, None).await;
+    assert_eq!(status, 200);
+    let earlier = hub.lock().unwrap().authority.clone();
+
+    send_request(&mut creator, json!({"type":"browse","roomId":room.id,"active":true})).await;
+    let reading = |s: &Snapshot| s.channel.rooms.iter().any(|r| r.id == room.id && r.reading && r.available);
+    let state = state_when(&mut creator, reading).await;
+    room_conversation(&mut creator, session, &state, &room.id, ConversationCommand::Chat {
+        text: "Saved before replacement".into(), nonce: "saved".into(),
+        attachments: vec![], inline_images: Default::default(), mentions: vec![], reply: None,
+    }).await;
+    let (status, saved) = room_backup_http(address, &path, &credential, None).await;
+    assert_eq!(status, 200);
+    let (status, body) = room_backup_http(address, &path, &credential, Some(empty)).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+
+    // Restart the Domain from its earlier header while keeping the replaced room file.
+    hub.lock().unwrap().storage.save_header(&earlier).unwrap();
+    drop(hub);
+    let (address, stop, task, _) = start_server(folder.path()).await;
+    let (mut creator, session, _, _) = join_with_credential(address, "invite", "Creator", Some(&credential)).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (status, body) = room_backup_http(address, "/prototype/channel/hosting", &operator, None).await;
+            let description: Value = serde_json::from_slice(&body).unwrap();
+            if status == 200 && description["unavailable"] == json!([{"roomId":room.id,"reason":"installation_mismatch"}]) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    let (status, body) = room_backup_http(address, &path, &credential, Some(saved)).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    send_request(&mut creator, json!({"type":"browse","roomId":room.id,"active":true})).await;
+    let state = state_when(&mut creator, reading).await;
+    let history = room_conversation(&mut creator, session, &state, &room.id,
+        ConversationCommand::History { before: None, parts: vec![] }).await;
+    assert!(matches!(history.as_slice(), [ConversationRecord::HistoryPage { messages, .. }]
+        if messages.len() == 1 && messages[0].message.text == "Saved before replacement"));
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
     use piik_channel_core::{backup::HistoryRow, history::StoredMessage, RoomBackup};
     use piik_channel_native::backup::{self, StagedBackup};
