@@ -214,8 +214,8 @@
   .c3-mini-message .c3-frame-wait:has(> .c3-picture-comic) { flex-direction: column; gap: 12px; padding: 0; background: none; }
 }
 /* A wait whose figure is the game's shows that Piika over its words, and no second one beside them. */
-.c3-mini-message:has(> .c3-waiting-game) { align-content: center; gap: 12px; --c3-waiting-surface: var(--stage); }
-.c3-mini-message > .c3-waiting-game ~ .c3-frame-wait { padding: 0; background: none; }
+.c3-mini-message:has(> .c3-waiting-game) { align-content: center; gap: 12px; }
+.c3-mini-message > .c3-waiting-game ~ .c3-frame-wait { padding: 0; background: none; color: var(--piik-dark-muted); }
 .c3-mini-message > .c3-waiting-game ~ .c3-frame-wait > .lr-brand-mark { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   :is(.c3-screen-stage-caption, .c3-screen-stage-caption > small):not([data-comic-reduced-motion] *) { animation: lr-waiting-line-in var(--motion-surface) ease-out both; }

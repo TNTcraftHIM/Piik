@@ -1,17 +1,25 @@
-/* The figure of a wait. A round runs inside the figure's own height, so what the host shows under it stays where it is. */
-.c3-waiting-game { position: relative; display: grid; place-items: center; max-inline-size: 100%; pointer-events: auto; }
-.c3-waiting-game[data-playing] { inline-size: 360px; touch-action: manipulation; }
+/* The figure of a wait. Its box in the flow is the same at rest and in play, so what the host shows around it stays where it is. */
+.c3-waiting-game { display: grid; place-items: center; max-inline-size: 100%; pointer-events: auto; }
 .c3-waiting-piika { position: relative; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--c3-inset-radius); background: none; color: inherit; cursor: pointer; transition: transform .4s ease-out; }
 .c3-waiting-piika:disabled { cursor: default; }
 /* Piika's body takes the colour of the surface under it: unseen at rest, a solid figure in front of the couch. */
 .c3-waiting-piika .lr-brand-frame { fill: var(--c3-waiting-surface, var(--paper)); }
+/* A picture's stage is dark in both themes, so the figure and the round's controls on it take the dark surface's colours. */
+:is(.c3-screen-wait-figure, .c3-mini-message) > .c3-waiting-game {
+  --c3-waiting-surface: var(--stage);
+  --paper: var(--piik-dark-paper); --ink: var(--piik-dark-ink); --muted: var(--piik-dark-muted); --action: var(--piik-dark-action);
+  --control-edge: var(--piik-dark-control-edge); --control-hover: var(--piik-dark-hover);
+  color: var(--piik-dark-ink);
+}
 .c3-waiting-piika:is(:hover, :focus-visible):not(:disabled) { transform: var(--control-hover-transform); }
 /* The round moves Piika itself, frame by frame, and takes every press on the field under it; Piika's way back to its resting place is the transition above. */
 .c3-waiting-game[data-playing] .c3-waiting-piika { transition: none; pointer-events: none; }
 .c3-waiting-game[data-playing] .c3-picture-comic { display: none; }
 .c3-waiting-game[data-playing] .lr-brand-loader { display: grid; }
 
-.c3-couch-jump { position: absolute; inset: 0; animation: c3-couch-jump-open .4s ease-out; }
+/* The field lies over the figure at the loader's own height, centred on it, and takes its width from the host: the host centres its figure and is the field's containing block. */
+.c3-couch-jump { position: absolute; inset-inline-start: 50%; translate: -50% 0; inline-size: min(360px, 100% - 24px); block-size: 88px; touch-action: manipulation; animation: c3-couch-jump-open .4s ease-out; }
+:is(.c3-site-entry, .c3-screen-wait-figure):has(> .c3-waiting-game) { position: relative; }
 @keyframes c3-couch-jump-open { from { opacity: 0; } }
 /* The couch runs past both ends of the field with its seat on the line of Piika's feet, and a jump may leave the field upwards. */
 .c3-couch-jump-seat { position: absolute; inset: 0; overflow-x: clip; }
