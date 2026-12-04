@@ -2086,12 +2086,12 @@ impl Engine {
         true
     }
     fn send_failed(&mut self, source: SocketAddr, destination: SocketAddr, error: &std::io::Error) {
-        if error.kind() == std::io::ErrorKind::WouldBlock {
-            return;
-        }
         let report = self
             .udp_send_failures
             .record(source, destination, error, self.peer_stats.as_ref());
+        if error.kind() == std::io::ErrorKind::WouldBlock {
+            return;
+        }
         if self
             .peer_stats
             .as_ref()
