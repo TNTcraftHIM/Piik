@@ -266,7 +266,6 @@ export class Stage {
     const source = share?.browser;
     const track = source?.stream.getVideoTracks()[0];
     if (!share || !source?.admitted || !track || track.readyState !== "live") throw new Error("capture_unavailable");
-    if (share.codecMode === mode) return;
     const codec = mode === "auto"
       ? automaticVideoCodecPreference(await preferredVideoCodecForTrack(track, signal,
         screenContentHint(share.profile.degradationPreference, source.source?.kind === "screen")))

@@ -117,7 +117,9 @@ export class ChannelMedia {
     const updates = [...this.peerRuntimes()].flatMap(peer => peer.plan.outgoing
       .filter(flow => flow.publicationId === id && flow.inputFlowId === null)
       .map(flow => peer.transport.configureVideoCodec(flow.id, codec.primary)));
-    return Promise.all(updates).then(() => {});
+    return Promise.all(updates).then(results => {
+      if (results.some(outcomes => outcomes.some(outcome => outcome !== "applied"))) throw new Error("capture_codec_not_negotiated");
+    });
   }
 
   async configureLocal(id: string, profile: QualityProfile, publish?: () => Promise<void>): Promise<void> {

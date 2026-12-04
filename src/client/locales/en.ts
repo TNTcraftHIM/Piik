@@ -690,7 +690,7 @@ export const en: Record<CopyKey, string> = {
   "channel.error.captureAudioFailed": "Could not share sound. Screen sharing continues.",
   "channel.error.captureCodecUnsupported": "The App does not support this video codec. Try Auto or choose another source.",
   "channel.error.videoCodecUnsupported": "The browser does not support this video codec. Try Auto or another codec.",
-  "channel.error.captureCodecNotNegotiated": "A viewing connection cannot use this encoding change. Your current encoding is still in use.",
+  "channel.error.captureCodecNotNegotiated": "At least one viewing connection did not apply the encoding change.",
   "channel.error.ownerMismatch": "The App room data belongs to another site or account. Check the current site and signed-in account.",
   "channel.error.unknownOutcome": "The outcome could not be confirmed. Check the current state before trying again.",
   "channel.error.roomHostConflict": "This room is already open elsewhere. Return to the page or App hosting it.",

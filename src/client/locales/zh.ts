@@ -688,7 +688,7 @@ export const zh = {
   "channel.error.captureAudioFailed": "无法分享声音，画面分享仍在继续。",
   "channel.error.captureCodecUnsupported": "App 不支持所选视频编码。请尝试选择自动，或更换来源。",
   "channel.error.videoCodecUnsupported": "浏览器不支持所选视频编码。请尝试选择自动或另一种编码。",
-  "channel.error.captureCodecNotNegotiated": "有观看连接不支持这次编码更改，已保留原编码。",
+  "channel.error.captureCodecNotNegotiated": "至少一个观看连接未应用这次编码更改。",
   "channel.error.ownerMismatch": "App 中的房间数据属于另一个站点或账号。请确认当前站点和登录账号。",
   "channel.error.unknownOutcome": "未能确认操作结果。请检查当前状态后再试。",
   "channel.error.roomHostConflict": "这间房间已在另一处打开。请回到正在托管它的页面或 App。",
