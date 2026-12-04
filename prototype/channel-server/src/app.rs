@@ -283,6 +283,16 @@ fn control_event_message(pages: &page::Connection, event: ControlEvent) -> Messa
     Message::Text(event.into_value().to_string().into())
 }
 
+async fn send_page_media_changes(
+    writer: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    pages: std::collections::BTreeSet<Uuid>,
+) -> Result<()> {
+    for page_id in pages {
+        send_control(writer, ControlEvent::PageMediaChanged { page_id }.into_value()).await?;
+    }
+    Ok(())
+}
+
 fn null_reply(
     id: String,
     work: impl Future<Output = Result<()>> + Send + 'static,
@@ -1028,13 +1038,15 @@ fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
     Ok(state)
 }
 type ApiResult = std::result::Result<Json<Value>, (StatusCode, Json<Value>)>;
-fn operation_failure(error: anyhow::Error) -> (StatusCode, Json<Value>) {
-    eprintln!("App site operation failed: {error}");
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(json!({"detail":"App settings could not be saved"})),
-    )
+fn operation_failure(detail: &'static str) -> impl FnOnce(anyhow::Error) -> (StatusCode, Json<Value>) {
+    move |error| {
+        eprintln!("{detail}: {error}");
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail":detail})))
+    }
 }
+const READ_LAUNCHER: &str = "App launcher state could not be read";
+const READ_BOOKMARKS: &str = "App bookmarks could not be read";
+const SAVE_SETTINGS: &str = "App settings could not be saved";
 async fn launcher_view(app: &App) -> anyhow::Result<Value> {
     let mut state = {
         let registry = app.registry.lock().await;
@@ -1046,13 +1058,7 @@ async fn launcher_view(app: &App) -> anyhow::Result<Value> {
     Ok(state)
 }
 async fn launcher(State(app): State<Arc<App>>) -> ApiResult {
-    launcher_view(&app).await.map(Json).map_err(|error| {
-        eprintln!("App launcher state read failed: {error}");
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"detail":"App launcher state could not be read"})),
-        )
-    })
+    launcher_view(&app).await.map(Json).map_err(operation_failure(READ_LAUNCHER))
 }
 #[derive(Deserialize)]
 struct SaveBookmark {
@@ -1066,7 +1072,7 @@ fn invalid_request(detail: &str) -> (StatusCode, Json<Value>) {
 async fn bookmarks(State(app): State<Arc<App>>) -> ApiResult {
     let registry = app.registry.lock().await;
     Ok(Json(
-        json!({"bookmarks":registry.sites.bookmarks().map_err(operation_failure)?}),
+        json!({"bookmarks":registry.sites.bookmarks().map_err(operation_failure(READ_BOOKMARKS))?}),
     ))
 }
 async fn save_bookmark(
@@ -1082,7 +1088,7 @@ async fn save_bookmark(
     let mut registry = app.registry.lock().await;
     let saved = |registry: &Registry| {
         request.id.map(|id| {
-            registry.sites.bookmarks().map_err(operation_failure)?.into_iter()
+            registry.sites.bookmarks().map_err(operation_failure(READ_BOOKMARKS))?.into_iter()
                 .find(|entry| entry.id == id)
                 .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"detail":"Bookmark not found"}))))
         }).transpose()
@@ -1107,7 +1113,7 @@ async fn save_bookmark(
     if !registry
         .sites
         .save_bookmark(&bookmark)
-        .map_err(operation_failure)?
+        .map_err(operation_failure(SAVE_SETTINGS))?
     {
         return Err((
             StatusCode::CONFLICT,
@@ -1115,7 +1121,7 @@ async fn save_bookmark(
         ));
     }
     Ok(Json(
-        json!({"bookmarks":registry.sites.bookmarks().map_err(operation_failure)?}),
+        json!({"bookmarks":registry.sites.bookmarks().map_err(operation_failure(READ_BOOKMARKS))?}),
     ))
 }
 async fn delete_bookmark(State(app): State<Arc<App>>, Path(id): Path<Uuid>) -> ApiResult {
@@ -1123,9 +1129,9 @@ async fn delete_bookmark(State(app): State<Arc<App>>, Path(id): Path<Uuid>) -> A
     registry
         .sites
         .delete_bookmark(id)
-        .map_err(operation_failure)?;
+        .map_err(operation_failure(SAVE_SETTINGS))?;
     Ok(Json(
-        json!({"bookmarks":registry.sites.bookmarks().map_err(operation_failure)?}),
+        json!({"bookmarks":registry.sites.bookmarks().map_err(operation_failure(READ_BOOKMARKS))?}),
     ))
 }
 // Check the public marker without sending invitation parameters or App credentials.
@@ -1224,11 +1230,11 @@ async fn reset_website_permissions(
     completed
         .await
         .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"detail":"Window unavailable"}))))?
-        .map_err(|error| operation_failure(anyhow!(error)))?;
+        .map_err(|error| operation_failure("Website permissions could not be reset")(anyhow!(error)))?;
     let registry = app.registry.lock().await;
     launcher_state(&registry, app.port)
         .map(Json)
-        .map_err(operation_failure)
+        .map_err(operation_failure(READ_LAUNCHER))
 }
 #[derive(Deserialize)]
 struct Approval {
@@ -1250,7 +1256,7 @@ async fn approve(State(app): State<Arc<App>>, Json(change): Json<Approval>) -> A
     {
         return Err((
             StatusCode::CONFLICT,
-            Json(launcher_state(&registry, app.port).map_err(operation_failure)?),
+            Json(launcher_state(&registry, app.port).map_err(operation_failure(READ_LAUNCHER))?),
         ));
     }
     let current_invitation = registry
@@ -1260,7 +1266,7 @@ async fn approve(State(app): State<Arc<App>>, Json(change): Json<Approval>) -> A
     let id = registry
         .sites
         .approve(&site, change.allowed, current_invitation)
-        .map_err(operation_failure)?;
+        .map_err(operation_failure(SAVE_SETTINGS))?;
     if change.allowed {
         registry
             .approvals
@@ -1284,7 +1290,7 @@ async fn approve(State(app): State<Arc<App>>, Json(change): Json<Approval>) -> A
         registry = app.registry.lock().await;
     }
     Ok(Json(
-        launcher_state(&registry, app.port).map_err(operation_failure)?,
+        launcher_state(&registry, app.port).map_err(operation_failure(READ_LAUNCHER))?,
     ))
 }
 #[derive(Deserialize)]
@@ -1296,7 +1302,7 @@ async fn startup(State(app): State<Arc<App>>, Json(change): Json<Startup>) -> Ap
     if !change.site.is_empty() && registry.permission(&change.site).is_none() {
         return Err((
             StatusCode::CONFLICT,
-            Json(launcher_state(&registry, app.port).map_err(operation_failure)?),
+            Json(launcher_state(&registry, app.port).map_err(operation_failure(READ_LAUNCHER))?),
         ));
     }
     let intent = if change.site.is_empty() {
@@ -1313,10 +1319,10 @@ async fn startup(State(app): State<Arc<App>>, Json(change): Json<Startup>) -> Ap
     registry
         .sites
         .set_startup(&intent)
-        .map_err(operation_failure)?;
+        .map_err(operation_failure(SAVE_SETTINGS))?;
     launcher_state(&registry, app.port)
         .map(Json)
-        .map_err(operation_failure)
+        .map_err(operation_failure(READ_LAUNCHER))
 }
 async fn upgrade(
     State(app): State<Arc<App>>,
@@ -1687,6 +1693,10 @@ async fn connection(
                         timeout(IO_TIMEOUT, writer.send(control_event_message(&pages, event))).await??;
                         continue;
                     }
+                    changes = pages.media_changes() => {
+                        send_page_media_changes(&mut writer, changes).await?;
+                        continue;
+                    }
                     _ = host.closed() => return Ok("host_queue_closed"),
                     message = queue.recv() => message,
                     response = async {
@@ -1881,6 +1891,7 @@ async fn connection(
                             )
                             .await??;
                         }
+                        send_page_media_changes(&mut writer, pages.take_media_changes()).await?;
                         result
                     }
                     Operation::Unknown => Err(anyhow!("unsupported")),

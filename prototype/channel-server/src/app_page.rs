@@ -10,9 +10,12 @@ use futures_util::{
 use piik_channel_native::session::{self, HostCommand};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
+};
 use std::{sync::Arc, time::Duration};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch, Notify};
 use uuid::Uuid;
 #[path = "app_page/indexed.rs"]
 pub mod indexed;
@@ -273,9 +276,22 @@ pub struct Events {
     pub(crate) origin: String,
     queue: mpsc::Sender<ControlEvent>,
     overflow: watch::Sender<bool>,
+    media_changes: Arc<MediaChanges>,
+}
+#[derive(Default)]
+struct MediaChanges {
+    // The browser re-reads current sources once for each dirty page.
+    pages: Mutex<BTreeSet<Uuid>>,
+    ready: Notify,
 }
 impl Events {
     pub fn send(&self, event: ControlEvent) {
+        if let ControlEvent::PageMediaChanged { page_id } = event {
+            if self.media_changes.pages.lock().unwrap().insert(page_id) {
+                self.media_changes.ready.notify_one();
+            }
+            return;
+        }
         if matches!(
             self.queue.try_send(event),
             Err(mpsc::error::TrySendError::Full(_))
@@ -371,6 +387,7 @@ impl Connection {
                 origin,
                 queue: events,
                 overflow,
+                media_changes: Default::default(),
             },
             overflow: failed,
             provider_ready: Default::default(),
@@ -674,6 +691,18 @@ impl Connection {
         let mut failed = self.overflow.clone();
         let _ = failed.wait_for(|value| *value).await;
     }
+    pub(super) async fn media_changes(&self) -> BTreeSet<Uuid> {
+        loop {
+            self.events.media_changes.ready.notified().await;
+            let changes = self.take_media_changes();
+            if !changes.is_empty() {
+                return changes;
+            }
+        }
+    }
+    pub(super) fn take_media_changes(&self) -> BTreeSet<Uuid> {
+        std::mem::take(&mut *self.events.media_changes.pages.lock().unwrap())
+    }
     pub fn read_metadata(
         self: &Arc<Self>,
         page_id: Uuid,
@@ -709,6 +738,7 @@ impl Connection {
     }
     pub(super) fn close_page(&self, page_id: Uuid) {
         self.media.lock().unwrap().retain(|(page, _), _| *page != page_id);
+        self.events.media_changes.pages.lock().unwrap().remove(&page_id);
         for (page, cancel) in self.resource_reads.lock().unwrap().values() {
             if *page == page_id {
                 cancel.abort();
@@ -907,7 +937,7 @@ mod tests {
             }
             true
         });
-        let (events, mut changed) = mpsc::channel(8);
+        let (events, _queue) = mpsc::channel(8);
         let connection = Arc::new(Connection::new(Some(dispatch), events));
         let (ready, next_ready) = watch::channel(Some(Ok(())));
         connection.set_provider_ready(next_ready);
@@ -931,7 +961,7 @@ mod tests {
         assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, old.resource_id);
         let result = connection.read_resource(page, old.resource_id, old.resource_id, Uuid::new_v4(), 0, 1).unwrap().await.unwrap();
         assert_eq!(result["bytesBase64"], "Kg==");
-        assert!(changed.try_recv().is_err());
+        assert!(connection.take_media_changes().is_empty());
 
         let read = connection.read_resource(page, old.resource_id, old.resource_id, Uuid::new_v4(), 2, 1).unwrap();
         let waiting = tokio::spawn(read);
@@ -939,9 +969,8 @@ mod tests {
         ready.send_replace(None);
         peers.close().await.unwrap();
         assert!(connection.scoped_source(page, None).is_none());
-        let event = tokio::time::timeout(Duration::from_secs(2), changed.recv()).await.unwrap().unwrap();
-        assert!(matches!(event, ControlEvent::PageMediaChanged { .. }));
-        assert!(matches!(event, ControlEvent::PageMediaChanged { page_id } if page_id == page));
+        let changed = tokio::time::timeout(Duration::from_secs(2), connection.media_changes()).await.unwrap();
+        assert_eq!(changed, BTreeSet::from([page]));
         assert!(!waiting.is_finished());
         assert!(commands.try_recv().is_err());
         let local = connection.read_resource(page, old.resource_id, old.resource_id, Uuid::new_v4(), 0, 1).unwrap().await.unwrap();
@@ -955,8 +984,8 @@ mod tests {
         assert_eq!(resource_id, old.resource_id);
         let retired = next.register_watch_reader(resource_id, reader).await.unwrap();
         result.send(Ok(WatchReaderRegistration { session_id: new_session, retired })).unwrap();
-        let event = tokio::time::timeout(Duration::from_secs(2), changed.recv()).await.unwrap().unwrap();
-        assert!(matches!(event, ControlEvent::PageMediaChanged { .. }));
+        let changed = tokio::time::timeout(Duration::from_secs(2), connection.media_changes()).await.unwrap();
+        assert_eq!(changed, BTreeSet::from([page]));
         let fresh = connection.scoped_source(page, None).unwrap();
         assert_eq!(fresh.session_id, new_session);
         assert_eq!(fresh.resource_id, old.resource_id);
@@ -1458,17 +1487,23 @@ mod tests {
 
     #[tokio::test]
     async fn native_page_closed_retires_only_its_pending_reads() {
-        let (events, _) = mpsc::channel(8);
+        let (events, mut queue) = mpsc::channel(1);
         let connection = Arc::new(Connection::new(None, events));
         let page = Uuid::new_v4();
         let sibling = Uuid::new_v4();
         let (_read, cancelled) = connection.begin_read(page, Uuid::new_v4()).unwrap();
         let (_other, retained) = connection.begin_read(sibling, Uuid::new_v4()).unwrap();
 
-        let _ = super::super::control_event_message(
-            &connection,
-            ControlEvent::PageClosed { page_id: page },
-        );
+        for _ in 0..128 {
+            connection.events.send(ControlEvent::PageMediaChanged { page_id: page });
+        }
+        connection.events.send(ControlEvent::PageMediaChanged { page_id: sibling });
+        connection.events.send(ControlEvent::PageClosed { page_id: page });
+        let event = queue.try_recv().unwrap();
+        assert!(matches!(event, ControlEvent::PageClosed { page_id } if page_id == page));
+        let _ = super::super::control_event_message(&connection, event);
+        assert_eq!(connection.media_changes().now_or_never(), Some(BTreeSet::from([sibling])));
+        assert!(futures_util::poll!(Box::pin(connection.overflowed())).is_pending());
         assert!(Abortable::new(std::future::ready(()), cancelled).await.is_err());
         assert!(Abortable::new(std::future::ready(()), retained).await.is_ok());
     }
@@ -1622,12 +1657,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn media_changes_leave_room_for_selection_loss_and_notify_again_after_delivery() {
+        let (events, mut queue) = mpsc::channel(1);
+        let connection = Connection::new(None, events);
+        let page = Uuid::new_v4();
+        let candidate = Uuid::new_v4();
+        for _ in 0..128 {
+            connection.events.send(ControlEvent::PageMediaChanged { page_id: page });
+        }
+        connection.events.send(ControlEvent::PageSelectionLost { page_id: page, candidate_id: candidate });
+        assert!(matches!(queue.try_recv().unwrap(), ControlEvent::PageSelectionLost { page_id, candidate_id }
+            if page_id == page && candidate_id == candidate));
+        assert_eq!(connection.media_changes().now_or_never(), Some(BTreeSet::from([page])));
+        assert!(futures_util::poll!(Box::pin(connection.media_changes())).is_pending());
+        connection.events.send(ControlEvent::PageMediaChanged { page_id: page });
+        assert_eq!(connection.media_changes().now_or_never(), Some(BTreeSet::from([page])));
+        assert!(futures_util::poll!(Box::pin(connection.overflowed())).is_pending());
+    }
+
+    #[tokio::test]
     async fn event_overflow_does_not_silently_lose_retirement() {
         let (events, _queue) = mpsc::channel(1);
         let connection = Connection::new(None, events);
         connection
             .events
-            .send(ControlEvent::PageMediaChanged { page_id: Uuid::nil() });
+            .send(ControlEvent::PageShareRequested { page_id: Uuid::nil() });
         connection
             .events
             .send(ControlEvent::PageClosed { page_id: Uuid::nil() });
