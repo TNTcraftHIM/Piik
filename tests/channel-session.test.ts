@@ -4,6 +4,7 @@ import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { stubTransferStorage } from "./fixtures/transfer-storage";
 import { act, createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { observeChannelInputFrame } from "../src/client/channel/components/ChannelMedia";
 import { mountReactDOM } from "./fixtures/react-dom";
 import { ChannelVoiceDock } from "../src/client/channel/components/ChannelVoiceDock";
 import { channelConnectionGraph } from "../src/client/channel/components/channel-connection-data";
@@ -8649,6 +8650,7 @@ const lastClone = (track: MediaStreamTrack) => vi.mocked(track.clone).mock.resul
 const remoteStream = (id: string, tracks: MediaStreamTrack[]) => Object.assign(new EventTarget(), {
   id, getTracks: () => [...tracks], getVideoTracks: () => tracks.filter(track => track.kind === "video"),
   getAudioTracks: () => tracks.filter(track => track.kind === "audio"),
+  addTrack: (track: MediaStreamTrack) => { if (!tracks.includes(track)) tracks.push(track); },
   removeTrack: (track: MediaStreamTrack) => { if (tracks.includes(track)) tracks.splice(tracks.indexOf(track), 1); },
 }) as unknown as MediaStream;
 
@@ -8871,18 +8873,25 @@ async function receiveScreen(fixture: Awaited<ReturnType<typeof screenFixture>>,
   fixture.pc.ontrack?.({ streams: [stream] });
 }
 
-test("a bound floor can accept an AV1 trial before its first decode proof", async () => {
+test("an AV1 trial can start on a bound floor and retains its sound only while promoted", async () => {
   const fixture = await screenFixture();
   const { media, session, state, pc, sent } = fixture;
   const format = { mimeType: "video/AV1", clockRate: 90000, payloadType: 45 };
   vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [format] }) });
   state.subscriptions = ["screen"];
   media.update("a", state);
-  const floor = remoteStream("floor", [remoteTrack("video")]);
+  const sound = remoteTrack("audio");
+  const floor = remoteStream("floor", [remoteTrack("video"), sound]);
   const trial = remoteStream("trial", [remoteTrack("video")]);
   const pending = Promise.withResolvers<RTCStatsReport>();
   const floorReceiver = { track: floor.getVideoTracks()[0], getStats: () => pending.promise } as RTCRtpReceiver;
-  const trialReceiver = { track: trial.getVideoTracks()[0], getStats: async () => decodedReport(0),
+  let frames = 0;
+  const video = trial.getVideoTracks()[0];
+  const trialReceiver = { track: video, getStats: async () => new Map<string, unknown>([
+    ["candidate", { id: "candidate", type: "inbound-rtp", kind: "video", mid: "trial-mid", trackIdentifier: video.id, framesDecoded: frames, codecId: "av1", transportId: "transport" }],
+    ["av1", { id: "av1", type: "codec", mimeType: format.mimeType, payloadType: format.payloadType, transportId: "transport" }],
+    ["transport", { id: "transport", type: "transport" }],
+  ]) as RTCStatsReport,
     getParameters: () => ({ codecs: [format] }) } as RTCRtpReceiver;
   try {
     pc.receivers = [floorReceiver, trialReceiver];
@@ -8902,7 +8911,43 @@ test("a bound floor can accept an AV1 trial before its first decode proof", asyn
       type: "signal", payload: expect.objectContaining({ picture: { ...binding, state: "accepted" } }),
     })));
     expect(sent.some(cmd => cmd.type === "flow_state" && cmd.state === "decoded")).toBe(false);
-    expect(sent.some(cmd => cmd.type === "signal" && cmd.payload.picture?.state === "presented")).toBe(false);
+    const receipts = () => sent.filter(cmd => cmd.type === "signal" && cmd.payload.picture?.state === "presented");
+    const inputs = () => fixture.changed.mock.lastCall?.[1].get("screen");
+    expect(receipts()).toHaveLength(0);
+    const requestFrame = vi.fn((_callback: () => void) => 1);
+    const element = Object.assign(new EventTarget(), { srcObject: trial, readyState: 4,
+      requestVideoFrameCallback: requestFrame, cancelVideoFrameCallback: vi.fn() });
+    observeChannelInputFrame(element as unknown as HTMLVideoElement, trial, binding.flowId,
+      () => media.screenPresentation(binding.flowId, trial, "prepared"));
+    requestFrame.mock.calls[0]![0]();
+    expect(inputs()?.find(input => input.selected)?.stream).toBe(floor);
+    frames++;
+    await vi.waitFor(() => expect(inputs()?.find(input => input.selected)?.stream).toBe(trial));
+    expect(trial.getAudioTracks()).toEqual([sound]);
+    expect(receipts()).toHaveLength(0);
+    media.screenPresentation(binding.flowId, floor, "shown");
+    expect(receipts()).toHaveLength(0);
+    media.screenPresentation(binding.flowId, trial, "shown");
+    expect(receipts()).toEqual([expect.objectContaining({ payload: { picture: { ...binding, state: "presented" } } })]);
+
+    media.signal("pair", { exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "promoted" },
+      tracks: [{ flowId: binding.flowId, streamId: trial.id }] });
+    const replacement = remoteTrack("audio");
+    const replaceAudio = (previous: MediaStreamTrack, next: MediaStreamTrack) => {
+      floor.removeTrack(previous);
+      floor.addTrack(next);
+      floor.dispatchEvent(new Event("addtrack"));
+    };
+    await vi.waitFor(() => expect(pc.remoteDescription?.sdp).toBe("promoted"));
+    replaceAudio(sound, replacement);
+    expect(trial.getAudioTracks()).toEqual([replacement]);
+
+    media.update("a", { ...state, pairs: [] });
+    const retiredAudio = trial.getAudioTracks();
+    replaceAudio(replacement, sound);
+    expect(trial.getAudioTracks()).toEqual(retiredAudio);
+    expect(sound.stop).not.toHaveBeenCalled();
+    expect(inputs()).toBeUndefined();
   } finally { pending.resolve(decodedReport(1)); media.reset(); session.close(); }
 });
 
