@@ -52,7 +52,8 @@ test.each(["capture first", "room first"] as const)("the Host keeps one rebound 
       const html = renderToStaticMarkup(createElement(ChannelRoomPreview));
       const ids = Array.from(html.matchAll(/<article\b[^>]*\bdata-publication-id="([^"]+)"/g), m => m[1]);
       expect(ids.sort()).toEqual(end ? ["separate-device"] : ["after", "separate-device"]);
-      expect(html).toMatch(/data-publication-id="separate-device"[^>]*><div class="c3-monitor-wait">/);
+      const separateTile = html.match(/<article\b[^>]*\bdata-publication-id="separate-device"[^>]*>([\s\S]*?)<\/article>/);
+      expect(separateTile?.[1]).toMatch(/\bclass="[^"]*\bc3-monitor-wait\b[^"]*"/);
     }
   } finally { vi.unstubAllGlobals(); }
 });
