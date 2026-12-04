@@ -4,6 +4,14 @@ Read through `7c7411bab`. The development branch now includes the reviewed
 batches through `4f616e6ae`. Beta.102 remains frozen at `b4c0082f5`.
 The test scopes below are local controls, not field-network guarantees.
 
+After the media-invalidation repair, normal catalog discovery and the actual
+playback event producers give no remaining reproduced page-queue overflow.
+They do not enqueue frames or timeupdate/progress. I removed the open-ended
+TODO promise to redesign the remaining events; the existing retirement reason
+and a concrete future trace can reopen that work. The same-origin popup is an
+independent runtime defect. Fan-out backpressure has a separate, concrete
+slow-recipient control underway; no arbitrary queue budget is being added.
+
 ## Capacity, pool growth and codecs
 
 I take the owner's goals you report: automatic capacity and additional codecs
