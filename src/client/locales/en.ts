@@ -5,6 +5,7 @@ export const en: Record<CopyKey, string> = {
   "waitingGame.play": "Play while waiting",
   "waitingGame.jump": "Tap or press Space to jump",
   "waitingGame.score": "Cleared {count}",
+  "waitingGame.best": "Best {count}",
   "waitingGame.retry": "Play again",
   "waitingGame.close": "End game",
   "room.create.reviewResult": "Review creation result",

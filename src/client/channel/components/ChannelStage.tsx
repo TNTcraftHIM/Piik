@@ -486,7 +486,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
             onClick={event => {
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
-            }} gameEligible={canWaitForPicture} canStartGame={!waiting && (source.stage?.step === "routing" || source.stage?.step === "connecting")}>
+            }} gameEligible={canWaitForPicture} comic={comic} canStartGame={!waiting && (source.stage?.step === "routing" || source.stage?.step === "connecting")}>
             {waitingPicture => [
             waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : hasPicture(source) ? <ChannelVideo onWaitingPicture={waitingPicture} buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
@@ -575,17 +575,19 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
   </section>;
 }
 
-/** Keep the same round while the waiting tile acquires a video element. Its actual waiting UI owns eligibility. */
-function ScreenPictureTile({ children, gameEligible, canStartGame, ...article }: Omit<React.ComponentProps<"article">, "children"> & {
+/** The tile draws the figure of a remote picture's wait, so one Piika and one round last while the wait gives way to a video element. The waiting UI itself owns eligibility. */
+function ScreenPictureTile({ children, gameEligible, canStartGame, comic, ...article }: Omit<React.ComponentProps<"article">, "children"> & {
   children(waitingPicture: (element: HTMLElement | null) => void): [ReactNode, ReactNode];
-  gameEligible: boolean; canStartGame: boolean;
+  gameEligible: boolean; canStartGame: boolean; comic?: ComicKind;
 }) {
   const [waitingPicture, setWaitingPicture] = useState<HTMLElement | null>(null);
   const [picture, caption] = children(setWaitingPicture);
   return <article {...article}>
     <div className="c3-screen-picture">
+      {gameEligible && waitingPicture && <div className="c3-screen-wait-figure">
+        <WaitingGame canStart={canStartGame}>{comic && <PictureComic kind={comic} />}</WaitingGame>
+      </div>}
       {picture}
-      {gameEligible && waitingPicture && <div className="c3-screen-wait-game"><WaitingGame canStart={canStartGame} /></div>}
     </div>
     {caption}
   </article>;

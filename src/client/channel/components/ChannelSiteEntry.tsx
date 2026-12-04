@@ -3,12 +3,12 @@ import { useCopy } from "../../ui/copy";
 import { useLongWait } from "../../ui/long-wait";
 import { Glyph } from "../../ui/icons";
 import { DiagnosticsButton } from "../../components/living/Header";
-import { BrandLoader } from "../../components/living/BrandMark";
 import type { ChannelController } from "../types";
 import type { ChannelErrorPresentation } from "../../ui/error-presentation";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { currentSiteResponds } from "../site-health";
 import { ChannelAction } from "./ChannelAction";
+import { WaitingGame } from "./WaitingGame";
 import "./channel-room-controls.css";
 import "../../components/channel-diagnosis-help.css";
 
@@ -55,7 +55,7 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, restorin
   const showFailure = !connecting || channel.error === "session_expired";
   const title = t(restoring ? "channel.backupControls.restoreBackup" : !connecting ? "channel.siteEntry.connectionFailed" : retried ? "channel.previewPage.reconnecting" : "channel.siteEntry.connecting");
   return <main className="c3-locked-room c3-site-entry" aria-labelledby="c3-site-entry-title">
-    {connecting ? <BrandLoader /> : <Glyph name="signal" size={46} />}
+    {connecting ? <WaitingGame /> : <Glyph name="signal" size={46} />}
     <h1 id="c3-site-entry-title">{title}</h1>
     <p className="c3-site-entry-address">{location.host}</p>
     {showFailure && failure.message && <p role="alert">{failure.message}</p>}

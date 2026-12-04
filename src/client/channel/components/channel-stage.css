@@ -66,8 +66,8 @@
 }
 .c3-monitor-tile.is-thumbnail > :is(.c3-video, .c3-monitor-wait, .c3-screen-picture) { flex: none; min-height: 90px; aspect-ratio: 16 / 9; }
 /* Waiting messages and their actions can outgrow the picture box. */
-.c3-monitor-grid[data-fitted] > .c3-monitor-tile > :is(.c3-monitor-wait, .c3-screen-picture:has(> .c3-monitor-wait):not(:has(.c3-couch-jump))),
-.c3-monitor-tile.is-thumbnail > :is(.c3-monitor-wait, .c3-screen-picture:has(> .c3-monitor-wait):not(:has(.c3-couch-jump))) { min-height: min-content; }
+.c3-monitor-grid[data-fitted] > .c3-monitor-tile > :is(.c3-monitor-wait, .c3-screen-picture:has(> .c3-monitor-wait)),
+.c3-monitor-tile.is-thumbnail > :is(.c3-monitor-wait, .c3-screen-picture:has(> .c3-monitor-wait)) { min-height: min-content; }
 .c3-monitor-tile.is-thumbnail .c3-monitor-source-row { padding: 0 4px; }
 /* Keep source drafts and detached panels mounted; only their tile invokers hide. */
 .c3-monitor-tile.is-thumbnail .c3-monitor-tile-actions > :not(.c3-monitor-close, .c3-monitor-publishing, .c3-monitor-layout-action),
@@ -162,24 +162,12 @@
 
 .c3-screen-picture { display: flex; flex-direction: column; }
 .c3-screen-picture > :is(.c3-video, .c3-monitor-wait) { flex: 1; min-height: 0; aspect-ratio: auto; border-radius: inherit; }
-.c3-screen-picture:has(> .c3-screen-wait-game:not(:empty)) > :is(.c3-video, .c3-monitor-wait) {
-  aspect-ratio: auto;
-  overflow: auto;
-  justify-content: safe center;
-}
-.c3-screen-wait-game { display: flex; justify-content: center; background: var(--stage); color: var(--piik-dark-ink); padding: 4px; overflow: auto; }
-.c3-screen-wait-game:empty { display: none; }
-.c3-screen-picture:has(.c3-couch-jump) :is(.c3-picture-comic, .c3-monitor-wait > .lr-brand-loader) { display: none; }
-.c3-screen-picture:has(.c3-couch-jump) > .c3-monitor-wait {
-  flex: none;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 0 4px;
-  overflow: visible;
-}
-.c3-screen-wait-game:has(.c3-couch-jump) { flex: 1; min-height: 0; }
-.c3-screen-wait-game .c3-couch-jump { display: flex; flex-direction: column; }
-.c3-screen-wait-game .c3-couch-jump-field { flex: 1; min-height: 0; }
-.c3-screen-wait-game .c3-couch-jump-field > svg { height: 100%; }
-.c3-screen-wait-game .c3-couch-jump-actions { flex: none; }
+/* The figure of a remote picture's wait is the tile's. It ends at the picture's middle and the wait's words begin there, so nothing moves when the wait gives way to a video element or when a round starts. */
+.c3-screen-picture:has(> .c3-screen-wait-figure) { display: grid; grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr); }
+.c3-screen-wait-figure { --c3-waiting-surface: var(--stage); display: grid; grid-template-columns: minmax(0, 1fr); align-content: end; justify-items: center; padding: 18px 18px 0; background: var(--stage); color: var(--piik-dark-ink); }
+.c3-screen-wait-figure ~ * :is(.c3-monitor-wait, .c3-frame-wait) > :is(.c3-picture-comic, .lr-brand-loader, .lr-brand-mark),
+.c3-screen-wait-figure ~ .c3-monitor-wait > :is(.c3-picture-comic, .lr-brand-loader) { display: none; }
+.c3-screen-wait-figure ~ .c3-monitor-wait { justify-content: start; padding-block-start: 12px; overflow: auto; }
+.c3-screen-wait-figure ~ :is(.c3-video, .c3-monitor-wait) { border-start-start-radius: 0; border-start-end-radius: 0; }
+.c3-screen-wait-figure ~ .c3-video > .c3-mini-message { align-items: start; padding-block-start: 12px; }
+.c3-screen-wait-figure ~ .c3-video .c3-frame-wait { padding: 0; background: none; }

@@ -259,12 +259,12 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
     data-standalone={!embedded && (!player.video || !!player.error && player.error !== "watch_update_failed") || undefined} data-thumbnail={!embedded && presentation === "thumbnail" || undefined}
     data-controls-hidden={!embedded && visibility.hidden} inert={presentation === "background"}>
     {surface.kind !== "external" && (waiting || showOutputRecovery) && <div className="c3-mini-message">
+      {waiting && !showOutputRecovery && presentation === "full" && !owned && !paused && !player.buffering &&
+        receiving?.mode === "peer" && receiving.connecting && !receiving.failed && <WaitingGame key={player.presentationKey} />}
       {showOutputRecovery ? <div className="c3-frame-wait c3-watch-result c3-watch-output">
         {thumbnail ? <span role="status">{t("voice.output.failed")}</span> : <PlaybackDeviceSelect />}
       </div> : <span className="c3-frame-wait" role="status"><BrandMark size={thumbnail ? 24 : 32} motion="loop" />
         {waitCaption}</span>}
-      {waiting && !showOutputRecovery && presentation === "full" && !owned && !paused && !player.buffering &&
-        receiving?.mode === "peer" && receiving.connecting && !receiving.failed && <WaitingGame key={player.presentationKey} />}
     </div>}
     {pageId && <div ref={native.slot} className="c3-watch-native-slot" />}
     {surface.kind === "external" && thumbnail && !player.error && !player.blocked && !resync && <div className="c3-watch-page-thumbnail">

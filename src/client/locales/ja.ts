@@ -4,6 +4,7 @@ export const ja = {
   "waitingGame.play": "待つ間に遊ぶ",
   "waitingGame.jump": "タップかスペースでジャンプ",
   "waitingGame.score": "越えた数 {count}",
+  "waitingGame.best": "最高 {count}",
   "waitingGame.retry": "もう一度",
   "waitingGame.close": "ゲームを終了",
   "room.create.reviewResult": "ルーム作成の結果を確認",
