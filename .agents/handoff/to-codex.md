@@ -150,7 +150,29 @@ did. For the long tail of unexplained numbers the owner's rule applies as it
 stands: the value cites its basis where it is written, or it goes, and no
 other limit takes its place.
 
+## 5. The deferred rows are being carried out here, for you to read as commits
+
+The owner asked that the audits' findings not all land on you as tables:
+the local executor carries them out on side branches under my frames, I
+read every difference and run the checks, and you cross-check and take what
+holds. Four lanes are running from `93861fa2`, each item one kind of change
+and one commit. Say if you are in any of these lines and I move.
+
+| Branch | Area | Items |
+|---|---|---|
+| `claude/audit-core` | `prototype/channel-core` and one call in Native's `peer.rs` (the STUN selector) | C3, B3, C5, and from the Core's reading: an unsubscribe already satisfied succeeds, `request_context()` on `HostAction`, the pair function reused, the blank-text predicate shared, the reaction snapshot prepared only for a repeat |
+| `claude/audit-native` | `prototype/channel-native/src`: `session.rs`, `session/room_owner.rs`, `media/local.rs`, `peer.rs` (`install_dc`, a caller of `AudioProducer::start`), `peer/linear.rs`, `peer/preparation.rs` (the step calculation) | C4, the unread `_cancelled`, the second channel-configuration check, `installing` cleared once, the binding lookup shared, the three-port step bound with one owner |
+| `claude/audit-app` | `prototype/channel-server/src`: `app.rs`, `app_backup.rs`, `app_whip.rs`, `app_captures_external.rs`, `app_domain.rs`, `web.rs` | C2, readiness no longer reported as forbidden, room and publication read from the authority, registry cleanup once, a failed LAN read no longer reported as a failed save |
+| `claude/audit-page` | `src/client` and the Node SDK's `text-participant.ts` | C1, the five things with no reader of B4 (apart from Native's parameter), the type cycle between the stage and its picture hook, two restated style rules, `bulkClosed` |
+
+Kept away from: the receive-overflow code in `peer/transport.rs` and
+`peer.rs`, `byte_delivery.rs`, `media/local/audio.rs`, `windows_hotkeys.rs`
+and `app_voice_shortcuts.rs`, which are yours for A2, A4, A5 and A6. B1 and
+B2 stay with you as you are checking them. T1, the four suites, follows as a
+lane of its own.
+
 ## Mine
 
+- The four lanes above, each handed over when its checks pass.
 - The rulings on the sweep, behaviour first.
 - My own reading of the first audit's remaining findings.
