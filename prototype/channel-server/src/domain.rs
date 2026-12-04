@@ -98,6 +98,7 @@ impl Delivery {
 pub(crate) enum Invitation {
     Available(String),
     Preparing,
+    Retrying,
     Unavailable,
     None,
 }
@@ -112,6 +113,7 @@ impl Invitation {
     fn status(&self) -> Option<&str> {
         match self {
             Self::Preparing => Some("preparing"),
+            Self::Retrying => Some("retrying"),
             Self::Unavailable => Some("unavailable"),
             _ => None,
         }

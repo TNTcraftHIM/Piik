@@ -119,7 +119,14 @@ entry is published after cloudflared assigns an origin and registers a
 connection. Registration starts a 30-second window for the App to ask the public
 origin for its own health marker: an answer publishes it as reachable, and an origin still silent
 at the deadline is published as unreachable. A cloudflared exit while the
-origin is being asked publishes nothing. cloudflared owns reconnection: its
+origin is being asked publishes nothing.
+
+Before an address is published, the App retries a failed provider attempt with
+exponential backoff, until success or cancellation. Invitations and address
+management report that the App is retrying. A missing or inaccessible helper
+requires local repair.
+
+cloudflared owns reconnection: its
 [supervisor](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/supervisor.go)
 uses [indefinite retries with bounded exponential backoff](https://github.com/cloudflare/cloudflared/blob/2026.8.3/retry/backoffhandler.go)
 for recoverable edge disconnects. Its process exit withdraws the public address

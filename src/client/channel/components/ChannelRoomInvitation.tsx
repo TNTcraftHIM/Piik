@@ -76,6 +76,8 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   if (channel.canManageSiteAddress && channel.appPort) {
     const url = new URL(`http://127.0.0.1:${channel.appPort}/client`);
     url.searchParams.set("address", window.location.origin);
+    const applying = channel.state?.invitationStatus === "preparing" || channel.state?.invitationStatus === "retrying";
+    const addressLabel = roomURL ? "invite.room.manageSiteAddress" : applying ? "invite.room.viewAddressRequest" : "invite.room.openAddressRecovery";
     manageAddress = <a className="lr-btn is-compact is-quiet" target="_blank" rel="noopener noreferrer"
       href={clientLaunchURL(url.href, { lang, theme: currentThemePreference() })}
       onClick={event => {
@@ -85,7 +87,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
         const height = Math.min(500, window.screen.availHeight);
         window.open(event.currentTarget.href, "_blank", `popup,noopener,noreferrer,width=${width},height=${height}`);
       }}>
-      <Glyph name="globe" size={16} /><span className="lr-cap">{t("invite.room.manageSiteAddress")}</span>
+      <Glyph name="globe" size={16} /><span className="lr-cap">{t(addressLabel)}</span>
     </a>;
   }
   const generate = (reset = false) => <ChannelAction icon="link" label={reset ? t("invite.room.confirmReset")
@@ -96,7 +98,8 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   if (!roomURL) {
     const status = channel.state?.invitationStatus;
     return <><p role="status">{t(status === "preparing" ? "invite.room.addressPreparing"
-      : status === "unavailable" && manageAddress ? "client.launch.address.unavailable" : "invite.room.noAddress")}</p>
+      : status === "retrying" ? "invite.room.addressRetrying"
+      : manageAddress ? "client.launch.address.unavailable" : "invite.room.noAddress")}</p>
       {manageAddress}</>;
   }
   return <>
@@ -122,11 +125,11 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     {invite && <InvitationLink url={invite} label={passwordLink ? t("invite.room.passwordLink")
       : room.access === "private" ? t("invite.room.invitationLink") : t("invite.room.publicLink")}
       copyLabel={passwordLink || room.access === "public" ? t("invite.room.copyLink") : t("invite.room.copyInvitation")} />}
+    {manageAddress}
     {room.access === "private" && !passwordLink && can(room, "manage") && available && invitation.state === "available" &&
       <details className="c3-settings-details"><summary>{t("invite.room.reset")}</summary>
         <p>{t("invite.room.resetNote")}</p>{generate(true)}
       </details>}
-    {manageAddress}
     {can(room, "manage") && onManageAccess && <ChannelAction icon="lock" quiet
       label={t("invite.room.accessSettings")} disabled={!available || busy}
       onClick={() => { onClose(); onManageAccess(); }} />}

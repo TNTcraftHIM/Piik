@@ -215,9 +215,16 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
             state["invitation"] = match address {
                 tunnel::Address::Published { origin, reachable } =>
                     json!({"state":"published", "origin":origin, "reachable":reachable}),
-                tunnel::Address::Acquiring => json!({"state":"acquiring"}),
-                tunnel::Address::Unavailable(ended) =>
-                    json!({"state":"unavailable", "reason":ended.reason, "status":ended.status}),
+                tunnel::Address::Acquiring { last_failure } => {
+                    let mut state = json!({"state":"acquiring"});
+                    if let Some(ended) = last_failure { state["lastFailure"] = address_failure(*ended); }
+                    state
+                },
+                tunnel::Address::Unavailable(ended) => {
+                    let mut state = address_failure(*ended);
+                    state["state"] = json!("unavailable");
+                    state
+                }
             };
         }
     }
@@ -285,6 +292,12 @@ async fn check_address(State(app): State<Arc<App>>) -> ApiResult {
 }
 
 /// The production probe: this site's health marker, asked for at its public address.
+fn address_failure(ended: tunnel::Ended) -> Value {
+    let mut failure = json!({"reason":ended.reason, "status":ended.status});
+    if let Some(provider) = ended.provider() { failure["provider"] = provider; }
+    failure
+}
+
 fn public_probe() -> tunnel::Probe {
     Arc::new(|origin| Box::pin(async move { super::verify_site(&origin).await.is_ok() }))
 }
@@ -302,7 +315,8 @@ async fn publish(
     let previous = domain.invitation_origin();
     let invitation = match &address {
         tunnel::Address::Published { origin, .. } => Invitation::Available(origin.clone()),
-        tunnel::Address::Acquiring => Invitation::Preparing,
+        tunnel::Address::Acquiring { last_failure: None } => Invitation::Preparing,
+        tunnel::Address::Acquiring { last_failure: Some(_) } => Invitation::Retrying,
         tunnel::Address::Unavailable(_) => Invitation::Unavailable,
     };
     let delivery = match domain.set_invitation(invitation) {
@@ -620,7 +634,7 @@ async fn run(
                         AddressRequest::Replace => {
                             // The old address is gone before its replacement is known, and the
                             // request is taken once that is said.
-                            publish(&app, &domain, console, &address_state, tunnel::Address::Acquiring).await;
+                            publish(&app, &domain, console, &address_state, tunnel::Address::Acquiring { last_failure: None }).await;
                             let _ = taken.send(());
                             let address = link.replace().await;
                             publish(&app, &domain, console, &address_state, address).await;
@@ -845,18 +859,22 @@ mod tests {
         // The site is up although no address could be acquired, and it says it has none and why:
         // the program could not be started, or where a shell starts it, it left at once.
         tokio::time::timeout(Duration::from_secs(20), async {
-            while described().await["state"] != "unavailable" {
+            loop {
+                let address = described().await;
+                if address["state"] == "unavailable" || address["lastFailure"].is_object() { break; }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         }).await.expect("a site without a tunnel program says it has no address");
         let missing = described().await;
         assert!(missing == json!({"state":"unavailable", "reason":"tunnel-unavailable", "status":null})
-            || missing["reason"] == "tunnel-exited" && missing["status"].is_number(), "{missing}");
+            || missing["lastFailure"]["reason"] == "tunnel-exited" && missing["lastFailure"]["status"].is_number(), "{missing}");
         assert!(running().await);
         assert_eq!(domain.invitation_origin(), None);
         assert!(domain.allows_origin(domain.origin()));
         assert_eq!(app.registry.lock().await.local.as_ref().unwrap().invitation(), None);
         assert_eq!(ask("check").await.0, StatusCode::CONFLICT, "nothing to check without an address");
+
+        if missing["state"] == "acquiring" { assert_eq!(ask("cancel").await.0, StatusCode::OK); }
 
         // Cancelling the pending request retires that child and keeps the room available.
         let hold = programs.path().join("hold.txt");
@@ -893,7 +911,7 @@ mod tests {
         // status, and acquires nothing by itself.
         stand_in::next(programs.path(), "second-address");
         stand_in::end(programs.path());
-        becomes(json!({"state":"unavailable", "reason":"tunnel-exited", "status":3})).await;
+        becomes(json!({"state":"unavailable", "reason":"tunnel-exited", "status":3, "provider":{"stage":"edge-registered"}})).await;
         assert!(running().await);
         assert_eq!(domain.invitation_origin(), None);
         assert!(domain.allows_origin(domain.origin()) && !domain.allows_origin(&first));

@@ -31,20 +31,17 @@ export function LocalConnectionDetails({ certificate }: { certificate: LocalCert
 }
 
 /** The temporary public address of this device's site, as the App states it. */
-export type TemporaryAddress = { state: "acquiring" }
+type AddressFailure = { reason: string; status?: number | null; provider?: { stage: string; httpStatus?: number } };
+export type TemporaryAddress = { state: "acquiring"; lastFailure?: AddressFailure }
   | { state: "published"; origin: string; reachable: boolean }
-  | { state: "unavailable"; reason: string; status?: number | null };
+  | ({ state: "unavailable" } & AddressFailure);
 
 const ADDRESS_REASONS: Record<string, CopyKey> = {
   "tunnel-exited": "client.launch.address.reason.exited",
   "tunnel-unavailable": "client.launch.address.reason.unavailable",
 };
 
-/**
- * A site outlives its temporary address, so the address has a state of its own here: on its way,
- * there with what asking it found, or gone with the reason. Another address is only ever acquired
- * by the person, and replacing one that works is confirmed because it ends every visit made through it.
- */
+/** Replacing a working address requires confirmation because its current links will stop working. */
 export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel }: {
   address: TemporaryAddress;
   onCheck(): Promise<void>;
@@ -66,13 +63,17 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
   };
   // The App did not take the last request: nothing about the address changed because of it.
   const refusal = refused && <p role="alert"><Glyph name="alert" size={16} /><span>{t("client.launch.address.refused")}</span></p>;
+  const explain = (failure: AddressFailure) => failure.provider?.stage === "allocation-http-status" && failure.provider.httpStatus
+    ? t(failure.provider.httpStatus === 429 ? "client.launch.address.rateLimited" : "client.launch.address.httpStatus", { status: String(failure.provider.httpStatus) })
+    : t(ADDRESS_REASONS[failure.reason] ?? "client.launch.address.reason.other", { status: String(failure.status ?? "") });
   if (address.state === "acquiring") {
     return <div className="lr-launcher-address">
       <div className="lr-launcher-address-actions">
-        <LoadingStatus label="client.launch.address.acquiring" compact />
+        <LoadingStatus label={address.lastFailure ? "invite.room.addressRetrying" : "client.launch.address.acquiring"} compact />
         <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
           busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />
       </div>
+      {address.lastFailure && <p>{explain(address.lastFailure)}</p>}
       {refusal}
     </div>;
   }
@@ -80,7 +81,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
     const stopped = address.reason === "tunnel-stopped";
     return <div className="lr-launcher-address" data-state={stopped ? "stopped" : "unavailable"}>
       <p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>
-      {!stopped && <p>{t(ADDRESS_REASONS[address.reason] ?? "client.launch.address.reason.other", { status: String(address.status ?? "") })}</p>}
+      {!stopped && <p>{explain(address)}</p>}
       <div className="lr-launcher-address-actions">
         <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />

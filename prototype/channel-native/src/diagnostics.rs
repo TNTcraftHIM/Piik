@@ -219,6 +219,18 @@ fn record_capture_fact(fact: serde_json::Value) {
     }
 }
 
+/// Records the App tunnel exit without provider output or the public address.
+pub fn public_address_ended(reason: &'static str, status: Option<i32>, provider: Option<&serde_json::Value>) {
+    if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
+        let fact = serde_json::json!({
+            "event": "public_address_ended", "reason": reason, "status": status, "provider": provider
+        });
+        buffer.note_session(fact.clone());
+        buffer.push(&Record::builder().level(log::Level::Warn)
+            .args(format_args!("{fact}")).build(), "piik.app");
+    }
+}
+
 /// Record one terminal App control or page lifetime event.
 pub fn app_retired(owner: Uuid, page: Option<Uuid>, reason: &'static str) {
     let mut state = RECORDER.0.lock().unwrap();
