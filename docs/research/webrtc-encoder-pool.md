@@ -162,6 +162,15 @@ pixels. This establishes one encoder configuration and recovery control,
 not Piik RTP delivery, automatic HEVC selection, other devices or efficiency
 relative to H264/AV1.
 
+A subsequent prototype passed the same ninety AUs through Piik's RTP-mode
+Output, Transport and Incoming using released HEVC payload adapters. Received
+AUs and decoded pixels matched, including cold decoding from the midstream
+IDR. This remains outside production: its source was supplied by the test,
+external-input parameter validation is incomplete and no production display
+path was established. Chrome 156 rejected that unchanged High-tier offer's
+video m-line; WebView2 158 did not advertise HEVC RTP. Native transport proof
+does not establish browser viewing or automatic codec preference.
+
 ### Rust Worker Cadence Control
 
 The Rust Windows worker with owned 640 × 360 textures, H264 at 4 Mbps and a

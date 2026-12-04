@@ -200,6 +200,15 @@ This choice is scoped to priming; it does not establish aggregate ICE pacing.
 The active search gets five seconds from peer readiness. External mapping yield
 still needs field evidence.
 
+At `7fcb906fc`, a Linux ABBA resource control compared 512 and 768 Pool
+sockets across three pairs in one process, with a soft descriptor limit of
+1,024. The third pool waited 1.597–1.614 seconds at 512 and 24–35 milliseconds
+at 768; sampled process descriptor peaks were 526 and 782. All twelve prepared
+pairs and four concurrent ordinary RTC controls delivered data in both
+directions. The search used known mapped targets to isolate resource contention.
+This establishes the cost of the extra pool, not a general safe allowance,
+random-search success rate or absence of a latency effect on ordinary traffic.
+
 The [Native pool](../../prototype/channel-native/src/peer/preparation.rs) keeps
 its sockets until both peers confirm their checks or preparation ends.
 In a controlled Native run, the pool authenticated on one socket and the peer's
