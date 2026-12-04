@@ -23,7 +23,7 @@ use rtc_stun::{
 };
 use sansio::Protocol;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     time::{Duration, Instant},
 };
@@ -317,8 +317,8 @@ pub struct Preparation {
     pair: Uuid,
     secret: [u8; 32],
     local: Ipv4Addr,
-    /// The first phase's bound, which the ordinary checks keep. A search replaces
-    /// it with the bound of its run; a pool has none.
+    /// The ordinary check deadline after observation exchange. A search resets
+    /// its window when the pool is ready; a pool follows its owner's lifetime.
     expires: Instant,
 }
 pub struct Survey {
@@ -648,6 +648,8 @@ impl Survey {
         let mut replies_left = if random { RANDOM_REPLY_BUDGET } else { CHECK_PACKET_BUDGET };
         let mut triggered_left = if random { 8 } else { CHECK_PACKET_BUDGET };
         let mut outgoing = VecDeque::new();
+        // Search retains one peer transaction per planned port until it knows which socket to answer.
+        let mut pending_replies = HashMap::new();
         // An authenticated off-plan pool request may trigger one fresh return-path check.
         // Preserve the original target until its challenger proves the same socket and address.
         let mut challengers = vec![None::<(SocketAddrV4, TransactionId, bool)>; if is_pool { sockets.len() } else { 0 }];
@@ -709,29 +711,38 @@ impl Survey {
                         if return_proven { selected = Some(peer); }
                         let valid_response = return_proven || (!off_plan && message.typ == BINDING_SUCCESS &&
                             message.transaction_id == requests[index].transaction_id);
-                        if selected.is_none() && (message.typ == BINDING_REQUEST || valid_response) {
+                        if selected.is_none() && (valid_response || !is_search && message.typ == BINDING_REQUEST) {
                             selected = Some(peer);
                             outgoing.retain(|(_, target, _, _)| *target == peer);
                         }
-                        if selected.is_none() { continue; }
-                        if message.typ == BINDING_REQUEST && replies_left > 0 {
+                        let request = message.typ == BINDING_REQUEST && replies_left > 0;
+                        let reply = if request && selected.is_none() {
+                            pending_replies.insert(peer, message.transaction_id);
+                            None
+                        } else if request {
+                            Some(message.transaction_id)
+                        } else if valid_response && winner.is_none() {
+                            pending_replies.remove(&peer)
+                        } else { None };
+                        if let Some(transaction) = reply {
                             replies_left -= 1;
                             let mut response = Message::new();
-                            response.build(&[Box::new(BINDING_SUCCESS), Box::new(message.transaction_id),
+                            response.build(&[Box::new(BINDING_SUCCESS), Box::new(transaction),
                                 Box::new(XorMappedAddress { ip: (*peer.ip()).into(), port: peer.port() })])?;
                             integrity.add_to(&mut response)?; FINGERPRINT.add_to(&mut response)?;
                             outgoing.push_back((index, peer, response.raw, false));
-                            if winner.is_none() && requests_left > 0 && triggered_left > 0 {
-                                requests_left -= 1; triggered_left -= 1;
-                                let probe = if off_plan {
-                                    let mut probe = Message::new();
-                                    probe.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
-                                    integrity.add_to(&mut probe)?; FINGERPRINT.add_to(&mut probe)?;
-                                    challengers[index] = Some((peer, probe.transaction_id, false));
-                                    probe.raw
-                                } else { requests[index].raw.clone() };
-                                outgoing.push_back((index, peer, probe, true));
-                            }
+                        }
+                        if request && winner.is_none() && requests_left > 0 && triggered_left > 0 {
+                            requests_left -= 1; triggered_left -= 1;
+                            let probe = if off_plan {
+                                let mut probe = Message::new();
+                                probe.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
+                                integrity.add_to(&mut probe)?; FINGERPRINT.add_to(&mut probe)?;
+                                challengers[index] = Some((peer, probe.transaction_id, false));
+                                probe.raw
+                            } else { requests[index].raw.clone() };
+                            if is_search { outgoing.push_front((index, peer, probe, true)); }
+                            else { outgoing.push_back((index, peer, probe, true)); }
                         } else if valid_response && winner.is_none() {
                             checks.authenticated_reply = true;
                             winner = Some(index);
@@ -1210,6 +1221,49 @@ mod tests {
 
     fn silent(socket: &UdpSocket) -> bool {
         matches!(socket.try_recv_from(&mut [0; 1024]), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    }
+
+    #[tokio::test]
+    async fn search_answers_the_winning_pool_socket_after_other_ports_requested_replies() -> Result<()> {
+        let _alone = BUDGETS.lock().await;
+        let pair = Uuid::new_v4();
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let search_address = socket.local_addr()?;
+        let (pool, sources) = open_pool(pair, &socket).await?;
+        let winner = *sources.first().context("pool did not prime a socket")?;
+        // Keep one genuine pool port. Earlier candidate requests reach Search, but their
+        // return checks receive no answers. Only the chosen Pool socket can complete.
+        let mut bytes = [0; 1024];
+        while socket.try_recv_from(&mut bytes).is_ok() {}
+        let provider = rtc_crypto::default_provider()?;
+        let integrity = MessageIntegrity::new_short_term_integrity_with_provider("51".repeat(32), provider.crypto());
+        let mut quiet = Vec::new();
+        let mut targets = Vec::new();
+        for _ in 0..RANDOM_REPLY_BUDGET {
+            let candidate = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+            let SocketAddr::V4(address) = candidate.local_addr()? else { unreachable!() };
+            let mut request = Message::new();
+            request.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
+            integrity.add_to(&mut request)?;
+            candidate.send_to(&request.raw, search_address)?;
+            quiet.push(candidate);
+            targets.push(address);
+        }
+        targets.push(winner);
+        let search = random_side(pair, Some(socket), targets)?;
+        search.2.send(UdpSignal::Ready {}).await?;
+        let stop_pool = pool.0.abort_handle();
+        let stop_search = search.0.abort_handle();
+        let result = tokio::time::timeout(PHASE_BOUND + Duration::from_secs(1), complete(pool, search)).await;
+        stop_pool.abort();
+        stop_search.abort();
+        let [pool, search] = result??;
+        let (pool_socket, pool_target) = pool.commit()?;
+        let (search_socket, search_target) = search.commit()?;
+        assert_eq!(SocketAddr::V4(search_target), pool_socket.local_addr()?);
+        assert_eq!(search_target, winner);
+        assert_eq!(SocketAddr::V4(pool_target), search_socket.local_addr()?);
+        Ok(())
     }
 
     #[tokio::test]
