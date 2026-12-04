@@ -247,7 +247,7 @@ impl Endpoint {
                 .map(|p| p.packets.len())
                 .sum::<usize>()
     }
-    pub fn send(&mut self, peer: SocketAddr, bytes: Vec<u8>, available: usize) -> Result<()> {
+    pub fn send(&mut self, peer: SocketAddr, bytes: Vec<u8>, available: usize, drops: &mut super::udp_diagnostics::TurnSendDrops) -> Result<()> {
         let relay = self.relay.context("TURN allocation not ready")?;
         match self
             .client
@@ -266,6 +266,7 @@ impl Endpoint {
             2
         } > available
         {
+            drops.permission_capacity += 1;
             return Ok(());
         }
         if let Some(pending) = self.pending.get_mut(&peer.ip()) {
@@ -347,14 +348,16 @@ impl Endpoint {
         }
         None
     }
-    pub fn flush(&mut self) -> Result<()> {
+    pub fn flush(&mut self, drops: &mut super::udp_diagnostics::TurnSendDrops) -> Result<()> {
         if let Io::Stream(stream) = &self.io {
             ensure!(!stream.closed(), "TURN stream closed");
         }
         while let Some(packet) = self.client.poll_write() {
             let socket = match &self.io {
                 Io::Stream(stream) => {
-                    stream.write(packet.message)?;
+                    if !stream.write(packet.message)? {
+                        drops.service_stream_capacity += 1;
+                    }
                     continue;
                 }
                 Io::Udp(socket) => socket,
@@ -375,11 +378,12 @@ impl Endpoint {
                 ) {
                     return Err(error.into());
                 }
+                drops.service_udp_backpressure += 1;
             }
         }
         Ok(())
     }
-    pub fn close(&mut self) {
+    pub fn close(&mut self, drops: &mut super::udp_diagnostics::TurnSendDrops) {
         self.pending.clear();
         while self.client.poll_write().is_some() {}
         let _ = self.client.close();
@@ -388,7 +392,7 @@ impl Endpoint {
                 .client
                 .relay(relay)
                 .and_then(|mut relay| relay.close(Instant::now()));
-            let _ = self.flush();
+            let _ = self.flush(drops);
         }
         let _ = self.client.close();
     }
@@ -494,11 +498,14 @@ mod tests {
                         .values_mut()
                         .find(|ep| ep.relay == Some(relay))
                         .unwrap();
-                    endpoint.send(first, vec![1], 8)?;
-                    endpoint.send(second, vec![2], 8)?;
+                    let mut drops = super::super::udp_diagnostics::TurnSendDrops::default();
+                    endpoint.send(first, vec![1], 0, &mut drops)?;
+                    assert_eq!(drops.permission_capacity, 1);
+                    endpoint.send(first, vec![1], 8, &mut drops)?;
+                    endpoint.send(second, vec![2], 8, &mut drops)?;
                     assert_eq!(endpoint.pending.len(), 1);
                     let transaction = endpoint.pending[&first.ip()].transaction;
-                    endpoint.flush()?;
+                    endpoint.flush(&mut drops)?;
                     Ok(transaction)
                 })
                 .await?;

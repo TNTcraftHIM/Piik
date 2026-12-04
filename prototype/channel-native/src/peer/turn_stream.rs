@@ -23,7 +23,7 @@ impl Stream {
         self.outgoing.is_closed()
     }
 
-    pub fn write(&self, frame: BytesMut) -> Result<()> {
+    pub fn write(&self, frame: BytesMut) -> Result<bool> {
         // A slow stream can shed a whole relayed datagram before writing it.
         // Preserve queue space for allocate, refresh and permission requests.
         if self.outgoing.capacity() <= 4 {
@@ -33,11 +33,12 @@ impl Stream {
             if ChannelData::is_channel_data(&frame)
                 || frame.starts_with(&send_indication.to_be_bytes())
             {
-                return Ok(());
+                return Ok(false);
             }
         }
         self.outgoing
             .try_send(frame)
+            .map(|()| true)
             .map_err(|_| anyhow!("TURN stream write queue unavailable"))
     }
 

@@ -2151,7 +2151,7 @@ impl Engine {
 
     fn close_turn(&mut self) {
         for endpoint in self.turn.values_mut() {
-            endpoint.close();
+            endpoint.close(&mut self.udp_send_failures.turn);
         }
         self.turn.clear();
     }
@@ -2179,7 +2179,7 @@ impl Engine {
                 failed = self
                     .turn
                     .get_mut(&key)
-                    .is_some_and(|endpoint| endpoint.flush().is_err());
+                    .is_some_and(|endpoint| endpoint.flush(&mut self.udp_send_failures.turn).is_err());
             }
             if failed {
                 self.retire_turn_endpoint(key);
@@ -2193,7 +2193,7 @@ impl Engine {
                     self.rtc.direct_api().invalidate_candidate(&candidate);
                 }
             }
-            endpoint.close();
+            endpoint.close(&mut self.udp_send_failures.turn);
             if let turn::Key::Udp(key) = key {
                 self.retired_turn.push(key);
             }
@@ -2278,7 +2278,7 @@ impl Engine {
                         .find(|endpoint| endpoint.relay == Some(packet.source))
                     {
                         if let Err(error) =
-                            endpoint.send(packet.destination, packet.contents.to_vec(), available)
+                            endpoint.send(packet.destination, packet.contents.to_vec(), available, &mut self.udp_send_failures.turn)
                         {
                             eprintln!("Native TURN output: {error}");
                         }

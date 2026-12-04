@@ -3542,8 +3542,12 @@ test("camera and display shares use independent picture publications and the sam
     expect(second.publication).toEqual({ id: secondId, roomId: "first", kind: "screen", source: { kind: "camera", name: null },
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]) });
     expect(secondId).not.toBe(firstId);
-    await session.setScreenCodec(firstId, "vp8");
+    const configureCodec = vi.spyOn(ChannelMedia.prototype, "configureLocalCodec")
+      .mockRejectedValueOnce(new Error("capture_codec_not_negotiated"));
+    await expect(session.setScreenCodec(firstId, "vp8")).rejects.toThrow("capture_codec_not_negotiated");
     expect(session.screenCodec(firstId)).toMatchObject({ mode: "vp8", primary: "vp8" });
+    await session.setScreenCodec(firstId, "vp8");
+    expect(configureCodec).toHaveBeenCalledTimes(2);
     expect(session.getSnapshot().videoCodecMode).toBe("auto");
     session.setVideoCodecMode("vp8");
     await session.setScreenCodec(firstId, "auto");
@@ -10186,6 +10190,26 @@ test("a superseded source replacement failure cannot retire the latest source on
     expect(pc.close).not.toHaveBeenCalled();
     expect(sent.some(command => command.type === "flow_state" && command.state === "failed")).toBe(false);
   } finally { finish(); media.reset(); session.close(); }
+});
+
+test("a Browser codec edit reports a refused output without undoing a sibling's applied setting", async () => {
+  const { session, media, state, sent } = await setupRoomMedia();
+  const codec = videoCodec.manualVideoCodecPreference("vp8");
+  const apply = vi.spyOn(ChannelTransport.prototype, "configureVideoCodec")
+    .mockResolvedValueOnce(["applied"]).mockResolvedValueOnce(["not-negotiated"]);
+  try {
+    state.pairs[0].outgoing = [{ id: "first-flow", publicationId: "screen", selected: true, inputFlowId: null }];
+    state.pairs.push({ ...state.pairs[0], id: "other", peerId: "y",
+      outgoing: [{ ...state.pairs[0].outgoing[0], id: "other-flow" }] });
+    media.setLocal("screen", remoteStream("source", [remoteTrack("video")]));
+    media.update("a", state);
+    await expect(media.configureLocalCodec("screen", codec)).rejects.toThrow("capture_codec_not_negotiated");
+    expect(apply.mock.calls).toEqual([["first-flow", "vp8"], ["other-flow", "vp8"]]);
+    expect(RoomPeerConnection.instances.every(pc => !pc.close.mock.calls.length)).toBe(true);
+    expect(sent.some(command => command.type === "flow_state" && command.state === "failed")).toBe(false);
+    apply.mockResolvedValue(["applied"]);
+    await expect(media.configureLocalCodec("screen", codec)).resolves.toBeUndefined();
+  } finally { media.reset(); session.close(); }
 });
 
 test("live picture settings apply to the same capture and senders, and a refused sender restores the old profile", async () => {

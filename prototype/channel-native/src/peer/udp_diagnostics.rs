@@ -10,11 +10,19 @@ struct FailureCount {
 
 #[derive(Debug, Default)]
 pub(super) struct UdpSendFailures {
+    pub turn: TurnSendDrops,
     // Each family has selected / other / unknown buckets, never addresses or route IDs.
     ipv4: [FailureCount; 3],
     ipv6: [FailureCount; 3],
     selected_snapshot_max_age_ms: Option<u64>,
 }
+#[derive(Debug, Default)]
+pub(super) struct TurnSendDrops {
+    pub permission_capacity: u64,
+    pub service_udp_backpressure: u64,
+    pub service_stream_capacity: u64,
+}
+
 impl UdpSendFailures {
     /// Report the first or changed cause in this bucket's existing summary window.
     pub fn record(
@@ -49,6 +57,10 @@ impl UdpSendFailures {
         report
     }
     pub fn flush(&mut self, pair: Option<Uuid>) {
+        let turn = std::mem::take(&mut self.turn);
+        if turn.permission_capacity != 0 || turn.service_udp_backpressure != 0 || turn.service_stream_capacity != 0 {
+            log::warn!(target: "piik.rtc", "TURN local send drops: pair={} permission_capacity={} service_udp_backpressure={} service_stream_capacity={}", pair.map(crate::diagnostics::pair_alias).unwrap_or_else(|| "local-input".into()), turn.permission_capacity, turn.service_udp_backpressure, turn.service_stream_capacity);
+        }
         if let Some(window) = self.take() {
             log::warn!(target: "piik.rtc", "UDP send failures: pair={} match_order=[selected,other,unknown] ipv4={:?} ipv6={:?} selected_snapshot_max_age_ms={:?}", pair.map(crate::diagnostics::pair_alias).unwrap_or_else(|| "local-input".into()), window.ipv4, window.ipv6, window.selected_snapshot_max_age_ms);
         }

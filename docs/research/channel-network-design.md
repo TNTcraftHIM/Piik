@@ -14,6 +14,13 @@ hosted channel the Server keeps the room available after its creator leaves.
 Participants return through the channel URL or a saved bookmark.
 
 Conversation uses the existing domain WebSocket to reach its current room host.
+Each connection owns its ordered, encoded outgoing queue. A request waits only
+for its own queue to take the reply; other recipients cannot delay it. Pending
+payload stays charged until flushed or discarded. The initial per-connection
+allowance follows [NATS max_pending](https://docs.nats.io/reference/config/max_pending);
+exceeding it retires that connection through its existing lifecycle. This is
+a payload budget, distinct from message size and process memory. State and
+permission transitions retain their order rather than collapsing to the latest view.
 Room voice, file transfers, forwarded webpage bytes and screen publications select independent
 source-rooted paths on confirmed room connections. Pictures can improve through bounded
 background transitions. All authorized,
