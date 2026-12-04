@@ -304,6 +304,16 @@ describe("channel connection presentation", () => {
     expect(rows.every(row => row.direction === "send")).toBe(true);
   });
 
+  it("preserves the connection estimate when source audio is sampled before video", () => {
+    const fixture = channelConnectionPreview("app");
+    const sample = fixture.metrics.find(item => item.ownerSessionId === "app")!;
+    const audio = { ...sample, direction: "send" as const, media: "audio" as const,
+      metrics: { ...sample.metrics, availableOutgoingKbps: 16, audioBitrateKbps: 8 } };
+    const [row] = channelConnectionRows(fixture.state, fixture.sessionId, fixture.topology, [audio], t);
+    expect(row.metrics).toMatchObject({ availableOutgoingKbps: 16, audioBitrateKbps: 8,
+      bitrateKbps: null, resolution: null, framesPerSecond: null });
+  });
+
   it("keeps Native source sound with the picture, once across RIDs, and excludes pending flows from totals", () => {
     const fixture = channelConnectionPreview("app");
     const video = fixture.metrics.find(sample => sample.ownerSessionId === "app" && sample.direction === "receive")!;
