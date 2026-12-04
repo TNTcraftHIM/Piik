@@ -148,9 +148,14 @@ profile AV1 representation above a receiver's declared level or tier. The
 browser must decode and present that candidate on its own track before the
 Driver retires the incumbent video. The selected representation and its
 receiver proof belong to one output. Its MID retains all negotiated formats.
+The pool may move that output to another worker for the same capture and actual
+format, adopting its first independent access unit before transferring the proof.
 Changing codec mode or rebuilding an encoding for new quality settings
 releases the old proof and allows a compatible keyframe on an already
 negotiated PT. A fresh AV1 upgrade requires its own presentation proof.
+Promotion retains the source's attempted status: if that encoder fails, the
+ordinary video can resume without repeatedly nominating the unchanged source.
+A candidate whose allocation was withdrawn before promotion can be tried again.
 Windows MFT and Chrome 156 exercised AV1, manual H264 on the same MID, and
 a second AV1 upgrade with moving 1080p input. Audio and a second H264 viewer
 continued through the changes. If the trial fails, the viewer keeps the incumbent video.
