@@ -357,7 +357,9 @@ export class WatchPlayer {
     const commandTolerance = playback.paused ? 0 : this.media.seekTolerance ?? FORCED_SEEK_TOLERANCE_SECONDS;
     const prior = this.alignedPlayback;
     // A host may refresh the same running clock after reconnecting or receiving playing.
-    const seekChanged = force && prior && Math.abs(Math.min(watchPosition(prior, clock), end) - target) > commandTolerance;
+    // Compare at the new anchor: transit time after a resume or rate change is not a seek.
+    const seekChanged = force && prior && Math.abs(Math.min(watchPosition(prior, playback.anchorTime), end)
+      - Math.min(playback.position, end)) > commandTolerance;
     const runningRefresh = prior && !prior.paused && !playback.paused && prior.rate === playback.rate && !seekChanged;
     const tolerance = !force || !explicit && runningRefresh ? periodicTolerance : commandTolerance;
     // A running page can sample anywhere between sending the read and receiving its reply.
@@ -378,8 +380,8 @@ export class WatchPlayer {
     if (!force && displaced && movedLocally && (bothPaused || previous.readyState >= HAVE_FUTURE_DATA)) {
       this.blockedReason = "local-seek"; this.changed();
     }
-    const rejoin = resumed && displaced && !playback.paused && this.blockedReason !== "local-seek" &&
-      (buffered || state.buffered === null);
+    const followPosition = explicit || this.blockedReason !== "local-seek";
+    const rejoin = resumed && displaced && !playback.paused && (buffered || state.buffered === null);
     const offerResync = !force && !rejoin && displaced && state.buffered === null;
     if (this.displacedWithoutRange !== offerResync) {
       this.displacedWithoutRange = offerResync;
@@ -392,7 +394,7 @@ export class WatchPlayer {
     }
     if (this.error === "watch_live_position_unavailable") { this.error = null; this.changed(); }
     // Automatic correction stays inside known buffered data, including when resuming from a wait.
-    if (seekChanged || displaced && (force || rejoin || ready && buffered)) patch.position = target;
+    if (seekChanged || followPosition && displaced && (force || rejoin || ready && buffered)) patch.position = target;
     if (playback.paused && (!state.paused || pauseChanged)) patch.paused = true;
     const needsRate = state.rate !== playback.rate || force && prior && prior.rate !== playback.rate;
     const rates = this.media.playbackRates?.();

@@ -250,3 +250,32 @@ test("resyncing a local seek while the host is playing retains a new platform de
     expect(sdk.playVideo).toHaveBeenCalledOnce();
   } finally { player.close(); }
 });
+
+test("resuming the room at its paused position leaves a viewer's local iframe scrub for Sync", async () => {
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const { media, sdk } = await setup();
+  sdk.position = 10;
+  sdk.pauseVideo();
+  const viewer = new WatchPlayer("room", false, media, () => {});
+  try {
+    viewer.calibrate(0, 0, 0);
+    viewer.update({ timeline: "media", position: 10, rate: 1, paused: true, anchorTime: 0 });
+    await viewer.ready();
+    sdk.position = 40;
+    now = 1000;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(viewer.blockedReason).toBe("local-seek");
+    const beforeResume = sdk.seeks.length;
+    const resumedAt = now;
+    now += 3000;
+    viewer.update({ timeline: "media", position: 10, rate: 1, paused: false, anchorTime: resumedAt });
+    await viewer.serialize(async () => {});
+    expect(sdk.seeks).toHaveLength(beforeResume);
+    expect(viewer.blockedReason).toBe("local-seek");
+    await viewer.resume();
+    expect(sdk.seeks.at(-1)).toBe(13);
+    expect(viewer.blockedReason).toBeNull();
+  } finally { viewer.close(); }
+});
