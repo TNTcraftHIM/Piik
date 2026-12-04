@@ -20,10 +20,10 @@ struct Owner {
 
 impl Owner {
     fn require_ready(&self) -> Result<(), backup::ApiError> {
-        if matches!(*self.ready.borrow(), Some(Ok(()))) {
-            Ok(())
-        } else {
-            Err(backup::error(StatusCode::FORBIDDEN, "forbidden"))
+        match &*self.ready.borrow() {
+            Some(Ok(())) => Ok(()),
+            Some(Err(error)) => Err(backup::error(StatusCode::SERVICE_UNAVAILABLE, error)),
+            None => Err(backup::error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable")),
         }
     }
 }
