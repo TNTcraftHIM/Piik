@@ -161,13 +161,14 @@ export class BrowserHosting {
       if (!current()) return;
       if (this.rooms.get(id) !== hosted) continue;
       this.fail(id);
-      try { await this.session.request({ type: "host_register", room, resumeBinding: hosted.bindingId }); }
+      try { await this.session.request({ type: "host_register", installation: hosted.host.installation, room, resumeBinding: hosted.bindingId }); }
       catch (error) {
         if (!current()) return;
-        if (!(error instanceof Error) || !["room_not_in_domain", "room_already_hosted", "room_creation_restricted"].includes(error.message)) throw error;
+        if (!(error instanceof Error) || !["room_not_in_domain", "room_already_hosted", "room_creation_restricted", "room_installation_mismatch"].includes(error.message)) throw error;
         if (this.rooms.get(id) !== hosted) continue;
         this.rooms.delete(id);
         await hosted.host.close();
+        if (error.message === "room_installation_mismatch") this.fail(id, "installation_mismatch");
       }
     }
     if (!current()) return;
@@ -188,7 +189,7 @@ export class BrowserHosting {
     const summary = await host.summary();
     current();
     if (this.rooms.get(roomId)?.host !== host) throw new Error("disconnected");
-    await this.session.request({ type: "host_register", room: summary });
+    await this.session.request({ type: "host_register", installation: host.installation, room: summary });
   }
 
   /** Keeps this room's host serving until `commit` replaces its durable writer, then retires it unless it already left. */

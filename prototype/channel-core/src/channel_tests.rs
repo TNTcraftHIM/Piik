@@ -361,7 +361,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
         .map(|room| {
             (
                 room.id.clone(),
-                crate::host::RoomSummary {
+                DirectoryRoom { installation: None, summary: crate::host::RoomSummary {
                     id: room.id.clone(),
                     name: room.name.clone(),
                     icon: room.icon.clone(),
@@ -371,12 +371,12 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
                     has_password: room.has_password,
                     voice_bitrate: room.voice_bitrate,
                     relay_capacity: room.relay_capacity,
-                },
+                } },
             )
         })
         .collect();
     let backup_bytes = serde_json::to_vec(&crate::backup::DomainMetadata {
-        version: 2,
+        version: crate::backup::DomainMetadata::VERSION,
         state: durable,
         owner_key: "owner".into(),
     })

@@ -242,6 +242,7 @@ pub(crate) type RetiredRoomReply = (String, RoomReply);
 
 #[derive(Clone)]
 pub(crate) struct RemoteRoom {
+    pub(crate) installation: Option<Uuid>,
     summary: RoomSummary,
     reservation: Option<Uuid>,
     known_sessions: BTreeSet<Uuid>,
@@ -594,6 +595,7 @@ impl RemoteRoom {
 
     pub fn restored(summary: RoomSummary) -> Self {
         Self {
+            installation: None,
             summary,
             reservation: None,
             known_sessions: BTreeSet::new(),
@@ -605,6 +607,7 @@ impl RemoteRoom {
     #[cfg(test)]
     pub(crate) fn hosted_for_test(binding: Binding, projection: RoomProjection) -> Self {
         Self {
+            installation: Some(projection.history_lineage),
             summary: projection.summary.clone(),
             projection: Some(projection),
             binding: Some(binding),
@@ -616,6 +619,11 @@ impl RemoteRoom {
     #[cfg(test)]
     pub(crate) fn replace_projection(&mut self, projection: RoomProjection) {
         self.projection = Some(projection);
+    }
+
+    pub(crate) fn known_installation_changed(&mut self, installation: Uuid) {
+        self.known_sessions.clear();
+        self.installation = Some(installation);
     }
 
     pub(crate) fn summary(&self) -> &RoomSummary {

@@ -146,18 +146,35 @@ impl RoomNetwork {
                 _ => None,
             })
             .expect("domain assigned room identity");
-        self.restore_room(connection, policy)
+        let host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
+        self.register_room(connection, host)
+    }
+
+    pub fn open_room(&mut self, connection: Uuid, policy: RoomState) -> String {
+        let host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
+        self.register_room(connection, host)
+    }
+
+    pub fn take_copy(&mut self, id: &str) -> StoredRoomHost {
+        self.hosts.remove(id).unwrap().host
     }
 
     pub fn restore_room(&mut self, connection: Uuid, policy: RoomState) -> String {
-        let id = policy.id.clone();
         let host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
+        let accepted = self.command(connection, json!({"type":"accept_room_installation","roomId":host.policy().id,"installation":host.installation()}));
+        assert!(!accepted.events.iter().any(|(_, event)| matches!(event, Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. })));
+        self.register_room(connection, host)
+    }
+
+    pub fn register_room(&mut self, connection: Uuid, host: StoredRoomHost) -> String {
+        let id = host.policy().id.clone();
         let summary = host.summary();
+        let installation = host.installation();
         self.hosts
             .insert(id.clone(), HostedRoom { connection, host });
         let registered = self.command(
             connection,
-            json!({"type":"host_register", "room":summary, "requestId":"create"}),
+            json!({"type":"host_register", "installation":installation, "room":summary, "requestId":"create"}),
         );
         assert!(!registered
             .events
@@ -212,6 +229,9 @@ impl RoomNetwork {
             .dispatch_peer(&packet, 100)
             .unwrap()
     }
+
+    #[allow(dead_code)]
+    pub fn installation(&self, room: &str) -> Uuid { self.hosts[room].host.installation() }
 
     #[allow(dead_code)]
     pub fn policy(&self, room: &str) -> RoomState {

@@ -115,7 +115,8 @@ fn domain_reads_each_known_command_kind() {
         Command::ObserveFiles { .. } => json!({
             "type":"observe_files","roomId":room,"observationId":binding,"keys":[[1, resource]],
         }),
-        Command::HostRegister { .. } => json!({"type":"host_register","room":summary}),
+        Command::AcceptRoomInstallation { .. } => json!({"type":"accept_room_installation","roomId":room,"installation":binding}),
+        Command::HostRegister { .. } => json!({"type":"host_register","room":summary,"installation":binding}),
         Command::CancelRoomCreation { .. } => json!({"type":"cancel_room_creation","roomId":room}),
         Command::CreateRoom { .. } => json!({"type":"create_room","room":{"name":"Friends","icon":"couch","access":"public","hidden":false}}),
         Command::AdmitRoom { .. } => json!({"type":"admit_room","room":summary}),

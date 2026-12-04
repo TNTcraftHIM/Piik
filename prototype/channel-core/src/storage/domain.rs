@@ -19,11 +19,11 @@ impl DomainStorage {
         connection.execute_batch("PRAGMA secure_delete=ON")?;
         let version: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         match version {
-            1 => {}
+            2 => {}
             0 => connection.execute_batch("BEGIN IMMEDIATE;
                 CREATE TABLE checkpoint(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
                 CREATE TABLE domain_user(body TEXT NOT NULL, id TEXT AS (json_extract(body,'$.id')) UNIQUE NOT NULL);
-                PRAGMA user_version=1; COMMIT;")?,
+                PRAGMA user_version=2; COMMIT;")?,
             _ => return Err(StorageDataError("unsupported_storage_version".into()).into()),
         }
         Ok(Self { connection })
@@ -121,10 +121,10 @@ mod tests {
         state["roomCreationPolicy"] = json!("owner_only");
         state["hostingMode"] = json!("hosted");
         state["askUnnamedMemberName"] = json!(true);
-        state["hostedRooms"]["studio"] = json!({
+        state["hostedRooms"]["studio"] = json!({"installation":null, "summary":{
             "id":"studio", "name":"Studio", "icon":"couch", "creatorId":state["ownerId"],
             "access":"private", "hidden":true, "hasPassword":false, "voiceBitrate":64000, "relayCapacity":2
-        });
+        }});
         store.connection.execute(HEADER, [header.to_string()]).unwrap();
         assert_eq!(serde_json::to_value(store.load().unwrap().unwrap()).unwrap(), header);
         for field in ["roomCreationPolicy", "hostingMode", "askUnnamedMemberName", "futurePolicy", "futureRoomPolicy"] {
@@ -132,7 +132,7 @@ mod tests {
             let state = &mut invalid["state"];
             match field {
                 "futurePolicy" => state[field] = json!(true),
-                "futureRoomPolicy" => state["hostedRooms"]["studio"][field] = json!(true),
+                "futureRoomPolicy" => state["hostedRooms"]["studio"]["summary"][field] = json!(true),
                 _ => { state.as_object_mut().unwrap().remove(field).unwrap(); }
             }
             let body = invalid.to_string();

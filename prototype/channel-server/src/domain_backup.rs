@@ -105,17 +105,33 @@ pub(super) async fn describe(State(domain): State<Domain>, headers: HeaderMap) -
     backup::describe(commands).await
 }
 
+fn accept_installation(domain: Domain, credential: OwnCredential) -> session::AcceptInstallation {
+    Box::new(move |id, installation| {
+        let mut hub = domain.hub.lock().unwrap();
+        if !hub.authority.user_for_credential(&credential.credential)
+            .is_some_and(|user| user.id == credential.user_id) { return Err("forbidden".into()); }
+        let mut candidate = hub.authority.clone();
+        let effects = candidate.accept_room_installation(credential.user_id, id, installation, super::now())?;
+        hub.storage.save_header(&candidate).map_err(|_| "directory_storage_failed")?;
+        hub.authority = candidate;
+        hub.apply(effects);
+        Ok(())
+    })
+}
+
 pub(super) async fn restore(
     State(domain): State<Domain>,
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult {
-    let commands = room_commands(&owner(&domain, &headers)?.1)?;
+    let (commands, credential) = {
+        let (credential, hub) = owner(&domain, &headers)?;
+        (room_commands(&hub)?, credential)
+    };
     let scratch = domain
-        .room_restore
-        .try_acquire_owned()
+        .room_restore.clone().try_acquire_owned()
         .map_err(|_| backup::error(StatusCode::CONFLICT, "room_busy"))?;
-    backup::restore(commands, None, Some(scratch), &headers, body).await
+    backup::restore(commands, None, Some(accept_installation(domain, credential)), Some(scratch), &headers, body).await
 }
 
 pub(super) async fn restore_existing(
@@ -126,14 +142,13 @@ pub(super) async fn restore_existing(
 ) -> ApiResult {
     let (commands, credential) = room_creator(&domain, &headers, &room)?;
     let scratch = domain
-        .room_restore
-        .try_acquire_owned()
+        .room_restore.clone().try_acquire_owned()
         .map_err(|_| backup::error(StatusCode::CONFLICT, "room_busy"))?;
     let target = ExistingRoomRestore {
         room_id: room,
         creator: credential.user_id,
     };
-    backup::restore(commands, Some(target), Some(scratch), &headers, body).await
+    backup::restore(commands, Some(target), Some(accept_installation(domain, credential)), Some(scratch), &headers, body).await
 }
 
 fn creation_error(code: &str) -> ApiError {

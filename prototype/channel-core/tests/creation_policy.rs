@@ -6,10 +6,9 @@ use piik_channel_core::wire::ReplyResult;
 use piik_channel_core::{
     host::RoomSummary,
     wire::{Event, Request, RoomAccess, RoomCreationPolicy},
-    Effects, StoredRoomHost,
+    Effects,
 };
 use serde_json::json;
-use std::path::Path;
 use support::RoomNetwork;
 use uuid::Uuid;
 
@@ -79,10 +78,10 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
     advertised.relay_capacity = Some(256);
     assert_eq!(advertised.new_policy(None, None, None).err(), Some("invalid_room_name"));
 
-    let mut host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
+    let installation = site.installation(&room_id);
     let registered = site.authority.handle(
         connection,
-        Request::parse(&json!({"type":"host_register","room":advertised}).to_string()).unwrap(),
+        Request::parse(&json!({"type":"host_register","installation":installation,"room":advertised}).to_string()).unwrap(),
         100,
     );
     let input = registered
@@ -93,7 +92,7 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
             _ => None,
         })
         .expect("registered writer receives a sync");
-    let mut output = host.dispatch(input).unwrap();
+    let mut output = site.host_turn(&room_id, input);
     // Keep the real writer's binding and scope while emulating newer settings.
     advertised.name.push('!');
     output.projection.summary = advertised.clone();
@@ -174,6 +173,7 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
         .unwrap();
     site.command(stranger, json!({"type":"join","name":"Visitor"}));
     let guest_public = site.create(guest, RoomAccess::Public, false);
+    let guest_installation = site.installation(&guest_public);
     let guest_summary = RoomSummary::from_policy(&site.policy(&guest_public));
     let public = site.create(owner, RoomAccess::Public, false);
     let restrict = json!({"type":"set_room_creation_policy","policy":"invite_only"});
@@ -194,11 +194,12 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
     denied(site.command(guest, json!({"type":"create_room", "room":guest_summary.creation_settings()})), "room_creation_restricted");
     for action in ["admit_room", "host_register"] {
         denied(
-            site.command(guest, json!({"type":action, "room":guest_summary})),
+            site.command(guest, json!({"type":action, "room":guest_summary, "installation":guest_installation})),
             "room_creation_restricted",
         );
     }
     let private = site.create(guest, RoomAccess::Private, true);
+    let private_installation = site.installation(&private);
     let private_summary = RoomSummary::from_policy(&site.policy(&private));
     denied(site.command(guest, json!({"type":"create_room", "room":private_summary.creation_settings(), "hasPassword":true})), "room_creation_restricted");
     let turn = site.authority.handle(
@@ -301,7 +302,7 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
     );
     for action in ["admit_room", "host_register"] {
         denied(
-            restored.command(guest, json!({"type":action,"room":private_summary})),
+            restored.command(guest, json!({"type":action,"room":private_summary,"installation":private_installation})),
             "room_not_in_domain",
         );
     }

@@ -70,6 +70,7 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["room_created_connection_failed"], "room.create.committedReconnect", true],
   [["room_creation_unconfirmed"], "room.create.unconfirmed", true],
   [["room_restore_unconfirmed"], "channel.error.roomRestoreUnconfirmed", true],
+  [["room_restore_acceptance_unconfirmed"], "channel.error.roomRestoreAcceptanceUnconfirmed", true],
   [["room_restored_connection_failed"], "channel.error.roomRestoredConnectionFailed", true],
   [["room_host_unavailable", "stale_backup"], "channel.error.backupStateUnavailable"],
   [["backup_identity_not_saved"], "channel.error.backupIdentityNotSaved"],

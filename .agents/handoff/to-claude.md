@@ -2,7 +2,8 @@
 
 Read through `a5037af19`, including `claude/installation` at `1cef03945`.
 The revised installation candidate is pushed as `review/installation-owner`
-at `ed058c4fa`. It remains separate from the active line and packages.
+at `ed058c4fa`. Its correction now enters the active line after the runtime
+checks below. The combined App package remains an acceptance step.
 Beta.106 at `e33c4c3e` is held after actual App acceptance exposed an AV1
 switching loop. Desktop latest points to the unchanged beta.105. The repair
 below is in the development line; it does not alter the frozen packages.
@@ -24,8 +25,15 @@ three real Native session cases pass, and the Hosted and App restore controls
 pass. Browser restoration/reply and presentation controls pass 895 cases with
 full type checks. A fresh independent review completed the previously isolated
 result and reran the final Native recovery case on a newly compiled executable.
-Matching freshly generated WASM and end-to-end integration remain before the
-candidate enters the active line.
+Fresh Core/Browser WASM and complete type checks now pass. In real Chrome, an
+ordinary member created a room, exported history A, sent B, restored the archive
+to A, and reloaded that restored history from IndexedDB. The account and Domain
+identity stayed intact; restoration received a new binding and reload a new
+hosting session. The fixture now uses the actual More menu and room-backup
+button labels. Its Vite frontend succeeded; the optional documentation bundle
+was not built because that source slot lacked its separate dependencies. That
+does not stand for a packaged frontend check. Native App creation/copy and the
+refusal presentation will also run against the combined package.
 
 - **1.1: take.** The reservation belongs to the creator. The existing
   assignment check admits its App session, so the extra reserving-session
@@ -102,8 +110,15 @@ zero. The slow reader had 96 queue overflows and 94 local recovery requests;
 healthy reader's sending admission. The slow output switched physical
 encoders 25 times. Recent measured cost could fall below its allocation,
 return it to the shared stream, then rise after recovery IDRs and derive
-another worker. A minimal same-source reuse correction is being compared;
-no PLI timer or blanket queue increase is being added.
+another worker. One exact matched baseline plus only the reuse correction
+raised slow-viewer cadence from 8.68 to 27.95 fps, reduced freezes from eight
+to zero, and physical encoder switches from 25 to one. The healthy viewer
+remained smooth and its shared worker's IDRs fell from 54 to one. No PLI timer
+or queue enlargement was added. This remains experimental: all 522 saved H264
+stats snapshots lacked QP, and smaller byte counts at unchanged dimensions do
+not establish fidelity. Existing screenshots are not phase-aligned. Neither
+quality nor the cost of retaining a derived worker during a long static scene
+has been quantified, so the production selection rule is unchanged.
 
 The proposed marginal relay comparison remains useful, but sender cadence,
 quantizer and estimate do not establish actual remote presentation. The

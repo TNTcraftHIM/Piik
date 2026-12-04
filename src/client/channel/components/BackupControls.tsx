@@ -44,7 +44,7 @@ export function BackupControls({ disabled, busy, onExport, onRestore, replacing 
       }
     }, outcome => {
       if (outcome.recovery) {
-        if (outcome.recovery === "room_restored_connection_failed") onRestoreCommitted?.();
+        if (outcome.recovery !== "room_restore_unconfirmed") onRestoreCommitted?.();
         if (onRecovery) onRecovery(outcome.recovery);
         else setRecovery(outcome.recovery);
       } else if (outcome.committedError) {
@@ -56,7 +56,7 @@ export function BackupControls({ disabled, busy, onExport, onRestore, replacing 
   };
   if (recovery) return <RoomRestoreResult
     message={channelErrorPresentation(recovery, t).message ?? ""}
-    unconfirmed={recovery === "room_restore_unconfirmed"} onClose={onClose} />;
+    unconfirmed={recovery !== "room_restored_connection_failed"} onClose={onClose} />;
   if (!available && !file && !message && !error) return null;
   return <section className="c3-backup-controls" aria-label={kind === "domain" ? t("channel.backupControls.siteBackup") : t("channel.backupControls.roomBackup")}>
     <p>{t(kind === "domain" ? "channel.backupControls.siteScopeNote" : "channel.backupControls.roomScopeNote")}</p>

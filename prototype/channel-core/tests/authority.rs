@@ -746,7 +746,7 @@ fn domain_checkpoint_and_backup_preserve_profile_across_endpoint_admission() {
         1,
     );
     let checkpoint = serde_json::to_value(core.export_state()).unwrap();
-    assert_eq!(checkpoint["version"], 6);
+    assert_eq!(checkpoint["version"], 7);
     assert!(checkpoint.get("rooms").is_none());
     assert_eq!(checkpoint["hostedRooms"], json!({}));
     let mut restored = Authority::new("owner".into(), vec![]).unwrap();
@@ -755,7 +755,7 @@ fn domain_checkpoint_and_backup_preserve_profile_across_endpoint_admission() {
         .unwrap();
     assert_eq!(restored.owner_name(), Some("Saved owner"));
     let backup = serde_json::to_value(restored.export_backup()).unwrap();
-    assert_eq!(backup["version"], 2);
+    assert_eq!(backup["version"], 3);
     let backup: piik_channel_core::backup::DomainMetadata = serde_json::from_value(backup).unwrap();
     restored = backup.into_authority(vec![]).unwrap();
     for admission in [
@@ -783,7 +783,7 @@ fn domain_checkpoint_and_backup_preserve_profile_across_endpoint_admission() {
         assert_eq!(restored.owner_name(), Some("Saved owner"));
     }
     let mut old = checkpoint;
-    old["version"] = json!(5);
+    old["version"] = json!(6);
     assert_eq!(
         restored.import_state(serde_json::from_value(old).unwrap()),
         Err("invalid_state")

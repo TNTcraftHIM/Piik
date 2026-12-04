@@ -27,12 +27,10 @@ awaiting reproduction and planned features remain in Now or Next.
 
 ### Active work
 
-- [ ] **Superseded room copies.** A retained copy can automatically register
-  after a later explicit restore and bring back older history and revoked
-  grants. Reproduce the accepted installation across Domain restart, keep that
-  identity in the persistent directory, and require an explicit creator action
-  to replace it. Confirm history purge and ordinary reopen lifetimes before
-  reusing a history lineage as the installation identity.
+- [ ] **Room installation package acceptance.** In the combined App package,
+  verify new-room creation and room-copy restoration through its page and Native
+  sessions, along with the displayed outcome of a refused or unconfirmed install.
+  Keep ordinary reopen distinct from an explicit creator-authorized restore.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
