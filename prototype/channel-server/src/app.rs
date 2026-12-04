@@ -333,6 +333,33 @@ async fn catalog_reply(pending: &mut Option<(String, CaptureTargets)>) -> Value 
 }
 
 impl App {
+    fn new(config: Config, port: u16, sites: sites::Sites) -> Result<Self> {
+        let approvals = sites
+            .approved()?
+            .into_iter()
+            .map(|(site, id)| (site, Arc::new(Permission::new(id))))
+            .collect();
+        Ok(Self {
+            desktop: Desktop::new(),
+            external_inputs: whip::Inputs::default(),
+            capture_targets: CaptureTargetReader::default(),
+            capture_microphones: CaptureTargetReader::default(),
+            voice_shortcuts: voice_shortcuts::Owner::default(),
+            config,
+            port,
+            token: Uuid::new_v4().to_string(),
+            host_creation: Default::default(),
+            registry: Mutex::new(Registry {
+                sites,
+                approvals,
+                hosts: BTreeMap::new(),
+                local: None,
+            }),
+            closing: watch::channel(false).0,
+            launch: Mutex::new(None),
+        })
+    }
+
     async fn hello(
         &self,
         site: &str,
@@ -613,34 +640,11 @@ pub(crate) async fn serve_owned(
     let open_browser = config.open_browser;
     let terminal_enabled = config.open_browser && config.page_player.is_none();
     let terminal_notice = config.terminal_notice.clone();
-    let approvals = sites
-        .approved()?
-        .into_iter()
-        .map(|(site, id)| (site, Arc::new(Permission::new(id))))
-        .collect();
     let index = config.assets.join("index.html");
     let bundles = web::bundle_routes(&config.assets)?;
     let assets =
         web::static_files(ServeDir::new(&config.assets).fallback(web::document(index.clone())));
-    let app = Arc::new(App {
-        desktop: Desktop::new(),
-        external_inputs: whip::Inputs::default(),
-        capture_targets: CaptureTargetReader::default(),
-        capture_microphones: CaptureTargetReader::default(),
-        voice_shortcuts: voice_shortcuts::Owner::default(),
-        config,
-        port: address.port(),
-        token: Uuid::new_v4().to_string(),
-        host_creation: Default::default(),
-        registry: Mutex::new(Registry {
-            sites,
-            approvals,
-            hosts: BTreeMap::new(),
-            local: None,
-        }),
-        closing: watch::channel(false).0,
-        launch: Mutex::new(None),
-    });
+    let app = Arc::new(App::new(config, address.port(), sites)?);
     let _ = quit.0.set((Arc::downgrade(&app), tokio::runtime::Handle::current()));
     // A site that has never started has no record, and so nothing to start with the App.
     if matches!(startup_intent, sites::StartupIntent::Owned) {
@@ -2392,6 +2396,120 @@ mod lifecycle_tests {
         assert!(futures_util::poll!(Box::pin(next_reply(&mut preview))).is_pending());
     }
 
+    fn fixture_app(data: &std::path::Path, port: u16, sites: sites::Sites) -> App {
+        App::new(Config {
+            data_root: data.into(),
+            assets: data.into(),
+            open_browser: false,
+            terminal_notice: None,
+            page_player: None,
+            website_permission_reset: None,
+            window_navigation: None,
+            cloudflared: PathBuf::new(),
+            ice_servers: vec![],
+        }, port, sites).unwrap()
+    }
+
+    #[cfg(feature = "capture")]
+    async fn selected_capture_settings_reach_the_host_command(
+        socket: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>,
+        received: &mut mpsc::Receiver<HostCommand>,
+    ) {
+        use tokio_tungstenite::tungstenite::Message;
+        let mut wire = json!({
+            "id": "selected-profile", "type": "prepare_capture", "roomId": "room",
+            "publicationId": Uuid::new_v4(), "codecMode": "vp8", "encodingExecution": "software",
+            "target": {"kind": "display", "sourceId": "1", "title": "Test display"},
+            "settings": {"width": 1280, "height": 720, "fps": 24, "bitrate": 2_500_000,"degradationPreference":"balanced"},
+            "audioSettings": {"bitrate":192000,"gain":0.5},
+            "audio": true,
+            "showCaptureBorder": true,
+            "showCursor": false,
+            "excludeAudio": {"kind":"window","sourceId":"2","title":"Excluded app","pid":42,"creationTime":"1234"}
+        });
+        let request: Request = serde_json::from_value(wire.clone()).unwrap();
+        let Operation::PrepareCapture { audio_settings, .. } = request.operation else { panic!("expected capture request") };
+        assert_eq!(audio_settings, SourceAudioSettings { bitrate: 192_000, gain: 0.5 });
+        let publication = serde_json::from_value(wire["publicationId"].clone()).unwrap();
+        let settings: Settings = serde_json::from_value(wire["settings"].clone()).unwrap();
+        socket.send(Message::Text(wire.to_string().into())).await.unwrap();
+        let HostCommand::PrepareCapture(request) = timeout(IO_TIMEOUT, received.recv()).await.unwrap().unwrap() else {
+            panic!("expected producer command");
+        };
+        assert_eq!(request.publication_id, publication);
+        assert_eq!(request.room_id, "room");
+        let options = request.options;
+        assert_eq!(serde_json::to_value(&options.target).unwrap(), wire["target"]);
+        assert!(options.audio);
+        assert!(options.show_capture_border);
+        assert_eq!(options.show_cursor, Some(false));
+        assert_eq!(options.codec_mode, VideoCodecMode::Vp8);
+        assert_eq!(options.encoding_execution, EncodingExecution::Software);
+        assert_eq!(
+            serde_json::to_value(options.exclude_audio).unwrap(),
+            wire["excludeAudio"]
+        );
+        assert_eq!(
+            serde_json::to_value(options.settings).unwrap(),
+            wire["settings"]
+        );
+        // Stop at the existing HostCommand boundary, without starting OS capture.
+        let _ = request.result.send(Err("test_capture_not_started".into()));
+        let response = timeout(IO_TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(response.to_text().unwrap()).unwrap(),
+            json!({"id":"selected-profile","error":"test_capture_not_started"}));
+
+        let mut invalid = wire.clone();
+        invalid["settings"]["fps"] = json!(0);
+        socket.send(Message::Text(invalid.to_string().into())).await.unwrap();
+        let response = timeout(IO_TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap();
+        let response: Value = serde_json::from_str(response.to_text().unwrap()).unwrap();
+        assert!(response["error"].as_str().unwrap().contains("fps and bitrate must be positive"));
+        assert!(received.try_recv().is_err());
+        let mut missing_execution = wire.clone();
+        missing_execution
+            .as_object_mut()
+            .unwrap()
+            .remove("encodingExecution");
+        assert!(serde_json::from_value::<Request>(missing_execution).is_err());
+        wire["encodingExecution"] = json!("hardware");
+        assert!(serde_json::from_value::<Request>(wire.clone()).is_err());
+        wire["encodingExecution"] = json!("software");
+        wire.as_object_mut().unwrap().remove("settings");
+        assert!(serde_json::from_value::<Request>(wire).is_err());
+
+        let capture_id = Uuid::new_v4();
+        let mut encoding = json!({ "id": "live-codec", "type": "capture_encoding",
+            "publicationId": publication, "captureId": capture_id, "codecMode": "vp8", "encodingExecution": "software" });
+        let change: Request = serde_json::from_value(encoding.clone()).unwrap();
+        assert!(matches!(change.operation, Operation::CaptureEncoding {
+            publication_id, capture_id: selected, codec_mode: VideoCodecMode::Vp8, encoding_execution: EncodingExecution::Software
+        } if publication_id == publication && selected == capture_id));
+        encoding["codecMode"] = json!("unknown");
+        assert!(serde_json::from_value::<Request>(encoding).is_err());
+        let update: Request = serde_json::from_value(json!({
+            "id":"live-profile", "type":"capture_video_settings",
+            "publicationId":publication, "captureId":capture_id, "settings":settings,
+        }))
+        .unwrap();
+        let Operation::CaptureVideoSettings {
+            publication_id,
+            capture_id: actual_capture,
+            settings: actual_settings,
+        } = update.operation
+        else {
+            panic!("expected live capture settings");
+        };
+        assert_eq!(
+            (publication_id, actual_capture, actual_settings),
+            (publication, capture_id, settings)
+        );
+        assert_eq!(
+            serde_json::to_value(piik_channel_core::wire::VideoSettings::from(settings)).unwrap(),
+            json!({"ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":24.0,"maxBitrate":2_500_000},"degradationPreference":"balanced"})
+        );
+    }
+
     /// A site for the App's record to hold: the record reads its invitation from the site.
     fn test_site(origin: &str, invitation: &str) -> crate::domain::Domain {
         let folder = std::env::temp_dir().join(format!("piik-app-site-{}", Uuid::new_v4()));
@@ -2442,58 +2560,29 @@ mod lifecycle_tests {
                 Ok(())
             })),
         };
-        let app = Arc::new(App {
-            config: Config {
-                data_root: directory.path().into(),
-                assets: directory.path().into(),
-                open_browser: false,
-                terminal_notice: None,
-                page_player: None,
-                website_permission_reset: None,
-                window_navigation: None,
-                cloudflared: PathBuf::new(),
-                ice_servers: vec![],
-            },
-            port: 0,
-            token: "owned".into(),
-            host_creation: Default::default(),
-            registry: Mutex::new(Registry {
-                sites: sites::Sites::open(directory.path()).unwrap(),
-                approvals: BTreeMap::from([
-                    (site.clone(), permission.clone()),
-                    (other_site.clone(), other_permission),
-                ]),
-                hosts: BTreeMap::from([(key.clone(), host), (other_key, other_host)]),
-                local: None,
-            }),
-            closing: watch::channel(false).0,
-            launch: Mutex::new(None),
-            desktop: Desktop::new(),
-            external_inputs: whip::Inputs::default(),
-            capture_targets: CaptureTargetReader {
-                test_read: Some(Arc::new(move || {
-                    entered.send(()).unwrap();
-                    let target_gate = target_gate.clone();
-                    async move {
-                        target_gate.acquire().await.unwrap().forget();
-                        Ok(empty_capture_catalog())
-                    }.boxed()
-                })),
-                ..Default::default()
-            },
-            capture_microphones: CaptureTargetReader {
-                test_read: Some(Arc::new(move || {
-                    mic_entered.send(()).unwrap();
-                    let microphone_gate = microphone_gate.clone();
-                    async move {
-                        microphone_gate.acquire().await.unwrap().forget();
-                        Ok(json!([{"id":"mic","label":"Fixture microphone"}]))
-                    }.boxed()
-                })),
-                ..Default::default()
-            },
-            voice_shortcuts: voice_shortcuts::Owner::default(),
-        });
+        let mut app = fixture_app(directory.path(), 0, sites::Sites::open(directory.path()).unwrap());
+        app.registry.get_mut().approvals = BTreeMap::from([
+            (site.clone(), permission.clone()),
+            (other_site.clone(), other_permission),
+        ]);
+        app.registry.get_mut().hosts = BTreeMap::from([(key.clone(), host), (other_key, other_host)]);
+        app.capture_targets.test_read = Some(Arc::new(move || {
+            entered.send(()).unwrap();
+            let target_gate = target_gate.clone();
+            async move {
+                target_gate.acquire().await.unwrap().forget();
+                Ok(empty_capture_catalog())
+            }.boxed()
+        }));
+        app.capture_microphones.test_read = Some(Arc::new(move || {
+            mic_entered.send(()).unwrap();
+            let microphone_gate = microphone_gate.clone();
+            async move {
+                microphone_gate.acquire().await.unwrap().forget();
+                Ok(json!([{"id":"mic","label":"Fixture microphone"}]))
+            }.boxed()
+        }));
+        let app = Arc::new(app);
         // An admitted idle session may coexist with a host that actually serves rooms or shares.
         for expected in [QuitImpact::default(), QuitImpact { rooms: true, sharing: true }] {
             let inspect = app.quit_impact();
@@ -2544,7 +2633,7 @@ mod lifecycle_tests {
             .insert("Origin", site.parse().unwrap());
         request.headers_mut().insert(
             "Sec-WebSocket-Protocol",
-            "piik-channel-rooms.owned".parse().unwrap(),
+            format!("piik-channel-rooms.{}", app.token).parse().unwrap(),
         );
         let (mut socket, _) = connect_async(request.clone()).await.unwrap();
         let (mut delayed_hello, _) = connect_async(request.clone()).await.unwrap();
@@ -2664,6 +2753,10 @@ mod lifecycle_tests {
                     exchange(&mut socket, json!({"id":"bad","type":kind})).await,
                     json!({"id":"bad","error":"invalid_request"})
                 );
+            }
+            #[cfg(feature = "capture")]
+            if !revoke {
+                selected_capture_settings_reach_the_host_command(&mut socket, &mut receiver).await;
             }
             let mut capture_request = json!({"id":"selection","type":"prepare_capture",
                 "publicationId":Uuid::new_v4(),"roomId":"room","codecMode":"av1","encodingExecution":"auto",
@@ -2977,35 +3070,11 @@ mod lifecycle_tests {
             }
             true
         });
-        let app = Arc::new(App {
-            config: Config {
-                data_root: dir.path().into(),
-                assets: dir.path().into(),
-                open_browser: false,
-                terminal_notice: None,
-                page_player: Some(dispatch),
-                website_permission_reset: None,
-                window_navigation: None,
-                cloudflared: PathBuf::new(),
-                ice_servers: vec![],
-            },
-            port: address.port(),
-            token: "owned".into(),
-            host_creation: Default::default(),
-            registry: Mutex::new(Registry {
-                sites,
-                approvals: BTreeMap::from([(site.clone(), permission)]),
-                hosts: BTreeMap::from([((site.clone(), channel, user), host)]),
-                local: None,
-            }),
-            closing: watch::channel(false).0,
-            launch: Mutex::new(None),
-            desktop: Desktop::new(),
-            external_inputs: whip::Inputs::default(),
-            capture_targets: CaptureTargetReader::default(),
-            capture_microphones: CaptureTargetReader::default(),
-            voice_shortcuts: voice_shortcuts::Owner::default(),
-        });
+        let mut app = fixture_app(dir.path(), address.port(), sites);
+        app.config.page_player = Some(dispatch);
+        app.registry.get_mut().approvals = BTreeMap::from([(site.clone(), permission)]);
+        app.registry.get_mut().hosts = BTreeMap::from([((site.clone(), channel, user), host)]);
+        let app = Arc::new(app);
         let server_app = app.clone();
         let server = tokio::spawn(async move {
             axum::serve(
@@ -3025,7 +3094,7 @@ mod lifecycle_tests {
             .insert("Origin", site.parse().unwrap());
         request.headers_mut().insert(
             "Sec-WebSocket-Protocol",
-            "piik-channel-rooms.owned".parse().unwrap(),
+            format!("piik-channel-rooms.{}", app.token).parse().unwrap(),
         );
         let (mut socket, _) = connect_async(request.clone()).await.unwrap();
         macro_rules! send {
@@ -3441,45 +3510,20 @@ mod lifecycle_tests {
             .unwrap();
         let navigations = Arc::new(StdMutex::new(Vec::new()));
         let available = Arc::new(AtomicBool::new(true));
-        let app = Arc::new(App {
-            config: Config {
-                data_root: directory.path().into(),
-                assets: directory.path().into(),
-                open_browser: false,
-                terminal_notice: None,
-                page_player: None,
-                website_permission_reset: None,
-                window_navigation: Some(WindowNavigation::new({
-                    let navigations = navigations.clone();
-                    let available = available.clone();
-                    move |url, _| {
-                        if !available.load(Ordering::Relaxed) {
-                            return false;
-                        }
-                        navigations.lock().unwrap().push(url);
-                        true
-                    }
-                })),
-                cloudflared: PathBuf::new(),
-                ice_servers: vec![],
-            },
-            port: address.port(),
-            token: "test".into(),
-            host_creation: Default::default(),
-            registry: Mutex::new(Registry {
-                sites,
-                approvals: BTreeMap::from([(remote.into(), permission.clone())]),
-                hosts: BTreeMap::new(),
-                local: None,
-            }),
-            closing: watch::channel(false).0,
-            launch: Mutex::new(None),
-            desktop: Desktop::new(),
-            external_inputs: whip::Inputs::default(),
-            capture_targets: CaptureTargetReader::default(),
-            capture_microphones: CaptureTargetReader::default(),
-            voice_shortcuts: voice_shortcuts::Owner::default(),
-        });
+        let mut app = fixture_app(directory.path(), address.port(), sites);
+        app.config.window_navigation = Some(WindowNavigation::new({
+            let navigations = navigations.clone();
+            let available = available.clone();
+            move |url, _| {
+                if !available.load(Ordering::Relaxed) {
+                    return false;
+                }
+                navigations.lock().unwrap().push(url);
+                true
+            }
+        }));
+        app.registry.get_mut().approvals = BTreeMap::from([(remote.into(), permission.clone())]);
+        let app = Arc::new(app);
         let router = Router::new()
             .route(
                 "/api/client-launcher/bookmarks",
@@ -3838,35 +3882,7 @@ mod lifecycle_tests {
         let control = format!("http://{address}");
         let invitation = "https://invitation.example";
         let remote = "https://friend.example";
-        let app = Arc::new(App {
-            config: Config {
-                data_root: directory.path().into(),
-                assets: directory.path().into(),
-                open_browser: false,
-                terminal_notice: None,
-                page_player: None,
-                website_permission_reset: None,
-                window_navigation: None,
-                cloudflared: PathBuf::new(),
-                ice_servers: vec![],
-            },
-            port: address.port(),
-            token: "test".into(),
-            host_creation: Default::default(),
-            registry: Mutex::new(Registry {
-                sites: sites::Sites::open(directory.path()).unwrap(),
-                approvals: BTreeMap::new(),
-                hosts: BTreeMap::new(),
-                local: None,
-            }),
-            closing: watch::channel(false).0,
-            launch: Mutex::new(None),
-            desktop: Desktop::new(),
-            external_inputs: whip::Inputs::default(),
-            capture_targets: CaptureTargetReader::default(),
-            capture_microphones: CaptureTargetReader::default(),
-            voice_shortcuts: voice_shortcuts::Owner::default(),
-        });
+        let app = Arc::new(fixture_app(directory.path(), address.port(), sites::Sites::open(directory.path()).unwrap()));
         let router = Router::new()
             .route("/api/client-launcher", get(launcher))
             .merge(hosted::routes())
@@ -4099,45 +4115,17 @@ mod lifecycle_tests {
         let app = |invitation: &str| {
             let mut sites = sites::Sites::open(directory.path()).unwrap();
             let permission = Arc::new(Permission::new(Uuid::new_v4()));
-            let mut approvals = BTreeMap::new();
             for site in [old, fresh, external] {
-                let id = sites.approve(site, true, false).unwrap();
-                approvals.insert(site.into(), Arc::new(Permission::new(id)));
+                sites.approve(site, true, false).unwrap();
             }
-            Arc::new(App {
-                config: Config {
-                    data_root: directory.path().into(),
-                    assets: directory.path().into(),
-                    open_browser: false,
-                    terminal_notice: None,
-                    page_player: None,
-                    website_permission_reset: None,
-                    window_navigation: None,
-                    cloudflared: PathBuf::new(),
-                    ice_servers: vec![],
-                },
-                port: 39731,
-                token: "test".into(),
-                host_creation: Default::default(),
-                registry: Mutex::new(Registry {
-                    sites,
-                    approvals,
-                    hosts: BTreeMap::new(),
-                    local: Some(LocalSite {
-                        origin: "http://127.0.0.1:8787".into(),
-                        domain: test_site("http://127.0.0.1:8787", invitation),
-                        mode: hosted::Mode::Link,
-                        permission,
-                    }),
-                }),
-                closing: watch::channel(false).0,
-                launch: Mutex::new(None),
-                desktop: Desktop::new(),
-                external_inputs: whip::Inputs::default(),
-                capture_targets: CaptureTargetReader::default(),
-                capture_microphones: CaptureTargetReader::default(),
-                voice_shortcuts: voice_shortcuts::Owner::default(),
-            })
+            let mut app = fixture_app(directory.path(), 39731, sites);
+            app.registry.get_mut().local = Some(LocalSite {
+                origin: "http://127.0.0.1:8787".into(),
+                domain: test_site("http://127.0.0.1:8787", invitation),
+                mode: hosted::Mode::Link,
+                permission,
+            });
+            Arc::new(app)
         };
         let first = app(old);
         let saved = startup(State(first.clone()), Json(Startup { site: old.into() }))
@@ -4295,35 +4283,10 @@ mod lifecycle_tests {
                 Ok(())
             })),
         };
-        let app = Arc::new(App {
-            config: Config {
-                data_root: directory.path().into(),
-                assets: directory.path().into(),
-                open_browser: false,
-                terminal_notice: None,
-                page_player: None,
-                website_permission_reset: None,
-                window_navigation: None,
-                cloudflared: PathBuf::new(),
-                ice_servers: vec![],
-            },
-            port: address.port(),
-            token: "test".into(),
-            host_creation: Default::default(),
-            registry: Mutex::new(Registry {
-                sites,
-                approvals: BTreeMap::from([(site.clone(), permission.clone())]),
-                hosts: BTreeMap::from([(first_key.clone(), first), (second_key.clone(), second)]),
-                local: None,
-            }),
-            closing: watch::channel(false).0,
-            launch: Mutex::new(None),
-            desktop: Desktop::new(),
-            external_inputs: whip::Inputs::default(),
-            capture_targets: CaptureTargetReader::default(),
-            capture_microphones: CaptureTargetReader::default(),
-            voice_shortcuts: voice_shortcuts::Owner::default(),
-        });
+        let mut app = fixture_app(directory.path(), address.port(), sites);
+        app.registry.get_mut().approvals = BTreeMap::from([(site.clone(), permission.clone())]);
+        app.registry.get_mut().hosts = BTreeMap::from([(first_key.clone(), first), (second_key.clone(), second)]);
+        let app = Arc::new(app);
         // Observe the actual HTTP handler future being dropped, without replacing
         // its production approval/retirement work with a test implementation.
         let (entered, mut requests) = mpsc::channel(2);
@@ -4547,169 +4510,6 @@ mod tests {
         ));
         assert_eq!(unrelated["error"], "external_input_failed");
         assert!(unrelated.get("unsupportedVideoFormat").is_none());
-    }
-
-    #[tokio::test]
-    async fn selected_capture_settings_reach_the_host_command() {
-        let mut wire = json!({
-            "id": "selected-profile", "type": "prepare_capture", "roomId": "room",
-            "publicationId": Uuid::new_v4(), "codecMode": "vp8", "encodingExecution": "software",
-            "target": {"kind": "display", "sourceId": "1", "title": "Test display"},
-            "settings": {"width": 1280, "height": 720, "fps": 24, "bitrate": 2_500_000,"degradationPreference":"balanced"},
-            "audioSettings": {"bitrate":192000,"gain":0.5},
-            "audio": true,
-            "showCaptureBorder": true,
-            "showCursor": false,
-            "excludeAudio": {"kind":"window","sourceId":"2","title":"Excluded app","pid":42,"creationTime":"1234"}
-        });
-        let request: Request = serde_json::from_value(wire.clone()).unwrap();
-        let Operation::PrepareCapture {
-            publication_id,
-            room_id,
-            target,
-            settings,
-            codec_mode: Some(codec_mode),
-            encoding_execution,
-            audio_settings,
-            audio,
-            exclude_audio,
-            render_endpoint_id,
-            show_capture_border,
-            show_cursor,
-        } = request.operation
-        else {
-            panic!("expected capture request");
-        };
-        assert_eq!(
-            audio_settings,
-            SourceAudioSettings {
-                bitrate: 192_000,
-                gain: 0.5
-            }
-        );
-        let publication = publication_id;
-        let (commands, mut received) = mpsc::channel(1);
-        let (picker_events, mut events) = mpsc::channel(1);
-        let start = captures::prepare_capture(
-            &commands,
-            publication,
-            room_id,
-            CaptureOptions {
-                target: target.clone(),
-                settings,
-                codec_mode,
-                encoding_execution,
-                audio,
-                exclude_audio,
-                render_endpoint_id,
-                show_capture_border,
-                show_cursor,
-            },
-            None,
-            Some((&picker_events, "selected-profile")),
-        );
-        let host = async {
-            let HostCommand::PrepareCapture(request) = received.recv().await.unwrap() else {
-                panic!("expected producer command");
-            };
-            assert_eq!(request.publication_id, publication);
-            assert_eq!(request.room_id, "room");
-            let options = request.options;
-            assert!(options.audio);
-            assert!(options.show_capture_border);
-            assert_eq!(options.show_cursor, Some(false));
-            assert_eq!(options.codec_mode, VideoCodecMode::Vp8);
-            assert_eq!(options.encoding_execution, EncodingExecution::Software);
-            assert_eq!(
-                serde_json::to_value(options.exclude_audio).unwrap(),
-                wire["excludeAudio"]
-            );
-            assert_eq!(
-                serde_json::to_value(options.settings).unwrap(),
-                wire["settings"]
-            );
-            // Stop at the existing HostCommand boundary, without starting OS capture.
-            let _ = request.result.send(Err("test_capture_not_started".into()));
-        };
-        let (result, ()) = tokio::join!(start, host);
-        assert_eq!(
-            result.err().unwrap().to_string(),
-            "test_capture_not_started"
-        );
-
-        assert!(matches!(events.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
-
-        let invalid = Settings { fps: 0, ..settings };
-        let error = captures::prepare_capture(
-            &commands,
-            publication,
-            "room".into(),
-            CaptureOptions {
-                target,
-                settings: invalid,
-                codec_mode: VideoCodecMode::H264,
-                encoding_execution: EncodingExecution::Auto,
-                audio: false,
-                exclude_audio: None,
-                render_endpoint_id: None,
-                show_capture_border: false,
-                show_cursor: None,
-            },
-            None,
-            None,
-        )
-        .await
-        .err()
-        .unwrap();
-        assert!(error
-            .to_string()
-            .contains("fps and bitrate must be positive"));
-        assert!(matches!(
-            received.try_recv(),
-            Err(mpsc::error::TryRecvError::Empty)
-        ));
-        let mut missing_execution = wire.clone();
-        missing_execution
-            .as_object_mut()
-            .unwrap()
-            .remove("encodingExecution");
-        assert!(serde_json::from_value::<Request>(missing_execution).is_err());
-        wire["encodingExecution"] = json!("hardware");
-        assert!(serde_json::from_value::<Request>(wire.clone()).is_err());
-        wire["encodingExecution"] = json!("software");
-        wire.as_object_mut().unwrap().remove("settings");
-        assert!(serde_json::from_value::<Request>(wire).is_err());
-
-        let capture_id = Uuid::new_v4();
-        let mut encoding = json!({ "id": "live-codec", "type": "capture_encoding",
-            "publicationId": publication, "captureId": capture_id, "codecMode": "vp8", "encodingExecution": "software" });
-        let change: Request = serde_json::from_value(encoding.clone()).unwrap();
-        assert!(matches!(change.operation, Operation::CaptureEncoding {
-            publication_id, capture_id: selected, codec_mode: VideoCodecMode::Vp8, encoding_execution: EncodingExecution::Software
-        } if publication_id == publication && selected == capture_id));
-        encoding["codecMode"] = json!("unknown");
-        assert!(serde_json::from_value::<Request>(encoding).is_err());
-        let update: Request = serde_json::from_value(json!({
-            "id":"live-profile", "type":"capture_video_settings",
-            "publicationId":publication, "captureId":capture_id, "settings":settings,
-        }))
-        .unwrap();
-        let Operation::CaptureVideoSettings {
-            publication_id,
-            capture_id: actual_capture,
-            settings: actual_settings,
-        } = update.operation
-        else {
-            panic!("expected live capture settings");
-        };
-        assert_eq!(
-            (publication_id, actual_capture, actual_settings),
-            (publication, capture_id, settings)
-        );
-        assert_eq!(
-            serde_json::to_value(piik_channel_core::wire::VideoSettings::from(settings)).unwrap(),
-            json!({"ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":24.0,"maxBitrate":2_500_000},"degradationPreference":"balanced"})
-        );
     }
 
     #[tokio::test]
