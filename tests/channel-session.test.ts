@@ -701,9 +701,11 @@ test("profile directory abort ignores its late full-avatar reply and uses the co
     abort.abort(); await rejected;
     socket.receive({ type: "reply", requestId: request.requestId, result: { type: "profiles", profiles: [{ id: "late", name: "Late", avatar: null, version: profileVersion }], total: 1, nextCursor: null } });
     expect(session.getSnapshot().profiles.has("late")).toBe(false);
-    const slower = session.queryProfiles({}), failed = expect(slower).rejects.toThrow("request_timeout");
+    let settled = false;
+    const slower = session.queryProfiles({}).finally(() => { settled = true; });
+    const failed = expect(slower).rejects.toThrow("request_timeout");
     await vi.advanceTimersByTimeAsync(10000); expect(session.getSnapshot().connection).toBe("connected");
-    expect((session as unknown as { requests: Map<string, unknown> }).requests.has(socket.sent.at(-1)!.requestId as string)).toBe(true);
+    expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(20000); await failed;
   } finally { session.close(); }
 });
