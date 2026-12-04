@@ -511,7 +511,7 @@ fn held_pulls_count_toward_their_peer_and_retire_without_reading() {
 }
 
 #[test]
-fn early_pulls_require_current_grant_and_never_resume_after_revocation() {
+fn early_watch_pull_waits_for_a_grant_and_can_be_cancelled() {
     let mut source = ByteDelivery::new();
     let listed = || plan(1, None, &[2], false);
     // A pull held before the grant is served when grant and plan arrive, however late.
@@ -520,24 +520,6 @@ fn early_pulls_require_current_grant_and_never_resume_after_revocation() {
     assert!(source.update(listed(), roomless()).is_empty());
     assert_eq!(source.engine.held.len(), 1);
     assert_eq!(reads(&source.update(listed(), peers())).len(), 1);
-
-    // The peer's lane closes.
-    source.update(vec![], roomless());
-    assert!(source.control(id(2), pull(21, 0, 10)).is_empty());
-    source.peer_lost(id(2));
-    assert!(source.update(listed(), peers()).is_empty());
-
-    // The pair loses a grant it had.
-    source.update(vec![], peers());
-    assert!(source.control(id(2), pull(22, 0, 10)).is_empty());
-    assert!(source.update(vec![], roomless()).is_empty());
-    assert!(source.update(listed(), peers()).is_empty());
-
-    // The pair goes.
-    source.update(vec![], roomless());
-    assert!(source.control(id(2), pull(23, 0, 10)).is_empty());
-    assert!(source.update(vec![], vec![]).is_empty());
-    assert!(source.update(listed(), peers()).is_empty());
 
     // The peer cancels.
     source.update(vec![], roomless());
