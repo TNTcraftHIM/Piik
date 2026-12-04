@@ -13,7 +13,7 @@ const MAX_FORWARD_BUFFER_SECONDS = 30;
 export function isWatchMp4(first: WatchByteResult): boolean {
   if (/^(?:video|audio|application)\/mp4(?:;|$)/i.test(first.mimeType)) return true;
   const bytes = first.bytes, view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  for (let offset = 0; offset + 12 <= bytes.length;) {
+  for (let offset = 0; offset + 8 <= bytes.length;) {
     const size = view.getUint32(offset);
     if (String.fromCharCode(...bytes.subarray(offset + 4, offset + 8)) === "ftyp" && size >= 16) return true;
     if (size < 8 || offset + size > bytes.length) break;

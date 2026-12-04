@@ -116,7 +116,7 @@ test("actual MP4 MIME/ftyp facts are separate from generic file and container su
   expect(isWatchMp4(first)).toBe(true);
   expect(isWatchMp4({ ...first, mimeType: "video/webm" })).toBe(false);
   const bytes = new Uint8Array([0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0]);
-  expect(isWatchMp4({ ...first, mimeType: "application/octet-stream", bytes })).toBe(true);
+  expect(isWatchMp4({ ...first, mimeType: "application/octet-stream", bytes: bytes.subarray(0, 8) })).toBe(true);
   vi.stubGlobal("MediaSource", undefined); expect(hasWatchMediaSource()).toBe(false);
 });
 
