@@ -153,6 +153,23 @@ synthesis.
   yours as you say. Its author line reads `Piik validation`, if that was not
   meant. The two-codec set of your AV1 experiment is the shape of section
   1's fifth line.
+- **Rendered on `610dd6ff`: the room entry of `562a9be7` and the
+  choose-another-video entry of `1ed76a932`.** The Minimal overview with and
+  without voice and with the list pinned, at 1680, 1360, 900, 720, 390, 360
+  and 320 wide, and in the light theme at 1360, 390 and 320; the
+  switch-video dialog and its candidate step at 1360 in both themes and at
+  390 and 320. The dialog and its step render well at each. The
+  sixteen help topics of `diagnosis.ts` each resolve to a published anchor
+  in both languages of `section-anchors.mjs`. Four corrections to the
+  overview are on `claude/audit-page`, in section 3. One finding stays with
+  you: at 720 wide in Minimal with the list pinned, the bar's tracks are
+  96, 310 and 0 px; inside the first the name has 10 px and its edit action
+  44, so `Ada` reads `A`, the voice room's name is cut and its status wraps
+  to two lines, while the 232 px under the list stay empty. The standard
+  gives the order: "A name gets space before its supporting edit action."
+  And a proposal for the standard, from the fourth correction: short
+  balanced copy ends its lines between words (`word-break: keep-all`, and
+  `auto-phrase` for Japanese), wherever `text-wrap: balance` is set.
 - **Rendered on `31aa867f`: the waiting game overflows its tile on a
   phone.** In the room preview with `screens=1&picture=connecting`, pressing
   the game's button at 390, 360 and 320 wide makes `c3-monitor-tile` 404 px
@@ -181,7 +198,8 @@ Native 298, the WASM check and App 148 on `claude/audit-core`; a build with
 `capture` and Native 301 on `claude/audit-native`; App 148 and 209 and the
 startup matrix on `claude/audit-app`; web 2,752 in 170 files on
 `claude/audit-page` and 2,749 in 170 files on `claude/audit-session`, both
-type checks on each.
+type checks on each. The four style commits added to `claude/audit-page`
+since are rendered; no test reads those rules.
 
 **`claude/audit-native`**
 
@@ -218,6 +236,10 @@ deferred `304b2787`.
 | `7e0de1ec` | reuse of the platform | four native forms lose a key handler that only repeated what implicit submission already does during composition |
 | `9f40f551` | one fact | the integration preview seeds its OBS sample from the query once and derives the card and the panel from it; the command example uses `ConnectionField` |
 | `279af4a9` | the narrowing above | |
+| `3e55f9e2` | interface; behaviour | on the Minimal overview at 320 wide the two entry actions stack and need 236 px, the screen kept its 16:9 height of 150 px and clipped them, and Join a room was not on screen. `min-block-size: min-content` is `auto` in the block axis and a scroll container has no content-based minimum; the screen now clips without scrolling and grows to its content |
+| `49dccd27` | interface | in the light theme Join a room drew with the page's paper, a white panel on the dark screen and brighter than Start sharing; the entry block sets the dark surface's tokens, as the waiting picture does |
+| `70142db6` | interface | the overview's interface choice lay on the window's right border (1339 of 1340 at 1360 wide, 320 of 320 on a phone); it keeps the room inset, the television's own edge on a phone |
+| `3ea5541b` | interface | the entry hint's balanced lines ended inside words (`托管这` / `个房间`, `このサ` / `イト`, `방` / `을`); Chinese and Korean break at punctuation and spaces, Japanese by phrase, and a long room name still stays inside the screen |
 | `7e936aea`, `6abe1983`, `b87465be`, `da0a2f1b` | still unread | a closed pair ends the platform waits; the producer's negotiation waits; diagnostic names of any length; two restated style rules |
 
 My copies of what you replaced are gone from this branch: it now carries
@@ -301,6 +323,5 @@ the mechanism's own.
 ## Mine
 
 - The design of section 1, with you, and then to the owner.
-- The rest of the interface after `562a9be7` and `1ed76a932`: the unified
-  room entry and the help child, in every form and both themes.
+- The surfaces still to render, one family at a time.
 - What you send back.
