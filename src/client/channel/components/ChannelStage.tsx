@@ -487,8 +487,8 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
             }} gameEligible={canWaitForPicture} canStartGame={!waiting && (source.stage?.step === "routing" || source.stage?.step === "connecting")}>
-            {waitingPicture => <>
-            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : hasPicture(source) ? <ChannelVideo onWaitingPicture={waitingPicture} buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
+            {waitingPicture => [
+            waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : hasPicture(source) ? <ChannelVideo onWaitingPicture={waitingPicture} buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
@@ -512,7 +512,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                       routeFailed={!playbackFailed && !!source.deliveryFailed}
                       onRetry={onRetryPicture ? () => onRetryPicture(source.id) : undefined} />}
                   </div>}
-                {source.pictureFailure && <PictureFailure error={source.pictureFailure} onDismiss={source.clearPictureFailure} />}</div>}
+                {source.pictureFailure && <PictureFailure error={source.pictureFailure} onDismiss={source.clearPictureFailure} />}</div>,
             <footer>
               <div className="c3-monitor-source-row" data-tooltip-controls>
                 <div className="c3-monitor-source-info">
@@ -547,7 +547,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               </div>
               {microphone && <ChannelSettingsError error={microphone.error ?? null} />}
             </footer>
-            </>}
+            ]}
           </ScreenPictureTile>;
         })}
       </div>
@@ -577,13 +577,17 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
 
 /** Keep the same round while the waiting tile acquires a video element. Its actual waiting UI owns eligibility. */
 function ScreenPictureTile({ children, gameEligible, canStartGame, ...article }: Omit<React.ComponentProps<"article">, "children"> & {
-  children(waitingPicture: (element: HTMLElement | null) => void): ReactNode;
+  children(waitingPicture: (element: HTMLElement | null) => void): [ReactNode, ReactNode];
   gameEligible: boolean; canStartGame: boolean;
 }) {
   const [waitingPicture, setWaitingPicture] = useState<HTMLElement | null>(null);
+  const [picture, caption] = children(setWaitingPicture);
   return <article {...article}>
-    {children(setWaitingPicture)}
-    {gameEligible && waitingPicture && <div className="c3-screen-wait-game"><WaitingGame canStart={canStartGame} /></div>}
+    <div className="c3-screen-picture">
+      {picture}
+      {gameEligible && waitingPicture && <div className="c3-screen-wait-game"><WaitingGame canStart={canStartGame} /></div>}
+    </div>
+    {caption}
   </article>;
 }
 
