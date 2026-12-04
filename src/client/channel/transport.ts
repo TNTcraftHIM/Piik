@@ -86,7 +86,6 @@ interface TransportOptions {
   failed(resourcesReleased: boolean): void;
   data?(kind: "control" | "chunk", data: string | Uint8Array): void;
   dataState?(ready: boolean): void;
-  bulkClosed?(): void;
   input?(channel: RTCDataChannel | null): void;
 }
 
@@ -331,7 +330,7 @@ export class ChannelTransport {
       if (bulk) {
         this.bulk = null;
         channel.close();
-        if (!["failed", "closed"].includes(this.pc.connectionState)) this.options.bulkClosed?.();
+        if (!["failed", "closed"].includes(this.pc.connectionState)) this.options.dataState?.(false);
         if (opened && this.isRoomDataReady()) {
           try { this.ensureBulkChannel(); }
           catch (error) { console.warn("Could not reopen the room bulk channel", error); }

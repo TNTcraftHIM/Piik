@@ -61,7 +61,6 @@ export class ChannelMedia {
     private changed: (streams: ReadonlyMap<string, MediaStream>, screenInputs: ReadonlyMap<string, readonly ChannelScreenInput[]>) => void,
     private data?: (peer: string, kind: "control" | "chunk", data: string | Uint8Array) => void,
     private dataState?: (peer: string, ready: boolean) => void,
-    private bulkClosed?: (peer: string) => void,
     private input?: (pairId: string, channel: RTCDataChannel | null) => void,
     private buffering?: { target(): number | null; isLocalScreen?(publicationId: string): boolean; changed(status: ScreenBufferStatus): void }) {}
 
@@ -230,7 +229,6 @@ export class ChannelMedia {
               if (current?.transport === transport && (kind === "control" || current.plan.rooms.length)) this.data?.(plan.peerId, kind, data);
             },
             dataState: ready => this.dataState?.(plan.peerId, ready),
-            bulkClosed: () => this.bulkClosed?.(plan.peerId),
             input: channel => this.input?.(plan.id, channel),
             connected: () => {
               const current = this.peers.get(plan.id);

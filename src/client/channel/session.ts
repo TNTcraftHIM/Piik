@@ -325,7 +325,7 @@ export class ChannelSession {
     this.patch({ streams, screenInputs });
   },
     (peer, kind, data) => kind === "chunk" ? this.delivery.chunk(peer, data as Uint8Array) : this.delivery.control(peer, data as string),
-    (peer, ready) => { this.delivery.lane(peer, ready); this.attachments.peerState(peer); }, peer => { this.delivery.lane(peer, false); this.attachments.peerState(peer); },
+    (peer, ready) => { this.delivery.lane(peer, ready); this.attachments.peerState(peer); },
     (pair, channel) => this.input.setChannel(pair, channel), { target: () => this.view.screenBufferTargetMs,
       isLocalScreen: id => this.view.localScreens.has(id),
       changed: screenBufferStatus => { if (screenBufferStatus !== this.view.screenBufferStatus) this.patch({ screenBufferStatus }); } });
