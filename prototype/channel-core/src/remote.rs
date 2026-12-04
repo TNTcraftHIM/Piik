@@ -844,12 +844,8 @@ impl RemoteRoom {
         binding.failed_pairs.retain(|(first, second), _| {
             endpoints.contains_key(first) && endpoints.contains_key(second)
         });
-        let owner = match &action {
-            HostAction::Command { context, .. }
-            | HostAction::RemoveHostedRoom { context }
-            | HostAction::Revoke { context, .. }
-            | HostAction::FlowState { context, .. }
-            | HostAction::RoomDataState { context, .. } => Some(ReplyOwner::Request {
+        let owner = if let Some(context) = action.request_context() {
+            Some(ReplyOwner::Request {
                 context: context.clone(),
                 member: endpoints[&context.session_id].member,
                 completion: None,
@@ -864,9 +860,11 @@ impl RemoteRoom {
                             ..
                         }
                 ),
-            }),
-            HostAction::RouteWake => Some(ReplyOwner::RouteWake),
-            _ => None,
+            })
+        } else if matches!(action, HostAction::RouteWake) {
+            Some(ReplyOwner::RouteWake)
+        } else {
+            None
         };
         binding.revision += 1;
         match &action {

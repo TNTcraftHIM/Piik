@@ -170,6 +170,17 @@ pub enum HostAction {
 }
 
 impl HostAction {
+    pub(crate) fn request_context(&self) -> Option<&RequestContext> {
+        match self {
+            Self::Command { context, .. }
+            | Self::RemoveHostedRoom { context }
+            | Self::Revoke { context, .. }
+            | Self::FlowState { context, .. }
+            | Self::RoomDataState { context, .. } => Some(context),
+            Self::Sync | Self::RouteWake | Self::Unknown => None,
+        }
+    }
+
     pub fn is_unsupported(&self) -> bool {
         match self {
             Self::Unknown | Self::FlowState { state: FlowState::Unknown, .. } => true,
@@ -2029,23 +2040,14 @@ impl RoomHost {
                 .commit_ready_switches(input.now, &input.disconnected_pairs);
         }
         let before = self.room.clone();
-        let mut reply = None;
         let mut work = HostWork {
             policy: None,
             history: None,
             delete: false,
         };
-        let context = match &input.action {
-            HostAction::Command { context, .. }
-            | HostAction::RemoveHostedRoom { context }
-            | HostAction::Revoke { context, .. }
-            | HostAction::FlowState { context, .. }
-            | HostAction::RoomDataState { context, .. } => Some(context.clone()),
-            _ => None,
-        };
+        let context = input.action.request_context();
         let apply = (|| -> Result<RoomResult, &'static str> {
             let member = context
-                .as_ref()
                 .map(|c| {
                     input
                         .endpoints
@@ -2153,9 +2155,7 @@ impl RoomHost {
                 RoomResult::Error { code: code.into() }
             }
         };
-        if let Some(context) = context {
-            reply = Some(RoomReply { context, result });
-        }
+        let reply = context.cloned().map(|context| RoomReply { context, result });
         self.room
             .reconcile_with_pairs(&input.endpoints, input.now, &input.confirmed_pairs);
         self.authority = Some(RoomAuthority {
