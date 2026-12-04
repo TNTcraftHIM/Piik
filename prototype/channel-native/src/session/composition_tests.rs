@@ -1140,6 +1140,7 @@ async fn streamless_preparation_snapshot_follows_room_publication_and_binding() 
     ensure!(attempts_json[0]["flowId"] == view.pairs[0].incoming[0].id.to_string());
     ensure!(attempts_json[0]["publicationId"] == screen.id.to_string() && attempts_json[0]["state"] == "running");
     let signal = piik_channel_core::wire::Signal {
+        picture: None,
         udp: Some(piik_channel_core::wire::UdpSignal::Unavailable {}), candidate: None, description: None,
         tracks: None, resync: None, exchange_id: None,
     };

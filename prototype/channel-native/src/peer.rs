@@ -772,7 +772,10 @@ fn preparation_result(outcome: PreparationOutcome) -> Option<PreparationState> {
     }
 }
 
+mod picture;
+use picture::Picture;
 struct Pair {
+    picture: Option<Picture>,
     preparation_result: Option<PreparationState>,
     plan: PairInfo,
     pc: Transport,
@@ -825,7 +828,7 @@ impl Pair {
     }
 
     fn output_ids(&self) -> HashSet<Uuid> {
-        self.outputs.values().map(|output| output.id).collect()
+        self.outputs.values().chain(self.picture.iter().map(|p| &p.output)).map(|output| output.id).collect()
     }
 
     async fn confirm_outputs(&mut self, offered: HashSet<Uuid>, capture_source: impl Fn(Uuid) -> Option<Source>) -> Result<()> {
@@ -833,6 +836,7 @@ impl Pair {
         for output in self
             .outputs
             .values()
+            .chain(self.picture.iter().map(|p| &p.output))
             .filter(|out| offered.contains(&out.id))
         {
             let Some(codec) = self.pc.confirm(output.id).await? else {
@@ -1626,6 +1630,10 @@ impl Driver {
         let Some(p) = self.pairs.get_mut(&pair) else {
             return;
         };
+        if p.picture.as_ref().is_some_and(|t| t.output.id==output && t.flow==key.0 && t.output.source==source) {
+            p.picture.take().unwrap().output.close(&p.pc).await;
+            return;
+        }
         if !p
             .outputs
             .get(&key)
@@ -2273,6 +2281,7 @@ impl Driver {
                 remote: HashMap::new(),
                 latest: HashMap::new(),
                 outputs: HashMap::new(),
+                picture: None,
                 rejected_outputs: HashMap::new(),
                 reports,
                 bandwidth,
@@ -2444,6 +2453,7 @@ impl Driver {
 
     fn local_signal(p: &Pair, exchange: Uuid, description: Description) -> Signal {
         Signal {
+            picture: if description.kind == "offer" {p.picture.as_ref().map(|trial|trial.binding(exchange))} else {None},
             udp: None,
             description: Some(description),
             candidate: None,
@@ -2451,7 +2461,7 @@ impl Driver {
                 p.outputs
                     .iter()
                     .map(|((flow_id, _), out)| (*flow_id, out.stream.clone()))
-                    .collect::<HashMap<_, _>>()
+                    .collect::<std::collections::BTreeSet<_>>()
                     .into_iter()
                     .map(|(flow_id, stream_id)| WireTrack { flow_id, stream_id })
                     .collect(),
@@ -2463,6 +2473,12 @@ impl Driver {
     async fn send_signal(&self, id: Uuid, mut payload: Signal) {
         // SDP/exchange are immutable protocol state. Flow bindings are a
         // projection of today's leases, so a replay can only remove old mappings.
+        if let Some(mapping)=&payload.picture {
+            if !self.pairs.get(&id).and_then(|p|p.picture.as_ref()).is_some_and(|trial|
+              trial.flow==mapping.flow_id && trial.output.stream==mapping.stream_id && trial.exchange==Some(mapping.exchange_id)) {
+                payload.picture=None;
+            }
+        }
         if let (Some(pair), Some(tracks)) = (self.pairs.get(&id), payload.tracks.as_mut()) {
             tracks.retain(|track| {
                 pair.plan
@@ -2507,6 +2523,7 @@ impl Driver {
             self.send_signal(
                 id,
                 Signal {
+                    picture: None,
                     udp: None,
                     description: None,
                     candidate: None,
@@ -2559,7 +2576,9 @@ impl Driver {
             return Ok(());
         };
         let outputs = p.output_ids();
-        let offer = Self::local_signal(p, Uuid::new_v4(), description);
+        let exchange=Uuid::new_v4();
+        if let Some(trial)=&mut p.picture {trial.exchange=Some(exchange);trial.accepted=false;trial.output.set_paused(true);}
+        let offer = Self::local_signal(p, exchange, description);
         p.pending_offer = Some(PendingOffer {
             signal: offer.clone(),
             outputs,
@@ -2577,6 +2596,12 @@ impl Driver {
         let Some(p) = self.pairs.get_mut(&id) else {
             return Ok(());
         };
+        if signal.description.is_none() {
+            if let Some(picture)=signal.picture.clone() {
+                self.picture_receipt(id,picture).await;
+                return Ok(());
+            }
+        }
         if signal.resync == Some(true) {
             self.replay_pending(id).await;
             return Ok(());
@@ -2610,6 +2635,7 @@ impl Driver {
             }
             if collision {
                 p.pc.rollback().await?;
+                if let Some(trial)=p.picture.take(){trial.output.close(&p.pc).await;}
                 p.pending_offer = None;
                 // The incoming offer replaces protocol state, not our desired
                 // outputs. Existing MID direction changes need a fresh offer too.
@@ -2656,6 +2682,10 @@ impl Driver {
                 let offered = p.pending_offer.take().unwrap().outputs;
                 p.answer = None;
                 p.confirm_outputs(offered, capture_source).await?;
+                if p.picture.as_ref().is_some_and(|t| t.exchange==Some(exchange)) && signal.picture.is_none() {
+                    p.picture.take().unwrap().output.close(&p.pc).await;
+                }
+                if let Some(receipt)=signal.picture { self.picture_receipt(id,receipt).await; }
             }
             if self.pairs[&id].negotiate {
                 self.offer(id).await?;
@@ -3024,6 +3054,12 @@ impl Driver {
                     .filter(|current| current.publication_id == publication_id)
                     .is_some()
                 {
+                    for p in self.pairs.values_mut() {
+                        if p.picture.as_ref().is_some_and(|trial| trial.output.source == source &&
+                            trial.output.encoding_failed(&video, retired_supply.as_ref())) {
+                            p.picture.take().unwrap().output.close(&p.pc).await;
+                        }
+                    }
                     let failed: Vec<_> = self
                         .pairs
                         .iter()
@@ -3079,6 +3115,7 @@ impl Driver {
                         self.send(Command::Signal {
                             pair_id: id,
                             payload: Signal {
+                                picture: None,
                                 udp: None,
                                 candidate: Some(candidate),
                                 description: None,
@@ -3207,7 +3244,7 @@ impl Driver {
         let track_id = track.id.clone();
         let rids = track.rids.clone();
         let layered = kind == MediaKind::Video && !rids.is_empty();
-        if !supported(&codec, kind)
+        if !crate::media::incoming::Incoming::supported_format(&codec, kind)
             || (kind == MediaKind::Video && !establishes_flow(publication.kind, kind))
         {
             if Self::fails_flow(&self.publications, binding, kind) {
@@ -3348,7 +3385,7 @@ impl Driver {
                                 layer.sequence = layer.sequence.max(sequence);
                             }
                             if format_changed && !crate::media::compatible(&input_codec, &codec) {
-                                if !supported(&codec, kind) {
+                                if !crate::media::incoming::Incoming::supported_format(&codec, kind) {
                                     break 'reading;
                                 }
                                 source.id = Uuid::new_v4();
@@ -3385,11 +3422,11 @@ impl Driver {
                                 let Some(next_time) = next_time else {
                                     continue;
                                 };
-                                let input = crate::media::incoming::Incoming::with_time(
-                                    &input_codec.mime_type,
+                                let input = match crate::media::incoming::Incoming::for_codec(
+                                    &input_codec,
                                     next_time.clone(),
                                     changed.clone(),
-                                );
+                                ){Ok(input)=>input,Err(error)=>{eprintln!("Native encoded input failed: {error}");break 'reading;}};
                                 let requests = input.video().requests();
                                 if time.is_none() {
                                     time = Some(next_time);
@@ -3721,7 +3758,7 @@ impl Driver {
         let budgets = self.bandwidth_plans(Instant::now());
         for (id, budget) in &budgets {
             for flow in &budget.rejected {
-                self.fail_flow(*id, *flow).await;
+                if self.pairs[id].plan.outgoing.iter().any(|f|f.id==*flow) { self.fail_flow(*id, *flow).await; }
             }
         }
         let mut failed = HashSet::new();
@@ -3855,6 +3892,7 @@ fn close_pair(mut pair: Pair, reason: RetirementReason) -> impl std::future::Fut
         for (_, task) in pair.tasks {
             let _ = task.task.await;
         }
+        if let Some(trial)=pair.picture { trial.output.close(&pair.pc).await; }
         for (_, output) in pair.outputs {
             output.close(&pair.pc).await;
         }

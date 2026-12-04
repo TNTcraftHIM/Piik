@@ -503,10 +503,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 
 [[package]]
+name = "byteorder"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
+
+[[package]]
 name = "bytes"
 version = "1.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
+
+[[package]]
+name = "bytestring"
+version = "1.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07acef387a61fe24ed2ee3924f1fe89ac9f4b862dfd72b110109133158d7f9f8"
+dependencies = [
+ "bytes",
+]
 
 [[package]]
 name = "cairo-rs"
@@ -2650,7 +2665,7 @@ dependencies = [
 [[package]]
 name = "is"
 version = "0.12.1"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=e591e12fd513cc120caa8ed2aae54f0552585252#e591e12fd513cc120caa8ed2aae54f0552585252"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68#2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68"
 dependencies = [
  "crc",
  "serde",
@@ -3917,6 +3932,7 @@ dependencies = [
  "rustls-platform-verifier",
  "rusty-opus",
  "sansio",
+ "scuffle-av1",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4845,6 +4861,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "scuffle-av1"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "028eddc8b17fe9dba817b238c56d3acf03748bdbed4c35783cfb93857ef15955"
+dependencies = [
+ "byteorder",
+ "bytes",
+ "scuffle-bytes-util",
+ "scuffle-workspace-hack",
+]
+
+[[package]]
+name = "scuffle-bytes-util"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0417748c2a42f4a08d4e634b68b1d64f22a8c24bef2e7ac93df33aa61202a45b"
+dependencies = [
+ "byteorder",
+ "bytes",
+ "bytestring",
+ "scuffle-workspace-hack",
+]
+
+[[package]]
+name = "scuffle-workspace-hack"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8028ded836a0d9fabdfa4d713389b76a2098b5153f50a135c8faed7e3a3d5ae2"
+
+[[package]]
 name = "sec1"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5293,7 +5339,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "str0m"
 version = "0.26.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=e591e12fd513cc120caa8ed2aae54f0552585252#e591e12fd513cc120caa8ed2aae54f0552585252"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68#2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68"
 dependencies = [
  "arrayvec",
  "base64ct",
@@ -5313,7 +5359,7 @@ dependencies = [
 [[package]]
 name = "str0m-proto"
 version = "0.8.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=e591e12fd513cc120caa8ed2aae54f0552585252#e591e12fd513cc120caa8ed2aae54f0552585252"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68#2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68"
 dependencies = [
  "base64ct",
  "dimpl",
@@ -5326,7 +5372,7 @@ dependencies = [
 [[package]]
 name = "str0m-rust-crypto"
 version = "0.7.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=e591e12fd513cc120caa8ed2aae54f0552585252#e591e12fd513cc120caa8ed2aae54f0552585252"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68#2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm 0.11.1",

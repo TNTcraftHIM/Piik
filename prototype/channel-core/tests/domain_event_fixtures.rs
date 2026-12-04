@@ -136,6 +136,7 @@ fn native_reader_accepts_every_known_domain_event() {
         Signal => &Event::Signal {
             pair_id: Uuid::from_u128(5),
             payload: Signal {
+                picture: None,
                 udp: Some(UdpSignal::Offer {
                     secret: [7; 32],
                     observation: UdpObservation::Observed {

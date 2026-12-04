@@ -248,6 +248,8 @@ fn transport_codecs(local_input: bool, can_derive_h264: bool) -> str0m::format::
         );
     }
     codecs.enable_vp8(!local_input);
+    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    codecs.enable_av1(!local_input);
     codecs.add_config(
         111.into(),
         None,
@@ -301,6 +303,7 @@ fn validate_local_offer(offer: &SdpOffer) -> Result<()> {
     Ok(())
 }
 struct Outgoing {
+    picture: bool,
     since: Instant,
     codec: RtpCodec,
     kind: MediaKind,
@@ -1648,6 +1651,7 @@ impl Transport {
             e.outputs.insert(
                 id,
                 Outgoing {
+                    picture: false,
                     since: Instant::now(),
                     codec,
                     kind,
@@ -1667,6 +1671,9 @@ impl Transport {
             Ok((rx, writable, stream))
         })
         .await
+    }
+    pub async fn picture_output(&self, id: Uuid) -> Result<()> {
+        self.call(move |e| { e.outputs.get_mut(&id).context("picture output retired")?.picture = true; Ok(()) }).await
     }
     pub async fn confirm(&self, id: Uuid) -> Result<Option<Option<Vec<RtpCodecParameters>>>> {
         self.call(move |e| {
@@ -1764,7 +1771,7 @@ impl Transport {
             let media = e.rtc.media(mid).context("missing media")?;
             let pt = media
                 .send_payload_params()
-                .find(|p| crate::media::compatible(&actual_codec, &codec(p).rtp_codec))
+                .find(|p| if out.picture { crate::media::picture_compatible(&actual_codec,&codec(p).rtp_codec) } else { crate::media::compatible(&actual_codec,&codec(p).rtp_codec) })
                 .context("no compatible negotiated codec")?
                 .pt();
             let mut direct = e.rtc.direct_api();
@@ -1917,11 +1924,13 @@ fn codec(params: &PayloadParams) -> RtpCodecParameters {
     let spec = params.spec();
     let mime = match spec.codec {
         Codec::Opus => "audio/opus",
+        #[cfg(all(windows, feature = "capture"))]
+        Codec::Av1 => "video/AV1",
         Codec::Vp8 => "video/VP8",
         Codec::H264 => "video/H264",
         _ => "unsupported",
     };
-    let fmtp = if spec.codec == Codec::H264 {
+    let fmtp = if matches!(spec.codec, Codec::H264 | Codec::Av1) {
         spec.format.to_string()
     } else {
         String::new()

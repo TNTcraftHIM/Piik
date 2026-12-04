@@ -26,6 +26,7 @@ enum Encoder {
 impl Encoder {
     fn new(codec: VideoCodec, settings: Settings) -> Result<Self> {
         Ok(match codec {
+            VideoCodec::Av1 => anyhow::bail!("no software AV1 encoder"),
             VideoCodec::Vp8 => Self::Vp8(vp8::Encoder::new(settings)?),
             VideoCodec::H264 => {
                 Self::H264(mf_software::Encoder::new(settings)?, qp::H264::default())

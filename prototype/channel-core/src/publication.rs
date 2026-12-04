@@ -6,7 +6,7 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
 
-pub(crate) const SCREEN_PREPARE_MS: u64 = 20_000;
+pub const SCREEN_PREPARE_MS: u64 = 20_000;
 // Same lifetime as the existing viewer-quality evidence contract.
 const QUALITY_EVIDENCE_MS: u64 = 5_000;
 

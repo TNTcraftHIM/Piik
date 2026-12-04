@@ -48,6 +48,7 @@ async fn companion_rejection_waits_for_its_source_or_flow_to_change() -> Result<
             Ok((sdp, Uuid::new_v4()))
         }).await?;
         f.driver.signal(sink, Signal {
+            picture: None,
             description: Some(Description { kind: "offer".into(), sdp: Some(sdp) }),
             exchange_id: Some(exchange), tracks: Some(vec![]),
             udp: None, candidate: None, resync: None,
@@ -104,6 +105,7 @@ async fn polite_collision_reoffers_a_reused_sender_without_losing_its_live_conne
 
     fn description(kind: String, sdp: String, exchange: Uuid) -> Signal {
         Signal {
+            picture: None,
             udp: None,
             description: Some(Description {
                 kind,

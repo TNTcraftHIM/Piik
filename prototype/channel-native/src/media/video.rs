@@ -325,6 +325,7 @@ impl Video {
         input.state.lock().unwrap().pending = Some(Pending {
             video: self.clone(),
             required: true,
+            formats: None,
             temporal: None,
         });
         self.0.outputs.lock().unwrap().push(Arc::downgrade(&input));
@@ -339,7 +340,10 @@ impl Input {
     /// An already-declared RID can await its first feed without borrowing another RID.
     pub fn new(time: SourceTime, changed: Arc<Notify>) -> Arc<Self> {
         Arc::new(Self {
+            picture: false.into(),
+            picture_feed: std::sync::OnceLock::new(),
             state: Mutex::new(State {
+                rejected_format: None,
                 current: None,
                 temporal: Temporal::default(),
                 pending: None,
@@ -357,6 +361,7 @@ impl Input {
 }
 
 struct State {
+    rejected_format: Option<((crate::capture::VideoCodec, std::num::NonZeroU32), RtpCodec)>,
     current: Option<Video>,
     temporal: Temporal,
     pending: Option<Pending>,
@@ -390,8 +395,14 @@ struct Pending {
     /// This allocation cannot be served by the incumbent encoding.
     required: bool,
     temporal: Option<u8>,
+    formats: Option<(
+        Arc<[super::RtpCodecParameters]>,
+        (crate::capture::VideoCodec, std::num::NonZeroU32),
+    )>,
 }
 pub(crate) struct Input {
+    picture: std::sync::atomic::AtomicBool,
+    picture_feed: std::sync::OnceLock<Video>,
     state: Mutex<State>,
     available: Notify,
     time: SourceTime,
@@ -401,6 +412,27 @@ impl Input {
     #[cfg(feature = "capture")]
     pub fn is_closed(&self) -> bool {
         self.state.lock().unwrap().closed
+    }
+    #[cfg(feature = "capture")]
+    pub(super) fn reset_format_rejection(&self) {
+        self.state.lock().unwrap().rejected_format = None;
+    }
+    /// A receipt for a former selection cannot promote this carrier, even if both
+    /// encoders emitted the same codec and the public source UUID was retained.
+    pub(crate) fn picture_is_current(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.active && !s.closed && s.pending.is_none() && self.picture_feed.get()
+            .zip(s.current.as_ref()).is_some_and(|(first,current)| first.same(current))
+    }
+    pub(crate) fn mark_picture(&self) {
+        self.picture.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn accepts_format(&self, actual: &RtpCodec, receiver: &RtpCodec) -> bool {
+        if self.picture.load(std::sync::atomic::Ordering::Relaxed) {
+            super::picture_compatible(actual,receiver)
+        } else {
+            super::compatible(actual,receiver)
+        }
     }
     #[cfg(feature = "capture")]
     pub fn needs_picture(&self) -> bool {
@@ -519,12 +551,93 @@ impl Input {
         required: bool,
         temporal: Option<u8>,
     ) -> Result<()> {
+        self.select_format(video, required, temporal, None)
+    }
+
+    #[cfg(feature = "capture")]
+    pub(super) fn select_encoded(
+        self: &Arc<Self>,
+        video: &Video,
+        demand: &super::encodings::VideoDemand,
+    ) -> Result<()> {
+        let super::encodings::EncodingRequest::Encode(codec, rate) = demand.encoding else {
+            return self.select(video, true);
+        };
+        self.select_format(video, true, None, Some((&demand.codecs, (codec, rate))))
+    }
+
+    fn select_format(
+        self: &Arc<Self>,
+        video: &Video,
+        required: bool,
+        temporal: Option<u8>,
+        constraints: Option<(
+            &Arc<[super::RtpCodecParameters]>,
+            (crate::capture::VideoCodec, std::num::NonZeroU32),
+        )>,
+    ) -> Result<()> {
         let mut state = self.state.lock().unwrap();
         ensure!(!state.closed, "video input closed");
         ensure!(
             self.time.epoch == video.time().epoch,
             "encoding belongs to another capture"
         );
+        let required = if let Some((formats, request)) = constraints {
+            let accepts = |actual: &RtpCodec| {
+                formats
+                    .iter()
+                    .any(|p| self.accepts_format(actual, &p.rtp_codec))
+            };
+            // Encode already carries this RID's positive share of the Output grant.
+            let retained = state.current.as_ref().and_then(|old| {
+                if !old.codec().is_some_and(accepts) {
+                    return None;
+                }
+                old.rates(Instant::now())
+                    .fit(u64::from(request.1.get()))
+                    .map(|fit| fit.temporal)
+            });
+            if state
+                .rejected_format
+                .as_ref()
+                .is_some_and(|(key, _)| *key != request)
+            {
+                state.rejected_format = None;
+            }
+            if let Some(temporal) = retained {
+                state.temporal.target = temporal;
+            }
+            if video
+                .codec()
+                .or_else(|| {
+                    state
+                        .rejected_format
+                        .as_ref()
+                        .filter(|(old, _)| *old == request)
+                        .map(|(_, actual)| actual)
+                })
+                .is_some_and(|actual| !accepts(actual))
+            {
+                if let Some(actual) = video.codec() {
+                    state.rejected_format = Some((request, actual.clone()));
+                }
+                state.pending = None;
+                if retained.is_none() {
+                    state.close();
+                }
+                drop(state);
+                self.changed.notify_one();
+                self.available.notify_waiters();
+                anyhow::bail!("encoder format outside receiver envelope");
+            }
+            retained.is_none()
+        } else {
+            required
+        };
+        if video.codec().is_some() && constraints.is_some() {
+            state.rejected_format = None;
+        }
+        let formats = constraints.map(|(formats, request)| (formats.clone(), request));
         if state
             .current
             .as_ref()
@@ -549,6 +662,7 @@ impl Input {
             .filter(|pending| pending.video.same(video) && pending.required == required)
         {
             pending.temporal = temporal;
+            pending.formats = formats;
             return Ok(());
         }
         if required {
@@ -561,6 +675,7 @@ impl Input {
         state.pending = Some(Pending {
             video: video.clone(),
             required,
+            formats,
             temporal,
         });
         let active = state.active;
@@ -596,6 +711,7 @@ impl Input {
                 state.pending.get_or_insert(Pending {
                     video,
                     required: true,
+                    formats: None,
                     temporal,
                 });
             }
@@ -620,9 +736,30 @@ impl Input {
             .as_ref()
             .is_some_and(|pending| pending.video.same(video));
         if pending {
+            let candidate = state.pending.as_ref().unwrap();
+            if let Some((formats, request)) = &candidate.formats {
+                if !video.codec().is_some_and(|actual| {
+                    formats
+                        .iter()
+                        .any(|p| self.accepts_format(actual, &p.rtp_codec))
+                }) {
+                    let required = candidate.required;
+                    state.rejected_format = video.codec().map(|actual| (*request, actual.clone()));
+                    if required {
+                        state.close();
+                    } else {
+                        state.pending = None;
+                    }
+                    drop(state);
+                    self.changed.notify_one();
+                    self.available.notify_waiters();
+                    return;
+                }
+            }
             if !frame.keyframe {
                 return;
             }
+            state.rejected_format = None;
             // Same-source encodings can finish slightly out of order. Like
             // LiveKit's source switch, accept an IDR at most 50ms behind a live
             // incumbent; the output packetizer owns RTP timestamp continuity.
@@ -723,6 +860,9 @@ impl Input {
                 let mut state = self.state.lock().unwrap();
                 if let Some(frame) = state.queue.pop_front() {
                     let video = state.current.as_ref().unwrap().clone();
+                    if self.picture.load(std::sync::atomic::Ordering::Relaxed) {
+                        self.picture_feed.get_or_init(|| video.clone());
+                    }
                     state.last = Some((video.clone(), frame.presentation_time));
                     return Some((video, frame));
                 }
@@ -786,6 +926,11 @@ impl Input {
             selected.request_keyframe();
         }
         close
+    }
+    pub(super) fn closed_error(&self) -> Option<anyhow::Error> {
+        let state = self.state.lock().unwrap();
+        (state.closed && state.rejected_format.is_some())
+            .then(|| anyhow::anyhow!("encoder format outside receiver envelope"))
     }
     pub fn close(&self) {
         let mut state = self.state.lock().unwrap();

@@ -141,6 +141,12 @@ impl Frames {
             timing,
         })
     }
+    pub(super) fn has_av1_encoder(&self) -> Result<bool> {
+        let texture = self.shared.state.lock().unwrap().latest.as_ref().map(|f| f.texture.clone());
+        let Some(texture) = texture else {return Ok(false)};
+        super::mf::has_av1(&unsafe { texture.GetDevice()? })
+    }
+
     pub fn control(&self) -> Control {
         Control(self.shared.clone())
     }

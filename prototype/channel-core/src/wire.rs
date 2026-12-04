@@ -689,9 +689,24 @@ impl From<String> for LinkState {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Av1Picture {
+    pub flow_id: Uuid,
+    pub stream_id: String,
+    pub exchange_id: Uuid,
+    pub state: PictureState,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PictureState { Offered, Accepted, Presented, Failed }
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Signal {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Av1Picture>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub udp: Option<UdpSignal>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -708,6 +723,21 @@ pub struct Signal {
 
 impl Signal {
     pub fn valid(&self) -> bool {
+        if let Some(picture) = &self.picture {
+            if !valid_id(&picture.stream_id) || self.udp.is_some() || self.resync.is_some() || self.candidate.is_some() {
+                return false;
+            }
+            let matches = match picture.state {
+                PictureState::Offered => Some("offer"),
+                PictureState::Accepted => Some("answer"),
+                PictureState::Presented | PictureState::Failed => None,
+            };
+            if self.description.as_ref().map(|d| d.kind.as_str()) != matches ||
+                matches.is_some() && self.exchange_id != Some(picture.exchange_id) ||
+                matches.is_none() && (self.exchange_id.is_some() || self.tracks.is_some()) {
+                return false;
+            }
+        }
         if let Some(udp) = &self.udp {
             return self.resync.is_none()
                 && self.exchange_id.is_none()

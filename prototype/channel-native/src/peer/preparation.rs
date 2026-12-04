@@ -265,6 +265,7 @@ pub(super) fn command(pair: Uuid, udp: UdpSignal) -> Command {
     Command::Signal {
         pair_id: pair,
         payload: Signal {
+            picture: None,
             udp: Some(udp),
             description: None,
             exchange_id: None,
@@ -1818,6 +1819,7 @@ mod tests {
             events.try_recv()?,
             NativeEvent::Command(Command::Signal {
                 payload: Signal {
+                    picture: None,
                     udp: Some(UdpSignal::Complete),
                     ..
                 },
@@ -1867,6 +1869,7 @@ mod tests {
             let Some(NativeEvent::Command(Command::Signal {
                 payload:
                     Signal {
+                        picture: None,
                         udp: Some(UdpSignal::Complete),
                         ..
                     },
@@ -2463,6 +2466,7 @@ mod tests {
                 ready,
                 Some(NativeEvent::Command(Command::Signal {
                     payload: Signal {
+                        picture: None,
                         udp: Some(UdpSignal::Ready {}),
                         ..
                     },
@@ -2548,6 +2552,7 @@ mod tests {
             let Some(NativeEvent::Command(Command::Signal {
                 payload:
                     Signal {
+                        picture: None,
                         udp: Some(UdpSignal::Complete),
                         ..
                     },

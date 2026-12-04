@@ -165,6 +165,7 @@ export const snapshotSchema = z.object({
   invitationStatus: z.string().optional(),
 });
 export const signalSchema = z.object({
+  picture: z.object({ flowId: id, streamId: id, exchangeId: z.string().uuid(), state: z.enum(["offered","accepted","presented","failed"]) }).optional(),
   udp: z.never().optional(),
   resync: z.boolean().optional(),
   exchangeId: z.string().uuid().optional(),
@@ -292,6 +293,7 @@ export function requireConversationDelivery(
 
 export type RoomSummary = z.infer<typeof roomSummarySchema>;
 export type ChannelPair = ChannelSnapshot["pairs"][number];
+export type Av1PictureSignal = NonNullable<z.infer<typeof signalSchema>["picture"]>;
 export type ChannelSignal = z.infer<typeof signalSchema>;
 export type ChannelEvent = z.infer<typeof eventSchema>;
 

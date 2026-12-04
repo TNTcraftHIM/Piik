@@ -19,6 +19,7 @@ pub mod host;
 mod identity;
 pub mod input;
 mod product_version;
+pub use publication::SCREEN_PREPARE_MS;
 mod publication;
 mod remote;
 mod room;

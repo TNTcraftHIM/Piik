@@ -1,0 +1,458 @@
+//! Facts from a locally encoded low-overhead AV1 sequence (AV1 §5.3, §5.5).
+use super::RtpCodec;
+use anyhow::{anyhow, ensure, Result};
+use scuffle_av1::{seq::SequenceHeaderObu, ObuHeader, ObuType};
+use std::io::Cursor;
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(super) struct OperatingPoint {
+    pub profile: u8,
+    pub level: u8,
+    pub tier: u8,
+}
+
+impl OperatingPoint {
+    pub(super) fn receive(format: &RtpCodec) -> Option<Self> {
+        let value = |name, default| match super::fmtp(format, name) {
+            Some(value) => value.parse::<u8>().ok(),
+            None => Some(default),
+        };
+        let point = Self {
+            profile: value("profile", 0)?,
+            level: value("level-idx", 5)?,
+            tier: value("tier", 0)?,
+        };
+        (point.profile <= 2 && point.level <= 31 && point.tier <= 1).then_some(point)
+    }
+
+    pub(super) fn fits(self, receiver: Self) -> bool {
+        self.profile <= receiver.profile
+            && self.level <= receiver.level
+            && self.tier <= receiver.tier
+    }
+
+    pub(super) fn rtp(self) -> RtpCodec {
+        RtpCodec {
+            mime_type: "video/AV1".into(),
+            clock_rate: 90_000,
+            sdp_fmtp_line: format!(
+                "profile={};level-idx={};tier={}",
+                self.profile, self.level, self.tier
+            ),
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Sequence {
+    header: Option<(Vec<u8>, OperatingPoint, bool)>,
+}
+
+impl Sequence {
+    /// Validate native low-overhead OBUs and prime a clean displayed key for a cold reader.
+    pub(crate) fn prepare(&mut self, au: &mut Vec<u8>, clean: bool) -> Result<bool> {
+        let (key, insert_at, received_header) = self
+            .inspect(au)?
+            .ok_or_else(|| anyhow!("AV1 frame before sequence header"))?;
+        self.prime(au, clean && key, insert_at, received_header)
+    }
+
+    pub(super) fn receive(&mut self, au: &mut Vec<u8>) -> Result<Option<bool>> {
+        let Some((key, at, header)) = self.inspect(au)? else {
+            return Ok(None);
+        };
+        self.prime(au, key, at, header).map(Some)
+    }
+
+    fn prime(
+        &self,
+        au: &mut Vec<u8>,
+        key: bool,
+        insert_at: usize,
+        received_header: bool,
+    ) -> Result<bool> {
+        if key && !received_header {
+            let header = &self.header.as_ref().unwrap().0;
+            ensure!(
+                header.len() <= super::MAX_AU.saturating_sub(au.len()),
+                "primed AV1 AU exceeds media limit"
+            );
+            au.splice(insert_at..insert_at, header.iter().copied());
+        }
+        Ok(key)
+    }
+
+    pub(super) fn point(&self) -> Option<OperatingPoint> {
+        self.header.as_ref().map(|h| h.1)
+    }
+
+    fn inspect(&mut self, au: &[u8]) -> Result<Option<(bool, usize, bool)>> {
+        let mut position = 0;
+        let mut insert_at = 0;
+        let mut received_header = false;
+        let mut displayed_key = false;
+        let mut saw_frame = false;
+        while position < au.len() {
+            let start = position;
+            let mut cursor = Cursor::new(&au[start..]);
+            let header = ObuHeader::parse(&mut cursor)?;
+            position += usize::try_from(cursor.position())?;
+            let size = header
+                .size
+                .map(usize::try_from)
+                .transpose()?
+                .unwrap_or(au.len() - position);
+            let end = position
+                .checked_add(size)
+                .filter(|end| *end <= au.len())
+                .ok_or_else(|| anyhow!("truncated AV1 OBU"))?;
+            let mut data = &au[position..end];
+            ensure!(
+                header
+                    .extension_header
+                    .as_ref()
+                    .is_none_or(|x| x.temporal_id == 0 && x.spatial_id == 0),
+                "unsupported layered AV1 temporal unit"
+            );
+            match header.obu_type {
+                ObuType::TemporalDelimiter if start == 0 => insert_at = end,
+                ObuType::SequenceHeader => {
+                    ensure!(
+                        !received_header && !saw_frame && header.extension_header.is_none(),
+                        "unexpected AV1 sequence header"
+                    );
+                    let seq = SequenceHeaderObu::parse(header, &mut data)?;
+                    let op = seq
+                        .operating_points
+                        .first()
+                        .ok_or_else(|| anyhow!("AV1 sequence has no operating point"))?;
+                    ensure!(
+                        seq.operating_points.len() == 1,
+                        "unsupported multiple AV1 operating points"
+                    );
+                    let color = seq.color_config;
+                    ensure!(
+                        seq.seq_profile == 0
+                            && color.bit_depth == 8
+                            && !color.mono_chrome
+                            && color.subsampling_x
+                            && color.subsampling_y,
+                        "unexpected AV1 capture format"
+                    );
+                    let point = OperatingPoint {
+                        profile: seq.seq_profile,
+                        level: op.seq_level_idx,
+                        tier: u8::from(op.seq_tier),
+                    };
+                    self.header = Some((
+                        au[start..end].to_vec(),
+                        point,
+                        seq.reduced_still_picture_header,
+                    ));
+                    received_header = true;
+                }
+                ObuType::FrameHeader | ObuType::Frame => {
+                    ensure!(
+                        !saw_frame,
+                        "unsupported multiple AV1 frames in one temporal unit"
+                    );
+                    let Some((_, _, reduced)) = self.header.as_ref() else {
+                        return Ok(None);
+                    };
+                    let tag = *data
+                        .first()
+                        .ok_or_else(|| anyhow!("empty AV1 frame header"))?;
+                    // show_existing_frame=0, KEY_FRAME, show_frame=1.
+                    displayed_key = *reduced || tag >> 4 == 1;
+                    saw_frame = true;
+                }
+                _ => {}
+            }
+            position = end;
+        }
+        Ok(saw_frame.then_some((displayed_key, insert_at, received_header)))
+    }
+}
+
+pub(super) fn independent_format(au: &[u8]) -> Result<OperatingPoint> {
+    let mut sequence = Sequence::default();
+    let (key, _, _) = sequence
+        .inspect(au)?
+        .ok_or_else(|| anyhow!("AV1 frame before sequence header"))?;
+    ensure!(key, "expected independent AV1 frame");
+    Ok(sequence.header.unwrap().1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Synthetic Main/9/1 sequence header followed by a displayed key-frame
+    // prefix. These tests exercise format and admission, not a full decoder.
+    const KEY: &[u8] = &[
+        0x0a, 0x0f, 0, 0, 0, 0x4e, 0xab, 0xbf, 0xc3, 0x7e, 0, 0x10, 0xcc, 0x81, 0, 0x83, 2, 0x32,
+        1, 0x10,
+    ];
+
+    #[test]
+    fn sequence_header_selects_its_own_level_and_tier() -> Result<()> {
+        let mut au = KEY.to_vec();
+        let actual = independent_format(&au)?;
+        assert_eq!(
+            actual,
+            OperatingPoint {
+                profile: 0,
+                level: 9,
+                tier: 1
+            }
+        );
+        let mut offer = RtpCodec {
+            mime_type: "video/AV1".into(),
+            clock_rate: 90000,
+            ..Default::default()
+        };
+        assert!(!actual.fits(OperatingPoint::receive(&offer).unwrap()));
+        offer.sdp_fmtp_line = "profile=0;level-idx=9;tier=0".into();
+        assert!(!actual.fits(OperatingPoint::receive(&offer).unwrap()));
+        assert!(actual.fits(OperatingPoint::receive(&actual.rtp()).unwrap()));
+        au[5] &= !0x04; // op0 seq_tier bit in the no-timing, single-point header
+        assert_eq!(independent_format(&au)?.tier, 0);
+        au.pop();
+        assert!(independent_format(&au).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn primed_av1_admission_is_per_reader() -> Result<()> {
+        use crate::{
+            media::{
+                clock::SourceTime,
+                encodings::{EncodingRequest, VideoDemand},
+                video::{EncodingDemand, Input, Video, VideoAllocation},
+                RtpCodecParameters,
+            },
+            EncodedFrame,
+        };
+        use rtc_shared::time::SystemInstant;
+        use std::{
+            sync::Arc,
+            time::{Duration, Instant},
+        };
+        let mut initial = KEY.to_vec();
+        let mut no_header = vec![0x32, 1, 0x10];
+        let mut seq = Sequence::default();
+        assert!(seq.prepare(&mut initial, true)?);
+        assert!(seq.prepare(&mut no_header, true)?);
+        assert_eq!(no_header, KEY);
+        let at = Instant::now();
+        let time = SourceTime::local(at, SystemInstant::now(at));
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let incumbent = Video::new(time.clone(), changed.clone());
+        let h264 = RtpCodec::h264([0x42, 0xe0, 0x1f]);
+        incumbent.set_codec(h264.clone())?;
+        let kept = incumbent.subscribe();
+        let narrow = Input::new(time.clone(), changed.clone());
+        let capable = Input::new(time.clone(), changed.clone());
+        let frame = |bytes, pts| EncodedFrame {
+            bytes,
+            presentation_time: pts,
+            keyframe: true,
+            vp8: None,
+        };
+        incumbent.write(frame(vec![1], at));
+        incumbent.bitrate(Instant::now() + Duration::from_secs(2));
+        let _ = kept.recv().await.unwrap();
+        let mut pool = crate::media::encodings::Encodings::new(time, changed);
+        let demand = |input: &Arc<Input>, high: bool| {
+            let low = OperatingPoint {
+                profile: 0,
+                level: 9,
+                tier: u8::from(high),
+            }
+            .rtp();
+            let formats = vec![
+                RtpCodecParameters {
+                    rtp_codec: low,
+                    payload_type: 45,
+                },
+                RtpCodecParameters {
+                    rtp_codec: h264.clone(),
+                    payload_type: 108,
+                },
+            ];
+            VideoDemand {
+                output: uuid::Uuid::new_v4(),
+                rid: String::new(),
+                input: Arc::downgrade(input),
+                codecs: formats.into(),
+                allocation: VideoAllocation {
+                    forwarding: EncodingDemand::Original,
+                    encoder_bps: 6_000_000,
+                },
+                encoding: EncodingRequest::Encode(
+                    crate::capture::VideoCodec::Av1,
+                    std::num::NonZeroU32::new(6_000_000).unwrap(),
+                ),
+                source: None,
+            }
+        };
+        let first_requests = [
+            demand(&capable, true),
+            demand(&narrow, false),
+            demand(&kept, false),
+        ];
+        let mut openings = 0;
+        let mut factory = |_, _| {
+            openings += 1;
+            Ok(crate::capture::Encoding::with_test_frame(frame(
+                no_header.clone(),
+                at + Duration::from_millis(1),
+            )))
+        };
+        assert!(pool
+            .reconcile(&first_requests, None, &mut factory)
+            .await
+            .is_empty());
+        let (selected, au) = tokio::time::timeout(Duration::from_secs(1), async {
+            use futures_util::StreamExt;
+            tokio::select! { received=capable.recv_with_source()=>received.unwrap(),
+            ended=pool.pumps.next()=>panic!("AV1 pump ended before admission: {}", ended.is_some())}
+        })
+        .await?;
+        assert_eq!(selected.codec().unwrap().mime_type, "video/AV1");
+        assert!(narrow.is_closed());
+        assert!(narrow.closed_error().is_some());
+        assert!(!kept.is_closed());
+        assert_eq!(au.bytes, KEY);
+        incumbent.write(frame(vec![2], at + Duration::from_millis(2)));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), kept.recv_with_source())
+                .await?
+                .unwrap()
+                .0
+                .same(&incumbent)
+        );
+        capable.close();
+        assert!(pool
+            .reconcile(&first_requests[2..], None, &mut factory)
+            .await
+            .is_empty());
+        assert!(!pool.has_derived());
+        // A peer change triggers a full reconciliation, but the remaining reader
+        // still rejects this representation. No factory call or warm worker.
+        assert!(pool
+            .reconcile(&first_requests[2..], None, &mut factory)
+            .await
+            .is_empty());
+        assert!(!pool.has_derived());
+        drop(factory);
+        assert_eq!(openings, 1);
+        let mut changed = first_requests[2].clone();
+        changed.codecs = first_requests[0].codecs.clone();
+        let mut retried = Some(crate::capture::Encoding::with_test_frame(frame(
+            no_header.clone(),
+            at + Duration::from_millis(3),
+        )));
+        assert!(pool
+            .reconcile(&[changed], None, |_, _| Ok(retried
+                .take()
+                .expect("one changed-envelope attempt")))
+            .await
+            .is_empty());
+        assert!(retried.is_none() && pool.has_derived());
+        pool.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rejected_h_rid_cannot_keep_more_than_its_own_grant() -> Result<()> {
+        use crate::capture::VideoCodec;
+        use crate::media::{
+            clock::SourceTime,
+            encodings::{self, EncodingRequest},
+            video::{EncodingDemand, Layers, Video, VideoAllocation},
+            MediaKind, RtpCodecParameters, Source, SourceFeed, SourceOrigin,
+        };
+        use rtc_shared::time::SystemInstant;
+        use std::{
+            sync::Arc,
+            time::{Duration, Instant},
+        };
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let h = Video::new(time.clone(), changed.clone());
+        let q = Video::new(time.clone(), changed.clone());
+        let fallback = Video::new(time.clone(), changed.clone());
+        let rejected = Video::new(time, changed);
+        let h264 = RtpCodec::h264([0x42, 0xe0, 0x1f]);
+        for feed in [&h, &q, &fallback] {
+            feed.set_codec(h264.clone())?;
+        }
+        let high = OperatingPoint {
+            profile: 0,
+            level: 9,
+            tier: 1,
+        };
+        rejected.set_codec(high.rtp())?;
+        let frame = |bytes| crate::EncodedFrame {
+            bytes: vec![1; bytes],
+            keyframe: true,
+            presentation_time: epoch,
+            vp8: None,
+        };
+        let prior = fallback.subscribe();
+        fallback.write(frame(86_000));
+        prior.recv().await.unwrap();
+        q.write(frame(98_000));
+        h.write(frame(200_000));
+        let now = epoch + Duration::from_secs(2);
+        let prior_cost = fallback.bitrate(now).unwrap();
+        let layers = Layers::new(vec!["q".into(), "h".into()]);
+        layers.insert("q".into(), q.clone());
+        layers.insert("h".into(), h.clone());
+        let source = Source {
+            id: uuid::Uuid::new_v4(),
+            publication_id: uuid::Uuid::new_v4(),
+            origin: SourceOrigin::Capture(vec![VideoCodec::Av1].into()),
+            kind: MediaKind::Video,
+            feed: SourceFeed::Video(h),
+            layers: Some(layers),
+        };
+        let codecs = [
+            RtpCodecParameters {
+                rtp_codec: h264,
+                payload_type: 108,
+            },
+            RtpCodecParameters {
+                rtp_codec: OperatingPoint { tier: 0, ..high }.rtp(),
+                payload_type: 45,
+            },
+        ];
+        let light = q.subscribe();
+        let demand = encodings::demands(
+            &source,
+            uuid::Uuid::new_v4(),
+            vec![
+                ("q".into(), Arc::downgrade(&light)),
+                ("h".into(), Arc::downgrade(&prior)),
+            ],
+            VideoAllocation {
+                forwarding: EncodingDemand::Limited(600_000),
+                encoder_bps: 600_000,
+            },
+            &codecs,
+            now,
+        );
+        assert_eq!(demand[0].encoding, EncodingRequest::Forward);
+        let EncodingRequest::Encode(VideoCodec::Av1, grant) = demand[1].encoding else {
+            panic!("h must need its residual grant")
+        };
+        assert!(u64::from(grant.get()) < prior_cost && prior_cost < 600_000);
+        assert!(!encodings::select(&demand[1], &rejected, true));
+        assert!(prior.closed_error().is_some());
+        assert!(!light.is_closed());
+        Ok(())
+    }
+}

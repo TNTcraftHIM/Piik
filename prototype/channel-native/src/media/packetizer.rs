@@ -26,6 +26,7 @@ impl AsRef<[u8]> for SharedFrame {
 pub(crate) struct Packetizer {
     inner: Box<dyn RtpPacketizer>,
     vp8: Option<vp8::Descriptor>,
+    active_mime: String,
     ssrc: u32,
     clock_rate: u32,
     time: SourceTime,
@@ -51,6 +52,7 @@ impl Packetizer {
         Ok(Self {
             inner,
             vp8,
+            active_mime: codec.mime_type.clone(),
             sequencer,
             payload_type,
             timestamp_origin: None,
@@ -77,6 +79,8 @@ impl Packetizer {
             let mut payloader = rtc_rtp::codec::vp8::Vp8Payloader::default();
             payloader.enable_picture_id = true;
             Box::new(payloader)
+        } else if cfg!(all(windows, feature = "capture")) && codec.mime_type.eq_ignore_ascii_case("video/AV1") {
+            Box::<rtc_rtp::codec::av1::Av1Payloader>::default()
         } else if codec.mime_type.eq_ignore_ascii_case("video/H264") {
             Box::<rtc_rtp::codec::h264::H264Payloader>::default()
         } else if codec.mime_type.eq_ignore_ascii_case("audio/opus") {
@@ -114,7 +118,7 @@ impl Packetizer {
             .is_none_or(|current| !current.same(video))
         {
             if let Some(codec) = video.codec() {
-                if codec.mime_type.eq_ignore_ascii_case("video/VP8") != self.vp8.is_some() {
+                if !codec.mime_type.eq_ignore_ascii_case(&self.active_mime) {
                     ensure!(
                         frame.keyframe && codec.clock_rate == self.clock_rate,
                         "format change requires independent video at the sender clock rate"
@@ -126,6 +130,7 @@ impl Packetizer {
                         self.time.epoch,
                         self.sequencer.clone(),
                     )?;
+                    self.active_mime.clone_from(&codec.mime_type);
                 }
             }
             self.offset = if self.source.is_some() {
@@ -139,9 +144,9 @@ impl Packetizer {
         if frame.keyframe {
             self.dimensions = if self.vp8.is_some() {
                 super::incoming::vp8_keyframe_dimensions(&frame.bytes)
-            } else {
+            } else if self.active_mime.eq_ignore_ascii_case("video/H264") {
                 super::h264::keyframe_dimensions(&frame.bytes)
-            };
+            } else { None };
         }
         // H264 can retain NAL slices in packets and in its parameter-set cache.
         let bytes = Bytes::from_owner(SharedFrame(Arc::clone(frame)));

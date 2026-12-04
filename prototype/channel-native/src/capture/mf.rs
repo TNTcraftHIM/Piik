@@ -52,6 +52,8 @@ impl IMFAsyncCallback_Impl for Events_Impl {
     }
 }
 pub(super) struct Encoder {
+    sequence: crate::media::av1::Sequence,
+    codec: VideoCodec,
     activate: IMFActivate,
     transform: IMFTransform,
     events: IMFMediaEventGenerator,
@@ -69,19 +71,13 @@ impl Drop for Encoder {
         }
     }
 }
-fn set_format(transform: &IMFTransform, settings: Settings) -> Result<MFT_OUTPUT_STREAM_INFO> {
-    unsafe {
-        let output = super::mf_common::h264_output(settings)?;
-        transform.SetOutputType(0, &output, 0)?;
-        transform.SetInputType(0, &media_type(&MFVideoFormat_NV12, settings)?, 0)?;
-        Ok(transform.GetOutputStreamInfo(0)?)
-    }
+fn output_subtype(codec: VideoCodec) -> windows::core::GUID {
+    match codec { VideoCodec::Av1 => MFVideoFormat_AV1, VideoCodec::H264 => MFVideoFormat_H264,
+        VideoCodec::Vp8 => unreachable!("VP8 uses libvpx") }
 }
 
-impl Encoder {
-    fn new(device: &ID3D11Device, settings: Settings, shared: Arc<Shared>) -> Result<Self> {
-        unsafe {
-            let com = Com::start()?;
+fn activation(device: &ID3D11Device, subtype: windows::core::GUID) -> Result<Option<IMFActivate>> {
+    unsafe {
             let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?;
             let mut attributes = None;
             MFCreateAttributes(&mut attributes, 1)?;
@@ -99,7 +95,7 @@ impl Encoder {
             };
             let output = MFT_REGISTER_TYPE_INFO {
                 guidMajorType: MFMediaType_Video,
-                guidSubtype: MFVideoFormat_H264,
+                guidSubtype: subtype,
             };
             let mut list: *mut Option<IMFActivate> = ptr::null_mut();
             let mut count = 0;
@@ -114,14 +110,41 @@ impl Encoder {
             )?;
             if count == 0 {
                 CoTaskMemFree(Some(list as _));
-                return Err(anyhow!("capture adapter has no hardware H264 encoder"));
+                return Ok(None);
             }
             let entries = std::slice::from_raw_parts_mut(list, count as usize);
-            let activate = entries[0].take().unwrap();
+            let activate = entries[0].take();
             for entry in entries {
                 drop(entry.take());
             }
             CoTaskMemFree(Some(list as _));
+        Ok(activate)
+    }
+}
+
+pub(super) fn has_av1(device: &ID3D11Device) -> Result<bool> {
+    let _com = Com::start()?;
+    Ok(activation(device, MFVideoFormat_AV1)?.is_some())
+}
+
+fn set_format(transform: &IMFTransform, settings: Settings, codec: VideoCodec) -> Result<MFT_OUTPUT_STREAM_INFO> {
+    unsafe {
+        let output = super::mf_common::encoder_output(settings, codec)?;
+        transform.SetOutputType(0, &output, 0)?;
+        transform.SetInputType(0, &media_type(&MFVideoFormat_NV12, settings)?, 0)?;
+        if codec == VideoCodec::Av1 {
+            let actual = transform.GetOutputCurrentType(0)?;
+            ensure!(actual.GetGUID(&MF_MT_SUBTYPE)? == MFVideoFormat_AV1 && actual.GetUINT32(&MF_MT_MPEG2_PROFILE)? == eAVEncAV1VProfile_Main_420_8.0 as u32, "AV1 encoder did not accept Main 8-bit 4:2:0");
+        }
+        Ok(transform.GetOutputStreamInfo(0)?)
+    }
+}
+
+impl Encoder {
+    fn new(device: &ID3D11Device, settings: Settings, codec: VideoCodec, shared: Arc<Shared>) -> Result<Self> {
+        unsafe {
+            let com = Com::start()?;
+            let activate = activation(device, output_subtype(codec))?.context("no hardware encoder for this capture adapter and format")?;
             let transform: IMFTransform = activate.ActivateObject()?;
             // Until the Encoder owner is complete, every failed initialization still
             // shuts down the activated asynchronous MFT before MF/COM are released.
@@ -149,7 +172,8 @@ impl Encoder {
                     &CODECAPI_AVEncMPVGOPSize,
                     &VARIANT::from(super::KEYFRAME_INTERVAL_FRAMES),
                 );
-                let info = set_format(&transform, settings)?;
+                if codec == VideoCodec::Av1 { api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true))?; }
+                let info = set_format(&transform, settings, codec)?;
                 let events = transform.cast::<IMFMediaEventGenerator>()?;
                 let callback: IMFAsyncCallback = Events {
                     generator: events.clone(),
@@ -163,7 +187,7 @@ impl Encoder {
             })();
             match result {
                 Ok((api, manager, info, events, callback)) => Ok(Self {
-                    activate,
+                    sequence: Default::default(), codec, activate,
                     transform,
                     api,
                     info,
@@ -189,7 +213,7 @@ impl Encoder {
         unsafe {
             self.api
                 .SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(adjusted))
-                .context("hardware H264 live bitrate")?;
+                .context("hardware video live bitrate")?;
         }
         Ok(adjusted)
     }
@@ -203,7 +227,8 @@ impl Encoder {
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0)?;
             self.transform.SetInputType(0, None::<&IMFMediaType>, 0)?;
             self.transform.SetOutputType(0, None::<&IMFMediaType>, 0)?;
-            self.info = set_format(&self.transform, settings)?;
+            self.info = set_format(&self.transform, settings, self.codec)?;
+            self.sequence = Default::default();
             self.bitrate(settings.bitrate, settings.fps, input_fps)?;
             self.transform
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
@@ -241,7 +266,7 @@ impl Encoder {
             self.transform
                 .ProcessInput(0, &sample, 0)
                 .map_err(super::mf_common::encode_failure)
-                .context("hardware H264 ProcessInput")?;
+                .context("hardware video ProcessInput")?;
             Ok(())
         }
     }
@@ -277,34 +302,37 @@ impl Encoder {
                 && status & MFT_PROCESS_OUTPUT_STATUS_NEW_STREAMS.0 as u32 == 0
             {
                 drop(sample);
-                self.info = super::mf_common::renegotiate_h264_output(&self.transform, settings)?;
+                self.info = super::mf_common::renegotiate_output(&self.transform, settings, self.codec)?;
                 let target = self.bitrate(settings.bitrate, settings.fps, input_fps)?;
                 super::mf_common::verify_h264_bitrate(&self.api, target)?;
                 return Ok(None);
             }
             result
                 .map_err(super::mf_common::encode_failure)
-                .context("hardware H264 ProcessOutput")?;
-            let sample = sample.ok_or_else(|| anyhow!("hardware H264 omitted output sample"))?;
+                .context("hardware video ProcessOutput")?;
+            let sample = sample.ok_or_else(|| anyhow!("hardware video omitted output sample"))?;
             let pts = sample.GetSampleTime()?;
-            let keyframe = sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) != 0;
+            let mut keyframe = sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) != 0;
             let buffer = sample.ConvertToContiguousBuffer()?;
             let mut p = ptr::null_mut();
             let mut size = 0;
             buffer.Lock(&mut p, None, Some(&mut size))?;
             let mut bytes = std::slice::from_raw_parts(p, size as usize).to_vec();
             buffer.Unlock()?;
+            if self.codec == VideoCodec::H264 {
             ensure!(
                 bytes.starts_with(&[0, 0, 1]) || bytes.starts_with(&[0, 0, 0, 1]),
                 "hardware encoder did not emit Annex B"
             );
             normalize_level_1b(&mut bytes);
+            } else { keyframe = self.sequence.prepare(&mut bytes, keyframe)?; }
             Ok(Some((bytes, pts, keyframe)))
         }
     }
     pub fn run(
         shared: &Arc<Shared>,
         settings: Settings,
+        codec: VideoCodec,
         clock: CaptureClock,
         timing: super::FrameTiming,
     ) -> Result<()> {
@@ -312,8 +340,8 @@ impl Encoder {
         let Some((device, fitted_initial)) = shared.first_frame(settings)? else {
             return Ok(());
         };
-        let (mut current, initial_limit) = VideoCodec::H264.encoding_settings(fitted_initial, requested_max);
-        let mut encoder = Self::new(&device, current, shared.clone())?;
+        let (mut current, initial_limit) = codec.encoding_settings(fitted_initial, requested_max);
+        let mut encoder = Self::new(&device, current, codec, shared.clone())?;
         let mut converter = Converter::new(&device, current)?;
         let mut need_input = 0;
         let mut resizing = false;
@@ -324,7 +352,7 @@ impl Encoder {
         let started = Instant::now();
         let mut rate_control_fps = current.fps;
         let mut last_rate_update_ms = 0;
-        let mut policy = QualityPolicy::new(VideoCodec::H264, settings.degradation_preference, 0);
+        let mut policy = QualityPolicy::new(codec, settings.degradation_preference, 0);
         let mut codec_limit = initial_limit;
         let mut frame_limit = initial_limit;
         let mut cadence = Cadence::new(initial_limit.unwrap_or(settings.fps));
@@ -407,7 +435,7 @@ impl Encoder {
                             else {
                                 continue;
                             };
-                            let qp = encoder.qp.parse(&bytes);
+                            let qp = (codec == VideoCodec::H264).then(|| encoder.qp.parse(&bytes)).flatten();
                             policy.report_encoded(qp, started.elapsed().as_micros() as u64);
                             dropper.fill(bytes.len(), !keyframe);
                             let presentation_time = clock.instant(origin.unwrap() + pts);
@@ -433,7 +461,7 @@ impl Encoder {
                                     ),
                                     requested_max,
                                 );
-                                let (next, limit) = VideoCodec::H264.encoding_settings(next, requested_max);
+                                let (next, limit) = codec.encoding_settings(next, requested_max);
                                 codec_limit = limit;
                                 state.force_keyframe = true;
                                 next
@@ -441,7 +469,7 @@ impl Encoder {
                             current = next;
                             encoder
                                 .resize(current, rate_control_fps)
-                                .context("hardware H264 resize")?;
+                                .context("hardware video resize")?;
                             converter = Converter::new(&device, current)?;
                             resizing = false;
                             discontinuity = true;
@@ -459,7 +487,7 @@ impl Encoder {
                         ),
                         requested_max,
                     );
-                    let (next, _) = VideoCodec::H264.encoding_settings(next, requested_max);
+                    let (next, _) = codec.encoding_settings(next, requested_max);
                     if (next.width, next.height) != (current.width, current.height) {
                         // The raw slot retains the latest source during the drain;
                         // old access units keep their order and the same clock.

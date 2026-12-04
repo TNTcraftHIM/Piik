@@ -37,11 +37,26 @@ struct Complete {
     discontinuity: bool,
 }
 trait AuCodec: Depacketizer + Default {
+    fn chain_valid(&self, _previous: Option<bool>, _marker: bool) -> bool {
+        true
+    }
+    fn continuation(&self) -> Option<bool> {
+        None
+    }
     fn metadata(&self) -> Option<Vp8FrameMetadata> {
         None
     }
 }
 impl AuCodec for H264Packet {}
+#[cfg(all(windows, feature = "capture"))]
+impl AuCodec for rtc_rtp::codec::av1::Av1Depacketizer {
+    fn chain_valid(&self, previous: Option<bool>, marker: bool) -> bool {
+        self.z == previous.unwrap_or(false) && !(marker && self.y)
+    }
+    fn continuation(&self) -> Option<bool> {
+        Some(self.y)
+    }
+}
 impl AuCodec for Vp8Frame {
     fn metadata(&self) -> Option<Vp8FrameMetadata> {
         Some(Vp8Frame::metadata(self))
@@ -132,6 +147,7 @@ impl<D: AuCodec> AccessUnit<D> {
                 let mut decoder = D::default();
                 let mut metadata = None;
                 let mut malformed = false;
+                let mut previous_fragment = None;
                 let mut data = Vec::new();
                 for (&sequence, fragment) in self.packets.range(head_sequence..=end) {
                     if fragment.packet.payload.is_empty() {
@@ -141,6 +157,11 @@ impl<D: AuCodec> AccessUnit<D> {
                         malformed = true;
                         break;
                     };
+                    if !decoder.chain_valid(previous_fragment, fragment.packet.header.marker) {
+                        malformed = true;
+                        break;
+                    }
+                    previous_fragment = decoder.continuation();
                     ensure!(
                         bytes.len() <= MAX_AU - data.len(),
                         "access unit exceeds Native media limit"
@@ -275,6 +296,8 @@ impl H264 {
 }
 
 pub(crate) enum Incoming {
+    #[cfg(all(windows, feature = "capture"))]
+    Av1(Av1),
     H264(H264),
     Vp8(Vp8),
 }
@@ -288,42 +311,140 @@ impl Incoming {
         input
     }
 
+    pub fn supported_format(codec: &super::RtpCodec, kind: super::MediaKind) -> bool {
+        #[cfg(all(windows, feature = "capture"))]
+        if codec.mime_type.eq_ignore_ascii_case("video/AV1") {
+            return kind == super::MediaKind::Video
+                && codec.clock_rate == 90000
+                && super::av1::OperatingPoint::receive(codec).is_some();
+        }
+        super::supported(codec, kind)
+    }
+    pub fn for_codec(
+        codec: &super::RtpCodec,
+        time: SourceTime,
+        changed: Arc<Notify>,
+    ) -> Result<Self> {
+        #[cfg(all(windows, feature = "capture"))]
+        if codec.mime_type.eq_ignore_ascii_case("video/AV1") {
+            ensure!(codec.clock_rate == 90000, "AV1 clock");
+            let max = super::av1::OperatingPoint::receive(codec)
+                .ok_or_else(|| anyhow::anyhow!("invalid negotiated AV1 configuration"))?;
+            return Ok(Self::Av1(Av1 {
+                builder: AccessUnit::new(),
+                sequence: Default::default(),
+                video: Video::new(time, changed),
+                max,
+                waiting: true,
+            }));
+        }
+        ensure!(Self::supports(&codec.mime_type), "unsupported framed video");
+        Ok(Self::with_time(&codec.mime_type, time, changed))
+    }
     pub fn supports(mime: &str) -> bool {
+        #[cfg(all(windows, feature = "capture"))]
+        if mime.eq_ignore_ascii_case("video/AV1") {
+            return true;
+        }
         mime.eq_ignore_ascii_case("video/H264") || mime.eq_ignore_ascii_case("video/VP8")
     }
     pub fn with_time(mime: &str, time: SourceTime, changed: Arc<Notify>) -> Self {
         if mime.eq_ignore_ascii_case("video/VP8") {
             Self::Vp8(Vp8::with_time(time, changed))
         } else {
+            assert!(
+                mime.eq_ignore_ascii_case("video/H264"),
+                "use negotiated format for framed input"
+            );
             Self::H264(H264::with_time(time, changed))
         }
     }
     pub fn video(&self) -> &Video {
         match self {
+            #[cfg(all(windows, feature = "capture"))]
+            Self::Av1(input) => &input.video,
             Self::H264(input) => &input.video,
             Self::Vp8(input) => &input.video,
         }
     }
     pub fn waiting_for_keyframe(&self) -> bool {
         match self {
+            #[cfg(all(windows, feature = "capture"))]
+            Self::Av1(input) => input.waiting,
             Self::H264(input) => input.waiting,
             Self::Vp8(input) => input.waiting,
         }
     }
     pub fn push(&mut self, sequence: u64, time: u64, packet: Packet) {
         match self {
+            #[cfg(all(windows, feature = "capture"))]
+            Self::Av1(input) => input.builder.push(sequence, time, packet),
             Self::H264(input) => input.push(sequence, time, packet),
             Self::Vp8(input) => input.push(sequence, time, packet),
         }
     }
     pub fn pop(&mut self) -> Result<Option<EncodedFrame>> {
         match self {
+            #[cfg(all(windows, feature = "capture"))]
+            Self::Av1(input) => input.pop(),
             Self::H264(input) => input.pop(),
             Self::Vp8(input) => input.pop(),
         }
     }
 }
 
+#[cfg(all(windows, feature = "capture"))]
+pub(crate) struct Av1 {
+    video: Video,
+    builder: AccessUnit<rtc_rtp::codec::av1::Av1Depacketizer>,
+    sequence: super::av1::Sequence,
+    max: super::av1::OperatingPoint,
+    waiting: bool,
+}
+#[cfg(all(windows, feature = "capture"))]
+impl Av1 {
+    fn pop(&mut self) -> Result<Option<EncodedFrame>> {
+        while let Some(mut sample) = self.builder.pop()? {
+            if sample.discontinuity {
+                self.sequence = Default::default();
+                self.waiting = true;
+            }
+            let Some(key) = self.sequence.receive(&mut sample.data)? else {
+                self.waiting = true;
+                self.video.request_keyframe();
+                continue;
+            };
+            let actual = self.sequence.point().expect("parsed frame has a sequence");
+            ensure!(
+                actual.fits(self.max),
+                "AV1 sequence exceeds negotiated configuration"
+            );
+            if let Some(admitted) = self.video.codec() {
+                ensure!(
+                    super::av1::OperatingPoint::receive(admitted) == Some(actual),
+                    "AV1 format changed within one feed"
+                );
+            }
+            if self.waiting && !key {
+                if sample.discontinuity {
+                    self.video.request_keyframe();
+                }
+                continue;
+            }
+            if key {
+                self.video.set_codec(actual.rtp())?;
+                self.waiting = false;
+            }
+            return Ok(Some(EncodedFrame {
+                bytes: sample.data,
+                presentation_time: self.video.time().presentation(sample.timestamp),
+                keyframe: key,
+                vp8: None,
+            }));
+        }
+        Ok(None)
+    }
+}
 pub(crate) struct Vp8 {
     video: Video,
     builder: AccessUnit<Vp8Frame>,
@@ -560,10 +681,18 @@ mod vp8_tests {
         let key = super::super::vp8::KEYFRAME_16X16;
         let time = SourceTime::incoming(Instant::now(), 0, Default::default());
         let mut input = Incoming::external("video/VP8", time, Arc::new(Notify::new()));
-        input.push(1, 0, Packet {
-            header: Header { marker: true, sequence_number: 1, ..Default::default() },
-            payload: [&[0x10][..], key].concat().into(),
-        });
+        input.push(
+            1,
+            0,
+            Packet {
+                header: Header {
+                    marker: true,
+                    sequence_number: 1,
+                    ..Default::default()
+                },
+                payload: [&[0x10][..], key].concat().into(),
+            },
+        );
         let frame = input.pop()?.expect("complete VP8 frame");
         assert!(frame.keyframe && frame.vp8.is_some());
         assert_eq!(frame.bytes, key);
@@ -916,3 +1045,6 @@ mod window_tests {
         assert!(window.pop().is_err());
     }
 }
+
+#[cfg(all(test, windows, feature = "capture"))]
+mod av1_forward;

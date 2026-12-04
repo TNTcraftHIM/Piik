@@ -30,6 +30,7 @@ impl Decoder {
     pub fn new(epoch: Instant, codec: VideoCodec) -> Result<Self> {
         match codec {
             VideoCodec::H264 => H264::new(epoch).map(Self::H264),
+            VideoCodec::Av1 => anyhow::bail!("AV1 capture output has no Native decoder"),
             VideoCodec::Vp8 => super::vp8_decoder::Decoder::new().map(Self::Vp8),
         }
     }

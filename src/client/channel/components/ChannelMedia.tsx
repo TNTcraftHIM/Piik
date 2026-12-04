@@ -654,8 +654,10 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       if (previous !== element) previous?.pause();
     }
     setReady(binding.composited);
-    if (binding.composited && !("localDisplayKey" in selected)) onPresentation?.(selected.flowId, selected.stream, "shown");
     if (swapping) setDisplayed(selected);
+    else if (binding.composited && binding.element.dataset.selected === "true" && !("localDisplayKey" in selected)) {
+      onPresentation?.(selected.flowId, selected.stream, "shown");
+    }
   }, [selected?.flowId, selected?.stream, displayed?.flowId, displayed?.stream, consumerVersion, owned, localSource, onPresentation]);
   useEffect(() => {
     if (!activeVideo || !displayed) return;
