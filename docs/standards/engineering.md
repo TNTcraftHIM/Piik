@@ -223,8 +223,7 @@ Apply each pattern where its condition occurs in the affected flow.
 - Keep simple logic at its call site. Extract a helper for actual reuse, a
   substantial boundary, or a distinct concept whose name makes the caller clearer.
   In longer orchestration, keep the main flow readable and move substantial
-  validation and supporting details into nearby helpers. Prefer meaningful
-  boundaries over many single-use wrappers or arbitrary function-size limits.
+  validation and supporting details into nearby helpers.
 - Review dependency direction for source/type imports as well as runtime
   imports. Shared types belong to a common owner. A type-only cycle is an
   ownership concern; it does not by itself establish a runtime or performance
