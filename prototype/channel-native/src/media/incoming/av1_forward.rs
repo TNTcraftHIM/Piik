@@ -6,6 +6,7 @@ use scuffle_av1::{ObuHeader, ObuType};
 use std::{io::Cursor, time::Duration};
 
 #[tokio::test]
+#[ignore = "reads a recorded AV1 capture from PIIK_AV1_INPUT and writes its forwarded copy beside it"]
 async fn received_av1_reuses_sequence_and_forwards_real_payload() -> Result<()> {
     let dir = std::path::PathBuf::from(std::env::var("PIIK_AV1_INPUT")?);
     let data = std::fs::read(dir.join("source.obu"))?;

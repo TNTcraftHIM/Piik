@@ -4729,6 +4729,68 @@ fn admitted_pair_carries_rtc_description_and_candidate_strings() {
     }
 }
 
+
+#[test]
+fn av1_picture_signals_require_matching_exchange_and_selected_flow_direction() {
+    use piik_channel_core::wire::Signal;
+
+    let mut network = preparation_network(preparation_ice());
+    let host = Uuid::new_v4();
+    let viewer = Uuid::new_v4();
+    let (host_session, _) = prepare_capable_join(&mut network, host);
+    prepare_capable_join(&mut network, viewer);
+    let room = network.create(host, RoomAccess::Public, false);
+    join_room_interests(&mut network, viewer, &room);
+    let lease = pair(&network, viewer, host_session);
+    for endpoint in [host, viewer] {
+        command(&mut network, endpoint, json!({"type":"link_state","pairId":lease.id,"state":"connected"}));
+    }
+    let publication = publish(&mut network, host, &room, "screen");
+    command(&mut network, viewer, json!({"type":"subscribe","publicationId":publication,"enabled":true}));
+    let pair = pair(&network, viewer, host_session);
+    let flow = pair.incoming.iter().find(|flow| flow.publication_id == publication && flow.selected).unwrap();
+    let picture = |state| json!({"flowId":flow.id,"streamId":"picture","exchangeId":Uuid::nil(),"state":state});
+    let offer = json!({"exchangeId":Uuid::nil(),"description":{"type":"offer","sdp":"fixture"}});
+    let answer = json!({"exchangeId":Uuid::nil(),"description":{"type":"answer","sdp":"fixture"}});
+    let with_picture = |mut payload: Value, state| { payload["picture"] = picture(state); payload };
+
+    for (payload, valid) in [
+        (with_picture(offer.clone(), "offered"), true),
+        (with_picture(answer.clone(), "accepted"), true),
+        (json!({"picture":picture("presented")}), true),
+        (json!({"picture":picture("failed")}), true),
+        (with_picture(offer.clone(), "accepted"), false),
+        (with_picture(answer.clone(), "presented"), false),
+        (json!({"picture":picture("offered"),"exchangeId":Uuid::new_v4(),"description":offer["description"]}), false),
+        (json!({"picture":picture("failed"),"candidate":{"candidate":"fixture"}}), false),
+    ] {
+        assert_eq!(serde_json::from_value::<Signal>(payload.clone()).unwrap().valid(), valid, "{payload}");
+    }
+
+    let relay = |network: &mut RoomNetwork, from, to, payload: Value, expected: Option<Value>| {
+        let effects = network.command(from, json!({"type":"signal","pairId":pair.id,"payload":payload}));
+        let delivered: Vec<_> = effects.events.iter().filter_map(|(target, event)| match event {
+            Event::Signal { pair_id, payload } if *target == to && *pair_id == pair.id =>
+                Some(serde_json::to_value(payload).unwrap()),
+            _ => None,
+        }).collect();
+        assert_eq!(delivered, expected.into_iter().collect::<Vec<_>>());
+    };
+    for (from, to, payload, expected) in [
+        (host, viewer, with_picture(offer.clone(), "offered"), Some(with_picture(offer.clone(), "offered"))),
+        (viewer, host, with_picture(answer.clone(), "accepted"), Some(with_picture(answer.clone(), "accepted"))),
+        (viewer, host, with_picture(offer.clone(), "offered"), Some(offer.clone())),
+        (host, viewer, with_picture(answer.clone(), "accepted"), Some(answer)),
+        (viewer, host, json!({"picture":picture("presented")}), Some(json!({"picture":picture("presented")}))),
+        (host, viewer, json!({"picture":picture("failed")}), None),
+    ] {
+        relay(&mut network, from, to, payload, expected);
+    }
+    command(&mut network, viewer, json!({"type":"subscribe","publicationId":publication,"enabled":false}));
+    relay(&mut network, host, viewer, with_picture(offer.clone(), "offered"), Some(offer));
+    relay(&mut network, viewer, host, json!({"picture":picture("presented")}), None);
+}
+
 #[test]
 fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
     let mut network = preparation_network(preparation_ice());

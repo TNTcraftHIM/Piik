@@ -326,6 +326,18 @@ cargo +1.91.0 build --manifest-path prototype/channel-native/Cargo.toml
 node prototype/channel-server/run-browser-check.mjs --native
 ```
 
+The optional Windows AV1 forwarding acceptance uses generated capture data:
+`source.obu` contains concatenated access units, and `source.json` lists their
+byte lengths. Its control expects Main profile, level-idx 9, tier 1. It writes
+`forwarded.obu` and `forwarded.json` beside the input for independent decoding;
+use a test directory. It is excluded from ordinary suites because no capture
+fixture ships in the repository.
+
+```powershell
+$env:PIIK_AV1_INPUT = "<generated AV1 fixture directory>"
+cargo +1.91.0 test --manifest-path prototype/channel-native/Cargo.toml --features capture --lib received_av1_reuses_sequence_and_forwards_real_payload -- --ignored
+```
+
 The Browser check also needs a built domain executable and the existing
 `agent-browser` environment. `CHANNEL_NATIVE_EXECUTABLE` and `CHANNEL_EXECUTABLE`
 can select separate Native and domain builds. The runner owns its processes,
