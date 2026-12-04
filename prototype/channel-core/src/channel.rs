@@ -157,7 +157,13 @@ impl crate::host::RoomProjection {
 
 impl Channel {
     fn can_prepare_udp(&self, first: Uuid, second: Uuid) -> bool {
-        crate::udp::stun_servers(&self.ice_servers).is_some()
+        let urls = self.ice_servers.iter().filter_map(|server| server.get("urls"))
+            .flat_map(|urls| match urls {
+                Value::Array(values) => values.as_slice(),
+                value => std::slice::from_ref(value),
+            })
+            .filter_map(Value::as_str);
+        crate::udp::stun_servers(urls).is_some()
             && [first, second].into_iter().all(|id| {
                 self.identity.sessions.get(&id).is_some_and(|session| {
                     session.connection.is_some() && session.capabilities.can_prepare_udp

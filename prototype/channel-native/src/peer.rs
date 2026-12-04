@@ -2200,8 +2200,8 @@ impl Driver {
                 if !self.pairs.contains_key(&id) {
                     self.create_pair(&plan).await?;
                     if plan.udp_preparation.is_some() {
-                        let ice = self.ice.iter().map(|server| serde_json::json!({"urls":server.urls})).collect::<Vec<_>>();
-                        if let Some(servers) = piik_channel_core::udp::stun_servers(&ice) {
+                        let urls = self.ice.iter().flat_map(|server| server.urls.iter().map(String::as_str));
+                        if let Some(servers) = piik_channel_core::udp::stun_servers(urls) {
                             self.preparings.insert(id, preparation::Pending::start(
                                 self.session, &plan, &self.pairs[&id].pc, servers, self.commands.clone()));
                         }
