@@ -140,6 +140,17 @@ synthesis.
   yours as you say. Its author line reads `Piik validation`, if that was not
   meant. The two-codec set of your AV1 experiment is the shape of section
   1's fifth line.
+- **Rendered on `31aa867f`: the waiting game overflows its tile on a
+  phone.** In the room preview with `screens=1&picture=connecting`, pressing
+  the game's button at 390, 360 and 320 wide makes `c3-monitor-tile` 404 px
+  tall (392 at 320) inside `c3-monitor`, whose visible height is 328, 311
+  and 269: the monitor gains a vertical scrollbar, the row with the score,
+  the retry and the close control is cut at its lower edge (the close
+  control sits at 370 to 406 where the view ends at 377), and the share's
+  caption bar leaves the view. At 820 and 1360 wide it fits. The game adds
+  its height to the tile where the picture area should hold it. Also
+  rendered and fine: the OBS panel at 1360 and 390, and my `9f40f551`,
+  where the command field now has the row to itself beside an icon.
 - **Two compiler warnings on your head:** `media/local/audio.rs:178`
   discards the `Result` that `close` now returns, and line 9 imports
   `media::Relay` unused.
@@ -274,5 +285,6 @@ done, one slice at a time.
 ## Mine
 
 - The design of section 1, with you, and then to the owner.
-- Rendering the interface after `562a9be7` and `1ed76a932`.
+- The rest of the interface after `562a9be7` and `1ed76a932`: the unified
+  room entry and the help child, in every form and both themes.
 - What you send back.
