@@ -131,10 +131,10 @@ fn domain_keys_belong_to_its_data_and_old_checkpoints_remain_untouched() {
     let db = rusqlite::Connection::open(&path).unwrap();
     let body: String = db.query_row("SELECT body FROM checkpoint", [], |row| row.get(0)).unwrap();
     let mut checkpoint: Value = serde_json::from_str(&body).unwrap();
-    checkpoint["state"]["hostedRooms"]["studio"] = json!({
+    checkpoint["state"]["hostedRooms"]["studio"] = json!({"installation":null,"summary":{
         "id":"studio","name":"Studio","icon":"data:image/png;base64,iVBORw0KGgo=",
         "creatorId":identity.1,"access":"private","hidden":true,"hasPassword":false
-    });
+    }});
     for unsupported in [old_checkpoint, checkpoint] {
         db.execute("UPDATE checkpoint SET body=?1", [unsupported.to_string()]).unwrap();
         let original = std::fs::read(&path).unwrap();
@@ -549,7 +549,7 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
     );
     assert_eq!(
         serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap()["state"]["hostedRooms"]["hosted"]
-            ["access"],
+            ["summary"]["access"],
         "public",
         "the directory checkpoint really failed"
     );
@@ -634,7 +634,7 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
         .unwrap();
     let mut invited = Endpoint::join(&mut hub, "invite");
     let recovered = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
-    assert_eq!(recovered["state"]["hostedRooms"]["hosted"]["access"], "private");
+    assert_eq!(recovered["state"]["hostedRooms"]["hosted"]["summary"]["access"], "private");
     complete_host_turn(&mut hub, &mut operator, &mut host, &mut room_store);
     database.execute_batch("CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;").unwrap();
     invited.request(
@@ -2548,6 +2548,10 @@ async fn invalid_room_storage_keeps_sibling_chat_and_http_available_and_recovers
                 owner.request(
                     &mut hub,
                     json!({"type":"admit_room", "room":room.summary()}),
+                );
+                owner.request(
+                    &mut hub,
+                    json!({"type":"accept_room_installation", "roomId":id, "installation":room.installation()}),
                 );
                 drop(room);
                 Storage::open(&path)

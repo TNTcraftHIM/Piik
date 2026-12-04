@@ -2214,6 +2214,7 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
             room: host.summary(),
         },
     );
+    request(&mut domain, Command::AcceptRoomInstallation { room_id: id.into(), installation: host.installation() });
     let initial = register(&mut domain, host.summary(), host.installation(), None);
     let binding = initial.binding_id;
     let output = host.dispatch(initial).unwrap();
@@ -2245,6 +2246,13 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
     ));
 
     host.replace(&archive).unwrap();
+    // The installed copy is a new installation: it registers only after its creator has the Domain accept it.
+    let refused = request(&mut domain, Command::HostRegister {
+        installation: host.installation(), room: host.summary(), resume_binding: None,
+    });
+    assert!(refused.events.iter().any(|(_, event)| matches!(event,
+        Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == "room_installation_mismatch")));
+    request(&mut domain, Command::AcceptRoomInstallation { room_id: id.into(), installation: host.installation() });
     let fresh = register(&mut domain, host.summary(), host.installation(), None);
     assert_ne!(fresh.binding_id, binding);
     let output = host.dispatch(fresh).unwrap();

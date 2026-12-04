@@ -135,6 +135,15 @@ impl Domain {
         .await
         .expect("native endpoint did not complete its real room turn")
     }
+    fn reserve_seeds(&mut self) {
+        let writer = piik_channel_core::host::ServiceEndpoint {
+            session_id: self.authority.session_for_connection(self.connection).unwrap(),
+            connection_id: self.connection,
+        };
+        self.authority.set_room_writer(writer).unwrap();
+        self.authority.reserve_bootstrap_rooms(writer, &[("one", "one"), ("two", "two")]).unwrap();
+    }
+
     async fn bound(&mut self, id: &str) -> Uuid {
         match self
             .until(|_, event| matches!(event, Event::HostBound { room_id, .. } if room_id == id))
@@ -554,7 +563,7 @@ fn start(
 
 #[tokio::test]
 async fn native_registration_refusal_keeps_its_other_room_online() {
-    for code in ["room_creation_restricted", "room_already_hosted"] {
+    for code in ["room_creation_restricted", "room_already_hosted", "room_installation_mismatch"] {
         let folder = tempfile::tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (stop, native) = start(
@@ -565,6 +574,7 @@ async fn native_registration_refusal_keeps_its_other_room_online() {
         domain
             .until(|_, event| matches!(event, Event::Welcome { .. }))
             .await;
+        domain.reserve_seeds();
         loop {
             let packet = domain.socket.next().await.unwrap().unwrap();
             let request = Request::parse(packet.to_text().unwrap()).unwrap();
@@ -608,11 +618,12 @@ async fn native_recovery_respects_directory_removal_and_preserves_the_room_file(
     domain
         .until(|_, event| matches!(event, Event::Welcome { .. }))
         .await;
-    // Drop the first admission before the authority sees it.
+    domain.reserve_seeds();
+    // Drop the first registration before the authority sees it.
     let packet = domain.socket.next().await.unwrap().unwrap();
     assert!(matches!(
         Request::parse(packet.to_text().unwrap()).unwrap().command,
-        Command::AdmitRoom { .. }
+        Command::HostRegister { .. }
     ));
     domain.reconnect(&listener, 1000).await;
     domain.bound("one").await;
@@ -684,6 +695,7 @@ async fn real_session_resumes_bindings_and_restarts_from_committed_room_files() 
         Event::Welcome { session_id, .. } => session_id,
         _ => unreachable!(),
     };
+    domain.reserve_seeds();
     let binding = domain.bound("one").await;
     domain.bound("two").await;
     // A reader retains scoped status for the room it opened during host recovery.

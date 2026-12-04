@@ -716,7 +716,7 @@ impl Channel {
         }
         // First registration completes the active creation reservation. Reopening any
         // admitted or imported entry only compares its previously accepted identity.
-        let creating = remote.is_reserved() && (self.hosting_mode == HostingMode::Hosted || remote.reserved_by(session));
+        let creating = remote.is_reserved();
         if installation.is_nil() || !(remote.installation == Some(installation) || (creating && remote.installation.is_none())) {
             return Err("room_installation_mismatch");
         }
@@ -860,7 +860,7 @@ impl Channel {
         let room = self.remote.get(id).ok_or("room_not_in_domain")?;
         if room.summary().creator_id != creator { return Err("forbidden"); }
         self.check_room_policy(room.summary())?;
-        if installation.is_nil() || room.is_reserved() { return Err("invalid_room_installation"); }
+        if installation.is_nil() { return Err("invalid_room_installation"); }
         let room = self.remote.get_mut(id).unwrap();
         if room.installation == Some(installation) { return Ok(Vec::new()); }
         let replies = room.pause_and_drop_projection();
@@ -2083,8 +2083,9 @@ pub struct DomainStateHeader {
     pub(crate) hosted_rooms: BTreeMap<String, DirectoryRoom>,
 }
 
-/// Private Domain directory state. A room admitted before its first registration
-/// has no accepted installation yet. The public summary never carries this identity.
+/// The Domain's directory row. A room admitted before its first registration has no accepted
+/// installation yet. The installation is the copy's history lineage, which the room's readers
+/// receive: it names the copy the Domain accepted and authorizes nothing by being known.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DirectoryRoom {

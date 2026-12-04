@@ -10,7 +10,7 @@ const mediaClearResult = z.object({
 });
 export type MediaClearResult = z.infer<typeof mediaClearResult>;
 
-const nativeRoomOpenReasonSchema = z.enum(["in_use", "ambiguous"]);
+const nativeRoomOpenReasonSchema = z.enum(["in_use", "ambiguous", "installation_mismatch"]);
 export type NativeRoomOpenReason = z.infer<typeof nativeRoomOpenReasonSchema>;
 
 const descriptionSchema = z.object({
@@ -20,10 +20,15 @@ const descriptionSchema = z.object({
 });
 export type NativeHostingDescription = z.infer<typeof descriptionSchema>;
 
-export type RoomRestoreRecovery = "room_restore_unconfirmed" | "room_restored_connection_failed";
+export type RoomRestoreRecovery = "room_restore_unconfirmed" | "room_restore_acceptance_unconfirmed" | "room_restored_connection_failed";
 export function roomRestoreRecovery(error: unknown): RoomRestoreRecovery | null {
   if (!(error instanceof Error)) return null;
-  return error.message === "room_restore_unconfirmed" || error.message === "room_restored_connection_failed" ? error.message : null;
+  switch (error.message) {
+    case "room_restore_unconfirmed":
+    case "room_restore_acceptance_unconfirmed":
+    case "room_restored_connection_failed": return error.message;
+    default: return null;
+  }
 }
 
 /** The Native operator reports its live identity; a connected App alone is not room ownership. */

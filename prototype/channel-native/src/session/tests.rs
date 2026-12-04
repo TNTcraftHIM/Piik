@@ -563,10 +563,11 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
             assert_eq!(result.unwrap().room.metadata().policy.name, "Private");
         }
     }
-    for (access, cancelled) in [
-        (RoomAccess::Public, false),
-        (RoomAccess::Private, true),
-        (RoomAccess::Private, false),
+    for (access, cancelled, reject_acceptance) in [
+        (RoomAccess::Public, false, false),
+        (RoomAccess::Private, true, false),
+        (RoomAccess::Private, false, true),
+        (RoomAccess::Private, false, false),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let mut replacement = policy.clone();
@@ -600,10 +601,27 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
                 })
                 .unwrap();
         }
+        if reject_acceptance {
+            state.channel.hosting_mode = piik_channel_core::wire::HostingMode::Hosted;
+            state.channel.managed_room_ids.push("guest".into());
+            session.service_admission = Some(mpsc::channel(1).0);
+            session.state(state.clone(), &mut socket, BTreeSet::new()).await.unwrap();
+            session.event(Event::Reply {
+                request_id: "guest".into(), room_id: None,
+                result: ReplyResult::Error { code: "room_installation_mismatch".into() },
+            }, &mut socket).await.unwrap();
+            let description = session.hosting_description().unwrap();
+            assert!(description.unavailable.iter().any(|room| room.room_id == "guest"
+                && room.reason == NativeRoomOpenReason::InstallationMismatch));
+        }
         session
             .restore_room(
                 RestoreRoom {
-                    accept_installation: None,
+                    accept_installation: Some(Box::new(move |id, installation| {
+                        assert_eq!(id, "guest");
+                        assert!(!installation.is_nil());
+                        if reject_acceptance { Err("directory_storage_failed".into()) } else { Ok(()) }
+                    })),
                     scratch: Some(Arc::new(tokio::sync::Semaphore::new(1)).try_acquire_owned().unwrap()),
                     existing: Some(ExistingRoomRestore {
                         room_id: "guest".into(),
@@ -633,6 +651,10 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
             continue;
         }
         session.flush_tests(&mut socket).await.unwrap();
+        if reject_acceptance {
+            assert_eq!(response.await.unwrap().err().unwrap().reason(), "room_restore_acceptance_unconfirmed");
+            continue;
+        }
         if access == RoomAccess::Public {
             assert_eq!(
                 response.await.unwrap().err().unwrap().reason(),
@@ -675,7 +697,6 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
     let directory = &session.hosting.as_ref().unwrap().directory;
     drop(HostedRoom::create(&directory.join("another.sqlite"), policy).unwrap());
     state.channel.hosting_mode = piik_channel_core::wire::HostingMode::Hosted;
-    state.channel.managed_room_ids.push("guest".into());
     assert!(state.channel.rooms.is_empty());
     let (admission, mut requests) = mpsc::channel::<ServiceAdmission>(1);
     session.service_admission = Some(admission);
@@ -700,7 +721,7 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
 #[tokio::test]
 async fn committed_restore_registration_completes_each_coalesced_reply_with_its_own_result() {
     use piik_channel_core::{backup::RoomMetadata, wire::Request, RoomBackup};
-    for failure in ["unknown", "rejected", "missing-binding", "disconnected", "success", "ambiguous-at-install", "recovered-original"] {
+    for failure in ["acceptance-refused", "acceptance-disconnected", "unknown", "rejected", "missing-binding", "disconnected", "success", "ambiguous-at-install", "recovered-original"] {
         let (mut session, mut socket, mut remote, mut state) = capture_projection_session().await;
         let native = session.live.as_ref().unwrap().session;
         let user = state
@@ -809,6 +830,33 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
             assert_eq!(std::fs::read(&path).unwrap(), original);
             assert_eq!(std::fs::read(&duplicate).unwrap(), original);
             assert!(!stage_path.exists());
+            session.release().await.unwrap();
+            continue;
+        }
+        let acceptance = Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert!(matches!(acceptance.command, Command::AcceptRoomInstallation { .. }));
+        if failure == "acceptance-disconnected" {
+            session.disconnect_openings();
+            assert_eq!(restored_reply.await.unwrap().err().unwrap().reason(), "room_restore_acceptance_unconfirmed");
+            session.event(Event::Welcome {
+                connection_id: Uuid::new_v4(), version: PRODUCT_VERSION,
+                self_profile: self_profile(&state, native), credential: "fixture".into(), session_id: native, state,
+            }, &mut socket).await.unwrap();
+            let reopened = Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+            assert!(matches!(reopened.command, Command::HostRegister { room, .. } if room.id == "target"));
+            assert_eq!(reopened.request_id.as_deref(), Some("target"));
+            session.release().await.unwrap();
+            continue;
+        }
+        let result = if failure == "acceptance-refused" {
+            ReplyResult::Error { code: "forbidden".into() }
+        } else {
+            ReplyResult::Done
+        };
+        session.event(Event::Reply { request_id: acceptance.request_id.unwrap(), room_id: None, result }, &mut socket).await.unwrap();
+        if failure == "acceptance-refused" {
+            assert_eq!(restored_reply.await.unwrap().err().unwrap().reason(), "room_restore_acceptance_unconfirmed");
+            assert!(session.opening.is_empty());
             session.release().await.unwrap();
             continue;
         }

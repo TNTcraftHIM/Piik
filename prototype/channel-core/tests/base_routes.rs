@@ -3804,7 +3804,7 @@ fn check_file_repair(hosted: bool) {
             .reserve_hosted_creation(&creation)
             .unwrap();
         policy.id = creation.summary().id.clone();
-        network.restore_room(writer, policy)
+        network.open_room(writer, policy)
     };
     let room = create(b, bs, "File room");
     let mut chain = [(c, cs), (e, es), (d, ds), (b, bs)];
@@ -4195,7 +4195,7 @@ fn check_hosted_file_shortcut(warmed: bool) {
         .reserve_hosted_creation(&creation)
         .unwrap();
     policy.id = creation.summary().id.clone();
-    let room = network.restore_room(writer, policy);
+    let room = network.open_room(writer, policy);
     join_room_interests(&mut network, relay, &room);
     for child in [source, viewer] {
         join_room_interests(&mut network, child, &room);

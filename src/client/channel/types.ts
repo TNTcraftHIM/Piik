@@ -74,7 +74,7 @@ export type ScreenPresentation = "prepared" | "waiting" | "failed" | "shown";
 export type ScreenBufferStatus = "supported" | "unsupported" | "failed" | null;
 
 /** Why this device could not open a room whose saved data it holds. */
-export type RoomOpenFailure = "unsupported_version" | "unreadable";
+export type RoomOpenFailure = "unsupported_version" | "unreadable" | "installation_mismatch";
 
 /** Name a Browser room store failure. A missing room is not a failure; the caller skips it. */
 export function roomOpenFailure(error: unknown): RoomOpenFailure {

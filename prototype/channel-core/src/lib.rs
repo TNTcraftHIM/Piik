@@ -554,7 +554,7 @@ impl Authority {
                 resume_binding,
             } => {
                 let before = self.channel.remote.get(&room.id)
-                    .filter(|current| current.installation.is_none() || current.is_reserved() || current.summary() != room)
+                    .filter(|current| current.is_reserved() || current.summary() != room)
                     .map(|_| Rollback::new(&self.channel, &effects, connection, request.request_id.clone(), None));
                 let result = self.channel.register_host(
                     session_id,

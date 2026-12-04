@@ -2228,7 +2228,7 @@ export class ChannelSession {
     const target = metadata.policy.id;
     if (!owner && this.view.state!.channel.rooms.some(room => room.id === target && room.available)) throw new Error("room_host_conflict");
     if (owner && metadata.policy.creatorId !== this.view.self!.id) throw new Error("backup_identity_required");
-    let committed = false;
+    let committed: "local" | "accepted" | undefined;
     try {
       const check = this.sessionContext();
       const app = this.app?.connected ? this.app : undefined;
@@ -2244,7 +2244,7 @@ export class ChannelSession {
         check(); owner?.current();
         if (!owner && (this.app !== app || !app?.connected)) throw new Error("app_disconnected");
         const restored = await native.restore(archive);
-        committed = true; retainCreator?.();
+        committed = "accepted"; retainCreator?.();
         check();
         if (restored.id !== target) throw new Error("backup_room_mismatch");
         if (!owner && app) {
@@ -2265,7 +2265,7 @@ export class ChannelSession {
           try {
             if (source.kind === "copy") await stage.createRoom(JSON.stringify(metadata.policy), cancel.signal);
             else await stage.replace(cancel.signal);
-            committed = true;
+            committed = source.kind === "restore" ? "local" : "accepted";
             retainCreator?.();
             if (!owner) requestBrowserRoomPersistence();
           }
@@ -2276,8 +2276,11 @@ export class ChannelSession {
           try {
             check();
             await this.request({ type: "accept_room_installation", roomId: target, installation: host.installation });
-            check();
-          } catch (error) { await host.close(); throw error; }
+            committed = "accepted";
+          } catch (error) {
+            await host.close();
+            throw error;
+          }
         }
         await this.hosting.register(target, host, check);
       }
@@ -2292,7 +2295,7 @@ export class ChannelSession {
       check();
       return { roomId: target, cached };
     } catch (error) {
-      if (committed) throw new Error("room_restored_connection_failed");
+      if (committed) throw new Error(committed === "local" ? "room_restore_acceptance_unconfirmed" : "room_restored_connection_failed", { cause: error });
       if (roomRestoreRecovery(error)) {
         retainCreator?.();
         throw error;

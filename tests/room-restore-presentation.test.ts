@@ -18,3 +18,9 @@ test("a confirmed commit followed by a failed reconnect reports that room data w
   expect(html).toContain(say("channel.error.roomRestoredConnectionFailed"));
   expect(html).not.toContain(say("channel.error.roomRestoreUnconfirmed"));
 });
+
+test("a local restore awaiting site acceptance explains what was restored", () => {
+  const html = renderToStaticMarkup(createElement(ChannelSettingsError, { error: "room_restore_acceptance_unconfirmed" }));
+  expect(html).toContain(say("channel.error.roomRestoreAcceptanceUnconfirmed"));
+  expect(html).not.toContain(say("channel.error.roomRestoredConnectionFailed"));
+});

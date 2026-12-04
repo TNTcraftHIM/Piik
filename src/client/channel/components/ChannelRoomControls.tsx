@@ -182,8 +182,9 @@ export function ChannelRoomCreateDialog({ channel, initialName = "", initialInte
             onCreated(interruptedRoomId);
             onClose();
           }} />}
-        </div> : completed ? <RoomRestoreResult onClose={formResult.close} unconfirmed={completed === "room_restore_unconfirmed"}
-          message={completed === "room_restore_unconfirmed" ? channelErrorPresentation(completed, t).message ?? ""
+        </div> : completed ? <RoomRestoreResult onClose={formResult.close}
+          unconfirmed={completed === "room_restore_unconfirmed" || completed === "room_restore_acceptance_unconfirmed"}
+          message={completed === "room_restore_unconfirmed" || completed === "room_restore_acceptance_unconfirmed" ? channelErrorPresentation(completed, t).message ?? ""
             : t(completed === "room_restored_connection_failed" ? "room.create.reconnect"
             : completed === "restored-uncached" ? "room.create.restoredUncached" : "room.create.createdUncached")} />
         : <>

@@ -83,3 +83,24 @@ test("a close that fails does not stop hosting from being restored", async () =>
   await owner.restore("next", () => true);
   expect(owner.host(room.id)).toBe(reopened);
 });
+
+test("reopening a superseded installation reports why this copy cannot host", async () => {
+  const room = { id: "first", creatorId: "self" };
+  const host = { installation: crypto.randomUUID(), roomId: room.id, summary: () => room, close: vi.fn(async () => {}) };
+  vi.stubGlobal("indexedDB", {});
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: { storedRoomIds: async () => [room.id],
+    openExisting: async () => host } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const failures = vi.fn();
+  const request = vi.fn().mockRejectedValue(new Error("room_installation_mismatch"));
+  const owner = new BrowserHosting({
+    view: () => ({ state: { channel: { id: "channel", rooms: [room] } }, self: { id: "self" } }) as unknown as ChannelView,
+    socket: () => null, request, write: () => {}, report: () => {}, restoreChanged: () => {}, failures,
+  });
+  await owner.restore("session", () => true);
+
+  expect(failures).toHaveBeenLastCalledWith(new Map([[room.id, "installation_mismatch"]]));
+  expect(owner.host(room.id)).toBeUndefined();
+  expect(host.close).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledWith({ type: "host_register", installation: host.installation, room, resumeBinding: undefined });
+});

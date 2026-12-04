@@ -150,13 +150,23 @@ impl RoomNetwork {
         self.register_room(connection, host)
     }
 
-    pub fn restore_room(&mut self, connection: Uuid, policy: RoomState) -> String {
+    pub fn open_room(&mut self, connection: Uuid, policy: RoomState) -> String {
         let host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
-        self.command(connection, json!({"type":"accept_room_installation","roomId":host.policy().id,"installation":host.installation()}));
         self.register_room(connection, host)
     }
 
-    fn register_room(&mut self, connection: Uuid, host: StoredRoomHost) -> String {
+    pub fn take_copy(&mut self, id: &str) -> StoredRoomHost {
+        self.hosts.remove(id).unwrap().host
+    }
+
+    pub fn restore_room(&mut self, connection: Uuid, policy: RoomState) -> String {
+        let host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
+        let accepted = self.command(connection, json!({"type":"accept_room_installation","roomId":host.policy().id,"installation":host.installation()}));
+        assert!(!accepted.events.iter().any(|(_, event)| matches!(event, Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. })));
+        self.register_room(connection, host)
+    }
+
+    pub fn register_room(&mut self, connection: Uuid, host: StoredRoomHost) -> String {
         let id = host.policy().id.clone();
         let summary = host.summary();
         let installation = host.installation();

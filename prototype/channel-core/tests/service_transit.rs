@@ -1184,7 +1184,7 @@ fn hosted_writer_projects_the_confirmed_pair_and_voice_flow_between_participants
         .unwrap();
     net.authority.reserve_hosted_creation(&creation).unwrap();
     policy.id = creation.summary().id.clone();
-    let room = net.restore_room(writer, policy);
+    let room = net.open_room(writer, policy);
     for peer in [a, b] {
         command(
             &mut net,
@@ -1264,7 +1264,7 @@ fn hosted_transit_pair_survives_room_manager_session_expiry_until_revoked() {
         .unwrap();
     net.authority.reserve_hosted_creation(&creation).unwrap();
     policy.id = creation.summary().id.clone();
-    let room = net.restore_room(writer, policy);
+    let room = net.open_room(writer, policy);
     set_preference(&mut net, manager, &room, true);
     let picture = screen(&mut net, source, viewer, &room);
     let direct = pair(&net, viewer, sender);

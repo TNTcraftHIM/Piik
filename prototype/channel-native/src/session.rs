@@ -530,6 +530,7 @@ pub struct HostingDescription {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NativeRoomOpenReason {
+    InstallationMismatch,
     InUse,
     Ambiguous,
 }
@@ -866,6 +867,12 @@ pub struct Hosting {
 }
 
 impl Hosting {
+    fn manages_room(&self, state: &Snapshot, service_admitted: bool, id: &str) -> bool {
+        let service = service_hosts_rooms(service_admitted, state);
+        (service && state.channel.managed_room_ids.iter().any(|room| room == id))
+            || state.channel.rooms.iter().any(|room| room.id == id && (service || room.creator_id == self.identity.1))
+    }
+
     fn forwarding_limit(directory: &std::path::Path) -> Result<Option<u32>> {
         match std::fs::File::open(directory.join("forwarding-limit.json")) {
             Ok(file) => {
@@ -999,6 +1006,22 @@ impl Session {
         }
     }
 
+    fn disconnect_openings(&mut self) {
+        for (_, opening) in self.opening.extract_if(.., |_, opening| match &mut opening.work {
+            // A lost acceptance reply leaves the local restore committed. Its request
+            // cannot be completed by a registration on the replacement connection.
+            OpeningWork::AcceptRestore { .. } => true,
+            OpeningWork::Register { unpublished_copy, .. } => {
+                // The Domain may have accepted the registration before the link closed.
+                *unpublished_copy = false;
+                false
+            }
+            _ => false,
+        }) {
+            opening.fail("disconnected");
+        }
+    }
+
     fn fail_pending_requests(&mut self, code: &str) {
         for request in std::mem::take(&mut self.pending_captures).into_values() {
             request.fail(code.into());
@@ -1127,15 +1150,7 @@ impl Session {
                 if let Some(l) = self.live.as_mut() {
                     l.room.rooms.disconnected();
                 }
-                for opening in self.opening.values_mut() {
-                    if let OpeningWork::Register {
-                        unpublished_copy, ..
-                    } = &mut opening.work
-                    {
-                        // The authority may have accepted registration before the link closed.
-                        *unpublished_copy = false;
-                    }
-                }
+                self.disconnect_openings();
                 self.hosting_unready();
                 self.fail_pending_requests("disconnected");
                 if let Some(live) = &mut self.live {
@@ -1671,12 +1686,16 @@ impl Session {
             let id = opening_id.as_ref().unwrap_or(&request_id);
             if self.live.as_ref().is_some_and(|live| live.room.rooms.contains_key(id)) {
                 if self.hosting.is_none()
-                    && !matches!(code.as_str(), "room_not_in_domain" | "room_creation_restricted" | "room_already_hosted")
+                    && !matches!(code.as_str(), "room_not_in_domain" | "room_creation_restricted" | "room_already_hosted" | "room_installation_mismatch")
                 {
                     bail!("room registration failed: {code}");
                 }
                 eprintln!("Native room registration failed: {id}: {code}");
-                self.live.as_mut().unwrap().room.rooms.remove(id);
+                let live = self.live.as_mut().unwrap();
+                live.room.rooms.remove(id);
+                if code == "room_installation_mismatch" {
+                    live.room_open_failures.insert(id.clone(), NativeRoomOpenReason::InstallationMismatch);
+                }
                 // A rejected registration leaves the saved copy with this host.
                 self.files.retain(|file| &file.id != id || !file.bootstrap);
                 if let Some(opening) = self.opening.remove(id) {
@@ -1760,6 +1779,7 @@ impl Session {
                 })?;
             }
             (ReplyResult::Done, OpeningRoom { work: OpeningWork::AcceptRestore { summary, installation, previous, reply }, .. }) => {
+                let reply = OpeningReply::new(reply._local, reply.result.take(), Some("room_restored_connection_failed"));
                 for (command, id) in self.register_room(summary, installation, previous, false, reply) {
                     write(socket, &command, id.as_deref()).await?;
                 }
@@ -2018,7 +2038,6 @@ impl Session {
                 }
                 let rooms = &mut self.live.as_mut().unwrap().room.rooms;
                 for id in rooms.keys().cloned().collect::<Vec<_>>() {
-                    let seed = self.files.iter().any(|f| f.bootstrap && f.id == id);
                     let request = self
                         .opening
                         .get(&id)
@@ -2026,14 +2045,6 @@ impl Session {
                     rooms.post(&id, false, false, move |host| {
                         let mut writes = Vec::new();
                         if let Some(host) = host {
-                            if seed {
-                                writes.push((
-                                    Command::AdmitRoom {
-                                        room: host.summary(),
-                                    },
-                                    None,
-                                ));
-                            }
                             writes.push((
                                 Command::HostRegister {
                                     installation: host.installation(),
@@ -3007,17 +3018,11 @@ impl Session {
             .zip(self.hosting.as_ref())
             .ok_or("hosting_unavailable")?;
         let snapshot = live.room.snapshot.borrow();
-        let unavailable = snapshot.iter().flat_map(|state| {
-            let service_hosts_room = service_hosts_rooms(self.service_admission.is_some(), state);
-            state.channel.rooms.iter().filter(move |room| {
-                (service_hosts_room || room.creator_id == hosting.identity.1)
-                    && !live.room.rooms.contains_key(&room.id)
-            })
-        })
-            .filter_map(|room| Some(UnavailableRoom {
-                room_id: room.id.clone(),
-                reason: *live.room_open_failures.get(&room.id)?,
+        let unavailable = live.room_open_failures.iter()
+            .filter(|(id, _)| !live.room.rooms.contains_key(*id) && snapshot.as_ref().is_some_and(|state| {
+                hosting.manages_room(state, self.service_admission.is_some(), id)
             }))
+            .map(|(id, reason)| UnavailableRoom { room_id: id.clone(), reason: *reason })
             .collect();
         Ok(HostingDescription {
             unavailable,
@@ -3195,11 +3200,9 @@ impl Session {
                 if target.room_id != id {
                     bail!("backup_room_mismatch")
                 }
-                if !live
-                    .room
-                    .rooms
-                    .get(&id)
-                    .is_some_and(|s| s.creator_id() == target.creator)
+                // The existing-room HTTP route checks the creator before supplying its acceptance callback.
+                // A refused registration may already have released the local slot.
+                if !live.room.rooms.get(&id).map_or(request.accept_installation.is_some(), |slot| slot.creator_id() == target.creator)
                 {
                     bail!("room_unavailable")
                 }
@@ -3242,13 +3245,10 @@ impl Session {
                     bail!("room_unavailable")
                 }
                 let previous = if let Some(room) = host {
-                    let bound = room.binding().ok_or_else(|| anyhow!("room_unavailable"))?;
+                    let bound = room.binding();
                     room.replace(&request.snapshot.room, identity)?;
-                    Some(bound)
+                    bound
                 } else {
-                    if request.existing.is_some() {
-                        bail!("room_unavailable")
-                    }
                     let existing = stored_rooms(&directory)?
                         .remove(&target)
                         .transpose()
@@ -3266,7 +3266,7 @@ impl Session {
                 let room = host.as_ref().unwrap();
                 let installation = room.installation();
                 if let Some(accept) = request.accept_installation {
-                    accept(&target, installation).map_err(anyhow::Error::msg)?;
+                    accept(&target, installation).map_err(|_| anyhow!("room_restore_acceptance_unconfirmed"))?;
                 }
                 Ok((room.summary(), installation, previous, room.snapshot_source().0))
             })();
@@ -3279,7 +3279,7 @@ impl Session {
                         let reply = OpeningReply::new(
                             local,
                             answer.take(),
-                            Some("room_restored_connection_failed"),
+                            Some(if creator_socket { "room_restore_acceptance_unconfirmed" } else { "room_restored_connection_failed" }),
                         );
                         if !ctx.connected {
                             reply.finish(Err("hosting_unavailable".into()));
@@ -3380,14 +3380,9 @@ impl Session {
             }
         }
         if let Some(live) = &mut self.live {
-            let service_hosts_room = service_hosts_rooms(self.service_admission.is_some(), &state);
-            live.room_open_failures.retain(|id, _| {
-                self.hosting.as_ref().is_some_and(|hosting| {
-                    state.channel.rooms.iter().any(|room| {
-                        &room.id == id && (service_hosts_room || room.creator_id == hosting.identity.1)
-                    })
-                })
-            });
+            live.room_open_failures.retain(|id, _| self.hosting.as_ref().is_some_and(|hosting| {
+                hosting.manages_room(&state, self.service_admission.is_some(), id)
+            }));
             live.room.rooms.retain(|id, room| {
                 room.binding().is_none()
                     || state.channel.rooms.iter().any(|summary| &summary.id == id)

@@ -121,10 +121,10 @@ mod tests {
         state["roomCreationPolicy"] = json!("owner_only");
         state["hostingMode"] = json!("hosted");
         state["askUnnamedMemberName"] = json!(true);
-        state["hostedRooms"]["studio"] = json!({
+        state["hostedRooms"]["studio"] = json!({"installation":null, "summary":{
             "id":"studio", "name":"Studio", "icon":"couch", "creatorId":state["ownerId"],
             "access":"private", "hidden":true, "hasPassword":false, "voiceBitrate":64000, "relayCapacity":2
-        });
+        }});
         store.connection.execute(HEADER, [header.to_string()]).unwrap();
         assert_eq!(serde_json::to_value(store.load().unwrap().unwrap()).unwrap(), header);
         for field in ["roomCreationPolicy", "hostingMode", "askUnnamedMemberName", "futurePolicy", "futureRoomPolicy"] {
@@ -132,7 +132,7 @@ mod tests {
             let state = &mut invalid["state"];
             match field {
                 "futurePolicy" => state[field] = json!(true),
-                "futureRoomPolicy" => state["hostedRooms"]["studio"][field] = json!(true),
+                "futureRoomPolicy" => state["hostedRooms"]["studio"]["summary"][field] = json!(true),
                 _ => { state.as_object_mut().unwrap().remove(field).unwrap(); }
             }
             let body = invalid.to_string();

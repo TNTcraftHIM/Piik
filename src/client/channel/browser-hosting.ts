@@ -168,7 +168,7 @@ export class BrowserHosting {
         if (this.rooms.get(id) !== hosted) continue;
         this.rooms.delete(id);
         await hosted.host.close();
-        if (error.message === "room_installation_mismatch") this.fail(id, roomOpenFailure(error));
+        if (error.message === "room_installation_mismatch") this.fail(id, "installation_mismatch");
       }
     }
     if (!current()) return;
