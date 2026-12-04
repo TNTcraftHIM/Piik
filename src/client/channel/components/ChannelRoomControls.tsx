@@ -351,7 +351,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
       if (value) void channel.attachments.limits().then(limits => { if (current) setFileLimits(limits); }).catch(() => {});
     });
     return () => { current = false; };
-  }, [task, room.id, can(room, "manage"), room.delivery?.bindingId, channel.sessionId, channel.appConnected, channel.connection, channel.roomBackupAvailable, channel.attachments]);
+  }, [task, room.id, can(room, "manage"), room.available, room.delivery?.bindingId, channel.sessionId, channel.appConnected, channel.connection, channel.roomBackupAvailable, channel.attachments]);
   const connected = channel.connection === "connected";
   const site = channel.state?.channel;
   const serverHosted = site?.hostingMode === "hosted";
@@ -464,18 +464,18 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
               onConfirm={() => { void historyAction.run(() => channel.purgeRoomHistory(room.id)); }} />}
             <ChannelSettingsError error={historyAction.error} />
           </div>}
-          {can(room, "manage") && backupAvailable && <section className="c3-backup-controls">
+          {can(room, "manage") && backupAvailable && room.available && <section className="c3-backup-controls">
             <label className="c3-check"><input type="checkbox" checked={includeFiles} disabled={!available || working}
               onChange={event => setIncludeFiles(event.target.checked)} />{t("room.backup.includeFiles")}</label>
             <p>{t("room.backup.fileScope")}</p>
             {fileLimits && <p>{t("room.backup.fileLimits", { count: String(fileLimits.maxRetainedFiles), size: fileSize(fileLimits.maxRetainedBytes) })}</p>}
           </section>}
-          {can(room, "manage") && backupAvailable && <RoomCopyExport channel={channel} roomId={room.id} includeFiles={includeFiles}
+          {can(room, "manage") && backupAvailable && room.available && <RoomCopyExport channel={channel} roomId={room.id} includeFiles={includeFiles}
             disabled={!available || busy || removing} busy={backupBusy} />}
           {can(room, "manage") && backupAvailable && <h3>{t("room.backup.title")}</h3>}
           {can(room, "manage") && backupAvailable && inviteOnly && <p>{t("room.backup.inviteOnlyNote")}</p>}
-          {can(room, "manage") && <BackupControls onClose={formResult.close} available={backupAvailable} disabled={!available || busy || removing || !backupAvailable}
-            busy={backupBusy} onExport={signal => channel.exportRoomBackup(room.id, includeFiles, signal)}
+          {can(room, "manage") && <BackupControls onClose={formResult.close} available={backupAvailable} disabled={!connected || busy || removing || !backupAvailable}
+            busy={backupBusy} onExport={room.available ? signal => channel.exportRoomBackup(room.id, includeFiles, signal) : undefined}
             onRestore={file => formResult.submit(room.name, () => channel.restoreRoomBackup(file, room.id),
               result => result.cached ? "channel.backupControls.roomRestored" : "channel.backupControls.roomRestoredWithoutFiles")} onRestoreCommitted={() => setDraft({})} />}
         </section>}

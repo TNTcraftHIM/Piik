@@ -19386,6 +19386,25 @@ test("hosted room archives use the room creator credential independently of App 
     expect(fetch.mock.calls[1][0]).toBe("/prototype/channel/rooms/first/backup");
     expect(fetch.mock.calls[1][1].method).toBe("PUT");
     expect(fetch.mock.calls[1][1].body).toBe(writerArchive);
+    // The site keeps the data of a room that is not live. Its creator's restore reaches the site, and the room
+    // returns under whichever session the site runs; a snapshot needs the live room.
+    const live = state.channel.rooms[0];
+    state.channel.rooms[0] = { ...live, available: false, delivery: undefined };
+    socket.receive({ type: "state", state });
+    expect(await session.roomBackupAvailable("first")).toBe(true);
+    await expect(session.exportRoomBackup("first", false)).rejects.toThrow("room_unavailable");
+    fetch.mockResolvedValueOnce(Response.json({ room: live }));
+    vi.spyOn(backupArchive, "prepareHostedRoomArchive").mockResolvedValueOnce({ metadata, archive: writerArchive, contents: new Map() });
+    const sent = socket.sent.length;
+    const restoring = page.channel.restoreRoomBackup(participantArchive, "first");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    expect(fetch.mock.calls[2][0]).toBe("/prototype/channel/rooms/first/backup");
+    state.channel.rooms[0] = { ...live, delivery: { hostSessionId: crypto.randomUUID(), bindingId: crypto.randomUUID() } };
+    socket.receive({ type: "state", state });
+    const browse = () => socket.sent.slice(sent).find(command => command.type === "browse" && command.roomId === "first");
+    await vi.waitFor(() => expect(browse()).toBeDefined());
+    socket.receive({ type: "reply", requestId: browse()!.requestId, result: { type: "done" } });
+    await expect(restoring).resolves.toMatchObject({ roomId: "first" });
     state.channel.rooms[0].creatorId = "another-creator";
     for (const ownerId of ["another-user", "self"]) {
       state.channel.ownerId = ownerId;
@@ -19393,7 +19412,7 @@ test("hosted room archives use the room creator credential independently of App 
       expect(await session.roomBackupAvailable("first")).toBe(false);
       await expect(session.exportRoomBackup("first", false)).rejects.toThrow("room_host_unavailable");
     }
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(3);
   } finally { await page.close(); }
 });
 
