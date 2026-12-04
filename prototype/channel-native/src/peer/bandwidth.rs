@@ -180,7 +180,7 @@ impl Driver {
                         }
                     })
                     .collect::<Vec<_>>();
-                #[cfg(all(windows, feature = "av1-picture-trial"))]
+                #[cfg(all(windows, feature = "capture"))]
                 {
                     // Price the unstarted picture using the existing optional-media allocator.
                     // Use the incumbent Output ID for preflight only. No worker is acquired here.
@@ -288,7 +288,7 @@ impl Driver {
 
     pub(super) async fn reconcile_encodings(&mut self) {
         let plans = self.bandwidth_plans(Instant::now());
-        #[cfg(all(windows,feature="av1-picture-trial"))]
+        #[cfg(all(windows,feature="capture"))]
         self.update_pictures(&plans).await;
         let mut failed = Vec::new();
         for (id, pair) in &self.pairs {
