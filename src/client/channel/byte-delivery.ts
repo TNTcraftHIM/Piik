@@ -93,8 +93,10 @@ export class ByteDelivery {
     this.invoke(runtime, core => core.start_download(JSON.stringify(key)));
   }
   cancelDownload(key: ChannelFileKey): void { this.current(core => core.cancel_download(JSON.stringify(key))); }
-  written(key: ChannelFileKey, offset: number, length: number): void {
-    this.current(core => core.written(JSON.stringify(key), BigInt(offset), length));
+  async written(key: ChannelFileKey, offset: number, length: number): Promise<void> {
+    const runtime = await this.runtime;
+    if (!runtime || !this.live(runtime)) throw new Error("disconnected");
+    this.invoke(runtime, core => core.written(JSON.stringify(key), BigInt(offset), length));
   }
 
   reset(): void {
