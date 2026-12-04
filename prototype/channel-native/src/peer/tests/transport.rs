@@ -2468,3 +2468,33 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn peer_stats_confirm_feedback_without_replacing_the_twcc_rate() -> Result<()> {
+    let (runtime, _) = Runtime::fixed_loopback()?;
+    let (events, _received) = mpsc::channel(16);
+    let (_demand, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired_bps: Some(0) });
+    let (transport, bandwidth) = runtime.add(Uuid::new_v4(), None, events, Arc::default(),
+        Arc::new(AtomicU8::new(PeerState::New as u8)), demand, Arc::default(), &[]).await?;
+    transport.call(move |engine| {
+        let twcc = |rate| RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
+            estimate: Bitrate::bps(rate), can_probe: true,
+        });
+        let stats = |loss| RtcEvent::PeerStats(PeerStats {
+            timestamp: Instant::now(), peer_bytes_rx: 0, peer_bytes_tx: 0, bytes_rx: 0, bytes_tx: 0,
+            bwe_tx: Some(Bitrate::bps(1_650_000)), egress_loss_fraction: loss,
+            ingress_loss_fraction: None, rtt: None, selected_candidate_pair: None,
+        });
+        assert_eq!(*bandwidth.borrow(), Estimate::Startup(300_000.0));
+        engine.event(twcc(1_700_000));
+        engine.event(stats(None));
+        assert_eq!(*bandwidth.borrow(), Estimate::Startup(1_700_000.0));
+        engine.event(stats(Some(0.0)));
+        assert_eq!(*bandwidth.borrow(), Estimate::Feedback(1_700_000.0));
+        engine.event(twcc(500_000));
+        engine.event(stats(Some(0.0)));
+        assert_eq!(*bandwidth.borrow(), Estimate::Feedback(500_000.0));
+        assert_eq!(engine.peer_stats.as_ref().unwrap().bwe_tx, Some(Bitrate::bps(1_650_000)));
+        Ok(())
+    }).await
+}

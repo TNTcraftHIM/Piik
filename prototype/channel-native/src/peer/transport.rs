@@ -973,6 +973,8 @@ impl Runtime {
             .set_ice_lite(local_input)
             .set_rtp_mode(true)
             .enable_bwe(Some(Bitrate::bps(300_000)))
+            // Allocation follows reported TWCC changes; peer statistics remain diagnostic.
+            .set_bwe_smoothing(false)
             // Forwarding awaits a source clock; use video's report cadence for audio too.
             .set_rtcp_report_interval_audio(Duration::from_secs(1))
             .set_stats_interval(Some(Duration::from_millis(500)))
@@ -2466,13 +2468,10 @@ impl Engine {
                 // Recheck continuing selected-path errors on the existing SDK observation.
                 // An address still assigned during a route outage can disappear later.
                 self.check_source();
-                if stats.egress_loss_fraction.is_some() {
+                if !self.reported && stats.egress_loss_fraction.is_some() {
                     self.reported = true;
+                    self.publish_estimate();
                 }
-                if let Some(bps) = stats.bwe_tx {
-                    self.estimate = bps.as_f64();
-                }
-                self.publish_estimate();
             }
             RtcEvent::MediaIngressStats(stats) => {
                 if self.active_ingress(&stats) {
