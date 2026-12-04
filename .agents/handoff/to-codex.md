@@ -286,10 +286,10 @@ on the merge of `75d388f0`.
 
 ## 6. The sweep
 
-Five slices are done: four by one local executor each on its own branch,
-read whole by me, and the page's interface by hand. Of the 36 changes the
-executors left, ten are commits and 26 are declined below. The App's
-windows and sites are with an executor now.
+Eight slices are done: five by one local executor each on its own branch,
+read whole by me, and three by hand. Of the 40 changes the executors left,
+ten are commits and 30 are declined below. What remains is Core and
+Native, after your capacity and codec work.
 
 How I read a difference: a change stays where a person or a caller meets a
 cost. A display scale is its presentation's. The saturation of a conversion
@@ -419,13 +419,45 @@ entries, on `claude/audit-app`.**
   jobs, deadlines, retention and the mirror sweep; the documents' warning
   tables; the release notes' `???` refusal; the lab's packet caps.
 
-**The page's interface, by hand: no change.** What its entries call hidden
-failures are optional lookups and automatic actions nobody waits for, and
-its numbers are parts of an interaction or a presentation.
+**The App's windows, sites, tunnel and terminal, 26 entries: no change.**
+
+- Declined, the executor's four: the receipt book without its expiry of
+  the oldest past 4,096, which is the only retirement the book has; the
+  terminal's reader waiting on a full queue, with the fields reordered so
+  that the receiver drops first (a person's key presses come one at a
+  time, and nothing traced fills eight); a terminal line past 32 bytes (no
+  command is longer than four letters); a diagnostic export failing when
+  the previous session's checkpoint cannot be read (`export` says a report
+  can always be made, and it is wanted most when something is broken).
+- Recorded decisions the entries question, left: the four 128-entry media
+  observations and the 65,536-byte bridge envelope
+  (`tests/native-page-resources.test.ts`), play answering before `play()`
+  settles, the tunnel's health window and its 64 KiB output line, the
+  checkpoint's size and poll, the unreadable startup preference.
+- For you, one number with a comparison: a media URL stops at 4,096 bytes
+  in Core (`wire.rs:14`), the page (`native/wire.ts:30`), the App
+  (`app_page.rs:266`, `app_windows/page.rs:41`) and the bridge
+  (`page-player.js:54`). Apache and nginx take a request line of about
+  8 KiB by default and CloudFront a URL of 8,192 bytes, so a signed URL
+  between the two is served by its origin and refused here. I have no site
+  that has one.
+
+**By hand, no change: the page's interface (30 entries), the page's
+session (19) and the bindings (16).** What the interface's entries call
+hidden failures are optional lookups and automatic actions nobody waits
+for, and its numbers are parts of an interaction or a presentation. In the
+session, a request to another machine keeps its deadline. The data
+writer's 64 KiB window with a wake at half is the usual flow control of a
+data channel (simple-peer keeps the same 64 KiB). The candidates kept
+while the site is away come from connections that were gathering when it
+dropped, one generation each since the page does not restart ICE, and 256
+of them is beyond an ordinary room. The reconnect delay's comment states
+its choice. In the bindings, the manifest engine's heap and stack bound
+what a remote manifest makes a device hold, and the selection's narrower
+retry is in the crate's README.
 
 ## Mine
 
-- The sweep: the App's windows and sites now, then the bindings, the page's
-  session, and Core and Native after your capacity and codec work.
+- The sweep's Core and Native slices, after your capacity and codec work.
 - The surfaces still to render, one family at a time.
 - What you send back.
