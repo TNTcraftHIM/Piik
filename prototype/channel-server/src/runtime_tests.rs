@@ -4082,3 +4082,61 @@ fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     drop(in_flight);
     assert_eq!(slow.budget.available_permits(), 2 * size);
 }
+
+#[test]
+fn creator_installation_is_confirmed_after_checkpoint_and_reopens() {
+    use piik_channel_core::{host::RoomSummary, RoomBackup, StoredRoomHost};
+
+    let dir = tempfile::tempdir().unwrap();
+    let open = || Domain::open(dir.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let site = open();
+    let domain_id = site.identity().0;
+    let path = dir.path().join("host.sqlite");
+    let (room, installation) = {
+        let mut hub = site.hub.lock().unwrap();
+        let mut owner = Endpoint::join(&mut hub, "owner");
+        owner.request(&mut hub, json!({"type":"create_room","requestId":"new",
+            "room":{"name":"Temporary room","icon":"couch","access":"public","hidden":false}}));
+        let summary: RoomSummary = serde_json::from_value(owner.drain().into_iter()
+            .find(|v| v["requestId"] == "new").unwrap()["result"]["room"].clone()).unwrap();
+        let mut host = StoredRoomHost::create(&path, summary.new_policy(None, None, None).unwrap()).unwrap();
+        owner.request(&mut hub, json!({"type":"host_register","room":host.summary(),"installation":host.installation()}));
+        let original_binding = stored_turn(&mut hub, &mut owner, &mut host);
+        owner.drain();
+        let old = host.installation();
+        let backup = RoomBackup::snapshot_readonly(&path, &dir.path().join("snapshot.sqlite"),
+            domain_id, &summary.id, owner.user, None, || false).unwrap();
+        host.replace(&backup).unwrap();
+        let current = host.installation();
+        assert_ne!(current, old);
+
+        let db = rusqlite::Connection::open(dir.path().join("channel.sqlite")).unwrap();
+        db.execute_batch("CREATE TRIGGER reject_install BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+        let acceptance = json!({"type":"accept_room_installation","roomId":summary.id,"installation":current,"requestId":"accept"});
+        owner.request(&mut hub, acceptance.clone());
+        let rejected = owner.drain();
+        assert!(rejected.iter().any(|v| v["requestId"] == "accept" && v["result"]["code"] == "storage_failed"));
+        assert!(!rejected.iter().any(|v| matches!(v["type"].as_str(), Some("host_bound" | "state" | "host_input"))));
+        let checkpoint = |hub: &Hub| serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap()
+            ["state"]["hostedRooms"][&summary.id]["installation"].clone();
+        assert_eq!(checkpoint(&hub), json!(old));
+        db.execute_batch("DROP TRIGGER reject_install").unwrap();
+        owner.request(&mut hub, acceptance);
+        assert!(owner.drain().iter().any(|v| v["requestId"] == "accept" && v["result"]["type"] == "done"));
+        assert_eq!(checkpoint(&hub), json!(current));
+        owner.request(&mut hub, json!({"type":"host_register","room":host.summary(),"installation":current}));
+        assert_ne!(stored_turn(&mut hub, &mut owner, &mut host), original_binding);
+        (summary.id, current)
+    };
+    drop(site);
+    let site = open();
+    let mut hub = site.hub.lock().unwrap();
+    let mut owner = Endpoint::join(&mut hub, "owner");
+    let mut reopened = StoredRoomHost::open(&path).unwrap();
+    assert_eq!(reopened.policy().id, room);
+    assert_eq!(reopened.installation(), installation);
+    owner.request(&mut hub, json!({"type":"host_register","room":reopened.summary(),"installation":reopened.installation()}));
+    stored_turn(&mut hub, &mut owner, &mut reopened);
+    assert!(owner.drain().iter().any(|v| v["type"] == "state" &&
+        v["state"]["channel"]["rooms"].as_array().unwrap().iter().any(|r| r["id"] == room && r["available"] == true)));
+}
