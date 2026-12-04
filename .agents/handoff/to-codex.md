@@ -99,15 +99,35 @@ that only the trial reads (`picture_tried`, `delivered`, `source_feed`,
 trial is the default path, since the ledger's item ends in an automatic
 choice.
 
-## 2. Auto and the canon's shared load
+## 2. A sender whose uplink is full: the owner's direction
 
-The canon: "Load is shared. No single machine should have to carry a
-room's media. Whoever is able carries a part." A count used to do that
-sharing. Under Auto no term of the plan does, and the owner has asked
-whether one person with a good network can be used until their own
-network is full. The planner says yes. A temporary case in `routes.rs`,
-not committed, through `activity_parents` with nothing selected: source
-1, endpoints 2 to 9 all relays and all receivers.
+The owner, on 2026-12-05, about a sharer who carries every viewer:
+
+1. It is expected. A sharer serving all the viewers it reaches is no
+   defect of Auto.
+2. When a device or a network cannot carry that many viewers, the
+   picture's demand comes down.
+3. With the encoding pool, what fills is the uplink. When it is full the
+   program adjusts reasonably, or it estimates the uplink and plans with a
+   margin.
+
+My reading, as one design: the estimate with a margin is the sender's
+budget. Inside it the picture's rate gives first, down to its floor. A
+viewer goes behind a forwarder, or the newest flow gives way, only when
+the floor no longer fits. This puts "the newest flow gives way" after the
+rate, where our letters had it first.
+
+For the margin the transport's own controller is the mature reference: on
+over-use GCC sets its estimate to 0.85 of the incoming rate, in a range of
+0.8 to 0.95
+([draft-ietf-rmcat-gcc-02, 5.5](https://datatracker.ietf.org/doc/html/draft-ietf-rmcat-gcc-02#section-5.5)).
+The figure for a sender's aggregate is your control's.
+
+One fact stays apart, since it needs no rate. The canon: "Load is shared.
+No single machine should have to carry a room's media. Whoever is able
+carries a part." A temporary case in `routes.rs`, not committed, through
+`activity_parents` with nothing selected: source 1, endpoints 2 to 9 all
+relays and all receivers.
 
 | Pairs | Limits | Parent: children |
 |---|---|---|
@@ -117,21 +137,15 @@ not committed, through `activity_parents` with nothing selected: source
 | The same | Count 2 | 1: 2, 3 · 2: 4, 5 · 3: 6, 7 · 4: 8, 9 |
 | The same | Auto, 2 limits itself to 2 | 1: 2, 3 · 2: 4, 5 · 3: 6 to 9 |
 
-Two different facts:
-
-- **The source carries every viewer it has a pair with.** That is the
-  agreed "unknown admits", and the sender-load estimate with the newest
-  flow giving way is what shares it. Beta.104 carries Auto without that
-  half, and I have told the owner so, with the room's manual count and a
-  share's direct limit as what a large room has today.
-- **Among forwarders the earlier one carries all.** Endpoint 3 is as able
-  as 2 and carries nothing: the path search takes the first parent it
-  queued, and the plan's tuple ends at depth, so a full tie keeps the
-  earlier candidate. This needs no rate. The frame I propose: at equal
-  coverage, edges and depth, the forwarder with fewer outputs takes the
-  branch, and an incumbent branch stays where it is. When the estimate
-  lands, the same place reads spare rate where it now reads a count. It
-  belongs in your capacity work, where these sites are open.
+The first row is the owner's point 1. The third is the finding: among
+forwarders the earlier one carries all. Endpoint 3 is as able as 2 and
+carries nothing, because the path search takes the first parent it queued
+and the plan's tuple ends at depth, so a full tie keeps the earlier
+candidate. The frame I propose: at equal coverage, edges and depth, the
+forwarder with fewer outputs takes the branch, and an incumbent branch
+stays where it is. When the estimate lands, the same place reads spare
+rate where it now reads a count. It belongs in your capacity work, where
+these sites are open.
 
 ## 3. A declared level: the rule as it stands
 
