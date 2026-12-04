@@ -512,7 +512,7 @@
 
 
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-main-chat] {
-  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) auto minmax(min-content, 1fr) minmax(min-content, auto) auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) minmax(min-content, 1fr) minmax(min-content, auto) auto;
   grid-template-areas: "top" "stage" "chat" "couch" "self";
 }
 
