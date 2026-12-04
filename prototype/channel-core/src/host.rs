@@ -253,6 +253,16 @@ pub struct HostInput {
     pub action: HostAction,
 }
 
+impl HostInput {
+    pub fn unsupported_rejection(&self, room_id: &str) -> Option<Command> {
+        self.action.is_unsupported().then(|| Command::HostUnsupported {
+            room_id: room_id.to_owned(),
+            binding_id: self.binding_id,
+            revision: self.revision,
+        })
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(
     tag = "type",
