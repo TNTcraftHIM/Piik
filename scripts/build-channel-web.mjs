@@ -29,6 +29,7 @@ export function buildChannelWeb(root, { version, revision, cargoTarget }) {
   for (const args of [
     [join(root, 'prototype', 'channel-browser', 'build.mjs')],
     [join(root, 'node_modules', 'vite', 'bin', 'vite.js'), 'build'],
+    [join(root, 'site', 'docs', 'build.mjs'), join(output, 'docs')],
   ]) {
     const result = spawnSync(process.execPath, args, { cwd: root, env, stdio: 'inherit', windowsHide: true });
     if (result.error) throw result.error;

@@ -118,14 +118,14 @@ export type ShareStartAction = {
 };
 
 /** A row and its tile use the same source controls, bound to that share's identity. */
-export function ChannelShareControl({ channel, roomId, target, title, displayTitle, row = false, another = false, failed = false,
+export function ChannelShareControl({ channel, roomId, target, title, displayTitle, row = false, failed = false,
   compact = false, variant, stopAction, publicationActions, compactCaption, disabled, openRequested,
-  onPickerRequestHandled, onWatch, startAction, onExternal, screenTitleFor }: {
+  pickerSource, onPickerRequestHandled, onWatch, startAction, onExternal, screenTitleFor }: {
   channel: ChannelController; roomId: string; target?: SourceTarget; title?: string; displayTitle?: ShareDisplayTitle;
-  row?: boolean; another?: boolean; failed?: boolean;
+  row?: boolean; failed?: boolean;
   compact?: boolean; variant?: "split"; publicationActions?: PublicationActions; compactCaption?: boolean; disabled: boolean;
   stopAction?: { run(): Promise<void>; busy: boolean; disabled: boolean };
-  openRequested?: boolean; onPickerRequestHandled?(): void;
+  openRequested?: boolean; pickerSource?: React.RefObject<HTMLButtonElement | null>; onPickerRequestHandled?(): void;
   onWatch(target: SourceTarget, onOtherSources?: () => void): void;
   onExternal?(target: SourceTarget): void;
   screenTitleFor?(id: string): string | undefined;
@@ -212,14 +212,16 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const directLimit = settingsOpen && sharing?.kind === "screen" ? <ScreenDirectLimit key={sharing.id} sharing={sharing} channel={channel}
     roomLimit={room?.relayCapacity ?? DEFAULT_RELAY_CAPACITY} disabled={disabled || busy} /> : undefined;
   const switchSource = !!(sharing || watching);
-  const label = t(switchSource ? "host.switchSource" : another ? "host.shareAnother" : "host.start");
+  const label = t(switchSource ? "host.switchSource" : "host.start");
   const sourceTitle = switchSource && title ? t("screen.switchNamedSource", { title }) : sharing && roomName
     ? t("screen.switchRoomSource", { room: roomName })
     : label;
   // The inner grid scrolls independently, so its clipped outer scrollHeight cannot size placement.
   const sourceButton = useCallback(() => trigger.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]'), []);
-  const panelRef = useAnchoredPopover(trigger, panel, { side: "viewport", maxHeight: 560, returnFocus: sourceButton });
-  const split = variant === "split" && !row && !another && !target;
+  const openedFrom = useRef<HTMLButtonElement | null>(null);
+  const returnPickerFocus = useCallback(() => openedFrom.current?.checkVisibility() ? openedFrom.current : sourceButton(), [sourceButton]);
+  const panelRef = useAnchoredPopover(trigger, panel, { side: "viewport", maxHeight: 560, returnFocus: returnPickerFocus });
+  const split = variant === "split" && !row && !target;
   const settingsPanelRef = useAnchoredPopover(split ? splitTrigger : settingsTrigger, settingsPanel, { maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
   const closePicker = useCallback(() => panel.current?.hidePopover(), []);
   const close = useCallback(() => { closePicker(); settingsPanel.current?.hidePopover(); }, [closePicker]);
@@ -261,7 +263,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   useLayoutEffect(() => { close(); chooser.current = null; }, [roomId, target?.kind, target?.id, disabled, close]);
   useEffect(() => {
     if ((!openRequested && !otherSourcesRequested) || !panel.current) return;
-    const source = sourceButton();
+    const stage = pickerSource?.current;
+    openedFrom.current = openRequested && stage?.isConnected ? stage : null;
+    const source = returnPickerFocus();
     if (canOpenSourcePicker && source) {
       if (!target) chooser.current = { kind: "add", id: crypto.randomUUID() };
       source.scrollIntoView({ block: "nearest" });
@@ -269,7 +273,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     }
     if (openRequested) onPickerRequestHandled?.();
     if (otherSourcesRequested) setOtherSourcesRequested(false);
-  }, [openRequested, otherSourcesRequested, canOpenSourcePicker, onPickerRequestHandled, sourceButton, target]);
+  }, [openRequested, otherSourcesRequested, canOpenSourcePicker, onPickerRequestHandled, pickerSource, returnPickerFocus, target]);
   const openWatchSource = () => {
     if (!actionTarget) return;
     close();
@@ -317,18 +321,18 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     <ShareRowTitle title={title} /><ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(target)} />
   </div>;
   if (target && !row && !sharing && !watching) return null;
-  const hasSettings = !another && (!watching || !!sharing || pageWatch);
+  const hasSettings = !watching || !!sharing || pageWatch;
   const liveRow = row && switchSource;
-  const actionTone = switchSource || another || target ? undefined : "primary";
+  const actionTone = switchSource || target ? undefined : "primary";
   const tonal = split && !actionTone ? " is-tonal" : "";
   const commitLabel = actionTarget?.kind === "add" ? "screen.startingShare" : "screen.switchingSource";
   const cancelLabel = preparation ? "host.capture.cancelPreparation" : "common.cancel";
-  const sourcePickerButton = <Btn icon={switchSource ? "switchSource" : another ? "plus" : "cast"} title={{ text: sourceTitle }} cap={compact || liveRow ? undefined : { text: label }}
+  const sourcePickerButton = <Btn icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceTitle }} cap={compact || liveRow ? undefined : { text: label }}
       className={split ? "is-split-main" + tonal : undefined} size="compact" tone={actionTone} quiet={!split && compact}
-      hint={switchSource ? "hint-switch-source" : another ? undefined : "hint-share-start"} textTooltip={another}
+      hint={switchSource ? "hint-switch-source" : "hint-share-start"}
       disabled={!canOpenSourcePicker} busy={sourcePending} expanded={directWatch ? undefined : open}
       hasPopup="dialog" controls={directWatch ? undefined : id} popoverTarget={directWatch ? undefined : id}
-      onClick={directWatch ? openWatchSource : !target ? () => { chooser.current = { kind: "add", id: crypto.randomUUID() }; } : undefined} />;
+      onClick={directWatch ? openWatchSource : !target ? () => { openedFrom.current = null; chooser.current = { kind: "add", id: crypto.randomUUID() }; } : undefined} />;
   const cancelButton = <Btn icon="x" title={cancelLabel}
       cap={compact || (split && captureRequest) ? undefined : cancelLabel} size="compact" quiet={!split}
       className={split ? (captureRequest ? "is-split-more" : "is-split-main") : undefined}

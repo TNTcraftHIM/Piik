@@ -113,7 +113,7 @@ impl NativeService {
                     Some((session, acknowledged)) = admitted.recv() => {
                         // Only this owned Native Welcome supplies the service identity.
                         // Its actual socket retirement clears registration in Domain.
-                        if service_domain.register_service(session, transit) { let _ = acknowledged.send(()); }
+                        if service_domain.register_service(session, transit).await { let _ = acknowledged.send(()); }
                     }
                 }
             }

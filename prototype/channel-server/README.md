@@ -299,6 +299,7 @@ compatibility at discovery, before approval. See [versioning](../../docs/standar
 Build the frontend and start it:
 
 ```powershell
+npm ci --prefix site/docs
 npm run build:web
 $env:PIIK_CHANNEL_APP_WEB_DIR = (Resolve-Path build/channel-web).Path
 $env:PIIK_CHANNEL_CLOUDFLARED = "cloudflared"

@@ -10,7 +10,7 @@ export function ChannelDiagnosisHelp({ diagnosis, details }: {
   const { lang, t } = useCopy();
   const guide = diagnosisGuide(diagnosis.topic, lang);
   return <div className="c3-diagnosis-help">
-    <a href={guide.fallback} target="_blank" rel="noopener noreferrer">
+    <a href={guide} target="_blank" rel="noopener noreferrer">
       <Glyph name="book" size={16} />{t("diagnosis.guide")}
     </a>
     {!!details?.length && <details>

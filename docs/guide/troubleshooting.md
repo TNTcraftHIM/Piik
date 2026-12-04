@@ -4,28 +4,35 @@ outline: 2
 
 # Troubleshooting
 
-These instructions cover the 3.0 internal test. For the public release, see the [published guide](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/troubleshooting.md).
-
 English · [简体中文](./troubleshooting.zh-CN.md) · [Documentation](./README.md)
 
-Find the symptom that matches what you see. If the problem continues, [save a diagnostic report](#reporting-a-problem).
+These instructions cover the 3.0 internal test. For the public release, see the [published guide](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/troubleshooting.md).
 
 ## Common problems
 
-Start at the first thing that fails:
+<div class="guide-task-index">
 
-| What you see | Check first |
-| --- | --- |
-| App does not open, or invitation will not load | [App and room entry](#opening-app-and-joining-a-room). |
-| Chat or history does not load | [Site connection and room hosting](#chat-or-history-will-not-load). |
-| An attachment is visible but cannot be opened or downloaded | [File availability and delivery](#an-attachment-will-not-open-or-download). |
-| Source picker is missing or sharing will not start | [Source and capture checks](#starting-a-share). |
-| Page opens, but the picture will not connect | [Media connection](#when-video-will-not-connect). |
-| Picture blurs or stutters | [Picture quality](#picture-blurs-stutters-or-stops). |
-| Phone fullscreen or playback controls are missing | [Fullscreen and controls](#fullscreen-or-playback-after-sleep). |
-| Picture works, but no game/movie sound | [Source sound](#picture-but-no-source-sound). |
-| Cannot hear a friend, or cannot use the microphone | [Room voice](#cannot-hear-someone-speaking) and [permissions](#microphone-or-remote-controls-are-unavailable). |
-| Gamepad does not respond | [Gamepad checks](#gamepads). |
+- [App or invitation will not open](#opening-app-and-joining-a-room)
+- [No picture after joining](#when-video-will-not-connect)
+- [Cannot select or share a screen](#starting-a-share)
+- [Picture but no game sound](#picture-but-no-source-sound)
+- [Picture blurs or stutters](#picture-blurs-stutters-or-stops)
+- [Cannot hear a friend](#cannot-hear-someone-speaking)
+
+</div>
+
+<details>
+<summary>Other problems</summary>
+
+- [Chat history will not load](#chat-or-history-will-not-load)
+- [An attachment will not open](#an-attachment-will-not-open-or-download)
+- [Missing playback controls on a phone](#fullscreen-or-playback-after-sleep)
+- [Microphone permission denied](#microphone-or-remote-controls-are-unavailable)
+- [Gamepad does not respond](#gamepads)
+
+</details>
+
+[Report a problem](#reporting-a-problem)
 
 If you can enter the room and chat but media or files cannot connect, use the [network checks](./network.md). Change one setting at a time so you can compare results.
 

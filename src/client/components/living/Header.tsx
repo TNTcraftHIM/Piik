@@ -108,7 +108,7 @@ const webRelease = /^v\d+\.\d+\.\d+$/.test(webVersion)
 
 function BrowserHelpContent({ active, diagnosticControl }: { active: boolean; diagnosticControl?: React.ReactNode }) {
   const { lang, t } = useCopy();
-  const guide = diagnosisGuide("troubleshooting", lang).fallback;
+  const guide = diagnosisGuide("troubleshooting", lang);
   return <div className="lr-help-content">
     <header><strong>Piik Web</strong>
       {webRelease ? <a href={webRelease} target="_blank" rel="noopener noreferrer"

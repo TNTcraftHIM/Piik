@@ -22,6 +22,10 @@ vi.mock("node:child_process", () => ({
     });
     build.calls.push(args);
     if (args.includes("build")) webFixture(join(options.cwd, "build/channel-web"), options.env.VITE_PIIK_REVISION!);
+    if (args[0] === join(options.cwd, "site", "docs", "build.mjs")) {
+      mkdirSync(args[1], { recursive: true });
+      writeFileSync(join(args[1], "sharing.html"), "<h1>Sharing</h1>");
+    }
     return { status: 0 };
   },
 }));
@@ -71,11 +75,13 @@ it("records final compressed output after the ordinary builder completes", () =>
   build.calls = []; build.source = "clean";
   try {
     const output = buildChannelWeb(root, identity);
-    expect(build.calls).toHaveLength(2);
+    expect(build.calls).toHaveLength(3);
     expect(build.calls[0][0]).toContain("channel-browser");
     expect(build.calls[1]).toContain("build");
+    expect(build.calls[2]).toEqual([join(root, "site", "docs", "build.mjs"), join(output, "docs")]);
     expect(verifyChannelWeb(output, identity)).toBe(output);
     const paths = JSON.parse(readFileSync(`${output}.build.json`, "utf8")).files.map((file: { path: string }) => file.path);
+    expect(paths).toContain("docs/sharing.html");
     expect(paths).toContain("assets/runtime.wasm.br");
     expect(paths).toContain("assets/shared.js.gz");
   } finally { rmSync(root, { recursive: true, force: true }); }

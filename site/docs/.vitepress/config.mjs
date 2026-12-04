@@ -23,9 +23,7 @@ export default defineConfig({
   tempDir: '../../build/docs-temp',
   title: 'Piik',
   head: [
-    ['link', { rel: 'icon', href: `${base}../favicon.ico` }],
-    ['link', { rel: 'icon', type: 'image/png', sizes: '96x96', href: `${base}../assets/favicon.png` }],
-    ['link', { rel: 'icon', type: 'image/svg+xml', sizes: 'any', href: `${base}../assets/favicon.svg` }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }],
   ],
   description: 'Piik guides, troubleshooting and self-hosting.',
   cleanUrls: false,

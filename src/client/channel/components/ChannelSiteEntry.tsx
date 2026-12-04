@@ -30,7 +30,7 @@ function SiteConnectionHelp({ checkSite }: { checkSite: boolean }) {
     {checkSite ? <p role="status">{t(responded === null ? "channel.siteEntry.checkingSite" :
       responded ? "channel.siteEntry.siteResponded" : "channel.siteEntry.siteUnconfirmed")}</p>
       : <p>{t("channel.siteEntry.connectionAdvice")}</p>}
-    <a href={diagnosisGuide("site", lang).fallback} target="_blank" rel="noopener noreferrer">{t("diagnosis.guide")}</a>
+    <a href={diagnosisGuide("site", lang)} target="_blank" rel="noopener noreferrer">{t("diagnosis.guide")}</a>
   </details>;
 }
 

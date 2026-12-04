@@ -130,6 +130,7 @@ pub fn frontend(directory: &Path) -> anyhow::Result<Router> {
     );
     Ok(Router::new()
         .merge(bundle_routes(directory)?)
+        .nest_service("/docs", static_files(ServeDir::new(directory.join("docs"))))
         .route("/", document(index.clone()))
         .route("/index.html", document(index.clone()))
         .fallback_service(static_files(

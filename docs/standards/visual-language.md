@@ -203,6 +203,8 @@ opens the address form and **Manage** opens an existing site's details. The
 launcher's **Saved sites** list opens saved addresses. Language, theme and help
 share the same More options menu in the launcher and room workspace, identified
 by the ellipsis rather than a settings icon.
+The launcher's integrated header and navigation use the same frame surface in
+both themes; the room canvas keeps its own surface.
 
 The upper room title uses the room's name without a repeated room icon in either
 layout. The room invitation sits beside that title, and Share with its
@@ -250,13 +252,16 @@ the entry and rail, or dismissing it, retracts it entirely. Clicking opens the
 full list until explicitly closed. Both revealed forms reuse Full's navigation
 colours and contents. Touch uses the same explicit toggle. Transient navigation
 does not change the saved preference or reflow the media.
+Concealed navigation still reserves its entry row above the stage, so the
+sidebar control never overlaps a television frame or playback controls.
 Personal voice and sharing controls stay available. Identity uses the same name
 and pencil editing entry in both layouts. Minimal's personal controls stay on
 the canvas colour and size to their contents. With no room or voice activity,
 identity does not create an empty full-width control strip. When the room dock
-is present, its upper divider spans to the window's left edge. Without a selected
-room, a voice entry opens the existing room list for an explicit room choice; active
-voice controls continue to name their actual room. The room sidebar's expanded heading offers the Full
+is present, its upper divider spans to the window's left edge. On the overview,
+Start sharing and Join a room form one action group; the latter opens the
+existing room list. Only an ongoing voice activity places voice controls on the
+overview, and those controls name their actual room. The room sidebar's expanded heading offers the Full
 and Minimal choice; its folded rail
 does not. The launcher contains saved-site navigation and no room-view choice.
 Narrow layouts use temporary drawers without replacing those desktop preferences.
@@ -347,6 +352,8 @@ Before creation, that action creates a room named for the person's displayed
 name and screen sharing; afterward, it uses the selected room. Both reach the
 same sharing operation and source picker. Source selection uses the shared
 surface bounds, independent of the sidebar's reveal state.
+The sharing entry keeps its label, cast icon and shared control styling when
+other shares are already active. Their state belongs in the existing share list.
 
 ### Content Rows And Embedded Actions
 
@@ -555,6 +562,10 @@ The 3.0 interface uses visible localized labels where people need them to choose
 an action. Accessible names identify every control independently of guidance.
 Choose supplementary help by the task and what the surrounding interface already
 explains; neither an icon nor a shared control requires a tooltip by default.
+
+Problem help opens the matching guide bundled with the current Web build.
+Symptom links lead to the relevant action, with advanced detail folded below;
+the guide and the interface use one content source and shared visual roles.
 
 | Context | Guidance choice |
 | --- | --- |
@@ -942,7 +953,7 @@ support the task and use lighter icons or copy when another drawing adds noise.
 | Error, limitation, pause, ended room or required user action | The corresponding comic and clear reason/action; settled movement keeps that verdict readable | None |
 | Small controls, tooltips and inline results | Existing action/status icon and contextual guidance when needed; retain direct actions | None |
 
-The shared `LoadingStatus`, `StageOverlay` and `WaitingCaption` apply this
+The shared `LoadingStatus` and `WaitingCaption` apply this
 composition. Routine loading does not opt into playful copy automatically.
 Do not infer waiting from a chosen drawing, mascot visibility or animation flag.
 Healthy playback stays visible during control reconnection; this rule does not
@@ -952,6 +963,12 @@ consistent across registered languages.
 At compact player sizes, omit the optional caption before shrinking the comic
 or the actual status into illegibility. The existing visibility policy suspends
 hidden captions; viewport size does not become product state.
+
+A full-size remote picture that is connecting may offer an optional, silent
+Piika game. It starts only when selected, leaves status and Stop watching in
+reach, and preserves its round while the same picture prepares its first frame.
+Playback readiness, dismissal or leaving the visible wait retires the game and
+its input listeners. It owns no connection, retry or media policy.
 
 ### Playful Copy Lifecycle
 

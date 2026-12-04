@@ -1,0 +1,5 @@
+.c3-couch-jump { width: min(100%, 320px); color: var(--piik-dark-ink); background: var(--stage); border-radius: var(--c3-inset-radius); pointer-events: auto; }
+.c3-couch-jump-field { display: block; width: 100%; background: transparent; padding: 0; border: 0; color: inherit; touch-action: manipulation; cursor: pointer; }
+.c3-couch-jump-field > svg { display: block; width: 100%; }
+.c3-couch-jump-actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .5em; padding: .25em .5em; }
+:is(.c3-mini-message, .c3-monitor-wait):has(.c3-couch-jump) .c3-picture-comic { display: none; }

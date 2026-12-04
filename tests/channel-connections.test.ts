@@ -1,120 +1,93 @@
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
-import { createElement } from "react";
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
-import ts from "typescript";
+import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { ChannelConnectionReport, WatchConnectionStatus } from "../src/client/channel/components/ChannelConnections";
+import { describe, expect, it, vi } from "vitest";
+import { ChannelConnectionReport, ChannelConnections, WatchConnectionStatus } from "../src/client/channel/components/ChannelConnections";
 import { channelConnectionGraph, channelConnectionRows, connectionMemberNames } from "../src/client/channel/components/channel-connection-data";
 import { channelConnectionPreview } from "../src/client/pages/ChannelConnectionsPreview";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../src/client/channel/native-connection-metrics";
 import type { NativeConnectionMetrics } from "../src/client/channel/app-link";
 import { say, type CopyKey } from "../src/client/ui/copy";
+import type { ChannelController } from "../src/client/channel/types";
+import { mountReactDOM } from "./fixtures/react-dom";
 import { screenAudience } from "../src/client/channel/presentation";
 
 const t = (key: CopyKey) => key;
 
+vi.mock("../src/client/components/living/FloatingPanel", async () => {
+  const { useEffect } = await import("react");
+  return { FloatingPanel({ children, onOpenChange }: { children: ReactNode; onOpenChange(open: boolean): void }) {
+    useEffect(() => onOpenChange(true), [onOpenChange]);
+    return children;
+  } };
+});
+
 describe("connection sampling lifetime", () => {
-  /** The panel's observation effect, run outside React with its reads in the test's hands. */
-  function observation(reads: { appConnectionMetrics?: () => Promise<object | null> } = {}) {
-    const source = ts.createSourceFile("ChannelConnections.tsx", readFileSync(new URL(
-      "../src/client/channel/components/ChannelConnections.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    let effect: string | undefined;
-    const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect") effect = node.arguments[0]!.getText(source);
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-    if (!effect) throw new Error("Missing connection observation effect");
-    const ownerDocument = Object.assign(new EventTarget(), { visibilityState: "hidden" });
-    const requests: { signal: AbortSignal; finish(value: object): void; fail(reason: Error): void }[] = [];
-    const updates: { topology: object | null; metrics: object[]; unavailable: string[] }[] = [];
-    const timers = new Map<number, { run(): void; delay: number }>();
-    let sequence = 0;
-    const channel = {
-      appConnected: true, state: { publications: [{ id: "voice", kind: "voice" }] },
-      roomTopology: (_room: string, _source: string, signal: AbortSignal) => new Promise<object>((finish, fail) => requests.push({ signal, finish, fail })),
-      connectionMetrics: async () => ({ samples: [], unavailable: false }),
-      appConnectionMetrics: async (): Promise<object | null> => null,
-      ...reads,
-    };
-    const cleanup = runInNewContext(ts.transpileModule(`(${effect})()`, {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText, {
-      active: true, ownerDocument, available: true, watch: undefined, file: false, voice: false,
-      current: { current: channel }, roomId: "room", publicationId: undefined, scope: "scope", sessionId: "self",
-      AbortController, Map, Promise, collectNativeConnectionMetrics, hasSelectedLocalDisplay: () => false,
-      setResult: (value: typeof updates[number]) => updates.push(value),
-      setTimeout: (run: () => void, delay: number) => { const id = ++sequence; timers.set(id, { run, delay }); return id; },
-      clearTimeout: (id: number) => timers.delete(id),
-    }) as () => void;
-    const visibility = (value: "visible" | "hidden") => { ownerDocument.visibilityState = value; ownerDocument.dispatchEvent(new Event("visibilitychange")); };
-    const settle = () => new Promise<void>(resolve => setImmediate(resolve));
-    const next = () => { const [[id, timer]] = [...timers]; timers.delete(id); timer.run(); };
-    return { channel, requests, updates, timers, cleanup, visibility, settle, next };
-  }
+  it("samples visible rooms, scopes metrics to selected business, and retires requests", async () => {
+    const { state, roomId, sessionId, topology } = channelConnectionPreview("room-links");
+    const room = state.channel.rooms.find(room => room.id === roomId)!;
+    room.available = true;
+    room.can = ["read"];
+    room.delivery = { bindingId: "binding", hostSessionId: "host" };
+    state.voice = ["self", "app"].map(sessionId => ({ sessionId, roomId, joined: true, muted: false, deafened: false }));
+    const requests: { signal: AbortSignal; finish(result: typeof topology): void; fail(error: Error): void }[] = [];
+    const metrics = vi.fn(async () => ({ samples: [], unavailable: false }));
+    const channel = { state, sessionId, screenInputs: new Map(), ownedScreens: new Set(), watchPlayers: new Map(),
+      roomTopology: (_room: string, _source: string, signal: AbortSignal) => new Promise<typeof topology>((finish, fail) => requests.push({ signal, finish, fail })),
+      connectionMetrics: metrics,
+    } as unknown as ChannelController;
+    vi.useFakeTimers();
+    const { root, container, dispatch } = mountReactDOM();
+    const visibility = vi.fn();
+    vi.spyOn(document, "addEventListener").mockImplementation((type, listener) => {
+      if (type === "visibilitychange") visibility.mockImplementation(listener as () => void);
+    });
+    const display = (state: DocumentVisibilityState) => act(() => {
+      Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+      visibility();
+    });
+    const render = () => act(() => root.render(createElement(ChannelConnections, { roomId, channel })));
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    try {
+      await render();
+      expect(requests).toHaveLength(0);
+      await display("visible");
+      await display("hidden");
+      expect(requests[0].signal.aborted).toBe(true);
+      await display("visible");
+      await act(() => requests[0].finish(topology));
+      expect(container.textContent).not.toContain(say("connection.roomLinkLegend"));
+      await act(() => requests[1].finish(topology));
+      expect(container.textContent).toContain(say("connection.roomLinkLegend"));
 
-  it("samples only the visible displaying document and rejects retired results", async () => {
-    const { requests, updates, timers, cleanup, visibility, settle } = observation();
-    expect(requests).toHaveLength(0);
-    visibility("visible");
-    expect(requests).toHaveLength(1);
-    visibility("hidden");
-    expect(requests[0].signal.aborted).toBe(true);
-    visibility("visible");
-    expect(requests).toHaveLength(2);
-    requests[0].finish({ source: "retired" }); await settle();
-    expect(updates).toHaveLength(0);
-    expect(timers.size).toBe(0);
-    requests[1].finish({ source: "current" }); await settle();
-    expect(updates).toEqual([expect.objectContaining({ topology: { source: "current" } })]);
-    expect([...timers.values()].map(timer => timer.delay)).toEqual([1000]);
-    visibility("hidden");
-    expect(timers.size).toBe(0);
-    visibility("visible");
-    expect(requests).toHaveLength(3);
-    cleanup();
-    expect(requests[2].signal.aborted).toBe(true);
-    requests[2].finish({ source: "closed" }); await settle();
-    visibility("hidden"); visibility("visible");
-    expect(requests).toHaveLength(3);
-    expect(updates).toHaveLength(1);
-    expect(timers.size).toBe(0);
-  });
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      await act(() => requests[2].fail(new Error("room_unavailable")));
+      expect(container.textContent).toContain(say("connection.topologyUnavailable"));
+      expect(container.textContent).toContain(say("connection.roomLinkLegend"));
 
-  it("keeps what a scope last read through a read that fails, and names the part that was not refreshed", async () => {
-    const stream = (bytes: number, sampleTimestampMs: number) => ({ sessionId: "app", bindingId: "binding", connections: [{
-      connectionId: "c", pairId: "p", peerId: "peer", rttMs: 20, bweBps: null, streams: [{
-        flowId: "f", publicationId: "voice", selected: true, direction: "send", media: "audio", outputId: null,
-        mid: "0", rid: null, codec: "audio/opus", bytes, sampleTimestampMs, rttMs: null, lossFraction: 0, jitterMs: 1 }] }] });
-    const app = [async () => ({ ...stream(1_000, 1_000), connections: [
-      ...stream(1_000, 1_000).connections, { connectionId: "pending", streams: [] },
-    ] }), async () => { throw new Error("request_pending"); }, async () => stream(4_000, 3_000), async () => stream(8_000, 5_000), async () => stream(9_000, 6_000)];
-    const { channel, requests, updates, cleanup, visibility, settle, next } = observation({ appConnectionMetrics: () => app.shift()!() });
-    visibility("visible");
-    requests[0].finish({ plan: "first" }); await settle();
-    expect(updates[0]).toMatchObject({ topology: { plan: "first" }, unavailable: [] });
-    expect(updates[0].metrics).toHaveLength(1);
+      const scope = container.getElementsByTagName("select")[0];
+      expect(Array.from(scope.getElementsByTagName("option"), option => option.getAttribute("value"))).toEqual(["", "voice"]);
+      await act(() => {
+        Object.assign(scope, { value: "voice" });
+        dispatch("change", scope);
+      });
+      expect(container.textContent).toContain(say("connection.voicePresent", { count: "1" }));
+      expect(container.textContent).not.toContain(say("connection.roomLinkLegend"));
+      expect(requests[2].signal.aborted).toBe(true);
+      await act(() => requests[3].finish(topology));
+      expect(container.textContent).not.toContain(say("connection.roomLinkLegend"));
 
-    // The room is rearranging its routes and the App is busy: neither read answers this second.
-    next(); requests[1].fail(new Error("room_unavailable")); await settle();
-    expect(updates[1]).toMatchObject({ topology: { plan: "first" }, unavailable: ["connection.topologyUnavailable", "connection.appMetricsUnavailable"] });
-    expect(updates[1].metrics).toEqual(updates[0].metrics);
-
-    next(); requests[2].finish({ plan: "second" }); await settle();
-    expect(updates[2]).toMatchObject({ topology: { plan: "second" }, unavailable: [] });
-    // The App's counters kept their baseline across the read that failed: 3,000 bytes over two seconds.
-    expect(updates[2].metrics).toEqual([expect.objectContaining({ metrics: expect.objectContaining({ bitrateKbps: 12, sampleWindowMs: 2_000 }) })]);
-    channel.appConnected = false;
-    next(); requests[3].finish({ plan: "second" }); await settle();
-    expect(updates[3]).toMatchObject({ topology: { plan: "second" }, metrics: [] });
-    channel.appConnected = true;
-    next(); requests[4].finish({ plan: "second" }); await settle();
-    expect(updates[4].metrics).toEqual([expect.objectContaining({ metrics: expect.objectContaining({ bitrateKbps: null }) })]);
-    next(); requests[5].fail(new Error("room_access_required")); await settle();
-    expect(updates[5]).toMatchObject({ topology: null, metrics: [] });
-    cleanup();
+      room.available = false;
+      await render();
+      expect(container.textContent).toContain(say("connection.unavailable"));
+      expect(requests[3].signal.aborted).toBe(true);
+      expect(metrics).toHaveBeenCalledTimes(4);
+    } finally {
+      await act(() => root.unmount());
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 });
 

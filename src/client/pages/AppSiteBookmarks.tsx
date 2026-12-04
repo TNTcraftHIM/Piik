@@ -108,11 +108,13 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     } catch (error) { setOpenError(t(siteEntryError(error instanceof Error && error.message, siteEntryURL(target)) ?? "client.bookmarks.openFailed")); }
     finally { setOpening(false); }
   }
-  const editor = bookmarks ? <SiteManagement {...access} busy={busy} bookmarks={bookmarks} initialOrigin={management?.origin}
+  const editor = <>
+    {loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}
+    {bookmarks ? <SiteManagement {...access} busy={busy} bookmarks={bookmarks} initialOrigin={management?.origin}
       currentOrigin={entry.site ? siteEntryURL(entry.site)?.origin : undefined}
       onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={choose} />
-      : loadError ? <div role="alert"><p>{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>
-      : <p role="status">{t("common.loading")}</p>;
+      : !loadError && <p role="status">{t("common.loading")}</p>}
+  </>;
   const invitationForm = <>
     <form className="lr-site-bookmark-open" onSubmit={event => { event.preventDefault(); choose(address); }}>
       <label><span>{t("client.bookmarks.openInvitation")}</span>

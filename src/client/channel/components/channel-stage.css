@@ -159,3 +159,20 @@
 
 .c3-source-room { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
 .c3-source-room:hover { color: var(--ink); }
+
+.c3-screen-wait-game { order: 0; display: flex; justify-content: center; background: var(--stage); color: var(--piik-dark-ink); padding: 4px; }
+.c3-screen-wait-game:empty { display: none; }
+.c3-monitor-tile:has(> .c3-screen-wait-game) > footer { order: 1; }
+.c3-monitor-tile:has(> .c3-screen-wait-game .c3-couch-jump) .c3-picture-comic { display: none; }
+/* A fitted tile already budgets its picture and footer. Share the picture's rows with the game. */
+.c3-monitor-grid[data-fitted] > .c3-monitor-tile:has(> .c3-screen-wait-game:not(:empty)) {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
+}
+.c3-monitor-grid[data-fitted] > .c3-monitor-tile:has(> .c3-screen-wait-game:not(:empty))::before {
+  content: ""; grid-area: 1 / 1 / 3; height: var(--stage-picture-height); pointer-events: none;
+}
+.c3-monitor-grid[data-fitted] > .c3-monitor-tile:has(> .c3-screen-wait-game:not(:empty)) > :is(.c3-video, .c3-monitor-wait) {
+  grid-area: 1 / 1; min-height: 0; height: auto; aspect-ratio: auto; overflow: auto;
+}
+.c3-screen-wait-game { grid-area: 2 / 1; }

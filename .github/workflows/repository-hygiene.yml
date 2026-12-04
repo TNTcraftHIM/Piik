@@ -405,6 +405,9 @@ jobs:
           cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
           cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/rust-check" >> "$GITHUB_ENV"
+      - name: Install documentation dependencies
+        if: steps.release.outputs.full_validation != 'false'
+        run: npm ci --prefix site/docs
       - name: Check Rust and the shared Web UI
         if: steps.release.outputs.full_validation != 'false'
         run: npm run check

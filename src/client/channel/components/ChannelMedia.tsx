@@ -1,3 +1,4 @@
+import { WaitingGame } from "./WaitingGame";
 import { udpPreparationCopy } from "../presentation";
 import { playbackOutput } from "../../media/playback-output";
 import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
@@ -262,6 +263,8 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
         {thumbnail ? <span role="status">{t("voice.output.failed")}</span> : <PlaybackDeviceSelect />}
       </div> : <span className="c3-frame-wait" role="status"><BrandMark size={thumbnail ? 24 : 32} motion="loop" />
         {waitCaption}</span>}
+      {waiting && !showOutputRecovery && presentation === "full" && !owned && !paused && !player.buffering &&
+        receiving?.mode === "peer" && receiving.connecting && !receiving.failed && <WaitingGame key={player.presentationKey} />}
     </div>}
     {pageId && <div ref={native.slot} className="c3-watch-native-slot" />}
     {surface.kind === "external" && thumbnail && !player.error && !player.blocked && !resync && <div className="c3-watch-page-thumbnail">
@@ -488,10 +491,10 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   return <span key={stage.step} className="c3-screen-stage-caption">{label}{stage.udpPreparation && <><br /><small>{t(udpPreparationCopy[stage.udpPreparation])}</small></>}{slow && !stage.udpPreparation && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
 }
 
-export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, buffering, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {
+export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, onWaitingPicture, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, buffering, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {
   /** The selected stream; a remote picture may have only an unselected candidate for a moment. */
   stream?: MediaStream; owned: boolean; localSource: boolean; label: string; inputs?: readonly ChannelScreenInput[];
-  presentation?: "full" | "thumbnail" | "background"; sourcePaused?: boolean; stage?: ScreenStageStatus;
+  presentation?: "full" | "thumbnail" | "background"; sourcePaused?: boolean; onWaitingPicture?: (element: HTMLSpanElement | null) => void; stage?: ScreenStageStatus;
   input?: InputTransport;
   buffering?: PlaybackSettingsProps["buffering"];
   onRetryPicture?(): void; retryAvailable?: boolean;
@@ -541,7 +544,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   const volumeTitle = !hasAudio ? "playback.noAudio" : audio.boostAvailable ? "playback.volume" : "playback.volumeBasic";
   const playbackRef = useMemo(() => ({ current: activeVideo }), [activeVideo]);
   const picture = usePictureInPicture(playbackRef);
-  const previewPlayback = useHostPreviewPlayback(playbackRef, owned ? displayed?.stream ?? null : null, previewAutoPause, localSource);
+  const keepPreviewPaused = useHostPreviewPlayback(playbackRef, owned ? displayed?.stream ?? null : null, previewAutoPause, localSource);
   const picturePanelRef = useAnchoredPopover(pictureTrigger, picturePanel, { align: "center", maxHeight: 360, minVisibleHeight: 240 });
   const attachPicturePanel = useCallback((panel: HTMLDivElement | null) => {
     // Native popover focus runs before the settings content mounts.
@@ -630,7 +633,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       listening?.dispose();
       if (previous) previous.muted = true;
       const element = binding.element;
-      if (owned && keepPaused) previewPlayback.onPause();
+      if (owned && keepPaused) keepPreviewPaused();
       if (keepPaused && !owned) element.pause();
       element.volume = Math.min(saved.level, 1); element.muted = true;
       const nextAudio = localSource ? null : new ViewerAudio(element, setAudio);
@@ -708,7 +711,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
     <RoomChatOverlay session={interaction} visible={interactive && ready && !blocked && !paused && !sourcePaused} />
     {browserUpdateRequired ? <div className="c3-mini-message"><PictureFailure error="browser_update_required" /></div>
       : (sourcePaused || !blocked && (waitingForFrame || failure)) && <div className="c3-mini-message" data-source-paused={sourcePaused || undefined}>
-      {(sourcePaused || waitingForFrame) && <span className="c3-frame-wait" role="status">
+      {(sourcePaused || waitingForFrame) && <span ref={!sourcePaused && !held && !ready && !failure && (!activeVideo || !paused) ? onWaitingPicture : undefined} className="c3-frame-wait" role="status">
         {comic && <PictureComic kind={comic} />}
         {sourcePaused ? <Glyph name="pause" size={24} /> : <BrandMark size={32} motion="loop" />}
         {sourcePaused ? t("host.pauseNotice") : stage && stage.step !== "ready" ? <ScreenStageCaption stage={stage} /> : t("screen.waitingPicture")}</span>}
