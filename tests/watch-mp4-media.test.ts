@@ -1,4 +1,4 @@
-﻿import "./fixtures/wasm-runtime";
+import "./fixtures/wasm-runtime";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Movie, Track } from "mp4box";
 import { isWatchMp4, WatchMp4Media } from "../src/client/channel/watch-mp4-media";
@@ -226,24 +226,25 @@ test.each([
   } finally { media.close(); }
 });
 
-test("a window whose read timed out is asked again in its place and playback continues", async () => {
-  const video = setup(), register = worker(), asked: number[] = [];
-  let timedOut = false;
-  const read = vi.fn<WatchByteReader>(async (_id, offset, length) => {
+test("progressive playback accepts a six-second read without cancelling and restarting it", async () => {
+  vi.useFakeTimers();
+  setup();
+  const read = vi.fn<WatchByteReader>(async (_id, offset, length, signal) => {
     if (length === null) throw new Error("expected a file range");
-    asked.push(offset);
-    if (offset === 65536 && !timedOut) { timedOut = true; throw new Error("watch_media_timeout"); }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, 6000);
+      signal.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+    });
     const end = Math.min(offset + length, first.totalSize!);
     return { ...first, bytes: new Uint8Array(end - offset), eof: end === first.totalSize };
   });
-  const errors = vi.fn(); video.addEventListener("error", errors);
   const media = createResourceWatchMedia({ resourceId: id, format: "file" }, read, { deadline: "reader" });
   try {
-    await vi.waitFor(() => expect(Source.last?.endOfStream).toHaveBeenCalled());
-    expect(asked.filter(offset => offset === 65536)).toHaveLength(2);
-    expect(errors).not.toHaveBeenCalled(); expect(register).not.toHaveBeenCalled();
-    await expect(media.read()).resolves.toMatchObject({ readyState: 2 });
-  } finally { media.close(); }
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(read.mock.calls.filter(([, offset]) => offset === 0)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(Source.last.endOfStream).toHaveBeenCalledOnce();
+  } finally { media.close(); vi.useRealTimers(); }
 });
 
 test("a sample outside the MSE budget fails before segmentation or an alternate adapter", async () => {

@@ -195,19 +195,13 @@ export class HTMLVideoMedia implements WatchMedia {
       if (hlsModule) source = watchHlsUrl(peer.resourceId);
       else {
         if (format === "file" && hasWatchMediaSource()) {
-          const bounded = windowWatchReads(peer.read, peer.deadline);
-          // Our own progressive player: like a media element on a stalled download, a read that timed out is asked
-          // again in its place among the windows while the element waits. Each attempt lasts the reader's deadline.
-          const read: WatchByteReader = async (id, offset, length, signal) => {
-            for (;;) {
-              try { return await bounded(id, offset, length, signal); }
-              catch (error) {
-                signal.throwIfAborted();
-                if (error instanceof Error && error.message === "watch_media_timeout") continue;
-                throw error instanceof Error && watchReaderFailures.has(error.message) ? error : new Error("watch_media_failed");
-              }
+          const read = windowWatchReads(async (id, offset, length, signal) => {
+            try { return await peer.read(id, offset, length, signal); }
+            catch (error) {
+              signal.throwIfAborted();
+              throw error instanceof Error && watchReaderFailures.has(error.message) ? error : new Error("watch_media_failed");
             }
-          };
+          }, "player");
           const first = await read(peer.resourceId, 0, 65536, this.lifetime.signal);
           this.lifetime.signal.throwIfAborted();
           if (isWatchMp4(first)) {
