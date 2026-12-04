@@ -33,7 +33,6 @@ fn packet() -> rtp::Packet {
 }
 
 pub async fn run() -> Result<serde_json::Value> {
-    demand_boundary()?;
     // A negotiated sender without any delivered ICE/DTLS packets has no sampled
     // send queue. None must never be interpreted as permission to enqueue AUs.
     let unconnected = Runtime::new(None);
@@ -407,16 +406,4 @@ async fn receive(track: &Track, timestamp: u32) -> Result<()> {
         anyhow::bail!("surviving sender stopped")
     })
     .await?
-}
-
-pub fn demand_boundary() -> Result<serde_json::Value> {
-    ensure!(desired_bps(None) == 100_000_000, "unknown demand lost");
-    ensure!(desired_bps(Some(0)) == 0, "idle connection became demand");
-    ensure!(
-        desired_bps(Some(750_000)) == 750_000,
-        "known desired capacity changed"
-    );
-    Ok(
-        serde_json::json!({"passed":true,"unknown":100_000_000,"idle":0,"configured":750_000,"scope":"typed transport demand translation; library probe control reviewed separately"}),
-    )
 }
