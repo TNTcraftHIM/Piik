@@ -3,7 +3,7 @@ use crate::{
     host::{HostAction, HostOutput, RequestContext, RoomReply, RoomResult, RoomSummary},
     identity::{Admission, Admitted, Identity, StoredUser},
     remote::{screen_helper_pair, Binding, RemoteRoom, ReplyOwner, RetiredRoomReply},
-    transport::{Flow, TransportBook},
+    transport::{pair, Flow, TransportBook},
     wire::*,
 };
 use serde::{Deserialize, Serialize};
@@ -142,7 +142,7 @@ impl crate::host::RoomProjection {
                 .iter()
                 .filter_map(|file| file.upstream)
                 .chain(view.watch_bytes.iter().filter_map(|plan| plan.upstream))
-                .map(move |parent| (parent.min(session), parent.max(session)))
+                .map(move |parent| pair(parent, session))
         })
     }
 
@@ -1544,7 +1544,7 @@ impl Channel {
             .collect();
         // Signaling can reconnect while the same admitted transport continues delivering.
         let current_pair = |parent: Uuid, child: Uuid| {
-            let pair = (parent.min(child), parent.max(child));
+            let pair = pair(parent, child);
             (confirmed.contains(&pair) || retired.contains(&pair), self.transports.has_pair(pair))
         };
         let previous_view =

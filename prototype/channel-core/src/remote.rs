@@ -3,6 +3,7 @@ use crate::{
     host::*,
     identity::{Endpoint, Member},
     room::RoomSnapshot,
+    transport::pair,
     wire::{ConversationRoomInfo, Permission, Room, RoomAccess, RoomCapabilities, RoomDelivery},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -434,7 +435,7 @@ impl RemoteRoom {
         for (session, view) in &mut projection.views {
             let current_byte_peer = |peer: &Uuid| {
                 routable_sessions.contains(peer)
-                    && has_pair(((*session).min(*peer), (*session).max(*peer)))
+                    && has_pair(pair(*session, *peer))
             };
             view.watch_bytes.retain_mut(|plan| {
                 if !routable_sessions.contains(session)
@@ -545,7 +546,7 @@ impl RemoteRoom {
         let revision = binding.retire_routes();
         binding
             .failed_pairs
-            .insert((first.min(second), first.max(second)), revision);
+            .insert(pair(first, second), revision);
         true
     }
 

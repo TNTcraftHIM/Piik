@@ -2,7 +2,7 @@
 use super::Channel;
 use crate::host::{ConfirmedTails, DeliveryFrontier, PairDemand, RoomProjection};
 use crate::identity::{Endpoint, Identity};
-use crate::transport::{DiscoveryEdge, Interest, TransportBook};
+use crate::transport::{pair, DiscoveryEdge, Interest, TransportBook};
 use crate::remote::RemoteRoom;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -69,9 +69,6 @@ impl Repair {
 }
 
 type Pair = (Uuid, Uuid);
-fn pair(a: Uuid, b: Uuid) -> Pair {
-    (a.min(b), a.max(b))
-}
 // A crossing is a missing pair from a reached forwarder to an unreached node.
 // Freshness first: confirmed, then pending, then never failed, then the oldest
 // failure. Among equals the shallowest offered parent, so that a pair worth

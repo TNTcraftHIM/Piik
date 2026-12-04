@@ -15,6 +15,10 @@ pub(crate) enum Interest {
 
 type PairKey = (Uuid, Uuid);
 
+pub(crate) fn pair(a: Uuid, b: Uuid) -> PairKey {
+    (a.min(b), a.max(b))
+}
+
 const REQUIRED_RETRY_MS: u64 = 5_000;
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
@@ -189,13 +193,8 @@ impl TransportBook {
     ) {
         let mut needed = BTreeMap::<_, Directions>::new();
         for flow in flows {
-            let (key, forward) = if flow.sender < flow.receiver {
-                ((flow.sender, flow.receiver), true)
-            } else {
-                ((flow.receiver, flow.sender), false)
-            };
-            let directions = needed.entry(key).or_default();
-            if forward {
+            let directions = needed.entry(pair(flow.sender, flow.receiver)).or_default();
+            if flow.sender < flow.receiver {
                 &mut directions.forward
             } else {
                 &mut directions.reverse

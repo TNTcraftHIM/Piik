@@ -4,7 +4,7 @@ use crate::{
     history::{HistoryRequest, HistoryResult},
     identity::{Endpoint, Member},
     room::{RoomRecipient, RoomRuntime, RoomSnapshot},
-    transport::Flow,
+    transport::{pair, Flow},
     wire::{Command, FlowState, PublicationInfo, Room, RoomAccess, RoomCapabilities, VoiceInfo},
     RoomState,
 };
@@ -559,7 +559,7 @@ impl RoomProjection {
                 || f.before.iter().any(|(id,parent)| (*id != f.source && !ordinary(id)) || !f.before.contains_key(parent))
                 || f.after.iter().any(|id| f.before.contains_key(id) || (!ordinary(id) && !relay_scope.contains(id)))
                 || f.waiting.iter().any(|&id| f.after.binary_search(&id).is_err()
-                    || !waiting.get(&(f.source.min(id),f.source.max(id))).is_some_and(|demand| demand.waiting_route))
+                    || !waiting.get(&pair(f.source, id)).is_some_and(|demand| demand.waiting_route))
                 || f.before.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.bridges.len())
                 || f.terminal_bridges.iter().any(|&(i,j)| i >= f.before.len() || j >= f.after.len())
                 || f.after.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.suffix.len())
@@ -584,7 +584,7 @@ impl RoomProjection {
         let mut pairs = BTreeMap::<_, PairDemand>::new();
         let mut request = |source: Uuid, receiver: Uuid, demand: PairDemand| {
             if source != receiver {
-                let pair = pairs.entry((source.min(receiver), source.max(receiver))).or_default();
+                let pair = pairs.entry(pair(source, receiver)).or_default();
                 pair.waiting_route |= demand.waiting_route;
                 pair.waiting_direct |= demand.waiting_direct;
             }

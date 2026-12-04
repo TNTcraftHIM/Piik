@@ -1,3 +1,4 @@
+use crate::transport::pair;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -15,7 +16,7 @@ pub(crate) fn standby(
     }
     let graph = Cuts::from_pairs(&peers, confirmed);
     for (i, &a) in peers.iter().enumerate() {
-        let edge = |j: usize| (a.min(peers[j]), a.max(peers[j]));
+        let edge = |j: usize| pair(a, peers[j]);
         // Tree edges preserve components. Back edges witnessing the DFS
         // low links preserve alternate paths around intermediate vertices.
         pairs.extend(graph.parent[i].map(edge));
@@ -116,7 +117,7 @@ fn select(
     let exact = demands
         .iter()
         .filter_map(|&(a, b)| {
-            let edge = (peers[a.min(b)], peers[a.max(b)]);
+            let edge = pair(peers[a], peers[b]);
             if !available(edge.0, edge.1) {
                 return None;
             }
