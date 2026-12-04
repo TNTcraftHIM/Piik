@@ -4414,8 +4414,13 @@ mod tests {
         room.set_paused(id(3), id(10), true).unwrap();
         room.reconcile_with_pairs(&endpoints, 1, &pairs);
         assert!(screen_shortcut(&room).is_none());
+        room.disconnected_pairs.insert((id(3), id(2)));
         room.set_paused(id(3), id(10), false).unwrap();
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        assert!(screen_shortcut(&room).is_none());
+        assert_eq!(room.flows().filter(|flow| flow.selected).map(|flow| flow.id).collect::<BTreeSet<_>>(), incumbent);
+        room.disconnected_pairs.clear();
+        room.reconcile_with_pairs(&endpoints, 3, &pairs);
         assert_ne!(screen_shortcut(&room).unwrap().id, first.id);
         let selected: BTreeSet<_> = room.flows()
             .filter(|flow| flow.selected)

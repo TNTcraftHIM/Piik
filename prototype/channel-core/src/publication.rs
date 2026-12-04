@@ -505,7 +505,7 @@ impl Publication {
             .shortcut_candidates(helpers, limits)
             .into_iter()
             .find(|root| {
-                confirmed(self.plan.source, *root)
+                available.get(&self.plan.source).is_some_and(|peers| peers.contains(root))
                     && !self.shortcut_incumbents.contains_key(root)
                     && self.plan.subtree(*root).iter().all(|receiver| {
                         connected.contains(receiver)
