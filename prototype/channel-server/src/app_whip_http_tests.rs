@@ -57,8 +57,6 @@ fn fixture() -> (
     let (requests, incoming) = mpsc::channel(8);
     let publication = Uuid::new_v4();
     let permit = app.external_inputs.permit(
-        publication,
-        "room".into(),
         requests,
         piik_channel_native::peer::InputAuthority {
             scope: piik_channel_native::peer::CaptureScope {

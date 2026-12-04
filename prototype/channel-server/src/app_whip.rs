@@ -102,8 +102,6 @@ pub(super) struct Inputs(SyncMutex<BTreeMap<Uuid, Weak<Permit>>>);
 
 pub(super) struct Permit {
     pub id: Uuid,
-    pub publication: Uuid,
-    pub room: String,
     token: String,
     pub authority: piik_channel_native::peer::InputAuthority,
     requests: mpsc::Sender<Request>,
@@ -126,15 +124,11 @@ impl Permit {
 impl Inputs {
     pub fn permit(
         &self,
-        publication: Uuid,
-        room: String,
         requests: mpsc::Sender<Request>,
         authority: piik_channel_native::peer::InputAuthority,
     ) -> Arc<Permit> {
         let permit = Arc::new(Permit {
             id: Uuid::new_v4(),
-            publication,
-            room,
             token: Uuid::new_v4().to_string(),
             authority,
             requests,
@@ -226,8 +220,8 @@ pub(super) async fn prepare(
     let work = async {
         session::request(commands.reserve().await, |result| {
             HostCommand::PrepareExternal(session::PrepareExternal {
-                publication_id: permit.publication,
-                room_id: permit.room.clone(),
+                publication_id: permit.authority.scope.publication_id,
+                room_id: permit.authority.scope.room_id.clone(),
                 offer,
                 replaces,
                 result,
@@ -350,8 +344,6 @@ mod tests {
         let publication = Uuid::new_v4();
         let (requests, _queue) = mpsc::channel(1);
         let permit = Inputs::default().permit(
-            publication,
-            "owned-room".into(),
             requests,
             piik_channel_native::peer::InputAuthority {
                 scope: piik_channel_native::peer::CaptureScope {
@@ -415,19 +407,8 @@ mod tests {
             snapshot: observed.clone(),
         };
         let publication = Uuid::new_v4();
-        let first = inputs.permit(
-            publication,
-            "room".into(),
-            requests.clone(),
-            authority(publication),
-        );
-        let publication = Uuid::new_v4();
-        let second = inputs.permit(
-            publication,
-            "room".into(),
-            requests.clone(),
-            authority(publication),
-        );
+        let first = inputs.permit(requests.clone(), authority(publication));
+        let second = inputs.permit(requests.clone(), authority(Uuid::new_v4()));
         let mut headers = HeaderMap::new();
         headers.insert(
             header::AUTHORIZATION,
@@ -436,18 +417,13 @@ mod tests {
         assert!(inputs.authorized(first.id, &headers).is_some());
         assert!(inputs.authorized(second.id, &headers).is_none());
         let mut page = Page {
-            permits: BTreeMap::from([(first.publication, first.clone())]),
+            permits: BTreeMap::from([(publication, first.clone())]),
             resources: BTreeMap::new(),
         };
-        assert!(page.remove(first.publication));
-        let successor = inputs.permit(
-            first.publication,
-            "room".into(),
-            requests,
-            authority(first.publication),
-        );
+        assert!(page.remove(publication));
+        let successor = inputs.permit(requests, authority(publication));
         page.permits
-            .insert(successor.publication, successor.clone());
+            .insert(publication, successor.clone());
         assert!(first.stopped());
         assert!(!successor.stopped());
         assert!(inputs.authorized(first.id, &headers).is_none());

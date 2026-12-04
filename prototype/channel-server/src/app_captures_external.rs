@@ -39,7 +39,7 @@ impl PageCaptures<'_> {
         );
         if let Some(permit) = self.external_page.permits.get(&publication_id) {
             anyhow::ensure!(
-                permit.room == room_id && !permit.stopped(),
+                permit.authority.scope.room_id == room_id && !permit.stopped(),
                 "capture_room_mismatch"
             );
             return Ok(Some(permit.descriptor(self.port)));
@@ -87,17 +87,12 @@ impl PageCaptures<'_> {
             anyhow::ensure!(authority.is_current(), "room_unavailable");
             if let Some(permit) = self.external_page.permits.get(&publication_id) {
                 anyhow::ensure!(
-                    permit.room == room_id && !permit.stopped(),
+                    permit.authority.scope.room_id == room_id && !permit.stopped(),
                     "capture_room_mismatch"
                 );
                 return Ok(permit.descriptor(self.port));
             }
-            let permit = self.inputs.permit(
-                publication_id,
-                room_id,
-                self.external_requests.clone(),
-                authority,
-            );
+            let permit = self.inputs.permit(self.external_requests.clone(), authority);
             let watching = permit.clone();
             self.pending.push(
                 async move {
@@ -107,7 +102,7 @@ impl PageCaptures<'_> {
                         _ = authority.retired() => {},
                         _ = cancelled.wait_for(|cancelled| *cancelled) => {},
                     }
-                    Completion::Revoked((watching.publication, watching.id))
+                    Completion::Revoked((watching.authority.scope.publication_id, watching.id))
                 }
                 .boxed(),
             );
@@ -159,23 +154,24 @@ impl PageCaptures<'_> {
                 offer,
                 response,
             } => {
+                let publication_id = permit.authority.scope.publication_id;
                 if permit.stopped()
                     || !self
                         .external_page
                         .permits
-                        .get(&permit.publication)
+                        .get(&publication_id)
                         .is_some_and(|p| Arc::ptr_eq(p, &permit))
                 {
                     let _ = response.send(Err(StatusCode::GONE));
                     return Vec::new();
                 }
                 let commands = self.commands.clone();
-                let Ok((cancel, registration)) = self.begin_external(permit.publication)
+                let Ok((cancel, registration)) = self.begin_external(publication_id)
                 else {
                     let _ = response.send(Err(StatusCode::CONFLICT));
                     return Vec::new();
                 };
-                let replaces = self.publications[&permit.publication]
+                let replaces = self.publications[&publication_id]
                     .source()
                     .map(SourceLease::producer_id);
                 self.pending.push(
@@ -222,7 +218,7 @@ impl PageCaptures<'_> {
         &mut self,
         (permit, cancel, response, prepared): Offer,
     ) -> Vec<CaptureOutput> {
-        let publication_id = permit.publication;
+        let publication_id = permit.authority.scope.publication_id;
         if cancel.is_aborted() || permit.stopped() || response.is_closed() {
             if !cancel.is_aborted() {
                 if let Some(capture) = self.publications.get_mut(&publication_id) {
@@ -303,7 +299,7 @@ impl PageCaptures<'_> {
         &mut self,
         (permit, generation, result): Readiness,
     ) -> Vec<CaptureOutput> {
-        let publication_id = permit.publication;
+        let publication_id = permit.authority.scope.publication_id;
         let Some(capture) = self.publications.get_mut(&publication_id) else {
             drop(result);
             return Vec::new();
@@ -408,8 +404,6 @@ mod tests {
             let (requests, _queue) = mpsc::channel(1);
             let inputs = Inputs::default();
             let permit = inputs.permit(
-                publication,
-                "owned-room".into(),
                 requests,
                 piik_channel_native::peer::InputAuthority {
                     scope: piik_channel_native::peer::CaptureScope {
@@ -495,8 +489,6 @@ mod tests {
             let inputs = Inputs::default();
             let (requests, _queue) = mpsc::channel(1);
             let permit = inputs.permit(
-                publication,
-                "room".into(),
                 requests,
                 piik_channel_native::peer::InputAuthority {
                     scope: piik_channel_native::peer::CaptureScope {
