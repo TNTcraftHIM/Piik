@@ -283,6 +283,15 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
     use piik_channel_native::session::{self, HostCommand, OpenRoom};
 
     let request_id = request.request_id.clone();
+    // Wait for the writer before reserving a directory entry. A cancelled wait owns no room.
+    let commands = {
+        let hub = state.hub.lock().unwrap();
+        if hub.authority.hosting_mode() == HostingMode::Hosted { hub.room_commands.clone() } else { None }
+    };
+    let slot = match &commands {
+        Some(commands) => commands.reserve().await.ok(),
+        None => None,
+    };
     let (start, initial_delivery) = (|| {
         let mut hub = state.hub.lock().unwrap();
         if hub.authority.hosting_mode() == HostingMode::Lightweight {
@@ -307,19 +316,17 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
         (Some((
             room,
             hub.authority.session_for_connection(connection).expect("room creator session"),
-            hub.room_commands.clone(),
             password,
             picture,
             allow_service_relay,
         )), delivery)
     })();
-    let Some((room, session, commands, password, picture, allow_service_relay)) = start else { initial_delivery.wait().await; return };
+    let Some((room, session, password, picture, allow_service_relay)) = start else { initial_delivery.wait().await; return };
     let id = room.id.clone();
     let result = async {
-        let commands = commands.ok_or_else(|| "hosting_unavailable".to_owned())?;
+        let slot = slot.ok_or_else(|| "hosting_unavailable".to_owned())?;
         let creator_id = room.creator_id;
         let room = piik_channel_core::host::NewRoom::from_summary(&room, password, picture, allow_service_relay);
-        let slot = commands.try_reserve().map_err(|_| "hosting_unavailable")?;
         session::request(Ok(slot), |result| HostCommand::Open(OpenRoom { room, creator_id, result }))
             .await
             .map_err(|_| "room_creation_unconfirmed")?
