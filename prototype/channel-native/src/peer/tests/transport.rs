@@ -2475,8 +2475,8 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
 }
 
 #[tokio::test]
-async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Result<()> {
-    use crate::peer::{preparation::loopback_winners, tests::{driver, support::{endpoint, exchange, open}}, IceServer, NativeEvent};
+async fn ordinary_direct_connection_stops_preparation_with_or_without_turn() -> Result<()> {
+    use crate::peer::{tests::{driver, support::{endpoint, exchange, open}}, IceServer, NativeEvent};
     use piik_channel_core::wire::{Command, PairInfo, Signal, UdpPreparation, UdpSignal};
 
     for turn in [false, true] {
@@ -2524,7 +2524,7 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
                 presentation: false, selected: true,
             }], outgoing: vec![],
         };
-        driver.update(vec![plan.clone()], vec![screen.clone()], vec![], vec![]).await;
+        driver.update(vec![plan], vec![screen.clone()], vec![], vec![]).await;
         let rtc = driver.pairs[&id].pc.clone();
         let job = driver.preparings[&id].task.abort_handle();
 
@@ -2544,24 +2544,10 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
         let refused = std::iter::from_fn(|| commands.try_recv().ok()).any(|event| matches!(event,
             NativeEvent::Command(Command::Signal { pair_id, payload: Signal {udp: Some(UdpSignal::Unavailable {}), ..} })
                 if pair_id == id));
-        ensure!(driver.preparings.contains_key(&id) == turn && refused != turn, "configured TURN={turn}, pending={}, sent refusal={refused}, job ended={}", driver.preparings.contains_key(&id), job.is_finished());
-        if !turn {
-            ensure!(job.is_finished());
-        }
+        ensure!(rtc.selected_direct().await?, "configured TURN={turn}: expected a direct path");
+        ensure!(!driver.preparings.contains_key(&id) && refused && job.is_finished(),
+            "configured TURN={turn}: direct connection must retire preparation and notify its peer");
         exchange(&left, &right, "ordinary").await?;
-        if turn {
-            // An authenticated winner completes on the old instance just before its lease disappears.
-            let mut completed = driver.preparings.remove(&id).unwrap();
-            completed.task.abort();
-            let _ = (&mut completed.task).await;
-            let [(winner, port), _other] = loopback_winners(id).await?;
-            driver.update(vec![], vec![], vec![], vec![]).await;
-            driver.update(vec![plan], vec![], vec![], vec![]).await;
-            ensure!(driver.pairs[&id].pc.instance != rtc.instance);
-            driver.prepared(completed, Ok(Ok(winner))).await;
-            let _released = std::net::UdpSocket::bind(port)?;
-            driver.pairs[&id].pc.connection_metrics().await?;
-        }
         driver.update(vec![], vec![], vec![], vec![]).await;
         ensure!(job.is_finished());
         peer.close().await?;
@@ -2570,6 +2556,38 @@ async fn ordinary_connection_stops_preparation_only_on_stun_only_sites() -> Resu
         driver.transport.close().await;
         servers.shutdown().await;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_preparation_winner_releases_its_socket_after_pair_replacement() -> Result<()> {
+    use crate::peer::{preparation::{loopback_winners, Pending}, tests::driver};
+    use piik_channel_core::{udp::StunServer, wire::{PairInfo, UdpPreparation}};
+
+    let (mut driver, _events, _commands, _stop) = driver();
+    let pair = Uuid::new_v4();
+    let plan = PairInfo {
+        id: pair, peer_id: Uuid::new_v4(), udp_preparation: Some(UdpPreparation::Available),
+        can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
+    };
+    driver.create_pair(&plan).await?;
+    let old = driver.pairs[&pair].pc.clone();
+    let server = UdpSocket::bind("127.0.0.1:0").await?;
+    let address = server.local_addr()?;
+    let mut completed = Pending::start(driver.session, &plan, &old,
+        vec![StunServer { host: address.ip().to_string(), port: address.port() }], driver.commands.clone());
+    completed.task.abort();
+    let _ = (&mut completed.task).await;
+    let [(winner, port), _other] = loopback_winners(pair).await?;
+    driver.update(vec![], vec![], vec![], vec![]).await;
+    driver.create_pair(&plan).await?;
+    ensure!(driver.pairs[&pair].pc.instance != old.instance);
+    driver.prepared(completed, Ok(Ok(winner))).await;
+    let _released = std::net::UdpSocket::bind(port)?;
+    driver.pairs[&pair].pc.connection_metrics().await?;
+    driver.update(vec![], vec![], vec![], vec![]).await;
+    driver.bytes.close().await;
+    driver.transport.close().await;
     Ok(())
 }
 

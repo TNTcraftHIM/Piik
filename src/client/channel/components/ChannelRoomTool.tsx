@@ -94,7 +94,7 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
       <div ref={conversationSlot} className="c3-room-slot" />
       <div ref={voiceSlot} className="c3-room-slot" />
       {panelOpen && bridge && (canPinPanel || voiceRoomName) && <div className="c3-room-tool-modes">
-        {canPinPanel && <Btn icon="pip" size="compact" quiet cap="channel.voiceDock.pinOverlay" title="channel.roomTool.pinHelp" textTooltip onClick={() => presentation("panel-pinned")} />}
+        {canPinPanel && <Btn icon="pip" size="compact" quiet cap="channel.roomTool.pin" title="channel.roomTool.pinHelp" textTooltip onClick={() => presentation("panel-pinned")} />}
         {voiceRoomName && <Btn icon="pip" size="compact" quiet cap="channel.voiceDock.speakersOverlay"
           title={{ text: t("channel.voiceDock.openRoomOverlay", { name: voiceRoomName }) }} textTooltip onClick={() => presentation("editing")} />}
       </div>}

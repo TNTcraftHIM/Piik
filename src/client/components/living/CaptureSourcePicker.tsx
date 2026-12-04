@@ -284,19 +284,9 @@ export function CaptureSourcePicker({
               {supportsCaptureBorder ? (
                 <div className="lr-source-picker-option">
                   <span aria-hidden="true"><Glyph name="window" size={19} /></span>
-                  <span>{t("host.sourcePicker.showCaptureBorder")}</span>
-                  <Tooltip kind={showCaptureBorder ? "hint-hide-capture-border" : "hint-show-capture-border"}
-                    text={t("host.sourcePicker.showCaptureBorderHint")} place="below">
-                    <button
-                      type="button"
-                      className="lr-switch"
-                      role="switch"
-                      aria-checked={showCaptureBorder}
-                      aria-label={t("host.sourcePicker.showCaptureBorder")}
-                      aria-description={t("host.sourcePicker.showCaptureBorderHint")}
-                      onClick={() => setShowCaptureBorder((current) => !current)}
-                    />
-                  </Tooltip>
+                  <SwitchItem checked={showCaptureBorder} onChange={setShowCaptureBorder}
+                    label={t("host.sourcePicker.showCaptureBorder")} note={t("host.sourcePicker.showCaptureBorderHint")}
+                    hint={showCaptureBorder ? "hint-hide-capture-border" : "hint-show-capture-border"} />
                 </div>
               ) : null}
               {supportsCaptureCursor && <div className="lr-source-picker-option">

@@ -368,9 +368,9 @@ describe("native capture source selection", () => {
       }));
     const label = t(lang, "host.sourcePicker.showCaptureBorder");
     for (const tab of ["window", "display"] as const) {
-      expect(render(true, tab)).toContain(`aria-checked="false" aria-label="${label}"`);
-      expect(render(true, tab, true)).toContain(`aria-checked="true" aria-label="${label}"`);
-      expect(render(true, tab)).toContain(`aria-description="${t(lang, "host.sourcePicker.showCaptureBorderHint")}"`);
+      expect(render(true, tab)).toContain('aria-checked="false" aria-label="' + label);
+      expect(render(true, tab, true)).toContain('aria-checked="true" aria-label="' + label);
+      expect(render(true, tab)).toContain(t(lang, "host.sourcePicker.showCaptureBorderHint"));
       expect(render(false, tab, true)).not.toContain(label);
       expect(render(undefined, tab, true)).not.toContain(label);
     }
