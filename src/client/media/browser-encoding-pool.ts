@@ -50,7 +50,6 @@ const BUDGET_SAMPLE_MS = 500;
 export class BrowserEncodingPool {
   private readonly members = new Set<Member>();
   private readonly groups = new Set<Group>();
-  private readonly failedSources = new WeakSet<MediaStreamTrack>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private polling = false;
   private disposed = false;
@@ -58,7 +57,7 @@ export class BrowserEncodingPool {
   create(source: MediaStreamTrack, sender: RTCRtpSender, connection: RTCPeerConnection,
     profile: VideoSenderProfile, encoded: BrowserEncodingOutput, configureCarrier: Member["configureCarrier"], requestKey: Member["requestKey"],
     onFatal: () => void): BrowserPooledSender | null {
-    if (this.disposed || this.failedSources.has(source) || source.kind !== "video" || source.readyState !== "live") return null;
+    if (this.disposed || source.kind !== "video" || source.readyState !== "live") return null;
     const member: Member = { id: crypto.randomUUID(), source, sender, connection, profile: { ...profile }, encoded, configureCarrier, requestKey, onFatal,
       paused: !source.enabled, disabled: false, abort: new AbortController(),
       get disposed() { return this.abort.signal.aborted; }, mixed: false, carrier: encoded.snapshot().frames === 0,
@@ -109,7 +108,7 @@ export class BrowserEncodingPool {
         const outcome = await apply();
         const next = selectedCodec(member.sender);
         if (outcome === "applied" && previous && next && codecIdentity(previous) !== codecIdentity(next) &&
-          !member.disposed && member.source.readyState === "live" && !this.failedSources.has(member.source)) {
+          !member.disposed && member.source.readyState === "live") {
           member.disabled = false;
           member.codec = undefined; member.codecKey = undefined; member.budget = undefined;
         }
@@ -312,7 +311,7 @@ export class BrowserEncodingPool {
           member.encoderStats = createStatsAccumulator(); member.previousOutput = undefined;
         }
       }).catch(() => {
-        if (this.groups.has(group)) this.failSource(group.source);
+        if (this.groups.has(group)) this.failGroup(group);
       }).finally(() => {
         group.updating = undefined;
         if (!this.disposed && this.groups.has(group)) this.reconcile();
@@ -414,7 +413,7 @@ export class BrowserEncodingPool {
         if (budget !== group.budget && !group.updating) {
           group.budget = budget;
           group.updating = group.producer.update(group.profile, budget).catch(() => {
-            if (this.groups.has(group)) this.failSource(group.source);
+            if (this.groups.has(group)) this.failGroup(group);
           })
             .finally(() => {
               group.updating = undefined;
@@ -440,7 +439,7 @@ export class BrowserEncodingPool {
         output.encoded.push(producer.id, frame);
       }
     },
-      () => this.failSource(member.source));
+      () => this.failGroup(group));
     const group: Group = { producer, source: member.source, profile, codecKey: member.codecKey!, budget, ready: false, failed: false };
     this.groups.add(group);
     debugEvent("encoding-pool", "producer-preparing", { producerId: producer.id, trackId: member.source.id, codec: member.codecKey, budget, profile });
@@ -450,7 +449,7 @@ export class BrowserEncodingPool {
       this.reconcile();
     }, (error) => {
       debugError("encoding-pool", "producer-start-failed", error, { producerId: producer.id });
-      if (this.groups.has(group)) this.failSource(group.source);
+      if (this.groups.has(group)) this.failGroup(group);
     });
     return group;
   }
@@ -480,11 +479,15 @@ export class BrowserEncodingPool {
     member.replacement = replacement;
   }
 
-  private failSource(source: MediaStreamTrack): void {
-    if (this.failedSources.has(source)) return;
-    this.failedSources.add(source);
-    for (const group of this.groups) if (group.source === source) group.failed = true;
-    for (const member of this.members) if (member.source === source) this.fallback(member);
+  /** A producer's failure retires its own group. Only a source that has ended takes every group of it along. */
+  private failGroup(group: Group): void {
+    if (!this.groups.has(group) || group.failed) return;
+    group.failed = true;
+    if (group.source.readyState === "ended") {
+      for (const member of this.members) if (member.source === group.source) this.fallback(member);
+    } else {
+      for (const member of this.references(group)) this.fallback(member);
+    }
   }
 
   private updatePauses(): void {
