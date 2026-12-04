@@ -128,6 +128,24 @@ describe("App connection entry", () => {
     } finally { await page.close(); }
   });
 
+  it("recovers a remembered App on return after a transient automatic handshake failure", async () => {
+    const url = "http://127.0.0.1:39721/client";
+    const discovery = { health: vi.fn(async () => ({ managementURL: url })), connect: vi.fn(async () => url), compatibilityIssue: () => null };
+    const onConnected = vi.fn().mockImplementationOnce(async () => {
+      Object.assign(window, { localStorage: { getItem: () => "1", setItem() {} } });
+      throw new Error("app_disconnected");
+    }).mockResolvedValue(undefined);
+    const page = await mount({ connected: false, onConnected, discovery });
+    try {
+      expect(onConnected).toHaveBeenCalledOnce();
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(onConnected).toHaveBeenCalledTimes(2);
+      expect(page.open).not.toHaveBeenCalled();
+      await page.render({ connected: true, onConnected, discovery });
+      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
+    } finally { await page.close(); }
+  });
+
   it("a primary click takes over passive discovery and unmount cancels the outstanding permission request", async () => {
     const pending = deferred<string | null>();
     const connect = vi.fn((_options?: { signal?: AbortSignal; waitForPermission?: boolean }) => pending.promise);

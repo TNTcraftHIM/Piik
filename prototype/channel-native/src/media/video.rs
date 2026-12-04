@@ -340,8 +340,8 @@ impl Input {
     /// An already-declared RID can await its first feed without borrowing another RID.
     pub fn new(time: SourceTime, changed: Arc<Notify>) -> Arc<Self> {
         Arc::new(Self {
-            picture: false.into(),
-            picture_feed: std::sync::OnceLock::new(),
+            trial: false.into(),
+            first_trial_feed: std::sync::OnceLock::new(),
             state: Mutex::new(State {
                 rejected_format: None,
                 current: None,
@@ -401,8 +401,8 @@ struct Pending {
     )>,
 }
 pub(crate) struct Input {
-    picture: std::sync::atomic::AtomicBool,
-    picture_feed: std::sync::OnceLock<Video>,
+    trial: std::sync::atomic::AtomicBool,
+    first_trial_feed: std::sync::OnceLock<Video>,
     state: Mutex<State>,
     available: Notify,
     time: SourceTime,
@@ -419,16 +419,16 @@ impl Input {
     }
     /// A receipt for a former selection cannot promote this carrier, even if both
     /// encoders emitted the same codec and the public source UUID was retained.
-    pub(crate) fn picture_is_current(&self) -> bool {
+    pub(crate) fn trial_feed_is_current(&self) -> bool {
         let s = self.state.lock().unwrap();
-        s.active && !s.closed && s.pending.is_none() && self.picture_feed.get()
+        s.active && !s.closed && s.pending.is_none() && self.first_trial_feed.get()
             .zip(s.current.as_ref()).is_some_and(|(first,current)| first.same(current))
     }
-    pub(crate) fn mark_picture(&self) {
-        self.picture.store(true, std::sync::atomic::Ordering::Relaxed);
+    pub(crate) fn mark_trial(&self) {
+        self.trial.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     fn accepts_format(&self, actual: &RtpCodec, receiver: &RtpCodec) -> bool {
-        if self.picture.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.trial.load(std::sync::atomic::Ordering::Relaxed) {
             super::picture_compatible(actual,receiver)
         } else {
             super::compatible(actual,receiver)
@@ -860,8 +860,8 @@ impl Input {
                 let mut state = self.state.lock().unwrap();
                 if let Some(frame) = state.queue.pop_front() {
                     let video = state.current.as_ref().unwrap().clone();
-                    if self.picture.load(std::sync::atomic::Ordering::Relaxed) {
-                        self.picture_feed.get_or_init(|| video.clone());
+                    if self.trial.load(std::sync::atomic::Ordering::Relaxed) {
+                        self.first_trial_feed.get_or_init(|| video.clone());
                     }
                     state.last = Some((video.clone(), frame.presentation_time));
                     return Some((video, frame));

@@ -96,39 +96,15 @@ checks enabled.
 
 ### Public address will not open or shows 1033
 
-When you select **Public address → Automatic**, the App uses Cloudflare Tunnel for the site's temporary address.
-[Error 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/)
-means the tunnel is disconnected. For `public tunnel exited before
-connecting` or `exit status 1`, read the following error details to choose a check.
+1. **No invitation link yet.** The App retries automatically if the first request for a temporary public address fails. On the hosting computer, open the room invitation and select **View the address request in Piik App** to see why. A 429 means Cloudflare is limiting requests. Let the App try again later. **Stop requesting an address** cancels further attempts and leaves the site running. Select **Get an address** to start again.
+2. **An existing link will not open.** Check that the hosting computer is awake and the App is running. Ask a friend to try the current room link. [Error 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/) means the tunnel is disconnected. If friends cannot open the link either, select **Get another address** in address management. Confirming the change immediately invalidates the old address and disconnects anyone using it. Send them the new link to rejoin.
 
-1. **Viewers: confirm the link.** Ask the person running the site to check that the App is running
-   and the computer is awake, then send a fresh room link. Use a new link
-   after the App restarts; the old address may no longer work.
-2. **On the computer running the site, read the failure details.** Check that the complete App package was
-   extracted. Save the full error from the launch page or terminal, including
-   any detail after the exit code. Download the App report from
-   **More options → App report** on the local launcher.
-3. **Compare networks.** Try a phone hotspot. Check whether DNS, a proxy or a
-   firewall blocks Cloudflare Tunnel; adjust only relevant rules. Ask the
-   administrator about a school or workplace network.
+If the problem persists, export a report from **More options → Diagnostic report** in Piik.
 
 <details>
-<summary>Advanced: tunnel errors, proxy routing and port 7844</summary>
+<summary>For network administrators: proxy routing and outbound port 7844</summary>
 
-If you use a proxy, confirm that it actually routes the `cloudflared` process.
-Browser proxy settings or `HTTP_PROXY`/`HTTPS_PROXY` alone do not route the
-currently bundled tunnel helper through a proxy.
-
-The error details help identify which stage failed:
-
-| Error contains | What to check |
-| --- | --- |
-| `failed to request quick Tunnel` or `api.trycloudflare.com` | The temporary address could not be allocated. Read the cause that follows: check DNS for lookup errors, or outbound HTTPS, proxy rules and service status for connection timeouts. |
-| QUIC timeout, `dial tcp ...:7844` or `TLS handshake with edge` | The connection to a Cloudflare tunnel endpoint failed. Check outbound rules for `cloudflared`, including whether a proxy or game accelerator affects the connection. |
-
-Piik tries HTTP/2 (TCP) when QUIC (UDP) fails. Allow outbound port `7844` for both.
-See [Cloudflare's connection troubleshooting](https://developers.cloudflare.com/tunnel/troubleshooting/)
-for the requirements. You do not need to open an inbound port on your router.
+If you use a proxy, make sure it routes traffic from cloudflared. Browser proxy settings or HTTP_PROXY / HTTPS_PROXY alone do not route the bundled helper through a proxy. Allow outbound UDP and TCP on port 7844. Piik tries HTTP/2 if QUIC fails. Your router needs no inbound port for the tunnel. [Cloudflare connection troubleshooting](https://developers.cloudflare.com/tunnel/troubleshooting/)
 
 </details>
 

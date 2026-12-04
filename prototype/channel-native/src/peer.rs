@@ -835,14 +835,21 @@ impl Pair {
         let mut stable = HashSet::new();
         for output in self
             .outputs
-            .values()
-            .chain(self.picture.iter().map(|p| &p.output))
+            .values_mut()
+            .chain(self.picture.iter_mut().map(|p| &mut p.output))
             .filter(|out| offered.contains(&out.id))
         {
             let Some(codec) = self.pc.confirm(output.id).await? else {
                 continue;
             };
-            if output.confirm(codec, capture_source(output.source).as_ref()) {
+            #[cfg(all(windows,feature="av1-picture-trial"))]
+            let previous = output.trial_attempt.as_ref().map(|_| output.av1_receive_points());
+            let available = output.confirm(codec, capture_source(output.source).as_ref());
+            #[cfg(all(windows, feature = "av1-picture-trial"))]
+            if previous.is_some_and(|old| old != output.av1_receive_points()) {
+                output.trial_attempt = None;
+            }
+            if available {
                 stable.insert(output.id);
             }
         }
@@ -2141,6 +2148,18 @@ impl Driver {
             })
             .map(|p| p.id)
             .collect();
+        #[cfg(all(windows, feature = "av1-picture-trial"))]
+        for info in &publications {
+            if self.publications.get(&info.id).is_some_and(|old| old.video_settings != info.video_settings) {
+                for pair in self.pairs.values_mut() {
+                    for flow in pair.plan.outgoing.iter().filter(|f| f.publication_id == info.id) {
+                        if let Some(output) = pair.outputs.get_mut(&(flow.id, MediaKind::Video)) {
+                            output.trial_attempt = None;
+                        }
+                    }
+                }
+            }
+        }
         self.publications = publications.into_iter().map(|p| (p.id, p)).collect();
         let needed: HashSet<_> = plans
             .iter()
@@ -2635,7 +2654,11 @@ impl Driver {
             }
             if collision {
                 p.pc.rollback().await?;
-                if let Some(trial)=p.picture.take(){trial.output.close(&p.pc).await;}
+                if let Some(trial)=p.picture.take(){
+                    #[cfg(all(windows,feature="av1-picture-trial"))]
+                    p.clear_trial_attempt(&trial);
+                    trial.output.close(&p.pc).await;
+                }
                 p.pending_offer = None;
                 // The incoming offer replaces protocol state, not our desired
                 // outputs. Existing MID direction changes need a fresh offer too.

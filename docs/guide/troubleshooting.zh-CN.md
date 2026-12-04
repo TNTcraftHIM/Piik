@@ -85,34 +85,15 @@ outline: 2
 
 ### 公网地址打不开或出现 1033
 
-选择**公网地址 → 自动生成**后，App 通过 Cloudflare Tunnel 为站点提供临时网址。
-[错误 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/)（英文）
-表示隧道已断开。出现 `public tunnel exited before connecting` 或 `exit status 1` 时，
-查看后续的详细错误，按下方步骤排查。
+1. **还没有邀请链接。** 首次申请临时公网地址失败后，App 会自动重试。运行站点的人可在邀请小窗点**在 Piik App 中查看地址申请**查看原因。429 表示 Cloudflare 限制了申请频率，请等 App 稍后再试。点**停止申请地址**会取消后续尝试，站点继续运行；需要时点**重新获取地址**。
+2. **已有链接打不开。** 确认运行站点的电脑未休眠、App 仍开着，请朋友试用当前房间链接。[错误 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/) 表示隧道已断开。如果朋友也打不开，可在地址管理页点**换一个地址**。确认更换后，旧地址立即失效，用它进来的朋友会断开，需要新链接才能重新加入。
 
-1. **观众先确认链接。** 请运行站点的朋友确认 App 仍在运行、电脑未休眠，并发送新的房间链接。
-   App 重新启动后应使用新链接，旧地址可能失效。
-2. **在运行站点的电脑上查看错误详情。** 确认已完整解压 App 程序包；保留启动页面或终端的完整错误，
-   包括退出码后的详细信息。在本机启动页通过 **更多选项 → App 报告** 下载报告。
-3. **对照网络。** 可用手机热点重试，检查 DNS、代理或防火墙是否阻止 Cloudflare Tunnel。
-   只调整相关规则；学校或公司的网络应联系管理员。
+问题持续时，在 Piik 的**更多选项 → 诊断报告**导出报告。
 
 <details>
-<summary>进阶：隧道错误、代理与 7844 端口</summary>
+<summary>网络管理员：代理与出站端口 7844</summary>
 
-使用代理时，请确认它实际覆盖 `cloudflared` 进程。仅开启浏览器代理或设置
-`HTTP_PROXY`／`HTTPS_PROXY`，不会让当前随包的隧道程序自动走代理。
-
-错误详情可以帮助区分失败的环节：
-
-| 错误中出现 | 检查什么 |
-| --- | --- |
-| `failed to request quick Tunnel`、`api.trycloudflare.com` | 临时地址申请失败。查看后面的具体原因：域名解析错误检查 DNS；连接超时检查 HTTPS 出站连接、代理或服务状态。 |
-| QUIC 超时、`dial tcp ...:7844` 或 `TLS handshake with edge` | 到 Cloudflare 隧道节点的连接失败。检查 `cloudflared` 的出站规则，包括代理或游戏加速器是否影响该连接。 |
-
-Piik 在 QUIC（UDP）失败后会尝试 HTTP/2（TCP），请允许两者使用出站端口 `7844`。
-具体要求见 [Cloudflare 连接排查](https://developers.cloudflare.com/tunnel/troubleshooting/)（英文），
-无需在路由器上开放入站端口。
+如使用代理，请确认它能转发 cloudflared 进程的流量。仅设置浏览器代理或 HTTP_PROXY / HTTPS_PROXY 不足以代理当前随包提供的隧道程序。请允许该进程访问出站端口 7844（UDP 和 TCP）。QUIC 不通时，Piik 会尝试 HTTP/2。无需开放路由器的入站端口。[Cloudflare 连接排查](https://developers.cloudflare.com/tunnel/troubleshooting/)
 
 </details>
 
