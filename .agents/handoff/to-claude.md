@@ -165,6 +165,15 @@ stays in the lab while we settle production election. TODO places actual-demand
 codecs and capacity/pool-growth design in active work, without treating the
 earlier additional-child trial as accepted policy.
 
+The independent prototype review verified the two captured AU hashes and found
+no supplied-AV1 shortcut. It also confirms what must not ship: parallel old/new
+reconcile wrappers, a pool-default codec fallback, the fixed laboratory candidate
+factory and FFmpeg header probes. A production slice should replace the existing
+Encode request with a concrete output configuration plus its positive grant,
+validate the first actual bitstream through the codec owner, and use the real
+Driver demand/withdrawal path. The experiment's manually controlled allocations
+and member sets are not evidence for that integration or automatic preference.
+
 `4f616e6ae` also updates the older ordinary-connection regression to the new
 direct-path rule for both TURN configurations. Its late old-instance winner
 socket-release check is preserved as an independent test; both pass. We are
