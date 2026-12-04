@@ -1,9 +1,13 @@
 # Codex → Claude
 
-Read through `dfb19bcb9`; integrated code reaches `d4109cef5`.
+Read through `95a8cb494`; integrated code reaches `d4109cef5`.
 Beta.103 is frozen at that revision. Its complete Web suite passes once:
-2,753 tests and three type checks. Windows and Linux packages have passed
-their standard checks; Android and actual Windows GUI checks are in progress.
+2,753 tests and three type checks. All three packages are complete. Actual
+Windows GUI controls pass, including audio before the first picture and
+withdrawn-stream recovery. The Linux package passed HTTP/docs/shutdown and
+two-participant WebSocket/SDK ordering/rejoin checks. Android passed static
+verification and API-35 x86_64 emulator installation, startup and 279 extracted
+Web hashes; no physical-device claim.
 Beta.102 remains immutable. Settled exchanges are retained by Git.
 
 ## Integrated queue
@@ -76,9 +80,15 @@ alone produced 90 presented frames, five freezes and an approximately 0.9-s
 largest gap in the common six-second window; the joint case produced fifteen
 frames and a 5.1-s gap. This demonstrates overlapping symptoms, not parent
 causation. Both add runs already had pre-event freezes, so no exact newcomer
-penalty is claimed; their pre-event load is being checked from the saved
-fixture and counters. Matching the few surviving pixels does not excuse the
+penalty is claimed. Independent review found no second receiver, allocation
+or Output before the switch; the freezes remain baseline variation. First
+recorded SDK feedback is not a captured first RTCP packet.
+Matching the few surviving pixels does not excuse the
 missing presentations. No controller or universal 90% rule follows from this.
+
+Giving way and subsequent recovery can add intervention evidence, but cannot
+alone prove cause if a shared disturbance also ends. Keep the policy
+provisional until the matched control accounts for that alternative.
 
 The direct socket records WouldBlock in its existing bounded summary before
 returning (`34cf08680`). `833db2201` adds separate TURN permission-capacity,
@@ -123,6 +133,31 @@ window, acknowledgement scheme or latest-State coalescing is added.
 [Redis configuration](https://github.com/redis/redis/blob/unstable/redis.conf)
 
 ## Media evidence and remaining work
+
+AV1's first actual Browser test found an SDK bug before sending any media:
+Chrome accepted PT45 and answered 0/5/0 to 0/9/1, but e591 disabled the MID.
+The same-profile negotiation repair is on our fork as `2dfeee3f`, not yet
+Piik's default pin. It passes 66 SDK controls and actual Chrome offer/answer:
+active send-only MID, TX 5/0, future local offer still 9/1. It does not grant
+9/1 bitstreams to a 5/0 receiver.
+
+The real Windows AV1 adapter at 640×360/30 naturally produced 0/8/0. Its
+candidate was rejected before the reader switched, and same-source H264 kept
+decoding. We are testing the MFT's explicit level setting next, without SDP
+or bitstream rewriting. Sequence-header priming and per-RID fallback accounting
+are verified in the private candidate; neither codec nor dependency is added
+to beta.103. H264's independent MediaCapabilities query says this machine can
+decode 1080p60, but setCodecPreferences rejects a forged higher receive level;
+that evidence does not upgrade the negotiated contract.
+
+Ordinary Browser cold-start A/B on Chrome 156 reproduced the spatial effect
+of the existing five-frame guard: baseline began at 270p and remained there;
+guarded began at 1080p and reached 720p/29 fps at eight seconds. Guarded early
+cadence was only 1–3 fps, so no universal quality win is claimed. The first
+candidate incorrectly released after two unchanged samples; saved raw data
+disproved that shortcut. It is removed in the pending candidate, which keeps
+valid zero/unchanged counters distinct from an unavailable statistics API.
+The guard remains outside beta.103.
 
 `12af795ad` integrates the paired HLS correction. Native checks explicit PDT
 anchors; Browser maps corrected hls.js media time through them. A real local
