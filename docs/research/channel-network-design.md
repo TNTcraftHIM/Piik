@@ -807,9 +807,9 @@ continue to follow the SDK's send-consent expiry.
 Ordinary ICE continues independently through preparation failure or refusal.
 The physical connection and room control channel await their RTC outcomes while
 their grants remain current. Room media operations own their delivery deadlines.
-With STUN only, an ordinary connection ends preparation. With TURN configured
-and the selected path's origin unknown, preparation follows its own outcome and
-pair lifetime after ordinary connectivity is available.
+An ordinary connection ends preparation when the SDK confirms send consent on
+its current ICE generation's nominated UDP path and both candidates are host or
+server-reflexive. Otherwise preparation follows its own outcome and pair lifetime.
 When the local survey is stable and the remote survey is sequential, the retained
 socket alternates between two predicted targets, `last + 4*step` and
 `last + 8*step`. Authenticated traffic fixes one
@@ -817,9 +817,10 @@ target before replies; both peers complete within the preparation's shared limit
 One retained endpoint and one irregular observation can use random-port preparation.
 The irregular side primes a socket pool toward the retained tuple; the search
 spreads its checks across the authorized peer's port range in stratified order.
-Pool allocation and search execution wait for their process-owned resources.
-The active search clock starts after its permit is acquired. Queue waiting and
-the pool's socket ownership follow the pair and its counterpart's outcome.
+The pool waits for process socket capacity before allocation and signals Ready
+after priming. The active search clock starts when the search receives Ready.
+Queue waiting and the pool's socket ownership follow the pair and its
+counterpart's outcome.
 An unfinished pool can learn a new peer address from a Binding request
 authenticated with the current pair secret. A fresh transaction on the receiving
 socket must prove the return path to that address before it replaces the observed
