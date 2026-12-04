@@ -387,6 +387,7 @@ export const zhHant = {
   "channel.roomStart.sayHello": "打個招呼吧。",
   "channel.roomTool.returnRoomToPage": "收回房間小視窗",
   "channel.roomTool.unlock": "解鎖房間小窗",
+  "channel.roomTool.pin": "固定房間面板",
   "channel.roomTool.pinHelp": "固定為半透明小窗，讓點擊穿透。可在主房間解鎖。",
   "channel.roomTool.roomPanel": "房間交流面板",
   "channel.roomTool.popOutRoom": "將房間以小視窗開啟",

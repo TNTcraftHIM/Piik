@@ -387,6 +387,7 @@ export const ja = {
   "channel.roomStart.sayHello": "あいさつしてみよう。",
   "channel.roomTool.returnRoomToPage": "ルームをページに戻す",
   "channel.roomTool.unlock": "ルームの小窓のロックを解除",
+  "channel.roomTool.pin": "ルームパネルを固定",
   "channel.roomTool.pinHelp": "小窓を半透明で固定し、クリックを背後に通します。メインのルームで解除できます。",
   "channel.roomTool.roomPanel": "ルームパネル",
   "channel.roomTool.popOutRoom": "ルームを別ウィンドウで開く",
