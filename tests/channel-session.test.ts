@@ -12884,7 +12884,7 @@ test.each(["success", "rejected", "partial", "unconfirmed"] as const)("page tear
   const { session, socket } = await setup(3, false, "");
   const page = await mountRestorePage(session);
   const domainId = crypto.randomUUID(), ownerId = crypto.randomUUID();
-  const metadata = { kind: "domain" as const, version: 3 as const, state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "archived-key" };
+  const metadata = { kind: "domain" as const, version: 4 as const, state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "archived-key" };
   vi.spyOn(backupArchive, "readBackup").mockResolvedValue(metadata);
   let answer!: (response: Response) => void;
   const fetch = vi.fn(() => new Promise<Response>(resolve => { answer = resolve; }));
@@ -12920,7 +12920,7 @@ test.each(["quota", "success", "committed with hosting failure"] as const)("doma
   const { session, socket } = await setup(3, false, "owner=old-key&room=old-room");
   const page = await mountRestorePage(session);
   const domainId = crypto.randomUUID(), ownerId = crypto.randomUUID();
-  const metadata = { kind: "domain" as const, version: 3 as const, state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
+  const metadata = { kind: "domain" as const, version: 4 as const, state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
   const inspect = vi.spyOn(backupArchive, "readBackup").mockResolvedValue(metadata);
   let answer!: (response: Response) => void;
   const fetch = vi.fn((_url: string, _options: RequestInit) => new Promise<Response>(resolve => { answer = resolve; })); vi.stubGlobal("fetch", fetch);
@@ -13003,7 +13003,7 @@ test("a rejected domain replacement restarts the unchanged personal identity wit
   const { session, socket } = await setup();
   const page = await mountRestorePage(session);
   const state = structuredClone(page.current().getSnapshot().state!);
-  const metadata = { kind: "domain" as const, version: 3 as const, state: { id: crypto.randomUUID(), ownerId: crypto.randomUUID(), name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "not-committed" };
+  const metadata = { kind: "domain" as const, version: 4 as const, state: { id: crypto.randomUUID(), ownerId: crypto.randomUUID(), name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "not-committed" };
   vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => { await visitor?.metadata(metadata); return metadata; });
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "restore_rejected" }), { status: 409 })));
   try {
@@ -13020,7 +13020,7 @@ test("a rejected domain replacement restarts the unchanged personal identity wit
 test("domain admission does not save a Welcome whose current owner differs from the restored authority", async () => {
   const { session, socket } = await setup();
   const page = await mountRestorePage(session);
-  const domainId = crypto.randomUUID(), metadata = { kind: "domain" as const, version: 3 as const,
+  const domainId = crypto.randomUUID(), metadata = { kind: "domain" as const, version: 4 as const,
     state: { id: domainId, ownerId: "self", name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
   vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => { await visitor?.metadata(metadata); return metadata; });
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ domainId }))));
@@ -13042,7 +13042,7 @@ test("domain admission does not save a Welcome whose current owner differs from 
 test.each(["lost", "wrong site"] as const)("a %s site restore reply leaves the old identity available for explicit reconnect", async outcome => {
   const { session, socket } = await setup();
   const page = await mountRestorePage(session);
-  const metadata = { kind: "domain" as const, version: 3 as const,
+  const metadata = { kind: "domain" as const, version: 4 as const,
     state: { id: crypto.randomUUID(), ownerId: crypto.randomUUID(), name: "Restored", icon: "couch", hostedRooms: {} },
     ownerKey: "archived-owner" };
   vi.spyOn(backupArchive, "readBackup").mockResolvedValue(metadata);
@@ -13072,7 +13072,7 @@ test("a committed domain restore with unavailable hosting keeps the restored ide
   const page = await mountRestorePage(session);
   const oldState = structuredClone(page.current().getSnapshot().state!);
   const domainId = crypto.randomUUID(), ownerId = crypto.randomUUID();
-  const metadata = { kind: "domain" as const, version: 3 as const,
+  const metadata = { kind: "domain" as const, version: 4 as const,
     state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
   vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => { await visitor?.metadata(metadata); return metadata; });
   const fetch = vi.fn(async () => new Response(JSON.stringify({ error: "domain_restored_connection_failed" }), { status: 409 }));

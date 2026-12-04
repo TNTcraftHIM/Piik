@@ -176,6 +176,15 @@ impl Authority {
         self.channel.set_room_creation_policy(policy);
     }
 
+    pub fn accept_room_installation(&mut self, creator: Uuid, room_id: &str, installation: Uuid, now: u64) -> Result<Effects, &'static str> {
+        let replies = self.channel.accept_room_installation(creator, room_id, installation)?;
+        let mut effects = Effects::default();
+        for (room, reply) in replies { self.room_reply(&room, reply, &mut effects); }
+        self.channel.reconcile(now);
+        self.broadcast(None, &mut effects);
+        Ok(effects)
+    }
+
     pub fn has_online_rooms(&self) -> bool {
         self.channel.remote.keys().any(|id| self.channel.room_online(id))
     }
@@ -193,6 +202,21 @@ impl Authority {
             return Err("hosting_unavailable");
         }
         self.channel.room_writer = Some(writer);
+        Ok(())
+    }
+
+    /// First-launch seed creation is scoped to the embedding Server's assigned writer.
+    /// Existing entries, including admitted but uninstalled rooms, are never reopened as reservations.
+    pub fn reserve_bootstrap_rooms(&mut self, writer: host::ServiceEndpoint, seeds: &[(&str, &str)]) -> Result<(), &'static str> {
+        if self.channel.room_writer != Some(writer) { return Err("hosting_unavailable"); }
+        let owner = self.identity().1;
+        for &(id, name) in seeds {
+            if self.channel.remote.contains_key(id) { continue; }
+            let policy = RoomState::new(id.into(), name.into(), Default::default(), owner, wire::RoomAccess::Public, false, None)?;
+            self.channel.reserve_creation(&RoomCreation {
+                summary: host::RoomSummary::from_policy(&policy), session: writer.session_id, connection: writer.connection_id,
+            })?;
+        }
         Ok(())
     }
 
@@ -509,17 +533,34 @@ impl Authority {
                 }
                 return effects;
             }
+            Command::AcceptRoomInstallation { room_id, installation } => {
+                let before = Rollback::new(&self.channel, &effects, connection, request.request_id.clone(), None);
+                let creator = self.channel.identity.sessions[&session_id].user_id;
+                match self.channel.accept_room_installation(creator, room_id, *installation) {
+                    Ok(replies) => {
+                        effects.checkpoint = Some(Checkpoint::Header(before));
+                        for (room, reply) in replies { self.room_reply(&room, reply, &mut effects); }
+                        self.channel.reconcile(now);
+                        self.broadcast(None, &mut effects);
+                        effects.done(connection, request.request_id);
+                    }
+                    Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+                }
+                return effects;
+            }
             Command::HostRegister {
+                installation,
                 room,
                 resume_binding,
             } => {
                 let before = self.channel.remote.get(&room.id)
-                    .filter(|current| current.is_reserved() || current.summary() != room)
+                    .filter(|current| current.installation.is_none() || current.is_reserved() || current.summary() != room)
                     .map(|_| Rollback::new(&self.channel, &effects, connection, request.request_id.clone(), None));
                 let result = self.channel.register_host(
                     session_id,
                     connection,
                     room.clone(),
+                    *installation,
                     *resume_binding,
                     now,
                 );

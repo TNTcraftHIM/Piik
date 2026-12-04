@@ -114,6 +114,7 @@ pub(crate) async fn describe(commands: mpsc::Sender<HostCommand>) -> ApiResult {
 pub(crate) async fn restore(
     commands: mpsc::Sender<HostCommand>,
     existing: Option<ExistingRoomRestore>,
+    accept_installation: Option<session::AcceptInstallation>,
     scratch: Option<OwnedSemaphorePermit>,
     headers: &HeaderMap,
     body: Body,
@@ -129,7 +130,7 @@ pub(crate) async fn restore(
         .await
         .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable"))?;
     let room = session::request(Ok(slot), |result| {
-        HostCommand::Restore(RestoreRoom { existing, scratch, snapshot: staged, result })
+        HostCommand::Restore(RestoreRoom { existing, accept_installation, scratch, snapshot: staged, result })
     })
     .await
     .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "room_restore_unconfirmed"))?
@@ -274,7 +275,7 @@ mod upload_tests {
         };
         let scratch = slot.clone().try_acquire_owned().unwrap();
         let request = tokio::spawn(async move {
-            restore(commands, Some(target), Some(scratch), &headers, body).await
+            restore(commands, Some(target), None, Some(scratch), &headers, body).await
         });
         reading.await.unwrap();
         request.abort();

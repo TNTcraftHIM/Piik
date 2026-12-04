@@ -2272,6 +2272,13 @@ export class ChannelSession {
           finally { cancel.dispose(); }
         });
         const host = await (await browserRoomStorage(metadata.domainId, metadata.policy.creatorId)).openExisting(target);
+        if (source.kind === "restore") {
+          try {
+            check();
+            await this.request({ type: "accept_room_installation", roomId: target, installation: host.installation });
+            check();
+          } catch (error) { await host.close(); throw error; }
+        }
         await this.hosting.register(target, host, check);
       }
       await this.waitForState(() => {

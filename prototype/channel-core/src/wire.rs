@@ -102,7 +102,9 @@ pub enum Command {
         observation_id: Uuid,
         keys: Vec<(u64, Uuid)>,
     },
+    AcceptRoomInstallation { room_id: String, installation: Uuid },
     HostRegister {
+        installation: Uuid,
         room: crate::host::RoomSummary,
         resume_binding: Option<Uuid>,
     },

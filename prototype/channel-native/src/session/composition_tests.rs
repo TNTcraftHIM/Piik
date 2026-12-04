@@ -1030,11 +1030,12 @@ async fn room_review_fresh_welcome_settles_saved_registration_when_open_fails() 
 async fn confirmed_registration_replies_locally_after_its_carrier_disconnects() -> Result<()> {
     let (mut core, mut native, _directory, _ready, _welcome) = room_review_session()?;
     let id = core.room_ids[0].clone();
-    let summary = piik_channel_core::StoredRoomHost::open(&core.paths[&id])
-        .map_err(anyhow::Error::from_boxed)?
-        .summary();
+    let (summary, installation) = {
+        let host = piik_channel_core::StoredRoomHost::open(&core.paths[&id]).map_err(anyhow::Error::from_boxed)?;
+        (host.summary(), host.installation())
+    };
     let (result, reply) = oneshot::channel();
-    let writes = native.register_room(summary, None, false, OpeningReply::new(None, result, None));
+    let writes = native.register_room(summary, installation, None, false, OpeningReply::new(None, result, None));
     let [(register, request_id)] = writes
         .try_into()
         .map_err(|_| anyhow!("expected one registration"))?;

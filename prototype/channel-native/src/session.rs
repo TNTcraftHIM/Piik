@@ -406,6 +406,7 @@ enum OpeningWork {
         replies: Vec<OpeningReply>,
         unpublished_copy: bool,
     },
+    AcceptRestore { summary: RoomSummary, installation: Uuid, previous: Option<Uuid>, reply: OpeningReply },
     AdmitRestore(RestoreRoom, room_owner::Admission),
     Create(RoomFile),
 }
@@ -467,6 +468,7 @@ impl OpeningRoom {
                     reply.finish(Err(code.into()));
                 }
             }
+            OpeningWork::AcceptRestore { reply, .. } => reply.finish(Err(code.into())),
             OpeningWork::AdmitRestore(request, _) => {
                 let _ = request.result.send(Err(code.into()));
             }
@@ -504,7 +506,11 @@ pub struct ExistingRoomRestore {
     pub creator: Uuid,
 }
 
+/// Consumed once after local commit by the explicit HTTP restore that authorized it.
+pub type AcceptInstallation = Box<dyn FnOnce(&str, Uuid) -> Result<(), String> + Send>;
+
 pub struct RestoreRoom {
+    pub accept_installation: Option<AcceptInstallation>,
     pub snapshot: RoomSnapshot,
     /// Holds Server scratch admission through staging and installation.
     pub scratch: Option<tokio::sync::OwnedSemaphorePermit>,
@@ -1698,11 +1704,13 @@ impl Session {
                     let result = HostedRoom::create(&file.path, policy);
                     Ok(match result {
                         Ok(opened) => {
+                            let installation = opened.installation();
                             *host = Some(opened);
                             Box::new(move |s: &mut Session, ctx: room_owner::Delivery| {
                                 s.installed_file(&room.id, file.path, &room, ctx.current);
                                 Ok(vec![(
                                     Command::HostRegister {
+                                        installation,
                                         room: room.clone(),
                                         resume_binding: None,
                                     },
@@ -1750,6 +1758,11 @@ impl Session {
                         Ok(vec![])
                     }))
                 })?;
+            }
+            (ReplyResult::Done, OpeningRoom { work: OpeningWork::AcceptRestore { summary, installation, previous, reply }, .. }) => {
+                for (command, id) in self.register_room(summary, installation, previous, false, reply) {
+                    write(socket, &command, id.as_deref()).await?;
+                }
             }
             (ReplyResult::Done, OpeningRoom { work: OpeningWork::AdmitRestore(request, local), .. }) => {
                 self.install_room_backup(request, local, socket).await?
@@ -2023,6 +2036,7 @@ impl Session {
                             }
                             writes.push((
                                 Command::HostRegister {
+                                    installation: host.installation(),
                                     room: host.summary(),
                                     resume_binding: host.binding(),
                                 },
@@ -2742,7 +2756,7 @@ impl Session {
         let local = self.turn.clone();
         let mut answer = LocalAnswer::new(result, Err("room_unavailable".into()));
         live.room.rooms.post(&id, true, false, move |host| {
-            let opening = (|| -> Result<(RoomSummary, bool, PathBuf)> {
+            let opening = (|| -> Result<(RoomSummary, Uuid, bool, PathBuf)> {
                 if host.is_none() {
                     if Uuid::parse_str(&target)?.to_string() != target {
                         bail!("invalid_room_id")
@@ -2780,6 +2794,7 @@ impl Session {
                 let host = host.as_ref().unwrap();
                 Ok((
                     host.summary(),
+                    host.installation(),
                     host.binding().is_some(),
                     host.snapshot_source().0,
                 ))
@@ -2798,7 +2813,7 @@ impl Session {
                     let _ = answer.take().send(Err(error));
                     Ok(vec![])
                 }
-                Ok((summary, bound, path)) => {
+                Ok((summary, installation, bound, path)) => {
                     s.installed_file(&target, path, &summary, ctx.current);
                     if bound {
                         let _ = answer.take().send(Ok(summary));
@@ -2813,7 +2828,7 @@ impl Session {
                         reply.finish(Err("hosting_unavailable".into()));
                         return Ok(vec![]);
                     }
-                    Ok(s.register_room(summary, None, copied, reply))
+                    Ok(s.register_room(summary, installation, None, copied, reply))
                 }
             }))
         })
@@ -3219,6 +3234,7 @@ impl Session {
         rooms.slot_mut(&id).unwrap().installing = true;
         let answer = LocalAnswer::new(request.result, Err("room_unavailable".into()));
         let target = id.clone();
+        let creator_socket = request.accept_installation.is_none();
         rooms.post(&id, true, false, move |host| {
             let _scratch = request.scratch;
             let restored = (|| -> Result<_> {
@@ -3248,13 +3264,17 @@ impl Session {
                     None
                 };
                 let room = host.as_ref().unwrap();
-                Ok((room.summary(), previous, room.snapshot_source().0))
+                let installation = room.installation();
+                if let Some(accept) = request.accept_installation {
+                    accept(&target, installation).map_err(anyhow::Error::msg)?;
+                }
+                Ok((room.summary(), installation, previous, room.snapshot_source().0))
             })();
             let empty = host.is_none();
             drop(request.snapshot);
             Ok(Box::new(move |s, ctx| {
                 match restored {
-                    Ok((summary, previous, path)) => {
+                    Ok((summary, installation, previous, path)) => {
                         s.installed_file(&target, path, &summary, ctx.current);
                         let reply = OpeningReply::new(
                             local,
@@ -3265,7 +3285,15 @@ impl Session {
                             reply.finish(Err("hosting_unavailable".into()));
                             return Ok(vec![]);
                         }
-                        Ok(s.register_room(summary, previous, false, reply))
+                        if creator_socket {
+                            let request_id = Uuid::new_v4().to_string();
+                            s.opening.insert(target.clone(), OpeningRoom {
+                                request_id: request_id.clone(),
+                                work: OpeningWork::AcceptRestore { summary, installation, previous, reply },
+                            });
+                            return Ok(vec![(Command::AcceptRoomInstallation { room_id: target, installation }, Some(request_id))]);
+                        }
+                        Ok(s.register_room(summary, installation, previous, false, reply))
                     }
                     Err(e) => {
                         if ctx.current {
@@ -3286,6 +3314,7 @@ impl Session {
     fn register_room(
         &mut self,
         summary: RoomSummary,
+        installation: Uuid,
         previous_binding: Option<Uuid>,
         unpublished_copy: bool,
         reply: OpeningReply,
@@ -3309,6 +3338,7 @@ impl Session {
         if replies.len() == 1 {
             vec![(
                 Command::HostRegister {
+                    installation,
                     room: summary,
                     resume_binding: None,
                 },

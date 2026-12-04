@@ -221,7 +221,7 @@ export class BrowserRoomHost implements HostedRoom {
   private closing = false;
   private bindingId: string | undefined;
   private storedBindingId: string | undefined;
-  private constructor(private db: IDBDatabase, private room: RoomHost) {}
+  private constructor(private db: IDBDatabase, private room: RoomHost, readonly installation: string) {}
 
   static async storedRoomIds(databaseName: string): Promise<string[]> {
     const db = await openDatabase(databaseName);
@@ -249,19 +249,23 @@ export class BrowserRoomHost implements HostedRoom {
     try {
       db = await openDatabase(databaseName);
       let saved: RoomRecord | undefined;
+      let installation: string | undefined;
       await transaction(db, ["rooms"], room ? "readwrite" : "readonly", (tx, abort) => {
         const rooms = tx.objectStore("rooms");
         read(rooms.get(id), value => {
           saved = value;
+          installation = saved?.historyLineage;
           if (!saved && room) {
             beforeCreate?.();
-            rooms.add({ id, policy: room.policy(), historyLineage: crypto.randomUUID() } satisfies RoomRecord);
+            installation = crypto.randomUUID();
+            rooms.add({ id, policy: room.policy(), historyLineage: installation } satisfies RoomRecord);
           }
         }, abort);
       }, () => {}, { durability: room ? "strict" : undefined });
       if (saved) { const previous = room; room = savedRoom(saved, id); previous?.free(); }
       if (!room) throw new Error("room_not_found");
-      const host = new BrowserRoomHost(db, room);
+      if (!installation) throw new Error("invalid_room_installation");
+      const host = new BrowserRoomHost(db, room, installation);
       host.storedBindingId = saved?.bindingId;
       return host;
     } catch (error) { room?.free(); db?.close(); throw error; }

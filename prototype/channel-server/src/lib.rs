@@ -65,13 +65,9 @@ impl NativeService {
             credential: None,
             server_udp: Some(udp),
         };
+        let mut seeds = if bootstrap { &[("living", "Living room"), ("studio", "Studio"), ("quiet", "Quiet corner")][..] } else { &[] };
         let rooms = if bootstrap {
-            [
-                ("living", "Living room"),
-                ("studio", "Studio"),
-                ("quiet", "Quiet corner"),
-            ]
-            .into_iter()
+            seeds.iter().copied()
             .map(|(id, name)| RoomFile {
                 path: directory.join(format!("{id}.sqlite")),
                 id: id.into(),
@@ -113,7 +109,10 @@ impl NativeService {
                     Some((session, acknowledged)) = admitted.recv() => {
                         // Only this owned Native Welcome supplies the service identity.
                         // Its actual socket retirement clears registration in Domain.
-                        if service_domain.register_service(session, transit).await { let _ = acknowledged.send(()); }
+                        if service_domain.register_service(session, transit, seeds).await {
+                            seeds = &[];
+                            let _ = acknowledged.send(());
+                        }
                     }
                 }
             }

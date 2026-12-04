@@ -19,11 +19,11 @@ impl DomainStorage {
         connection.execute_batch("PRAGMA secure_delete=ON")?;
         let version: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         match version {
-            1 => {}
+            2 => {}
             0 => connection.execute_batch("BEGIN IMMEDIATE;
                 CREATE TABLE checkpoint(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
                 CREATE TABLE domain_user(body TEXT NOT NULL, id TEXT AS (json_extract(body,'$.id')) UNIQUE NOT NULL);
-                PRAGMA user_version=1; COMMIT;")?,
+                PRAGMA user_version=2; COMMIT;")?,
             _ => return Err(StorageDataError("unsupported_storage_version".into()).into()),
         }
         Ok(Self { connection })

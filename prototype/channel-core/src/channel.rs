@@ -276,6 +276,7 @@ impl Channel {
             | Command::CancelRoomCreation { .. }
             | Command::CreateRoom { .. }
             | Command::AdmitRoom { .. }
+            | Command::AcceptRoomInstallation { .. }
             | Command::DeleteRoom { .. }
             | Command::HostOutput { .. }
             | Command::HostStop { .. } => return Err("invalid_request"),
@@ -513,7 +514,7 @@ impl Channel {
                 .remote
                 .iter()
                 .filter(|(_, room)| !room.is_reserved())
-                .map(|(id, room)| (id.clone(), room.summary().clone()))
+                .map(|(id, room)| (id.clone(), DirectoryRoom { summary: room.summary().clone(), installation: room.installation }))
                 .collect(),
         }
     }
@@ -579,7 +580,7 @@ impl Channel {
             .header
             .hosted_rooms
             .values()
-            .any(|room| !identity.users.contains_key(&room.creator_id))
+            .any(|room| !identity.users.contains_key(&room.summary.creator_id))
             || state
                 .header
                 .restorable_rooms
@@ -604,7 +605,11 @@ impl Channel {
             .header
             .hosted_rooms
             .into_iter()
-            .map(|(id, summary)| (id, RemoteRoom::restored(summary)))
+            .map(|(id, stored)| {
+                let mut room = RemoteRoom::restored(stored.summary);
+                room.installation = stored.installation;
+                (id, room)
+            })
             .collect();
         self.transports = TransportBook::default();
         self.input_registrations.clear();
@@ -683,6 +688,7 @@ impl Channel {
         session: Uuid,
         connection: Uuid,
         summary: RoomSummary,
+        installation: Uuid,
         resume: Option<Uuid>,
         now: u64,
     ) -> Result<(Vec<(Uuid, Event)>, Vec<RetiredRoomReply>), &'static str> {
@@ -708,6 +714,12 @@ impl Channel {
         if remote.summary().creator_id != summary.creator_id {
             return Err("forbidden");
         }
+        // First registration completes the active creation reservation. Reopening any
+        // admitted or imported entry only compares its previously accepted identity.
+        let creating = remote.is_reserved() && (self.hosting_mode == HostingMode::Hosted || remote.reserved_by(session));
+        if installation.is_nil() || !(remote.installation == Some(installation) || (creating && remote.installation.is_none())) {
+            return Err("room_installation_mismatch");
+        }
         // A live owner in another page is not displaced by opening its local data.
         if remote.binding().is_some_and(|binding| {
             binding.session() != session
@@ -719,6 +731,7 @@ impl Channel {
         }) {
             return Err("room_already_hosted");
         }
+        if creating { remote.installation = Some(installation); }
         let (id, replies) = remote.bind(session, connection, summary, resume);
         let mut events = vec![(
             session,
@@ -839,6 +852,20 @@ impl Channel {
             return Err("room_not_in_domain");
         }
         self.insert_validated_room(room)
+    }
+
+    pub(crate) fn accept_room_installation(
+        &mut self, creator: Uuid, id: &str, installation: Uuid,
+    ) -> Result<Vec<RetiredRoomReply>, &'static str> {
+        let room = self.remote.get(id).ok_or("room_not_in_domain")?;
+        if room.summary().creator_id != creator { return Err("forbidden"); }
+        self.check_room_policy(room.summary())?;
+        if installation.is_nil() || room.is_reserved() { return Err("invalid_room_installation"); }
+        let room = self.remote.get_mut(id).unwrap();
+        if room.installation == Some(installation) { return Ok(Vec::new()); }
+        let replies = room.pause_and_drop_projection();
+        room.known_installation_changed(installation);
+        Ok(replies)
     }
 
     fn insert_validated_room(&mut self, room: RoomSummary) -> Result<(), &'static str> {
@@ -1291,7 +1318,7 @@ impl Channel {
         }
         let projection = &output.projection;
         self.check_room_policy(&projection.summary)?;
-        if projection.history_lineage.is_nil()
+        if room.installation != Some(projection.history_lineage)
             || projection.last_message_seq > crate::history::MAX_HISTORY_SEQ
             || projection.summary.id != id
             || projection.summary.creator_id != room.summary().creator_id
@@ -2053,11 +2080,21 @@ pub struct DomainStateHeader {
     pub(crate) icon: IdentityIcon,
     pub(crate) owner_id: Uuid,
     #[serde(deserialize_with = "crate::backup::reject_ignored")]
-    pub(crate) hosted_rooms: BTreeMap<String, RoomSummary>,
+    pub(crate) hosted_rooms: BTreeMap<String, DirectoryRoom>,
+}
+
+/// Private Domain directory state. A room admitted before its first registration
+/// has no accepted installation yet. The public summary never carries this identity.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DirectoryRoom {
+    pub(crate) summary: RoomSummary,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    installation: Option<Uuid>,
 }
 
 impl DurableState {
-    pub(crate) const VERSION: u32 = 6;
+    pub(crate) const VERSION: u32 = 7;
 
     pub fn hosting_mode(&self) -> HostingMode {
         self.header.hosting_mode
@@ -2102,7 +2139,7 @@ impl DomainStateHeader {
             || self
                 .hosted_rooms
                 .iter()
-                .any(|(id, room)| id != &room.id || !valid_id(id) || room.creator_id.is_nil())
+                .any(|(id, room)| id != &room.summary.id || !valid_id(id) || room.summary.creator_id.is_nil() || room.installation.is_some_and(|id| id.is_nil()))
         {
             return Err("invalid_state");
         }

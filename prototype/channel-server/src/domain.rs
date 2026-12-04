@@ -682,10 +682,11 @@ impl Domain {
         &self,
         endpoint: piik_channel_core::host::ServiceEndpoint,
         transit: Option<piik_channel_core::host::TransitKinds>,
+        seeds: &[(&str, &str)],
     ) -> bool {
         let delivery = {
             let mut hub = self.hub.lock().unwrap();
-            if hub.authority.set_room_writer(endpoint).is_err() {
+            if hub.authority.set_room_writer(endpoint).is_err() || hub.authority.reserve_bootstrap_rooms(endpoint, seeds).is_err() {
                 return false;
             }
             if let Some(kinds) = transit {

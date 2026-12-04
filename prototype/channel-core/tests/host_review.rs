@@ -191,6 +191,7 @@ fn review_register(
         piik_channel_core::wire::Request {
             request_id: None,
             command: Command::HostRegister {
+                installation: host.installation(),
                 room: host.summary(),
                 resume_binding: None,
             },
@@ -428,6 +429,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
                 Request {
                     request_id: None,
                     command: Command::HostRegister {
+                        installation: host.installation(),
                         room: host.summary(),
                         resume_binding: (case == "resume").then_some(binding),
                     },
@@ -2193,10 +2195,11 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
             1,
         )
     };
-    let register = |core: &mut Authority, room: RoomSummary, resume_binding| {
+    let register = |core: &mut Authority, room: RoomSummary, installation, resume_binding| {
         host_input(request(
             core,
             Command::HostRegister {
+                installation,
                 room,
                 resume_binding,
             },
@@ -2208,7 +2211,7 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
             room: host.summary(),
         },
     );
-    let initial = register(&mut domain, host.summary(), None);
+    let initial = register(&mut domain, host.summary(), host.installation(), None);
     let binding = initial.binding_id;
     let output = host.dispatch(initial).unwrap();
     let g = output.projection.history_lineage;
@@ -2227,7 +2230,7 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
     drop(host);
     let mut host = StoredRoomHost::open(&path).unwrap();
     assert_eq!(host.summary().name, "Changed");
-    let resumed = register(&mut domain, host.summary(), Some(binding));
+    let resumed = register(&mut domain, host.summary(), host.installation(), Some(binding));
     assert_eq!(resumed.binding_id, binding);
     let resumed = host.dispatch(resumed).unwrap();
     assert_eq!(resumed.projection.history_lineage, g);
@@ -2239,7 +2242,7 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
     ));
 
     host.replace(&archive).unwrap();
-    let fresh = register(&mut domain, host.summary(), None);
+    let fresh = register(&mut domain, host.summary(), host.installation(), None);
     assert_ne!(fresh.binding_id, binding);
     let output = host.dispatch(fresh).unwrap();
     assert_ne!(output.projection.history_lineage, g);
