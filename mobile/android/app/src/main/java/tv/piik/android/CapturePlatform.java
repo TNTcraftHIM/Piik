@@ -51,7 +51,7 @@ public final class CapturePlatform implements CaptureRequest {
   public synchronized boolean needsAudioPermission() {
     return audioRequested && !audioDenied && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED;
   }
-  public synchronized void audioPermission(boolean granted) { audioDenied = !granted; notifyAll(); }
+  public synchronized void audioPermission(boolean granted) { if (!granted) audioDenied = true; notifyAll(); }
   public synchronized void presented(MainActivity activity) { permissionActivity = new java.lang.ref.WeakReference<>(activity); }
   void grant(int result, Intent data) {
     synchronized (this) { permissionActivity = null; }
