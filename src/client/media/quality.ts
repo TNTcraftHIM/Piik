@@ -361,7 +361,7 @@ function readVideoSenderParameters(
       includeAppliedScalabilityMode &&
       parameters.encodings.length === 1 &&
       typeof scalabilityMode === "string" &&
-      /^[A-Za-z0-9_-]{1,32}$/.test(scalabilityMode)
+      /^[A-Za-z0-9_-]+$/.test(scalabilityMode)
         ? scalabilityMode
         : null,
   };
