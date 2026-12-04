@@ -36,11 +36,12 @@ const statsTypes = new Set([
 export function observeDebugConnection(connection: RTCPeerConnection, identity: object): () => void {
   connections.set(connection, identity);
   const live = () => connection.connectionState !== "closed";
-  const release = registerDebugCollector("webrtc", async () => {
+  const release = registerDebugCollector("webrtc", async current => {
     if (!live()) return;
     const report = await connection.getStats();
-    if (live()) debugRtcStats(connection, report);
+    if (current() && live()) debugRtcStats(connection, report);
   });
+  const lifetime = new AbortController();
   const transports = new Set<RTCDtlsTransport>();
   const snapshot = (event: string) => {
     try {
@@ -52,7 +53,7 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
         if (!transport || transports.has(transport)) continue;
         transports.add(transport);
         const state = () => debugEvent("webrtc", "dtls-state", { ...identity, state: transport.state });
-        transport.addEventListener("statechange", state);
+        transport.addEventListener("statechange", state, { signal: lifetime.signal });
         state();
       }
     } catch (error) { debugError("webrtc", "collector-failed", error, { ...identity, collector: "connection-state" }); }
@@ -60,24 +61,24 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
   // Observation never interrupts the connection it observes.
   try {
     for (const event of ["connectionstatechange", "iceconnectionstatechange", "icegatheringstatechange", "signalingstatechange", "track"]) {
-      connection.addEventListener(event, () => snapshot(event));
+      connection.addEventListener(event, () => snapshot(event), { signal: lifetime.signal });
     }
     connection.addEventListener("icecandidateerror", (event) => {
       // The server URL and code identify the failure. Local endpoints and free text are developer probes.
       debugEvent("webrtc", "ice-candidate-error", { ...identity,
         errorCode: event.errorCode, url: event.url,
         ...(browserDebugProbes ? { errorText: event.errorText, address: event.address, port: event.port } : {}) });
-    });
+    }, { signal: lifetime.signal });
   } catch (error) { debugError("webrtc", "collector-failed", error, { ...identity, collector: "connection-events" }); }
   snapshot("created");
-  return () => { linearCandidates.delete(connection); connections.delete(connection); release(); };
+  return () => { lifetime.abort(); linearCandidates.delete(connection); connections.delete(connection); release(); };
 }
 
 const PLAYBACK_FRAME_SAMPLE_WAIT_MS = 250;
 
 export function observeDebugPlayback(video: HTMLVideoElement, context: () => { source: "screen" | "watch"; flowId?: string; selected: boolean; presentedFrame: boolean }): () => void {
   const lifetime = new AbortController();
-  const unregister = registerDebugCollector("playback", async () => {
+  const unregister = registerDebugCollector("playback", async current => {
     if (lifetime.signal.aborted) return;
     const stream = video.srcObject, url = video.currentSrc;
     let presentedFrames: number | null = null;
@@ -98,7 +99,7 @@ export function observeDebugPlayback(video: HTMLVideoElement, context: () => { s
         lifetime.signal.addEventListener("abort", cancel);
       });
     }
-    if (lifetime.signal.aborted || video.srcObject !== stream || video.currentSrc !== url) return;
+    if (!current() || lifetime.signal.aborted || video.srcObject !== stream || video.currentSrc !== url) return;
     const box = video.getBoundingClientRect();
     const quality = video.getVideoPlaybackQuality?.();
     const decoded = (video as HTMLVideoElement & { webkitDecodedFrameCount?: number }).webkitDecodedFrameCount;

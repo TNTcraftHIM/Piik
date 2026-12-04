@@ -52,7 +52,7 @@ test("an opaque manifest accepts a normal GET and cancels its body after inspect
   vi.spyOn(Hls, "isSupported").mockReturnValue(false);
   const v = video(); vi.stubGlobal("document", { createElement: () => v });
   const cancel = vi.fn(), stream = new ReadableStream({
-    start(controller) { controller.enqueue(new TextEncoder().encode("#EXTM3U\n".padEnd(1024))); }, cancel,
+    start(controller) { controller.enqueue(new TextEncoder().encode("\uFEFF#EXTM3U")); }, cancel,
   });
   const fetcher = vi.fn(async (_url: string, init: RequestInit) => new Headers(init.headers).has("range")
     ? new Response(null, { status: 416 }) : new Response(stream));

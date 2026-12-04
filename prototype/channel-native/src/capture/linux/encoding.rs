@@ -36,6 +36,12 @@ impl Shared {
         self.state.lock().unwrap().stop = true;
         self.changed.notify_waiters();
     }
+    fn supervise(&self, work: impl FnOnce() -> Result<()>) -> Result<()> {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+            .unwrap_or_else(|_| Err(anyhow!("encoding worker panicked")));
+        self.finish(&result);
+        result
+    }
     fn finish(&self, result: &Result<()>) {
         if let Err(error) = result {
             log::warn!(target: "piik.encoder", "Linux encoding ended: {error:#}");
@@ -137,9 +143,7 @@ impl Encoding {
         let thread = thread::Builder::new()
             .name("piik-linux-encoding".into())
             .spawn(move || {
-                let result = runtime.block_on(run(&worker, frames, settings, sink, encoder));
-                worker.finish(&result);
-                result
+                worker.supervise(|| runtime.block_on(run(&worker, frames, settings, sink, encoder)))
             })?;
         Ok(Self {
             shared,
@@ -807,6 +811,40 @@ mod tests {
         )?;
         Ok(time)
     }
+    #[tokio::test]
+    async fn worker_unwind_releases_waiting_reader_and_fails_join() -> Result<()> {
+        gst::init()?;
+        let sink = gst_app::AppSink::builder().build();
+        let shared = Arc::new(Shared::default());
+        let worker = shared.clone();
+        let (release, gate) = std::sync::mpsc::channel();
+        let thread = thread::spawn(move || {
+            worker.supervise(|| {
+                gate.recv()?;
+                panic!("injected encoding worker panic");
+            })
+        });
+        let mut encoding = Encoding {
+            shared,
+            samples: sink.stream(),
+            clock: Clock::new(),
+            thread: Some(thread),
+        };
+        {
+            let read = encoding.recv();
+            tokio::pin!(read);
+            assert!(futures_util::poll!(&mut read).is_pending());
+            release.send(())?;
+            let result = tokio::time::timeout(Duration::from_secs(3), read)
+                .await?
+                .context("reader missed worker failure")?;
+            assert_eq!(result.err().context("unexpected frame")?.to_string(), "encoding worker panicked");
+        }
+        assert!(encoding.recv().await.is_none());
+        assert_eq!(encoding.stop().unwrap_err().to_string(), "encoding worker panicked");
+        Ok(())
+    }
+
     async fn next(encoding: &mut Encoding) -> Result<EncodedFrame> {
         tokio::time::timeout(Duration::from_secs(3), encoding.recv())
             .await?

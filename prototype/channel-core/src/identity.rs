@@ -307,12 +307,8 @@ impl Identity {
             .and_then(|value| Uuid::parse_str(value).ok())
             .and_then(|token| {
                 self.sessions
-                    .values()
-                    .find(|session| {
-                        session.user_id == user_id
-                            && session.id == token
-                            && !session.expired(now, witnessed)
-                    })
+                    .get(&token)
+                    .filter(|session| session.user_id == user_id && !session.expired(now, witnessed))
                     .map(|session| session.id)
             });
         let credential = if owner {

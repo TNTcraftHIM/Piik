@@ -2,7 +2,7 @@
 use super::Channel;
 use crate::host::{ConfirmedTails, DeliveryFrontier, PairDemand, RoomProjection};
 use crate::identity::{Endpoint, Identity};
-use crate::transport::{DiscoveryEdge, Interest, TransportBook};
+use crate::transport::{pair, DiscoveryEdge, Interest, TransportBook};
 use crate::remote::RemoteRoom;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -69,9 +69,6 @@ impl Repair {
 }
 
 type Pair = (Uuid, Uuid);
-fn pair(a: Uuid, b: Uuid) -> Pair {
-    (a.min(b), a.max(b))
-}
 // A crossing is a missing pair from a reached forwarder to an unreached node.
 // Freshness first: confirmed, then pending, then never failed, then the oldest
 // failure. Among equals the shallowest offered parent, so that a pair worth
@@ -661,6 +658,7 @@ impl Discovery<'_> {
 }
 impl Channel {
     pub(super) fn reconcile_transports(&mut self, endpoints: &BTreeMap<Uuid, Endpoint>, now: u64) {
+        let service = self.service_transit.map(|offer| offer.endpoint);
         let discovery = Discovery {
             identity: &self.identity,
             transports: &self.transports,
@@ -682,7 +680,7 @@ impl Channel {
             };
             let requested = projection.requested_pairs();
             let mut demand: BTreeSet<_> = requested.keys().copied().collect();
-            let mut scope = room.planning_sessions(self.service_endpoint, None);
+            let mut scope = room.planning_sessions(service, None);
             scope.retain(|id| online.contains(id));
             // While the host acknowledges a failed pair, only carry existing uses
             // from that projection. Other invalidations wait for fresh room grants.
@@ -696,7 +694,7 @@ impl Channel {
                 let retained_scope = RemoteRoom::projected_sessions(
                     binding,
                     projection,
-                    self.service_endpoint,
+                    service,
                     None,
                 );
                 discovery.carry(
@@ -748,7 +746,6 @@ impl Channel {
             .values()
             .filter(|room| room.is_bound())
             .filter_map(|room| room.projection());
-        let service = self.service_endpoint;
         self.transports.reconcile_with_standby(
             bound_projections
                 .clone()

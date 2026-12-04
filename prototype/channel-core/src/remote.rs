@@ -3,6 +3,7 @@ use crate::{
     host::*,
     identity::{Endpoint, Member},
     room::RoomSnapshot,
+    transport::pair,
     wire::{ConversationRoomInfo, Permission, Room, RoomAccess, RoomCapabilities, RoomDelivery},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -434,7 +435,7 @@ impl RemoteRoom {
         for (session, view) in &mut projection.views {
             let current_byte_peer = |peer: &Uuid| {
                 routable_sessions.contains(peer)
-                    && has_pair(((*session).min(*peer), (*session).max(*peer)))
+                    && has_pair(pair(*session, *peer))
             };
             view.watch_bytes.retain_mut(|plan| {
                 if !routable_sessions.contains(session)
@@ -545,7 +546,7 @@ impl RemoteRoom {
         let revision = binding.retire_routes();
         binding
             .failed_pairs
-            .insert((first.min(second), first.max(second)), revision);
+            .insert(pair(first, second), revision);
         true
     }
 
@@ -844,12 +845,8 @@ impl RemoteRoom {
         binding.failed_pairs.retain(|(first, second), _| {
             endpoints.contains_key(first) && endpoints.contains_key(second)
         });
-        let owner = match &action {
-            HostAction::Command { context, .. }
-            | HostAction::RemoveHostedRoom { context }
-            | HostAction::Revoke { context, .. }
-            | HostAction::FlowState { context, .. }
-            | HostAction::RoomDataState { context, .. } => Some(ReplyOwner::Request {
+        let owner = if let Some(context) = action.request_context() {
+            Some(ReplyOwner::Request {
                 context: context.clone(),
                 member: endpoints[&context.session_id].member,
                 completion: None,
@@ -864,9 +861,11 @@ impl RemoteRoom {
                             ..
                         }
                 ),
-            }),
-            HostAction::RouteWake => Some(ReplyOwner::RouteWake),
-            _ => None,
+            })
+        } else if matches!(action, HostAction::RouteWake) {
+            Some(ReplyOwner::RouteWake)
+        } else {
+            None
         };
         binding.revision += 1;
         match &action {

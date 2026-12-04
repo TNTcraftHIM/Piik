@@ -16,7 +16,9 @@ export type AttachmentLimits = z.infer<typeof attachmentLimitsSchema>;
 export interface DraftFile { id: string; file: File }
 export interface PreparedFile extends DraftFile { attachment: ChannelAttachment; inlineImage?: ImageRendition }
 type Hosting = Awaited<ReturnType<typeof loadRoomHosting>>;
-export type FileDelivery = Pick<ByteDelivery, "setFiles" | "startDownload" | "cancelDownload" | "written">;
+export type FileDelivery = Pick<ByteDelivery, "setFiles" | "startDownload" | "cancelDownload"> & {
+  written(key: ChannelFileKey, offset: number, length: number): void | Promise<void>;
+};
 interface Sink {
   lifetime: AbortController;
   file: FileSystemFileHandle; directory: FileSystemDirectoryHandle; name: string;
@@ -556,7 +558,11 @@ export class ChannelAttachments implements FileOwner {
           || this.messageRemoved(key) || !this.rooms.some(room => room.id === key.roomId && can(room, "read"))) return;
         const entry = { key, sha256: attachment.sha256.toLowerCase(), receipt };
         this.savedReceipts.set(id, entry);
-        void store.saveReceipt(entry, () => this.savedReceipts.get(id) === entry).catch(() => {});
+        void store.saveReceipt(entry, () => this.savedReceipts.get(id) === entry).catch(() => {
+          if (this.savedReceipts.get(id) !== entry || this.downloads.get(id) !== download) return;
+          download.status = { ...download.status, error: "saved_receipt_not_stored" };
+          this.changed();
+        });
       } : undefined;
       downloadBlob(file, attachment.name, { document: attachmentDownloadDocument(surface?.ownerDocument), signal: download.controller.signal, rememberSaved, outcome: outcome => {
         if (this.downloads.get(id) !== download) return;
@@ -679,7 +685,7 @@ export class ChannelAttachments implements FileOwner {
       const received = offset + bytes.length;
       entry.progress = { ...entry.progress, received, state: this.transferState(this.filePlan(key), received) };
       this.changed();
-      this.delivery.written(key, offset, bytes.length);
+      await this.delivery.written(key, offset, bytes.length);
     });
   }
   /** Emitted only after the shared Rust reader has verified the digest of every written byte. */

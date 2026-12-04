@@ -1019,6 +1019,19 @@ test("a slower reply that agrees with the kept clock changes nothing, and one th
   } finally { player.close(); }
 });
 
+test("every merged listening edit receives the App's rejection", async () => {
+  const refusal = new Error("page_candidate_unavailable");
+  const request = vi.fn().mockRejectedValue(refusal);
+  const page = new AppPage(crypto.randomUUID(), "https://video.test/", request, () => {}, () => {});
+  const player = new WatchPlayer("room", true, new AppPageMedia(page, crypto.randomUUID()), vi.fn());
+  try {
+    const outcomes = await Promise.allSettled([player.setListening({ muted: true }), player.setListening({ volume: 0.5 })]);
+    expect(request).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ patch: { muted: true, volume: 0.5 } }), expect.anything());
+    expect(outcomes).toEqual(Array(2).fill({ status: "rejected", reason: refusal }));
+  } finally { player.close(); }
+});
+
 test("original-page listening reads the selected element and never publishes a room edit", async () => {
   const candidateId = crypto.randomUUID();
   const state = { position: 9, paused: true, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [], volume: 0, muted: true };

@@ -4,7 +4,7 @@ use crate::{
     history::{HistoryRequest, HistoryResult},
     identity::{Endpoint, Member},
     room::{RoomRecipient, RoomRuntime, RoomSnapshot},
-    transport::Flow,
+    transport::{pair, Flow},
     wire::{Command, FlowState, PublicationInfo, Room, RoomAccess, RoomCapabilities, VoiceInfo},
     RoomState,
 };
@@ -170,6 +170,17 @@ pub enum HostAction {
 }
 
 impl HostAction {
+    pub(crate) fn request_context(&self) -> Option<&RequestContext> {
+        match self {
+            Self::Command { context, .. }
+            | Self::RemoveHostedRoom { context }
+            | Self::Revoke { context, .. }
+            | Self::FlowState { context, .. }
+            | Self::RoomDataState { context, .. } => Some(context),
+            Self::Sync | Self::RouteWake | Self::Unknown => None,
+        }
+    }
+
     pub fn is_unsupported(&self) -> bool {
         match self {
             Self::Unknown | Self::FlowState { state: FlowState::Unknown, .. } => true,
@@ -548,7 +559,7 @@ impl RoomProjection {
                 || f.before.iter().any(|(id,parent)| (*id != f.source && !ordinary(id)) || !f.before.contains_key(parent))
                 || f.after.iter().any(|id| f.before.contains_key(id) || (!ordinary(id) && !relay_scope.contains(id)))
                 || f.waiting.iter().any(|&id| f.after.binary_search(&id).is_err()
-                    || !waiting.get(&(f.source.min(id),f.source.max(id))).is_some_and(|demand| demand.waiting_route))
+                    || !waiting.get(&pair(f.source, id)).is_some_and(|demand| demand.waiting_route))
                 || f.before.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.bridges.len())
                 || f.terminal_bridges.iter().any(|&(i,j)| i >= f.before.len() || j >= f.after.len())
                 || f.after.len().checked_mul(f.after.len()).is_none_or(|bits| bits.div_ceil(8) != f.suffix.len())
@@ -573,7 +584,7 @@ impl RoomProjection {
         let mut pairs = BTreeMap::<_, PairDemand>::new();
         let mut request = |source: Uuid, receiver: Uuid, demand: PairDemand| {
             if source != receiver {
-                let pair = pairs.entry((source.min(receiver), source.max(receiver))).or_default();
+                let pair = pairs.entry(pair(source, receiver)).or_default();
                 pair.waiting_route |= demand.waiting_route;
                 pair.waiting_direct |= demand.waiting_direct;
             }
@@ -1802,12 +1813,11 @@ impl RoomHost {
                         event,
                     }));
                 }
-                let snapshot = if let ReactionTarget::Publication { publication_id } = target {
-                    Some(ReactionSnapshot::Publication(
-                        self.room.publication_reaction(publication_id)?,
-                    ))
-                } else {
-                    None
+                let snapshot = match target {
+                    ReactionTarget::Publication { publication_id } if repeated => Some(
+                        ReactionSnapshot::Publication(self.room.publication_reaction(publication_id)?),
+                    ),
+                    _ => None,
                 };
                 Ok(ConversationWork::Immediate(ConversationRecord::Reaction {
                     nonce,
@@ -2029,23 +2039,14 @@ impl RoomHost {
                 .commit_ready_switches(input.now, &input.disconnected_pairs);
         }
         let before = self.room.clone();
-        let mut reply = None;
         let mut work = HostWork {
             policy: None,
             history: None,
             delete: false,
         };
-        let context = match &input.action {
-            HostAction::Command { context, .. }
-            | HostAction::RemoveHostedRoom { context }
-            | HostAction::Revoke { context, .. }
-            | HostAction::FlowState { context, .. }
-            | HostAction::RoomDataState { context, .. } => Some(context.clone()),
-            _ => None,
-        };
+        let context = input.action.request_context();
         let apply = (|| -> Result<RoomResult, &'static str> {
             let member = context
-                .as_ref()
                 .map(|c| {
                     input
                         .endpoints
@@ -2153,9 +2154,7 @@ impl RoomHost {
                 RoomResult::Error { code: code.into() }
             }
         };
-        if let Some(context) = context {
-            reply = Some(RoomReply { context, result });
-        }
+        let reply = context.cloned().map(|context| RoomReply { context, result });
         self.room
             .reconcile_with_pairs(&input.endpoints, input.now, &input.confirmed_pairs);
         self.authority = Some(RoomAuthority {

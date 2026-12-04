@@ -17,6 +17,7 @@ use futures_util::{future::BoxFuture, FutureExt};
 use rtc_shared::time::SystemInstant;
 use std::{
     collections::VecDeque,
+    panic::AssertUnwindSafe,
     time::{Duration, Instant},
 };
 use tokio::{
@@ -269,7 +270,7 @@ fn run(
         let mut encoded = [0u8; 1500];
         let mut attached_after = None;
         let mut sink = route.borrow_and_update().clone();
-        let work: Result<()> = async {
+        let work = AssertUnwindSafe(async {
             'work: loop {
                 let mut response = None;
                 let mut microphone_frame = None;
@@ -453,8 +454,8 @@ fn run(
                     } else { for packet in packets { sink.relay.write(rtp.source.id, packet); } }
                 }
             }
-            Ok(())
-        }.await;
+            Ok::<_, anyhow::Error>(())
+        }).catch_unwind().await;
         received.close();
         while let Some(request) = received.recv().await {
             if let Request::PrepareSystem(Some(input), _, _) = request {
@@ -475,8 +476,10 @@ fn run(
         }
         microphone.enabled = false;
         publish_state(&system, &microphone);
-        if let Err(error) = work {
-            log::warn!(target: "piik.capture", "Native audio source failed: {error:#}");
+        match work {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => log::warn!(target: "piik.capture", "Native audio source failed: {error:#}"),
+            Err(_) => log::warn!(target: "piik.capture", "Native audio mixer panicked"),
         }
         // The Driver removes this mixer's last source after joining it.
         // Keep that identity until either its end event is queued or that join.
@@ -1079,6 +1082,41 @@ mod tests {
             Ok::<_, anyhow::Error>(())
         })
         .await?
+    }
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    async fn mixer_panic_releases_input_and_reports_completion() -> Result<()> {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let epoch = Instant::now();
+            let publication = Uuid::new_v4();
+            let (sources, mut ready) = mpsc::channel(1);
+            let (events, mut ended) = mpsc::channel(4);
+            let relay = Relay::default();
+            let (_output, route) = watch::channel(Some(CaptureOutput {
+                publication, sources, events, relay, bandwidth: Arc::new(Notify::new()),
+            }));
+            let (_joining, joined) = oneshot::channel();
+            let (control, worker) = run(epoch, SystemInstant::now(epoch), route, joined, |_| {
+                panic!("fixture microphone opener");
+            });
+            let (system, pcm, system_joined) = AudioCapture::fixture(true)?;
+            let (lease, started, _) = control.prepare_system(Some(system)).await?;
+            started.await??;
+            control.commit_system(&lease).await?;
+            pcm.send(frame(Instant::now(), 0, [0.1, 0.2])).await?;
+            let active = ready.recv().await.unwrap().source.id;
+            assert!(control.configure_microphone(Some(SourceMicrophoneSettings {
+                enabled: true, device_id: String::new(), volume: 1.0,
+            })).await.is_err());
+            assert!(matches!(ended.recv().await, Some(Event::CaptureAudioEnded { publication_id, source }) if publication_id == publication && source == active));
+            assert!(matches!(ended.recv().await, Some(Event::CaptureAudioStopped { publication_id, owner }) if publication_id == publication && owner.same_channel(&control.stopped.subscribe())));
+            worker.await?;
+            system_joined.await?;
+            assert_eq!(*control.source.borrow(), None);
+            assert!(!control.state.borrow().source_audio);
+            Ok::<_, anyhow::Error>(())
+        }).await?
     }
 
     #[cfg(target_os = "windows")]

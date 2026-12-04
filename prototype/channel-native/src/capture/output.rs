@@ -11,6 +11,7 @@ use std::{
     thread,
 };
 use tokio::sync::{oneshot, Notify};
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, D3D11_TEXTURE2D_DESC};
 
 #[derive(Debug)]
 pub(super) struct EncodingStopped;
@@ -62,7 +63,27 @@ pub(super) struct Shared {
     available: Notify,
     requests: tokio::sync::mpsc::Sender<Option<i64>>,
 }
+pub(super) fn fitted(settings: Settings, frame: &RawFrame) -> Settings {
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    unsafe { frame.texture.GetDesc(&mut desc) };
+    settings.fitted(desc.Width as f64, desc.Height as f64)
+}
+
 impl Shared {
+    pub fn first_frame(&self, settings: Settings) -> Result<Option<(ID3D11Device, Settings)>> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if state.stop {
+                return Ok(None);
+            }
+            if let Some(frame) = &state.latest {
+                let device = unsafe { frame.texture.GetDevice()? };
+                return Ok(Some((device, fitted(settings, frame))));
+            }
+            self.request_frame(&mut state);
+            state = self.changed.wait(state).unwrap();
+        }
+    }
     pub fn wake(&self) {
         self.changed.notify_all();
     }

@@ -3,11 +3,6 @@ import type { ChannelStageSource } from "./ChannelStage";
 import { retainPictureInPicture } from "../../components/living/use-picture-in-picture";
 
 type Source = Exclude<ChannelStageSource, { kind: "waiting" }>;
-export interface StagePictureSource {
-  roomId?: string;
-  predecessor?: { kind: "screen" | "watch"; id: string };
-  pictureAdmitted?: boolean;
-}
 
 export function useStagePicture(stage: RefObject<HTMLElement | null>, sources: ChannelStageSource[]) {
   const current = useRef(sources);

@@ -4641,7 +4641,11 @@ fn coordinated_udp_preparation_requires_distinct_configured_stun_authorities() {
     .into_iter()
     .zip([0, 0, 0, 2, 3, 4])
     {
-        let servers = stun_servers(&ice);
+        let urls = ice.iter().flat_map(|server| match &server["urls"] {
+            Value::Array(urls) => urls.as_slice(),
+            url => std::slice::from_ref(url),
+        });
+        let servers = stun_servers(urls.filter_map(Value::as_str));
         assert_eq!(servers.as_ref().map_or(0, Vec::len), expected_count);
         let configured = servers.is_some();
         if let Some(servers) = servers {

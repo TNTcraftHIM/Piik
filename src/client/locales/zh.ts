@@ -392,6 +392,7 @@ export const zh = {
   "channel.attachment.thumbnail": "缩略图",
   "channel.attachment.loadingOriginalImage": "正在加载原图…",
   "channel.attachment.cancelDownload": "取消下载",
+  "channel.attachment.savedReceiptNotStored": "文件已保存。关闭页面后，此处的文件夹入口可能失效。",
   "channel.attachment.savedCopyMissing": "找不到本机保存的文件。",
   "channel.attachment.revealSavedFailed": "无法在文件资源管理器中显示已保存的文件。",
   "channel.attachment.revealSaved": "在文件夹中显示",

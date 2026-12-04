@@ -341,6 +341,27 @@ test("system save progress follows verified content and retires with its own ret
   files.reset();
 });
 
+test("a saved download reports a receipt storage failure and stays revealable in this session", async () => {
+  const f = fixture(), files = new ChannelAttachments(async () => {}, noDelivery);
+  const key = { roomId: "room", messageSeq: 1, attachmentId: "item" };
+  const file = { id: key.attachmentId, name: "mine.txt", size: 4, mediaType: "text/plain", sha256: "a".repeat(64) };
+  const reveal = vi.fn(async () => "revealed" as const);
+  Object.assign(f.view, { piikRevealDownload: reveal });
+  vi.spyOn(FileStore.prototype, "receipts").mockResolvedValue([]);
+  vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
+  vi.spyOn(FileStore.prototype, "saveReceipt").mockRejectedValue(new DOMException("", "QuotaExceededError"));
+  vi.spyOn(files, "content").mockResolvedValue(new File(["mine"], file.name));
+  try {
+    files.update("session", { domainId: "domain", userId: "reader" }, [], [{ id: key.roomId, can: ["read"] }] as ChannelRoom[]);
+    await files.download(key, file);
+    const receipt = "a2ba9eea-8aa4-4ce9-97f2-3ff030242412";
+    f.report(f.clicked[0].href, { status: "saved", receipt });
+    await vi.waitFor(() => expect(files.status(key)).toMatchObject({ outcome: "saved", error: "saved_receipt_not_stored" }));
+    await files.revealSavedCopy(key, file, { ownerDocument: f.document } as Element);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(receipt);
+  } finally { files.reset(); }
+});
+
 test("a cancelled repeat save preserves the first confirmed receipt while IndexedDB is opening", async () => {
   const f = fixture(), files = new ChannelAttachments(async () => {}, noDelivery);
   const key = { roomId: "room", messageSeq: 1, attachmentId: "item" };

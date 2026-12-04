@@ -41,8 +41,7 @@ responsibilities need not look or behave identically.
 
 Compare user effort, state, dependencies and maintenance, not just lines or file
 count. A larger correction is justified when it removes competing writers or
-finishes the affected flow. Keep readable code and clear boundaries rather than
-compressing logic into a one-liner or one oversized file.
+finishes the affected flow.
 
 Apply the shared [implementation rules](../../../docs/standards/engineering.md#implementation-rules)
 for helper boundaries, typed validation, comments and generated sources rather

@@ -195,11 +195,11 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
         .map_or(DEFAULT_SITE_PORT, NonZeroU16::get);
     state["sitePort"] = json!(port);
     state["siteAddress"] = json!(format!("http://127.0.0.1:{port}"));
-    let addresses = web::lan_addresses()?;
-    let selected = addresses
-        .first()
-        .map(|entry| entry.address.as_str())
-        .unwrap_or("");
+    let addresses = web::lan_addresses().unwrap_or_else(|error| {
+        eprintln!("App LAN discovery failed: {error}");
+        Vec::new()
+    });
+    let selected = addresses.first().map(|entry| entry.address.as_str()).unwrap_or("");
     state["lan"] = json!({ "addresses": addresses, "selected": selected });
     if let Some(launch) = app.launch.lock().await.as_ref() {
         match &*launch.progress.borrow() {
@@ -210,9 +210,7 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
                 state["detail"] = json!(failure.detail);
             }
         }
-    }
-    // A temporary public address can be on its way, there, or gone while its site runs.
-    if let Some(launch) = app.launch.lock().await.as_ref() {
+        // A temporary public address can be on its way, there, or gone while its site runs.
         if let Some(address) = &*launch.address.borrow() {
             state["invitation"] = match address {
                 tunnel::Address::Published { origin, reachable } =>
@@ -653,19 +651,10 @@ async fn run(
                 // Keep host creation exclusive through shutdown and replacement;
                 // ordinary registry reads do not wait for Native retirement.
                 let creation = app.host_creation.write().await;
-                let mut registry = app.registry.lock().await;
-                let domain_id = domain.identity().0;
-                let keys: Vec<_> = registry.hosts.keys()
-                    .filter(|(site, id, _)| *id == domain_id && domain.allows_origin(site))
-                    .cloned().collect();
-                let mut hosts = vec![];
-                let mut restart = vec![];
-                for key in keys {
-                    let host = registry.hosts.remove(&key).unwrap();
-                    restart.push((key, host.credential.clone()));
-                    hosts.push(host);
-                }
-                drop(registry);
+                let (restart, hosts): (Vec<_>, Vec<_>) = app.registry.lock().await
+                    .take_domain_hosts(&domain)
+                    .map(|(key, host)| ((key, host.credential.clone()), host))
+                    .unzip();
                 stop_hosts(hosts).await;
                 let result = domain.restore(request.metadata, &request.credential);
                 drop(creation);
@@ -690,15 +679,7 @@ async fn run(
         let mut registry = app.registry.lock().await;
         registry.local = None;
         permission.revoked.send_replace(true);
-        let keys: Vec<_> = registry
-            .hosts
-            .keys()
-            .filter(|(site, id, _)| *id == domain.identity().0 && domain.allows_origin(site))
-            .cloned()
-            .collect();
-        keys.into_iter()
-            .map(|key| registry.hosts.remove(&key).unwrap())
-            .collect()
+        registry.take_domain_hosts(&domain).map(|(_, host)| host).collect()
     };
     stop_hosts(hosts).await;
     stop_domain.send_replace(true);
@@ -707,6 +688,7 @@ async fn run(
         None => service.await,
     };
     if let Some(link) = link {
+        address_state.send_replace(None);
         link.close().await;
     }
     domain_result
@@ -939,6 +921,29 @@ mod tests {
         app.launch.lock().await.take().unwrap().close().await;
         assert!(app.registry.lock().await.local.is_none());
         assert_eq!(ask("replace").await.0, StatusCode::CONFLICT, "no site, nothing to replace");
+    }
+
+    #[tokio::test]
+    async fn retiring_a_published_site_clears_its_launcher_invitation() {
+        use super::super::tunnel::stand_in;
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("index.html"), "Piik").unwrap();
+        let programs = tempfile::tempdir().unwrap();
+        let program = stand_in::create(programs.path(), "retiring");
+        let app = fixture_app(data.path(), program);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = NonZeroU16::new(listener.local_addr().unwrap().port());
+        drop(listener);
+        let mut progress = begin_probing(&app, Request {
+            mode: Mode::Link, port, lan_address: None, language: None, public_origin: None,
+        }, Arc::new(|_| Box::pin(async { true }))).await.unwrap();
+        let mut address = app.launch.lock().await.as_ref().unwrap().address.clone();
+        address.wait_for(|address| matches!(address, Some(tunnel::Address::Published { .. }))).await.unwrap();
+        app.launch.lock().await.as_ref().unwrap().stop.send_replace(true);
+        while progress.changed().await.is_ok() {}
+        let mut state = json!({});
+        describe(&app, &mut state).await.unwrap();
+        assert!(state.get("invitation").is_none(), "{state}");
     }
 
     #[tokio::test]

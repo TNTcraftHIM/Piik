@@ -107,13 +107,11 @@ impl std::ops::DerefMut for Media {
 }
 impl Media {
     pub fn candidate_sources(&mut self, id: Uuid, frame: Uuid, current: &str) -> Value {
-        let mut projection = self.pending.take().filter(|(key, _)| *key == id)
-            .map(|(_, projection)| projection).unwrap_or_default();
-        std::mem::swap(&mut self.active, &mut projection);
-        let result = self.sources(frame, current);
-        std::mem::swap(&mut self.active, &mut projection);
-        self.pending = Some((id, projection));
-        result
+        let fact = self.response(current);
+        if self.pending_candidate() != Some(id) {
+            self.pending = Some((id, Projection::default()));
+        }
+        self.pending.as_mut().unwrap().1.sources(frame, current, self.frames.get(&frame), fact)
     }
     pub fn cancel_candidate(&mut self, id: Uuid) {
         if self.pending.as_ref().is_some_and(|(key, _)| *key == id) { self.pending = None; }
@@ -276,17 +274,17 @@ impl Media {
         None
     }
     pub fn sources(&mut self, frame: Uuid, current: &str) -> Value {
-        let value = self.project_sources(frame, current);
-        self.observation = Some((frame, current.to_owned(), value.clone()));
-        value
+        let fact = self.response(current);
+        self.active.sources(frame, current, self.frames.get(&frame), fact)
     }
-    fn project_sources(&mut self, frame: Uuid, current: &str) -> Value {
+}
+impl Projection {
+    fn sources(&mut self, frame_id: Uuid, current: &str, frame: Option<&Frame>, current_fact: Option<ResponseFact>) -> Value {
         // Keep frame resources available for explicit preview in observation order.
         let mut found: Vec<(String, ResponseFact, bool, bool)> = Vec::new();
-        let frame = self.frames.get(&frame);
         let frame_fact = |url: &str| frame.and_then(|frame| frame.resources.iter()
             .find(|resource| resource.url() == url)).and_then(|resource| resource.fact.clone());
-        if let Some(fact) = frame_fact(current).or_else(|| self.response(current)) {
+        if let Some(fact) = frame_fact(current).or(current_fact) {
             if fact.0 != Format::File || fact.1.is_some() {
                 found.push((current.to_owned(), fact, true, false));
             }
@@ -368,16 +366,16 @@ impl Media {
                 .unwrap_or_default()
         };
         let current_choice = ordered.iter().find(|choice| choice.url == current);
-        json!({
+        let value = json!({
             "currentChoiceId": current_choice.map(|choice| choice.id),
             "currentURL": (current_choice.is_none() && page::valid_url(current)).then_some(current),
             "choices": ordered.iter().filter(|choice| choice.direct && choice.format != Format::Dash).map(|c|json!({"id":c.id,"order":c.order,"displayURL":c.url,"name":name(c),"format":c.format})).collect::<Vec<_>>(),
             "mpdCandidates": ordered.iter().filter(|c| c.format == Format::Dash).map(|c|json!({"id":c.id,"order":c.order,"name":name(c),"hostname":hostname(c)})).collect::<Vec<_>>(),
             "indexedCandidates": ordered.iter().filter(|choice| choice.indexed).map(|c|json!({"id":c.id,"order":c.order,"name":name(c),"hostname":hostname(c),"mimeType":c.mime_type,"totalSize":c.size})).collect::<Vec<_>>()
-        })
+        });
+        self.observation = Some((frame_id, current.to_owned(), value.clone()));
+        value
     }
-}
-impl Projection {
     pub fn choice(&mut self, id: Uuid, indexed: bool) -> Option<Choice> {
         let choice = self.choices
             .get_mut(&id)

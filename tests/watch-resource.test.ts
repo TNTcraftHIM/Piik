@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, test, vi } from "vitest";
 import { HTMLVideoMedia, createResourceWatchMedia, waitForWatchMedia, type WatchMediaEvent } from "../src/client/channel/watch-media";
-import { openWatchResource, WATCH_MEDIA_RESPONSE_MS } from "../src/client/channel/watch-resource";
+import { openWatchResource } from "../src/client/channel/watch-resource";
 import { read_window } from "../prototype/channel-browser/pkg/piik_channel_browser";
 
 const rootId = "11111111-1111-4111-8111-111111111111";
@@ -295,7 +295,7 @@ test("closing while service-worker registration is pending leaves no reader leas
   } finally { vi.unstubAllGlobals(); }
 });
 
-test("a setup read is asked again at each reader deadline through a long route wait, and readiness abort retires it", async () => {
+test("a pending progressive file probe stays live through a long route wait until readiness is cancelled", async () => {
   vi.useFakeTimers();
   const video = Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, src: "", readyState: 0, buffered: { length: 0 },
     pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
@@ -316,14 +316,13 @@ test("a setup read is asked again at each reader deadline through a long route w
     await vi.advanceTimersByTimeAsync(0); expect(reader).toHaveBeenCalledTimes(1);
     let settled = false; void ready.then(() => { settled = true; }, () => { settled = true; });
     await vi.advanceTimersByTimeAsync(30000); expect(settled).toBe(false); expect(readerSignal.aborted).toBe(false);
-    const asks = Math.floor(30000 / WATCH_MEDIA_RESPONSE_MS) + 1;
-    expect(reader).toHaveBeenCalledTimes(asks);
+    expect(reader).toHaveBeenCalledTimes(1);
     cancel.abort();
     await rejected;
     expect(readerSignal.aborted).toBe(true);
     expect(video.removeAttribute).toHaveBeenCalledWith("src");
     expect(closeEvent).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(20000); expect(reader).toHaveBeenCalledTimes(asks);
+    await vi.advanceTimersByTimeAsync(20000); expect(reader).toHaveBeenCalledTimes(1);
   } finally { media.close(); vi.unstubAllGlobals(); vi.useRealTimers(); }
   expect(video.remove).toHaveBeenCalled();
 });

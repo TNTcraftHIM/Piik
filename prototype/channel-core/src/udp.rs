@@ -1,5 +1,4 @@
 //! The configured IPv4 preparation destinations, shared by authority and Native.
-use serde_json::Value;
 use std::net::Ipv4Addr;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -10,24 +9,11 @@ pub struct StunServer {
 
 /// Retain all distinct standard `stun:host[:port]` authorities in config order.
 /// This is configuration eligibility, not DNS resolution or reachability proof.
-pub fn stun_servers(ice_servers: &[Value]) -> Option<Vec<StunServer>> {
+pub fn stun_servers<'a>(urls: impl Iterator<Item = &'a str>) -> Option<Vec<StunServer>> {
     let mut selected = Vec::new();
-    for server in ice_servers {
-        let Some(urls) = server.get("urls") else {
-            continue;
-        };
-        let urls: &[Value] = match urls {
-            Value::Array(urls) => urls,
-            Value::String(_) => std::slice::from_ref(urls),
-            _ => continue,
-        };
-        for url in urls {
-            let Some(server) = url.as_str().and_then(parse_stun) else {
-                continue;
-            };
-            if !selected.contains(&server) {
-                selected.push(server);
-            }
+    for server in urls.filter_map(parse_stun) {
+        if !selected.contains(&server) {
+            selected.push(server);
         }
     }
     (selected.len() >= 2).then_some(selected)

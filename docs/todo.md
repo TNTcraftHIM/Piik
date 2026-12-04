@@ -27,6 +27,16 @@ awaiting reproduction and planned features remain in Now or Next.
 
 ### Active work
 
+- [ ] **Superseded room copies.** A retained copy can automatically register
+  after a later explicit restore and bring back older history and revoked
+  grants. Reproduce the accepted installation across Domain restart, keep that
+  identity in the persistent directory, and require an explicit creator action
+  to replace it. Confirm history purge and ordinary reopen lifetimes before
+  reusing a history lineage as the installation identity.
+- [ ] **History integer boundary.** Use the JavaScript exact-integer boundary
+  consistently at archive admission and new sequence allocation. Preserve nonce
+  retries at the final valid sequence and make the browser's exclusive history
+  cursor able to retrieve it without constructing an unsafe integer.
 - [ ] **Native page-event delivery.** Separate replaceable page observations
   from ordered actions and retirement, so a valid burst does not close the App
   control connection and retire its unrelated captures and pages.

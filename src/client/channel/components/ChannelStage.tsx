@@ -2,7 +2,7 @@ import { channelErrorPresentation } from "../../ui/error-presentation";
 import { udpPreparationCopy } from "../presentation";
 import { memberName, duplicateMemberNames } from "../member-name";
 import { createPortal } from "react-dom";
-import { useStagePicture, type StagePictureSource } from "./use-stage-picture";
+import { useStagePicture } from "./use-stage-picture";
 import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
@@ -102,6 +102,12 @@ function SourceSound({ sound, title, resultHost }: { sound: SourceAudioControl; 
         onClick={() => void action.run(() => sound.onChange({ level: sound.level || 1, muted: !silent }))} />
     </AudioVolumeMenu>
   </span>{action.feedback}</>;
+}
+
+interface StagePictureSource {
+  roomId?: string;
+  predecessor?: { kind: "screen" | "watch"; id: string };
+  pictureAdmitted?: boolean;
 }
 
 export interface ScreenStageSource extends StagePictureSource {

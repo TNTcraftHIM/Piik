@@ -469,6 +469,10 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     },
     prepareWatchPage: async (_roomId, target, url) => setPageSample({ pageId: crypto.randomUUID(), url,
       activityId: typeof target === "string" ? target : undefined, candidates: sampleCandidates(url) }),
+    chooseCurrentWatchPage: async (_roomId, id) => {
+      const url = watchActivity?.source.url;
+      if (url) setPageSample({ pageId: watchPlayers.get(id)?.media.page?.id ?? crypto.randomUUID(), url, candidates: sampleCandidates(url) });
+    },
     watchTogether: async (roomId, target, url) => {
       if (query.has("page-player") && !/\.(?:mp4|webm|ogv|m3u8|mpd)$/i.test(new URL(url).pathname)) {
         setPageSample({ pageId: crypto.randomUUID(), url, candidates: sampleCandidates(url) });

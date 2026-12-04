@@ -1,6 +1,7 @@
 //! One pair-wide batch of hypotheses from a real IPv4 base.
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, SocketAddrV4};
+use piik_channel_core::wire::UdpObservation;
 use str0m::Candidate;
 
 struct Sample {
@@ -140,19 +141,16 @@ impl Cohort {
         else {
             return vec![];
         };
-        let step = i32::from(middle.port()) - i32::from(first.port());
-        let observation = piik_channel_core::wire::UdpObservation::Irregular {
+        let observation = UdpObservation::Irregular {
             address: *first.ip(),
         };
-        if !observation.valid()
-            || first.ip() != middle.ip()
-            || middle.ip() != last.ip()
-            || step == 0
-            || !(-16..=16).contains(&step)
-            || i32::from(last.port()) - i32::from(middle.port()) != step
-        {
+        if !observation.valid() || first.ip() != middle.ip() || middle.ip() != last.ip() {
             return vec![];
         }
+        let Some(step) = UdpObservation::sequential_step(first.port(), middle.port(), last.port()) else {
+            return vec![];
+        };
+        let step = i32::from(step);
         (1..=8)
             .map(|n| i32::from(first.port()) - n * step)
             .chain((1..=8).map(|n| i32::from(last.port()) + n * step))

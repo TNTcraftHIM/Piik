@@ -95,7 +95,7 @@ struct Candidate {
 }
 enum PendingSelection {
     None,
-    Selected,
+    Select { original_page: bool },
     Promote(tokio::sync::watch::Receiver<bool>),
 }
 
@@ -757,26 +757,7 @@ impl Pages {
                     page.request(Some(candidate_id), false, PendingSelection::Promote(lifetime), None, reply);
                     return;
                 }
-                if page.selected.is_some_and(|id| id != candidate_id) {
-                    if let Err(error) = page
-                        .views
-                        .borrow_mut()
-                        .get_mut(&page.selected_view())
-                        .unwrap()
-                        .release_mount()
-                    {
-                        let _ = reply.send(Err(error.to_string()));
-                        return;
-                    }
-                    page.views.borrow()[&page.selected_view()]
-                        .media
-                        .borrow_mut()
-                        .clear_selection();
-                }
-                page.selected = Some(candidate_id);
-                page.original_page = original_page;
-                page.candidates();
-                page.request(Some(candidate_id), original_page, PendingSelection::Selected, None, reply);
+                page.request(Some(candidate_id), original_page, PendingSelection::Select { original_page }, None, reply);
             }
             Operation::PageRead { candidate_id, .. } => page.request(candidate_id, false, PendingSelection::None, None, reply),
             Operation::PageReadElement { candidate_id, .. } => page.request(Some(candidate_id), true, PendingSelection::None, None, reply),
@@ -1022,32 +1003,55 @@ impl Pages {
                             }
                         })
                 };
-                let result = result.and_then(|value| {
-                    if let PendingSelection::Promote(lifetime) = &pending.selection {
-                        if *lifetime.borrow() { bail!("watch_source_retired"); }
-                        let id = pending.candidate_id;
-                        let candidate = page.candidates.get(&id).ok_or_else(|| anyhow!("page_candidate_unavailable"))?;
-                        let new_view = candidate.view;
-                        let old_view = page.selected_view();
-                        if page.selected != Some(id) {
-                            let mut views = page.views.borrow_mut();
-                            let old = views.get_mut(&old_view).ok_or_else(|| anyhow!("page_player_closed"))?;
-                            old.release_mount()?;
-                            old.media.borrow_mut().clear_selection();
-                        }
-                        page.views.borrow()[&new_view].media.borrow_mut().commit_candidate(id);
-                        page.selected = Some(id);
-                        page.original_page = false;
-                        page.candidates();
+                let value = match result {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let _ = pending.reply.send(Err(error.to_string()));
+                        return;
                     }
-                    Ok(value)
-                });
-                if result.is_err() && matches!(pending.selection, PendingSelection::Selected) {
-                    page.selected = None;
+                };
+                let (original_page, promote) = match pending.selection {
+                    PendingSelection::None => {
+                        let _ = pending.reply.send(Ok(value));
+                        return;
+                    }
+                    PendingSelection::Select { original_page } => (original_page, false),
+                    PendingSelection::Promote(lifetime) => {
+                        if *lifetime.borrow() {
+                            let _ = pending.reply.send(Err("watch_source_retired".into()));
+                            return;
+                        }
+                        (false, true)
+                    }
+                };
+                let id = pending.candidate_id;
+                let Some(candidate) = page.candidates.get(&id) else {
+                    let _ = pending.reply.send(Err("page_candidate_unavailable".into()));
+                    return;
+                };
+                let new_view = candidate.view;
+                let previous = (page.selected != Some(id) && (promote || page.selected.is_some()))
+                    .then(|| page.selected_view());
+                // A caller that stopped waiting keeps the selection it had.
+                if pending.reply.is_closed() { return; }
+                let mut views = page.views.borrow_mut();
+                if let Some(view) = previous {
+                    let released = views.get_mut(&view).ok_or_else(|| anyhow!("page_player_closed"))
+                        .and_then(|old| old.release_mount());
+                    if let Err(error) = released {
+                        let _ = pending.reply.send(Err(error.to_string()));
+                        return;
+                    }
+                    views[&view].media.borrow_mut().clear_selection();
                 }
-                let _ = pending
-                    .reply
-                    .send(result.map_err(|error| error.to_string()));
+                if promote {
+                    views[&new_view].media.borrow_mut().commit_candidate(id);
+                }
+                drop(views);
+                page.selected = Some(id);
+                page.original_page = original_page;
+                page.candidates();
+                let _ = pending.reply.send(Ok(value));
             }
             PageEvent::Document => {}
         }
@@ -1419,6 +1423,62 @@ mod native_stage;
 #[cfg(test)]
 #[path = "page_source_matrix.rs"]
 mod source_matrix;
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "opens a WebView2 window on an interactive Windows desktop"]
+async fn a_failed_selection_keeps_the_previous_players_sources() {
+    use tao::{event_loop::EventLoopBuilder, platform::windows::EventLoopBuilderExtWindows};
+    let profile = tempfile::tempdir().unwrap();
+    let target = EventLoopBuilder::<ServiceEvent>::with_user_event().with_any_thread(true).build();
+    super::APP_ICON.with(|icon| {
+        *icon.borrow_mut() = Some(tao::window::Icon::from_rgba(vec![0; 4], 1, 1).unwrap());
+    });
+    let mut pages = Pages::new(profile.path().to_owned());
+    let (events, _receiver) = tokio::sync::mpsc::channel(32);
+    let (dispatch, mut commands) = tokio::sync::mpsc::unbounded_channel();
+    let connection = page::Connection::new(Some(std::sync::Arc::new(move |cmd| dispatch.send(cmd).is_ok())), events);
+    let page_id = Uuid::new_v4();
+    let mut operation = |pages: &mut Pages, operation| {
+        use futures_util::FutureExt;
+        let mut result = Box::pin(connection.request(operation));
+        assert!(result.as_mut().now_or_never().is_none());
+        pages.operation(commands.try_recv().unwrap(), &target, target.create_proxy());
+        result
+    };
+    operation(&mut pages, Operation::PagePrepare { page_id, url: "http://127.0.0.1:1/".into() }).await.unwrap();
+    let view = *pages.pages.keys().next().unwrap();
+    let frame = Uuid::new_v4();
+    let message = |pages: &mut Pages, mut packet: Value| {
+        packet["document"] = json!(frame);
+        packet["frame"] = json!(frame);
+        pages.message(view, &packet.to_string());
+    };
+    message(&mut pages, json!({"kind":"document"}));
+    for (label, accepted) in [("first", true), ("second", false)] {
+        let media = Uuid::new_v4();
+        let url = format!("https://media.test/{label}");
+        message(&mut pages, json!({"kind":"candidates","removed":[],"candidates":[{
+            "media":media,"resource":url,"revision":0,"title":label,"url":url
+        }]}));
+        let candidate_id = media_candidate_id(&pages.pages[&view].candidates, view, frame, media).unwrap();
+        let selected = operation(&mut pages, Operation::PageSelect {
+            page_id, candidate_id, original_page: true, resource_id: None,
+        });
+        let request = *pages.pages[&view].pending.keys().next().unwrap();
+        let reply = if accepted {
+            json!({"kind":"reply","request":request,"state":{
+                "position":0,"paused":true,"rate":1,"readyState":0,"ended":false,"buffered":[]
+            }})
+        } else {
+            json!({"kind":"reply","request":request,"error":"watch_media_failed"})
+        };
+        message(&mut pages, reply);
+        assert_eq!(selected.await.is_ok(), accepted);
+    }
+    let sources = operation(&mut pages, Operation::PageMediaSources { page_id, candidate_id: None }).await.unwrap();
+    assert_eq!(sources["currentURL"], "https://media.test/first");
+}
 
 #[cfg(test)]
 #[tokio::test]
@@ -2120,7 +2180,7 @@ mod candidate_tests {
             let request = Uuid::new_v4();
             let (reply, receiver) = oneshot::channel();
             requests.insert(request, Pending {
-                view, frame, candidate_id, reply, selection: PendingSelection::Selected, patch: false,
+                view, frame, candidate_id, reply, selection: PendingSelection::None, patch: false,
             });
             (request, receiver)
         };

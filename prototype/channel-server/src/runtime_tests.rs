@@ -3529,6 +3529,82 @@ async fn owner_room_backup_rejects_busy_restore_before_reading_upload() {
 }
 
 #[tokio::test]
+async fn cancelled_hosted_creation_waiting_for_capacity_has_no_reservation() {
+    let directory = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        directory.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let (writer, mut commands) = mpsc::channel(1);
+    let occupied = writer.reserve().await.unwrap();
+    domain.set_room_commands(Some(writer.clone()));
+    let owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
+    let request = Request::parse(&json!({
+        "type":"create_room", "requestId":"create", "room":{
+            "name":"Waiting", "icon":"couch","access":"public","hidden":false
+        }
+    }).to_string()).unwrap();
+    let mut creation = Box::pin(create_room(&domain, owner.id, request));
+    assert!(futures_util::poll!(&mut creation).is_pending());
+    drop(creation);
+    drop(occupied);
+    assert!(matches!(commands.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+    {
+        let mut hub = domain.hub.lock().unwrap();
+        hub.clients.remove(&owner.id);
+        let effects = hub.authority.disconnect(owner.id, now());
+        hub.apply(effects);
+    }
+    let mut hub = domain.hub.lock().unwrap();
+    let mut resumed = Endpoint::connect(&mut hub);
+    resumed.request(&mut hub, json!({
+        "type":"join","ownerKey":"owner","sessionId":owner.session,"name":"Friend"
+    }));
+    let welcome = resumed.drain().into_iter().find(|event| event["type"] == "welcome").unwrap();
+    assert_eq!(welcome["sessionId"], owner.session.to_string());
+    assert!(welcome["state"]["channel"].get("managedRoomIds").is_none());
+}
+
+#[tokio::test]
+async fn hosted_creation_waits_for_the_room_writer() {
+    use piik_channel_native::session::HostCommand;
+
+    let directory = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        directory.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let (writer, mut commands) = mpsc::channel(1);
+    let occupied = writer.reserve().await.unwrap();
+    domain.set_room_commands(Some(writer.clone()));
+    let mut owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
+    let request = Request::parse(&json!({
+        "type":"create_room", "requestId":"create", "room":{
+            "name":"Living room","icon":"couch","access":"public","hidden":false
+        }
+    }).to_string()).unwrap();
+    let mut creation = Box::pin(create_room(&domain, owner.id, request));
+    assert!(futures_util::poll!(&mut creation).is_pending());
+    drop(occupied);
+    let writer = async {
+        let HostCommand::Open(open) = commands.recv().await.unwrap() else { panic!("expected room open") };
+        assert!(open.result.send(Err("room_busy".into())).is_ok());
+    };
+    let receive_reply = async {
+        while let Some(batch) = owner.events.recv().await {
+            let _ = batch.received.send(());
+            for event in batch.events {
+                let event = serde_json::to_value(event).unwrap();
+                if event["requestId"] == "create" { return event["result"].clone(); }
+            }
+        }
+        panic!("missing room creation reply");
+    };
+    let (_, (), reply) = tokio::join!(creation, writer, receive_reply);
+    assert_eq!(reply, json!({"type":"error","code":"room_busy"}));
+}
+
+#[tokio::test]
 async fn hosted_creation_reservation_follows_writer_outcome() {
     use piik_channel_native::{hosted_room::HostedRoom, session::HostCommand};
 

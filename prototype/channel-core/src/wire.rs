@@ -811,6 +811,16 @@ pub enum UdpObservation {
     Unknown,
 }
 impl UdpObservation {
+    fn valid_step(step: i32) -> bool {
+        step != 0 && (-16..=16).contains(&step)
+    }
+
+    pub fn sequential_step(first: u16, middle: u16, last: u16) -> Option<i16> {
+        let step = i32::from(middle) - i32::from(first);
+        (Self::valid_step(step) && i32::from(last) - i32::from(middle) == step)
+            .then_some(step as i16)
+    }
+
     pub fn address(&self) -> Option<std::net::Ipv4Addr> {
         match *self {
             Self::Observed { address, .. }
@@ -835,8 +845,7 @@ impl UdpObservation {
             Self::Observed { port, .. } | Self::Stable { port, .. } => port >= 1024,
             Self::Sequential { port, step, .. } => {
                 port >= 1024
-                    && step != 0
-                    && (-16..=16).contains(&step)
+                    && Self::valid_step(i32::from(step))
                     && (1024..=65535).contains(&(i32::from(port) + 4 * i32::from(step)))
             }
             Self::Irregular { .. } => true,

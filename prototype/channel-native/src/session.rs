@@ -141,6 +141,10 @@ struct RoomTurns {
     retained_forwarding: Option<Snapshot>,
 }
 impl RoomTurns {
+    fn capture_binding(&self, room_id: &str) -> Option<Uuid> {
+        capture_binding(self.snapshot.borrow().as_ref()?, room_id)
+    }
+
     fn address(&self, packet: &ConversationPacket) -> Result<conversation::ConversationAddress> {
         let current = self.snapshot.borrow();
         let snapshot = current
@@ -1083,7 +1087,7 @@ impl Session {
         stop: &mut (impl Future<Output = ()> + Unpin),
         routing: Routing,
     ) -> Result<()> {
-        let mut signaling = crate::proxy::Signaling::new(&self.config.url, routing)?;
+        let mut signaling = crate::proxy::Signaling::new(&self.config.url, routing).await?;
         loop {
             #[cfg(feature = "capture")]
             self.retained.reap(false).await;
@@ -1579,10 +1583,7 @@ impl Session {
                         self.live
                             .as_ref()
                             .and_then(|live| {
-                                let binding_id =
-                                    live.room.snapshot.borrow().as_ref().and_then(
-                                        |state| capture_binding(state, &room_id),
-                                    )?;
+                                let binding_id = live.room.capture_binding(&room_id)?;
                                 Some(InputAuthority {
                                     scope: CaptureScope {
                                         publication_id,
@@ -2320,13 +2321,7 @@ impl Session {
         if request.result.is_closed() {
             return Ok(());
         }
-        let binding_id = self.live.as_ref().and_then(|live| {
-            live.room
-                .snapshot
-                .borrow()
-                .as_ref()
-                .and_then(|state| capture_binding(state, &request.room_id))
-        });
+        let binding_id = self.live.as_ref().and_then(|live| live.room.capture_binding(&request.room_id));
         let Some(binding_id) = binding_id else {
             let _ = request.result.send(Err("room_unavailable".into()));
             return Ok(());
@@ -2354,13 +2349,7 @@ impl Session {
         if request.result.is_closed() {
             return Ok(());
         }
-        let binding_id = self.live.as_ref().and_then(|live| {
-            live.room
-                .snapshot
-                .borrow()
-                .as_ref()
-                .and_then(|state| capture_binding(state, &request.room_id))
-        });
+        let binding_id = self.live.as_ref().and_then(|live| live.room.capture_binding(&request.room_id));
         let Some(binding_id) = binding_id else {
             let _ = request.result.send(Err("room_unavailable".into()));
             return Ok(());
@@ -2392,14 +2381,7 @@ impl Session {
             let _ = request.result.send(Err("hosting_unavailable".into()));
             return Ok(());
         };
-        if live
-            .room
-            .snapshot
-            .borrow()
-            .as_ref()
-            .and_then(|s| capture_binding(s, &request.scope.room_id))
-            != Some(request.scope.binding_id)
-        {
+        if live.room.capture_binding(&request.scope.room_id) != Some(request.scope.binding_id) {
             let _ = request.result.send(Err("room_unavailable".into()));
             return Ok(());
         }
@@ -2477,13 +2459,7 @@ impl Session {
             peers.capture_current(request.capture_id, true)
         }).await?;
         if !current
-            || live
-                .room
-                .snapshot
-                .borrow()
-                .as_ref()
-                .and_then(|state| capture_binding(state, &request.scope.room_id))
-                != Some(request.scope.binding_id)
+            || live.room.capture_binding(&request.scope.room_id) != Some(request.scope.binding_id)
         {
             let _ = request.result.send(Err("capture_unavailable".into()));
             return Ok(());
@@ -2982,7 +2958,11 @@ impl Session {
                 report.failed_rooms += 1;
             }
         }
-        tokio::spawn(async move {
+        if pending.is_empty() {
+            let _ = result.send(Ok(report));
+            return;
+        }
+        rooms.tasks.spawn(async move {
             for response in pending {
                 match response.await {
                     Ok(Some(reclaimed)) => {
@@ -3278,11 +3258,6 @@ impl Session {
             let empty = host.is_none();
             drop(request.snapshot);
             Ok(Box::new(move |s, ctx| {
-                if ctx.current {
-                    if let Some(slot) = s.live.as_mut().unwrap().room.rooms.slot_mut(&target) {
-                        slot.installing = false;
-                    }
-                }
                 match restored {
                     Ok((summary, previous, path)) => {
                         s.installed_file(&target, path, &summary, ctx.current);
@@ -3298,8 +3273,13 @@ impl Session {
                         Ok(s.register_room(summary, previous, false, reply))
                     }
                     Err(e) => {
-                        if empty && ctx.current {
-                            s.live.as_mut().unwrap().room.rooms.remove(&target);
+                        if ctx.current {
+                            let rooms = &mut s.live.as_mut().unwrap().room.rooms;
+                            if empty {
+                                rooms.remove(&target);
+                            } else if let Some(slot) = rooms.slot_mut(&target) {
+                                slot.installing = false;
+                            }
                         }
                         let _ = answer.take().send(Err(OpenRoomError::Operation(e.to_string())));
                         Ok(vec![])

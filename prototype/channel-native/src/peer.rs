@@ -2200,8 +2200,8 @@ impl Driver {
                 if !self.pairs.contains_key(&id) {
                     self.create_pair(&plan).await?;
                     if plan.udp_preparation.is_some() {
-                        let ice = self.ice.iter().map(|server| serde_json::json!({"urls":server.urls})).collect::<Vec<_>>();
-                        if let Some(servers) = piik_channel_core::udp::stun_servers(&ice) {
+                        let urls = self.ice.iter().flat_map(|server| server.urls.iter().map(String::as_str));
+                        if let Some(servers) = piik_channel_core::udp::stun_servers(urls) {
                             self.preparings.insert(id, preparation::Pending::start(
                                 self.session, &plan, &self.pairs[&id].pc, servers, self.commands.clone()));
                         }
@@ -2676,13 +2676,6 @@ impl Driver {
             || (lane == Lane::Input && p.input.is_some())
         {
             dc.close().await?;
-            return Ok(());
-        }
-        if !dc.config.ordered || dc.config.reliability != str0m::channel::Reliability::Reliable {
-            dc.close().await?;
-            if lane == Lane::Control {
-                return Err(anyhow!("room data channel must be reliable ordered"));
-            }
             return Ok(());
         }
         let token = Uuid::new_v4();

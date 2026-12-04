@@ -18,7 +18,11 @@ use ::windows::Win32::{
     },
 };
 use anyhow::{ensure, Result};
-use std::{ffi::c_void, mem::size_of};
+use std::{
+    ffi::c_void,
+    mem::size_of,
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, Weak},
+};
 
 pub(super) struct System;
 
@@ -290,21 +294,58 @@ fn key(scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 /// One process hotkey, independent of the number of sites and captures. The
 /// thread owns its Windows message queue/registration; the executor owns consent.
 pub(super) struct Shortcut {
-    pub key: u8,
+    key: u8,
+    alive: Arc<AtomicBool>,
     _hotkeys: Hotkeys,
 }
-impl Shortcut {
-    pub fn new(key: u8, owner: std::sync::Weak<std::sync::Mutex<super::Executor>>) -> Result<Self> {
-        let (hotkeys, results) = Hotkeys::register_stop(0x6f + u32::from(key), move |_| {
-            if let Some(owner) = owner.upgrade() {
-                owner.lock().unwrap().revoke();
+struct Listener {
+    key: u8,
+    alive: Arc<AtomicBool>,
+    owner: Weak<Mutex<super::Executor>>,
+}
+
+impl Listener {
+    fn revoke(&self) {
+        if let Some(owner) = self.owner.upgrade() {
+            owner.lock().unwrap().revoke();
+        }
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Release);
+        if let Some(owner) = self.owner.upgrade() {
+            for source in owner.lock().unwrap().sources.values() {
+                source.view.send_if_modified(|view| {
+                    if view.stop_shortcut != Some(self.key) {
+                        return false;
+                    }
+                    view.stop_shortcut = None;
+                    true
+                });
             }
+        }
+    }
+}
+
+impl Shortcut {
+    pub fn key(&self) -> Option<u8> {
+        self.alive.load(Ordering::Acquire).then_some(self.key)
+    }
+
+    pub fn new(key: u8, owner: Weak<Mutex<super::Executor>>) -> Result<Self> {
+        let alive = Arc::new(AtomicBool::new(true));
+        let listener = Listener { key, alive: alive.clone(), owner };
+        let (hotkeys, results) = Hotkeys::register_stop(0x6f + u32::from(key), move |_| {
+            listener.revoke();
         })?;
         let Some(hotkeys) = hotkeys else {
             anyhow::bail!("input_shortcut_unavailable: {results:?}")
         };
         Ok(Self {
             key,
+            alive,
             _hotkeys: hotkeys,
         })
     }
@@ -314,6 +355,24 @@ impl Shortcut {
         self._hotkeys.notify_test(0)?;
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn stopped_listener_withdraws_its_key_from_the_source() {
+    let (desktop, _) = super::tests::desktop();
+    let (_source, _replies, mut view) = super::tests::source(&desktop);
+    let alive = Arc::new(AtomicBool::new(true));
+    let listener = Listener { key: 7, alive: alive.clone(), owner: Arc::downgrade(&desktop.0) };
+    for source in desktop.0.lock().unwrap().sources.values() {
+        source.view.send_modify(|view| view.stop_shortcut = Some(7));
+    }
+    assert_eq!(view.borrow_and_update().stop_shortcut, Some(7));
+    drop(listener);
+    assert!(!alive.load(Ordering::Acquire));
+    assert!(view.has_changed().unwrap());
+    assert_eq!(view.borrow().stop_shortcut, None);
+    assert!(view.borrow().can_set_stop_shortcut);
 }
 
 #[test]

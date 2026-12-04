@@ -4,7 +4,7 @@ use crate::{
     identity::{Endpoint, Member},
     publication::Publication,
     routes::{ByteTree, RelayLimits},
-    transport::Flow,
+    transport::{pair, Flow},
     wire::{
         ViewSource, validate_video_settings, AudienceState, FlowState, Kind, PublicationAudience,
         Permission, PublicationInfo, Room, RoomAccess, VideoSettings, VoiceInfo,
@@ -452,7 +452,7 @@ impl RoomRuntime {
         if !self.delivery_frontiers.is_empty() {
             let waiting = projection.requested_pairs();
             for mut frontier in self.delivery_frontiers.iter().cloned() {
-                frontier.waiting.retain(|&id| waiting.get(&(frontier.source.min(id),frontier.source.max(id))).is_some_and(|demand| demand.waiting_route));
+                frontier.waiting.retain(|&id| waiting.get(&pair(frontier.source, id)).is_some_and(|demand| demand.waiting_route));
                 if !frontier.waiting.is_empty() { projection.delivery_frontiers.push(frontier); }
             }
         }
@@ -700,7 +700,7 @@ impl RoomRuntime {
         }
         match &target {
             ReactionTarget::Publication { publication_id } => {
-                self.publication_reaction(*publication_id)?;
+                self.reaction_screen(*publication_id)?;
             }
             ReactionTarget::Person { user_id }
                 if !endpoints.values().any(|endpoint| {
@@ -722,15 +722,18 @@ impl RoomRuntime {
         })
     }
 
+    fn reaction_screen(&self, id: Uuid) -> Result<&Publication, &'static str> {
+        self.publications
+            .get(&id)
+            .filter(|publication| publication.info.kind == Kind::Screen)
+            .ok_or("publication_unavailable")
+    }
+
     pub(crate) fn publication_reaction(
         &self,
         id: Uuid,
     ) -> Result<crate::conversation::PublicationReactions, &'static str> {
-        let publication = self
-            .publications
-            .get(&id)
-            .filter(|publication| publication.info.kind == Kind::Screen)
-            .ok_or("publication_unavailable")?;
+        let publication = self.reaction_screen(id)?;
         Ok(crate::conversation::PublicationReactions {
             publication_id: id,
             reactions: publication.reactions.clone(),
@@ -1705,7 +1708,7 @@ impl RoomRuntime {
         peer: Uuid,
         ready: bool,
     ) -> bool {
-        let pair = (endpoint.min(peer), endpoint.max(peer));
+        let pair = pair(endpoint, peer);
         if ready {
             self.failed_data_pairs.remove(&pair)
         } else {
@@ -1724,7 +1727,7 @@ impl RoomRuntime {
     pub fn failed_pair(&mut self, first: Uuid, second: Uuid) {
         self.retire_byte_pair(first, second);
         self.failed_data_pairs
-            .remove(&(first.min(second), first.max(second)));
+            .remove(&pair(first, second));
         for publication in self.publications.values_mut() {
             publication.failed_pair(first, second);
         }

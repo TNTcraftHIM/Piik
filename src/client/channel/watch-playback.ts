@@ -184,7 +184,7 @@ export class WatchPlayer {
     if (this.media.setListening && state?.volume !== undefined && state.muted !== undefined)
       return { volume: state.volume, muted: state.muted };
   }
-  private pendingListening?: Partial<WatchListening>;
+  private pendingListening?: { change: Partial<WatchListening>; promise: Promise<void> };
   setListening(value: Partial<WatchListening>): Promise<void> {
     const surface = this.presentation;
     if (surface.kind === "video") {
@@ -194,15 +194,16 @@ export class WatchPlayer {
     }
     if (!this.media.setListening) return Promise.resolve();
     if (this.pendingListening) {
-      Object.assign(this.pendingListening, value);
-      return Promise.resolve();
+      Object.assign(this.pendingListening.change, value);
+      return this.pendingListening.promise;
     }
-    this.pendingListening = { ...value };
-    return this.serialize(async () => {
-      const change = this.pendingListening!;
+    const change = { ...value };
+    const promise = this.serialize(async () => {
       this.pendingListening = undefined;
       await this.media.setListening!(change);
     });
+    this.pendingListening = { change, promise };
+    return promise;
   }
   inheritListening(previous?: WatchPlayer): void | Promise<void> {
     const settings = previous?.localListening ?? previous?.listening;

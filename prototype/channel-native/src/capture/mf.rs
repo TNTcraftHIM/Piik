@@ -6,7 +6,7 @@ use super::{
     frame_dropper::FrameDropper,
     frames::RawFrame,
     mf_common::{media_type, normalize_level_1b, Com},
-    output::{Presentation, Shared},
+    output::{fitted, Presentation, Shared},
     qp, CaptureClock, FrameTiming, Settings, VideoCodec,
 };
 use crate::EncodedFrame;
@@ -17,7 +17,7 @@ use windows::{
     Win32::{
         Foundation::E_NOTIMPL,
         Graphics::{
-            Direct3D11::{ID3D11Device, ID3D11Texture2D, D3D11_TEXTURE2D_DESC},
+            Direct3D11::{ID3D11Device, ID3D11Texture2D},
             Dxgi::IDXGIDevice,
         },
         Media::MediaFoundation::*,
@@ -76,12 +76,6 @@ fn set_format(transform: &IMFTransform, settings: Settings) -> Result<MFT_OUTPUT
         transform.SetInputType(0, &media_type(&MFVideoFormat_NV12, settings)?, 0)?;
         Ok(transform.GetOutputStreamInfo(0)?)
     }
-}
-
-fn fitted(settings: Settings, frame: &RawFrame) -> Settings {
-    let mut desc = D3D11_TEXTURE2D_DESC::default();
-    unsafe { frame.texture.GetDesc(&mut desc) };
-    settings.fitted(desc.Width as f64, desc.Height as f64)
 }
 
 impl Encoder {
@@ -315,21 +309,8 @@ impl Encoder {
         timing: super::FrameTiming,
     ) -> Result<()> {
         let requested_max = (timing == FrameTiming::Capture).then_some(settings.fps);
-        let (device, fitted_initial) = {
-            let mut state = shared.state.lock().unwrap();
-            loop {
-                if state.stop {
-                    return Ok(());
-                }
-                if let Some(frame) = &state.latest {
-                    break (
-                        unsafe { frame.texture.GetDevice()? },
-                        fitted(settings, frame),
-                    );
-                }
-                shared.request_frame(&mut state);
-                state = shared.changed.wait(state).unwrap();
-            }
+        let Some((device, fitted_initial)) = shared.first_frame(settings)? else {
+            return Ok(());
         };
         let (mut current, initial_limit) = VideoCodec::H264.encoding_settings(fitted_initial, requested_max);
         let mut encoder = Self::new(&device, current, shared.clone())?;

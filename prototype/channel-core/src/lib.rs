@@ -295,9 +295,7 @@ impl Authority {
         service: Option<host::ServiceTransit>,
         now: u64,
     ) -> Effects {
-        let service = service.filter(|offer| offer.kinds != host::TransitKinds::default());
-        self.channel.service_endpoint = service.map(|service| service.endpoint);
-        self.channel.service_kinds = service.map(|service| service.kinds).unwrap_or_default();
+        self.channel.service_transit = service.filter(|offer| offer.kinds != host::TransitKinds::default());
         self.channel.reconcile(now);
         let mut effects = Effects::default();
         self.sync_hosts(&mut effects, true, now);

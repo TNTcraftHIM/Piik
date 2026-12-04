@@ -40,8 +40,9 @@ evidence. The task determines the authority to act.
 ## Product
 
 Piik is a free, self-hosted place for friends to talk and share their screens,
-P2P first. The [canon](./docs/canon.md) states its founding design: read it
-before design work. This worktree develops isolated 3.0, whose architecture
+P2P first. Read the [canon](./docs/canon.md) before design work.
+Read [How It Is Built](./docs/canon.md#how-it-is-built) before the first edit, plan or review finding of a task.
+This worktree develops isolated 3.0, whose architecture
 [ADR-0016](./docs/adr/0016-shared-rust-core.md) records, and
 [status](./docs/status.md#isolated-30-prototype) indexes its models and
 implementation. Published 2.x promises remain with the maintenance

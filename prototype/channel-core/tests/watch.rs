@@ -1102,6 +1102,9 @@ fn leaving_retired_screen_cancels_only_the_callers_pending_handoff() {
     net.command(viewer, json!({"type":"subscribe","publicationId":screen,"enabled":false}));
     assert_eq!(net.state(viewer).watch_activities[0].predecessor, None);
     assert_eq!(net.state(other).watch_activities[0].predecessor, Some(ViewSource::Screen(screen)));
+    let repeated = net.command(viewer, json!({"type":"subscribe","publicationId":screen,"enabled":false,"requestId":"again"}));
+    assert!(repeated.events.iter().any(|(recipient, event)| *recipient == viewer && matches!(event,
+        Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "again")));
 }
 
 #[test]

@@ -668,7 +668,8 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
   const currentWatch = sourceTarget?.kind === "watch" ? channel.state?.watchActivities.find(activity =>
     activity.id === sourceTarget.id && activity.roomId === roomId && activity.sessionId === channel.sessionId) : undefined;
   const currentName = currentWatch && shareTitles(channel.state, t).get(shareTitleKey("watch", currentWatch.id))?.text;
-  const currentPageURL = currentWatch?.source.kind === "website" ? currentWatch.source.url : undefined;
+  const currentPageAvailable = currentWatch?.source.kind === "website" &&
+    (currentWatch.source.url || channel.watchPlayers.get(currentWatch.id)?.media.page);
   const page = channel.watchPage(roomId, target);
   const confirmLabel = activityId ? "watch.start" : replacing ? "watch.switchVideo" : "watch.startVideo";
   const windowAction = useSettingsAction(!!page, page?.pageId);
@@ -887,9 +888,9 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
       if (sourceTarget) void run(() => channel.watchTogether(roomId, sourceTarget, url.trim()), outcome => { if (outcome === "started") onClose(); });
     }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
       <p>{t("watch.urlHelp")}</p>
-      {appPageAvailable && currentPageURL && <Btn icon="window" quiet size="compact" title="watch.chooseOnCurrentPage"
+      {appPageAvailable && currentPageAvailable && <Btn icon="window" quiet size="compact" title="watch.chooseOnCurrentPage"
         cap="watch.chooseOnCurrentPage" disabled={busy} onClick={() => {
-          void run(() => channel.prepareWatchPage(roomId, target, currentPageURL));
+          void run(() => channel.chooseCurrentWatchPage(roomId, currentWatch.id));
         }} />}
       <label className="c3-external-input-field">{t("watch.url")}<span className="lr-input">
         <input type="url" autoFocus required maxLength={MAX_WATCH_URL_BYTES} value={url} placeholder="https://example.com/video.mp4" disabled={busy}

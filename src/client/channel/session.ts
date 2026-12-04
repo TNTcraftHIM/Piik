@@ -325,7 +325,7 @@ export class ChannelSession {
     this.patch({ streams, screenInputs });
   },
     (peer, kind, data) => kind === "chunk" ? this.delivery.chunk(peer, data as Uint8Array) : this.delivery.control(peer, data as string),
-    (peer, ready) => { this.delivery.lane(peer, ready); this.attachments.peerState(peer); }, peer => { this.delivery.lane(peer, false); this.attachments.peerState(peer); },
+    (peer, ready) => { this.delivery.lane(peer, ready); this.attachments.peerState(peer); },
     (pair, channel) => this.input.setChannel(pair, channel), { target: () => this.view.screenBufferTargetMs,
       isLocalScreen: id => this.view.localScreens.has(id),
       changed: screenBufferStatus => { if (screenBufferStatus !== this.view.screenBufferStatus) this.patch({ screenBufferStatus }); } });
@@ -2744,6 +2744,17 @@ export class ChannelSession {
       } catch (error) { stage.finishSelection(selection); throw error; }
     }, false);
   };
+  chooseCurrentWatchPage = async (roomId: string, id: string): Promise<void> => {
+    const page = this.stages.get(roomId)?.watch(id)?.media.page;
+    if (page instanceof AppPage) return this.borrowWatchPage(roomId, id, page);
+    const source = this.view.state?.watchActivities.find(activity => activity.roomId === roomId && activity.id === id)?.source;
+    if (source?.kind !== "website" || !source.url) throw new Error("watch_page_unavailable");
+    await this.prepareWatchPage(roomId, { kind: "watch", id }, source.url);
+  };
+  private borrowWatchPage(roomId: string, id: string, page: AppPage): void {
+    this.stage(roomId).selectSource({ kind: "watch", id }, page);
+    this.patch({});
+  }
   watchPage = (roomId: string, target: SourceTarget | string): ReturnType<ChannelActions["watchPage"]> => {
     if (typeof target === "string") {
       const activityId = target;
@@ -3534,8 +3545,7 @@ export class ChannelSession {
         const activity = this.view.state?.watchActivities.find(value => value.id === id && value.sessionId === this.view.sessionId);
         if (!activity || this.watchPlayer(id) !== player || !player.owner || player.signal.aborted
           || this.stages.get(player.roomId)?.selectionFor({ kind: "watch", id })) return;
-        this.stage(player.roomId).selectSource({ kind: "watch", id }, page);
-        this.patch({});
+        this.borrowWatchPage(player.roomId, id, page);
         window.dispatchEvent(new CustomEvent("piik-watch-source-picker", { detail: { roomId: player.roomId, activityId: id } }));
       };
       const reconcile = () => {

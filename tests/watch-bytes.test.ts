@@ -77,19 +77,24 @@ test("a read that passes its deadline is cancelled in the engine and rejected wi
   } finally { delivery.reset(); }
 });
 
-test("a read that waits for a place past its deadline is rejected with the timeout and never reaches its reader", async () => {
+test("queue time does not consume the next read's response budget", async () => {
   vi.useFakeTimers();
-  // Reads that hold their places past every deadline: the wrapper's window, not the reader, makes the late read wait.
-  const reader = vi.fn<WatchByteReader>(() => new Promise<never>(() => {}));
-  const read = windowWatchReads(reader, "reader");
-  for (let index = 0; index < read_window(); index++) void read(key.resourceId, index, 1, new AbortController().signal).catch(() => {});
-  await vi.advanceTimersByTimeAsync(0);
-  expect(reader).toHaveBeenCalledTimes(read_window());
-  const late = read(key.resourceId, read_window(), 1, new AbortController().signal);
-  const timedOut = expect(late).rejects.toThrow("watch_media_timeout");
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const reader = vi.fn<WatchByteReader>(async (_id, offset, _length, signal) => {
+    if (offset < read_window()) await held;
+    signal.throwIfAborted();
+    return { bytes: Uint8Array.of(1), eof: true, mimeType: "video/mp4", totalSize: 1 };
+  });
+  const read = windowWatchReads(reader, "reader"), signal = new AbortController().signal;
+  const occupied = Array.from({ length: read_window() }, (_, i) => read(key.resourceId, i, 1, signal));
+  const completed = Promise.allSettled(occupied);
+  const queued = read(key.resourceId, read_window(), 1, signal);
   await vi.advanceTimersByTimeAsync(WATCH_MEDIA_RESPONSE_MS);
-  await timedOut;
   expect(reader).toHaveBeenCalledTimes(read_window());
+  release();
+  await completed;
+  await expect(queued).resolves.toMatchObject({ eof: true });
 });
 
 test("a read whose runtime load outlasts its deadline is rejected and cancelled when its id arrives", async () => {
@@ -120,7 +125,7 @@ test("a read whose runtime load outlasts its deadline is rejected and cancelled 
 
 test("the engine's codes become the page's reader outcomes", async () => {
   const { delivery, core, read, answer } = setup();
-  const outcomes = { unavailable: "watch_source_changed", forbidden: "watch_read_forbidden", busy: "watch_read_busy",
+  const outcomes = { unavailable: "watch_source_changed", forbidden: "watch_media_access_denied", busy: "watch_read_busy",
     invalid_range: "invalid_watch_range", invalid_response: "invalid_watch_response", source_failed: "watch_source_failed",
     unsupported: "unsupported", unknown_outcome: "unknown_outcome" };
   try {

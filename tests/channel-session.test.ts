@@ -8423,7 +8423,7 @@ test("screen input shares its existing pair and retains only the committed flow'
   let connected = true;
   const input = new ChannelInput({ context: () => ({ sessionId: local, state, connected }), register,
     send: (peer, frame) => media.sendInput(peer, frame), changed: value => { channels = value; changed(value); } });
-  const media = new ChannelMedia(() => {}, () => {}, undefined, undefined, undefined,
+  const media = new ChannelMedia(() => {}, () => {}, undefined, undefined,
     (pair, channel) => input.setChannel(pair, channel));
   let control: RemoteInputSession | undefined;
   try {
@@ -8515,7 +8515,7 @@ test("screen input shares its existing pair and retains only the committed flow'
     const relayRegister = vi.fn(async () => {});
     const relayInput = new ChannelInput({ context: () => ({ sessionId: local, state: relayState, connected: true }), register: relayRegister,
       send: (peer, frame) => relayMedia.sendInput(peer, frame), changed: () => {} });
-    const relayMedia = new ChannelMedia(() => {}, () => {}, undefined, undefined, undefined,
+    const relayMedia = new ChannelMedia(() => {}, () => {}, undefined, undefined,
       (pair, channel) => relayInput.setChannel(pair, channel));
     // A LAN HTTP Viewer can carry another controller's ciphertext while watching.
     const subtle = vi.spyOn(crypto, "subtle", "get").mockReturnValue(undefined!);
@@ -8579,7 +8579,7 @@ class RoomMediaStream {
   removeTrack(track: MediaStreamTrack) { this.tracks = this.tracks.filter(current => current !== track); }
 }
 
-async function setupRoomMedia(layered = false, localSessionId = "a", buffering?: ConstructorParameters<typeof ChannelMedia>[6]) {
+async function setupRoomMedia(layered = false, localSessionId = "a", buffering?: ConstructorParameters<typeof ChannelMedia>[5]) {
   RoomPeerConnection.instances = [];
   RoomAudio.instances = [];
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
@@ -8589,7 +8589,7 @@ async function setupRoomMedia(layered = false, localSessionId = "a", buffering?:
   const state = structuredClone(session.getSnapshot().state!);
   const sent: ChannelCommand[] = [];
   const changed = vi.fn<(streams: ReadonlyMap<string, MediaStream>, inputs: ReadonlyMap<string, readonly ChannelScreenInput[]>) => void>();
-  const media = new ChannelMedia(command => sent.push(command), changed, undefined, undefined, undefined, undefined, buffering);
+  const media = new ChannelMedia(command => sent.push(command), changed, undefined, undefined, undefined, buffering);
   state.pairs = [{ id: "pair", peerId: "z", canReceiveVideoLayers: layered, rooms: ["first"], incoming: [], outgoing: [] }];
   media.update(localSessionId, state);
   return { session, socket, media, state, sent, changed, pc: RoomPeerConnection.instances[0] };
@@ -8616,7 +8616,7 @@ const decodedReport = (framesDecoded: number) => new Map([["video", {
   id: "video", type: "inbound-rtp", kind: "video", framesDecoded,
 }]]) as unknown as RTCStatsReport;
 
-async function screenFixture(buffering?: ConstructorParameters<typeof ChannelMedia>[6]) {
+async function screenFixture(buffering?: ConstructorParameters<typeof ChannelMedia>[5]) {
   const fixture = await setupRoomMedia(false, "a", buffering);
   fixture.state.publications = [{ audience: [], id: "screen", roomId: "first", sessionId: "z", userId: "other", kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }];
   fixture.state.pairs[0].incoming = [{ id: "screen-flow", publicationId: "screen", selected: true, inputFlowId: null }];
@@ -11421,7 +11421,7 @@ test("an empty pair starts SCTP and reports physical connectivity without enabli
   session.close();
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const send = vi.fn(), input = vi.fn();
-  const media = new ChannelMedia(send, vi.fn(), undefined, undefined, undefined, input);
+  const media = new ChannelMedia(send, vi.fn(), undefined, undefined, input);
   const state = { ...base, pairs: [{ id: "probe", peerId: "z-peer", rooms: [], incoming: [], outgoing: [], canReceiveVideoLayers: false }] };
   media.update("a-source", state);
   const pc = RoomPeerConnection.instances.at(-1)!;
@@ -16943,6 +16943,15 @@ test('committing a portable webpage source retires its original page only after 
     expect(session.getSnapshot().watchPlayers.has(start.id as string)).toBe(true);
     expect(preview).toBeInstanceOf(HTMLVideoMedia);
     expect(request.mock.calls.some(([c]) => c.type === 'page_share_usage')).toBe(false);
+    socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [{
+      id: start.id, roomId: 'first', sessionId: 'endpoint', userId: 'self', viewerSessionIds: [], source: start.source, playback: start.playback,
+    }] } });
+    const reopened = new appLink.AppPage(crypto.randomUUID(), page.url, request, vi.fn(), () => {});
+    const preparePage = vi.mocked(session["app"]!.preparePage).mockResolvedValueOnce(reopened);
+    await session.chooseCurrentWatchPage('first', String(start.id));
+    expect(preparePage).toHaveBeenLastCalledWith(page.url, expect.any(Function), expect.any(AbortSignal));
+    expect(session.watchPage('first', fixtureWatch)?.pageId).toBe(reopened.id);
+    await session.cancelScreenSelection('first', fixtureWatch);
     expect(session.getSnapshot().watchPlayers.get(start.id as string)?.media).toBe(preview);
     expect(closeMedia).not.toHaveBeenCalled();
     session.close();
@@ -20421,7 +20430,10 @@ test.each(["cancel", "refusal"] as const)("a private borrowed-page preview prese
     const oldPlayer = session.getSnapshot().watchPlayers.get(String(old.id));
     expect(oldPlayer).toBeDefined();
     vi.stubGlobal("window", new EventTarget());
-    page.receive({ type: "page_share_requested", pageId: page.id });
+    const preparePage = vi.mocked(session["app"]!.preparePage);
+    await session.chooseCurrentWatchPage("first", String(old.id));
+    expect(preparePage).toHaveBeenCalledOnce(); // The initial page is still open.
+    expect(session.watchPage("first", fixtureWatch)?.pageId).toBe(page.id);
     page.receive({ type: "page_candidates", pageId: page.id, url: page.url, candidates: [candidateId,nextId].map(id => ({ id, title: id, pageURL: page.url, url: null, duration: 60 })) });
     await session.startPageWatch("first", fixtureWatch, nextId);
     const preview = session.watchPreview("first", fixtureWatch)!;
