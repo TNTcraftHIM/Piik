@@ -2852,14 +2852,15 @@ async function shortcutRooms() {
     await idle();
     expect(active(action)).toEqual(expected);
   };
-  const join = (roomId: string) => session.joinVoice(roomId, false, true, remoteStream(roomId, [remoteTrack("audio")]));
-  return { session, socket, state, rejected, idle, toggle, join, active };
+  microphoneMixer(["first", "second"].map(id => remoteStream(id, [remoteTrack("audio")])));
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => remoteStream("raw", [remoteTrack("audio")]) } });
+  return { session, socket, state, rejected, idle, toggle, active };
 }
 
 test("voice shortcut preserves the whole batch, each room's buttons and membership order", async () => {
-  const { session, toggle, join, active } = await shortcutRooms();
+  const { session, toggle, active } = await shortcutRooms();
   try {
-    await join("first"); await join("second");
+    await session.joinVoice("first"); await session.joinVoice("second");
     await toggle("microphone", []); await toggle("microphone", ["first", "second"]);
     await session.setMuted("second", true);
     await session.setDeafened("first", true);
@@ -2901,13 +2902,17 @@ test("the microphone shortcut restores both rooms after their shared device ends
 });
 
 test.each(["unmute", "join"])("voice shortcut cancels pending permission on %s beside a retained admitted track", async entry => {
-  const { session, join, active } = await shortcutRooms();
-  const contexts = microphoneMixer([]);
+  const { session, active } = await shortcutRooms();
+  const retained = remoteTrack("audio");
   const late = remoteTrack("audio");
   let grant!: (stream: MediaStream) => void;
-  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => new Promise<MediaStream>(resolve => { grant = resolve; }) } });
+
   try {
-    await join("first");
+    const admitted = microphoneMixer([remoteStream("admitted", [retained])]);
+    await session.joinVoice("first");
+    admitted[0].createMediaStreamDestination.mock.results[0]!.value.stream.getAudioTracks()[0]!.stop();
+    microphoneMixer([]);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => new Promise<MediaStream>(resolve => { grant = resolve; }) } });
     if (entry === "unmute") await session.joinVoice("second", true);
     const opening = entry === "unmute" ? session.setMuted("second", false) : session.joinVoice("second");
     const finished = entry === "join" ? expect(opening).resolves.toBeUndefined() : expect(opening).rejects.toMatchObject({ name: "AbortError" });
@@ -2915,7 +2920,7 @@ test.each(["unmute", "join"])("voice shortcut cancels pending permission on %s b
     expect(session.toggleVoiceShortcut("microphone")).toBe(true);
     await finished;
     expect(active("listening")).toEqual(["first", "second"]);
-    expect(contexts[0].close).toHaveBeenCalled();
+    expect(retained.stop).not.toHaveBeenCalled();
     grant(remoteStream("late", [late]));
     await vi.waitFor(() => expect(late.stop).toHaveBeenCalledOnce());
     expect(active("microphone")).toEqual([]);
@@ -2986,16 +2991,16 @@ test("voice shortcut opens the last joined room and a second press cancels its p
 });
 
 test("voice shortcut retries total permission denial and remembers only accepted publications", async () => {
-  const { session, socket, state, rejected, toggle, join } = await shortcutRooms();
-  microphoneMixer(["a", "b"].map(id => remoteStream(id, [remoteTrack("audio")])));
-  const permission = vi.fn().mockRejectedValueOnce(new DOMException("declined", "NotAllowedError"))
-    .mockResolvedValue(remoteStream("raw", [remoteTrack("audio")]));
-  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: permission } });
+  const { session, socket, state, rejected, toggle } = await shortcutRooms();
   try {
-    await join("first"); await join("second");
+    await session.joinVoice("first"); await session.joinVoice("second");
     await toggle("microphone", []);
     state.publications = [];
     socket.receive({ type: "state", state });
+    microphoneMixer(["a", "b"].map(id => remoteStream(id, [remoteTrack("audio")])));
+    const permission = vi.fn().mockRejectedValueOnce(new DOMException("declined", "NotAllowedError"))
+      .mockResolvedValue(remoteStream("raw", [remoteTrack("audio")]));
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: permission } });
     await toggle("microphone", []);
     expect(permission).toHaveBeenCalledOnce();
     expect(session.getSnapshot().error).toBe("voice_microphone_permission_denied");
@@ -12651,10 +12656,14 @@ async function startBackupActivities({ session, socket, state }: Awaited<ReturnT
     return publication.id;
   };
   const activities = new Map<string, { screen: MediaStreamTrack; voice: MediaStreamTrack; screenId: string; voiceId: string; watchedId: string }>();
+  const clones: MediaStream[] = [];
+  microphoneMixer(clones);
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => remoteStream("raw", [remoteTrack("audio")]) } });
   for (const roomId of rooms) {
     const screen = remoteTrack("video"), voice = remoteTrack("audio");
+    clones.push(new RoomMediaStream([voice]) as unknown as MediaStream);
     const screenId = await publish(session.publish("screen", roomId, new RoomMediaStream([screen]) as unknown as MediaStream));
-    const joining = session.joinVoice(roomId, false, true, new RoomMediaStream([voice]) as unknown as MediaStream);
+    const joining = session.joinVoice(roomId);
     const join = await next("voice");
     state.voice.push({ roomId, sessionId: "endpoint", muted: false, deafened: false });
     socket.receive({ type: "state", state });
@@ -20772,15 +20781,13 @@ test.each(["admit", "leave", "deny", "rebind"] as const)("fresh Browser micropho
   const track = remoteTrack("audio");
   const stream = remoteStream("microphone", [track]);
   const sibling = remoteTrack("audio"), raw = remoteTrack("audio");
-  if (outcome === "rebind") {
-    microphoneMixer([stream, remoteStream("sibling", [sibling])]);
-    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(async () => remoteStream("shared", [raw])) } });
-  }
+  microphoneMixer([stream, remoteStream("sibling", [sibling])]);
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => remoteStream("shared", [raw]) } });
   const initial = session.getSnapshot().state!;
   const reply = (command: Record<string, unknown>, result: unknown = { type: "done" }) =>
     socket.receive({ type: "reply", requestId: command.requestId, result });
   try {
-    const joining = session.joinVoice("first", false, false, outcome === "rebind" ? undefined : stream);
+    const joining = session.joinVoice("first", false, false);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === "voice")).toBe(true));
     reply(socket.sent.findLast(command => command.type === "voice")!);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === "publish")).toBe(true));

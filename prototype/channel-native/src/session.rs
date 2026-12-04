@@ -2176,12 +2176,7 @@ impl Session {
                         else {
                             return Ok(Box::new(|_, _| Ok(vec![])));
                         };
-                        if input.action.is_unsupported() {
-                            let command = Command::HostUnsupported {
-                                room_id: id,
-                                binding_id: input.binding_id,
-                                revision: input.revision,
-                            };
+                        if let Some(command) = input.unsupported_rejection(&id) {
                             return Ok(Box::new(move |_, _| Ok(vec![(command, None)])));
                         }
                         let path = room.snapshot_source().0;

@@ -112,9 +112,7 @@ test.each([
     expect(session.send({ kind: "reaction", reaction, targetPeerId: "other_peer_1234" })).toBe(false);
   }
   expect(send).toHaveBeenCalledTimes(1); // Unsupported commands never reach signaling.
-  expect(session.send(advertised?.includes("thumbsup")
-    ? { kind: "reaction", reaction: "thumbsup" }
-    : { kind: "chat", text: "Still here" })).toBe(true);
+  expect(session.send({ kind: "reaction", reaction: "thumbsup" })).toBe(expected.includes("thumbsup"));
   session.close();
 });
 
@@ -160,17 +158,16 @@ test("new overlay speed owns animation expiry without restarting an active fligh
   session.close();
 });
 
-test("explicit chat export keeps received text in order without identities, reactions or pending sends", () => {
+test("explicit chat export keeps received text in order without identities or reactions", () => {
   const { session } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   const first = { ...message("first_1234"), occurredAt: 0, payload: { kind: "chat" as const, text: "中文 👋 <b>text</b>" } };
   const second = { ...message("second_1234"), occurredAt: 1_000 };
   session.receive(first);
   session.receive(second);
-  session.send({ kind: "chat", text: "not confirmed" });
   const text = formatChatTranscript(session.getSnapshot().messages);
   expect(text).toBe("\uFEFFPiik chat\r\n\r\n[1970-01-01T00:00:00.000Z] 朋友\r\n中文 👋 <b>text</b>\r\n\r\n[1970-01-01T00:00:01.000Z] 朋友\r\nHello\r\n");
-  expect(text).not.toMatch(/other_peer|request_1234|not confirmed/);
+  expect(text).not.toMatch(/other_peer|request_1234/);
   expect(formatChatTranscript([{ ...first, payload: { kind: "reaction", reaction: "heart" } }])).toBe("\uFEFFPiik chat\r\n\r\n");
   session.close();
 });
@@ -179,10 +176,10 @@ test("data needs explicit readiness, waits for server echo, and has no offline r
   // LAN HTTP viewing does not expose secure-context-only crypto.randomUUID.
   vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
   const { session, send } = setup();
-  expect(session.send({ kind: "chat", text: "Hi" })).toBe(false);
+  expect(session.send({ kind: "reaction", reaction: "clap" })).toBe(false);
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  expect(session.send({ kind: "chat", text: "Hi" })).toBe(true);
-  expect(session.getSnapshot().messages).toHaveLength(0);
+  expect(session.send({ kind: "reaction", reaction: "clap" })).toBe(true);
+  expect(session.getSnapshot().reactions).toHaveLength(0);
   const pending = session.getSnapshot().pending!;
   expect(session.send({ kind: "reaction", reaction: "poop" })).toBe(false);
   session.receive({ ...message("event_1234"), requestId: pending.requestId,
@@ -196,7 +193,6 @@ test("data needs explicit readiness, waits for server echo, and has no offline r
   const count = send.mock.calls.length;
   session.authenticated("self_peer_1234");
   expect(send.mock.calls.slice(count)).toEqual([[{ type: "subscribe-room-interactions" }]]);
-  expect(session.getSnapshot().messages).toHaveLength(1);
   expect(session.getSnapshot().error).toBe("unconfirmed");
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   session.receive({ ...message("retired_echo"), requestId: retired.requestId, payload: retired.payload,
@@ -254,11 +250,11 @@ test("history and animations are bounded, deduplicated and retired with the room
 test("rejection and timeout leave delivery unconfirmed without automatic retries", () => {
   const { session, send } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  session.send({ kind: "chat", text: "Try me" });
+  session.send({ kind: "reaction", reaction: "clap" });
   session.receive({ type: "room-interaction-rejected", requestId: session.getSnapshot().pending!.requestId, reason: "rate-limited" });
   expect(session.getSnapshot()).toMatchObject({ error: "rate-limited", pending: null });
   vi.advanceTimersByTime(800);
-  session.send({ kind: "chat", text: "Try me" });
+  session.send({ kind: "reaction", reaction: "clap" });
   const pending = session.getSnapshot().pending!;
   const count = send.mock.calls.length;
   vi.advanceTimersByTime(6000);
@@ -268,9 +264,9 @@ test("rejection and timeout leave delivery unconfirmed without automatic retries
     sender: { peerId: "self_peer_1234", displayName: "Me" } };
   session.receive(echoed);
   expect(session.getSnapshot()).toMatchObject({ error: null, pending: null, coolingDown: true });
-  expect(session.send({ kind: "chat", text: "Next attempt" })).toBe(false);
+  expect(session.send({ kind: "reaction", reaction: "clap" })).toBe(false);
   vi.advanceTimersByTime(800);
-  expect(session.send({ kind: "chat", text: "Next attempt" })).toBe(true);
+  expect(session.send({ kind: "reaction", reaction: "clap" })).toBe(true);
   const rejected = session.getSnapshot().pending!;
   vi.advanceTimersByTime(5000);
   session.receive({ type: "room-interaction-rejected", requestId: rejected.requestId, reason: "busy" });
@@ -282,10 +278,7 @@ test("same-room re-admission retains bounded history and its original self attri
   const { session, send } = setup();
   const key = session.key;
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  session.send({ kind: "chat", text: "before reconnect" });
-  const pending = session.getSnapshot().pending!;
-  session.receive({ ...message("self_event_1234"), requestId: pending.requestId,
-    sender: { peerId: "self_peer_1234", displayName: "Me" }, payload: pending.payload });
+  session.receive({ ...message("self_event_1234"), sender: { peerId: "self_peer_1234", displayName: "Me" } });
   session.receive(message("other_event_1234"));
   session.disconnected();
   const sendCount = send.mock.calls.length;
@@ -301,10 +294,10 @@ test("same-room re-admission retains bounded history and its original self attri
   replacement.close();
 });
 
-test("late echoes do not confirm a newer same-text request or erase its rejection", () => {
+test("late echoes do not confirm a newer request for the same reaction or erase its rejection", () => {
   const { session } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  const payload = { kind: "chat", text: "same text" } as const;
+  const payload = { kind: "reaction", reaction: "clap" } as const;
   session.send(payload);
   const first = session.getSnapshot().pending!;
   vi.advanceTimersByTime(5_000);
@@ -318,7 +311,7 @@ test("late echoes do not confirm a newer same-text request or erase its rejectio
   vi.advanceTimersByTime(800);
   session.receive({ ...echo, id: "late_event_5678" });
   expect(session.getSnapshot()).toMatchObject({ error: "busy", coolingDown: false });
-  expect(session.getSnapshot().messages).toHaveLength(2);
+  expect(session.getSnapshot().reactions).toHaveLength(2);
   session.close();
 });
 
@@ -329,8 +322,6 @@ test("chat overlay keeps the newest message on each fixed lane, with no playback
   session.receive(message("before_enabled"));
   expect(session.getSnapshot().overlayMessages).toEqual([]);
   session.setOverlayEnabled(true);
-  expect(session.getSnapshot().overlayMessages).toEqual([]);
-  session.send({ kind: "chat", text: "not confirmed" });
   expect(session.getSnapshot().overlayMessages).toEqual([]);
   session.receive(message("flight_1"));
   vi.advanceTimersByTime(1000);
@@ -392,15 +383,13 @@ test("clock offsets, delivery delay and missing events do not shift a common eff
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("expired events still confirm chat, but never replay effects; reconnect replaces the time anchor", () => {
+test("expired events still record chat, but never replay effects; reconnect replaces the time anchor", () => {
   const { session, feedback } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   session.setOverlayEnabled(true);
   session.showOverlay();
   const occurredAt = Date.now() - 7000;
-  session.send({ kind: "chat", text: "Delayed confirmation" });
-  const pending = session.getSnapshot().pending!;
-  session.receive({ ...message("expired_chat"), occurredAt, requestId: pending.requestId, payload: pending.payload,
+  session.receive({ ...message("expired_chat"), occurredAt,
     sender: { peerId: "self_peer_1234", displayName: "Me" } });
   session.receive({ ...message("expired_reaction"), occurredAt, payload: { kind: "reaction", reaction: "clap" } });
   expect(session.getSnapshot()).toMatchObject({ pending: null, overlayMessages: [], reactions: [] });

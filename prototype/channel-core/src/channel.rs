@@ -974,14 +974,8 @@ impl Channel {
                 if seq == 0 || seq > crate::history::MAX_HISTORY_SEQ {
                     return Err("invalid_message");
                 }
-                if let Some(projection) = self
-                    .remote
-                    .get_mut(&address.room_id)
-                    .and_then(|room| room.projection_mut())
-                {
-                    changed = seq > projection.last_message_seq;
-                    projection.last_message_seq = projection.last_message_seq.max(seq);
-                }
+                changed = self.remote.get_mut(&address.room_id)
+                    .is_some_and(|room| room.advance_history(seq));
             }
         }
         let delivery = if changed {
@@ -1165,12 +1159,7 @@ impl Channel {
                 continue;
             }
             if let Ok(event) = self.host_input(&id, HostAction::RouteWake, now) {
-                self.remote
-                    .get_mut(&id)
-                    .unwrap()
-                    .projection_mut()
-                    .unwrap()
-                    .next_route_deadline = None;
+                self.remote.get_mut(&id).unwrap().consume_route_deadline();
                 events.push(event);
             }
         }

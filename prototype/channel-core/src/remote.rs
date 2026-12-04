@@ -626,8 +626,12 @@ impl RemoteRoom {
         self.projection.as_ref()
     }
 
-    pub(crate) fn projection_mut(&mut self) -> Option<&mut RoomProjection> {
-        self.projection.as_mut()
+    pub(crate) fn advance_history(&mut self, seq: u64) -> bool {
+        self.projection.as_mut().is_some_and(|projection| projection.advance_history(seq))
+    }
+
+    pub(crate) fn consume_route_deadline(&mut self) {
+        self.projection.as_mut().unwrap().next_route_deadline = None;
     }
 
     pub(crate) fn binding(&self) -> Option<&Binding> {
@@ -739,7 +743,7 @@ impl RemoteRoom {
         binding.applied_revision = revision;
         self.summary = next.summary.clone();
         if let Some(previous) = &self.projection {
-            next.last_message_seq = next.last_message_seq.max(previous.last_message_seq);
+            next.advance_history(previous.last_message_seq);
         }
         let unchanged = was_current && self.projection.as_ref() == Some(&next);
         // Public access alone applies to every visitor. Only a personal room

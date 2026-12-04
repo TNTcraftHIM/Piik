@@ -9,7 +9,6 @@ use piik_channel_core::{
     },
     input::{InputBinding, InputFrame},
     host::{HostInput, NewRoom, RoomHost as SharedRoomHost},
-    wire::Command,
     RoomState,
 };
 use serde::{Deserialize, Serialize};
@@ -355,12 +354,8 @@ impl RoomHost {
     }
     pub fn dispatch(&mut self, input: &str) -> Result<String, JsValue> {
         let input: HostInput = parse(input)?;
-        if input.action.is_unsupported() {
-            return encode(&Command::HostUnsupported {
-                room_id: self.room_id(),
-                binding_id: input.binding_id,
-                revision: input.revision,
-            });
+        if let Some(command) = input.unsupported_rejection(&self.room.policy().id) {
+            return encode(&command);
         }
         encode(&self.room.dispatch(input).map_err(error)?)
     }

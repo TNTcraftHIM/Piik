@@ -100,7 +100,6 @@ export class RoomReader {
       command = { type: "interaction_ready", roomId };
     } else {
       const { payload, contentTarget: target } = message;
-      if (payload.kind !== "reaction") return false;
       requestId = message.requestId;
       nonce = message.nonce ?? this.options.nextReactionNonce();
       command = { type: "react", roomId, reaction: payload.reaction, nonce,

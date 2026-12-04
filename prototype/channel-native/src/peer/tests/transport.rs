@@ -796,6 +796,110 @@ async fn aborted_runtimes_release_their_sockets_and_server_udp_lease() -> Result
 }
 
 #[tokio::test]
+async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> Result<()> {
+    use crate::peer::{preparation::Pending, tests::{driver, support::{endpoint, exchange, open}}};
+    use piik_channel_core::wire::{PairInfo, UdpPreparation};
+    let (mut driver, _notices, _commands, _stop) = driver();
+    driver.transport.test_binds = Some(&["127.0.0.1:0"]);
+    assert!(driver.ice.is_empty());
+    let id = Uuid::new_v4();
+    let plan = PairInfo { id, peer_id:Uuid::new_v4(), udp_preparation:Some(UdpPreparation::Available),
+        can_receive_video_layers:false, rooms:vec![], incoming:vec![], outgoing:vec![] };
+    driver.create_pair(&plan).await?;
+    let pc=driver.pairs[&id].pc.clone();
+    let remote=Runtime::ipv4_loopback();
+    let (peer,mut events)=endpoint(&remote,id).await?;
+    let (left,right)=open(&pc,&peer,&mut events).await?;
+    let held = UdpSocket::bind("127.0.0.1:0").await?;
+    let server = piik_channel_core::udp::StunServer { host:"127.0.0.1".into(), port:held.local_addr()?.port() };
+    let pending=Pending::start(driver.session,&plan,&pc,vec![server],driver.commands.clone());
+    driver.preparings.insert(id,pending);
+    driver.retire_direct_preparations().await;
+    ensure!(!driver.preparings.contains_key(&id), "direct preparation survived tick");
+    let (local,original)=pc.call(|e| e.rtc.consented_send_path().map(|p|(p.source,p.destination)).context("no direct path")).await?;
+    let pending_server=UdpSocket::bind("127.0.0.1:0").await?;
+    let server=piik_channel_core::udp::StunServer { host:"127.0.0.1".into(), port:pending_server.local_addr()?.port() };
+    let bridge=UdpSocket::bind("127.0.0.1:0").await?;
+    let relay=bridge.local_addr()?;
+    let forward=tokio::spawn(async move {
+        let mut buf=[0;65536]; loop{
+            let(n,src)=bridge.recv_from(&mut buf).await?;
+            if src==local || src==original {bridge.send_to(&buf[..n],if src==local{original}else{local}).await?;}
+        }
+        #[allow(unreachable_code)] Ok::<(),std::io::Error>(())
+    });
+    let test=async {
+        // Renegotiate ICE on the same two RTCs. The only advertised remote
+        // candidate in each direction is the address of the owned UDP forwarder.
+        let as_relay = |sdp: String, base| -> Result<String> {
+            let relay_line = Candidate::relayed(relay, base, "udp")?.to_sdp_string();
+            let mut changed = 0;
+            let mut out = String::new();
+            for line in sdp.lines() {
+                if line.starts_with("a=candidate:") {
+                    if changed == 0 { out.push_str("a="); out.push_str(&relay_line); out.push_str("\r\n"); }
+                    changed += 1;
+                } else { out.push_str(line); out.push_str("\r\n"); }
+            }
+            ensure!(changed > 0, "restart lacks local candidate");
+            Ok(out)
+        };
+        let offer = pc.call(|engine| {
+            let mut change = engine.rtc.sdp_api();
+            change.ice_restart(true);
+            let (offer,pending) = change.apply().context("restart offer")?;
+            engine.pending = Some(pending);
+            Ok(offer.to_sdp_string())
+        }).await?;
+        let answer = peer.accept("offer".into(),as_relay(offer, local)?).await?.context("restart answer")?;
+        pc.accept("answer".into(),as_relay(answer.sdp.unwrap(), original)?).await?;
+        tokio::time::timeout(Duration::from_secs(8),async{
+            loop {
+                if pc.call(move|e|Ok(e.rtc.consented_send_path().is_some_and(|p|p.destination==relay && p.remote_kind==str0m::CandidateKind::Relayed))).await?{break;}
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Ok::<_,anyhow::Error>(())
+        }).await??;
+        exchange(&left,&right,"relayed traffic").await?;
+        ensure!(!pc.selected_direct().await?);
+        let pending=Pending::start(driver.session,&plan,&pc,vec![server],driver.commands.clone());
+        driver.preparings.insert(id,pending);
+        driver.retire_direct_preparations().await;
+        ensure!(driver.preparings.get(&id).is_some_and(|p|!p.task.is_finished()));
+        let [(prepared,_),_]=crate::peer::preparation::loopback_winners(id).await?;
+        ensure!(pc.adopt(prepared).await?);
+        Ok::<_,anyhow::Error>(())
+    }.await;
+    forward.abort();let _=forward.await;
+    driver.retire_pair(id,crate::diagnostics::RetirementReason::ProjectionRemoved).await;
+    driver.bytes.close().await;driver.transport.close().await;
+    peer.close().await?;remote.close().await;
+    test
+}
+
+#[tokio::test]
+async fn selected_direct_pair_supersedes_preparation_with_turn_configured() -> Result<()> {
+    use crate::peer::tests::support::{endpoint, open};
+    let runtime = Runtime::ipv4_loopback();
+    let remote = Runtime::ipv4_loopback();
+    let pair = Uuid::new_v4();
+    let (events, _events) = mpsc::channel(32);
+    let (_, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired_bps: Some(0) });
+    let (local, _) = runtime.add(pair, None, events, Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicU8::new(0)), demand, Arc::new(Notify::new()), &[IceServer {
+            urls: vec!["turn:127.0.0.1".into()], username: String::new(), credential: String::new(),
+        }]).await?;
+    let (peer, mut events) = endpoint(&remote, pair).await?;
+    let _channels = open(&local, &peer, &mut events).await?;
+    ensure!(local.selected_direct().await?);
+    let [(winner, _), _] = crate::peer::preparation::loopback_winners(pair).await?;
+    assert!(!local.adopt(winner).await?);
+    local.close().await?;
+    peer.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn source_checks_preserve_current_paths_and_shared_socket_siblings() -> Result<()> {
     use crate::peer::tests::support::{endpoint, exchange, open};
     let fixed = ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?;

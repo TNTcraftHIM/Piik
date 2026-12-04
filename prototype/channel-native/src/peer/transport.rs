@@ -640,7 +640,7 @@ impl Runtime {
                             let result = (|| {
                                 let Some(engine) = engines.get_mut(&id)
                                     .filter(|engine| engine.handle.instance == instance) else { return Ok(false) };
-                                if !engine.rtc.is_alive() || (!engine.handle.turn_possible && engine.rtc.has_send_consent()) {
+                                if !engine.rtc.is_alive() || engine.selected_direct() {
                                     return Ok(false);
                                 }
                                 let (socket, target) = prepared.commit()?;
@@ -1555,6 +1555,10 @@ impl Transport {
         })
         .await
     }
+    pub(super) async fn selected_direct(&self) -> Result<bool> {
+        self.call(|engine| Ok(engine.selected_direct())).await
+    }
+
     pub(super) async fn adopt(&self, prepared: super::preparation::Prepared) -> Result<bool> {
         let (done, ack) = oneshot::channel();
         self.tx.send(Command::Adopt(self.pair, self.instance, prepared, done)).await
@@ -2001,6 +2005,14 @@ impl Engine {
             && !self.rtc.is_connected()
             && self.rtc.direct_api().local_ice_credentials().ufrag == ufrag
     }
+    fn selected_direct(&self) -> bool {
+        use str0m::CandidateKind::{Host, ServerReflexive};
+        self.rtc.consented_send_path().is_some_and(|path| {
+            path.protocol == Protocol::Udp && matches!(path.local_kind, Host | ServerReflexive)
+                && matches!(path.remote_kind, Host | ServerReflexive)
+        })
+    }
+
     fn nat64_candidate(&mut self, candidate: Candidate) {
         let Some(bootstrap) = &mut self.nat64 else {
             return;

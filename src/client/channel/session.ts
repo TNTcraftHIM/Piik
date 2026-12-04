@@ -58,7 +58,7 @@ import { loadCameraPreviews, type CameraPreview } from "../media/camera-previews
 import { prepareHostedRoomArchive, readBackup, writeBackup, type BackupMetadata, type RetainedBackupFile } from "./backup-archive";
 import { NativeDomainHosting, NativeRoomHosting, roomRestoreRecovery } from "./hosting-api";
 import type { RetainedFile } from "./file-store";
-import { automaticVideoCodecPreference, manualVideoCodecPreference, supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 
 const credentialKey = "piik.channel.prototype.credential";
 const nameKey = "piik.channel.prototype.name";
@@ -2574,8 +2574,7 @@ export class ChannelSession {
       const { video, metadata, codec, available } = candidate;
       if (!available()) throw new Error("capture_unavailable");
       const previous = share.browser;
-      selection.committing = true;
-      this.patch({});
+      stage.beginScreenCommit(selection);
       const app = this.app;
       if (previous || app?.hasCapture(share.id)) {
         const sessionId = this.view.sessionId;
@@ -3684,9 +3683,7 @@ export class ChannelSession {
     if (!prepared()) return;
     return this.action(sourceActionKey(roomId, target), async () => {
       const selection = stage.selectSource(target);
-      selection.screenId = share.id;
-      selection.committing = true;
-      this.patch({});
+      stage.beginScreenCommit(selection, share.id);
       const current = () => this.app === app && stage.screens.get(share.id) === share
         && stage.current(selection)
         && app.externalInput(share.id)?.captureId === event.captureId;
@@ -3702,11 +3699,7 @@ export class ChannelSession {
           throw error;
         }
         if (!current()) return;
-        stage.applyScreenSelection(share, selection, { kind: "screen", id: share.id });
-        share.native = undefined;
-        share.paused = undefined;
-        share.codec = automaticVideoCodecPreference(codec);
-        if (share.browser) stage.detachBrowser(share.id, share.browser);
+        stage.commitExternalScreen(share, selection, codec);
         const remoteControls = new Map(this.view.remoteControls);
         remoteControls.delete(share.id);
         this.patch({ remoteControls });
@@ -3777,8 +3770,7 @@ export class ChannelSession {
       ownsPreparation = true;
       if (!current() || this.app !== app) throw new DOMException("Capture cancelled", "AbortError");
       const codec = captureCodec(prepared.codec);
-      selection.committing = true;
-      this.patch({});
+      stage.beginScreenCommit(selection);
       if (share.browser) await this.request({ type: "transfer_source", publicationId: share.id, toSessionId: prepared.sessionId }, undefined, roomId);
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
       const replacesCapture = app.captureId(share.id) !== undefined;
@@ -3787,11 +3779,7 @@ export class ChannelSession {
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
       this.nativeShares.set(share.id, { roomId, roomName: this.view.state?.channel.rooms.find(room => room.id === roomId)?.name ?? roomId,
         title: target.title, captureId: prepared.captureId, sessionId: prepared.sessionId, share });
-      share.native = native;
-      stage.applyScreenSelection(share, selection);
-      share.paused = undefined;
-      share.codec ??= share.codecMode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
-      if (share.browser) stage.detachBrowser(share.id, share.browser);
+      stage.commitNativeScreen(share, selection, native, codec);
       const remoteControls = new Map(this.view.remoteControls);
       if (replacesCapture) remoteControls.delete(share.id);
       this.patch({ remoteControls });

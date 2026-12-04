@@ -373,7 +373,7 @@ impl Storage {
             }
             HistoryRequest::EditMessage { room_id, author_id, now, message_seq, message_id, text, mentions } => {
                 let mut message = transaction.query_row(
-                    "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read WHERE room_id=?1 AND seq=?2 AND id=?3",
+                    read_message_sql!("room_id=?1 AND seq=?2 AND id=?3"),
                     params![room_id,message_seq,message_id.to_string()],read_message).optional().map_err(|_| "storage_failed")?.ok_or("message_unavailable")?;
                 let edited_at = message.edit_text(*author_id, text.clone(), mentions.clone(), *now)?;
                 transaction.execute("UPDATE message SET text=?3, mentions=?4, edited_at=?5 WHERE room_id=?1 AND seq=?2",params![room_id,message_seq,text,serde_json::to_string(mentions).map_err(|_| "storage_failed")?,edited_at]).map_err(|_| "storage_failed")?;
@@ -419,7 +419,7 @@ impl Storage {
                 ..
             } => {
                 let message = transaction.query_row(
-                    "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read WHERE room_id=?1 AND seq=?2",
+                    read_message_sql!("room_id=?1 AND seq=?2"),
                     params![room_id, message_seq], read_message).optional().map_err(|_| "storage_failed")?;
                 let confirmation = request.reaction_result(message)?;
                 if confirmation.event.is_some() {
@@ -440,7 +440,7 @@ impl Storage {
                 ..
             } => {
                 let message = transaction.query_row(
-                    "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read WHERE room_id=?1 AND seq=?2",
+                    read_message_sql!("room_id=?1 AND seq=?2"),
                     params![room_id, message_seq], read_message).optional().map_err(|_| "storage_failed")?
                     ;
                 request.attachment_result(message)?
@@ -504,8 +504,7 @@ impl Storage {
             HistoryRequest::Send { room_id, draft } => {
                 let previous = transaction
                     .query_row(
-                        "SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read
-                         WHERE room_id=?1 AND user_id=?2 AND nonce=?3",
+                        read_message_sql!("room_id=?1 AND user_id=?2 AND nonce=?3"),
                         params![room_id, draft.user_id.to_string(), draft.nonce],
                         read_message,
                     )
@@ -528,7 +527,7 @@ impl Storage {
                     ConfirmationInput::New {
                         last_seq,
                         reply: if let Some(target) = &draft.reply {
-                            transaction.query_row("SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read WHERE room_id=?1 AND seq=?2", params![room_id,target.seq],read_message).optional().map_err(|_| "storage_failed")?.map(|row|row.message)
+                            transaction.query_row(read_message_sql!("room_id=?1 AND seq=?2"), params![room_id,target.seq],read_message).optional().map_err(|_| "storage_failed")?.map(|row|row.message)
                         } else {
                             None
                         },
@@ -595,6 +594,14 @@ fn stored_json<T: serde::de::DeserializeOwned>(text: &str, column: usize) -> rus
             column, rusqlite::types::Type::Text, Box::new(error),
         ))
 }
+
+macro_rules! read_message_sql {
+    ($predicate:literal) => {
+        concat!("SELECT seq,id,user_id,text,time,attachments,reactions,archived_author_name,inline_images,mentions,reply,edited_at,target_author,target_text,target_name,target_edited_at FROM message_read WHERE ", $predicate)
+    };
+}
+
+use read_message_sql;
 
 fn read_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
     let mut stored = read_stored_message(row)?;

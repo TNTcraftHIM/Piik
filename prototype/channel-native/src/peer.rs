@@ -1157,7 +1157,8 @@ impl NativePeers {
                         Turn::SourceReady(source) => {
                             d.source_ready(source).await;
                         }
-                        Turn::Tick | Turn::Bandwidth => {
+                        tick @ (Turn::Tick | Turn::Bandwidth) => {
+                            if matches!(tick, Turn::Tick) { d.retire_direct_preparations().await; }
                             d.reconcile_pair_events().await;
                             d.refresh_outputs().await;
                         }
@@ -2360,6 +2361,19 @@ impl Driver {
         Ok(())
     }
 
+    async fn retire_direct_preparations(&mut self) {
+        let mut direct = Vec::new();
+        for (&id, pending) in &self.preparings {
+            if let Some(pair) = self.pairs.get(&id).filter(|pair| pair.pc.instance == pending.instance) {
+                if pair.pc.selected_direct().await.unwrap_or(false) { direct.push(id); }
+            }
+        }
+        if !direct.is_empty() {
+            for id in direct { self.stop_preparation(id, PreparationOutcome::Superseded).await; }
+            self.publish_preparation();
+        }
+    }
+
     async fn stop_preparation(&mut self, id: Uuid, outcome: PreparationOutcome) {
         if self.close_preparation(id, outcome).await {
             self.send(preparation::command(id, UdpSignal::Unavailable {})).await;
@@ -3096,7 +3110,7 @@ impl Driver {
                             state: LinkState::Connected,
                         })
                         .await;
-                        if !self.pairs[&id].pc.turn_possible {
+                        if self.preparings.contains_key(&id) && self.pairs[&id].pc.selected_direct().await.unwrap_or(false) {
                             self.stop_preparation(id, PreparationOutcome::Superseded).await;
                         }
                         self.report_room_data_ready(id).await;
