@@ -120,12 +120,18 @@ Driver controls pass and real Chrome decodes before demand becomes known,
 then continues on the same MID/PT/SSRC after its update. Previously queued
 probes can still drain. The SDK capability prototype stays outside production.
 
-The accepted automatic-capacity target has a real product boundary: persisted
-room forwarding count 2 is editable, not just a hidden bootstrap constant.
-Sender Auto already admits all assignments within the room's count. I have
-asked the owner whether new rooms should explicitly default to Auto while
-existing stored counts keep their meaning. No new admission gate or inferred
-rewrite of a user's numeric choice is being added while that answer is pending.
+The owner explicitly decided to make the room default Auto and disregard
+private historical baggage. No migration, dual reader or inferred provenance
+for an old numeric 2 is being built. The isolated combined candidate is
+`41204e738`: room relayCapacity null means Auto, positive numbers remain manual;
+omission in an update leaves it unchanged. Personal 0/N and per-publication
+overrides retain their scope. Auto has no artificial huge-number sentinel and
+uses existing eligible demand; this is not a completed bandwidth estimator.
+Core's 424 tests pass, including four viewers on confirmed source-star links.
+Fresh WASM/Web and actual Native/Server persistence checks are running before
+integration. DEFAULT_RELAY_CAPACITY remains one Core-exported null default,
+with the existing whole-module Web parity check; deleting the export would
+have scattered the same default through callers unnecessarily.
 
 The direct socket records WouldBlock in its existing bounded summary before
 returning (`34cf08680`). `833db2201` adds separate TURN permission-capacity,
