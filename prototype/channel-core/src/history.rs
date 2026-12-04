@@ -157,14 +157,16 @@ pub struct MessageEdit {
     pub edited_at: u64,
 }
 
+fn valid_message_text(text: &str, attachments: &[AttachmentDescriptor]) -> bool {
+    (!text.trim().is_empty() || !attachments.is_empty()) && text.chars().count() <= MESSAGE_TEXT_CHARS
+}
+
 impl StoredMessage {
     pub fn edit_text(&mut self, author: Uuid, text: String, mentions: Vec<Mention>, now: u64) -> Result<u64, &'static str> {
         if author != self.message.user_id {
             return Err("forbidden");
         }
-        if (text.trim().is_empty() && self.message.attachments.is_empty())
-            || text.chars().count() > MESSAGE_TEXT_CHARS
-        {
+        if !valid_message_text(&text, &self.message.attachments) {
             return Err("invalid_message");
         }
         validate_mentions(&text, &mentions)?;
@@ -286,10 +288,7 @@ impl MessageDraft {
                 return Err("invalid_inline_images");
             }
         }
-        if (self.text.trim().is_empty() && self.attachments.is_empty())
-            || self.text.chars().count() > MESSAGE_TEXT_CHARS
-            || !valid_id(&self.nonce)
-        {
+        if !valid_message_text(&self.text, &self.attachments) || !valid_id(&self.nonce) {
             return Err("invalid_message");
         }
         Ok(())
