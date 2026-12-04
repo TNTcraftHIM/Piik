@@ -56,19 +56,11 @@ impl Estimate {
 
 const INPUT_SEND_BUFFER_BYTES: usize = 8192;
 
-// Finite SDK probing target when source demand is unknown, not a media limit.
-// An explicitly idle connection requests zero instead.
-const UNKNOWN_DEMAND_PROBE_BPS: u64 = 100_000_000;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BandwidthDemand {
     pub minimum_bps: u64,
-    // Preferred capacity to discover; None retains any unresolved source demand.
+    // Preferred capacity to discover; None means unresolved without positive known demand.
     pub desired_bps: Option<u64>,
-}
-
-fn desired_bps(desired: Option<u64>) -> u64 {
-    desired.unwrap_or(UNKNOWN_DEMAND_PROBE_BPS)
 }
 
 fn host_candidates(
@@ -997,9 +989,10 @@ impl Runtime {
         }
         let mut rtc = config.build(stats_origin);
         let requested = *demand.borrow_and_update();
+        // An unresolved source has no evidenced probe target.
         rtc.bwe().set_bitrate(
             Bitrate::bps(requested.minimum_bps),
-            Bitrate::bps(desired_bps(requested.desired_bps)),
+            Bitrate::bps(requested.desired_bps.unwrap_or(0)),
         );
         #[cfg(not(target_os = "android"))]
         let refresh = if !local_input && self.fixed.is_none() {
@@ -2218,7 +2211,7 @@ impl Engine {
             let demand = *self.demand.borrow_and_update();
             self.rtc.bwe().set_bitrate(
                 Bitrate::bps(demand.minimum_bps),
-                Bitrate::bps(desired_bps(demand.desired_bps)),
+                Bitrate::bps(demand.desired_bps.unwrap_or(0)),
             );
         }
         loop {

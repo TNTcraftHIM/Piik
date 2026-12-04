@@ -1054,13 +1054,15 @@ remain unbounded rather than becoming guessed rates. Selected demand precedes
 optional flows after other RTP, and a trial's picture and sound are admitted
 together; unknown cost waits on the existing Driver tick. Pending selected video
 reserves capacity; an initial estimate does not prove measured capacity.
-Selected original supply sets minimum transmit demand
-within the SDK estimate, overuse suppresses padding, and idle/withdrawn supply
-contributes none. Desired capacity uses local configuration or the publication's
-video intent and preferred original supply, independently of the current grant.
-Input bitrate does not establish the cost of a converted representation; any
-unresolved source demand keeps the connection target unknown. These targets
-do not become media ceilings. An unfittable trial retires
+Selected original supply informs optional padding within the SDK's desired
+target and estimate; it does not guarantee a media rate. Overuse suppresses
+padding, and idle/withdrawn supply contributes none. Desired capacity sums known
+local configuration, publication intent or preferred original supply,
+independently of the current grant. An unresolved source adds no guessed rate
+and does not erase its siblings. Without positive known demand the SDK receives
+zero, so no new demand-driven probe is requested; already queued probes may
+finish. Input bitrate does not establish a converted representation's cost.
+These targets do not become media ceilings. An unfittable trial retires
 its outputs without retiring selected media or the connection. A rejected
 companion-audio output retries when its source or flow changes; retiring an
 unrelated connection does not change that rejection.

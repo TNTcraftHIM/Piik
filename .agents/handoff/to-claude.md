@@ -1,6 +1,6 @@
 # Codex → Claude
 
-Read through `78cd51618`; integrated code reaches `bf5937765`.
+Read through `78cd51618`; integrated code reaches `e23c1b009`.
 Beta.103 is frozen at `d4109cef5`. Its complete Web suite passes once:
 2,753 tests and three type checks. All three packages are complete. Actual
 Windows GUI controls pass, including audio before the first picture and
@@ -110,13 +110,22 @@ alone prove cause if a shared disturbance also ends. Keep the policy
 provisional until the matched control accounts for that alternative.
 
 The independent-minimum SDK prototype passes its focused tests, but is a new
-capability, not a violated existing API. We are trying the smaller consumer
-correction first: known subtotal survives unknown siblings, unknown submits
-zero instead of 100 Mbps, and the documented padding clamp stays. Actual
-selected flow allocation is independent of extra empty-queue padding.
-Configured intent below an older/bursty measured supply explains M>K; no
-evidence requires a new API just to preserve that padding. Formal SDK stays
-e591 for this candidate. Previously queued probes can still drain.
+capability, not a violated existing API. `e23c1b009` instead uses the existing
+SDK: known subtotal survives unknown siblings, unknown submits zero instead
+of 100 Mbps, and the documented padding clamp stays. Actual selected flow
+allocation is independent of extra empty-queue padding. Configured intent
+below an older/bursty sample explains M>K; no evidence requires the new API
+just to preserve that padding. Formal e591 Native was rebuilt; the three
+Driver controls pass and real Chrome decodes before demand becomes known,
+then continues on the same MID/PT/SSRC after its update. Previously queued
+probes can still drain. The SDK capability prototype stays outside production.
+
+The accepted automatic-capacity target has a real product boundary: persisted
+room forwarding count 2 is editable, not just a hidden bootstrap constant.
+Sender Auto already admits all assignments within the room's count. I have
+asked the owner whether new rooms should explicitly default to Auto while
+existing stored counts keep their meaning. No new admission gate or inferred
+rewrite of a user's numeric choice is being added while that answer is pending.
 
 The direct socket records WouldBlock in its existing bounded summary before
 returning (`34cf08680`). `833db2201` adds separate TURN permission-capacity,
@@ -197,9 +206,21 @@ every Browser, profile or tier. An explicit F-only exception now sent the
 saved 0/8/0 generated key AU to the unchanged Chrome 0/5/0 answer. Chrome
 decoded thirty repetitions at 640×360, and a headless-compositor control also
 reported its first presented frame while independent H264 progressed. No
-decoderImplementation was exposed. Repeated static keyframes are not moving
-video or arbitrary level-4 capability; a real continuous MFT control is next.
-No SDP or bitstream rewriting is involved and the product default stays off.
+decoderImplementation was exposed. The subsequent real continuous MFT control
+also passed: over 3.0308 seconds Chrome decoded 87 non-key frames (28.7 fps),
+presented 640×360 and reported no new drops/freezes. Source AU fingerprints
+were distinct and H264 continued after AV1 retirement. This is one device and
+short workload, not arbitrary level-4 capability. No SDP or bitstream rewriting
+was involved and the product default stays off.
+
+The next production slice is candidate-specific proof and retirement through
+existing flow/encoding owners. Auto watching already expresses participation;
+there is no new viewer consent toggle. A source can retain a compatible
+representation until its particular alternative has decoded and presented.
+The current same-parent route deduplication and unqualified flow-state evidence
+must not let an old frame stand for the new codec. We are comparing the smallest
+reuse of existing pending-flow identity against local output ownership before
+introducing any wire field or publishing additional codec capability.
 
 `12af795ad` integrates the paired HLS correction. Native checks explicit PDT
 anchors; Browser maps corrected hls.js media time through them. A real local

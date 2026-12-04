@@ -60,7 +60,12 @@ impl Driver {
             .iter()
             .map(|(id, pair)| {
                 let mut minimum = 0;
-                let mut desired = Some(0u64);
+                let mut known_desired = 0;
+                let mut unresolved = false;
+                let mut add_desired = |desired| match desired {
+                    Some(rate) => known_desired += rate,
+                    None => unresolved = true,
+                };
                 let requests = pair
                     .plan
                     .outgoing
@@ -83,7 +88,7 @@ impl Driver {
                         let mut measured = sources.iter()
                             .any(|source| establishes_flow(publication.kind, source.kind));
                         if !measured {
-                            desired = desired.zip(video_intent).map(|(total, bps)| total + bps);
+                            add_desired(video_intent);
                         }
                         let mut opaque_bps = 0;
                         let mut video = None;
@@ -136,7 +141,7 @@ impl Driver {
                                 .flatten();
                             let source_desired =
                                 desired_bitrate(configured, intent, rate, requires_conversion);
-                            desired = desired.zip(source_desired).map(|(total, bps)| total + bps);
+                            add_desired(source_desired);
                             if let Some(full_bps) = self.video_cap(source, configured, rate) {
                                 measured &= full_bps.is_some();
                                 video = Some(VideoRequest {
@@ -180,7 +185,7 @@ impl Driver {
                 // this output's current allocation and restricted transmit rate.
                 let requested = BandwidthDemand {
                     minimum_bps: minimum,
-                    desired_bps: desired,
+                    desired_bps: (known_desired > 0 || !unresolved).then_some(known_desired),
                 };
                 pair.demand.send_if_modified(|current| {
                     if *current == requested {
@@ -1124,7 +1129,8 @@ mod tests {
         f.driver.sources.insert(video.id, video);
         f.driver.sources.insert(audio.id, audio);
         f.driver.bandwidth_plans(epoch);
-        assert_eq!(f.driver.pairs[&f.sink].demand.borrow().desired_bps, None);
+        assert_eq!(f.driver.pairs[&f.sink].demand.borrow().desired_bps, Some(5_000_000));
+        assert_eq!(f.driver.pairs[&f.sink].demand.borrow().minimum_bps, 0);
 
         for (video, bytes) in [(&low, 128_000), (&high, 512_000)] {
             video.write(crate::EncodedFrame {
@@ -1139,8 +1145,14 @@ mod tests {
         let aggregate_bps = high_bps + low.bitrate(measured).unwrap();
         assert!(aggregate_bps < 5_000_000 && high_bps > 100_000);
         f.driver.bandwidth_plans(measured);
-        // Known video intent/supply does not resolve an unmeasured sibling.
-        assert_eq!(f.driver.pairs[&f.sink].demand.borrow().desired_bps, None);
+        // Unmeasured audio contributes no rate and leaves the known intent intact.
+        assert_eq!(
+            *f.driver.pairs[&f.sink].demand.borrow(),
+            transport::BandwidthDemand {
+                minimum_bps: high_bps,
+                desired_bps: Some(5_000_000),
+            }
+        );
         f.driver.relay.set(audio_id, vec![]);
         f.driver.relay.write(
             audio_id,
