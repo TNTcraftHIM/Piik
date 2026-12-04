@@ -41,18 +41,14 @@ awaiting reproduction and planned features remain in Now or Next.
 - [ ] **2.x Windows cursor visibility (#565).** Integrate the verified backport
   and include it in a maintenance release. Preserve the published
   App control handshake and interoperate with Apps that do not advertise it.
-- [ ] **2.x Linux capture discovery (#572).** The startup helper timed out
-  after three seconds. Obtain the standalone probe result from the reporting
-  machine to identify where discovery stops.
 - [ ] **Automatic encoding under load.** Compare capture, encoder service and
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
   of a requested recovery frame and continued playback on other outputs.
-- [ ] **Additional codecs from actual demand.** Extend the existing encoding
-  owner so a negotiated AV1 request can create its first representation,
-  another compatible output can reuse it, and the final consumer retires it
-  while H.264 viewers continue. Apply the same boundary to H.265, then settle
-  automatic format choice from actual configuration and receiver evidence.
+- [ ] **Additional codecs from actual demand.** Extend the demand-driven
+  representation and per-output playback checks to H.265. Verify AV1 on other
+  capture adapters and receiving browsers before choosing when to enable the
+  Windows picture trial by default.
   Compare hardware and software under matched contention before choosing an
   automatic execution policy. Settle H264 receive-level admission against the
   actual negotiated format and decoder evidence before changing the existing

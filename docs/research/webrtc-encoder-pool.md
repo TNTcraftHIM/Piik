@@ -74,9 +74,8 @@ connection allocation.
 
 ### Proposed Codec Interoperability Boundary
 
-Design proposal; additional codecs and conversion dependencies are not selected.
 Prefer compatible output at the sender and reuse encoded data before considering
-conversion. The existing owners carry it:
+conversion. The table lists the owners for codec selection and reuse.
 
 | Existing owner | Responsibility |
 | --- | --- |
@@ -141,16 +140,17 @@ establish automatic codec creation, different-budget reuse or field-network
 recovery. Per-output queue overflow was observed separately, including discarded
 keyframes, and still needs a backpressure policy justified by delivered media.
 
-A later prototype starts with only H264 supply. An AV1-only receiver's actual
-SDP and positive allocation cause the existing demand/reconcile path to create
-its first AV1 worker. A second matching receiver reuses that derived Video;
-both receive an identical AU and independently decode matching pixels. After
-the final AV1 consumer leaves, its process exits while the H264 worker remains.
-The actual AV1 sequence header matches the declared profile 0, level-idx 9,
-tier 1. This uses generated 1080p60 NV12 and a controlled 6-Mbps allocation;
-it bypasses the full room/Driver path. Production codec election, other
-configurations and H265 remain open. The experiment extends the existing
-owners rather than supplying an AV1 Video before demand exists.
+Windows Auto capture can nominate a hardware AV1 encoder on the capture
+adapter. A positive bitrate allocation can start an encoder for a viewer. The pool shares
+its output with compatible readers and stops it when the last reader leaves.
+The optional `av1-picture-trial` feature keeps the current video playing and
+uses spare allocation to try AV1 for one output of the same flow. Only an
+acknowledged trial may try a higher AV1 level, with Main profile and tier 0 on
+both sides. The Driver retires the old video after the browser reports decode
+progress and presentation of that exact candidate. A Windows MFT and Chrome
+156 exercised this path with moving 640 by 360 input. The audio track retained
+its identity and a second viewer continued receiving H264. Default builds
+leave the trial disabled.
 
 An isolated HEVC probe on the same class of Windows hardware activates a
 hardware MFT by its actual adapter LUID, with generated 1080p30 NV12 and a
