@@ -191,3 +191,15 @@ it("aborts an in-flight state read and retires focus when the launcher closes", 
     expect(page.location.replace).not.toHaveBeenCalled();
   } finally { await page.close(); }
 });
+
+it("keeps public startup available when LAN discovery returns no addresses", async () => {
+  const page = mount(vi.fn());
+  const lan = { addresses: [], selected: "", onChange: vi.fn() };
+  try {
+    for (const mode of ["local", "link"] as const) {
+      await act(() => page.root.render(createElement(SiteStartControls, { mode, lan, onModeChange: vi.fn() })));
+      expect(page.button("client.launch.go").hasAttribute("disabled")).toBe(mode === "local");
+      expect(page.container.textContent?.includes(copy("client.launch.lanUnavailable"))).toBe(mode === "local");
+    }
+  } finally { await page.close(); }
+});

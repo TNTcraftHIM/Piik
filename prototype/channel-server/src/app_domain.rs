@@ -195,13 +195,12 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
         .map_or(DEFAULT_SITE_PORT, NonZeroU16::get);
     state["sitePort"] = json!(port);
     state["siteAddress"] = json!(format!("http://127.0.0.1:{port}"));
-    match web::lan_addresses() {
-        Ok(addresses) => {
-            let selected = addresses.first().map(|entry| entry.address.as_str()).unwrap_or("");
-            state["lan"] = json!({ "addresses": addresses, "selected": selected });
-        }
-        Err(error) => eprintln!("App LAN discovery failed: {error}"),
-    }
+    let addresses = web::lan_addresses().unwrap_or_else(|error| {
+        eprintln!("App LAN discovery failed: {error}");
+        Vec::new()
+    });
+    let selected = addresses.first().map(|entry| entry.address.as_str()).unwrap_or("");
+    state["lan"] = json!({ "addresses": addresses, "selected": selected });
     if let Some(launch) = app.launch.lock().await.as_ref() {
         match &*launch.progress.borrow() {
             Progress::Starting => state["starting"] = json!(true),
