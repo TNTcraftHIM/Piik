@@ -52,7 +52,7 @@ pub(super) struct Rooms {
     retiring: BTreeMap<String, watch::Receiver<bool>>,
     output: Option<mpsc::UnboundedSender<Completion>>,
     pub finished: mpsc::UnboundedReceiver<Completion>,
-    tasks: JoinSet<String>,
+    pub(super) tasks: JoinSet<()>,
     execution: Arc<Semaphore>,
     pub carrier: Arc<AtomicBool>,
     #[cfg(test)]
@@ -189,7 +189,6 @@ impl Rooms {
             }
             drop(host);
             released.send_replace(true);
-            id
         });
     }
     pub fn post(

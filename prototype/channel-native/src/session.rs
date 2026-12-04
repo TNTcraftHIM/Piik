@@ -2958,7 +2958,11 @@ impl Session {
                 report.failed_rooms += 1;
             }
         }
-        tokio::spawn(async move {
+        if pending.is_empty() {
+            let _ = result.send(Ok(report));
+            return;
+        }
+        rooms.tasks.spawn(async move {
             for response in pending {
                 match response.await {
                     Ok(Some(reclaimed)) => {
