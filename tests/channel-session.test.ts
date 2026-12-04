@@ -8912,6 +8912,7 @@ test("an AV1 trial can start on a bound floor and retains its sound only while p
       type: "signal", payload: expect.objectContaining({ picture: { ...binding, state: "accepted" } }),
     })));
     expect(sent.some(cmd => cmd.type === "flow_state" && cmd.state === "decoded")).toBe(false);
+    expect(tx.setCodecPreferences).not.toHaveBeenCalled();
     const receipts = () => sent.filter(cmd => cmd.type === "signal" && cmd.payload.picture?.state === "presented");
     const inputs = () => fixture.changed.mock.lastCall?.[1].get("screen");
     expect(receipts()).toHaveLength(0);

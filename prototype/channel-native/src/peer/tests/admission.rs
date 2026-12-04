@@ -407,3 +407,143 @@ async fn receive(track: &Track, timestamp: u32) -> Result<()> {
     })
     .await?
 }
+
+#[cfg(all(windows, feature = "av1-picture-trial"))]
+#[tokio::test]
+async fn withdrawn_av1_batch_drops_before_confirmation_and_keeps_the_floor_output() -> Result<()> {
+    use crate::media::EncodedFrame;
+    let runtime = Runtime::new(None);
+    let (tx, _events) = add(&runtime, Uuid::new_v4()).await?;
+    let result = async {
+        let now = Instant::now();
+        let id = Uuid::new_v4();
+        let actual = RtpCodec {
+            mime_type: "video/AV1".into(),
+            clock_rate: 90_000,
+            sdp_fmtp_line: "profile=0;level-idx=8;tier=1".into(),
+            ..Default::default()
+        };
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let av1 = Video::new(time.clone(), Arc::new(Notify::new()));
+        av1.set_codec(actual.clone())?;
+        let input = av1.subscribe();
+        input.mark_trial();
+        let (_feedback, _writable, _stream) = tx
+            .add_output(
+                id,
+                actual.clone(),
+                MediaKind::Video,
+                "saved-batch".into(),
+                vec![],
+            )
+            .await?;
+        tx.picture_output(id, Arc::downgrade(&input)).await?;
+        let mut offer = tx.offer().await?.context("initial offer")?.sdp.unwrap();
+        let cert = str0m::crypto::from_feature_flags()
+            .dtls_provider
+            .generate_certificate()
+            .unwrap();
+        let mut credentials = None;
+        for initial in [true, false] {
+            if !initial {
+                tx.create_channel("piik-room").await?;
+                offer = tx.offer().await?.context("second offer")?.sdp.unwrap();
+            }
+            let mut config = Rtc::builder()
+                .clear_codecs()
+                .enable_h264(true)
+                .enable_av1(initial)
+                .set_rtp_mode(true)
+                .set_dtls_cert(cert.clone());
+            if let Some(creds) = credentials.take() {
+                config = config.set_local_ice_credentials(creds);
+            }
+            let mut remote = config.build(now);
+            credentials = Some(remote.direct_api().local_ice_credentials());
+            remote.add_local_candidate(Candidate::host(
+                "127.0.0.1:9".parse::<std::net::SocketAddr>()?,
+                "udp",
+            )?);
+            let answer = remote
+                .sdp_api()
+                .accept_offer(SdpOffer::from_sdp_string(&offer)?)?;
+            tx.accept("answer".into(), answer.to_sdp_string()).await?;
+            if initial {
+                let receiver = tx
+                    .confirm(id)
+                    .await?
+                    .flatten()
+                    .unwrap()
+                    .into_iter()
+                    .find(|p| p.rtp_codec.mime_type.eq_ignore_ascii_case("video/AV1"))
+                    .context("AV1 offered")?;
+                av1.write(EncodedFrame {
+                    bytes: vec![1],
+                    keyframe: true,
+                    presentation_time: now,
+                    vp8: None,
+                });
+                input.recv_with_source().await.unwrap();
+                input.sent_trial_packet(&av1, receiver.rtp_codec);
+                ensure!(input.promote_trial());
+            }
+        }
+        let media = tx.confirm(id).await?.flatten().unwrap();
+        ensure!(
+            media.iter().all(|p| p.rtp_codec.mime_type != "video/AV1")
+                && media.iter().any(|p| p.rtp_codec.mime_type == "video/H264")
+        );
+        let (sent, queued) = tx
+            .write_feed_au(
+                Some(av1),
+                id,
+                String::new(),
+                actual,
+                vec![packet()],
+                now,
+                None,
+            )
+            .await?;
+        ensure!(
+            !sent && queued.is_none(),
+            "withdrawn exception entered RTP or its retry queue"
+        );
+        ensure!(input.resume_ordinary(None));
+        let floor = Video::new(time, Arc::new(Notify::new()));
+        let h264 = media
+            .iter()
+            .find(|p| p.rtp_codec.mime_type == "video/H264")
+            .unwrap()
+            .rtp_codec
+            .clone();
+        floor.set_codec(h264.clone())?;
+        input.select(&floor, true)?;
+        floor.write(EncodedFrame {
+            bytes: vec![1],
+            keyframe: true,
+            presentation_time: now + Duration::from_millis(33),
+            vp8: None,
+        });
+        ensure!(input.recv_with_source().await.unwrap().0.same(&floor));
+        let (sent, queued) = tx
+            .write_feed_au(
+                Some(floor),
+                id,
+                String::new(),
+                h264,
+                vec![packet()],
+                now,
+                None,
+            )
+            .await?;
+        ensure!(
+            !sent && queued.is_some(),
+            "H264 must reach the existing unconnected writer's admission queue"
+        );
+        Ok(())
+    }
+    .await;
+    tx.close().await?;
+    runtime.close().await;
+    result
+}
