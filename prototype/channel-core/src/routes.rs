@@ -468,6 +468,11 @@ impl Plan {
                 visited.insert(peer);
             }
         }
+        // Among equally short extensions, prefer a shallow prefix with fewer outputs.
+        queue.make_contiguous().sort_by_cached_key(|peer| (
+            std::iter::successors(Some(*peer), |node| self.parents.get(node).copied()).count(),
+            self.output_count(*peer, None, helpers, limits),
+        ));
         let mut previous = BTreeMap::new();
         while let Some(parent) = queue.pop_front() {
             if (parent != self.source && !screen.relays.contains(&parent))
@@ -699,6 +704,7 @@ impl Plan {
                     std::iter::successors(Some(*parent), |node| self.parents.get(node).copied())
                         .count(),
                     current != Some(parent),
+                    self.output_count(*parent, Some(child), helpers, limits),
                 )
             })
     }
@@ -1670,6 +1676,33 @@ mod tests {
             !candidate.contains_key(&id(1)),
             "a Native source needs no self input"
         );
+    }
+
+    #[test]
+    fn equal_depth_forwarders_share_new_branches_and_keep_selected_ones() {
+        let mut pairs = vec![(1, 2), (1, 3)];
+        for child in 4..=9 {
+            pairs.extend([(2, child), (3, child)]);
+        }
+        let neighbors = confirmed_neighbors(&pairs);
+        let relays = set(&[2, 3]);
+        let receivers: BTreeSet<_> = (2..=9).map(id).collect();
+        let choose = |selected: &BTreeMap<Uuid, Uuid>, limits: &RelayLimits| {
+            activity_parents(id(1), &receivers, selected, &neighbors, &relays, limits, &BTreeSet::new())
+        };
+        let limits = RelayLimits::default();
+        let parents = choose(&BTreeMap::new(), &limits);
+        let children = |parents: &BTreeMap<Uuid, Uuid>, parent| parents.values().filter(|p| **p == id(parent)).count();
+        assert_eq!((children(&parents, 1), children(&parents, 2), children(&parents, 3)), (2, 3, 3));
+
+        let mut selected = parents;
+        for child in 4..=9 {
+            selected.insert(id(child), id(2));
+        }
+        assert_eq!(choose(&selected, &limits), selected);
+        let limits = RelayLimits { overrides: [(id(2), 2)].into(), ..limits };
+        let parents = choose(&BTreeMap::new(), &limits);
+        assert_eq!((children(&parents, 2), children(&parents, 3)), (2, 4));
     }
 
     fn confirmed_neighbors(pairs: &[(u128, u128)]) -> BTreeMap<Uuid, BTreeSet<Uuid>> {
