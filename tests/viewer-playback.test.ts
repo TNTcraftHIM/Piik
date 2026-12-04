@@ -269,7 +269,7 @@ describe("Picture surface between flows", () => {
     for (const step of steps) {
       const html = render(step);
       expect(html).toMatch(/<video[^>]*data-flow-id="candidate"/);
-      expect(html).not.toContain("c3-monitor-wait");
+      expect(html).not.toContain('class="c3-monitor-wait"');
       expect(html).toContain('aria-label="Stop watching Shared screen"');
     }
     // Mounted without a selection, the candidate prepares unseen behind the surface's own status.

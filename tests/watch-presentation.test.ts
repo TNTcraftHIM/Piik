@@ -723,7 +723,7 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       vi.stubGlobal("location", new URL(`https://room.test/?screens=1&picture=${sample}`));
       const html = renderToStaticMarkup(createElement(ChannelRoomPreview));
       const tile = html.match(/<article\b[^>]*data-publication-id="sample-screen-0"[^>]*>([\s\S]*?)<footer>/)?.[1];
-      const status = tile?.match(/<span role="status">([\s\S]*?)<\/span>/)?.[1];
+      const status = tile?.match(/<span\b[^>]*\brole="status">([\s\S]*?)<\/span>/)?.[1];
       expect(status, sample).toContain(lang === "zh" ? chinese : english);
       expect(status!.includes(t(lang, "screen.stage.slow"))).toBe(sample === "slow");
       expect(status).not.toContain("-session");

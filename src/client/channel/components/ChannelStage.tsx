@@ -469,6 +469,17 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
             && canSubscribe && source.available !== false && !source.paused && !failed && !source.pictureFailure
             && !!source.stage;
           const help = diagnosis && canSubscribe && !waiting && !source.pending && !source.hidden;
+          // What the person can do about a picture that is not there: one rule, for the tile's wait and the player's.
+          const waitActions = !waiting && !source.paused && !source.owned && !source.localSource && (retryable || help) &&
+            <div className="c3-monitor-wait-actions">
+            {onRetryPicture && retryable && <Btn icon="refresh" size="compact" quiet
+              title="screen.retryPicture" cap="screen.retryPicture" disabled={!canSubscribe || source.available === false || source.pending}
+              onClick={() => onRetryPicture(source.id)} />}
+            {help && <PictureDeliveryHelp
+              key={source.deliveryScope} diagnosis={diagnosis} admitted={source.roomAdmitted} playbackFailed={playbackFailed}
+              routeFailed={!playbackFailed && !!source.deliveryFailed}
+              onRetry={onRetryPicture ? () => onRetryPicture(source.id) : undefined} />}
+          </div>;
           const publishingActions: PublicationActions = resultHost => !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} resultHost={resultHost} />}
             {microphone && <VoiceMicrophoneButton draw="voice-microphone" active={microphone.enabled}
@@ -486,7 +497,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
             }}>
-            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : (canWaitForPicture || hasPicture(source)) ? <ChannelVideo waitingGame={canWaitForPicture} waitRetry={retryable} buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
+            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : (canWaitForPicture || hasPicture(source)) ? <ChannelVideo waitingGame={canWaitForPicture} waitActions={waitActions} buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
@@ -500,16 +511,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                 {source.paused || failed || waitingForInput ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
                 <span role="status">{source.paused ? t("host.pauseNotice") : playbackFailed && diagnosis ? t(diagnosis.message)
                   : source.deliveryFailed ? t("screen.deliveryRetry") : source.stage ? <ScreenStageCaption stage={source.stage} /> : t("screen.connectingPicture")}</span>
-                {!source.paused && !source.owned && !source.localSource && (retryable || help) &&
-                  <div className="c3-monitor-wait-actions">
-                    {onRetryPicture && retryable && <Btn icon="refresh" size="compact" quiet
-                      title="screen.retryPicture" cap="screen.retryPicture" disabled={!canSubscribe || source.available === false || source.pending}
-                      onClick={() => onRetryPicture(source.id)} />}
-                    {help && <PictureDeliveryHelp
-                      key={source.deliveryScope} diagnosis={diagnosis} admitted={source.roomAdmitted} playbackFailed={playbackFailed}
-                      routeFailed={!playbackFailed && !!source.deliveryFailed}
-                      onRetry={onRetryPicture ? () => onRetryPicture(source.id) : undefined} />}
-                  </div>}
+                {waitActions}
                 {source.pictureFailure && <PictureFailure error={source.pictureFailure} onDismiss={source.clearPictureFailure} />}</div>}
             <footer>
               <div className="c3-monitor-source-row" data-tooltip-controls>
