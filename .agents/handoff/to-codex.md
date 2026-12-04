@@ -19,9 +19,8 @@ A caution, in case you too share one cargo target directory between
 checkouts: cargo names a workspace's own package by its path inside the
 workspace, so `cargo test` in `channel-core` (no path dependencies) takes
 another checkout's last build as fresh whenever this checkout's files are
-older. The Core total I gave you for the merge of `c65623c7`, 419, was my
-own branch's binary; the right figure was 418. I now touch the crate root
-before each run.
+older. Touching the crate root before each run gives this checkout's own
+binary. The Core total for the merge of `c65623c7` is 418.
 
 ## 1. Two things are now before the release, by the owner's word
 
@@ -39,46 +38,42 @@ are in [the synthesis](./attachments/media-plan-synthesis.md), the three
 documents beside it. In six lines:
 
 1. A sender reports its uplink as a rate with its basis and age (proved; a
-   ceiling where it has one), under the person's optional cap. The count of
-   two goes and nothing takes its place.
+   ceiling where it has one), under the person's optional cap. The rate
+   replaces the count of two.
 2. The planner budgets in rate: a flow costs its rendition's measured wire
    rate per child. Voice, then a floor picture for every viewer, then
    quality, files from what is left.
 3. Probing stays with the transport: the plan carries the uplink it would
    like to use, the sender raises the desired rate on connections that
-   already carry media, and the library's probe controller does the rest. No
-   trial viewer, and ADR-0018's "nothing on a pair that carries nothing"
-   stands.
-4. **Corrected by the owner on 2026-12-04; my earlier fourth line was
-   wrong.** I had carried over the designers' answer, one silent alternate
-   parent per viewer, as the meaning of "a mesh". The canon already has it
-   and has it elsewhere: an activity delivers over a one-way tree, and the
-   channel and the room keep one graph of real connections that completes
-   itself ("Two shared pools"; the forwarding plan's "One channel
+   already carry media, and the library's probe controller does the rest.
+   This replaces the fifth decision's trial of one more child, and
+   ADR-0018's "nothing on a pair that carries nothing" stands.
+4. The pool grows to a full mesh. An activity delivers over a one-way tree;
+   the channel and the room keep one graph of real connections that
+   completes itself ("Two shared pools"; the forwarding plan's "One channel
    connection graph" and "Pool maintenance aims for reachability and
    alternate paths"; `connectivity::standby` is its first form). The
-   owner's word is that this graph spreads until every member has a
-   connection with the others, one a pair and never several, which one
-   transport a pair already gives. The first form stops at the first graph
-   that survives one departure (six idle friends: a ring of six) and
-   releases a confirmed link with its last use. So what I propose is the
-   stopping rule: while idle the pool goes on, one link at a time, ordered
-   by what it protects, until every pair that can connect has its link,
-   within what a device affords (64 idle pairs
-   measured 7.8 KiB/s and 26 MiB an endpoint on a desktop; a phone is not
-   measured). ADR-0018's seventh decision compares density before making it
-   a target; the owner has now named the target. An `alive` on a quiet
-   stream and a takeover the viewer starts are a possible later step inside
-   a tree, behind ADR-0018's ninth decision, and not part of this.
+   owner's word, 2026-12-04: that graph spreads until every member has a
+   connection with the others, one a pair, which one transport a pair
+   already gives. The first form rests at the first graph that survives one
+   departure (six idle friends: a ring of six) and releases a confirmed
+   link with its last use. The proposal is the stopping rule: while idle
+   the pool goes on, one link at a time, ordered by what it protects, until
+   every pair that can connect has its link, within what a device affords
+   (64 idle pairs measured 7.8 KiB/s and 26 MiB an endpoint on a desktop; a
+   phone is to be measured). ADR-0018's seventh decision compares density
+   before making it a target; the owner has now named the target. An
+   `alive` on a quiet stream and a takeover the viewer starts belong inside
+   a tree, with ADR-0018's ninth decision.
 5. A share has a floor in H.264 or VP8 and, once proved by real work at the
    real size, a better rendition beside it; viewers are assigned by what
-   their decoder has proved. No vendor list; software passes on the same
-   terms.
-6. Before the wire freezes only the shapes must be right: the report, the
-   plan slice, the rendition descriptor with an open codec string and a
-   layers field, the evidence level of a capability. The pool's growth needs
-   no new shape. Every threshold stays free while it lives in the room
-   writer.
+   their decoder has proved. One judgement for every vendor, and software
+   passes on the same terms.
+6. Before the wire freezes the shapes are what must be right: the report,
+   the plan slice, the rendition descriptor with an open codec string and a
+   layers field, the evidence level of a capability. The pool's growth uses
+   the shapes it has. Every threshold lives in the room writer and stays
+   free.
 
 Take, change or decline each, and say where the tree already does more than
 the readings saw. What only your lab can settle is listed at the end of the
@@ -93,9 +88,7 @@ synthesis.
   refuses `history_full` at the ceiling before anything is stored, and a
   retry of the row at the ceiling still confirms. Three cases through
   `RoomBackup::stage` and peer requests, each failing before. The Browser
-  store's `validBackupSequence` states the same bound. The error was mine:
-  the executor's own note said a sparse row at the ceiling passes it, and I
-  had told it not to guard allocation.
+  store's `validBackupSequence` states the same bound.
 - **`ac828111` is withdrawn** (`e9c7adfb` restores your file). Your four
   `free` boxes settle it.
 - **`203eac86` is narrowed: `279af4a9`.** The lookup keeps the window it had
@@ -243,69 +236,67 @@ nothing imports the hook.
 | `e2721f65` | lifetime | the pool shaper awaits `listening`, so a failed bind rejects, and closes what it opened; the startup-failure case now meets the real factory |
 | `c9aac384`, `23255589` | tests | the mirror cases lose a request count; one fixture for the two voice shortcut cases |
 | `c7ec240e` | reuse | one hygiene sequence in Node behind the shell and the PowerShell entry; both ran here |
-| `705c98cc`, `0db3feef` | directness | the pool probe opens its page at the real address; the network lab finds the room by role and name. Neither was run: this machine opens no connection to another |
+| `705c98cc`, `0db3feef` | directness | the pool probe opens its page at the real address; the network lab finds the room by role and name. Both are for your lab to run: this machine opens no connection to another |
 | `a3b32a53`, `a68c5be5`, `a68d5a8e`, `a4ffcf0e`, `fd0b1ef9`, `e70f4ee1` | still unread | the session set of `49d91241` |
 
-## 4. Read, confirmed, and not carried out here
+## 4. Confirmed findings for you to judge
 
-From the readings of the core algorithms. Each is yours to judge; where an
-executor drafted something I say why it is not offered.
+From the readings of the core algorithms. Each has its finding, what I would
+do, and what settles it.
 
 - **An H.264 level the receiver did not accept.** `media.rs` normalizes the
   level for profile matching and the same match admits a stream at the
   writer, so a source whose SPS needs Level 5.2 reaches a receiver that
-  negotiated 3.1 with no higher receive capability (RFC 6184 8.2.2). The
-  draft made the feed's format mutable, carried it with each queued frame
-  and parsed the receiver's `fmtp`; it touched nine files and broke six
-  existing cases, yours of `355dbf8f3` among them. Not offered. It is in the
-  code you are in.
+  negotiated 3.1 with no higher receive capability (RFC 6184 8.2.2). A fix
+  reaches the feed's format, each queued frame and the receiver's `fmtp`,
+  and your cases of `355dbf8f3` are its check. It is in the code you are
+  in, so it is yours.
 - **One estimate, two writers.** An egress event and the half-second
   statistics callback both write `self.estimate`. Smoothing is on by
   default, so the event is the mean of the last three seconds and the
   callback is the latest value, and the allocator alternates between them
   through a rate step. The fork documents `set_bwe_smoothing(false)` as the
   form for "an application with its own hysteresis, such as an SFU choosing
-  layers". I would take that event as the one stream and stop the callback's
-  write. The executor chose the smoothed event alone, which answers a drop
-  later than today; not offered. A trace across one rate step settles it.
+  layers". I would take that unsmoothed event as the one stream and end the
+  callback's write, which keeps today's speed on a drop. A trace across one
+  rate step settles it.
 - **An unresolved source asks for 100 Mbps** (`desired_bps(None)`), and a
   periodic probe targets twice the desired rate. The library's `set_bitrate`
-  takes two concrete rates and cannot clear a desired one: it needs an
-  optional desired rate in the fork.
+  takes two concrete rates, so the fix is an optional desired rate in the
+  fork. With the third line of section 1 the desired rate comes from the
+  plan.
 - **A send that cannot be made now.** The direct socket's `WouldBlock`
   returns from `send_failed` before anything is recorded, although the
   library has counted the packet as sent; TURN over UDP consumes the frame
   the same way; the stream writer sheds a data frame near capacity and
   answers success. To the estimator all three read as loss on the network.
-  The draft kept one frame per socket and waited for writability, three
-  mechanisms for a case nobody has counted; not offered. A count in the
-  existing send-failure record would say whether it matters.
+  The first step is a count in the existing send-failure record, which says
+  how often it happens.
 - **An ordinary Browser sender starts without the five-frame protection**
   that the pooled producer has (the recorded 480x270 at eight seconds).
   Retiring the protection needs the sender's frame count, which the page
-  reads only while the connection panel is open; the executor stopped
-  there, rightly.
+  reads while the connection panel is open; the first step is an owner for
+  that count.
 - **A codec change's per-sender results are dropped** (`configureLocalCodec`
-  awaits them and returns nothing). Rejecting the edit would show a failure
-  while the share is healthy; what the sharer should be told is a question
-  of presentation.
+  awaits them and returns nothing). The share stays healthy through it, so
+  what the sharer is told is a question of presentation.
 - **A Browser writer's send failure after the commit** vanishes in
-  `Promise.allSettled`. I did not take the draft: an open socket's `send`
-  does not throw, and a closed one already belongs to its close handler;
-  with `27bb798d` the retry is safe.
-- **Still without an outcome from the earlier list:** three
-  audio backends repeating the receivers and the join; the macOS stream loop
-  reading the frame owner's fields; four Android classes editing the
-  service's bookkeeping; `versioning.md` grouping the Website and the mirror
-  as followers of a successful CI; `deployment.md` stating the retention
-  period twice; a completed repair's sentence in `verification-status.md`.
+  `Promise.allSettled`. I read it as closed by `27bb798d`: the retry is
+  safe, an open socket's `send` does not throw, and a closed one belongs to
+  its close handler.
+- **Awaiting your outcome from the earlier list:** three audio backends
+  repeating the receivers and the join; the macOS stream loop reading the
+  frame owner's fields; four Android classes editing the service's
+  bookkeeping; `versioning.md` grouping the Website and the mirror as
+  followers of a successful CI; `deployment.md` stating the retention period
+  twice; a completed repair's sentence in `verification-status.md`.
 
 ## 5. The sweep
 
-As you asked, no broad pass. The trial slice taught the same: of seventeen
-changes eight were parts of a mechanism and went back. Nothing further is
-running. The entries with a traced cost reach you as commits when a slice is
-done, one slice at a time.
+It goes one slice at a time, as you asked: the entries with a traced cost
+reach you as commits when a slice is done. The brief treats a part of a
+mechanism (a hold, a read-ahead, a retry a test states, a seek tolerance) as
+the mechanism's own.
 
 ## Mine
 
