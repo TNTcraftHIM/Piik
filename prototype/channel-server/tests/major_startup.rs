@@ -1,8 +1,10 @@
-use std::{net::TcpListener, path::Path, process::Command};
+use std::{net::TcpListener, path::Path, time::Duration};
+use tokio::process::Command;
 
 fn server(directory: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_piik-channel-prototype"));
     command
+        .kill_on_drop(true)
         .env_clear()
         .env("PIIK_CHANNEL_DATA_DIR", directory)
         .env("PIIK_CHANNEL_BIND_ADDRESS", "127.0.0.1")
@@ -15,8 +17,8 @@ fn server(directory: &Path) -> Command {
     command
 }
 
-#[test]
-fn legacy_startup_refuses_before_binding_or_writing() {
+#[tokio::test]
+async fn legacy_startup_refuses_before_binding_or_writing() {
     let temp = tempfile::tempdir().unwrap();
     let directory = temp.path().join("new-site");
     let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -27,13 +29,19 @@ fn legacy_startup_refuses_before_binding_or_writing() {
         "ROOM_DATABASE_PATH",
         "PUBLIC_BASE_URL",
     ] {
-        let output = server(&directory)
-            .env("PIIK_CHANNEL_PORT", &port)
-            .env(key, "fixture-secret-must-not-leak")
-            .output()
-            .unwrap();
+        let output = tokio::time::timeout(
+            Duration::from_secs(10),
+            server(&directory)
+                .env("PIIK_CHANNEL_PORT", &port)
+                .env(key, "fixture-secret-must-not-leak")
+                .output(),
+        )
+        .await
+        .expect("legacy configuration must stop before service startup")
+        .unwrap();
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success());
+        assert!(error.contains("Detected Piik 2.x configuration"), "{error}");
         assert!(error.contains(key), "{error}");
         assert!(!error.contains("fixture-secret-must-not-leak"));
         assert!(!directory.exists());
@@ -44,6 +52,7 @@ fn legacy_startup_refuses_before_binding_or_writing() {
     let output = server(&directory)
         .env("PIIK_CHANNEL_PORT", &port)
         .output()
+        .await
         .unwrap();
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
@@ -52,14 +61,15 @@ fn legacy_startup_refuses_before_binding_or_writing() {
     assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
 }
 
-#[test]
-fn current_configuration_reaches_the_next_startup_check() {
+#[tokio::test]
+async fn current_configuration_reaches_the_next_startup_check() {
     let temp = tempfile::tempdir().unwrap();
     let directory = temp.path().join("new-site");
     let missing_web = temp.path().join("missing-web");
     let output = server(&directory)
         .env("PIIK_CHANNEL_WEB_DIR", missing_web)
         .output()
+        .await
         .unwrap();
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());

@@ -81,7 +81,24 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
             assets: directory.path().into(),
             open_browser: false,
             terminal_notice: None,
-            page_player: None,
+            page_player: Some(Arc::new(|command| {
+                if let page::Command::Request { operation, events, reply, .. } = command {
+                    match operation {
+                        page::Operation::PagePrepare { page_id, .. } => {
+                            let _ = reply.send(Ok(json!({"pageId":page_id})));
+                        }
+                        page::Operation::PageFocus { page_id } => {
+                            for _ in 0..128 {
+                                events.send(ControlEvent::PageMediaChanged { page_id });
+                            }
+                            events.send(ControlEvent::PageClosed { page_id });
+                            let _ = reply.send(Err("page_player_closed".into()));
+                        }
+                        _ => panic!("unexpected page request"),
+                    }
+                }
+                true
+            })),
             website_permission_reset: None,
             window_navigation: None,
             cloudflared: PathBuf::new(),
@@ -126,6 +143,16 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
         let mut headers = HeaderMap::new();
         headers.insert(header::AUTHORIZATION, format!("Bearer {}", descriptor["token"].as_str().unwrap()).parse()?);
         headers.insert(header::CONTENT_TYPE, "application/sdp".parse()?);
+        ensure!(app.external_inputs.authorized(permit, &headers).is_some());
+
+        // A website window can close while a page request is waiting for the UI.
+        let page_id = Uuid::new_v4();
+        send!(json!({"id":"open-page","type":"page_prepare","pageId":page_id,"url":"https://owned.test/video"}));
+        assert_eq!(reply(&replies(&mut socket, &["open-page"]).await, "open-page")["result"], json!({"pageId":page_id}));
+        send!(json!({"id":"closing-page","type":"page_focus","pageId":page_id}));
+        let closed = replies(&mut socket, &["closing-page"]).await;
+        assert_eq!(reply(&closed, "closing-page")["error"], "page_player_closed");
+        assert!(closed.iter().any(|event| event["type"] == "page_closed" && event["pageId"] == json!(page_id)));
         ensure!(app.external_inputs.authorized(permit, &headers).is_some());
 
         let sibling = Uuid::new_v4();

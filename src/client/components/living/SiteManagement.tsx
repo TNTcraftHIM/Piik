@@ -82,7 +82,9 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
       }
       setDetail(undefined);
     } catch (error) {
-      setBookmarkError(error instanceof Error && error.message === "bookmark_exists" ? "client.bookmarks.duplicate" : siteEntryError(error instanceof Error && error.message) ?? "client.connect.saveFailed");
+      const detail = error instanceof Error ? error.message : undefined;
+      setBookmarkError(detail === "bookmark_exists" ? "client.bookmarks.duplicate" : detail === "App bookmarks could not be read"
+        ? "client.bookmarks.loadFailed" : siteEntryError(detail) ?? "client.connect.saveFailed");
     } finally { setPending(undefined); }
   }
   // Device-operation failures belong to the caller's accessError.
