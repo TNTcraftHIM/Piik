@@ -15,6 +15,7 @@ use piik_channel_core::{
 use std::{future::Future, pin::Pin, sync::atomic::AtomicUsize};
 
 const SOURCE_SIZE: u64 = 1_000_000;
+const PANIC_OFFSET: u64 = 17_000;
 const GATED_OFFSET: u64 = RANGE_BYTES as u64 + 99;
 
 fn source_bytes(offset: u64, length: usize) -> Vec<u8> {
@@ -35,6 +36,7 @@ impl Reader for Source {
         length: Option<usize>,
     ) -> Pin<Box<dyn Future<Output = Result<ReadResult>> + Send + '_>> {
         Box::pin(async move {
+            assert_ne!(offset, PANIC_OFFSET, "injected source read panic");
             self.calls.fetch_add(1, Ordering::SeqCst);
             if offset == GATED_OFFSET {
                 struct Guard(Arc<Notify>);
@@ -280,6 +282,14 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
         println!("SCTP exact read at {offset}: {} source bytes, eof={eof}", reply.bytes.len());
     }
     ensure!(calls.load(Ordering::SeqCst) == 5);
+
+    // The failed read settles through the same lane. The next pull uses the same registration.
+    let failed = Uuid::new_v4();
+    receiver.control(peer, token, control(&watch_key, failed, Ask::Pull(PANIC_OFFSET, 32))).await;
+    let ChannelEvent::Message(response) = within("panicking origin reader", remote_control.poll()).await? else {
+        anyhow::bail!("missing origin failure");
+    };
+    ensure!(error(&response)? == (failed, "source_failed".into()));
 
     let raw = Uuid::new_v4();
     let raw_length = 3 * RANGE_BYTES + 19;

@@ -121,6 +121,55 @@ async fn established_bulk_lane_reopens_after_peer_close_while_video_is_playing()
 }
 
 #[tokio::test]
+async fn refused_input_receive_resets_only_its_sctp_stream() -> Result<()> {
+    use crate::peer::tests::support::{endpoint, exchange, open};
+    let runtime = Runtime::ipv4_loopback();
+    let result = tokio::time::timeout(Duration::from_secs(8), async {
+        let (left, _events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let (right, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let (control, remote_control) = open(&left, &right, &mut events).await?;
+        let mut lanes = Vec::new();
+        for label in ["piik-file", "piik-input"] {
+            let local = left.create_channel(label).await?;
+            ensure!(left.offer().await?.is_none());
+            let remote = loop {
+                match events.recv().await.context("peer ended")? {
+                    Event::Channel(_, channel) if channel.label == label => break channel,
+                    _ => {}
+                }
+            };
+            for channel in [&local, &remote] {
+                ensure!(matches!(channel.poll().await, Some(ChannelEvent::Open)));
+            }
+            lanes.push((local, remote));
+        }
+        let (input, remote_input) = lanes.pop().unwrap();
+        let (bulk, remote_bulk) = lanes.pop().unwrap();
+        ensure!(input.write(true, vec![1], crate::data::MessageScope::Bytes(None), true).await?);
+        // Keep the first input in the slow reader's FIFO. Reserve the remaining
+        // allowance to exercise refusal without flooding the actual connection.
+        let memory = right.call(|e| Ok(e.receive_memory.clone())).await?;
+        while memory.available_permits() == RECEIVE_MEMORY { tokio::task::yield_now().await; }
+        let held = memory.clone().try_acquire_many_owned(memory.available_permits() as u32)?;
+        ensure!(input.write(true, vec![2], crate::data::MessageScope::Bytes(None), true).await?);
+        ensure!(matches!(input.poll().await, Some(ChannelEvent::Close)));
+        ensure!(matches!(remote_input.poll().await, Some(ChannelEvent::Message(bytes)) if bytes == [1]));
+        ensure!(matches!(remote_input.poll().await, Some(ChannelEvent::Close)));
+        drop(held);
+        right.call(|e| {
+            ensure!(!e.overflow.load(Ordering::Acquire));
+            ensure!(e.receive_memory.available_permits() == RECEIVE_MEMORY);
+            Ok(())
+        }).await?;
+        exchange(&control, &remote_control, "control after input closed").await?;
+        exchange(&remote_bulk, &bulk, "bulk after input closed").await?;
+        Ok::<_, anyhow::Error>(())
+    }).await;
+    runtime.close().await;
+    result?
+}
+
+#[tokio::test]
 async fn saturated_channel_announcement_closes_only_the_unclaimed_input() -> Result<()> {
     use crate::peer::tests::support::{endpoint, exchange, open};
 

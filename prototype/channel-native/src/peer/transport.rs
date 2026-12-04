@@ -2422,7 +2422,7 @@ impl Engine {
                         .push(ChannelEvent::Message(data.data), &self.receive_memory)
                         .is_err()
                     {
-                        self.overflow.store(true, Ordering::Release);
+                        self.rtc.direct_api().close_data_channel(data.id);
                     }
                 }
             }

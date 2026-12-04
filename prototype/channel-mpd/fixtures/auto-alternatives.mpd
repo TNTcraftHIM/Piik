@@ -7,6 +7,7 @@
       <Representation id="av1" bandwidth="400000" codecs="av01.0.08M.08" height="720" width="1280"/>
       <Representation id="grows" bandwidth="400000" codecs="av01.0.08M.08" height="720" width="1280"/>
       <Representation id="unknown" bandwidth="400000" codecs="av01.0.08M.08" width="1280"/>
+      <Representation id="wide" bandwidth="400000" codecs="av01.0.08M.08" height="720" width="1280"/>
       <Representation id="hd" bandwidth="400000" codecs="avc1.4d401f" height="1080" width="1920"/>
       <Representation id="moves" bandwidth="400000" codecs="av01.0.08M.08" height="720" width="1280"/>
     </AdaptationSet>
@@ -35,6 +36,7 @@
       <Representation id="av1" bandwidth="400000" codecs="av01.0.08M.08" height="720" width="1280"/>
       <Representation id="grows" bandwidth="400000" codecs="av01.0.08M.08" height="2160" width="1280"/>
       <Representation id="unknown" bandwidth="400000" codecs="av01.0.08M.08" width="1280"/>
+      <Representation id="wide" bandwidth="400000" codecs="av01.0.08M.08" height="720" width="1920"/>
       <Representation id="hd" bandwidth="400000" codecs="avc1.4d401f" height="1080" width="1920"/>
     </AdaptationSet>
     <AdaptationSet mimeType="video/mp4">

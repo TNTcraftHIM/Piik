@@ -976,6 +976,35 @@ async fn gamepads_follow_grants_without_blocking_or_revoking_keyboard_input() {
 }
 
 #[test]
+fn simultaneous_keyboard_grants_release_the_shared_key_only_after_the_last_controller() {
+    let (desktop, recording) = desktop();
+    let (source, mut replies, _) = source(&desktop);
+    source.set_mode(Mode::Ask).unwrap();
+    source.set_simultaneous(true).unwrap();
+    let mut controllers = Vec::new();
+    for _ in 0..21 {
+        let mut client = Client::new(&source);
+        let intent = Uuid::new_v4();
+        client.send(&source, json!({"type":"request","intent":intent}));
+        source.decide(client.id, intent, true).unwrap();
+        let state = client.state(&mut replies);
+        let grant = state["grant"].as_str().unwrap();
+        client.send(&source, json!({"type":"key","code":"KeyA","down":true,"grant":grant}));
+        controllers.push((client, intent));
+    }
+    let key = Held::Key(keyboard::scan("KeyA").unwrap());
+    assert_eq!(recording.lock().unwrap().events, [Action::Held(key, true)]);
+    while let Some((mut client, intent)) = controllers.pop() {
+        client.send(&source, json!({"type":"release","intent":intent}));
+        assert!(client.state(&mut replies).get("grant").is_none());
+        if !controllers.is_empty() {
+            assert_eq!(recording.lock().unwrap().events, [Action::Held(key, true)]);
+        }
+    }
+    assert_eq!(recording.lock().unwrap().events, [Action::Held(key, true), Action::Held(key, false)]);
+}
+
+#[test]
 fn simultaneous_holds_are_per_grant_text_is_single_controller_and_drop_cleans_up() {
     let (d, r) = desktop();
     let (s, mut replies, _) = source(&d);

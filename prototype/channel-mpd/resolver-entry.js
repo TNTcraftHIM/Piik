@@ -103,7 +103,9 @@ function catalog(d) {
       {
         indices,
         groups: values.map((a) => d.groups[Number(a.piikSourceNode)]),
-        heights: kind === "video" ? values.map((a) => positive(a.height)) : [],
+        dimensions: kind === "video"
+          ? values.map((a) => [positive(a.width), positive(a.height)])
+          : [],
         kind,
         label: first.label || first.id || "",
         mimeType: first.mimeType,
