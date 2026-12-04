@@ -33,11 +33,6 @@ awaiting reproduction and planned features remain in Now or Next.
   identity in the persistent directory, and require an explicit creator action
   to replace it. Confirm history purge and ordinary reopen lifetimes before
   reusing a history lineage as the installation identity.
-- [ ] **Slow-recipient isolation.** A broadcast recipient can delay a healthy
-  sender's following request. Preserve per-recipient commit order and bounded
-  resource ownership while removing this cross-connection dependency. Use the
-  finite batch measurements to inform the design; they are not a general queue
-  budget or permission to discard intermediate access changes.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file

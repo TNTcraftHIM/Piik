@@ -281,7 +281,9 @@ Apply each pattern where its condition occurs in the affected flow.
 - Check authority, mutable state and resource identity where they can change.
 - Store stable domain errors, localize them at presentation and keep raw
   exceptions in diagnostics.
-- When a bounded queue fills, apply backpressure so a valid burst can proceed.
+- Apply backpressure at the resource owner so valid bursts can proceed without
+  making unrelated clients wait. Retire a network recipient that exceeds its
+  explicit output budget through the existing connection lifetime.
 - Deployment configuration describes available services; room preferences
   request allowed behavior. The server enforces the policy even when a client
   requests more. The UI retains the same controls and explains locked choices.

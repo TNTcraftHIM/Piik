@@ -33,23 +33,62 @@ use uuid::Uuid;
 
 pub(crate) const HEALTH_MARKER: &str = "piik-channel-prototype";
 
-#[derive(Clone)]
+// Per-connection budget for encoded payload bytes through flush, following the NATS default.
+// https://docs.nats.io/reference/config/max_pending
+// It bounds wire payload, not process RSS, so producers can proceed while another socket drains.
+const PENDING_BYTES: usize = 64 * 1024 * 1024;
+
 struct Client {
+    images: piik_channel_core::wire_images::StateImageEncoder,
+    budget: Arc<Semaphore>,
     events: mpsc::UnboundedSender<EventBatch>,
     close: watch::Sender<bool>,
 }
 
 struct EventBatch {
-    events: Vec<Event>,
-    received: tokio::sync::oneshot::Sender<()>,
+    frames: Vec<(String, tokio::sync::OwnedSemaphorePermit)>,
+    received: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 #[derive(Default)]
-pub(crate) struct Delivery(Vec<tokio::sync::oneshot::Receiver<()>>);
+pub(crate) struct Delivery(Option<tokio::sync::oneshot::Receiver<()>>);
+
+#[cfg(test)]
+impl EventBatch {
+    fn decode(self, images: &mut piik_channel_core::wire_images::StateImageDecoder) -> Vec<Event> {
+        if let Some(received) = self.received { let _ = received.send(()); }
+        self.frames.into_iter().map(|(text, _)| images.decode(&text).unwrap()).collect()
+    }
+}
+
+impl Client {
+    fn new(events: mpsc::UnboundedSender<EventBatch>, close: watch::Sender<bool>) -> Self {
+        Self { events, close, images: Default::default(), budget: Arc::new(Semaphore::new(PENDING_BYTES)) }
+    }
+
+    fn enqueue(&mut self, events: Vec<Event>, own: bool) -> Delivery {
+        if *self.close.borrow() { return Delivery::default(); }
+        let mut frames = Vec::with_capacity(events.len());
+        for event in events {
+            let text = self.images.encode(&event).expect("typed channel event");
+            let permit = u32::try_from(text.len()).ok()
+                .and_then(|size| self.budget.clone().try_acquire_many_owned(size).ok());
+            let Some(permit) = permit else {
+                self.budget.close();
+                self.close.send_replace(true);
+                return Delivery::default();
+            };
+            frames.push((text, permit));
+        }
+        let (received, wait) = own.then(tokio::sync::oneshot::channel).unzip();
+        let _ = self.events.send(EventBatch { frames, received });
+        Delivery(wait)
+    }
+}
 
 impl Delivery {
     pub(crate) async fn wait(self) {
-        for received in self.0 {
+        if let Some(received) = self.0 {
             let _ = received.await;
         }
     }
@@ -132,7 +171,7 @@ impl Hub {
                         code: "directory_storage_failed".into(), room_id: None,
                     })),
                 }
-                return (None, self.apply(effects));
+                return (None, self.apply_for(effects, Some(connection)));
             }
         }
         let deferred = if defer_room_result {
@@ -154,17 +193,21 @@ impl Hub {
         } else {
             None
         };
-        (deferred, self.apply(effects))
+        (deferred, self.apply_for(effects, Some(connection)))
     }
 
     fn send(&mut self, connection: Uuid, event: Event) -> Delivery {
-        self.apply(Effects { events: vec![(connection, event)], ..Default::default() })
+        self.apply_for(Effects { events: vec![(connection, event)], ..Default::default() }, Some(connection))
     }
 
     fn apply(&mut self, effects: Effects) -> Delivery {
+        self.apply_for(effects, None)
+    }
+
+    fn apply_for(&mut self, effects: Effects, producer: Option<Uuid>) -> Delivery {
         let mut batches = BTreeMap::<Uuid, Vec<Event>>::new();
         // Queue each recipient's turn in commit order under the Hub lock.
-        // Its producer waits for the writer to take it after releasing the lock.
+        // Only the originating connection waits for its own dequeue.
         let writer_event = effects.conversation_to_writer.filter(|(target, _)| {
             self.clients.get(target).is_some_and(|writer| !*writer.close.borrow())
         });
@@ -178,9 +221,10 @@ impl Hub {
         }
         let mut delivery = Delivery::default();
         for (target, events) in batches {
-            if let Some(client) = self.clients.get(&target) {
-                let (received, wait) = tokio::sync::oneshot::channel();
-                if client.events.send(EventBatch { events, received }).is_ok() { delivery.0.push(wait); }
+            if let Some(client) = self.clients.get_mut(&target) {
+                let own = Some(target) == producer;
+                let queued = client.enqueue(events, own);
+                if own { delivery = queued; }
             }
         }
         for connection in effects.close {
@@ -260,11 +304,12 @@ async fn send(
 async fn send_batch(
     socket: &mut (impl Sink<Message, Error = axum::Error> + Unpin),
     batch: EventBatch,
-    images: &mut piik_channel_core::wire_images::StateImageEncoder,
 ) -> bool {
-    let _ = batch.received.send(());
-    for event in batch.events {
-        if !send(socket, &event, images).await { return false; }
+    if let Some(received) = batch.received { let _ = received.send(()); }
+    for (text, permit) in batch.frames {
+        if permit.semaphore().is_closed() { return false; }
+        if !send_frame(socket, Message::Text(text.into())).await { return false; }
+        drop(permit);
     }
     true
 }
@@ -346,7 +391,7 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
             }
         };
         effects.events.push((connection, Event::completion(request_id, None, result)));
-        hub.apply(effects)
+        hub.apply_for(effects, Some(connection))
     };
     initial_delivery.wait().await;
     delivery.wait().await;
@@ -382,7 +427,7 @@ async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: Str
             let saved = hub.storage.save_header(&hub.authority).is_ok();
             if saved {
                 effects.events.push((connection, Event::completion(request_id, Some(id), ReplyResult::Deleted { data_removed: true })));
-                return hub.apply(effects);
+                return hub.apply_for(effects, Some(connection));
             }
             hub.authority = before;
         }
@@ -435,6 +480,8 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     let (events, mut queue) = mpsc::unbounded_channel();
     let (close, mut closing) = watch::channel(false);
     let close_writer = close.clone();
+    let client = Client::new(events, close);
+    let budget = client.budget.clone();
     let welcome = {
         let mut hub = state.hub.lock().unwrap();
         if *domain_closing.borrow() {
@@ -443,7 +490,7 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
         if local_entry {
             hub.redeem_launch(&mut request);
         }
-        hub.clients.insert(connection, Client { events, close });
+        hub.clients.insert(connection, client);
         hub.request(connection, request)
     };
     let (mut writer, mut reader) = socket.split();
@@ -453,18 +500,20 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
         let writing = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
             let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
             loop {
+                if budget.is_closed() { break; }
                 tokio::select! {
                     _ = closing.changed() => {
+                        if budget.is_closed() { break; }
                         let _ = tokio::time::timeout(Duration::from_secs(5), async {
                             while let Ok(batch) = queue.try_recv() {
-                                if !send_batch(&mut writer, batch, &mut images).await { break; }
+                                if !send_batch(&mut writer, batch).await { break; }
                             }
                         }).await;
                         break;
                     }
                     item = queue.recv() => {
                         let Some(item) = item else { break; };
-                        if !send_batch(&mut writer, item, &mut images).await { break; }
+                        if !send_batch(&mut writer, item).await { break; }
                     }
                     _ = heartbeat.tick() => {
                         if !send_frame(&mut writer, Message::Ping(Vec::new().into())).await { break; }
@@ -920,10 +969,7 @@ mod tests {
             launch_tickets: BTreeMap::new(),
             clients: [(
                 connection,
-                Client {
-                    events,
-                    close: watch::channel(false).0,
-                },
+                Client::new(events, watch::channel(false).0),
             )]
             .into(),
             storage,
@@ -937,11 +983,11 @@ mod tests {
             }
             Request::parse(&value.to_string()).unwrap()
         };
-        let drain = |receiver: &mut mpsc::UnboundedReceiver<EventBatch>| {
+        let mut images = piik_channel_core::wire_images::StateImageDecoder::default();
+        let mut drain = |receiver: &mut mpsc::UnboundedReceiver<EventBatch>| {
             let mut events = Vec::new();
             while let Ok(batch) = receiver.try_recv() {
-                let _ = batch.received.send(());
-                events.extend(batch.events);
+                events.extend(batch.decode(&mut images));
             }
             events
         };

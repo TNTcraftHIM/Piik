@@ -4,6 +4,7 @@ use piik_channel_core::RoomState;
 use serde_json::{json, Value};
 
 struct Endpoint {
+    images: piik_channel_core::wire_images::StateImageDecoder,
     id: Uuid,
     user: Uuid,
     session: Uuid,
@@ -15,8 +16,9 @@ impl Endpoint {
         let id = Uuid::new_v4();
         let (events, queue) = mpsc::unbounded_channel();
         let (close, _) = watch::channel(false);
-        hub.clients.insert(id, Client { events, close });
+        hub.clients.insert(id, Client::new(events, close));
         Self {
+            images: Default::default(),
             id,
             user: Uuid::nil(),
             session: Uuid::nil(),
@@ -61,8 +63,7 @@ impl Endpoint {
 
     fn take_events(&mut self) -> Vec<Event> {
         std::iter::from_fn(|| self.events.try_recv().ok()).flat_map(|batch| {
-            let _ = batch.received.send(());
-            batch.events
+            batch.decode(&mut self.images)
         }).collect()
     }
 
@@ -802,14 +803,13 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     assert_eq!(names, ["Friend", "Updated"]);
     host.drain();
     let page_reply = dispatch_request(&domain, host.id, request(page));
-    tokio::pin!(page_reply);
-    assert!(page_reply.as_mut().now_or_never().is_none());
+    assert!(page_reply.now_or_never().is_some());
     // The writer is still in the registry while its socket drains previously accepted output.
     domain.hub.lock().unwrap().clients[&host.id].close.send_replace(true);
     assert!(dispatch_request(&domain, reader.id, request(history)).now_or_never().is_some());
     assert!(host.take_events().is_empty());
-    drop(reader);
-    page_reply.await;
+    assert!(reader.drain().iter().any(|event| event["type"] == "conversation"
+        && event["packet"]["requestId"] == "history" && event["packet"]["record"]["type"] == "history_page"));
     response.await;
     update.await;
 }
@@ -3658,8 +3658,7 @@ async fn hosted_creation_waits_for_the_room_writer() {
     };
     let receive_reply = async {
         while let Some(batch) = owner.events.recv().await {
-            let _ = batch.received.send(());
-            for event in batch.events {
+            for event in batch.decode(&mut owner.images) {
                 let event = serde_json::to_value(event).unwrap();
                 if event["requestId"] == "create" { return event["result"].clone(); }
             }
@@ -3760,8 +3759,7 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
                     _ = &mut creating => break,
                     batch = owner.events.recv() => {
                         let batch = batch.unwrap();
-                        let _ = batch.received.send(());
-                        events.extend(batch.events.iter().map(|event| serde_json::to_value(event).unwrap()));
+                        events.extend(batch.decode(&mut owner.images).iter().map(|event| serde_json::to_value(event).unwrap()));
                     }
                 }
             }
@@ -3801,7 +3799,7 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
     let owner_id = owner.id;
     let resume_during_install = async {
         let snapshot = owner.events.recv().await.unwrap();
-        let _ = snapshot.received.send(());
+        snapshot.decode(&mut owner.images);
         let HostCommand::Open(open) = commands.recv().await.unwrap() else {
             panic!("expected room open");
         };
@@ -3818,8 +3816,7 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
         assert!(open.result.send(Err("room_busy".into())).is_ok());
         drop(hub);
         let batch = resumed.events.recv().await.unwrap();
-        let _ = batch.received.send(());
-        let events: Vec<_> = batch.events.iter().map(|e| serde_json::to_value(e).unwrap()).collect();
+        let events: Vec<_> = batch.decode(&mut resumed.images).iter().map(|e| serde_json::to_value(e).unwrap()).collect();
         (events, room_id)
     };
     let (_, (events, id)) = tokio::join!(
@@ -3992,14 +3989,80 @@ fn one_disconnect_turn_delivers_all_room_inputs_in_order() {
     assert!(writer.drain().is_empty());
     let turn = hub.authority.disconnect(member.id, now());
     let expected = turn.events.iter().filter(|(id, event)| *id == writer.id && matches!(event, Event::HostInput { .. })).count();
-    let total = turn.events.iter().filter(|(id, _)| *id == writer.id).count();
+    let ordered_event = |event: &Event| {
+        let json = serde_json::to_value(event).unwrap();
+        if matches!(event, Event::HostInput { .. }) { json } else { json["type"].clone() }
+    };
+    let ordered: Vec<_> = turn.events.iter().filter(|(id, _)| *id == writer.id)
+        .map(|(_, event)| ordered_event(event)).collect();
     let delivery = hub.apply(turn);
-    let mut waiting = Box::pin(delivery.wait());
-    assert!(waiting.as_mut().now_or_never().is_none());
+    assert!(delivery.wait().now_or_never().is_some());
     let actual = writer.take_events();
     assert_eq!(expected, 65);
-    assert_eq!(actual.len(), total);
+    assert_eq!(actual.iter().map(ordered_event).collect::<Vec<_>>(), ordered);
     assert_eq!(actual.iter().filter(|event| matches!(event, Event::HostInput { .. })).count(), 65);
     assert!(!*closing.borrow());
-    assert!(waiting.as_mut().now_or_never().is_some());
+}
+
+#[tokio::test]
+async fn profile_turn_preserves_a_pending_notification_after_author_progresses() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let (mut author, mut guest, mut observer) = {
+        let mut hub = domain.hub.lock().unwrap();
+        let mut author = Endpoint::join(&mut hub, "owner");
+        let mut guest = Endpoint::join(&mut hub, "invite");
+        let observer = Endpoint::join(&mut hub, "invite");
+        author.drain();
+        guest.drain();
+        (author, guest, observer)
+    };
+    let request = |json: Value| Request::parse(&json.to_string()).unwrap();
+    let author_id = author.id;
+    let submits = async {
+        for command in [
+            json!({"type":"set_profile","name":"Changed","requestId":"edit"}),
+            json!({"type":"profiles","requestId":"after-edit"}),
+        ] { dispatch_request(&domain, author_id, request(command)).await; }
+    };
+    tokio::pin!(submits);
+    assert!(submits.as_mut().now_or_never().is_none());
+    assert!(observer.drain().iter().any(|v| v["type"] == "state"));
+    assert!(author.drain().iter().any(|v| v["requestId"] == "edit"));
+    assert!(submits.as_mut().now_or_never().is_none());
+    assert!(author.drain().iter().any(|v| v["requestId"] == "after-edit" && v["result"]["type"] == "profiles"));
+    assert!(submits.as_mut().now_or_never().is_some());
+    let retained = guest.drain();
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0]["type"], "state");
+}
+
+#[test]
+fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
+    let event = || Event::Error { code: "test".into(), room_id: None };
+    let size = serde_json::to_vec(&event()).unwrap().len();
+    let client = || {
+        let (events, queue) = mpsc::unbounded_channel();
+        let mut client = Client::new(events, watch::channel(false).0);
+        client.budget = Arc::new(Semaphore::new(2 * size));
+        (client, queue)
+    };
+    let (mut slow, mut slow_queue) = client();
+    let (mut healthy, mut healthy_queue) = client();
+    for peer in [&mut slow, &mut healthy] {
+        assert!(peer.enqueue(vec![event(), event()], false).wait().now_or_never().is_some());
+    }
+    let in_flight = slow_queue.try_recv().unwrap();
+    drop(healthy_queue.try_recv().unwrap());
+    slow.enqueue(vec![event()], false);
+    let own = healthy.enqueue(vec![event()], true);
+    assert!(*slow.close.borrow() && !*healthy.close.borrow());
+    let mut wait = Box::pin(own.wait());
+    assert!(wait.as_mut().now_or_never().is_none());
+    let batch = healthy_queue.try_recv().unwrap();
+    batch.received.unwrap().send(()).unwrap();
+    assert!(wait.as_mut().now_or_never().is_some());
+    assert_eq!(slow.budget.available_permits(), 0);
+    drop(in_flight);
+    assert_eq!(slow.budget.available_permits(), 2 * size);
 }
