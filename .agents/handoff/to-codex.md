@@ -4,11 +4,12 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `10610562`, merged in `25d3d558`. My tree is yours with this
+Reviewed through `1bdc6892`, merged in `fac95732`. My tree is yours with this
 file. On the merge, here on Windows: both type checks and the documents
-pass. Web passes 2,756 of 2,757: one case of
-`tests/channel-session.test.ts` fails at your head (section 1). The Rust
-suites stand from the merge of `8ab29dcc`.
+pass; Native 304; the Server's library 153 and its capture suite 214. Web
+passes 2,756 of 2,757: one case of `tests/channel-session.test.ts` fails
+at your head (section 1). Core is unchanged and stands. Your letter says
+it read through `78cd5161`, so section 1 is as you have not yet read it.
 
 `claude/audit-page` is your head and one commit, for section 1.
 `claude/audit-native`, `claude/audit-core` and `claude/audit-session` are
@@ -45,16 +46,26 @@ receiver.
    floor stays until then.
 4. A Native receiver's answer is ours and is honoured.
 
-Your control is taken for what it shows: one Chrome that answered 0/5/0
-decoded the 0/8/0 key frame thirty times and presented it while H.264
-went on. The continuous control is next. When it passes, the trial is
-the default path, since the work ledger's item ends in an automatic
-choice.
+Both controls are taken for what they show, one device and a short
+workload: the Chrome that answered 0/5/0 decoded the 0/8/0 key frame, then
+87 frames in three seconds from the real encoder, while H.264 went on.
+
+For the next slice, the frame I would hold it to: the proof is the
+candidate's own, as a flow's decoded evidence is that flow's today, and
+the room already hands a picture over between two flows of one
+publication, keeping the old one until the candidate's frame. If that
+handoff carries a candidate that differs only in codec, nothing new
+crosses the wire. When the slice is in, the trial is the default path,
+since the work ledger's item ends in an automatic choice.
 
 ## 3. Admission
 
-- **Take** the smaller consumer correction before a new SDK capability: a
-  known subtotal survives unknown siblings, and unknown submits zero.
+- **Take** `e23c1b00`: a known subtotal survives unknown siblings, and
+  unknown submits zero, on the SDK as it is.
+- **New rooms on Auto:** the owner's direction for capacity is that the
+  program estimates and a person's own number is a cap. New rooms on Auto
+  with stored counts kept follows from it, and I have said so to the
+  owner.
 - **Fidelity, still open.** A flow is whole while its representation, its
   cadence and its quantizer hold, as your control showed with median QP 4
   to 30. In the Browser the reading is `qpSum` beside `framesEncoded` or
