@@ -141,3 +141,34 @@ it("offers only presets within the device's capture capability", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("a rate button step that would pass the minimum is not taken", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const onChange = vi.fn();
+  const render = (maxBitrate: number) => act(() => root.render(createElement(VideoRateControls, {
+    value: { ...QUALITY_PROFILES["1080p30"], maxBitrate }, limits: VIDEO_CAPTURE_LIMITS, disabled: false, onChange,
+  })));
+  const field = () => Array.from(container.getElementsByTagName("input"))
+    .filter(input => (input as unknown as HTMLInputElement).type === "number")[1] as unknown as HTMLInputElement;
+  const lower = () => Array.from((field().parentNode as unknown as Element).getElementsByTagName("button"))[1];
+  // The browser's stepper: a step that passes the minimum lands on the minimum itself.
+  const stepDown = vi.fn((count: number) => {
+    const next = field().valueAsNumber - count * 0.000001;
+    Object.assign(field(), { valueAsNumber: next < 0.000001 ? 0.000001 : Math.round(next * 1_000_000) / 1_000_000 });
+  });
+  const draft = (valueAsNumber: number) => Object.assign(field(), { valueAsNumber, validity: { valid: true }, stepDown });
+  try {
+    await render(200_000);
+    draft(0.2);
+    await act(() => dispatch("click", lower()));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ maxBitrate: 100_000 });
+    await render(100_000);
+    draft(0.1);
+    await act(() => dispatch("click", lower()));
+    expect(stepDown).toHaveBeenCalledOnce();
+    expect(onChange).toHaveBeenCalledOnce();
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

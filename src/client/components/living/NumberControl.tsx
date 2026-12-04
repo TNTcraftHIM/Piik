@@ -34,6 +34,9 @@ export function NumberControl({ value, min, max, step, stepCount = 1, unit, show
   };
   const adjust = (direction: number) => {
     const field = input.current!;
+    // The browser moves a step that passes the minimum onto the minimum itself. For a button coarser than
+    // the field's own step that is a value no button chose, so the step is not taken.
+    if (direction < 0 && stepCount > 1 && field.valueAsNumber - step * stepCount < min) return;
     if (direction > 0) field.stepUp(stepCount); else field.stepDown(stepCount);
     const valid = field.validity.valid && Number.isFinite(field.valueAsNumber);
     if (valid) select(field.valueAsNumber); else setInvalid(true);
