@@ -7,8 +7,15 @@ export function mountReactDOM() {
   Object.assign(page, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
   const create = page.createElement.bind(page);
   const createNS = page.createElementNS.bind(page);
-  const element = { addEventListener() {}, removeEventListener() {}, querySelector: () => null, matches: () => false, style: { setProperty() {} } };
-  vi.spyOn(page, "createElement").mockImplementation(name => Object.assign(create(name), element));
+  const element = { addEventListener() {}, removeEventListener() {}, querySelector: () => null, closest: () => null, blur() {}, matches: () => false, style: { setProperty() {} } };
+  vi.spyOn(page, "createElement").mockImplementation(name => {
+    const node = Object.assign(create(name), element);
+    if (name === "select") Object.defineProperty(node, "options", {
+      get: () => Array.from(node.getElementsByTagName("option"), option =>
+        Object.assign(option, { value: option.getAttribute("value") })),
+    });
+    return node;
+  });
   vi.spyOn(page, "createElementNS").mockImplementation((ns, name) => Object.assign(createNS(ns, name), element));
   const listen = vi.fn(), container = Object.assign(page.documentElement!, { addEventListener: listen });
   vi.stubGlobal("window", { document: page, HTMLIFrameElement: class {} });

@@ -647,7 +647,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const canStop = target && (ownScreen || ownWatch);
     return <ChannelShareControl key={target ? sourceActionKey(roomId, target) : roomId} channel={channel} roomId={roomId}
       target={target} title={title} displayTitle={displayTitle} row={!!target} failed={!!failed}
-      variant="split" another={!target && shareTargets.length > 0} compact={compact} disabled={!connected || !room?.available}
+      variant="split" compact={compact} disabled={!connected || !room?.available}
       stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
         busy: busy("stop", target.id), disabled: !connected && !ownWatch && !nativeShares.some(share => share.id === target.id) } : undefined}
       openRequested={!target && pickerRoom === roomId} onPickerRequestHandled={() => setPickerRoom(null)}
@@ -685,16 +685,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} disabled={!connected} profileReady={channel.profiles.has(self.id)}
         busy={busy("profile")} onSave={channel.updateProfile} />
     </div>;
-  const identityOnly = minimal && rooms.length === 0 && !myVoice.length;
+  const identityOnly = minimal && overview && !myVoice.length;
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>
     {bar && identity}
     <div className="c3-living-actions">
-      {minimal && !phone && overview && !myVoice.length && rooms.some(value => value.available) &&
-        <Btn icon="headphones" size="compact" title="voice.chooseRoomToJoin" cap="voice.join" textTooltip
-          controls="c3-room-list" onClick={() => {
-            setMinimalRoomListOpen(true);
-            requestAnimationFrame(() => ownerDocument?.getElementById("c3-room-list-heading")?.focus());
-          }} />}
       <div ref={voiceSlot} className="c3-room-slot" />
       {shareActions}
       {chatInBar && chatToggle}
@@ -896,6 +890,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 })}</p>}
               <div className="c3-quick-start-action"><Btn id="c3-first-action" icon={rememberedRoomOffline ? "couch" : "cast"} tone="primary" title={quickStartLabel} cap={quickStartLabel}
                 disabled={!connected || busy("create-room")} busy={busy("create-room")} onClick={() => { void prepareShare(); }} />
+                {rooms.length > 0 && <Btn icon="couch" title="channel.previewPage.joinRoom" cap="channel.previewPage.joinRoom"
+                  controls="c3-room-list" expanded={roomListExpanded} onClick={() => {
+                    if (!roomListExpanded) toggleRoomList();
+                  }} />}
                 <ChannelSettingsError error={quickStart.error} /></div>
             </div></StageTv></div> : rooms.length ? <div className="c3-overview-rooms">{rooms.map(value => <ChannelRoomItem key={value.id}
               room={value} selected={false} sourceCount={screens.filter(source => source.roomId === value.id).length + confirmedWatches.filter(source => source.roomId === value.id).length}
@@ -1006,7 +1004,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             historyChanges={channel.historyChangesByRoom[roomId]}
             interaction={channel.interactionsByRoom.get(roomId) ?? null}
             onSend={channel.sendMessage} onDiscardSend={channel.discardMessageRetry} floating={roomToolOpen} hidden={conversationHidden} /></>}
-          voice={!identityOnly && <ChannelVoiceDock density={bar ? "bar" : roomListCompact ? "rail" : "rows"} directRoomId={voiceFocus} channel={channel} browsingRoomId={roomId}
+          voice={(!overview || myVoice.length > 0) && <ChannelVoiceDock density={bar ? "bar" : roomListCompact ? "rail" : "rows"} directRoomId={voiceFocus} channel={channel} browsingRoomId={roomId}
             joinRoom={joinVoice && <>{!bar && <div><small>{t("channel.previewPage.currentRoom")}</small><strong>{room?.name}</strong></div>}{joinVoice}</>}
             renderingBySpeaker={renderingBySpeaker} onBrowse={id => { setVoiceFocus(id); openRoomChat(id); }} />} />
         <div ref={couchSlot} className="c3-room-slot" />

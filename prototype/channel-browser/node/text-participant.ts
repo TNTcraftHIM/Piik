@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { MessageReactionSnapshot, ProfileUpdate, ReactionEvent, ReactionTarget } from '../../../src/client/channel/protocol';
 import init, { channel_wire_limits, verify_conversation } from '../pkg/piik_channel_browser.js';
 import { CHANNEL_EVENT_BYTES } from '../../../src/shared/core-limits';
-import { encodeChannelCommand, checkDomainVersion, HISTORY_INLINE_IMAGES, channelWelcomeSchema, eventSchema, requireConversationDelivery, roomSchema, createRoomCommand, snapshotSchema, type ChannelCommand, type ChannelEvent, type ReceivedConversation, type ConversationReply, type ChannelMessage, type ChatOptions, type RoomSettings, type RoomSummary, type StoredMessage } from '../../../src/client/channel/protocol';
+import { encodeChannelCommand, checkDomainVersion, HISTORY_INLINE_IMAGES, channelWelcomeSchema, eventSchema, conversationCommandPacket, requireConversationDelivery, roomSchema, createRoomCommand, snapshotSchema, type ChannelCommand, type ChannelEvent, type ReceivedConversation, type ConversationReply, type ChannelMessage, type ChatOptions, type RoomSettings, type RoomSummary, type StoredMessage } from '../../../src/client/channel/protocol';
 import { productVersionSchema } from '../../../src/client/channel/product-version';
 await init({ module_or_path: readFileSync(new URL('../pkg/piik_channel_browser_bg.wasm', import.meta.url)) });
 const productVersion = productVersionSchema.parse(JSON.parse(channel_wire_limits()));
@@ -263,9 +263,8 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
     this.checkSocket(this.socket);
     if (!this.state || !this.sessionId) throw new Error('disconnected');
     const delivery = requireConversationDelivery(this.state.channel.rooms.find(room => room.id === command.roomId));
-    const requestId = randomUUID(), { roomId, ...body } = command;
-    const packet = { roomId, bindingId: delivery.bindingId,
-      sender: this.sessionId, recipient: delivery.hostSessionId, requestId, command: body };
+    const requestId = randomUUID();
+    const packet = conversationCommandPacket(command, delivery, this.sessionId, requestId);
     return this.request({ type: 'conversation', packet }, expects, { requestId });
   }
 

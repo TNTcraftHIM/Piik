@@ -1,57 +1,10 @@
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
-import * as jsxRuntime from "react/jsx-runtime";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
-import { VideoCodecControl, VideoRateControls } from "../src/client/components/living/QualityPresets";
+import { QualityPresets, VideoCodecControl, VideoRateControls } from "../src/client/components/living/QualityPresets";
 import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS } from "../src/client/media/quality";
 
-// Exercise the shared draft owner without adding a DOM runtime to unit tests.
-// Real pointer/focus ordering is also checked in the existing Browser preview.
-const source = ts.createSourceFile("NumberControl.tsx", readFileSync(
-  new URL("../src/client/components/living/NumberControl.tsx", import.meta.url), "utf8",
-), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const owner = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "NumberControl");
-if (!owner) throw new Error("Missing numeric quality draft owner");
-const executable = ts.transpileModule(`${owner.getText(source)}\nNumberControl;`, {
-  fileName: "NumberControl.tsx",
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-}).outputText;
-
-function editor() {
-  const input = { value: "128", validity: { valid: true },
-    get valueAsNumber() { return this.value === "" ? NaN : Number(this.value); } };
-  const inside = {};
-  const container = { contains: (node: unknown) => node === inside };
-  const onChange = vi.fn();
-  const setInvalid = vi.fn();
-  const effects: Array<() => void> = [];
-  const render = runInNewContext(executable, {
-    exports: {}, require: () => jsxRuntime, useRef: () => ({ current: null }), Number,
-    useState: () => [false, setInvalid], useId: () => "validation", useCopy: () => ({ t: vi.fn() }), Glyph: () => null,
-    useEffect: (effect: () => void) => effects.push(effect),
-  });
-  let choose!: (next: number) => void;
-  let key!: (event: unknown) => void;
-  const result = render({ value: 128, min: 6, max: 320, step: 1, unit: "kbps", name: "audioBitrate",
-    label: "Audio bitrate", disabled: false, onChange, className: "lr-door-group",
-    children: (number: { props: { children: { props: { onKeyDown: typeof key } }[] } }, select: typeof choose) => {
-      choose = select;
-      key = number.props.children[0]!.props.onKeyDown;
-      return number;
-    },
-  });
-  const field = result.props.children[0].props.children[0];
-  expect(field.type).toBe("input");
-  field.props.ref.current = input;
-  for (const effect of effects) effect();
-  const blur = (relatedTarget: unknown = null) => result.props.onBlur({ currentTarget: container, relatedTarget });
-  const press = (value: string, fields: Partial<KeyboardEvent> = {}) => key({ key: value, ...fields, nativeEvent: fields,
-    currentTarget: { blur: () => blur() }, preventDefault() {}, stopPropagation() {} });
-  return { input, inside, onChange, choose, blur, press, setInvalid };
-}
+import { mountReactDOM } from "./fixtures/react-dom";
 
 describe("Numeric quality editing group", () => {
   it.each([
@@ -106,59 +59,6 @@ describe("Numeric quality editing group", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("preserves a draft through group navigation, then submits without claiming acceptance", () => {
-    const current = editor();
-    current.input.value = "256";
-    current.blur(current.inside);
-    expect(current.onChange).not.toHaveBeenCalled();
-    expect(current.input.value).toBe("256");
-    current.blur();
-    expect(current.onChange.mock.calls).toEqual([[256]]);
-    expect(current.input.value).toBe("128");
-    current.blur();
-    expect(current.onChange.mock.calls).toEqual([[256]]);
-  });
-
-  it.each([64, 128])("a choice of %s replaces the draft before a subsequent blur", next => {
-    const current = editor();
-    current.input.value = "256";
-    current.blur(current.inside);
-    current.choose(next);
-    current.blur();
-    expect(current.input.value).toBe("128");
-    expect(current.onChange.mock.calls).toEqual(next === 128 ? [] : [[next]]);
-  });
-
-  it.each(["Enter", "Escape"])("handles %s through the same group boundary", key => {
-    const current = editor();
-    current.input.value = "256";
-    current.press(key);
-    expect(current.onChange.mock.calls).toEqual(key === "Enter" ? [[256]] : []);
-    if (key === "Escape") expect(current.input.value).toBe("128");
-  });
-
-  it("retains the draft through a consumed, repeating or IME-owned Escape", () => {
-    const current = editor();
-    current.input.value = "256";
-    for (const fields of [{ defaultPrevented: true }, { repeat: true }, { keyCode: 229 }]) {
-      current.press("Escape", fields);
-      expect(current.input.value).toBe("256");
-      expect(current.onChange).not.toHaveBeenCalled();
-    }
-  });
-
-  it.each(["", "321"])("marks an invalid draft (%s) without losing or applying it", value => {
-    const current = editor();
-    current.input.value = value;
-    current.input.validity.valid = value === "";
-    current.blur();
-    expect(current.input.value).toBe(value);
-    expect(current.setInvalid).toHaveBeenLastCalledWith(true);
-    expect(current.onChange).not.toHaveBeenCalled();
-    current.choose(128);
-    expect(current.input.value).toBe("128");
-    expect(current.setInvalid).toHaveBeenLastCalledWith(false);
-  });
 });
 
 describe("Encoder choices locked by a running share", () => {
@@ -171,4 +71,69 @@ describe("Encoder choices locked by a running share", () => {
       expect(chip).toContain("Fixed while sharing.");
     }
   });
+});
+
+it("submits a slider selection and preserves the accepted value until the owner updates it", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const onChange = vi.fn();
+  const render = (maxFramerate: number) => act(() => root.render(createElement(VideoRateControls, {
+    value: { ...QUALITY_PROFILES["1080p30"], maxFramerate },
+    limits: VIDEO_CAPTURE_LIMITS, disabled: false, onChange,
+  })));
+  const slider = () => Array.from(container.getElementsByTagName("input"))
+    .find(input => (input as unknown as HTMLInputElement).type === "range")!;
+  try {
+    await render(30);
+    Object.assign(slider(), { valueAsNumber: 45 });
+    await act(() => dispatch("click", slider()));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ maxFramerate: 45 });
+    expect(slider()).toMatchObject({ value: "30" });
+    await render(45);
+    expect(slider()).toMatchObject({ value: "45" });
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("selects Auto through the codec button", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const onChange = vi.fn();
+  try {
+    await act(() => root.render(createElement(VideoCodecControl, { value: "h264", onChange })));
+    const auto = Array.from(container.getElementsByTagName("button")).find(button => button.getAttribute("value") === "auto")!;
+    expect(auto.getAttribute("aria-pressed")).toBe("false");
+    Object.assign(auto, { blur() {} });
+    await act(() => dispatch("click", auto));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("auto");
+    await act(() => root.render(createElement(VideoCodecControl, { value: "auto", onChange })));
+    expect(auto.getAttribute("aria-pressed")).toBe("true");
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers only presets within the device's capture capability", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const onSelect = vi.fn();
+  try {
+    await act(() => root.render(createElement(QualityPresets, {
+      selected: "1080p30",
+      limits: { ...VIDEO_CAPTURE_LIMITS, maxVideoFramerate: 30 },
+      onSelect,
+    })));
+    const presets = Array.from(container.getElementsByTagName("button"));
+    const hd = presets.find(button => button.getAttribute("aria-label")?.includes("1080p 30"))!;
+    const fast = presets.find(button => button.getAttribute("aria-label")?.includes("1080p 60"))!;
+    expect(hd.hasAttribute("disabled")).toBe(false);
+    expect(fast.hasAttribute("disabled")).toBe(true);
+    await act(() => dispatch("click", fast));
+    expect(onSelect).not.toHaveBeenCalled();
+    await act(() => dispatch("click", hd));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("1080p30");
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });

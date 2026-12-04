@@ -1,5 +1,6 @@
 import moderatedHistory from "../../channel-core/tests/fixtures/moderated-history.json";
 import { FileStore } from "../../../src/client/channel/file-store";
+import { checkQualityKeyboardDraft } from "./quality-keyboard";
 import { checkTransferStorage } from "./transfer-storage";
 import { RoomHost } from "../pkg/piik_channel_browser.js";
 import { BrowserRoomHost, attachment_limits, createRoomPolicy, initializeRuntime, decode_control, encode_control, verify_conversation, type SentResult } from "../src/room-host";
@@ -42,6 +43,7 @@ interface Output {
 window.runBrowserRoomCheck = async () => {
   const database = `piik-browser-room-check-${crypto.randomUUID()}`;
   await initializeRuntime();
+  checkQualityKeyboardDraft();
   const owner = { userId: crypto.randomUUID() };
   const session = crypto.randomUUID(), connection = crypto.randomUUID();
   const peerSession = crypto.randomUUID(), peerMember = { ...owner, userId: crypto.randomUUID() };

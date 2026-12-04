@@ -271,6 +271,15 @@ export type ChannelUser = z.infer<typeof userSchema>;
 export type ChannelUserSummary = z.infer<typeof userSummarySchema>;
 export type ChannelRoom = z.infer<typeof roomSchema>;
 
+export type ConversationCommand = Extract<ChannelCommand, { type: "chat" | "history" | "history_seek" | "edit_message" | "delete_message" | "clear_history" | "react" | "interaction_ready" }>;
+
+export function conversationCommandPacket(
+  command: ConversationCommand, delivery: NonNullable<ChannelRoom["delivery"]>, sender: string, requestId: string,
+) {
+  const { roomId, ...body } = command;
+  return { roomId, bindingId: delivery.bindingId, sender, recipient: delivery.hostSessionId, requestId, command: body } satisfies ConversationPacket;
+}
+
 export function requireConversationDelivery(
   room: Pick<ChannelRoom, "can" | "available" | "delivery"> | undefined,
 ): NonNullable<ChannelRoom["delivery"]> {

@@ -20,7 +20,7 @@ it("offers the site check and the matching 3.0 guide after a failed first connec
     failure: { message: "Connection failed", connectionHelp: true },
   }));
   expect(html).toContain("<details");
-  expect(html).toContain("troubleshooting.md#the-page-opens-but-the-site-will-not-connect");
+  expect(html).toContain('href="/docs/troubleshooting.html#the-page-opens-but-the-site-will-not-connect"');
 });
 
 it.each(["connecting", "reconnecting"] as const)("shows the previous session timeout during %s", connection => {

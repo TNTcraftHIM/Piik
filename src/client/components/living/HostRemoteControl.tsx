@@ -35,7 +35,7 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
   const { t, lang } = useCopy();
   const id = useId();
   const [open, setOpen] = useState(false);
-  const gamepadGuide = diagnosisGuide("gamepad", lang).fallback;
+  const gamepadGuide = diagnosisGuide("gamepad", lang);
   const [surfaceDocument, setSurfaceDocument] = useState<Document | null>(null);
   const detached = Boolean(surfaceDocument && surfaceDocument !== document);
   const [draft, setDraft] = useState(() => mode === "off" ? readRoomPreferences("remoteControlMode") : mode);

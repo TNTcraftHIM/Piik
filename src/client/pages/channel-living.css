@@ -178,7 +178,7 @@
 }
 .c3-quick-start { display: grid; place-items: center; padding: 24px; }
 /* The failure hangs below the button so the centred button does not move. */
-.c3-quick-start-action { position: relative; }
+.c3-quick-start-action { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .c3-quick-start-action > .c3-settings-error { --danger-ink: var(--piik-dark-danger-ink); position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; width: max-content; max-width: min(48ch, 80vw); margin: 0; font-size: 12px; text-align: center; }
 
 @property --room-list-edge { syntax: "<length>"; inherits: true; initial-value: 0px; }
@@ -614,8 +614,10 @@
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto auto;
   grid-template-areas: "top top top" "rooms stage side" "rooms couch side" "self self side";
 }
-/* Keep the header and sidebar entry at rail width while the canvas spans the left track. */
+/* Peek overlays the canvas; a pinned list owns its full column. */
+.c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"][data-room-list-open] { --room-nav: var(--room-list); }
 .c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open]) :is(.c3-main-body, .c3-room-presence) { grid-column-start: 1; }
+.c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open]) .c3-main-body { margin-block-start: var(--workspace-rail-heading-height); }
 [data-minimal]:not([data-sidebars="phone"]) .c3-sidebar {
   width: var(--room-list-edge);
   z-index: 3;
@@ -745,4 +747,3 @@
   & > .c3-personal { grid-row: 3 / -1; justify-content: flex-end; }
 }
 [data-layout="living"] .c3-room-group-heading { color: var(--muted); font-size: var(--type-caption-size); font-weight: var(--type-weight-regular); }
-[data-layout="living"] .c3-section-caption { font-size: var(--type-body-size); font-weight: var(--type-weight-strong); }

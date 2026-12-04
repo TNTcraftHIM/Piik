@@ -470,7 +470,7 @@ export function AppLauncherPage() {
             {panel !== "launch" && roomError}
             {localCertificate && <>
               <LocalConnectionDetails certificate={localCertificate} />
-              <a href={diagnosisGuide("localAccess", lang).fallback} target="_blank" rel="noopener noreferrer">
+              <a href={diagnosisGuide("localAccess", lang)} target="_blank" rel="noopener noreferrer">
                 {t("client.launch.localAccessHelp")}
               </a>
             </>}

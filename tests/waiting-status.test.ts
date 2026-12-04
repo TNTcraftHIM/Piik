@@ -1,7 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { StageOverlay } from "../src/client/components/living/Stage";
 import { LoadingStatus } from "../src/client/components/living/WaitingStatus";
 import { WelcomeLine } from "../src/client/components/living/WelcomeLine";
 import { locales } from "../src/client/locales";
@@ -28,26 +27,6 @@ it.each(["common.loading", "gate.checking"] as const)("keeps routine %s feedback
   const html = renderToStaticMarkup(createElement(LoadingStatus, { label }));
   expect(html).toContain('class="lr-brand-loader"');
   expect(html).toContain(t("en", label));
-  expect(html).not.toContain('class="lr-waiting-caption"');
-  expect(html).not.toContain('data-comic-motion="progress"');
-});
-
-it.each(["host-paused", "route-failed", "source-failed"] as const)(
-  "keeps %s free of waiting decorations", comic => {
-    const html = renderToStaticMarkup(createElement(StageOverlay, {
-      comic, icon: "tv", message: "Literal status",
-    }));
-    expect(html).toContain('aria-label="Literal status"');
-    expect(html).not.toContain('class="lr-waiting-caption"');
-  },
-);
-
-it("keeps a required action usable even if waiting was requested", () => {
-  const html = renderToStaticMarkup(createElement(StageOverlay, {
-    comic: "host-paused", icon: "play", message: "Play", waiting: true, onActivate: () => {},
-  }));
-  expect(html).toContain('<button type="button"');
-  expect(html).toContain('is-action');
   expect(html).not.toContain('class="lr-waiting-caption"');
   expect(html).not.toContain('data-comic-motion="progress"');
 });

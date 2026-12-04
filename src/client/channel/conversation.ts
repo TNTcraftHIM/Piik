@@ -1,6 +1,6 @@
 import { loadRoomHosting } from "./hosting";
 import type { HostedRoom } from "../../../prototype/channel-browser/src/hosting-contract";
-import { requireConversationDelivery, type ChannelCommand, type ChannelSnapshot, type ConversationAddress, type ConversationNotice, type ConversationReply, type ReceivedConversation, type ReceivedRecord, type ConversationPacket } from "./protocol";
+import { conversationCommandPacket, requireConversationDelivery, type ConversationCommand, type ChannelSnapshot, type ConversationAddress, type ConversationNotice, type ConversationReply, type ReceivedConversation, type ReceivedRecord, type ConversationPacket } from "./protocol";
 
 type Runtime = Awaited<ReturnType<typeof loadRoomHosting>>;
 
@@ -40,18 +40,14 @@ export class ChannelConversation {
 
   forwardingBudget() { return this.runtime && new this.runtime.ForwardingBudget(); }
 
-  async send(command: Extract<ChannelCommand, { type: "chat" | "history" | "history_seek" | "edit_message" | "delete_message" | "clear_history" | "react" | "interaction_ready" }>, requestId: string, bindingId?: string): Promise<void> {
+  async send(command: ConversationCommand, requestId: string, bindingId?: string): Promise<void> {
     await this.ready();
     if (bindingId && !this.options.pending?.(requestId, bindingId)) throw new DOMException("Request cancelled", "AbortError");
     const { state, sessionId, connected } = this.options.context();
     if (!connected || !sessionId) throw new Error("disconnected");
     const delivery = requireConversationDelivery(state?.channel.rooms.find(room => room.id === command.roomId));
     if (bindingId && delivery.bindingId !== bindingId) throw new Error("room_unavailable");
-    const { roomId, ...body } = command;
-    const packet: ConversationPacket = {
-      roomId, bindingId: delivery.bindingId, sender: sessionId, recipient: delivery.hostSessionId, requestId, command: body,
-    };
-    this.options.send(packet, requestId);
+    this.options.send(conversationCommandPacket(command, delivery, sessionId, requestId), requestId);
   }
 
   async receive(packet: ConversationPacket): Promise<void> {
