@@ -181,7 +181,13 @@ impl Driver {
                         .is_some_and(|i| i.promote_trial()) =>
             {
                 let trial = p.picture.take().unwrap();
-                let old = p.outputs.insert(key, trial.output).unwrap();
+                let selected = p.outputs.get_mut(&key).unwrap();
+                let old = std::mem::replace(selected, trial.output);
+                #[cfg(all(windows, feature = "capture"))]
+                {
+                    // The selected carrier inherits this source's attempt, including after encoder failure.
+                    selected.trial_attempt = Some(trial.source_feed);
+                }
                 // The other media kind retains its existing Output/stream/SSRC.
                 old.close(&p.pc).await;
             }
@@ -426,6 +432,45 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
             assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
         }
         assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, id);
+
+        // A fresh source opportunity may present, then lose that worker after promotion.
+        let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
+        pair.outputs.get_mut(&key).unwrap().trial_attempt = None;
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        let trial = fixture.driver.pairs.get_mut(&fixture.sink).unwrap().picture.as_mut().unwrap();
+        let exchange = Uuid::new_v4();
+        trial.exchange = Some(exchange);
+        trial.accepted = true;
+        let mut receipt = trial.binding(exchange);
+        receipt.state = PictureState::Presented;
+        let output = trial.output.id;
+        let floor = source.video().unwrap();
+        let av1 = crate::media::video::Video::new(floor.time(), floor.changed());
+        let codec = VideoCodec::Av1.matching_format();
+        av1.set_codec(codec.clone())?;
+        let input = trial.output.video_input().unwrap().upgrade().unwrap();
+        trial.output.confirm(Some(vec![
+            crate::media::RtpCodecParameters { rtp_codec: source.codec().clone(), payload_type: 96 },
+            crate::media::RtpCodecParameters { rtp_codec: codec.clone(), payload_type: 45 },
+        ]), Some(&source));
+        input.select(&av1, true)?;
+        input.set_active(true);
+        av1.write(crate::EncodedFrame { bytes: vec![1], keyframe: true, vp8: None, presentation_time: Instant::now() });
+        input.sent_trial_packet(&av1, codec);
+        fixture.driver.picture_receipt(fixture.sink, receipt).await;
+        assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, output);
+        fixture.driver.event(Event::EncodingFailed {
+            publication_id: scope.publication_id, source: source.id, video: av1, retired_supply: None,
+        }).await?;
+        let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
+        let selected = &pair.outputs[&key];
+        assert!(!selected.wants_av1());
+        selected.delivered.store(true, Ordering::Relaxed);
+        pair.stable_outputs.as_mut().unwrap().insert(output);
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
         Ok(())
     }
     .await;
