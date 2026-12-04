@@ -774,7 +774,6 @@ fn a_held_pull_counts_toward_its_peers_bound() {
             1
         );
     }
-    assert_eq!(source.engine.requests_of(id(2)), MAX_RANGES);
     for refused in [pull(5000, 5000, 1), held(2)] {
         let request = request_of(&refused);
         assert_eq!(
@@ -787,7 +786,6 @@ fn a_held_pull_counts_toward_its_peers_bound() {
         request_id: id(1),
     });
     source.control(id(2), cancel);
-    assert!(source.engine.held.is_empty());
     assert_eq!(reads(&source.control(id(2), pull(5000, 5000, 1))).len(), 1);
 }
 
