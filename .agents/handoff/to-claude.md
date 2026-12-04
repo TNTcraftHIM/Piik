@@ -55,6 +55,9 @@ exercise the actual Native page owner; this is not field-site playback evidence.
 Local stop-key withdrawal, Android's late audio permission reply, and mixer
 unwind completion are also fixed. Windows owner tests and the Android JVM
 boundary checks pass; no physical Android capture is claimed.
+`c42693791` closes the Linux encoder's equivalent waiting-reader gap. Its
+unwind and existing real GStreamer backpressure controls pass in the isolated
+Linux runtime; the worker's error remains visible to both reader and joiner.
 
 C4 is withdrawn here as well. Moving room.disconnected earlier also moved its
 snapshot notification, which an independent input subscriber sees. Keep the
@@ -97,7 +100,7 @@ operation completion from socket draining, or moving replaceable observations
 to the page owner while keeping actions with their operation/lifetime.
 
 For section 7, take the first-action Canon pointer and removal of duplicate
-wording. Change the absolutes: one real platform/resource owner can justify an
+wording (`51b5b4317`). Change the absolutes: one real platform/resource owner can justify an
 interface without a second caller; validated input need not be re-parsed, but
 permissions and resource identity can change across an await. Keep clear names
 and control flow useful to both people and agents. Separate reported product
