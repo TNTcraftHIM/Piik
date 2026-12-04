@@ -100,7 +100,7 @@ export function channelConnectionRows(state: ChannelSnapshot, sessionId: string,
     const sourceSound = publication.kind === "screen" ? samples.find(other => other.connectionId === sample.connectionId
       && other.flowId === sample.flowId && other.direction === sample.direction && other.media === "audio") : undefined;
     if (sourceSound === sample && video) return [];
-    const metrics = sourceSound && (!video || video === sample) ? { ...(sample.media === "video" ? sample.metrics : { ...EMPTY_METRICS, rttMs: sample.metrics.rttMs }),
+    const metrics = sourceSound && (!video || video === sample) ? { ...(sample.media === "video" ? sample.metrics : { ...EMPTY_METRICS, rttMs: sample.metrics.rttMs, availableOutgoingKbps: sample.metrics.availableOutgoingKbps }),
       audioBitrateKbps: sourceSound.metrics.audioBitrateKbps, audioCodec: sourceSound.metrics.audioCodec,
       audioPacketLossPercent: sourceSound.metrics.audioPacketLossPercent, audioJitterMs: sourceSound.metrics.audioJitterMs } : sample.metrics;
     const from = sample.direction === "send" ? sample.ownerSessionId : sample.peerId;

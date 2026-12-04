@@ -76,8 +76,8 @@ impl Endpoint {
 
 #[test]
 fn domain_keys_belong_to_its_data_and_old_checkpoints_remain_untouched() {
-    let folder = std::env::temp_dir().join(format!("piik-domain-keys-{}", Uuid::new_v4()));
-    let open = |owner| Domain::open(&folder, Some(owner), "http://localhost".into(), None, vec![]);
+    let folder = tempfile::tempdir().unwrap();
+    let open = |owner| Domain::open(folder.path(), Some(owner), "http://localhost".into(), None, vec![]);
     assert!(open("").err().unwrap().to_string().contains("local owner bootstrap key"));
     let domain = open("saved-owner").unwrap();
     let identity = domain.identity();
@@ -94,7 +94,7 @@ fn domain_keys_belong_to_its_data_and_old_checkpoints_remain_untouched() {
     let in_flight = domain.hub.clone();
     drop(domain);
     let contender = Domain::open_with_options(
-        &folder,
+        folder.path(),
         Some("saved-owner"),
         "http://localhost".into(),
         None,
@@ -127,7 +127,7 @@ fn domain_keys_belong_to_its_data_and_old_checkpoints_remain_untouched() {
             .iter()
             .any(|event| event["type"] == "error"));
     }
-    let path = folder.join("channel.sqlite");
+    let path = folder.path().join("channel.sqlite");
     let db = rusqlite::Connection::open(&path).unwrap();
     let body: String = db.query_row("SELECT body FROM checkpoint", [], |row| row.get(0)).unwrap();
     let mut checkpoint: Value = serde_json::from_str(&body).unwrap();
@@ -148,7 +148,7 @@ fn domain_keys_belong_to_its_data_and_old_checkpoints_remain_untouched() {
     db.execute("DELETE FROM checkpoint", []).unwrap();
     assert!(open("saved-owner").err().unwrap().to_string().contains("invalid_storage_schema"));
     drop(db);
-    std::fs::remove_dir_all(folder).unwrap();
+    folder.close().unwrap();
 }
 
 #[test]
@@ -824,9 +824,9 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
         wire::RoomAccess,
         RoomState, StoredRoomHost,
     };
-    let folder = std::env::temp_dir().join(format!("piik-room-commit-{}", Uuid::new_v4()));
-    let state = Domain::open(&folder, Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
-    std::fs::create_dir_all(folder.join("rooms")).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    std::fs::create_dir_all(folder.path().join("rooms")).unwrap();
     let mut hub = state.hub.lock().unwrap();
     let mut sender = Endpoint::join(&mut hub, "owner");
     let reader = Endpoint::join(&mut hub, "invite");
@@ -834,7 +834,7 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
         .into_iter()
         .map(|id| {
             let mut host = StoredRoomHost::create(
-                &folder.join("rooms").join(format!("{id}.sqlite")),
+                &folder.path().join("rooms").join(format!("{id}.sqlite")),
                 RoomState::new(
                     id.into(),
                     id.into(),
@@ -894,7 +894,7 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
         nonce: "same-send".into(),
         attachments: vec![],
     };
-    let room_db = rusqlite::Connection::open(folder.join("rooms/living.sqlite")).unwrap();
+    let room_db = rusqlite::Connection::open(folder.path().join("rooms/living.sqlite")).unwrap();
     room_db.execute_batch("CREATE TRIGGER reject_message BEFORE INSERT ON message BEGIN SELECT RAISE(ABORT,'disk full'); END;").unwrap();
     let binding = rooms[0].1;
     assert!(matches!(
@@ -912,7 +912,7 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
     assert!(original.inserted);
     assert_eq!(original.message.message.seq, 1);
     assert_eq!(rooms[0].0.current_readers(), vec![reader.session]);
-    let domain_db = rusqlite::Connection::open(folder.join("channel.sqlite")).unwrap();
+    let domain_db = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
     domain_db.execute_batch("CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;").unwrap();
     let HistoryResult::Sent(retry) = peer(&mut rooms[0].0, binding, chat("Changed retry")).unwrap()
     else {
@@ -947,7 +947,7 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
     );
     let (old, _) = rooms.remove(0);
     drop(old);
-    let mut reopened = StoredRoomHost::open(&folder.join("rooms/living.sqlite")).unwrap();
+    let mut reopened = StoredRoomHost::open(&folder.path().join("rooms/living.sqlite")).unwrap();
     sender.request(
         &mut hub,
         json!({"type":"host_register", "room":reopened.summary()}),
@@ -973,7 +973,7 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
     drop(rooms);
     drop(hub);
     drop(state);
-    std::fs::remove_dir_all(folder).unwrap();
+    folder.close().unwrap();
 }
 
 use futures_util::{SinkExt, StreamExt};
@@ -1264,7 +1264,7 @@ async fn http_and_https_share_a_domain_and_release_both_listeners_on_stop() {
     use crate::web::LanHttps;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let folder = std::env::temp_dir().join(format!("piik-domain-https-{}", Uuid::new_v4()));
+    let folder = tempfile::tempdir().unwrap();
     let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let http_address = http.local_addr().unwrap();
     assert!(LanHttps::bind(http_address.ip(), http_address.port())
@@ -1282,7 +1282,7 @@ async fn http_and_https_share_a_domain_and_release_both_listeners_on_stop() {
             .with_no_client_auth(),
     );
     let state = Domain::open(
-        &folder,
+        folder.path(),
         Some("owner"),
         "http://localhost".into(),
         Some(invitation.clone()),
@@ -1370,7 +1370,7 @@ async fn http_and_https_share_a_domain_and_release_both_listeners_on_stop() {
     }
     let _http = TcpListener::bind(http_address).await.unwrap();
     let _https = TcpListener::bind(https_address).await.unwrap();
-    std::fs::remove_dir_all(folder).unwrap();
+    folder.close().unwrap();
 }
 
 #[tokio::test]
@@ -1430,7 +1430,8 @@ async fn incompatible_major_leaves_launch_ticket_for_one_compatible_join() {
 
 #[tokio::test]
 async fn invitation_origin_is_only_a_second_exact_http_entry() {
-    let folder = std::env::temp_dir().join(format!("piik-domain-origins-{}", Uuid::new_v4()));
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("site");
     let primary = "http://localhost";
     let invitation = "https://invite.example";
     let owner = Uuid::new_v4().to_string();
@@ -1554,7 +1555,7 @@ async fn invitation_origin_is_only_a_second_exact_http_entry() {
         );
     }
     drop(restored);
-    std::fs::remove_dir_all(folder).unwrap();
+    directory.close().unwrap();
 }
 
 #[tokio::test]
@@ -1736,8 +1737,8 @@ async fn websocket_history_crosses_the_bounded_queue_without_a_media_pair() {
 #[tokio::test]
 async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_restart() {
     use piik_channel_core::{wire::RoomAccess, StoredRoomHost};
-    let folder = std::env::temp_dir().join(format!("piik-server-hosting-{}", Uuid::new_v4()));
-    let (address, stop, task, hub) = start_server(&folder).await;
+    let folder = tempfile::tempdir().unwrap();
+    let (address, stop, task, hub) = start_server(folder.path()).await;
     let (mut admin, admin_session, initial) = connect(address, "owner", "Owner renamed").await;
     let ready = |state: &Snapshot| {
         state.channel.rooms.len() == 3 && state.channel.rooms.iter().all(|room| room.available)
@@ -1805,7 +1806,7 @@ async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_r
         .find(|session| session.id == native)
         .unwrap()
         .user_id;
-    let rooms = crate::room_directory(&folder, (initial.channel.id, owner));
+    let rooms = crate::room_directory(folder.path(), (initial.channel.id, owner));
     assert!(initial
         .channel
         .rooms
@@ -1953,13 +1954,13 @@ async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_r
     assert!(saved.policy().access == RoomAccess::Private);
     assert!(saved.policy().grants.contains(&guest_user));
     drop(saved);
-    let restored = Domain::open(&folder, Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let restored = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
     assert_eq!(
         restored.hub.lock().unwrap().authority.owner_name(),
         Some("Owner renamed")
     );
     drop(restored);
-    let (address, stop, task, hub) = start_server(&folder).await;
+    let (address, stop, task, hub) = start_server(folder.path()).await;
     let (mut admin, _, initial) = connect(address, "owner", "Owner renamed").await;
     let initial = if ready(&initial) {
         initial
@@ -1986,7 +1987,7 @@ async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_r
         .unwrap();
     drop(admin);
     drop(hub);
-    std::fs::remove_dir_all(folder).unwrap();
+    folder.close().unwrap();
 }
 
 use piik_channel_core::conversation::{
