@@ -63,8 +63,10 @@ From the readings of 2026-12-03 and ADR-0018.
   the owner corrected it on 2026-12-04, and the correction is right.
 - Where the first form stops: once no single departure separates the others. Six idle friends who all reach
   one another settle on a ring of six links, and a confirmed link outside the kept subset is released with its
-  last use. The owner's word, 2026-12-04: the pool's members should have as many spare links among them as
-  possible ("互相尽可能多的有备用线路"), added slowly.
+  last use. The owner's word, 2026-12-04: the graph spreads into a mesh in which every member has a connection
+  with the others, and that is all: one connection a pair, never several ("正常的做到每个节点都有和别的节点
+  连接就行"). One transport a pair is already the pool's rule, so the end state is the complete graph over the
+  pairs that can connect.
 - A still screen sends nothing by which a child could tell a dead parent from a quiet one: the recorded waits
   after a relay vanished are 7 and 16 seconds. That is a question inside the activity's tree, and ADR-0018's
   ninth decision holds it for a measurement of silent loss.
@@ -83,9 +85,9 @@ From the readings of 2026-12-03 and ADR-0018.
    desired rate on its live connections and the library's own probe controller does the rest. This also repairs
    the reading's finding that an unresolved source asks for 100 Mbps.
 4. **The mesh stays the pool's, and the pool keeps growing.** Delivery remains a one-way tree per activity. The
-   channel's and the room's graph goes on past the first graph that survives one departure: while idle, one
-   more link at a time, ordered by what it protects (a cut first, then a receiver's only relay, then the rest),
-   within what a device affords. The measured cost on a desktop is small (64 idle pairs: 7.8 KiB/s and 26 MiB
+   channel's and the room's graph goes on past the first graph that survives one departure, until every pair
+   that can connect has its one link: while idle, one more link at a time, ordered by what it protects (a cut
+   first, then a receiver's only relay, then the rest), within what a device affords. The measured cost on a desktop is small (64 idle pairs: 7.8 KiB/s and 26 MiB
    an endpoint); a phone's is not measured, and that is what sets its pace there. What changes is the stopping
    rule and the release of a confirmed link that has no other use. A tree that loses a parent then finds its
    alternate already confirmed, which is what the pool is for. The designers' `alive` on a quiet stream and a

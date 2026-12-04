@@ -57,12 +57,14 @@ documents beside it. In six lines:
    itself ("Two shared pools"; the forwarding plan's "One channel
    connection graph" and "Pool maintenance aims for reachability and
    alternate paths"; `connectivity::standby` is its first form). The
-   owner's word is that this graph should give its members as many spare
-   links among them as possible, added slowly. The first form stops at the
-   first graph that survives one departure (six idle friends: a ring of
-   six) and releases a confirmed link with its last use. So what I propose
-   is the stopping rule: while idle the pool goes on, one link at a time,
-   ordered by what it protects, within what a device affords (64 idle pairs
+   owner's word is that this graph spreads until every member has a
+   connection with the others, one a pair and never several, which one
+   transport a pair already gives. The first form stops at the first graph
+   that survives one departure (six idle friends: a ring of six) and
+   releases a confirmed link with its last use. So what I propose is the
+   stopping rule: while idle the pool goes on, one link at a time, ordered
+   by what it protects, until every pair that can connect has its link,
+   within what a device affords (64 idle pairs
    measured 7.8 KiB/s and 26 MiB an endpoint on a desktop; a phone is not
    measured). ADR-0018's seventh decision compares density before making it
    a target; the owner has now named the target. An `alive` on a quiet
