@@ -457,7 +457,7 @@ pub(crate) struct Engine {
     prepared_selected_reported: bool,
     peer_stats: Option<PeerStats>,
     ingress_stats: HashMap<(Mid, Option<Rid>), MediaIngressStats>,
-    egress_stats: HashMap<(Mid, Option<Rid>), (MediaEgressStats, Option<VideoOutput>)>,
+    egress_stats: HashMap<(Mid, Option<Rid>), (MediaEgressStats, RtpCodec, Option<VideoOutput>)>,
     rtc: Rtc,
     handle: Transport,
     sockets: Vec<Arc<UdpIo>>,
@@ -2480,10 +2480,8 @@ impl Engine {
                 }
             }
             RtcEvent::MediaEgressStats(stats) => {
-                if self.active_egress(&stats) {
-                    let video_output = self.outputs.iter().find(|(_, out)| {
-                        !out.retired && out.mid == Some(stats.mid) && out.kind == MediaKind::Video
-                    }).map(|(id, out)| {
+                if let Some((id, out)) = self.egress_owner(&stats) {
+                    let video_output = (out.kind == MediaKind::Video).then(|| {
                         let rid = stats.rid.as_deref().unwrap_or("");
                         let video = out.video_outputs.get(rid).copied().unwrap_or_default();
                         crate::diagnostics::video_admission(crate::diagnostics::VideoAdmission {
@@ -2495,7 +2493,7 @@ impl Engine {
                         });
                         video
                     });
-                    self.egress_stats.insert((stats.mid, stats.rid), (stats, video_output));
+                    self.egress_stats.insert((stats.mid, stats.rid), (stats, out.codec.clone(), video_output));
                 }
             }
             RtcEvent::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
@@ -2689,8 +2687,8 @@ impl Engine {
                 }
         })
     }
-    fn active_egress(&self, stats: &MediaEgressStats) -> bool {
-        self.outputs.values().any(|owner| {
+    fn egress_owner(&self, stats: &MediaEgressStats) -> Option<(&Uuid, &Outgoing)> {
+        self.outputs.iter().find(|(_, owner)| {
             !owner.retired
                 && owner.mid == Some(stats.mid)
                 && stats.timestamp >= owner.since
@@ -2709,7 +2707,7 @@ impl Engine {
         let egress: Vec<_> = self
             .egress_stats
             .iter()
-            .filter_map(|(key, (stats, _))| (!self.active_egress(stats)).then_some(*key))
+            .filter_map(|(key, (stats, _, _))| self.egress_owner(stats).is_none().then_some(*key))
             .collect();
         for key in ingress {
             self.ingress_stats.remove(&key);
@@ -2762,16 +2760,8 @@ impl Engine {
                 },
             });
         }
-        for (stats, video_output) in self
-            .egress_stats
-            .values()
-            .filter(|(stats, _)| self.active_egress(stats))
-        {
-            let (id, output) = self
-                .outputs
-                .iter()
-                .find(|(_, output)| !output.retired && output.mid == Some(stats.mid))
-                .unwrap();
+        for (stats, codec, video_output) in self.egress_stats.values() {
+            let Some((id, output)) = self.egress_owner(stats) else { continue };
             streams.push(TransportStreamMetric {
                 stream: output.stream.clone(),
                 outgoing: true,
@@ -2781,7 +2771,7 @@ impl Engine {
                     video_output: *video_output,
                     mid: stats.mid.to_string(),
                     rid: stats.rid.map(|rid| rid.to_string()),
-                    codec: Some(output.codec.mime_type.clone()),
+                    codec: Some(codec.mime_type.clone()),
                     sample_timestamp_ms: time(stats.timestamp),
                     age_ms: age(stats.timestamp),
                     bytes: stats.bytes,
@@ -2791,9 +2781,9 @@ impl Engine {
                     jitter_ms: stats
                         .remote
                         .as_ref()
-                        .filter(|_| output.codec.clock_rate > 0)
+                        .filter(|_| codec.clock_rate > 0)
                         .map(|remote| {
-                            f64::from(remote.jitter) * 1000.0 / f64::from(output.codec.clock_rate)
+                            f64::from(remote.jitter) * 1000.0 / f64::from(codec.clock_rate)
                         }),
                 },
             });
