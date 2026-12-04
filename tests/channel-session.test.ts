@@ -8883,8 +8883,9 @@ test("an AV1 trial can start on a bound floor and retains its sound only while p
   const sound = remoteTrack("audio");
   const floor = remoteStream("floor", [remoteTrack("video"), sound]);
   const trial = remoteStream("trial", [remoteTrack("video")]);
-  const pending = Promise.withResolvers<RTCStatsReport>();
-  const floorReceiver = { track: floor.getVideoTracks()[0], getStats: () => pending.promise } as RTCRtpReceiver;
+  let release!: (report: RTCStatsReport) => void;
+  const pending = new Promise<RTCStatsReport>(resolve => { release = resolve; });
+  const floorReceiver = { track: floor.getVideoTracks()[0], getStats: () => pending } as RTCRtpReceiver;
   let frames = 0;
   const video = trial.getVideoTracks()[0];
   const trialReceiver = { track: video, getStats: async () => new Map<string, unknown>([
@@ -8948,7 +8949,7 @@ test("an AV1 trial can start on a bound floor and retains its sound only while p
     expect(trial.getAudioTracks()).toEqual(retiredAudio);
     expect(sound.stop).not.toHaveBeenCalled();
     expect(inputs()).toBeUndefined();
-  } finally { pending.resolve(decodedReport(1)); media.reset(); session.close(); }
+  } finally { release(decodedReport(1)); media.reset(); session.close(); }
 });
 
 test("screen peer names distinguish a person's other endpoint, the hosted writer and an unknown endpoint", async () => {
