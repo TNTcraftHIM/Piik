@@ -65,7 +65,7 @@ export function diagnoseChannelFact(fact: ChannelFact): ChannelDiagnosis | null 
     switch (fact.failure) {
       case "in_use": return { message: "room.unopened.inUse", next: "room.unopened.closeOtherApp", topic: "manageRoom" };
       case "ambiguous": return { message: "room.unopened.ambiguous", next: "room.unopened.moveCopies", topic: "manageRoom" };
-        case "installation_mismatch": return { message: "room.unopened.installationMismatch", topic: "manageRoom" };
+      case "installation_mismatch": return { message: "room.unopened.installationMismatch", next: "room.unopened.openOrRestore", topic: "manageRoom" };
       case "unsupported_version": return diagnoseChannelFact({ area: "error", code: "unsupported_storage_version" });
       case "unreadable": return { message: "room.unopened.unreadable", topic: "storage" };
     }

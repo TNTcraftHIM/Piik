@@ -182,6 +182,7 @@ export const ko = {
   "room.unopened.ambiguous": "이 방에 해당하는 저장 파일이 여러 개 있어요.",
   "room.unopened.moveCopies": "이 방을 호스팅하는 기기에서 위에 표시된 앱이나 서버를 중지하고 여분의 복사본을 방 폴더 밖으로 옮긴 뒤 다시 시작하세요.",
   "room.unopened.installationMismatch": "사이트가 이 방의 다른 저장본을 인식하고 있어 이 사본으로는 방을 호스팅할 수 없어요.",
+  "room.unopened.openOrRestore": "방 주인은 사이트가 인식하는 저장본을 열거나 방 백업을 복원할 수 있어요.",
   "room.unopened.unreadable": "이 기기에서 이 방의 저장된 데이터를 읽을 수 없어 여기서 열 수 없어요.",
   "room.entry.password": "방 비밀번호",
   "room.entry.enter": "방 입장",

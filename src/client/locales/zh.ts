@@ -218,6 +218,7 @@ export const zh = {
   "room.unopened.ambiguous": "房间目录里有多份与这间房间匹配的文件。",
   "room.unopened.moveCopies": "在托管这间房间的设备上，停止上方显示的 App 或服务器，把多余的副本移出房间目录，再重新启动。",
   "room.unopened.installationMismatch": "站点认可的是这间房间的另一份存档，当前副本无法托管这间房间。",
+  "room.unopened.openOrRestore": "房主可以打开站点认可的那份存档，或恢复一份房间备份。",
   "room.unopened.unreadable": "这台设备无法读取这间房间保存的数据，所以无法在这里打开。",
   "room.order.edit": "调整房间顺序",
   "room.order.done": "完成排序",

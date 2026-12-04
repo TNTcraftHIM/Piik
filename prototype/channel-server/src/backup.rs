@@ -11,7 +11,7 @@ use futures_util::{stream, StreamExt, TryStreamExt};
 use piik_channel_core::backup::OwnCredential;
 use piik_channel_native::{
     backup::{self, RoomSnapshot, StagedBackup},
-    session::{self, ExistingRoomRestore, HostCommand, RestoreRoom, SnapshotRoom},
+    session::{self, ExistingRoomRestore, HostCommand, HostingDescription, RestoreRoom, SnapshotRoom},
 };
 use serde_json::json;
 use std::{
@@ -104,11 +104,16 @@ pub(crate) async fn clear_media(commands: mpsc::Sender<HostCommand>) -> ApiResul
 }
 
 pub(crate) async fn describe(commands: mpsc::Sender<HostCommand>) -> ApiResult {
-    let description = session::request(commands.reserve().await, HostCommand::Describe)
+    Ok(Json(hosting_description(commands).await?).into_response())
+}
+
+pub(crate) async fn hosting_description(
+    commands: mpsc::Sender<HostCommand>,
+) -> Result<HostingDescription, ApiError> {
+    session::request(commands.reserve().await, HostCommand::Describe)
         .await
         .map_err(|code| error(StatusCode::SERVICE_UNAVAILABLE, code))?
-        .map_err(|code| error(StatusCode::CONFLICT, code))?;
-    Ok(Json(description).into_response())
+        .map_err(|code| error(StatusCode::CONFLICT, code))
 }
 
 pub(crate) async fn restore(

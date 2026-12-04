@@ -2,7 +2,7 @@ use super::{Domain, Hub};
 use crate::backup::{self, ApiError, ApiResult};
 use axum::{
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
     Json,
@@ -74,14 +74,18 @@ fn room_commands(hub: &Hub) -> Result<mpsc::Sender<HostCommand>, ApiError> {
         .ok_or_else(|| backup::error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable"))
 }
 
+fn owns_room_backup(authority: &Authority, user: Uuid, room: &str) -> bool {
+    authority.is_room_creator(room, user)
+        && (authority.hosting_mode() == HostingMode::Hosted || authority.identity().1 == user)
+}
+
 fn room_creator(
     domain: &Domain,
     headers: &HeaderMap,
     room: &str,
 ) -> Result<(mpsc::Sender<HostCommand>, OwnCredential), ApiError> {
     let (credential, hub) = authorized(domain, headers, |authority, user| {
-        authority.is_room_creator(room, user)
-            && (authority.hosting_mode() == HostingMode::Hosted || authority.identity().1 == user)
+        owns_room_backup(authority, user, room)
     })?;
     Ok((room_commands(&hub)?, credential))
 }
@@ -100,9 +104,30 @@ pub(super) async fn clear_media(State(domain): State<Domain>, headers: HeaderMap
     backup::clear_media(commands).await
 }
 
-pub(super) async fn describe(State(domain): State<Domain>, headers: HeaderMap) -> ApiResult {
-    let commands = room_commands(&owner(&domain, &headers)?.1)?;
-    backup::describe(commands).await
+#[derive(serde::Deserialize)]
+pub(super) struct HostingQuery {
+    room: Option<String>,
+}
+
+pub(super) async fn describe(
+    State(domain): State<Domain>,
+    Query(query): Query<HostingQuery>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let Some(room) = query.room else {
+        let commands = room_commands(&owner(&domain, &headers)?.1)?;
+        return backup::describe(commands).await;
+    };
+    let commands = {
+        let (_, hub) = authorized(&domain, &headers, |authority, user| {
+            authority.identity().1 == user || owns_room_backup(authority, user, &room)
+        })?;
+        room_commands(&hub)?
+    };
+    let mut description = backup::hosting_description(commands).await?;
+    description.room_ids.retain(|id| id == &room);
+    description.unavailable.retain(|entry| entry.room_id == room);
+    Ok(Json(description).into_response())
 }
 
 fn accept_installation(domain: Domain, credential: OwnCredential) -> session::AcceptInstallation {

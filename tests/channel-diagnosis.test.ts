@@ -45,6 +45,7 @@ describe("diagnosis using the current operation", () => {
   it.each([
     ["in_use", { message: "room.unopened.inUse", next: "room.unopened.closeOtherApp", topic: "manageRoom" }],
     ["ambiguous", { message: "room.unopened.ambiguous", next: "room.unopened.moveCopies", topic: "manageRoom" }],
+    ["installation_mismatch", { message: "room.unopened.installationMismatch", next: "room.unopened.openOrRestore", topic: "manageRoom" }],
     ["unsupported_version", { message: "channel.error.unsupportedStorageVersion", topic: "storage" }],
     ["unreadable", { message: "room.unopened.unreadable", topic: "storage" }],
   ] as const)("diagnoses the room-open reason %s", (failure, diagnosis) => {

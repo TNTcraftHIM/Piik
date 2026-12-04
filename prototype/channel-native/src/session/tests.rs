@@ -1886,13 +1886,12 @@ async fn check_hosting_description_file_failures(hosted_service: bool) -> Result
     }, &mut socket).await?;
     let description = serde_json::to_value(session.hosting_description().unwrap())?;
     assert_eq!(description["roomIds"], json!(["offline"]));
-    let mut expected = vec![
-        json!({"roomId": "target", "reason": "in_use"}),
-        json!({"roomId": "duplicate", "reason": "ambiguous"}),
-    ];
+    // The description lists its recorded reasons by room.
+    let mut expected = vec![json!({"roomId": "duplicate", "reason": "ambiguous"})];
     if hosted_service {
         expected.push(json!({"roomId": "foreign", "reason": "ambiguous"}));
     }
+    expected.push(json!({"roomId": "target", "reason": "in_use"}));
     assert_eq!(description["unavailable"], json!(expected));
 
     let admitted = state.clone();
