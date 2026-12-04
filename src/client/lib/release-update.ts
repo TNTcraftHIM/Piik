@@ -1,4 +1,4 @@
-import { anySignal, BrowserUpdateRequired } from "./abort-signal";
+import { anySignal } from "./abort-signal";
 import compare from "semver/functions/compare";
 import major from "semver/functions/major";
 import valid from "semver/functions/valid";
@@ -62,7 +62,7 @@ function packageDownloadURL(release: PublishedRelease, assets: unknown, target?:
 export async function readReleaseMetadata(response: Response): Promise<unknown> {
   if (response.ok) return response.json();
   await response.body?.cancel();
-  return null;
+  throw new Error(`Release provider returned HTTP ${response.status}`);
 }
 
 export function parseReleaseMetadata(value: unknown, packageTarget?: string): PublishedRelease | null {
@@ -146,17 +146,12 @@ export async function checkReleaseUpdate(
     { url: options.mirrorAPIURL ?? (options.apiURL ? undefined : options.release
       ? `${MIRROR_RELEASE_API_URL}/tags/${encodeURIComponent(options.release.version)}` : MIRROR_RELEASE_API_URL), mirror: true },
   ];
+  let failure: unknown;
   for (const source of sources) {
     if (options.signal?.aborted) return null;
     if (!source.url) continue;
     const controller = new AbortController();
-    let signal: AbortSignal;
-    try {
-      signal = options.signal ? anySignal([options.signal, controller.signal]) : controller.signal;
-    } catch (error) {
-      if (error instanceof BrowserUpdateRequired) return null;
-      throw error;
-    }
+    const signal = options.signal ? anySignal([options.signal, controller.signal]) : controller.signal;
     const timer = globalThis.setTimeout(() => controller.abort(), options.timeoutMs ?? 3_000);
     try {
       const endpoint = new URL(source.url);
@@ -189,11 +184,15 @@ export async function checkReleaseUpdate(
           break;
         }
       }
-    } catch {
+    } catch (error) {
       // A blocked, timed-out or malformed provider leaves the next source usable.
+      if (options.signal?.aborted) return null;
+      failure = error;
     } finally {
       globalThis.clearTimeout(timer);
     }
   }
+  // A lookup no provider answered is not "nothing newer": its caller keeps what it knew.
+  if (failure) throw failure;
   return null;
 }

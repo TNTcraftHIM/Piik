@@ -209,7 +209,7 @@ describe("App release update notice", () => {
     await expect(checkReleaseUpdate({ version: "development", revision: "development" })).resolves.toBeNull();
     await expect(checkReleaseUpdate({ version: "v1.1.0", revision: currentRevision }, {
       fetchImpl: vi.fn<typeof fetch>(async () => new Response("offline", { status: 503 })),
-    })).resolves.toBeNull();
+    })).rejects.toThrow("HTTP 503");
   });
 
   it("uses source provenance and stable precedence when GitHub is unavailable", async () => {
@@ -293,7 +293,7 @@ describe("App release update notice", () => {
     await expect(checkReleaseUpdate(current, { fetchImpl })).resolves.toMatchObject({ version: "v1.10.0" });
     fetchImpl.mockImplementation(async (input) => String(input) === DEFAULT_RELEASE_API_URL
       ? new Response(null, { status: 503 }) : Response.json(Array.from({ length: 100 }, () => mirrorReleases[1])));
-    await expect(checkReleaseUpdate(current, { fetchImpl })).resolves.toBeNull();
+    await expect(checkReleaseUpdate(current, { fetchImpl })).rejects.toThrow("HTTP 503");
   });
 
   it("does not query a mirror after a usable primary result, or accept ambiguous provenance", async () => {
