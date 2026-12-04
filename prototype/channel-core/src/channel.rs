@@ -34,8 +34,7 @@ pub struct Channel {
     repairs: Repairs,
     input_registrations: BTreeMap<Uuid, Vec<crate::input::InputRegistration>>,
     ice_servers: Vec<Value>,
-    pub(crate) service_endpoint: Option<crate::host::ServiceEndpoint>,
-    pub(crate) service_kinds: crate::host::TransitKinds,
+    pub(crate) service_transit: Option<crate::host::ServiceTransit>,
 }
 
 pub(crate) enum ConversationDelivery {
@@ -193,8 +192,7 @@ impl Channel {
             repairs: BTreeMap::new(),
             input_registrations: BTreeMap::new(),
             ice_servers,
-            service_endpoint: None,
-            service_kinds: Default::default(),
+            service_transit: None,
         }
     }
 
@@ -405,7 +403,7 @@ impl Channel {
                 .remote
                 .iter()
                 .filter(|(_, room)| {
-                    let scope = room.planning_sessions(self.service_endpoint, None);
+                    let scope = room.planning_sessions(self.service_transit.map(|offer| offer.endpoint), None);
                     scope.contains(&session_id)
                         && scope.contains(&peer)
                         && (confirmed_peer.is_some()
@@ -466,7 +464,8 @@ impl Channel {
 
     pub(crate) fn reconcile(&mut self, now: u64) {
         let endpoints = self.identity.endpoints();
-        self.service_endpoint = self.service_endpoint.filter(|service| {
+        self.service_transit = self.service_transit.filter(|offer| {
+            let service = offer.endpoint;
             self.identity
                 .sessions
                 .get(&service.session_id)
@@ -474,7 +473,7 @@ impl Channel {
         });
         let transports = &self.transports;
         for room in self.remote.values_mut() {
-            room.prune_projection(&endpoints, self.service_endpoint, |pair| transports.has_pair(pair));
+            room.prune_projection(&endpoints, self.service_transit.map(|offer| offer.endpoint), |pair| transports.has_pair(pair));
         }
         self.reconcile_transports(&endpoints, now);
     }
@@ -1030,10 +1029,7 @@ impl Channel {
             self.hosting_mode,
             self.identity.owner_id,
             endpoints,
-            self.service_endpoint.map(|endpoint| crate::host::ServiceTransit {
-                endpoint,
-                kinds: self.service_kinds,
-            }),
+            self.service_transit,
             self.transports.confirmed_pairs(&self.identity),
             self.transports.disconnected_pairs(&self.identity),
             action,
@@ -1327,8 +1323,10 @@ impl Channel {
             return Err("invalid_room_projection");
         }
         // The room nominates relays inside its existing participant and service grants.
-        let relay_scope = RemoteRoom::projected_sessions(binding, projection, self.service_endpoint, None);
-        let service = self.service_endpoint
+        let service_endpoint = self.service_transit.map(|offer| offer.endpoint);
+        let service_kinds = self.service_transit.map(|offer| offer.kinds).unwrap_or_default();
+        let relay_scope = RemoteRoom::projected_sessions(binding, projection, service_endpoint, None);
+        let service = service_endpoint
             .filter(|_| projection.allow_service_relay)
             .map(|service| service.session_id);
         if projection.relay_session_ids.len() > sessions
@@ -1396,15 +1394,15 @@ impl Channel {
             if view.file_availability.is_some() && !(ordinary && view.reading)
                 || view.transit_endpoint.is_some_and(|endpoint| {
                     !projection.allow_service_relay
-                        || Some(endpoint) != self.service_endpoint
-                        || view.transits_bytes() && !self.service_kinds.files
+                        || Some(endpoint) != service_endpoint
+                        || view.transits_bytes() && !service_kinds.files
                 })
             {
                 return Err("invalid_room_projection");
             }
             if !endpoints.contains_key(recipient)
                 || view.transit_endpoint.is_some()
-                    && (Some(*recipient) != self.service_endpoint.map(|service| service.session_id)
+                    && (Some(*recipient) != service_endpoint.map(|service| service.session_id)
                         || !(projection.flows.iter().any(|flow| {
                                 flow.sender == *recipient || flow.receiver == *recipient
                             })
@@ -1650,13 +1648,13 @@ impl Channel {
                 && (participant(&flow.receiver) || transit(flow.receiver))
                 && (!(transit(flow.sender) || transit(flow.receiver))
                     || publications.get(&flow.publication_id)
-                        .is_some_and(|publication| self.service_kinds.media(publication.kind)))
+                        .is_some_and(|publication| service_kinds.media(publication.kind)))
         })?;
         if !projection.frontiers_valid(sessions, &relay_scope) {
             return Err("invalid_room_projection");
         }
         let room = self.remote.get_mut(id).unwrap();
-        let previous_scope = room.planning_sessions(self.service_endpoint, None);
+        let previous_scope = room.planning_sessions(service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
         let unchanged_projection = room.apply_output(output.revision, output.projection);
         // A room can project a lease after another activity exhausted this edge.
@@ -1679,7 +1677,8 @@ impl Channel {
         });
         // A room output can grant access to an already confirmed pair in another room.
         // A suspended planning scope likewise becomes visible on its covering output.
-        let current_scope = self.remote[id].planning_sessions(self.service_endpoint, None);
+        let current_scope = self.remote[id]
+            .planning_sessions(self.service_transit.map(|offer| offer.endpoint), None);
         let previous_pairs = confirmed.iter().copied()
             .filter(|(a, b)| previous_scope.contains(a) && previous_scope.contains(b));
         let current_pairs = self.transports.confirmed_pairs(&self.identity)
@@ -1727,7 +1726,7 @@ impl Channel {
 
     fn service_relay(&self, enabled: bool) -> crate::wire::ServiceRelay {
         crate::wire::ServiceRelay {
-            available: self.service_endpoint.is_some(),
+            available: self.service_transit.is_some(),
             enabled,
         }
     }
@@ -1788,7 +1787,7 @@ impl Channel {
                 })
             })
             .transpose()?;
-        let mut scope = room.planning_sessions(self.service_endpoint, None);
+        let mut scope = room.planning_sessions(self.service_transit.map(|offer| offer.endpoint), None);
         // A confirmed physical pair can outlive either current signaling socket.
         let confirmed: BTreeSet<_> = self
             .transports
