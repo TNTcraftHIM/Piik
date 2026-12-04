@@ -107,7 +107,7 @@ test("background voice shortcuts send the App only the toggles it registers", as
   } finally { app.close(); }
 });
 
-test("native voice bindings yield to text and remote input in the focused page or PiP window", async () => {
+function voiceShortcutPage() {
   const surface = () => {
     const view = Object.assign(new EventTarget(), { HTMLIFrameElement: class {} });
     const doc = Object.assign(new EventTarget(), { nodeType: 9, defaultView: view, hasFocus: () => !!doc.activeElement,
@@ -121,44 +121,38 @@ test("native voice bindings yield to text and remote input in the focused page o
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = Object.assign(new EventTarget(), { nodeType: 1, tagName: "DIV", ownerDocument: page.document });
   const root = createRoot(container as unknown as HTMLElement);
+  return { page, panel, pip, root };
+}
+
+async function replyToVoiceRegistration(socket: Socket, bound: boolean) {
+  const binding = (key: string) => bound ? expect.objectContaining({ key }) : null;
+  expect(socket.sent.at(-1)).toMatchObject({ type: "voice_shortcuts", enabled: true, microphone: binding("M"), listening: binding("D") });
+  await act(async () => socket.reply({ microphone: bound ? "registered" : "unbound", listening: bound ? "registered" : "unbound" }));
+}
+
+test("native voice bindings yield to text and remote input in the focused page or PiP window", async () => {
+  const { page, panel, pip, root } = voiceShortcutPage();
   const { app, socket } = await setup(true);
   let shortcuts: ReturnType<typeof useVoiceShortcuts>;
   function Dock() { shortcuts = useVoiceShortcuts("room", () => true, app.backgroundVoiceShortcuts); return null; }
-  const configured = async (bound: boolean) => {
-    const binding = (key: string) => bound ? expect.objectContaining({ key }) : null;
-    expect(socket.sent.at(-1)).toMatchObject({ type: "voice_shortcuts", enabled: true, microphone: binding("M"), listening: binding("D") });
-    await act(async () => socket.reply({ microphone: bound ? "registered" : "unbound", listening: bound ? "registered" : "unbound" }));
-  };
   try {
     await act(async () => root.render(createElement(Dock)));
     await act(async () => shortcuts.background.enable(true));
-    await configured(true);
+    await replyToVoiceRegistration(socket, true);
     for (const [view, selector] of [[page, "textarea"], [panel, ".lr-remote-input-surface"]] as const) {
       if (view === panel) { pip.window = panel; await act(async () => pip.dispatchEvent(new Event("enter"))); }
       view.document.activeElement = { nodeType: 1, closest: selectors => selectors.split(", ").includes(selector) };
       await act(async () => view.dispatchEvent(new Event("focus")));
-      await configured(false);
+      await replyToVoiceRegistration(socket, false);
       view.document.activeElement = null;
       await act(async () => view.dispatchEvent(new Event("blur")));
-      await configured(true);
+      await replyToVoiceRegistration(socket, true);
     }
   } finally { await act(async () => root.unmount()); app.close(); }
 });
 
 test("native voice registration owns pending and active chords across dock targets", async () => {
-  const surface = () => {
-    const view = Object.assign(new EventTarget(), { HTMLIFrameElement: class {} });
-    const doc = Object.assign(new EventTarget(), { nodeType: 9, defaultView: view, hasFocus: () => !!doc.activeElement,
-      activeElement: null as { nodeType: number; closest(selector: string): boolean } | null });
-    return Object.assign(view, { document: doc });
-  };
-  const page = surface(), panel = surface();
-  const pip = Object.assign(new EventTarget(), { window: null as typeof panel | null });
-  Object.assign(page, { top: page, isSecureContext: true, documentPictureInPicture: pip });
-  vi.stubGlobal("window", page); vi.stubGlobal("document", page.document);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const container = Object.assign(new EventTarget(), { nodeType: 1, tagName: "DIV", ownerDocument: page.document });
-  const root = createRoot(container as unknown as HTMLElement);
+  const { page, root } = voiceShortcutPage();
   const { app, socket } = await setup(true, true);
   let shortcuts: ReturnType<typeof useVoiceShortcuts>;
   const toggles = vi.fn();
@@ -166,11 +160,6 @@ test("native voice registration owns pending and active chords across dock targe
     shortcuts = useVoiceShortcuts(room, action => { toggles(room, action); return true; }, app.backgroundVoiceShortcuts);
     return null;
   }
-  const configured = async (bound: boolean) => {
-    const binding = (key: string) => bound ? expect.objectContaining({ key }) : null;
-    expect(socket.sent.at(-1)).toMatchObject({ type: "voice_shortcuts", enabled: true, microphone: binding("M"), listening: binding("D") });
-    await act(async () => socket.reply({ microphone: bound ? "registered" : "unbound", listening: bound ? "registered" : "unbound" }));
-  };
   const keydown = () => {
     const event = Object.assign(new Event("keydown", { cancelable: true }), {
       key: "M", ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, getModifierState: () => false,
@@ -182,7 +171,7 @@ test("native voice registration owns pending and active chords across dock targe
     await act(async () => root.render(createElement(Dock, { room: "first" })));
     await act(async () => shortcuts.background.enable(true));
     keydown();
-    await configured(true);
+    await replyToVoiceRegistration(socket, true);
     native();
     keydown();
     expect(toggles.mock.calls).toEqual([["first", "microphone"]]);
@@ -190,7 +179,7 @@ test("native voice registration owns pending and active chords across dock targe
     await act(async () => root.render(createElement(Dock, { room: "second" })));
     keydown();
     native();
-    await configured(true);
+    await replyToVoiceRegistration(socket, true);
     native();
     keydown();
     expect(toggles.mock.calls).toEqual([["first", "microphone"], ["second", "microphone"]]);
@@ -199,7 +188,7 @@ test("native voice registration owns pending and active chords across dock targe
     await act(async () => page.dispatchEvent(new Event("focus")));
     native();
     expect(toggles).toHaveBeenCalledTimes(2);
-    await configured(false);
+    await replyToVoiceRegistration(socket, false);
     page.document.activeElement = null;
     await act(async () => page.dispatchEvent(new Event("blur")));
     await act(async () => socket.reply({ microphone: "unavailable", listening: "registered" }));

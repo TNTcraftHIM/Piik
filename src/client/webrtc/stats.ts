@@ -410,14 +410,14 @@ function linkedMediaCodec(
     transport !== null &&
     stringValue(codec, "transportId") === transport.id &&
     mimeType !== null &&
-    new RegExp(`^${kind}\\/[A-Za-z0-9.+-]{1,32}$`, "i").test(mimeType)
+    new RegExp(`^${kind}\\/[A-Za-z0-9.+-]+$`, "i").test(mimeType)
     ? codec
     : null;
 }
 
 function scalabilityModeValue(media: StatsRecord | null): string | null {
   const value = stringValue(media, "scalabilityMode");
-  return value && /^[A-Za-z0-9_-]{1,32}$/.test(value) ? value : null;
+  return value && /^[A-Za-z0-9_-]+$/.test(value) ? value : null;
 }
 
 export async function collectConnectionMetrics(

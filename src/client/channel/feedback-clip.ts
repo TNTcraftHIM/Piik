@@ -3,7 +3,7 @@ import { z } from "zod";
 export const FEEDBACK_CLIP_MAX_BYTES = 256 * 1024;
 export const FEEDBACK_CLIP_MAX_DURATION = 3;
 export const feedbackClipSchema = z.object({
-  name: z.string().min(1).max(128),
+  name: z.string().min(1),
   data: z.string().min(4).max(Math.ceil(FEEDBACK_CLIP_MAX_BYTES / 3) * 4)
     .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/)
     .refine(data => data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0) <= FEEDBACK_CLIP_MAX_BYTES),
@@ -31,5 +31,5 @@ export async function validateCustomFeedbackClip(file: File): Promise<FeedbackCl
   }
   catch { throw new Error("feedback_clip_invalid"); }
   checkFeedbackDuration(decoded);
-  return { name: file.name.slice(0, 128) || "Audio", data: btoa(Array.from(new Uint8Array(bytes), byte => String.fromCharCode(byte)).join("")) };
+  return { name: file.name || "Audio", data: btoa(Array.from(new Uint8Array(bytes), byte => String.fromCharCode(byte)).join("")) };
 }

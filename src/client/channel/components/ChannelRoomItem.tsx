@@ -54,7 +54,7 @@ export function ChannelRoomItem({ room, selected, voice = false, sharing = false
         </span>}
       </button>
     </Tooltip>
-    {unread && <span id={unreadId} className="c3-room-unread-label">{t("room.item.unread")}</span>}
+    {unread && <span id={unreadId} className="visually-hidden">{t("room.item.unread")}</span>}
     {!room.available && <span id={offlineId} className="visually-hidden">{offlineLabel}</span>}
     {activityLabel && <span id={activityId} className="visually-hidden">{activityLabel}</span>}
     {orderSteps ? <span className="c3-room-manage lr-embedded-actions">{orderSteps}</span> : !compact && (can(room, "read") || can(room, "manage") || can(room, "remove")) && <span className="c3-room-manage lr-embedded-actions">

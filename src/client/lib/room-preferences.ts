@@ -57,6 +57,7 @@ const roomPreferencesSchema = z.object({
   touchOnlySticks: z.boolean().default(false),
   remoteTouchMode: z.enum(["direct", "trackpad"]).default("direct"),
   remoteControlMode: remoteControlModeSchema.exclude(["off"]).default("ask"),
+  couchJumpBest: z.number().int().min(0).default(0),
 });
 export type RoomPreferences = z.infer<typeof roomPreferencesSchema>;
 let cached: { stored: string; preferences: RoomPreferences } | undefined;

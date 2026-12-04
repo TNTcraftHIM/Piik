@@ -40,9 +40,6 @@ export interface PendingPage extends PageRead {
 /** A complete writer page; the session removes `missing` before merging it. */
 export interface CompletedPage { readonly missing: number[]; readonly page: PendingPage; readonly rows: ChannelMessage[]; readonly current: ChannelMessage[]; readonly end: HistoryPage }
 
-// Bounds live reactions retained while one history page is loading.
-const pageChangeLimit = 100;
-
 function withReactionSnapshot(message: ChannelMessage, snapshot: MessageReactionSnapshot): ChannelMessage {
   return { ...message, reactions: { revision: snapshot.revision, counts: snapshot.counts } };
 }
@@ -113,7 +110,6 @@ export class RoomHistory {
     return removed;
   }
 
-  /** Applies a reaction snapshot; cancels a page that cannot retain another change. */
   applyReactions(bindingId: string, snapshot: MessageReactionSnapshot): void {
     const project = (messages: ChannelMessage[]) => {
       const index = messages.findIndex(message => message.id === snapshot.messageId && message.seq === snapshot.messageSeq);
@@ -125,8 +121,7 @@ export class RoomHistory {
       page.window = project(page.window);
       if (page.before === undefined || snapshot.messageSeq < page.before) {
         const previous = page.reactions.get(snapshot.messageSeq);
-        if (!previous && page.reactions.size + page.edits.size >= pageChangeLimit) page.controller.abort(new Error("incomplete_history"));
-        else if (!previous || previous.revision < snapshot.revision) page.reactions.set(snapshot.messageSeq, snapshot);
+        if (!previous || previous.revision < snapshot.revision) page.reactions.set(snapshot.messageSeq, snapshot);
       }
     }
     if (this.window) this.window = project(this.window);
@@ -140,8 +135,7 @@ export class RoomHistory {
       page.window = project(page.window);
       if (page.refresh) page.refresh.window = project(page.refresh.window);
       const previous = page.edits.get(edit.messageSeq);
-      if (!previous && page.edits.size + page.reactions.size >= pageChangeLimit) page.controller.abort(new Error("incomplete_history"));
-      else if (!previous || previous.editedAt < edit.editedAt) page.edits.set(edit.messageSeq, edit);
+      if (!previous || previous.editedAt < edit.editedAt) page.edits.set(edit.messageSeq, edit);
     }
     if (this.window) this.window = project(this.window);
   }

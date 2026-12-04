@@ -90,7 +90,7 @@ During replacement the activity releases its old use after delivery on the
 new path is confirmed. The transport adapter owns the sockets used by Native
 preparation.
 
-The channel opens the pairs selected by room demand and sparse standby.
+The current implementation opens the pairs selected by room demand and sparse standby.
 Native UDP preparation requires support at both connected endpoints and the
 configured STUN servers. The adapter schedules preparation against its local
 resources. Each attempt keeps its current signaling sockets and recovery
@@ -127,7 +127,7 @@ own use. Leaving a room releases its standby interest. Losing a room grant
 retires the flows that require it. The pool keeps useful standby edges and
 closes a pair when its last use ends.
 
-In each channel or room scope, standby tries each endpoint's two ring
+In the current implementation, channel and room standby try each endpoint's two ring
 neighbors and, after a failure, the next endpoint in that direction. DFS components
 and low-link information identify useful sparse links. Business repair can try
 other eligible pairs outside that window. The room publishes eligible forwarding
@@ -170,8 +170,9 @@ provide separate controls for application importance, reliability and ordering.
 ## Contribution Budget
 
 One personal **Forwarding limit** applies independently to files, room voice
-and shared screens (including source audio). Auto (`-1`) uses the fanout
-assigned by the room planner within its existing limits. Off (`0`) withdraws
+and shared screens (including source audio). Auto (`-1`) leaves the number to the program.
+The current count-based planner starts at the room's configured default,
+initially two. Off (`0`) withdraws
 third-party business forwarding. A positive value limits distinct downstream peers
 for **each kind**. The baseline accounts for the peers of a Browser page or
 App runtime across the rooms it serves. When the user lowers this limit, the
@@ -197,7 +198,8 @@ transfers and contributions keep their own limits.
 For sending endpoint $v$ and kind $k$, let $R_{v,k}$ be the set of distinct
 downstream endpoint IDs in proposed third-party forwarding assignments across
 its rooms in one snapshot. This includes assignments in preparation.
-With personal limit $L$, the admitted set $D_{v,k}$ satisfies
+In the current implementation, with personal limit $L$, the admitted set
+$D_{v,k}$ satisfies
 $D_{v,k}\subseteq R_{v,k}$ and $|D_{v,k}|=\min(L,|R_{v,k}|)$. Auto removes
 that personal cap. Existing requests retain priority for available slots.
 Two screen flows to the same peer use one screen slot and produce two streams.
@@ -229,15 +231,21 @@ uses a file slot. Both channel modes use the same holder-to-reader path.
 The thumbnail follows its message through the room history.
 [Attachment availability](./server-hosting-plan.md#what-an-attachment-card-promises)
 
-The three kinds share the real uplink. Count each outgoing copy when evaluating
-a path. WebRTC handles congestion for live media. File delivery follows transport
-backpressure. Auto can try an additional downstream when needed and keep the
-old path through preparation. A single candidate pair's estimated send rate
-describes that path. The manual count promises a limit on fanout. It creates
-no per-user bitrate ceiling or guarantee. A participant experiencing contention
-can end the expensive activity. The channel never selects a different business
-to stop on their behalf.
+The design for automatic admission uses the sending runtime's concurrent
+outgoing rate and the highest aggregate rate it has sustained. Count each
+actual outgoing copy once, including the sender's own traffic. Two rooms
+can request the same remaining capacity, so the sender admits their grants
+together. A real request can start while capacity is unknown. An observed
+rate describes the load carried under those conditions. A single pair's
+estimate describes that path. A report field is added with the placement
+or admission decision that consumes it.
 [WebRTC path estimates](https://www.w3.org/TR/webrtc-stats/#dom-rtcicecandidatepairstats-availableoutgoingbitrate)
+
+The room prefers placements that protect live media when assigning file
+work. WebRTC controls media sending rates and file writes follow transport
+backpressure. Check a file transfer beside a live picture on one constrained
+uplink before adding any pacing at the file sender. A participant experiencing
+contention chooses which activity to end.
 
 Stopping a publication ends that source for its viewers. Closing playback
 releases that subscription. Explicitly ending screen assistance withdraws the
@@ -347,9 +355,13 @@ Pool maintenance aims for reachability and alternate paths. When eligible
 peers lie in different components, try a pair across the gap. When removing
 one relay would separate peers the channel wants to protect, try a pair
 between the components produced by removing it. Reuse an existing permitted
-connection before dialing. Recompute on confirmation and stop once the
-groups have the requested connectivity. Within a room apply the same check
-to its authorized subgraph. A shortcut through a lobby-only peer can help
+connection before dialing. Within a room apply the same check
+to its authorized subgraph. After these needs are met, the pool is to fill
+remaining reachable pairs gradually while idle, keeping one physical link
+per pair across uses. A business connection can stay as standby when its
+last flow ends. Both endpoints must be able to sustain it. The resource
+signal for pausing growth or releasing standby remains to be established.
+A shortcut through a lobby-only peer can help
 coordinate a connection while room content still requires an in-room path.
 
 This is a connectivity augmentation problem. A depth-first traversal using

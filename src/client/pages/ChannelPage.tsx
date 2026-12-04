@@ -484,9 +484,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const joined = myVoice.some(value => value.roomId === roomId);
   // A join reports here, not in a slot: membership arrives before the join settles and the slot moves with the room tool.
   const voiceJoin = useSettingsAction(true, JSON.stringify([state?.channel.id, sessionId, roomId]));
-  const joinVoice = room && can(room, "read") && (!joined || busy("voice", roomId) || voiceJoin.error) ? <ChannelJoinVoice tonal joined={joined && !busy("voice", roomId)}
+  const joinVoice = room && can(room, "read") && (!joined || busy("voice", roomId) || voiceJoin.error) ? <ChannelJoinVoice joined={joined && !busy("voice", roomId)}
     disabled={joined || !connected || !room.available} busy={busy("voice", roomId)}
-    error={voiceJoin.error} onJoin={listenOnly => { void voiceJoin.run(() => channel.joinVoice(roomId, listenOnly, false), () => setVoiceFocus(roomId)); }} /> : null;
+    error={voiceJoin.error} onJoin={() => { void voiceJoin.run(() => channel.joinVoice(roomId, false, false), () => setVoiceFocus(roomId)); }} /> : null;
   const nameOfRoom = (id: string) => rooms.find(value => value.id === id)?.name ?? id;
   const nameOfUser = (id: string) => memberName(id, state?.users.find(value => value.id === id)?.name);
   const voiceStreams = useVoicePlayback(state, sessionId, streams);

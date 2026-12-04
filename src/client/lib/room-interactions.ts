@@ -6,12 +6,8 @@ import { identityHash } from "./identity-hash";
 import { CHAT_OVERLAY_DEFAULTS, readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "./room-preferences";
 import { z } from "zod";
 
-const contentTargetSchema = z.union([
-  z.object({ messageSeq: z.number().int().positive(), messageId: z.string().min(1) }).strict(),
-  z.object({ publicationId: z.string().min(1).max(128) }).strict(),
-]);
 const contentReactionSchema = z.object({ kind: z.literal("reaction"), reaction: z.enum(REACTION_IDS) }).strict();
-export type ContentReactionTarget = z.infer<typeof contentTargetSchema>;
+export type ContentReactionTarget = { messageSeq: number; messageId: string } | { publicationId: string };
 
 export interface RoomInteraction {
   type: "room-interaction";
@@ -142,7 +138,7 @@ export class RoomInteractionSession {
     if (!this.state.ready) return;
     const payload = (event.contentTarget ? contentReactionSchema : interactionPayloadSchema).safeParse(event.payload);
     // Unsupported decoration is not a signaling failure or a send confirmation.
-    if (!payload.success || event.contentTarget && !contentTargetSchema.safeParse(event.contentTarget).success) return;
+    if (!payload.success) return;
     this.accept({ ...event, payload: payload.data });
   }
 

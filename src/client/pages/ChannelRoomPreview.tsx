@@ -35,7 +35,7 @@ const mpdTracks: WatchMpdChoice[] = [{ candidate: {"id":"10000000-0000-4000-8000
 const watchSamples = [
   ["off", "关闭", "Off"], ["owner", "分享者", "Sharer"], ["viewer", "观看者", "Viewer"],
   ["available", "尚未加入", "Available"], ["blocked", "等待手动播放", "Playback blocked"],
-  ["first-load", "首次加载", "First load"], ["buffering", "播放中缓冲", "Buffering after playback"],
+  ["first-load", "首次加载", "First load"], ["peer-wait", "等待成员连接", "Waiting for a peer"], ["buffering", "播放中缓冲", "Buffering after playback"],
   ["local-seek", "本地进度偏移", "Local seek"],
   ["native-owner", "同步网页里的视频", "Sync video on its webpage"], ["native-viewer", "观看网页视频", "Watch webpage video"],
   ["native-owner-thumbnail", "原网页与共享画面", "Original page and shared screen"],
@@ -52,7 +52,7 @@ function sampleWatch(mode: string): WatchActivity | null {
     source: website ? { kind: "website", url: "https://video.example/watch/evening?private=not-in-title" }
       : { kind: "media", url: live ? "https://media.example/live.m3u8?private=not-in-title" : "https://media.example/evening.mp4?private=not-in-title" },
     playback: { timeline: live ? "program" : "media", position: live ? sampleProgramStart + (mode === "live-expired" ? -120 : mode === "live-ended" ? 120 : 100) : native ? 42 : 0,
-      paused: mode !== "local-seek", rate: 1, anchorTime: 0 } };
+      paused: mode !== "local-seek" && mode !== "peer-wait", rate: 1, anchorTime: 0 } };
 }
 const previewAppDiscovery: AppDiscovery = {
   health: async () => null, connect: async () => null, compatibilityIssue: () => null,
@@ -114,7 +114,10 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       ? { ...activity, source: { kind: "website", url: "https://video.example/watch/evening?private=not-in-title" } } : activity;
   });
   const [watchPlayers, setWatchPlayers] = useState(new Map<string, WatchPlayer>());
-  const [receiveMode, setReceiveMode] = useState<"direct" | "peer">("direct");
+  // watch=peer-wait holds a viewer on a peer that has not connected yet: the wait a round can be played in.
+  const peerWait = watchMode === "peer-wait", firstLoad = watchMode === "first-load" || peerWait;
+  const [joinedMode, setReceiveMode] = useState<"direct" | "peer">("direct");
+  const receiveMode = peerWait ? "peer" : joinedMode;
   const [forwarding, setForwarding] = useState(query.has("forward"));
   const samplePreview = useRef<{ roomId: string; media: HTMLVideoMedia; mediaUrl?: string } | undefined>(undefined);
   const publishedPreview = useRef<{ activityId: string; media: HTMLVideoMedia } | undefined>(undefined);
@@ -279,8 +282,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       ? new URL("../../../tests/fixtures/indexed-av1.mp4", import.meta.url).href
       : "data:video/webm;base64,");
     if (!prepared) media.video.muted = true;
-    if (watchMode === "first-load") { media.video.removeAttribute("src"); media.video.srcObject = new MediaStream(); }
-    if (!recorded && watchMode !== "first-load") { media.video.removeAttribute("src"); media.video.srcObject = stream; }
+    if (firstLoad) { media.video.removeAttribute("src"); media.video.srcObject = new MediaStream(); }
+    if (!recorded && !firstLoad) { media.video.removeAttribute("src"); media.video.srcObject = stream; }
     let pageState = { position: 42, volume: 0.35, muted: true, paused: true, rate: 1, duration: 240, readyState: 4, ended: false, buffered: [[0, 60]] as [number, number][] };
     const listeners = new Set<(event: WatchMediaEvent) => void>();
     const page = new AppPageMedia({ id: "sample-watch-page", selectedCandidateId: "sample-watch-video", read: async () => pageState, patch: async patch => {
@@ -317,10 +320,10 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       });
     }
     if (liveMedia || native) { player.calibrate(0, performance.now()); player.update(watchActivity.playback); }
-    if (watchMode !== "first-load") void player.ready(new AbortController().signal).catch(() => {});
+    if (!firstLoad) void player.ready(new AbortController().signal).catch(() => {});
     player.blockedReason = watchMode === "blocked" ? "autoplay" : watchMode === "local-seek" ? "local-seek" : null;
     if (watchMode === "website-failed") player.error = "watch_media_failed";
-    if (!recorded && !native && watchMode !== "first-load")
+    if (!recorded && !native && !firstLoad)
       void media.ready(new AbortController().signal).then(() => media.video.play()).catch(() => {});
     setWatchPlayers(new Map([[watchActivity.id, player]]));
     return () => {
@@ -367,7 +370,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         inputFlowId: query.has("udp-preparing") || hasSamplePeer && picturePeer !== "sharer" ? "forwarded-input" : null }] }] : sample.channel.state!.pairs,
     watchActivities: watchActivity ? [{ ...watchActivity, viewerSessionIds: watchViewerSessionIds, ...(forwarding ? { byteSource: { sessionId: "sample-ada-session", resourceId: "sample-resource", format: "file" as const } } : {}) }] : [],
     watchSubscriptions: watchActivity && watchMode !== "available" ? [{ id: watchActivity.id, mode: receiveMode }] : [],
-    watchBytes: [],
+    watchBytes: peerWait && watchActivity ? [{ roomId: watchActivity.roomId, activityId: watchActivity.id, upstream: null, downstream: [], receiving: true,
+      source: { sessionId: "sample-ada-session", resourceId: "sample-resource", format: "file" as const } }] : [],
   };
   let messagesByRoom = emptyChat ? { ...sample.channel.messagesByRoom,
     friday: sample.channel.messagesByRoom.friday.filter(message => message.seq > 2) } : sample.channel.messagesByRoom;

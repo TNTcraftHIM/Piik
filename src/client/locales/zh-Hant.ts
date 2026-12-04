@@ -4,6 +4,7 @@ export const zhHant = {
   "waitingGame.play": "玩一下",
   "waitingGame.jump": "點一下或按空白鍵跳",
   "waitingGame.score": "跳過 {count} 個",
+  "waitingGame.best": "最高 {count}",
   "waitingGame.retry": "再玩一次",
   "waitingGame.close": "結束遊戲",
   "room.create.reviewResult": "查看建房結果",

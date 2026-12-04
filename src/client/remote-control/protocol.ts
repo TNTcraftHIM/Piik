@@ -36,7 +36,7 @@ export const remoteInputStateSchema = z.object({
   intent: z.string().regex(/^[0-9a-f]{32}$/).optional(),
   // A future diagnostic has no local copy, but differs from a reply with no reason.
   reason: z.enum(["password", "retry", "busy", "gamepad"]).or(z.string().min(1).transform(() => null)).optional(),
-  capabilities: z.array(z.string().min(1).max(32)).max(16).optional(),
+  capabilities: z.array(z.string().min(1)).optional(),
   inputFailed: z.boolean().optional(),
 });
 export type RemoteInputState = z.infer<typeof remoteInputStateSchema>;

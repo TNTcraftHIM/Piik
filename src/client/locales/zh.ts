@@ -3,6 +3,7 @@ export const zh = {
   "waitingGame.play": "玩一会儿",
   "waitingGame.jump": "点一下或按空格跳",
   "waitingGame.score": "越过 {count} 个",
+  "waitingGame.best": "最高 {count}",
   "waitingGame.retry": "再来一局",
   "waitingGame.close": "结束游戏",
   "room.create.reviewResult": "查看建房结果",

@@ -79,7 +79,7 @@ Whether that ordering improves playback requires matched trials.
 | Question | Evidence needed |
 | --- | --- |
 | Which pairs to try | Compare existing standby pairs with a targeted spare to an eligible parent. An idle pair supplies RTT. Its capacity still needs a loaded observation. |
-| When to try another child | Observe unmet demand and a healthy incumbent at the current fanout. Compare sender and receiver measurements before and after admission, including effects on siblings. Remembering capacity across days requires evidence that it repeats. |
+| How well automatic admission serves real demand | Compare the estimated load with delivery at the new receiver and at existing siblings under the same workload. |
 | Which path is impaired | A shared loss of cadence can start an investigation. Source capture, parent ingress or egress, and a shared access network can all affect siblings. Comparing paths requires matching layers, intervals and frame-rate intent. |
 | When to repair | Measure viewer delay after silent parent failure and how long an untreated stall lasts. Source-frame counters proposed for detection are unavailable on some runtimes. A static screen can legitimately produce no new frames. |
 | How much depth costs | Compare the delay and encoding cost of an extra hop against the coverage it affords. A direct voice mesh increases speaker upload. Browser relay measurements below cover Opus re-encoding on loopback. |

@@ -15,6 +15,9 @@ it("accepts numeric gate sizes and rejects malformed sources", () => {
 
 it.each(["Chrome", "shaper"])("cleans local pool startup after %s fails", async phase => {
   const { createServer } = await import("node:http");
+  const { createSocket } = await import("node:dgram");
+  const sockets: ReturnType<typeof createSocket>[] = [];
+  const closed = new Set<ReturnType<typeof createSocket>>();
   const servers: ReturnType<typeof createServer>[] = [];
   const cleanup = vi.fn(async (resources: { server: { close(): Promise<void> } }) => {
     await resources.server.close();
@@ -25,7 +28,16 @@ it.each(["Chrome", "shaper"])("cleans local pool startup after %s fails", async 
   } }));
   vi.doMock("node:fs/promises", () => ({ mkdir: vi.fn(), writeFile: vi.fn(), mkdtemp: async () => "fixture-profile" }));
   vi.doMock("esbuild", () => ({ build: async () => ({ outputFiles: [{ contents: Buffer.from("fixture") }] }) }));
-  vi.doMock("../scripts/browser-pool-shaper.mjs", () => ({ createPoolShaper: async () => { throw new Error("shaper startup failed"); } }));
+  vi.doMock("node:dgram", () => ({ createSocket: () => {
+    const socket = createSocket("udp4");
+    if (sockets.length) vi.spyOn(socket, "bind").mockImplementation(() => {
+      queueMicrotask(() => socket.emit("error", new Error("shaper bind failed")));
+      return socket;
+    });
+    sockets.push(socket);
+    socket.once("close", () => closed.add(socket));
+    return socket;
+  } }));
   vi.doMock("../scripts/browser-gate-harness", async () => ({
     ...await vi.importActual<typeof import("../scripts/browser-gate-harness")>("../scripts/browser-gate-harness"),
     cleanupRun: cleanup,
@@ -40,10 +52,15 @@ it.each(["Chrome", "shaper"])("cleans local pool startup after %s fails", async 
     expect(cleanup).toHaveBeenCalledOnce();
     expect(servers.every(server => !server.listening)).toBe(true);
     expect(process.exitCode).toBe(1);
+    if (phase === "shaper") {
+      expect(JSON.parse(output.mock.calls[0][0]).error).toBe("Error: shaper bind failed");
+      expect(closed).toEqual(new Set(sockets));
+    }
   } finally {
+    for (const socket of sockets) if (!closed.has(socket)) socket.close();
     for (const server of servers) if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
     process.argv = argv; process.exitCode = exitCode; output.mockRestore();
-    for (const module of ["node:http", "node:fs/promises", "esbuild", "../scripts/browser-gate-harness", "../scripts/browser-pool-shaper.mjs"]) vi.doUnmock(module);
+    for (const module of ["node:http", "node:dgram", "node:fs/promises", "esbuild", "../scripts/browser-gate-harness"]) vi.doUnmock(module);
     vi.resetModules();
   }
 });

@@ -751,6 +751,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-tiles .lr-tile.is-selected small { color: var(--control-selected-ink); }
 
 /* text inputs */
+.c3-form-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .c3-input { min-width: 0; width: 100%; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--c3-inset-radius); padding: 10px 11px; font: inherit; font-size: 13px; }
 .c3-input:focus { outline: 2px solid var(--action); outline-offset: 2px; }
 

@@ -187,3 +187,15 @@ test("a delayed live row carries edits buffered by an in-flight page", () => {
   merge(history, end([message(1)], null, 1));
   expect(history.messages?.at(-1)?.text).toBe("edited");
 });
+
+test("one pending history page merges more than one hundred ordinary live changes", () => {
+  const controller = new AbortController(), page = beginHistoryPage({replace: true}, binding, controller, []);
+  const history = new RoomHistory(() => page);
+  for (let seq = 1; seq <= 55; seq++) {
+    history.applyEdit(binding, {messageSeq: seq, messageId: message(seq).id, text: "edited", mentions: [], editedAt: 1});
+    history.applyReactions(binding, reactionSnapshot(seq, 1, {heart: 1}));
+  }
+  expect(controller.signal.aborted).toBe(false);
+  expect(merge(history, end([message(55)], null))).toBe(true);
+  expect(history.messages?.[0]).toMatchObject({seq: 55, text: "edited", reactions: {counts: {heart: 1}}});
+});

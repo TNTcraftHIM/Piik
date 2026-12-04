@@ -10,7 +10,6 @@
 .c3-identity-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .c3-identity-options .lr-chip { width: 100%; min-width: 0; padding: 8px 3px; border-radius: 12px; flex-direction: column; gap: 4px; justify-content: center; }
 .c3-identity-options .lr-chip > span { font-size: 11px; line-height: 1.25; white-space: nowrap; }
-.c3-form-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .c3-identity-upload { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 .c3-identity-upload-actions { display: contents; }
 .c3-room-picture-label { margin: 12px 0 0; font-size: 13px; }

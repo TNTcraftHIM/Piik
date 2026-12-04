@@ -964,11 +964,11 @@ At compact player sizes, omit the optional caption before shrinking the comic
 or the actual status into illegibility. The existing visibility policy suspends
 hidden captions; viewport size does not become product state.
 
-A full-size remote picture that is connecting may offer an optional, silent
-Piika game. It starts only when selected, leaves status and Stop watching in
-reach, and preserves its round while the same picture prepares its first frame.
-Playback readiness, dismissal or leaving the visible wait retires the game and
-its input listeners. It owns no connection, retry or media policy.
+A visible connection wait may offer an optional, silent Piika game. Pressing
+Piika, or Space while no other control holds the keyboard, starts a round in
+the figure's place. Status and connection actions stay in place and in reach.
+Escape or Close returns the figure to rest. Leaving that visible wait retires
+the game and its input listeners. It owns no connection, retry or media policy.
 
 ### Playful Copy Lifecycle
 

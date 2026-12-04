@@ -5,6 +5,7 @@ export const ko = {
   "waitingGame.play": "기다리며 놀기",
   "waitingGame.jump": "탭 또는 스페이스로 점프",
   "waitingGame.score": "넘은 쿠션 {count}개",
+  "waitingGame.best": "최고 {count}",
   "waitingGame.retry": "다시 하기",
   "waitingGame.close": "게임 종료",
   "room.create.reviewResult": "방 생성 결과 보기",

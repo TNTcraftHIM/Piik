@@ -5,16 +5,10 @@ import { MIN_AUDIO_BITRATE } from "./core-limits.js";
 export const VIEWER_QUALITY_EVIDENCE_INTERVAL_MS = 2_000;
 export const PERSISTENT_NATIVE_EDGE_DEGRADED_WINDOWS = 3;
 
-const opaqueIdSchema = z
-  .string()
-  .min(8)
-  .max(128)
-  .regex(/^[A-Za-z0-9_-]+$/);
-
 const chatPayloadSchema = z.object({ kind: z.literal("chat"), text: z.string() }).strict();
 const reactionPayloadSchema = z.object({ kind: z.literal("reaction"),
   reaction: z.enum(REACTION_IDS),
-  targetPeerId: opaqueIdSchema.optional() }).strict();
+  targetPeerId: z.string().optional() }).strict();
 export const interactionPayloadSchema = z.discriminatedUnion("kind", [
   chatPayloadSchema, reactionPayloadSchema,
 ]);

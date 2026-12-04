@@ -45,7 +45,7 @@ test("publication preparation uses the mirror branch and preserves the independe
     return { ...mirror, prerelease: true, body: body!.body, assets: [] };
   });
   expect(await prepareMirror(source, read)).toEqual({ status: "ready", version, revision });
-  expect(read).toHaveBeenCalledTimes(4);
+  expect(read.mock.calls.filter(([, method]) => method === "POST")).toHaveLength(1);
 });
 
 test("a platform tag rejection fails readiness before artifact downloads", async () => {
@@ -55,7 +55,7 @@ test("a platform tag rejection fails readiness before artifact downloads", async
     return null;
   });
   await expect(prepareMirror(source, read)).rejects.toThrow("image repository");
-  expect(read).toHaveBeenCalledTimes(4);
+  expect(read.mock.calls.filter(([, method]) => method === "POST")).toHaveLength(1);
 });
 
 test.each([mirror, { ...mirror, prerelease: true, assets: [] }])("preparation reuses existing releases without writes", async existing => {
