@@ -383,7 +383,7 @@ impl Channel {
                     broadcast = true;
                 }
             }
-            Command::Unpublish { .. } => {}
+            Command::Unpublish { .. } | Command::Subscribe { enabled: false, .. } => {}
             Command::Subscribe { .. }
             | Command::SetScreenDirectLimit { .. }
             | Command::SetTitle { .. }
