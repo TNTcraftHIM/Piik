@@ -221,6 +221,14 @@
   grid-area: 2 / 1;
 }
 .c3-mini-message > .c3-waiting-game ~ .c3-frame-wait { align-items: start; min-height: 2lh; padding: 0; background: none; color: var(--piik-dark-muted); text-align: center; }
+/* A phone's stage is shorter than a wait with its action on a row of its own. A narrow box sets the action beside the words, as the icon they name. */
+@container (max-width: 399px) {
+  .c3-mini-player[data-screen-wait] > .c3-mini-message { grid-template-columns: repeat(2, auto); justify-content: center; }
+  .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-waiting-game { grid-column: 1 / -1; }
+  /* The words' column is sized by the words, so a share of it as their limit would wrap them. */
+  .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-frame-wait { max-width: none; }
+  .c3-mini-player[data-screen-wait] .c3-monitor-wait-actions .lr-cap { display: none; }
+}
 /* A picture box with no picture shows the drawing of its state where it is wide enough to hold one; a smaller box keeps the glyph. */
 .c3-picture-comic { display: none; --paper: var(--piik-dark-paper); --ink: var(--piik-dark-ink); }
 @container (min-width: 400px) {
