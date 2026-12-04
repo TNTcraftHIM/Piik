@@ -123,12 +123,12 @@ working, while existing access and the room password remain.
 
 Connecting App adds supported device features. Existing rooms keep their host.
 
-On the App launcher, select the star button (**Manage sites**), then
+On the App launcher, select the star button (**My sites**), then
 **Save a site**. Enter the stable address and save it. The site appears under
 **Saved sites**. For temporary invitations, use **Open a site or invitation**.
 If a temporary address stops working, ask your friend for the latest link.
 
-To review or revoke App access, open the site’s details in **Manage sites**.
+To review or revoke App access, open the site’s details in **My sites**.
 An approved site can appear there even when it hasn’t been saved. See the
 [App reference](../../prototype/channel-server/README.md#local-app-link) for details.
 

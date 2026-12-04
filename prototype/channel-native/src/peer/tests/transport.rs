@@ -1827,6 +1827,13 @@ async fn metrics_keep_sdk_sample_clock_and_discard_retired_mid_events() -> Resul
             == second.streams[0].counters.sample_timestamp_ms
     );
     ensure!(second.streams[0].counters.age_ms >= first.streams[0].counters.age_ms);
+    pc.call(move |engine| {
+        // A newly admitted format must not relabel the previously sampled counters.
+        engine.outputs.get_mut(&output).unwrap().codec.mime_type = "audio/new-format".into();
+        Ok(())
+    }).await?;
+    let cached = pc.connection_metrics().await?;
+    ensure!(cached.streams[0].counters.codec == first.streams[0].counters.codec);
     pc.retire_output(output).await?;
     pc.call(move |engine| {
         ensure!(engine.egress_stats.is_empty());
