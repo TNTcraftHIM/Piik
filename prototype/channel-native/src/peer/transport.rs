@@ -1785,7 +1785,8 @@ impl Transport {
                 out.waiting.insert(rid);
                 return Ok(Some(packets));
             }
-            let count_video = out.kind == MediaKind::Video && !packets.is_empty();
+            let count_video = out.kind == MediaKind::Video
+                && packets.iter().any(|packet| !packet.payload.is_empty());
             for packet in packets {
                 let seq = out
                     .seq
