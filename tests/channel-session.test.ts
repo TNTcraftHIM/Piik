@@ -2903,7 +2903,6 @@ test("the microphone shortcut restores both rooms after their shared device ends
 
 test.each(["unmute", "join"])("voice shortcut cancels pending permission on %s beside a retained admitted track", async entry => {
   const { session, active } = await shortcutRooms();
-  const contexts = microphoneMixer([]);
   const retained = remoteTrack("audio");
   const late = remoteTrack("audio");
   let grant!: (stream: MediaStream) => void;
