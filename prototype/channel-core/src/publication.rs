@@ -210,6 +210,7 @@ impl Publication {
         &self,
         receivers: &BTreeSet<Uuid>,
         neighbors: &BTreeMap<Uuid, BTreeSet<Uuid>>,
+        down: &BTreeSet<(Uuid, Uuid)>,
         relays: &BTreeSet<Uuid>,
         helpers: &BTreeMap<Uuid, Uuid>,
         limits: &RelayLimits,
@@ -219,8 +220,11 @@ impl Publication {
             .iter()
             .map(|id| helpers.get(id).copied().unwrap_or(*id))
             .collect();
-        self.plan
-            .delivery_frontiers(&upstreams, neighbors, relays, helpers, limits, frontiers);
+        let mut plan = std::borrow::Cow::Borrowed(&self.plan);
+        if !down.is_empty() {
+            plan.to_mut().exclude_pairs(down);
+        }
+        plan.delivery_frontiers(&upstreams, neighbors, relays, helpers, limits, frontiers);
     }
 
     pub fn reconcile(
@@ -232,6 +236,7 @@ impl Publication {
         helpers: &BTreeMap<Uuid, Uuid>,
         limits: &RelayLimits,
         neighbors: &BTreeMap<Uuid, BTreeSet<Uuid>>,
+        available: &BTreeMap<Uuid, BTreeSet<Uuid>>,
         now: u64,
     ) {
         self.watch_order.retain(|viewer| requested.contains(viewer));
@@ -334,6 +339,7 @@ impl Publication {
         self.plan.parents = self.plan.activity_parents(
             placement_demand,
             neighbors,
+            available,
             placement_relays,
             placement_limits,
             helpers,
@@ -350,10 +356,10 @@ impl Publication {
                     .through_relay(*viewer, *helper, connected, helpers, placement_limits)
             {
                 if parents.iter().all(|(&c, &p)| confirmed(p, c))
-                    && self
-                        .branch(&parents, requested)
-                        .keys()
-                        .all(|c| self.plan.readiness(*c).is_none())
+                    && self.branch(&parents, requested).keys().all(|c| {
+                        self.plan.readiness(*c).is_none()
+                            && self.plan.confirmed_path(*c, &parents, available)
+                    })
                 {
                     self.plan.parents = parents;
                 }
@@ -472,7 +478,8 @@ impl Publication {
                 && self.switch_fits(&legs, limits, helpers)
                 && legs
                     .iter()
-                    .all(|(&receiver, leg)| confirmed(leg.flow.sender, receiver)))
+                    .all(|(&receiver, leg)| confirmed(leg.flow.sender, receiver)
+                        && (leg.replaces.is_some() || self.plan.confirmed_path(receiver, &parents, available))))
             .then_some((*viewer, Some(*helper), legs))
         });
         if let Some((root, helper, legs)) = assisted {
@@ -498,7 +505,7 @@ impl Publication {
             .shortcut_candidates(helpers, limits)
             .into_iter()
             .find(|root| {
-                confirmed(self.plan.source, *root)
+                available.get(&self.plan.source).is_some_and(|peers| peers.contains(root))
                     && !self.shortcut_incumbents.contains_key(root)
                     && self.plan.subtree(*root).iter().all(|receiver| {
                         connected.contains(receiver)
@@ -865,7 +872,7 @@ mod tests {
             (relay, BTreeSet::from([source])),
             (viewer, BTreeSet::from([incumbent])),
         ]);
-        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, 0);
+        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 0);
         for flow in publication.flows().collect::<Vec<_>>() {
             assert!(publication.flow_state(
                 flow.id,
@@ -881,18 +888,18 @@ mod tests {
         limits.overrides.insert(incumbent, 0);
 
         let mut direct = publication.clone();
-        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, 2);
+        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 2);
         let replacement = publication.flows().find(|flow| flow.receiver == viewer).unwrap();
         assert_eq!(replacement.sender, relay);
         assert!(replacement.selected && replacement.proof.is_none());
         assert!(publication.flow_state(replacement.id, viewer, relay, FlowState::Decoded, 3, &down));
         assert_eq!(publication.deadline(), Some(2 + SCREEN_PREPARE_MS));
-        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, 3);
+        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 3);
         assert_eq!(publication.deadline(), None);
 
         neighbors.get_mut(&source).unwrap().insert(viewer);
         neighbors.get_mut(&viewer).unwrap().insert(source);
-        direct.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, 2);
+        direct.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 2);
         let replacement = direct.flows().find(|flow| flow.receiver == viewer).unwrap();
         assert_eq!(replacement.sender, source);
         assert!(replacement.selected && replacement.proof.is_none());

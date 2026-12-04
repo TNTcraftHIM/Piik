@@ -42,15 +42,21 @@ async function serve(event, url) {
   event.request.signal.addEventListener("abort", close, { once: true });
   client.postMessage({ type: "watch_resource_open", leaseId: parts[0], resourceId: parts[1] }, [port2]);
   try {
-    const { size, mimeType, window } = await rpc({ type: "stat" });
-    if (!Number.isSafeInteger(size) || size < 0 || typeof mimeType !== "string") throw new Error("watch_media_failed");
-    let start = 0, end = size - 1;
     const range = event.request.method === "GET" ? event.request.headers.get("range") : null;
+    const match = range && /^bytes=(\d*)-(\d*)$/.exec(range);
+    let start = match && match[1] ? Number(match[1]) : 0;
+    const requestedEnd = match && match[2] ? Number(match[2]) : Infinity;
+    const chunkSize = 65536;
+    const length = Math.min(chunkSize, requestedEnd - start + 1, Number.MAX_SAFE_INTEGER - start);
+    const prefix = event.request.method === "GET" && (!range || match?.[1]) && Number.isSafeInteger(start) && length > 0;
+    const first = await rpc(prefix ? { type: "read", offset: start, length } : { type: "stat" });
+    const { size, mimeType, window } = first;
+    if (!Number.isSafeInteger(size) || size < 0 || typeof mimeType !== "string") throw new Error("watch_media_failed");
+    let end = size - 1;
     const headers = { "Content-Type": mimeType, "Accept-Ranges": "bytes", "Cache-Control": "no-store" };
     if (range) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
       if (!match || (!match[1] && !match[2])) { close(); return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } }); }
-      if (match[1]) { start = Number(match[1]); if (match[2]) end = Math.min(Number(match[2]), end); }
+      if (match[1]) end = Math.min(requestedEnd, end);
       else { const suffix = Number(match[2]); start = suffix > 0 ? Math.max(0, size - suffix) : size; }
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) { close(); return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } }); }
       headers["Content-Range"] = `bytes ${start}-${end}/${size}`;
@@ -59,9 +65,14 @@ async function serve(event, url) {
     if (event.request.method === "HEAD" || size === 0) { close(); return new Response(null, { status: 200, headers }); }
     let position = start;
     const windows = [];
+    if (prefix) {
+      if (!(first.bytes instanceof ArrayBuffer) || first.bytes.byteLength !== Math.min(length, end - start + 1)) throw new Error("watch_media_failed");
+      windows.push(Promise.resolve(new Uint8Array(first.bytes)));
+      position += first.bytes.byteLength;
+    }
     const fill = () => {
       while (!closed && windows.length < window && position <= end) {
-        const length = Math.min(65536, end - position + 1);
+        const length = Math.min(chunkSize, end - position + 1);
         const reading = rpc({ type: "read", offset: position, length }).then(({ bytes }) => {
           if (!(bytes instanceof ArrayBuffer) || bytes.byteLength !== length) throw new Error("watch_media_failed");
           return new Uint8Array(bytes);

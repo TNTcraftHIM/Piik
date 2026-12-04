@@ -92,7 +92,7 @@ test("DASH uses exact range windows and admits only its own opaque media graph",
   expect(s.library.net.NetworkingEngine.registerScheme).toHaveBeenCalledWith(new URL(url).protocol.slice(0, -1), plugin, 3, true);
   const progress = vi.fn();
   const out = await plugin(url, req, 1, progress).promise;
-  expect(progress.mock.calls.map(([, bytes, remaining]) => [bytes, remaining])).toEqual([[0, 70000], [65536, 4464], [4464, 0]]);
+  expect(progress.mock.calls.map(([, bytes, remaining]) => [bytes, remaining])).toEqual([[65536, 4464], [4464, 0]]);
   expect(new Uint8Array(out.data)).toEqual(data.slice(7, 70007));
   expect(calls.every((c) => c.length <= 65536)).toBe(true);
   const filter = [...s.filters][0];
@@ -150,17 +150,12 @@ test("SegmentBase ranges remain readable from a large selected file without down
       offset: number;
       length: number;
     }[] = [];
-  vi.useFakeTimers();
   const size = 128 * 1024 * 1024;
   const bridge = attachWatchDashReader(
     s.library as any,
     s.player as any,
-    async (_id, offset, length, signal) => {
+    async (_id, offset, length) => {
       calls.push({ offset, length });
-      if (length === 1) await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, 6000);
-        signal.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
-      });
       return {
         mimeType: "video/webm",
         totalSize: size,
@@ -173,17 +168,28 @@ test("SegmentBase ranges remain readable from a large selected file without down
   const url = bridge.url(resource),
     plugin = [...s.schemes.values()][0],
     range = request(url, { Range: "bytes=310-552" });
-  const pending = plugin(url, range, 1, () => {}).promise;
-  const [result] = await Promise.all([pending, vi.advanceTimersByTimeAsync(6000)])
-    .finally(() => vi.useRealTimers());
+  const result = await plugin(url, range, 1, () => {}).promise;
   expect(new Uint8Array(result.data)).toEqual(
     Uint8Array.from({ length: 243 }, (_, i) => (310 + i) % 251),
   );
   expect(calls).toEqual([
-    { offset: 0, length: 1 },
     { offset: 310, length: 243 },
   ]);
   life.abort();
+});
+
+test("an open-ended DASH range takes its size and payload from the requested offset", async () => {
+  const s = sdk(), life = new AbortController();
+  const read = vi.fn(async (_id: string, offset: number, length: number) => ({
+    totalSize: 9, mimeType: "video/mp4", bytes: Uint8Array.from({ length: Math.min(length, 9 - offset) }, (_, i) => offset + i), eof: true,
+  }));
+  const bridge = attachWatchDashReader(s.library as never, s.player as never, read, life.signal);
+  try {
+    const url = bridge.url(resource);
+    const out = await [...s.schemes.values()][0](url, request(url, { Range: "bytes=7-" }), 1, () => {}).promise;
+    expect([...new Uint8Array(out.data)]).toEqual([7, 8]);
+    expect(read.mock.calls.map(([, offset]) => offset)).toEqual([7]);
+  } finally { life.abort(); }
 });
 
 test("DASH rejects an oversized requested allocation before reading its body", async () => {
@@ -215,7 +221,7 @@ test("DASH rejects an oversized requested allocation before reading its body", a
       plugin(url, request(url, headers), type, () => {}).promise,
     ).rejects.toThrow("watch_resource_limit");
   }
-  expect(calls).toEqual([1, 1, 1]);
+  expect(calls).toEqual([65536]);
   life.abort();
 });
 

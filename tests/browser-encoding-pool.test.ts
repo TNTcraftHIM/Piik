@@ -199,6 +199,22 @@ describe("Browser encoding pool ownership", () => {
     expect(first.encoded.passthrough).toHaveBeenCalledOnce();
   });
 
+  it("keeps a healthy group when another producer fails to start for the same source", async () => {
+    const healthy = member();
+    await sample(4);
+    const shared = healthy.producerId();
+    expect(shared).toBeTruthy();
+    vi.mocked(BrowserEncodingProducer.prototype.start).mockRejectedValueOnce(new Error("encoder refused"));
+    const limited = member(350_000);
+    await sample(4);
+    expect(limited.producerId()).toBeNull();
+    expect(limited.encoded.passthrough).toHaveBeenCalled();
+    expect(healthy.producerId()).toBe(shared);
+    const later = member();
+    await sample(4);
+    expect(later.producerId()).toBe(shared);
+  });
+
   it("keeps sampling healthy members after retiring a pending sender stats wait", async () => {
     const retired = member(), healthy = member();
     vi.mocked(retired.sender.getStats).mockReturnValueOnce(new Promise(() => {}));

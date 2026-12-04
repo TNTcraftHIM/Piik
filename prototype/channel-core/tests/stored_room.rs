@@ -190,6 +190,72 @@ fn room_password_retries_follow_the_member_until_the_deadline() {
     std::fs::remove_file(path).unwrap();
 }
 
+const FINAL_SEQ: u64 = (1 << 53) - 2;
+
+fn archive_metadata(owner: Uuid) -> piik_channel_core::backup::RoomMetadata {
+    use piik_channel_core::backup::RoomMetadata;
+    RoomMetadata {
+        version: RoomMetadata::VERSION,
+        policy: policy("room", owner, RoomAccess::Public),
+        domain_id: Uuid::new_v4(),
+        own_credential: None,
+        retained_files: vec![],
+    }
+}
+
+#[test]
+fn staging_rejects_a_history_sequence_above_the_browser_safe_range() {
+    use piik_channel_core::{backup::{DeletedHistoryRow, HistoryRow}, RoomBackup};
+
+    let metadata = archive_metadata(Uuid::new_v4());
+    let row = HistoryRow::Deleted(DeletedHistoryRow {
+        seq: FINAL_SEQ + 1,
+        retry_key: "0".repeat(64),
+    });
+    let staged = RoomBackup::stage(std::path::Path::new(":memory:"), metadata, [Ok(row)]);
+    assert_eq!(staged.err().map(|err| err.to_string()).as_deref(), Some("invalid_backup_history"));
+}
+
+fn room_at_history_ceiling(owner: Uuid) -> StoredRoomHost {
+    let row = serde_json::from_value(json!({
+        "seq": FINAL_SEQ, "userId": owner, "id": Uuid::new_v4(), "nonce": "last",
+        "text": "archived", "time": 1, "attachments": [], "reactions": {"revision": 0, "counts": {}}
+    })).unwrap();
+    let path = std::env::temp_dir().join(format!("piik-history-ceiling-{owner}.sqlite"));
+    let backup = piik_channel_core::RoomBackup::stage(&path, archive_metadata(owner), [Ok(row)]).unwrap();
+    let host = StoredRoomHost::from_backup(std::path::Path::new(":memory:"), &backup).unwrap();
+    drop(backup);
+    std::fs::remove_file(path).unwrap();
+    host
+}
+
+#[test]
+fn history_ceiling_refuses_a_new_send_and_confirms_the_stored_retry() {
+    let owner = Uuid::new_v4();
+    let mut host = room_at_history_ceiling(owner);
+    let chat = |nonce: &str| ConversationCommand::Chat {
+        nonce: nonce.into(), text: "submitted".into(), mentions: vec![],
+        attachments: vec![], inline_images: Default::default(), reply: None,
+    };
+    assert_eq!(peer(&mut host, owner, owner, chat("new")).err(), Some("history_full"));
+    let retry = sent(peer(&mut host, owner, owner, chat("last")));
+    assert!(!retry.inserted);
+    assert_eq!(retry.message.message.seq, FINAL_SEQ);
+    assert_eq!(retry.message.message.text, "archived");
+}
+
+#[test]
+fn history_ceiling_has_one_exclusive_cursor_after_the_final_row() {
+    let owner = Uuid::new_v4();
+    let mut host = room_at_history_ceiling(owner);
+    let page = |before| ConversationCommand::History { before: Some(before), parts: vec![] };
+    assert!(matches!(peer(&mut host, owner, owner, page(FINAL_SEQ + 1)),
+        Ok(HistoryResult::Page { messages, .. }) if messages.len() == 1 && messages[0].message.seq == FINAL_SEQ));
+    assert_eq!(peer(&mut host, owner, owner, page(FINAL_SEQ + 2)).err(), Some("invalid_history_cursor"));
+    let seek = ConversationCommand::HistorySeek { after: FINAL_SEQ + 1 };
+    assert_eq!(peer(&mut host, owner, owner, seek).err(), Some("invalid_history_cursor"));
+}
+
 #[test]
 fn backup_password_round_trip_and_cost_validation() {
     use piik_channel_core::backup::RoomMetadata;

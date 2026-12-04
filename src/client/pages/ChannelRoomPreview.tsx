@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { RoomLayout } from "../lib/room-preferences";
 import { ChannelRoomPage } from "./ChannelPage";
-import { sampleRoomTopology, useChannelGuideSample } from "./ChannelGuidePreview";
+import { queryPreviewProfiles, sampleRoomTopology, useChannelGuideSample } from "./ChannelGuidePreview";
 import { Btn, Chip } from "../components/living/primitives";
 import { participantColor } from "../components/living/participant-color";
 import { Glyph } from "../ui/icons";
@@ -580,11 +580,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       await watchPlayers.values().next().value?.patch(patch);
     },
     loadProfiles: async (ids: readonly string[]) => [...profiles.values()].filter(user => ids.includes(user.id)),
-    queryProfiles: async ({ after, query }: { after?: string; query?: string }) => {
-      const matches = [...profiles.values()].filter(user => !query || user.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).sort((a, b) => a.id.localeCompare(b.id));
-      const rows = matches.filter(user => !after || user.id > after), page = rows.slice(0, 32);
-      return { profiles: page, total: matches.length, nextCursor: rows.length > page.length ? page.at(-1)!.id : null };
-    },
+    queryProfiles: query => queryPreviewProfiles([...profiles.values()], query),
     messagesByRoom,
     interactionsByRoom: sample.channel.interactionsByRoom,
     ownedScreens, localScreens: nativePauseRejected ? new Set<string>() : ownedScreens,

@@ -257,7 +257,7 @@ export class ChannelSession {
   private get reading(): RoomReading | undefined { return this.readings.get(this.roomId); }
   private readingRooms = new Set<string>();
   private outgoingMessages = new Map<string, {
-    bindingId: string; content: string; files: PreparedFile[]; command: Extract<ChannelCommand, { type: "chat" }>;
+    bindingId: string; historyLineage?: string; content: string; files: PreparedFile[]; command: Extract<ChannelCommand, { type: "chat" }>;
   }>();
   private nativeShares = new Map<string, {
     roomId: string;
@@ -658,6 +658,7 @@ export class ChannelSession {
       this.forwardingBudget ??= this.conversation.forwardingBudget();
       if (resumed) this.forwardingBudget?.reconnected();
       if (this.historyOwner !== undefined && this.historyOwner !== identityKey) {
+        this.outgoingMessages.clear();
         this.clearReadings();
         const removed = [...this.readers.keys()];
         this.readers.clear();
@@ -817,8 +818,8 @@ export class ChannelSession {
     const dropped = [...this.readers.keys()].filter(id => !canRead(id) || freshBindings.has(id));
     for (const id of dropped) this.readers.delete(id);
     for (const [id, attempt] of this.outgoingMessages) {
-      const bindingId = state.channel.rooms.find(room => room.id === id)?.delivery?.bindingId;
-      if (!canRead(id) || (bindingId && bindingId !== attempt.bindingId)) this.outgoingMessages.delete(id);
+      const lineage = state.channel.rooms.find(room => room.id === id)?.historyLineage;
+      if (!canRead(id) || (lineage && lineage !== attempt.historyLineage)) this.outgoingMessages.delete(id);
     }
     let invalidated: Map<string, ChannelUser> | undefined;
     for (const summary of state.users) {
@@ -1565,13 +1566,15 @@ export class ChannelSession {
   private async sendChat(roomId: string, text: string, files: DraftFile[], signal: AbortSignal | undefined, options: ChatOptions,
     preparation?: ChatAttachmentPreparation): Promise<void> {
     signal?.throwIfAborted();
-    if (files.length && !this.view.state?.channel.rooms.find(room => room.id === roomId)?.capabilities.attachments) throw new Error("attachments_unavailable");
+    const room = this.view.state?.channel.rooms.find(room => room.id === roomId);
+    if (files.length && !room?.capabilities.attachments) throw new Error("attachments_unavailable");
     const sessionId = this.view.sessionId, bindingId = this.conversationBinding(roomId);
     if (!sessionId || this.view.connection !== "connected") throw new Error("disconnected");
     if (!bindingId) throw new Error("room_unavailable");
     const draft = { text, ...structuredClone(options) }, content = JSON.stringify(draft);
     const previous = this.outgoingMessages.get(roomId);
-    const retry = previous?.bindingId === bindingId && previous.content === content && previous.files.length === files.length
+    const retry = previous && previous.historyLineage === room?.historyLineage
+      && previous.content === content && previous.files.length === files.length
       && files.every((entry, index) => entry.id === previous.files[index].id && entry.file === previous.files[index].file) ? previous : undefined;
     let prepared = retry?.files ?? [];
     if (!retry && files.length) {
@@ -1591,7 +1594,7 @@ export class ChannelSession {
     signal?.throwIfAborted();
     if (this.conversationBinding(roomId) !== bindingId) throw new Error("room_unavailable");
     // Retry the prepared command even if its selected disk file is no longer readable.
-    const attempt = retry ?? { bindingId, content, files: prepared, command: {
+    const attempt = { bindingId, historyLineage: room?.historyLineage, content, files: prepared, command: retry?.command ?? {
       type: "chat" as const, roomId, ...draft, nonce: crypto.randomUUID(), attachments: prepared.map(file => file.attachment),
       inlineImages: Object.fromEntries(prepared.flatMap(file => file.inlineImage ? [[file.id, file.inlineImage]] : [])),
     } };

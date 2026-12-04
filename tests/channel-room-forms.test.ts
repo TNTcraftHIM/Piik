@@ -7,7 +7,7 @@ import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog } from "../src/clien
 import { ChannelUnlistedRoomEntry } from "../src/client/channel/components/ChannelRoomEntry";
 import { protectRoomComposition } from "../src/client/channel/components/room-form-interaction";
 import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
-import { say } from "../src/client/ui/copy";
+import { say, setCopy } from "../src/client/ui/copy";
 import type { ChannelRoom } from "../src/client/channel/protocol";
 import type { ChannelController } from "../src/client/channel/types";
 
@@ -196,4 +196,23 @@ test("the backup result's Close dismisses an unconfirmed restore without submitt
     expect(onClose).toHaveBeenCalledOnce();
     expect(onRestore).toHaveBeenCalledOnce();
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test("a displayed restore result follows the selected language", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  try {
+    setCopy({ lang: "en" });
+    await act(() => root.render(createElement(BackupControls, {
+      busy: false, onRestore: async () => ({ roomId: "garden", cached: true }),
+    })));
+    const input = container.getElementsByTagName("input")[0]!;
+    Object.assign(input, { type: "file", files: [new File(["fixture"], "Garden.zip")] });
+    await act(() => dispatch("change", input));
+    const confirm = Array.from(container.getElementsByTagName("button")).find(button => button.textContent === say("channel.backupControls.confirm"));
+    await act(() => dispatch("click", confirm));
+    const status = () => Array.from(container.getElementsByTagName("p")).find(p => p.getAttribute("role") === "status")?.textContent;
+    expect(status()).toBe(say("channel.backupControls.roomRestored"));
+    await act(() => setCopy({ lang: "zh" }));
+    expect(status()).toBe(say("channel.backupControls.roomRestored"));
+  } finally { await act(() => root.unmount()); setCopy({ lang: "en" }); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });

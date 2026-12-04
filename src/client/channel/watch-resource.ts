@@ -134,14 +134,13 @@ export async function openWatchResource(resourceId: string, read: WatchByteReade
         const result = await readBounded(id, offset, length, request.signal);
         request.signal.throwIfAborted();
         if (result.bytes.byteLength > length || (result.totalSize !== null && (!Number.isSafeInteger(result.totalSize) || result.totalSize < 0))) throw new Error("watch_media_failed");
-        if (data.type === "stat") {
-          advertisedSize = result.totalSize;
-          // The worker cannot load the window: it keeps as many reads out per fetch as it is told.
-          port.postMessage({ id: data.id, size: advertisedSize, mimeType: result.mimeType, window: read_window() });
-        } else {
-          if (result.totalSize !== advertisedSize) throw new Error("watch_media_changed");
+        if (advertisedSize !== null && result.totalSize !== advertisedSize) throw new Error("watch_media_changed");
+        advertisedSize = result.totalSize;
+        const reply = { id: data.id, size: advertisedSize, mimeType: result.mimeType, window: read_window() };
+        if (data.type === "stat") port.postMessage(reply);
+        else {
           const bytes = new Uint8Array(result.bytes).buffer;
-          port.postMessage({ id: data.id, bytes }, [bytes]);
+          port.postMessage({ ...reply, bytes }, [bytes]);
         }
       } catch { close(); }
     };

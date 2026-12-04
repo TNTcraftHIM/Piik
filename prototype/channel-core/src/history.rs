@@ -13,6 +13,8 @@ pub fn retry_key(user_id: Uuid, nonce: &str) -> String {
     format!("{digest:x}")
 }
 
+// Largest sequence whose successor is still a safe JavaScript integer for an exclusive cursor.
+pub(crate) const MAX_HISTORY_SEQ: u64 = (1u64 << f64::MANTISSA_DIGITS) - 2;
 pub const HISTORY_WINDOW: usize = 1000;
 pub const HISTORY_PAGE: usize = 50;
 pub const HISTORY_PAGE_BYTES: usize = 256 * 1024;
@@ -254,7 +256,7 @@ impl MessageDraft {
         if self
             .reply
             .as_ref()
-            .is_some_and(|reply| reply.seq == 0 || reply.seq > i64::MAX as u64)
+            .is_some_and(|reply| reply.seq == 0 || reply.seq > MAX_HISTORY_SEQ)
         {
             return Err("invalid_reply");
         }
@@ -306,6 +308,9 @@ impl MessageDraft {
                 inserted: false,
             }),
             ConfirmationInput::New { last_seq, reply } => {
+                if last_seq >= MAX_HISTORY_SEQ {
+                    return Err("history_full");
+                }
                 let reply = self
                     .reply
                     .as_ref()

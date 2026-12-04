@@ -26,7 +26,7 @@
 .c3-monitor-grid.is-focused:has(> .is-thumbnail) { grid-template-rows: minmax(min-content, 1fr) auto; }
 .c3-monitor-grid:has(.lr-remote-keyboard, .lr-remote-password) { grid-auto-rows: minmax(min-content, 1fr); }
 .c3-monitor-tile { position: relative; display: flex; flex-direction: column; grid-column: span 2; min-width: 0; min-height: 0; background: var(--wall); border: 1px solid var(--line); border-radius: var(--c3-surface-radius); container-type: inline-size; }
-.c3-monitor-tile > :is(.c3-video, .c3-monitor-wait) { flex: 1; min-height: var(--c3-stage-picture-min); aspect-ratio: auto; }
+.c3-monitor-tile > :is(.c3-video, .c3-monitor-wait, .c3-screen-picture) { flex: 1; min-height: var(--c3-stage-picture-min); aspect-ratio: auto; }
 .c3-monitor-tile.is-focused { grid-column: 1 / -1; grid-row: 1; order: -1; position: sticky; left: 0; width: var(--stage-focused-width, 100cqi); justify-self: start; border-color: var(--action); }
 .c3-monitor-tile.is-thumbnail { grid-column: auto; grid-row: 2; width: 100%; height: max-content; min-height: 0; }
 .c3-monitor-grid.is-focused[data-side-strip]:has(> .is-thumbnail) {
@@ -59,15 +59,15 @@
 @container (max-width: 240px) {
   .c3-monitor-grid[data-fitted] .c3-monitor-social { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 48px); min-width: 0; background: var(--wall); border-radius: var(--c3-inset-radius); }
 }
-.c3-monitor-grid[data-fitted] > .c3-monitor-tile > :is(.c3-video, .c3-monitor-wait) {
+.c3-monitor-grid[data-fitted] > .c3-monitor-tile > :is(.c3-video, .c3-monitor-wait, .c3-screen-picture) {
   flex: none;
   min-height: 0;
   height: var(--stage-picture-height);
 }
-.c3-monitor-tile.is-thumbnail > :is(.c3-video, .c3-monitor-wait) { flex: none; min-height: 90px; aspect-ratio: 16 / 9; }
+.c3-monitor-tile.is-thumbnail > :is(.c3-video, .c3-monitor-wait, .c3-screen-picture) { flex: none; min-height: 90px; aspect-ratio: 16 / 9; }
 /* Waiting messages and their actions can outgrow the picture box. */
-.c3-monitor-grid[data-fitted] > .c3-monitor-tile > .c3-monitor-wait,
-.c3-monitor-tile.is-thumbnail > .c3-monitor-wait { min-height: min-content; }
+.c3-monitor-grid[data-fitted] > .c3-monitor-tile > :is(.c3-monitor-wait, .c3-screen-picture:has(> .c3-monitor-wait):not(:has(.c3-couch-jump))),
+.c3-monitor-tile.is-thumbnail > :is(.c3-monitor-wait, .c3-screen-picture:has(> .c3-monitor-wait):not(:has(.c3-couch-jump))) { min-height: min-content; }
 .c3-monitor-tile.is-thumbnail .c3-monitor-source-row { padding: 0 4px; }
 /* Keep source drafts and detached panels mounted; only their tile invokers hide. */
 .c3-monitor-tile.is-thumbnail .c3-monitor-tile-actions > :not(.c3-monitor-close, .c3-monitor-publishing, .c3-monitor-layout-action),
@@ -96,7 +96,7 @@
 .c3-screen-audience-panel .c3-section-label { min-height: 0; margin: 0; padding-inline: 6px; }
 .c3-screen-audience-panel section + section { margin-top: 10px; }
 .c3-screen-audience-panel > p { margin: 8px 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
-.c3-monitor-tile > :is(.c3-video, .c3-monitor-wait) {
+.c3-monitor-tile > :is(.c3-video, .c3-monitor-wait, .c3-screen-picture) {
   border-radius: var(--stage-picture-radius, var(--c3-media-radius)) var(--stage-picture-radius, var(--c3-media-radius)) 0 0;
 }
 /* Keep publication controls available alongside the picture. */
@@ -160,19 +160,26 @@
 .c3-source-room { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
 .c3-source-room:hover { color: var(--ink); }
 
-.c3-screen-wait-game { order: 0; display: flex; justify-content: center; background: var(--stage); color: var(--piik-dark-ink); padding: 4px; }
+.c3-screen-picture { display: flex; flex-direction: column; }
+.c3-screen-picture > :is(.c3-video, .c3-monitor-wait) { flex: 1; min-height: 0; aspect-ratio: auto; border-radius: inherit; }
+.c3-screen-picture:has(> .c3-screen-wait-game:not(:empty)) > :is(.c3-video, .c3-monitor-wait) {
+  aspect-ratio: auto;
+  overflow: auto;
+  justify-content: safe center;
+}
+.c3-screen-wait-game { display: flex; justify-content: center; background: var(--stage); color: var(--piik-dark-ink); padding: 4px; overflow: auto; }
 .c3-screen-wait-game:empty { display: none; }
-.c3-monitor-tile:has(> .c3-screen-wait-game) > footer { order: 1; }
-.c3-monitor-tile:has(> .c3-screen-wait-game .c3-couch-jump) .c3-picture-comic { display: none; }
-/* A fitted tile already budgets its picture and footer. Share the picture's rows with the game. */
-.c3-monitor-grid[data-fitted] > .c3-monitor-tile:has(> .c3-screen-wait-game:not(:empty)) {
-  display: grid;
-  grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
+.c3-screen-picture:has(.c3-couch-jump) :is(.c3-picture-comic, .c3-monitor-wait > .lr-brand-loader) { display: none; }
+.c3-screen-picture:has(.c3-couch-jump) > .c3-monitor-wait {
+  flex: none;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 4px;
+  overflow: visible;
 }
-.c3-monitor-grid[data-fitted] > .c3-monitor-tile:has(> .c3-screen-wait-game:not(:empty))::before {
-  content: ""; grid-area: 1 / 1 / 3; height: var(--stage-picture-height); pointer-events: none;
-}
-.c3-monitor-grid[data-fitted] > .c3-monitor-tile:has(> .c3-screen-wait-game:not(:empty)) > :is(.c3-video, .c3-monitor-wait) {
-  grid-area: 1 / 1; min-height: 0; height: auto; aspect-ratio: auto; overflow: auto;
-}
-.c3-screen-wait-game { grid-area: 2 / 1; }
+.c3-screen-wait-game:has(.c3-couch-jump) { flex: 1; min-height: 0; }
+.c3-screen-wait-game .c3-couch-jump { display: flex; flex-direction: column; }
+.c3-screen-wait-game .c3-couch-jump-field { flex: 1; min-height: 0; }
+.c3-screen-wait-game .c3-couch-jump-field > svg { height: 100%; }
+.c3-screen-wait-game .c3-couch-jump-actions { flex: none; }

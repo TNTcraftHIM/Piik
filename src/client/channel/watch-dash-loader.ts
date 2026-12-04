@@ -5,7 +5,7 @@ import {
   mediaManifestBytes,
 } from "../../shared/media-resource";
 import { windowWatchReads, type WatchByteReader } from "./watch-resource";
-import { readWatchWindows } from "./watch-read-windows";
+import { readWatchWindows, WATCH_READ_SIZE } from "./watch-read-windows";
 
 /** One Shaka player binds one opaque Native resource graph; no origin URLs cross this adapter. */
 export function attachWatchDashReader(
@@ -73,43 +73,35 @@ export function attachWatchDashReader(
       const timer = timeout ? setTimeout(() => controller.abort(new Error("watch_media_timeout")), timeout) : undefined;
       try {
         const began = performance.now();
-        const first = await bounded(id, 0, 1, signal);
-        signal.throwIfAborted();
-        const size = first.totalSize;
-        if (size === null || !Number.isSafeInteger(size) || size < 0)
-          throw unavailable();
-        const range = Object.entries(request.headers).find(
-          ([key]) => key.toLowerCase() === "range",
-        )?.[1];
-        let start = 0,
-          end = size;
-        if (range) {
-          const match = /^bytes=(\d+)-(\d*)$/.exec(range);
-          if (!match) throw unavailable();
-          start = Number(match[1]);
-          end = match[2] ? Number(match[2]) + 1 : size;
-          if (
-            !Number.isSafeInteger(start) ||
-            !Number.isSafeInteger(end) ||
-            start < 0 ||
-            end > size ||
-            start >= end
-          )
-            throw unavailable();
-        }
+        const range = Object.entries(request.headers).find(([key]) => key.toLowerCase() === "range")?.[1];
+        const match = range && /^bytes=(\d+)-(\d*)$/.exec(range);
+        if (range && !match) throw unavailable();
+        const start = match ? Number(match[1]) : 0;
+        const requestedEnd = match && match[2] ? Number(match[2]) + 1 : undefined;
+        if (!Number.isSafeInteger(start) || requestedEnd !== undefined &&
+          (!Number.isSafeInteger(requestedEnd) || requestedEnd <= start)) throw unavailable();
         const budget =
           type === library.net.NetworkingEngine.RequestType.MANIFEST
             ? mediaManifestBytes()
             : mediaFragmentBytes();
+        if (requestedEnd !== undefined && requestedEnd - start > budget) throw new Error("watch_resource_limit");
+        const length = Math.min(WATCH_READ_SIZE, (requestedEnd ?? Infinity) - start);
+        const first = await bounded(id, start, length, signal);
+        signal.throwIfAborted();
+        const size = first.totalSize;
+        if (size === null || !Number.isSafeInteger(size) || size < 0) throw unavailable();
+        const end = requestedEnd ?? size;
+        if (end > size || range && start >= end) throw unavailable();
         if (end - start > budget) throw new Error("watch_resource_limit");
         const bytes = new Uint8Array(end - start);
-        let done = 0, progressedAt = performance.now();
-        // The size probe establishes the connection but contributes no payload bytes.
-        progress(progressedAt - began, 0, bytes.length);
+        if (first.bytes.length !== Math.min(bytes.length, length)) throw new Error("watch_media_truncated");
+        bytes.set(first.bytes);
+        let done = first.bytes.length, progressedAt = performance.now();
+        progress(progressedAt - began, done, bytes.length - done);
         for await (const part of readWatchWindows(
           bounded,
           id,
-          { start, end, size },
+          { start: start + done, end, size },
           signal,
           length => {
             done += length;

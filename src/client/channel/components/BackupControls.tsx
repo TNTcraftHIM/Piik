@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { downloadBlob } from "../../lib/download";
-import { useCopy } from "../../ui/copy";
+import { useCopy, type CopyKey } from "../../ui/copy";
 import { channelErrorPresentation } from "../../ui/error-presentation";
 import { roomRestoreRecovery, type RoomRestoreRecovery } from "../hosting-api";
 import { ChannelAction } from "./ChannelAction";
@@ -28,11 +28,11 @@ export function BackupControls({ disabled, busy, onExport, onRestore, replacing 
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [recovery, setRecovery] = useState<RoomRestoreRecovery | null>(null);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<CopyKey>();
   const { error, run, clearError } = useSettingsAction();
   const [active, setActive] = useState<"export" | "restore" | null>(null);
   const perform = <T,>(operation: "export" | "restore", work: (signal: AbortSignal) => Promise<T>, onSuccess?: (result: T) => void) => {
-    setMessage(""); setActive(operation);
+    setMessage(undefined); setActive(operation);
     void run(async signal => {
       try { return { result: await work(signal) }; }
       catch (error) {
@@ -69,7 +69,7 @@ export function BackupControls({ disabled, busy, onExport, onRestore, replacing 
         disabled={disabled || busy || !!active} onClick={() => input.current?.click()} />
     </div>}
     <input ref={input} type="file" accept=".zip,application/zip" hidden onChange={event => {
-      setFile(event.target.files?.[0] ?? null); clearError(); setMessage(""); event.target.value = "";
+      setFile(event.target.files?.[0] ?? null); clearError(); setMessage(undefined); event.target.value = "";
     }} />
     {file && <div className="c3-backup-confirm"><p>{file.name}</p><p>{kind === "domain"
       ? t("channel.backupControls.confirmSiteRestore") : replacing
@@ -80,11 +80,11 @@ export function BackupControls({ disabled, busy, onExport, onRestore, replacing 
           onRestoreCommitted?.();
           onRestored?.(result);
           setFile(null);
-          setMessage(kind === "domain" ? t("channel.backupControls.siteRestored") : result?.cached ? t("channel.backupControls.roomRestored")
-            : t("channel.backupControls.roomRestoredWithoutFiles"));
+          setMessage(kind === "domain" ? "channel.backupControls.siteRestored" : result?.cached ? "channel.backupControls.roomRestored"
+            : "channel.backupControls.roomRestoredWithoutFiles");
         }); }} /></div>
     </div>}
-    {message && <p role="status">{message}</p>}
+    {message && <p role="status">{t(message)}</p>}
     <ChannelSettingsError error={error} />
   </section>;
 }

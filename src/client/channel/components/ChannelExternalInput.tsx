@@ -9,7 +9,7 @@ import { ChannelAction } from "./ChannelAction";
 import { FloatingPanel } from "../../components/living/FloatingPanel";
 import "./channel-share-control.css";
 
-function ConnectionField({ label, value }: { label: string; value: string }) {
+export function ConnectionField({ label, value }: { label: string; value: string }) {
   const id = useId(), { t } = useCopy(), copy = useClipboardResult(value);
   return <div className="c3-external-input-field">
     <label htmlFor={id}>{label}</label>

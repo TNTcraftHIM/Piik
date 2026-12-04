@@ -2,7 +2,8 @@ import { anySignal } from "../lib/abort-signal";
 import { WATCH_MEDIA_RESPONSE_MS, waitForWatchMedia, type WatchMedia, type WatchMediaEvent, type WatchMediaState, type WatchMediaPatch } from "./watch-media";
 import { peerTubeOrigin, publicPeerTubeURL } from "./watch-peertube-source";
 
-// Covers public metadata and the remote iframe's API handshake. First user play has no deadline.
+// One window for the public metadata lookup, then one for the remote iframe's API handshake from the moment the
+// frame is attached. First user play has no deadline.
 const PEERTUBE_STARTUP_MS = 20_000;
 
 export class PeerTubeMedia implements WatchMedia {
@@ -70,6 +71,8 @@ export class PeerTubeMedia implements WatchMedia {
     this.frame.referrerPolicy = "no-referrer";
     this.frame.src = this.sourceURL + "?api=1&p2p=0&scope=" + this.scope;
     window.addEventListener("message", this.receive, { signal: this.life.signal });
+    clearTimeout(this.setupTimer);
+    this.setupTimer = window.setTimeout(() => this.fail(), PEERTUBE_STARTUP_MS);
     this.element.append(this.frame);
   }
   private send(method: string, params?: unknown, id?: number) {
