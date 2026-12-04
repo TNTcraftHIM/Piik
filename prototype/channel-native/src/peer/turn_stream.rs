@@ -115,34 +115,11 @@ async fn drive(
     tokio::select! { result = read => result, result = write => result }
 }
 
-// Same trust sources as the signaling WSS client. Native root loading can
-// touch disk and the OS certificate store, so keep it off the async runtime.
 async fn tls_config() -> Result<Arc<rustls::ClientConfig>> {
     static CONFIG: tokio::sync::OnceCell<Arc<rustls::ClientConfig>> =
         tokio::sync::OnceCell::const_new();
     Ok(CONFIG
-        .get_or_try_init(|| async {
-            tokio::task::spawn_blocking(|| -> Result<_> {
-                let builder = rustls::ClientConfig::builder_with_provider(Arc::new(
-                    rustls::crypto::ring::default_provider(),
-                ))
-                .with_safe_default_protocol_versions()?;
-                #[cfg(target_os = "android")]
-                let builder = {
-                    use rustls_platform_verifier::BuilderVerifierExt;
-                    builder.with_platform_verifier()?
-                };
-                #[cfg(not(target_os = "android"))]
-                let builder = {
-                    let mut roots = rustls::RootCertStore::empty();
-                    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-                    ensure!(!roots.is_empty(), "no usable native TLS roots");
-                    builder.with_root_certificates(roots)
-                };
-                Ok(Arc::new(builder.with_no_client_auth()))
-            })
-            .await?
-        })
+        .get_or_try_init(|| async { crate::proxy::platform_tls().await.map(Arc::new) })
         .await?
         .clone())
 }

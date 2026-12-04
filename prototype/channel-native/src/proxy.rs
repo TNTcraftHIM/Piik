@@ -51,12 +51,12 @@ pub(crate) struct Signaling {
 }
 
 impl Signaling {
-    pub(crate) fn new(url: &str, routing: Routing) -> Result<Self> {
+    pub(crate) async fn new(url: &str, routing: Routing) -> Result<Self> {
         let url = url::Url::parse(url)?;
         let proxy = (matches!(routing, Routing::Configured) && !is_loopback(&url))
             .then(Matcher::from_system);
         #[cfg(target_os = "android")]
-        let connector = Some(Connector::Rustls(Arc::new(platform_tls()?)));
+        let connector = Some(Connector::Rustls(Arc::new(platform_tls().await?)));
         #[cfg(not(target_os = "android"))]
         let connector = None;
         Self::with_matcher(&url, proxy.as_ref(), connector)
@@ -109,7 +109,7 @@ impl Signaling {
                 tcp.enforce_http(scheme == Some("http"));
                 let transport = if scheme == Some("https") {
                     if self.proxy_tls.is_none() {
-                        self.proxy_tls = Some(platform_tls()?);
+                        self.proxy_tls = Some(platform_tls().await?);
                     }
                     let connector = HttpsConnectorBuilder::new()
                         .with_tls_config(self.proxy_tls.as_ref().unwrap().clone())
@@ -151,27 +151,27 @@ where
     Ok(tunnel.call(destination.clone()).await?)
 }
 
-fn platform_tls() -> Result<rustls::ClientConfig> {
-    let builder = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?;
-    #[cfg(target_os = "android")]
-    let builder = {
-        use rustls_platform_verifier::BuilderVerifierExt;
-        builder.with_platform_verifier()?
-    };
-    #[cfg(not(target_os = "android"))]
-    let builder = {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-        ensure!(
-            !roots.is_empty(),
-            "no native roots available for HTTPS proxy"
-        );
-        builder.with_root_certificates(roots)
-    };
-    Ok(builder.with_no_client_auth())
+pub(crate) async fn platform_tls() -> Result<rustls::ClientConfig> {
+    tokio::task::spawn_blocking(|| {
+        let builder = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()?;
+        #[cfg(target_os = "android")]
+        let builder = {
+            use rustls_platform_verifier::BuilderVerifierExt;
+            builder.with_platform_verifier()?
+        };
+        #[cfg(not(target_os = "android"))]
+        let builder = {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+            ensure!(!roots.is_empty(), "no usable native TLS roots");
+            builder.with_root_certificates(roots)
+        };
+        Ok(builder.with_no_client_auth())
+    })
+    .await?
 }
 
 #[cfg(test)]

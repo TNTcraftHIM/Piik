@@ -1087,7 +1087,7 @@ impl Session {
         stop: &mut (impl Future<Output = ()> + Unpin),
         routing: Routing,
     ) -> Result<()> {
-        let mut signaling = crate::proxy::Signaling::new(&self.config.url, routing)?;
+        let mut signaling = crate::proxy::Signaling::new(&self.config.url, routing).await?;
         loop {
             #[cfg(feature = "capture")]
             self.retained.reap(false).await;
