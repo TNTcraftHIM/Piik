@@ -1046,7 +1046,13 @@ async fn launcher_view(app: &App) -> anyhow::Result<Value> {
     Ok(state)
 }
 async fn launcher(State(app): State<Arc<App>>) -> ApiResult {
-    launcher_view(&app).await.map(Json).map_err(operation_failure)
+    launcher_view(&app).await.map(Json).map_err(|error| {
+        eprintln!("App launcher state read failed: {error}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"detail":"App launcher state could not be read"})),
+        )
+    })
 }
 #[derive(Deserialize)]
 struct SaveBookmark {
