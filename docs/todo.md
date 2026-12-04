@@ -33,9 +33,6 @@ awaiting reproduction and planned features remain in Now or Next.
   identity in the persistent directory, and require an explicit creator action
   to replace it. Confirm history purge and ordinary reopen lifetimes before
   reusing a history lineage as the installation identity.
-- [ ] **Native page-event delivery.** Finish separating catalog and playback
-  observations from ordered actions and retirement, so a valid burst does not
-  close the App control connection and retire unrelated captures and pages.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
