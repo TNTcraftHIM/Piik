@@ -83,7 +83,7 @@ pub(crate) fn activity_parents(
         neighbors,
         relays,
     };
-    plan.select_activity_paths(selected, &graph, &BTreeMap::new(), limits, |_| true)
+    plan.select_activity_paths(selected, &graph, &BTreeMap::new(), limits, |_, _, _| true)
 }
 
 /// One byte activity's distribution tree: the root its branches were selected
@@ -196,6 +196,7 @@ impl Plan {
         &self,
         receivers: &BTreeSet<Uuid>,
         neighbors: &BTreeMap<Uuid, BTreeSet<Uuid>>,
+        available: &BTreeMap<Uuid, BTreeSet<Uuid>>,
         relays: &BTreeSet<Uuid>,
         limits: &RelayLimits,
         helpers: &BTreeMap<Uuid, Uuid>,
@@ -210,13 +211,14 @@ impl Plan {
         requested.extend(remaining);
         let graph = ScreenDemand {
             order: &requested,
-            neighbors,
+            neighbors: available,
             relays,
         };
         let mut plan = Plan::new(self.source);
         plan.failed_parents.clone_from(&self.failed_parents);
-        plan.select_activity_paths(&self.parents, &graph, helpers, limits, |child| {
-            self.ready.contains_key(&child)
+        plan.select_activity_paths(&self.parents, &graph, helpers, limits, |receiver, child, parent| {
+            neighbors.get(&parent).is_some_and(|peers| peers.contains(&child))
+                || (self.ready.contains_key(&receiver) && self.ready.contains_key(&child))
         })
     }
 
@@ -226,7 +228,7 @@ impl Plan {
         graph: &ScreenDemand<'_>,
         helpers: &BTreeMap<Uuid, Uuid>,
         limits: &RelayLimits,
-        live_input: impl Fn(Uuid) -> bool,
+        keep_input: impl Fn(Uuid, Uuid, Uuid) -> bool,
     ) -> BTreeMap<Uuid, Uuid> {
         // Keep complete incumbent paths first. A receiver that left can still be transit.
         for &receiver in graph.order {
@@ -241,11 +243,7 @@ impl Plan {
                     || helpers
                         .get(&parent)
                         .is_some_and(|helper| selected.get(&parent) == Some(helper))
-                    || !(graph
-                        .neighbors
-                        .get(&parent)
-                        .is_some_and(|peers| peers.contains(&child))
-                        || (live_input(receiver) && live_input(child)))
+                    || !keep_input(receiver, child, parent)
                     || self
                         .failed_parents
                         .get(&child)
@@ -304,14 +302,17 @@ impl Plan {
         true
     }
 
-    fn confirmed_path(&self, mut child: Uuid, screen: &ScreenDemand<'_>) -> bool {
+    pub(crate) fn confirmed_path(
+        &self,
+        mut child: Uuid,
+        parents: &BTreeMap<Uuid, Uuid>,
+        neighbors: &BTreeMap<Uuid, BTreeSet<Uuid>>,
+    ) -> bool {
         while child != self.source {
-            let Some(parent) = self.parents.get(&child) else {
+            let Some(parent) = parents.get(&child) else {
                 return false;
             };
-            if !screen
-                .neighbors
-                .get(&child)
+            if !neighbors.get(&child)
                 .is_some_and(|peers| peers.contains(parent))
             {
                 return false;
@@ -472,7 +473,7 @@ impl Plan {
         // Shortest added branches can start at any installed, usable prefix.
         for peer in self.subtree(self.source).into_iter().skip(1) {
             if !self.path_uses_fallback(peer, excluded_fallback)
-                && (self.rooted_ready(peer) || self.confirmed_path(peer, screen))
+                && (self.rooted_ready(peer) || self.confirmed_path(peer, &self.parents, screen.neighbors))
             {
                 queue.push_back(peer);
                 visited.insert(peer);
@@ -651,10 +652,7 @@ impl Plan {
         for &(sender, receiver) in refused {
             plan.reject_parent(receiver, sender);
         }
-        for &(a, b) in unavailable {
-            plan.reject_parent(a, b);
-            plan.reject_parent(b, a);
-        }
+        plan.exclude_pairs(unavailable);
         plan.delivery_frontiers(
             receivers,
             neighbors,
@@ -850,6 +848,13 @@ impl Plan {
 
     pub fn reject_parent(&mut self, child: Uuid, parent: Uuid) {
         self.reject_path(child, parent, (parent, child));
+    }
+
+    pub(crate) fn exclude_pairs(&mut self, unavailable: &BTreeSet<(Uuid, Uuid)>) {
+        for &(a, b) in unavailable {
+            self.reject_parent(a, b);
+            self.reject_parent(b, a);
+        }
     }
 
     pub fn reject_path(&mut self, child: Uuid, parent: Uuid, failed: (Uuid, Uuid)) {
@@ -1062,6 +1067,7 @@ mod tests {
         let parents = plan.activity_parents(
             &receivers,
             &links,
+            &links,
             &relays,
             &Default::default(),
             &Default::default(),
@@ -1095,7 +1101,7 @@ mod tests {
             ..Default::default()
         };
         let media = |graph: &_| {
-            plan.activity_parents(&receivers, graph, &relays, &limits, &BTreeMap::new(), &[])
+            plan.activity_parents(&receivers, graph, graph, &relays, &limits, &BTreeMap::new(), &[])
         };
         let bytes = |graph: &_, grants: &_, relays: &_| {
             activity_parents(
@@ -1134,6 +1140,7 @@ mod tests {
         let query = |plan: &Plan, helpers: &_| {
             plan.activity_parents(
                 &[a, b].into(),
+                &neighbors,
                 &neighbors,
                 &BTreeSet::new(),
                 &RelayLimits {
@@ -1257,6 +1264,7 @@ mod tests {
         plan.parents = plan.activity_parents(
             &order.into(),
             &neighbors,
+            &neighbors,
             &BTreeSet::new(),
             &limits,
             &BTreeMap::new(),
@@ -1288,6 +1296,7 @@ mod tests {
 
         plan.parents = plan.activity_parents(
             &order.into(),
+            &neighbors,
             &neighbors,
             &[relay].into(),
             &limits,
@@ -1474,7 +1483,7 @@ mod tests {
         };
         let mut plan = Plan::new(id(0));
         plan.extend_confirmed(&screen, &BTreeMap::new(), &RelayLimits::default());
-        assert!(order.iter().all(|v| plan.confirmed_path(*v, &screen)));
+        assert!(order.iter().all(|v| plan.confirmed_path(*v, &plan.parents, &neighbors)));
     }
     #[test]
     fn personal_limits_apply_only_to_relays() {
@@ -1640,6 +1649,7 @@ mod tests {
         plan.parents = plan.activity_parents(
             &requested,
             &neighbors,
+            &neighbors,
             &connected,
             &RelayLimits::default(),
             &helpers,
@@ -1687,6 +1697,7 @@ mod tests {
         let relays = neighbors.keys().copied().collect();
         plan.parents = plan.activity_parents(
             viewers,
+            &neighbors,
             &neighbors,
             &relays,
             &RelayLimits::default(),

@@ -19,6 +19,21 @@ use crate::publication::SCREEN_PREPARE_MS;
 
 const REQUIRED_REPAIR_MS: u64 = 5_000;
 
+fn without_pairs<'a>(
+    neighbors: &'a BTreeMap<Uuid, BTreeSet<Uuid>>,
+    excluded: &BTreeSet<(Uuid, Uuid)>,
+) -> std::borrow::Cow<'a, BTreeMap<Uuid, BTreeSet<Uuid>>> {
+    let mut available = std::borrow::Cow::Borrowed(neighbors);
+    for &(a, b) in excluded {
+        for (from, to) in [(a, b), (b, a)] {
+            if let Some(peers) = available.to_mut().get_mut(&from) {
+                peers.remove(&to);
+            }
+        }
+    }
+    available
+}
+
 #[derive(Clone, Default)]
 struct Activity {
     handoffs: Vec<SourceHandoff>,
@@ -1532,6 +1547,7 @@ impl RoomRuntime {
                 neighbors.entry(b).or_default().insert(a);
             }
         }
+        let available = without_pairs(&neighbors, &self.disconnected_pairs);
         new_relays.retain(|id| routable.contains(id));
         let relays: BTreeSet<_> = new_relays
             .union(&active)
@@ -1546,18 +1562,11 @@ impl RoomRuntime {
         let byte_relays = offered(&new_relays, kinds.files);
         self.failed_data_pairs
             .retain(|pair| !repair_due && confirmed_pairs.contains(pair));
-        let mut byte_neighbors = neighbors.clone();
-        for &(a, b) in &self.failed_data_pairs {
-            if let Some(peers) = byte_neighbors.get_mut(&a) {
-                peers.remove(&b);
-            }
-            if let Some(peers) = byte_neighbors.get_mut(&b) {
-                peers.remove(&a);
-            }
-        }
+        let byte_neighbors = without_pairs(&available, &self.failed_data_pairs);
+        let unavailable = &self.failed_data_pairs | &self.disconnected_pairs;
         self.files
             .route(endpoints, &byte_neighbors, &byte_relays, &limits);
-        self.files.collect_frontiers(endpoints, &byte_neighbors, &byte_relays, &limits, &self.failed_data_pairs, &mut self.delivery_frontiers);
+        self.files.collect_frontiers(endpoints, &byte_neighbors, &byte_relays, &limits, &unavailable, &mut self.delivery_frontiers);
         let mut waiting_bytes = self.files.waiting();
         for (id, watch) in &mut self.watch_activities {
             let receivers: BTreeSet<_> = Self::watch_receivers(&self.activity, *id).collect();
@@ -1567,7 +1576,7 @@ impl RoomRuntime {
                 .map(|source| watch.bytes.branches(source, &receivers, &byte_neighbors, &byte_relays, &limits))
                 .unwrap_or_default();
             watch.bytes.commit(source, parents);
-            watch.bytes.collect_frontiers(&receivers, &self.failed_data_pairs, &byte_neighbors, &byte_relays,
+            watch.bytes.collect_frontiers(&receivers, &unavailable, &byte_neighbors, &byte_relays,
                 &limits, &mut self.delivery_frontiers);
             waiting_bytes |= watch.bytes.waiting(&receivers);
         }
@@ -1646,11 +1655,12 @@ impl RoomRuntime {
                 &helpers,
                 &screen_limits,
                 &neighbors,
+                &available,
                 now,
             );
             if !publication.info.paused {
-                publication.collect_frontiers(&subscribers, &neighbors, &offered(&new_relays, carried), &helpers,
-                    &screen_limits, &mut self.delivery_frontiers);
+                publication.collect_frontiers(&subscribers, &available, &self.disconnected_pairs,
+                    &offered(&new_relays, carried), &helpers, &screen_limits, &mut self.delivery_frontiers);
             }
             if publication.info.kind == Kind::Screen {
                 for flow in publication.relay_flows(&helpers) {
@@ -2997,6 +3007,54 @@ mod tests {
             .room
             .file_activity
             .is_empty());
+    }
+
+    #[test]
+    fn new_voice_listener_uses_the_working_path_after_either_end_reports_down() {
+        use crate::host::{HostAction, HostInput, RequestContext, RoomHost};
+        use crate::wire::{Command, PublicationInput};
+
+        let id = Uuid::from_u128;
+        let [source, relay, listener] = [1, 2, 3].map(id);
+        let publication = id(20);
+        for observation in [(source, listener), (listener, source)] {
+            let (fixture, endpoints) = screen_room();
+            let mut host = RoomHost::new(fixture.policy);
+            let mut input = HostInput {
+                hosting_mode: Default::default(),
+                channel_owner_id: source,
+                service_endpoint: None,
+                now: 0,
+                binding_id: id(30),
+                host_session_id: source,
+                revision: 0,
+                confirmed_pairs: confirmed_pairs(&[(1, 2), (1, 3), (2, 3)]),
+                disconnected_pairs: [observation].into(),
+                failed_pairs: vec![],
+                endpoints,
+                action: HostAction::Sync,
+            };
+            let mut command = |session_id, command| {
+                input.revision += 1;
+                input.action = HostAction::Command {
+                    context: RequestContext { session_id, connection: session_id, request_id: None, now: 0 },
+                    command,
+                };
+                host.dispatch(input.clone()).unwrap();
+                host.finish(None).unwrap().projection
+            };
+            let join = || Command::Voice { room_id: "friends".into(), joined: true, muted: false, deafened: false };
+            command(source, join());
+            command(relay, join());
+            command(source, Command::Publish { publication: PublicationInput {
+                previous_id: None, source: None, id: publication, room_id: "friends".into(),
+                kind: Kind::Voice, video_settings: None,
+            } });
+            let projection = command(listener, join());
+            let hops: BTreeSet<_> = projection.flows.iter().filter(|f| f.publication_id == publication)
+                .map(|f| (f.sender, f.receiver)).collect();
+            assert_eq!(hops, [(source, relay), (relay, listener)].into());
+        }
     }
 
     #[test]
