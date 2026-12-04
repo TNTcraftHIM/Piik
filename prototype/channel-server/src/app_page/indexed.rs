@@ -9,7 +9,6 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 const MAX_FRAGMENT: u64 = piik_channel_core::wire::WATCH_MEDIA_FRAGMENT_BYTES as u64;
-const MAX_INIT: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,27 +41,16 @@ impl TrackRecipe {
             "invalid_watch_index"
         );
         let mut end = self.media_offset;
-        let mut ticks = 0u64;
         for &(length, duration) in &self.segments {
             ensure!(
                 length > 0 && length <= MAX_FRAGMENT && duration > 0,
                 "invalid_watch_index"
             );
             end += length;
-            ticks += u64::from(duration);
-            ensure!(
-                end <= self.total_size && ticks <= SAFE_INTEGER,
-                "invalid_watch_index"
-            );
+            ensure!(end <= self.total_size, "invalid_watch_index");
         }
-        ensure!(
-            !self.init_base64.is_empty() && self.init_base64.len() <= MAX_INIT.div_ceil(3) * 4,
-            "invalid_watch_index"
-        );
-        let init =
-            Base64::decode_vec(&self.init_base64).map_err(|_| anyhow!("invalid_watch_index"))?;
-        ensure!(init.len() <= MAX_INIT, "invalid_watch_index");
-        Ok(init)
+        ensure!(!self.init_base64.is_empty(), "invalid_watch_index");
+        Base64::decode_vec(&self.init_base64).map_err(|_| anyhow!("invalid_watch_index"))
     }
     fn bandwidth(&self) -> u64 {
         self.segments
