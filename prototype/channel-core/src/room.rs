@@ -700,7 +700,7 @@ impl RoomRuntime {
         }
         match &target {
             ReactionTarget::Publication { publication_id } => {
-                self.publication_reaction(*publication_id)?;
+                self.reaction_screen(*publication_id)?;
             }
             ReactionTarget::Person { user_id }
                 if !endpoints.values().any(|endpoint| {
@@ -722,15 +722,18 @@ impl RoomRuntime {
         })
     }
 
+    fn reaction_screen(&self, id: Uuid) -> Result<&Publication, &'static str> {
+        self.publications
+            .get(&id)
+            .filter(|publication| publication.info.kind == Kind::Screen)
+            .ok_or("publication_unavailable")
+    }
+
     pub(crate) fn publication_reaction(
         &self,
         id: Uuid,
     ) -> Result<crate::conversation::PublicationReactions, &'static str> {
-        let publication = self
-            .publications
-            .get(&id)
-            .filter(|publication| publication.info.kind == Kind::Screen)
-            .ok_or("publication_unavailable")?;
+        let publication = self.reaction_screen(id)?;
         Ok(crate::conversation::PublicationReactions {
             publication_id: id,
             reactions: publication.reactions.clone(),

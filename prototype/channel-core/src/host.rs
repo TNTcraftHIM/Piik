@@ -1813,12 +1813,11 @@ impl RoomHost {
                         event,
                     }));
                 }
-                let snapshot = if let ReactionTarget::Publication { publication_id } = target {
-                    Some(ReactionSnapshot::Publication(
-                        self.room.publication_reaction(publication_id)?,
-                    ))
-                } else {
-                    None
+                let snapshot = match target {
+                    ReactionTarget::Publication { publication_id } if repeated => Some(
+                        ReactionSnapshot::Publication(self.room.publication_reaction(publication_id)?),
+                    ),
+                    _ => None,
                 };
                 Ok(ConversationWork::Immediate(ConversationRecord::Reaction {
                     nonce,
