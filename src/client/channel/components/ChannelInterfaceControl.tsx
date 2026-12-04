@@ -1,3 +1,4 @@
+import { Glyph } from "../../ui/icons";
 import { HintComic } from "../../components/living/hints";
 import { useCallback, useId, useRef, useState } from "react";
 import { Btn, Chip } from "../../components/living/primitives";
@@ -12,22 +13,6 @@ const interfaceOptions = (t: Copy["t"]) => [
   { value: "minimal", label: t("channel.interfaceControl.minimal"),
     description: t("channel.interfaceControl.minimalDescription") },
 ] as const;
-
-/** Presentation only; the caller owns whether this choice is saved or previewed. */
-export function ChannelInterfaceControl({ value, onChange, label }: {
-  label?: string; value: RoomLayout; onChange(value: RoomLayout): void;
-}) {
-  const { t } = useCopy();
-  const labelId = useId();
-  return <div className="c3-interface-choice">
-    <span id={labelId}>{label ?? t("channel.interfaceControl.interface")}</span>
-    <div className="lr-toggle" role="group" aria-labelledby={labelId}>
-      {interfaceOptions(t).map(option => <button key={option.value} type="button" title={option.description}
-        className={value === option.value ? "is-selected" : undefined} aria-pressed={value === option.value}
-        onClick={() => onChange(option.value)}><span>{option.label}</span></button>)}
-    </div>
-  </div>;
-}
 
 export function ChannelInterfaceMenu({ value, onChange, narrow, fallbackFocus }: {
   value: RoomLayout; onChange(value: RoomLayout): void; narrow: boolean;
@@ -51,11 +36,13 @@ export function ChannelInterfaceMenu({ value, onChange, narrow, fallbackFocus }:
       className="lr-anchored-card c3-interface-menu" onToggle={event => {
         if (event.target === event.currentTarget) setOpen(event.newState === "open");
       }}>
-      <ChannelInterfaceControl value={value} onChange={next => {
-        onChange(next);
-        panel.current?.hidePopover();
-        returnFocus()?.focus({ preventScroll: true });
-      }} />
+      {interfaceOptions(t).map(option => <button key={option.value} type="button"
+        className={`lr-btn is-compact is-quiet${value === option.value ? " is-on" : ""}`}
+        aria-pressed={value === option.value} onClick={() => {
+          onChange(option.value);
+          panel.current?.hidePopover();
+          returnFocus()?.focus({ preventScroll: true });
+        }}>{option.label}{value === option.value && <Glyph name="check" size={16} />}</button>)}
     </div>
   </>;
 }
