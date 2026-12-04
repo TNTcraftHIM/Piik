@@ -167,6 +167,7 @@ impl FileRoom {
     ) {
         for file in self.files.values_mut() {
             let mut selected = None;
+            let mut best_coverage = 0;
             let current = file.bytes.source();
             for source in current.into_iter().chain(
                 file.holders
@@ -186,14 +187,17 @@ impl FileRoom {
                 let parents = file
                     .bytes
                     .branches(source, &file.receivers, neighbors, relays, &grants);
-                let serving = !parents.is_empty();
-                if !serving && !endpoint.connected {
+                if parents.is_empty() && !endpoint.connected {
                     continue;
                 }
-                if selected.is_none() || serving {
+                let coverage = file.receivers.iter()
+                    .filter(|&&receiver| receiver == source || parents.contains_key(&receiver))
+                    .count();
+                if selected.is_none() || coverage > best_coverage {
                     selected = Some((source, parents));
+                    best_coverage = coverage;
                 }
-                if serving || file.receivers.is_empty() {
+                if coverage == file.receivers.len() {
                     break;
                 }
             }

@@ -2819,6 +2819,32 @@ mod tests {
     }
 
     #[test]
+    fn file_holder_with_more_requesting_receivers_takes_over() {
+        let (fixture, endpoints) = screen_room();
+        let mut room = RoomRuntime::new(fixture.policy);
+        let [author, copy, first, second] = [1, 2, 3, 4].map(Uuid::from_u128);
+        let attachment = crate::AttachmentDescriptor {
+            id: Uuid::from_u128(9),
+            name: "sample".into(),
+            size: 3,
+            media_type: "application/octet-stream".into(),
+            sha256: crate::attachment::sha256_hex(b"abc"),
+        };
+        room.set_relay_capacity(endpoints[&first].member, first, Some(0)).unwrap();
+        let pairs = confirmed_pairs(&[(1, 3), (2, 3), (2, 4)]);
+        for (session, offer) in [(author, true), (first, false), (copy, true)] {
+            room.finish_file(session, 1, author, attachment.clone(), offer, true).unwrap();
+            room.reconcile_with_pairs(&endpoints, 0, &pairs);
+        }
+        assert_eq!(room.snapshot(endpoints[&first].member, first).unwrap().files[0].upstream, Some(author));
+        room.finish_file(second, 1, author, attachment, false, true).unwrap();
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        for receiver in [first, second] {
+            assert_eq!(room.snapshot(endpoints[&receiver].member, receiver).unwrap().files[0].upstream, Some(copy));
+        }
+    }
+
+    #[test]
     fn refused_file_transit_reuses_confirmed_pair_with_zero_forwarding() {
         let id = Uuid::from_u128;
         let (fixture, endpoints) = screen_room();
