@@ -232,7 +232,7 @@ interface notification and lease fixes. Regenerate the Native, Server and Androi
 locks and verify IPv6 trickle, mapping lifecycle and package notices.
 
 Native, Server and Android use str0m 0.26.0 with the `rust-crypto` provider
-from [revision `a4353fbf`](https://github.com/TNTcraftHIM/str0m/commit/a4353fbf56842fa08762d7f82956cdc6e809d84e),
+from [revision `e591e12f`](https://github.com/TNTcraftHIM/str0m/commit/e591e12fd513cc120caa8ed2aae54f0552585252),
 based on official [release commit `6b996d99`](https://github.com/algesten/str0m/commit/6b996d994df0f333c943e77fba2cc35ee484cabe).
 The temporary SDK repair separates send-consent expiry from candidate
 connectivity, retains authorized playback during ICE restart, and permits
@@ -257,6 +257,10 @@ The fork also exposes the current consented ICE send path and candidate types vi
 for that generation. Native uses those types to retire optional preparation when
 both ends are known direct. Return this part to upstream when a released SDK
 exposes the same current-generation path and validated candidate types.
+The fork also keeps active H.264 levels and RTX mappings per negotiated MID.
+Native reads those directional formats for admission, sending and receive metadata.
+Return this part to upstream when it exposes equivalent per-MID payloads and
+passes the Chrome RTX-withdrawal check.
 The SDK's `is`, `str0m-proto` and `str0m-rust-crypto` packages remain in its
 official workspace layout and share that Git revision and MIT/Apache-2.0
 licensing.

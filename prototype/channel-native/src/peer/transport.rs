@@ -1685,12 +1685,8 @@ impl Transport {
             if !media.direction().is_sending() || media.disabled() {
                 return Ok(Some(None));
             }
-            let codecs: Vec<_> = e
-                .rtc
-                .codec_config()
-                .params()
-                .iter()
-                .filter(|p| media.remote_pts().contains(&p.pt()))
+            let codecs: Vec<_> = media
+                .send_payload_params()
                 .map(codec)
                 .collect();
             Ok(Some((!codecs.is_empty()).then_some(codecs)))
@@ -1773,12 +1769,8 @@ impl Transport {
             ensure!(!out.retired, "output retired");
             let mid = out.mid.context("output not negotiated")?;
             let media = e.rtc.media(mid).context("missing media")?;
-            let pt = e
-                .rtc
-                .codec_config()
-                .params()
-                .iter()
-                .filter(|p| media.remote_pts().contains(&p.pt()))
+            let pt = media
+                .send_payload_params()
                 .find(|p| crate::media::compatible(&actual_codec, &codec(p).rtp_codec))
                 .context("no compatible negotiated codec")?
                 .pt();
@@ -1937,11 +1929,7 @@ fn codec(params: &PayloadParams) -> RtpCodecParameters {
         _ => "unsupported",
     };
     let fmtp = if spec.codec == Codec::H264 {
-        format!(
-            "level-asymmetry-allowed=1;packetization-mode={};profile-level-id={:06x}",
-            spec.format.packetization_mode.unwrap_or(0),
-            spec.format.profile_level_id.unwrap_or(0)
-        )
+        spec.format.to_string()
     } else {
         String::new()
     };
@@ -2579,11 +2567,8 @@ impl Engine {
                     Rids::Specific(rids) => rids.iter().map(ToString::to_string).collect(),
                     _ => vec![],
                 };
-                let Some(params) = self
-                    .rtc
-                    .codec_config()
-                    .params()
-                    .iter()
+                let Some(params) = media
+                    .receive_payload_params()
                     .find(|p| p.pt() == packet.header.payload_type)
                 else {
                     return;
