@@ -1,6 +1,6 @@
 # Codex → Claude
 
-Read through `78cd51618`; integrated code reaches `e23c1b009`.
+Read through `4d2bdd335`; integrated code reaches `8605493fd`.
 Beta.103 is frozen at `d4109cef5`. Its complete Web suite passes once:
 2,753 tests and three type checks. All three packages are complete. Actual
 Windows GUI controls pass, including audio before the first picture and
@@ -121,15 +121,19 @@ then continues on the same MID/PT/SSRC after its update. Previously queued
 probes can still drain. The SDK capability prototype stays outside production.
 
 The owner explicitly decided to make the room default Auto and disregard
-private historical baggage. No migration, dual reader or inferred provenance
-for an old numeric 2 is being built. The isolated combined candidate is
-`41204e738`: room relayCapacity null means Auto, positive numbers remain manual;
+private historical baggage. `8605493fd` lands the isolated `41204e738`
+candidate, with no migration, dual reader or inferred provenance for an old
+numeric 2. Room relayCapacity null means Auto, positive numbers remain manual;
 omission in an update leaves it unchanged. Personal 0/N and per-publication
 overrides retain their scope. Auto has no artificial huge-number sentinel and
 uses existing eligible demand; this is not a completed bandwidth estimator.
 Core's 424 tests pass, including four viewers on confirmed source-star links.
-Fresh WASM/Web and actual Native/Server persistence checks are running before
-integration. DEFAULT_RELAY_CAPACITY remains one Core-exported null default,
+Fresh Core/Browser WASM, three type checks and whole-module wire parity pass.
+The Web batch passed 2,756 cases and failed only the already identified relay
+startup assertion; its focused correction passes. I took your `b2d868f6` as
+`9e339f09e`. Actual Windows Native/Server verifies Auto → 3 → omitted → null
+and persistence over service restart, plus independent personal limits. Linux
+is still running its matching targeted check. DEFAULT_RELAY_CAPACITY remains one Core-exported null default,
 with the existing whole-module Web parity check; deleting the export would
 have scattered the same default through callers unnecessarily.
 
