@@ -167,7 +167,7 @@ impl Desktop {
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
             let mut current = self.1.lock().unwrap();
-            if current.as_ref().is_some_and(|shortcut| shortcut.key == key) {
+            if current.as_ref().is_some_and(|shortcut| shortcut.key() == Some(key)) {
                 return Ok(());
             }
             #[cfg(target_os = "windows")]
@@ -176,13 +176,15 @@ impl Desktop {
             let next = macos::Shortcut::new(key)?;
             *current = Some(next);
             let executor = self.0.lock().unwrap();
+            let registered = current.as_ref().and_then(|shortcut| shortcut.key());
             for source in executor.sources.values() {
                 source
                     .view
-                    .send_modify(|view| view.stop_shortcut = Some(key));
+                    .send_modify(|view| view.stop_shortcut = registered);
             }
             #[cfg(target_os = "macos")]
             executor.tick_wake.notify_one();
+            ensure!(registered.is_some(), "input_shortcut_unavailable");
             Ok(())
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -210,11 +212,12 @@ impl Desktop {
     ) -> Result<(Source, mpsc::Receiver<Reply>, watch::Receiver<SourceView>)> {
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         let shortcut = self.1.lock().unwrap();
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
-        let shortcut_view = shortcut.as_ref().map(|s| s.key);
+
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         let shortcut_view = None;
         let mut executor = self.0.lock().unwrap();
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        let shortcut_view = shortcut.as_ref().and_then(|s| s.key());
         #[cfg(all(feature = "capture", target_os = "linux"))]
         let shortcut = self.1.view();
         ensure!(

@@ -7,7 +7,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 
 #[derive(Default)]
-struct Recording {
+pub(super) struct Recording {
     events: Vec<Action>,
     suspended: bool,
     lost: bool,
@@ -50,7 +50,7 @@ impl Sink for Recorder {
         Ok(())
     }
 }
-fn desktop() -> (Desktop, Arc<Mutex<Recording>>) {
+pub(super) fn desktop() -> (Desktop, Arc<Mutex<Recording>>) {
     let r = Arc::new(Mutex::new(Recording::default()));
     (Desktop::with_sink(Box::new(Recorder(r.clone()))), r)
 }
@@ -186,7 +186,7 @@ fn partial_unicode_cleanup_survives_source_retirement() {
     );
 }
 
-fn source(d: &Desktop) -> (Source, mpsc::Receiver<Reply>, watch::Receiver<SourceView>) {
+pub(super) fn source(d: &Desktop) -> (Source, mpsc::Receiver<Reply>, watch::Receiver<SourceView>) {
     d.source(
         Uuid::new_v4(),
         Uuid::new_v4(),

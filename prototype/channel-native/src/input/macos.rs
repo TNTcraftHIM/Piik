@@ -380,6 +380,8 @@ pub(super) struct Shortcut {
     held: bool,
 }
 impl Shortcut {
+    pub fn key(&self) -> Option<u8> { Some(self.key) }
+
     pub fn new(key: u8) -> Result<Self> {
         ensure!(CGPreflightPostEventAccess(), "input_permission_required");
         Ok(Self { key, held: false })
