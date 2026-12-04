@@ -394,17 +394,19 @@ async function detectWatchFormat(url: string, signal: AbortSignal): Promise<Watc
     const contentType = response.headers.get("content-type") ?? "";
     if (!/^(?:application|audio)\/(?:vnd\.apple\.mpegurl|x-mpegurl)(?:;|$)/i.test(contentType)) {
       if (!reader) return { format: "unknown" };
-      const header = new Uint8Array(512);
-      let used = 0;
-      while (used < header.length) {
+      const plain = new TextEncoder().encode("#EXTM3U");
+      const withBom = new TextEncoder().encode("\uFEFF#EXTM3U");
+      let marker = plain, offset = 0;
+      while (offset < marker.length) {
         const chunk = await reader.read();
-        if (chunk.done) break;
+        if (chunk.done) return { format: "file" };
         prefetched.push(chunk.value);
-        const length = Math.min(chunk.value.byteLength, header.length - used);
-        header.set(chunk.value.subarray(0, length), used);
-        used += length;
+        for (const byte of chunk.value) {
+          if (offset === 0 && byte === withBom[0]) marker = withBom;
+          if (byte !== marker[offset++]) return { format: "file" };
+          if (offset === marker.length) break;
+        }
       }
-      if (!new TextDecoder().decode(header.subarray(0, used)).replace(/^\uFEFF/, "").startsWith("#EXTM3U")) return { format: "file" };
     }
     const probe: WatchHlsProbe = { format: "hls", reader, prefetched, timeout };
     reader = undefined; // The caller now owns the reader.
