@@ -193,7 +193,7 @@ impl Publication {
         legs.values().all(|leg| {
             let Flow { sender, receiver, .. } = leg.flow;
             helpers.get(&receiver) == Some(&sender)
-                || outputs[&sender].len() <= limits.get(sender, self.plan.source)
+                || limits.get(sender, self.plan.source).is_none_or(|limit| outputs[&sender].len() <= limit)
         })
     }
 

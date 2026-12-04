@@ -1,14 +1,14 @@
 import { memberName } from "../member-name";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { SwitchItem } from "../../components/living/primitives";
-import { NumberControl } from "../../components/living/NumberControl";
+import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { AudioBitrateControl } from "../../components/living/QualityPresets";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { downloadBlob } from "../../lib/download";
 import { formatChatTranscript } from "../../lib/room-chat-export";
 import { can, type ChannelMessage, type ChannelUser, type ChannelRoom, type RoomCreationPolicy } from "../protocol";
-import { U32_MAX, MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
+import { MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { RoomCreationInterrupted, roomCreationPolicyFor, roomDraft, roomSettings, roomSettingsPatch, type RoomDraft } from "../room-creation";
 import { diagnoseChannelFact } from "../../ui/diagnosis";
 import { channelErrorPresentation } from "../../ui/error-presentation";
@@ -46,15 +46,12 @@ export function RoomChatExport({ messages, users }: { messages: readonly Channel
   </section>;
 }
 
-function RoomForwardingDefault({ value, disabled, onChange }: { value: number; disabled: boolean; onChange(value: number): void }) {
+function RoomForwardingDefault({ value, disabled, onChange }: { value: number | null; disabled: boolean; onChange(value: number | null): void }) {
   const { t } = useCopy();
-  const label = t("room.relay.defaultLimit");
-  return <NumberControl value={value} min={1} max={U32_MAX} invalidMessage={t("room.relay.invalidCount")} step={1} unit={t(value === 1 ? "room.relay.route" : "room.relay.routes")}
-    name="relay-capacity" label={label} disabled={disabled} onChange={onChange} className="lr-door-group c3-relay-limit">
-    {input => <><div className="lr-quality-heading"><span className="lr-door-glyph"><Glyph name="branch" size={18} />
-      <span>{label}</span></span>{input}</div>
-      <p>{t("room.relay.defaultNote")}</p></>}
-  </NumberControl>;
+  return <div className="lr-door-group c3-relay-limit">
+    <ForwardingLimit name="relay-capacity" label={t("room.relay.defaultLimit")} value={value} min={1} disabled={disabled} onChange={onChange} />
+    <p>{t("room.relay.defaultNote")}</p>
+  </div>;
 }
 
 export function ServiceTransit({ room, enabled, disabled, onChange }: {

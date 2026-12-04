@@ -599,8 +599,7 @@ the Server's configured UDP entry must also be reachable.
 ### Start On Existing Paths, Then Converge
 
 A confirmed pair can carry either admitted direction. Each activity selects its own sending branches.
-Room managers set default fanout from one to twenty, initially two. The
-forwarding model owns the [publication and personal limits](./channel-forwarding-plan.md#contribution-budget).
+The forwarding model owns the [room default, publication and personal limits](./channel-forwarding-plan.md#contribution-budget).
 A helper's display edge has its own role. Increased capacity serves waiting
 viewers while healthy branches keep playing.
 

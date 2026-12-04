@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct RelayLimits {
     /// A relay that a new assignment gives only receivers no participant path reaches,
     /// taking a scarce output from a participant path only when that serves more
@@ -10,30 +10,19 @@ pub(crate) struct RelayLimits {
     pub fallback: Option<Uuid>,
     pub shared: BTreeMap<Uuid, BTreeSet<Uuid>>,
     pub source_direct_limit: Option<usize>,
-    pub default: usize,
+    pub default: Option<usize>,
     pub overrides: BTreeMap<Uuid, usize>,
 }
-impl Default for RelayLimits {
-    fn default() -> Self {
-        Self {
-            fallback: None,
-            shared: Default::default(),
-            source_direct_limit: None,
-            default: 2,
-            overrides: BTreeMap::new(),
-        }
-    }
-}
 impl RelayLimits {
-    pub fn get(&self, endpoint: Uuid, source: Uuid) -> usize {
+    pub fn get(&self, endpoint: Uuid, source: Uuid) -> Option<usize> {
         if endpoint == source {
-            return self.source_direct_limit.unwrap_or(self.default);
+            return self.source_direct_limit.or(self.default);
         }
         self.relay_limit(endpoint)
     }
 
-    pub fn relay_limit(&self, endpoint: Uuid) -> usize {
-        self.overrides.get(&endpoint).copied().unwrap_or(self.default)
+    pub fn relay_limit(&self, endpoint: Uuid) -> Option<usize> {
+        self.overrides.get(&endpoint).copied().or(self.default)
     }
 }
 
@@ -399,11 +388,11 @@ impl Plan {
                 continue;
             };
             let limit = limits.get(*relay, self.source);
-            if limit == 0 {
+            if limit == Some(0) {
                 continue;
             }
             let shared = limits.shared.get(relay);
-            let mut remaining = limit.saturating_sub(shared.map_or(0, BTreeSet::len));
+            let mut remaining = limit.map_or(waiting.len(), |max| max.saturating_sub(shared.map_or(0, BTreeSet::len)));
             let mut viewers = Vec::new();
             for &viewer in &waiting {
                 if !peers.contains(&viewer)
@@ -527,10 +516,10 @@ impl Plan {
         if self.parents.is_empty()
             && self.failed_parents.is_empty()
             && helpers.is_empty()
-            && limits.get(self.source, self.source) > 0
+            && limits.get(self.source, self.source) != Some(0)
             && relays.iter().all(|id| {
                 *id == self.source
-                    || limits.get(*id, self.source) > limits.shared.get(id).map_or(0, BTreeSet::len)
+                    || limits.get(*id, self.source).is_none_or(|max| max > limits.shared.get(id).map_or(0, BTreeSet::len))
             })
             && !std::iter::once(&self.source)
                 .chain(receivers)
@@ -760,7 +749,7 @@ impl Plan {
         if helpers.get(&child) == Some(&parent) {
             return true;
         }
-        let limit = limits.get(parent, self.source);
+        let Some(limit) = limits.get(parent, self.source) else { return true; };
         limit > 0
             && (limits
                 .shared
@@ -835,10 +824,9 @@ impl Plan {
         if candidate.parents == self.parents
             || candidate.parents.values().any(|parent| {
                 candidate.is_display(*parent, helpers)
-                    || candidate.output_count(*parent, None, helpers, limits)
-                        > self
-                            .output_count(*parent, None, helpers, limits)
-                            .max(limits.get(*parent, self.source))
+                    || limits.get(*parent, self.source).is_some_and(|limit|
+                        candidate.output_count(*parent, None, helpers, limits)
+                            > self.output_count(*parent, None, helpers, limits).max(limit))
             })
         {
             return None;
@@ -936,7 +924,7 @@ impl Plan {
             .is_some_and(|parent| *parent != self.source)
             && self.ready.contains_key(&child)
             && !self.is_display(child, helpers)
-            && self.wan_outputs(self.source, None, helpers) < limits.get(self.source, self.source)
+            && limits.get(self.source, self.source).is_none_or(|limit| self.wan_outputs(self.source, None, helpers) < limit)
             && !self
                 .failed_parents
                 .get(&child)
@@ -1097,7 +1085,7 @@ mod tests {
         let receivers = [live, pending, new].into();
         let relays = [relay].into();
         let limits = RelayLimits {
-            default: 3,
+            default: Some(3),
             ..Default::default()
         };
         let media = |graph: &_| {
@@ -1225,6 +1213,7 @@ mod tests {
             [(a, source)].into()
         );
         let at_limit = RelayLimits {
+            default: Some(2),
             shared: [(relay, [a, id(5)].into())].into(),
             ..limits
         };
@@ -1287,7 +1276,7 @@ mod tests {
         .into();
         let limits = RelayLimits {
             source_direct_limit: Some(2),
-            default: 1,
+            default: Some(1),
             ..Default::default()
         };
         let mut plan = Plan::new(source);
@@ -1336,7 +1325,7 @@ mod tests {
         ]
         .into();
         let limits = RelayLimits {
-            default: 1,
+            default: Some(1),
             shared: [(id(1), set(&[4]))].into(),
             ..Default::default()
         };
@@ -1371,7 +1360,7 @@ mod tests {
         let viewers = &nodes[1..];
         let relays = viewers.iter().copied().collect();
         let limits = RelayLimits {
-            default: 1,
+            default: Some(1),
             source_direct_limit: Some(1),
             ..Default::default()
         };
@@ -1492,18 +1481,18 @@ mod tests {
             fallback: None,
             shared: Default::default(),
             source_direct_limit: None,
-            default: 2,
+            default: Some(2),
             overrides: [(id(1), 1), (id(2), 4), (id(3), 3)].into(),
         };
-        assert_eq!(limits.get(id(1), id(2)), 1);
-        assert_eq!(limits.get(id(2), id(2)), 2);
-        assert_eq!(limits.get(id(3), id(2)), 3);
+        assert_eq!(limits.get(id(1), id(2)), Some(1));
+        assert_eq!(limits.get(id(2), id(2)), Some(2));
+        assert_eq!(limits.get(id(3), id(2)), Some(3));
         for endpoint in [id(1), id(2), id(3)] {
             limits.overrides.insert(endpoint, 0);
         }
-        assert_eq!(limits.get(id(1), id(2)), 0);
-        assert_eq!(limits.get(id(2), id(2)), 2);
-        assert_eq!(limits.get(id(3), id(2)), 0);
+        assert_eq!(limits.get(id(1), id(2)), Some(0));
+        assert_eq!(limits.get(id(2), id(2)), Some(2));
+        assert_eq!(limits.get(id(3), id(2)), Some(0));
     }
 
     #[test]
@@ -1552,7 +1541,7 @@ mod tests {
             plan.candidate_parent_where(id(9), &connected, &BTreeMap::new(), limits, |_| true)
         };
         // Every parent may keep one output, so 9 must leave 3.
-        let limits = RelayLimits { default: 1, ..Default::default() };
+        let limits = RelayLimits { default: Some(1), ..Default::default() };
         assert_eq!(choose(&limits), Some(id(2)), "the shallower participant wins");
         let limits = RelayLimits { fallback: Some(id(2)), ..limits };
         assert_eq!(choose(&limits), Some(id(4)));
@@ -1570,7 +1559,7 @@ mod tests {
         let limits = RelayLimits {
             fallback: Some(id(2)),
             source_direct_limit: Some(2),
-            default: 1,
+            default: Some(1),
             ..Default::default()
         };
         let parent = plan.candidate_parent_where(
@@ -1589,7 +1578,7 @@ mod tests {
         // reach only the service 9. The source keeps two outputs.
         let (source, service) = (id(1), id(9));
         let neighbors = confirmed_neighbors(&[(1, 2), (1, 3), (1, 9), (9, 4), (9, 5)]);
-        let limits = RelayLimits { fallback: Some(service), ..Default::default() };
+        let limits = RelayLimits { fallback: Some(service), default: Some(2), ..Default::default() };
         let parents = activity_parents(
             source,
             &set(&[2, 3, 4, 5]),

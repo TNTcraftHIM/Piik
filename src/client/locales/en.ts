@@ -127,7 +127,7 @@ export const en: Record<CopyKey, string> = {
   "room.settings.removePassword": "Remove password",
   "room.settings.hidden": "Hide from users without access",
   "room.relay.default": "Room direct recipient limit",
-  "room.relay.defaultNote": "Default number of recipients each sender can reach directly for screens, voice or files. Each receiving webpage or App session counts separately.",
+  "room.relay.defaultNote": "Auto follows demand. You can also set each sender's direct-recipient limit. Screens, voice and files are counted separately.",
   "room.action.cancel": "Cancel",
   "room.action.save": "Save",
   "room.action.create": "Create room",

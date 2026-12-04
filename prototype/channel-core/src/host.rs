@@ -23,7 +23,8 @@ pub struct RoomSummary {
     pub hidden: bool,
     pub has_password: bool,
     pub voice_bitrate: u32,
-    pub relay_capacity: u32,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub relay_capacity: Option<u32>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -35,12 +36,10 @@ pub struct RoomCreationSettings {
     hidden: bool,
     #[serde(default = "default_voice_bitrate")]
     voice_bitrate: u32,
-    #[serde(default = "default_relay_capacity")]
-    relay_capacity: u32,
+    relay_capacity: Option<u32>,
 }
 
 fn default_voice_bitrate() -> u32 { crate::DEFAULT_VOICE_BITRATE }
-fn default_relay_capacity() -> u32 { crate::DEFAULT_RELAY_CAPACITY }
 
 impl RoomCreationSettings {
     pub(crate) fn assigned(self, id: String, creator_id: Uuid, has_password: bool) -> RoomSummary {
@@ -883,7 +882,7 @@ impl RoomRuntime {
                 allow_service_relay,
                 ..
             } => {
-                if relay_capacity == Some(0) {
+                if relay_capacity == Some(Some(0)) {
                     return Err("invalid_relay_capacity");
                 }
                 let appearance = crate::RoomAppearance {
@@ -1556,21 +1555,21 @@ mod tests {
             .unwrap(),
         );
         let image = "data:image/png;base64,iVBORw0KGgo=";
-        for (request, has_password, picture) in [
+        for (request, has_password, picture, capacity) in [
             (
-                r#"{"type":"update_room","icon":"star","picture":"data:image/png;base64,iVBORw0KGgo=","roomId":"private","name":"Original","access":"private","hidden":true,"voiceBitrate":96000}"#,
+                r#"{"type":"update_room","icon":"star","picture":"data:image/png;base64,iVBORw0KGgo=","roomId":"private","name":"Original","access":"private","hidden":true,"voiceBitrate":96000,"relayCapacity":3}"#,
                 true,
-                Some(image),
+                Some(image), Some(3),
             ),
             (
                 r#"{"type":"update_room","icon":"couch","roomId":"private","name":"Renamed","access":"private","hidden":true,"voiceBitrate":96000}"#,
                 true,
-                Some(image),
+                Some(image), Some(3),
             ),
             (
-                r#"{"type":"update_room","icon":"couch","roomId":"private","name":"Renamed","access":"private","hidden":true,"password":null,"picture":null}"#,
+                r#"{"type":"update_room","icon":"couch","roomId":"private","name":"Renamed","access":"private","hidden":true,"password":null,"picture":null,"relayCapacity":null}"#,
                 false,
-                None,
+                None, None,
             ),
         ] {
             let input = HostInput {
@@ -1611,6 +1610,7 @@ mod tests {
             let restored: RoomState =
                 serde_json::from_str(&serde_json::to_string(host.policy()).unwrap()).unwrap();
             assert_eq!(restored.voice_bitrate, 96_000);
+            assert_eq!(restored.relay_capacity, capacity);
             assert_eq!(restored.appearance.picture.as_deref(), picture);
         }
     }

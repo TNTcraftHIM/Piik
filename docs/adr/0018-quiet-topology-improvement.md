@@ -11,7 +11,7 @@ best upstream and downstream, and that it never disturb what works.
 
 The [network model](../research/channel-network-design.md) owns current
 placement and its retry rule. A parent that plays badly is not replaced until
-it fails, and forwarding capacity is a peer count with a default of two. See
+it fails. See
 the [topology research](../research/topology-improvement-design.md) and
 [network measurements](../research/network-lab.md#playable-route-improvement).
 

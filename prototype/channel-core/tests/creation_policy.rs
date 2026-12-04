@@ -44,9 +44,9 @@ fn creation_chooses_defaults_but_stored_policy_and_summary_state_them() {
     custom["voiceBitrate"] = json!(96_000);
     custom["relayCapacity"] = json!(4);
     let selected = assigned(create(&mut site, custom.clone()));
-    assert_eq!((selected.voice_bitrate, selected.relay_capacity), (96_000, 4));
+    assert_eq!((selected.voice_bitrate, selected.relay_capacity), (96_000, Some(4)));
     let writer = selected.new_policy(None, None, None).unwrap();
-    assert_eq!((writer.voice_bitrate, writer.relay_capacity), (96_000, 4));
+    assert_eq!((writer.voice_bitrate, writer.relay_capacity), (96_000, Some(4)));
     for (field, code) in [("voiceBitrate", "invalid_audio_bitrate"), ("relayCapacity", "invalid_relay_capacity")] {
         let mut invalid = custom.clone();
         invalid[field] = json!(0);
@@ -76,7 +76,7 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
     let mut advertised = RoomSummary::from_policy(&policy);
     advertised.name = "x".repeat(piik_channel_core::wire::NAME_UTF16_LIMIT + 1);
     advertised.voice_bitrate = piik_channel_core::MAX_AUDIO_SEND_BITRATE + 1;
-    advertised.relay_capacity = 256;
+    advertised.relay_capacity = Some(256);
     assert_eq!(advertised.new_policy(None, None, None).err(), Some("invalid_room_name"));
 
     let mut host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
@@ -133,7 +133,7 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
     let screen = state.publications[0].screen.as_ref().unwrap();
     assert_eq!(screen.title.as_ref(), Some(&advertised.name));
     assert_eq!(screen.source.name, screen.title);
-    assert_eq!(screen.direct_limit, Some(advertised.relay_capacity));
+    assert_eq!(screen.direct_limit, advertised.relay_capacity);
     assert_eq!(state.watch_activities[0].playback.rate, 17.0);
     let shown = state.channel
         .rooms
@@ -141,7 +141,7 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
         .find(|room| room.id == room_id)
         .unwrap();
     assert!(shown.available);
-    assert_eq!(shown.relay_override, Some(advertised.relay_capacity));
+    assert_eq!(shown.relay_override, advertised.relay_capacity);
     assert_eq!(shown.file_availability.as_ref().unwrap().available, available);
     assert_eq!(shown.name, advertised.name);
     assert_eq!(shown.voice_bitrate, advertised.voice_bitrate);

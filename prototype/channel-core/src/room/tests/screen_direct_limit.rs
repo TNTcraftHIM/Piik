@@ -57,7 +57,7 @@ fn source_direct_limit_replans_live_outputs() {
     let source = id(3);
     let screen = id(10);
     room.set_writer(source, crate::wire::HostingMode::Lightweight);
-    room.set_default_relay_capacity(1);
+    room.set_default_relay_capacity(Some(1));
     room.set_relay_capacity(endpoints[&source].member, source, Some(2))
         .unwrap();
     room.publish(

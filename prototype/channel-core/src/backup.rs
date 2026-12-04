@@ -39,7 +39,8 @@ pub struct RoomCopyInfo {
     #[serde(flatten)]
     pub appearance: crate::RoomAppearance,
     pub voice_bitrate: u32,
-    pub relay_capacity: u32,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub relay_capacity: Option<u32>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -61,7 +62,7 @@ impl RoomCopyMetadata {
             crate::wire::title(&info.name).as_deref() != Some(info.name.as_str())
                 || info.appearance.validate().is_err()
                 || !crate::supports_audio_send_bitrate(info.voice_bitrate)
-                || info.relay_capacity == 0
+                || info.relay_capacity == Some(0)
         }) || self
             .authors
             .iter()

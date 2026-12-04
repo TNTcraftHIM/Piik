@@ -1816,13 +1816,20 @@ async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_r
         json!({"type":"set_profile","avatar":null, "name":"Owner renamed"}),
     )
     .await;
+    assert!(initial.channel.rooms.iter().all(|room| room.relay_capacity.is_none()));
+    send_request(&mut admin, json!({"type":"update_room","roomId":"living","relayCapacity":3})).await;
+    state_when(&mut admin, |state| state.channel.rooms.iter()
+        .any(|room| room.id == "living" && room.relay_capacity == Some(3))).await;
     send_request(&mut admin, json!({"type":"update_room","icon":"couch", "roomId":"living", "name":"Saved living", "access":"private", "hidden":false, "password":"room-password"})).await;
     state_when(&mut admin, |state| {
         state.channel.rooms.iter().any(|room| {
-            room.id == "living" && room.name == "Saved living" && room.access == RoomAccess::Private
+            room.id == "living" && room.name == "Saved living" && room.access == RoomAccess::Private && room.relay_capacity == Some(3)
         })
     })
     .await;
+    send_request(&mut admin, json!({"type":"update_room","roomId":"living","relayCapacity":null})).await;
+    state_when(&mut admin, |state| state.channel.rooms.iter()
+        .any(|room| room.id == "living" && room.relay_capacity.is_none())).await;
     let (mut guest, guest_session, _) = connect(address, "invite", "Guest").await;
     send_request(
         &mut guest,
@@ -1967,6 +1974,7 @@ async fn service_hosts_three_rooms_as_one_native_endpoint_and_releases_them_on_r
         .unwrap();
     assert_eq!(reopened.creator_id, owner);
     assert_eq!(reopened.name, "Saved living");
+    assert!(reopened.relay_capacity.is_none());
     assert_ne!(reopened.delivery.as_ref().unwrap().host_session_id, native);
     assert!(initial.publications.is_empty() && initial.voice.is_empty());
     assert!(initial.channel.rooms.iter().all(|room| !room.reading));

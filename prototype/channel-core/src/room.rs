@@ -474,7 +474,7 @@ impl RoomRuntime {
         projection
     }
 
-    pub(crate) fn set_default_relay_capacity(&mut self, capacity: u32) {
+    pub(crate) fn set_default_relay_capacity(&mut self, capacity: Option<u32>) {
         self.policy.relay_capacity = capacity;
     }
     pub(crate) fn set_relay_capacity(
@@ -493,7 +493,7 @@ impl RoomRuntime {
             fallback: self.selected_service().map(|service| service.session_id),
             shared: Default::default(),
             source_direct_limit: None,
-            default: self.policy.relay_capacity as usize,
+            default: self.policy.relay_capacity.map(|n| n as usize),
             overrides: self
                 .activity
                 .iter()
@@ -633,8 +633,8 @@ impl RoomRuntime {
             self.activity
                 .get(id)
                 .and_then(|state| state.relay_capacity)
-                .unwrap_or(self.policy.relay_capacity)
-                > 0
+                .or(self.policy.relay_capacity)
+                != Some(0)
         });
         (candidates, active)
     }
@@ -1596,7 +1596,7 @@ impl RoomRuntime {
             *reserved_outputs.entry(sender).or_default() += 1;
         }
         let over_budget: BTreeSet<_> = reserved_outputs.into_iter()
-            .filter_map(|(sender, count)| (count > limits.relay_limit(sender)).then_some(sender))
+            .filter_map(|(sender, count)| limits.relay_limit(sender).is_some_and(|limit| count > limit).then_some(sender))
             .collect();
         reserved.retain(|(sender, _), _| !over_budget.contains(sender));
         for (id, publication) in &mut self.publications {
@@ -2032,7 +2032,7 @@ mod tests {
             .values()
             .all(|old| room.flows().any(|flow| flow.id == old.id && flow.selected)));
         let mut reduced = room.clone();
-        reduced.set_default_relay_capacity(1);
+        reduced.set_default_relay_capacity(Some(1));
         reduced.reconcile_with_pairs(&endpoints, 3, &pairs);
         assert_eq!(reduced.flows().filter(|f| f.sender == id(3)).count(), 1);
         assert!(old.values().all(|old| reduced.flows().any(|f| f.id == old.id && f.selected)));
@@ -3131,6 +3131,7 @@ mod tests {
         let id = Uuid::from_u128;
         let (original, mut endpoints) = screen_room();
         let mut room = RoomRuntime::new(original.policy.clone());
+        room.set_default_relay_capacity(Some(2));
         for number in [5, 6] {
             endpoints.insert(
                 id(number),
@@ -3325,7 +3326,7 @@ mod tests {
             let (old, ends) = screen_room();
             let mut r = RoomRuntime::new(old.policy.clone());
             r.set_writer(id(1), crate::wire::HostingMode::Lightweight);
-            r.set_default_relay_capacity(1);
+            r.set_default_relay_capacity(Some(1));
             for n in 1..=3 {
                 r.set_voice(ends[&id(n)].member, id(n), true, true, false)
                     .unwrap();
@@ -3443,7 +3444,7 @@ mod tests {
             .unwrap(),
         );
         room.set_writer(id(1), crate::wire::HostingMode::Lightweight);
-        room.set_default_relay_capacity(1);
+        room.set_default_relay_capacity(Some(1));
         room.set_relay_capacity(endpoints[&id(2)].member, id(2), Some(0))
             .unwrap();
         for session in [id(1), id(2)] {
@@ -3584,7 +3585,7 @@ mod tests {
             .unwrap(),
         );
         room.set_writer(id(1), crate::wire::HostingMode::Lightweight);
-        room.set_default_relay_capacity(3);
+        room.set_default_relay_capacity(Some(3));
         for (session, capacity) in [(2, 1), (3, 0), (4, 0), (5, 2)] {
             room.set_relay_capacity(endpoints[&id(session)].member, id(session), Some(capacity))
                 .unwrap();
@@ -3623,7 +3624,7 @@ mod tests {
         };
         let sibling = room.flows().find(|f| f.publication_id == id(25) && f.receiver == id(2)).unwrap();
         assert_eq!(outputs(&room), 3);
-        room.set_default_relay_capacity(2);
+        room.set_default_relay_capacity(Some(2));
         room.reconcile_with_pairs(&endpoints, 10, &pairs);
         assert_eq!(outputs(&room), 2);
         assert_eq!(room.next_route_deadline(), None);
@@ -3632,7 +3633,7 @@ mod tests {
         assert_eq!(outputs(&room), 2);
         assert!(room.flows().all(|flow| flow.selected));
         assert!(room.flows().any(|f| f.id == sibling.id));
-        room.set_default_relay_capacity(3);
+        room.set_default_relay_capacity(Some(3));
         room.reconcile_with_pairs(&endpoints, 12, &pairs);
         assert_eq!(outputs(&room), 3);
     }
@@ -3663,7 +3664,7 @@ mod tests {
         let id = Uuid::from_u128;
         let (existing, endpoints) = screen_room();
         let mut room = RoomRuntime::new(existing.policy);
-        room.set_default_relay_capacity(2);
+        room.set_default_relay_capacity(Some(2));
         let source = id(1);
         let owner = endpoints[&source].member;
         let watch = id(10);
@@ -3708,7 +3709,7 @@ mod tests {
             )
             .unwrap();
         }
-        room.set_default_relay_capacity(1);
+        room.set_default_relay_capacity(Some(1));
         for endpoint in [id(2), id(3), id(4)] {
             room.set_relay_capacity(endpoints[&endpoint].member, endpoint, Some(0))
                 .unwrap();
