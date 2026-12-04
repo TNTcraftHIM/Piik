@@ -174,6 +174,20 @@ validate the first actual bitstream through the codec owner, and use the real
 Driver demand/withdrawal path. The experiment's manually controlled allocations
 and member sets are not evidence for that integration or automatic preference.
 
+The HEVC source-adapter probe also passed one Windows hardware configuration:
+generated 1080p30 NV12, actual Main/High-tier/Level-4.0 8-bit 420 BT.709 limited,
+ninety decoded frames with matching timestamps and a matching cold-decoded IDR
+suffix. No room, RTP or codec-election path is included yet.
+
+The H264 answer defect is independently reproduced, but the first SDK draft
+is rejected as incomplete. Narrowing only the generated SDP lets an answer say
+3.1 while Writer/Piik payload queries still say 4.2. A second BUNDLE m-line can
+reuse locked PT99 with a different per-line fmtp. Existing global local codec
+configuration cannot stand in for per-media negotiated send/receive results.
+Preserve local capability for later offers, settle BUNDLE PT consistency and
+expose the actual negotiated result through the same media owner before using
+it to constrain output. No consumer pin or blanket high-SPS rejection changed.
+
 `4f616e6ae` also updates the older ordinary-connection regression to the new
 direct-path rule for both TURN configurations. Its late old-instance winner
 socket-release check is preserved as an independent test; both pass. We are

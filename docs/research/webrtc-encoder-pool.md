@@ -147,6 +147,16 @@ it bypasses the full room/Driver path. Production codec election, other
 configurations and H265 remain open. The experiment extends the existing
 owners rather than supplying an AV1 Video before demand exists.
 
+An isolated HEVC probe on the same class of Windows hardware activates a
+hardware MFT by its actual adapter LUID, with generated 1080p30 NV12 and a
+5-Mbps request. All ninety output frames decode independently and retain
+their submitted timestamps. The actual bitstream is Main, High tier, Level
+4.0, 8-bit 4:2:0 with BT.709 limited-range VUI. A requested midstream IDR
+contains the parameter sets; cold-decoding its suffix matches the full-stream
+pixels. This establishes one encoder configuration and recovery control,
+not Piik RTP delivery, automatic HEVC selection, other devices or efficiency
+relative to H264/AV1.
+
 ### Rust Worker Cadence Control
 
 The Rust Windows worker with owned 640 × 360 textures, H264 at 4 Mbps and a
