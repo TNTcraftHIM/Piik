@@ -1,6 +1,6 @@
 # ADR-0018: Quiet Topology Improvement
 
-- Status: accepted for controlled lab work
+- Status: capacity and pool design accepted for the first release. Route improvement remains in controlled lab work.
 - Date: 2026-11-25
 
 ## Context
@@ -45,47 +45,24 @@ yet.
    trouble together, or trouble through two parents, can have several causes:
    source capture, parent ingress, a shared access network or parent egress.
    They say whether a trial is worth its cost. The trial decides.
-5. **Auto capacity grows by demand.** When a demand cannot be placed, one more
-   child is tried at a sender that already plays the publication, under the
-   existing allocator. The trial stays only if the new child reaches proved
-   playback and the sender's other flows are no worse through the same window
-   than in the seconds before it. A failure a child reports in the window ends
-   the trial as it ends any flow, but a flow can get worse without failing, so
-   the absence of a report does not show that. Which reading shows it is not
-   settled: a flow's target rate does not, a share of frames delivered has no
-   denominator that means the same in every runtime. The proposed reading is
-   whether a flow's own adaptation holds it below what was asked, and for how
-   much of the window: in a Browser, a limitation reason on the sending
-   stream. Native has no such reading yet
-   ([evidence](../research/topology-improvement-design.md#sender-capacity-observations)):
-   its encoder's restriction is the tighter of the quality and processing
-   causes and does not say which
-   ([adaptation](../../prototype/channel-native/src/capture/adaptation.rs)), a
-   paused or lowered selection has causes other than want of budget, and the
-   allocator judges inside one pair, not across the pairs that share an uplink
-   or a processor ([allocator](../../prototype/channel-native/src/peer/bandwidth.rs)).
-   So nothing is built to report a cause the code does not know. A matched
-   control in the controlled lab comes first: at one sender, one admission
-   that harms what receivers present and one that does not. A reading is
-   accepted when it tells the two apart, and it then takes the Browser's
-   form, seconds accumulated per reason, so that one comparison serves both
-   runtimes. The rule the reading will serve stands: a trial fails when a
-   flow that was not limited becomes limited, a sender whose flows are
-   already limited is not tried, and a flow that cannot say is evidence for
-   neither side. A trial that fails withdraws the new child alone, by its
-   generation, and that sender is not tried again without fresh evidence. A
-   node healthy with N children has proved N for that workload, nothing
-   more, and the room's number is where it starts. The
-   [contribution budget](../research/channel-forwarding-plan.md#contribution-budget)
-   still applies. Memory across days is a later stage.
+5. **Auto estimates how many downstream peers the sender can serve.** The
+   room places real demand. The sending runtime admits it across its rooms,
+   using concurrent load, the rate it has sustained and the cost of the
+   requested outgoing copies. Each transport controls its sending rate.
+   When capacity is unknown, a real request can start under its ordinary
+   grants, including the first request on a Browser. Nobody is added to
+   measure capacity. The [contribution budget](../research/channel-forwarding-plan.md#contribution-budget)
+   defines the accounting. The [additional-child study](../research/topology-improvement-design.md#sender-capacity-observations)
+   records the effects of admission on existing viewers.
 6. **Placement uses negotiated facts.** The generations a path costs depend on
    the formats and the implementation negotiated for that flow, not on a
    platform label. An unknown cost is not zero, and a pair's estimate is not
    an endpoint's headroom. Any new order is compared with the present hop
    order before it replaces it, including a transitive order when facts are unknown.
-7. **The pool keeps its shared-interest ownership.** A spare connection that
-   protects a receiver from losing its only relay is compared with denser fill
-   of a room before density becomes a target.
+7. **The pool grows on demand, then while idle.** Its target is one shared
+   connection per reachable pair while both endpoints can sustain it.
+   Activities use directed trees over the authorized connections.
+   [Pool maintenance](../research/channel-forwarding-plan.md#connectivity-and-route-lifetime)
 8. **Voice has no additional overlay.** It uses the shared planner, pool and
    allocator, with independent voice counts and explicit user limits. Keep
    reachable multi-hop paths. The room's number of downstream connections
@@ -104,17 +81,17 @@ yet.
 
 ## What Stays
 
-The shared pool, the grants, the per-kind counts and media proof stay until a
-reviewed step replaces one of them.
+The shared pool, room grants, personal per-kind limits and media proof
+continue to govern delivery.
 
 ## Stages
 
 | Stage | Step | Shown by |
 | --- | --- | --- |
 | 0 | Offline traces and a replayed decision | Nothing; it produces the evidence |
-| 1 | One more child tried on unmet demand | Viewers left unplaced while a sender stayed healthy: with twenty endpoints that reach only the source, the planner serves 2 of 19 at the room's default and 4 with a limit of 4 |
+| 1 | Automatic admission of real demand at the sender | The count-based baseline leaves viewers unplaced: with twenty endpoints that reach only the source, the planner serves 2 of 19 at the room's default and 4 with a limit of 4 |
 | 2 | One leaf moved to a strictly better place, with the present proof | A missed opportunity that recurs in the traces |
-| 3 | A targeted spare connection | Receivers that lost their only relay |
+| 3 | Gradual pool growth and reuse | Reachable pairs retained after business ends, time to recovery and endpoint cost |
 | 4 | Quality comparisons gated by observations; memory across days | Impairment that outlasts natural recovery; capacity that repeats |
 
 Repeated moves of a subtree need a cost test on a real workload before sender

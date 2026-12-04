@@ -60,9 +60,11 @@ Delivery readiness and published 2.x verification have separate records.
   the reported physical-device latency.
   The packaged beta.102 Windows shell also approved an owned public HTTPS site
   through its normal launcher activation URL and reached the selected App's
-  health/control connection without refreshing the page. The standalone
-  Browser discovery path still needs an isolated-App control; concurrent local
-  App instances made that attempt identify a different App.
+  health/control connection without refreshing the page. A fresh standalone
+  Chrome profile passed the same public-origin flow with the supported explicit
+  App-port hint: first local-network permission, exact-origin site approval and
+  authenticated control reached the matching isolated beta.102 process without
+  a reload. This does not cover choosing among concurrent Apps without a port hint.
 - **Room access and data.** On Alpine x64 the packaged Server accepted signed
   chat after the creator left, restored the invitee's grant and history on
   restart and hid the room from a stranger. On loopback, the Server applied the

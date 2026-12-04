@@ -60,9 +60,9 @@ awaiting reproduction and planned features remain in Now or Next.
   automatic format choice from actual configuration and receiver evidence.
   Compare hardware and software under matched contention before choosing an
   automatic execution policy. [Codec design](./research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
-- [ ] **Automatic capacity and connection-pool growth.** Settle the estimator's
-  observable quantity, unknown-capacity admission and cross-room ownership
-  before changing placement or the report contract. Keep personal per-kind
+- [ ] **Automatic capacity and connection-pool growth.** Implement the accepted
+  sender-load estimate, real-demand admission while capacity is unknown and
+  cross-room ownership. Keep personal per-kind
   forwarding limits distinct from rate estimates. Make eligible spare pairs
   grow gradually and retain their existing connection identity; actual business
   demand and repairs take priority. Verify resource cost and retirement rather
@@ -71,11 +71,6 @@ awaiting reproduction and planned features remain in Now or Next.
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate
   report: identify which live resource stopped.
-- [ ] **Public-site App connection.** Complete standalone Browser first approval
-  from a public HTTPS site with one isolated local App. Match actual health
-  and control requests to that App; retain the Native launcher-path control.
-  Keep the installed shell, site approval and ready Native link distinct from
-  the browser's informational permission query.
 - [ ] **iOS synchronized playback.** Verify ManagedMediaSource admission on the
   reported iPhone 11 and periodic stalls on iPhone 17 Pro Max. Record actual
   format, playback mode, reads and seek events. Check element-volume
@@ -336,9 +331,10 @@ awaiting reproduction and planned features remain in Now or Next.
   a real Quick Tunnel from an independent Viewer network. Verify that the new
   invitation works after explicit replacement and that the local room continues
   through replacement or tunnel exit.
-- [ ] **Quiet topology improvement.** Reconcile the earlier additional-child
-  experiment with the capacity and shared-pool design before changing the
-  planner. Measure forwarding cost, silent relay loss and control recovery on
+- [ ] **Quiet topology improvement.** Implement automatic sender admission and gradual
+  shared-pool growth for the first release. Establish what endpoint resource
+  evidence pauses growth or releases standby. Measure forwarding cost,
+  silent relay loss and control recovery on
   independent networks, including effects on already-playing viewers.
   [ADR-0018](./adr/0018-quiet-topology-improvement.md)
 - [ ] **Remote-writer route continuity.** Measure writer round-trip time and
