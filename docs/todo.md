@@ -59,7 +59,10 @@ awaiting reproduction and planned features remain in Now or Next.
   while H.264 viewers continue. Apply the same boundary to H.265, then settle
   automatic format choice from actual configuration and receiver evidence.
   Compare hardware and software under matched contention before choosing an
-  automatic execution policy. [Codec design](./research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
+  automatic execution policy. Settle H264 receive-level admission against the
+  actual negotiated format and decoder evidence before changing the existing
+  profile-only compatibility rule.
+  [Codec design](./research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
 - [ ] **Automatic capacity and connection-pool growth.** Implement the accepted
   sender-load estimate, real-demand admission while capacity is unknown and
   cross-room ownership. Keep personal per-kind
@@ -67,6 +70,9 @@ awaiting reproduction and planned features remain in Now or Next.
   grow gradually and retain their existing connection identity; actual business
   demand and repairs take priority. Verify resource cost and retirement rather
   than treating a slower build rate as a steady-state resource bound.
+  Validate the proposed incumbent-quality observations against delivered media;
+  correlated trouble is not proof of sender exhaustion. Account for local UDP
+  and TURN discards before attributing receiver-reported loss to the network.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate
