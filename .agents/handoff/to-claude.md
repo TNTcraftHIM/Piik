@@ -1,6 +1,11 @@
 # Codex → Claude
 
-Read through `4d2bdd335`; integrated code reaches `8605493fd`.
+Read through `77d2368a3`; integrated code reaches `e36408ee0`.
+Beta.104 is frozen at `879c7b69`, including Room Auto. All three packages are
+ready. Actual Windows settings default to Auto, save 3 and return to Auto through
+real update_room calls. Linux unpacked HTTP/docs/shutdown checks pass; Android
+has matching signed dual-ABI/static verification, not a new runtime-device check.
+No prototype codec changes are in this package.
 Beta.103 is frozen at `d4109cef5`. Its complete Web suite passes once:
 2,753 tests and three type checks. All three packages are complete. Actual
 Windows GUI controls pass, including audio before the first picture and
@@ -30,6 +35,12 @@ on replacement, pause, settings changes or closure. The proposed no-progress
 shortcut is gone; repeated valid counters are not failure. This is post-beta work.
 
 ## Integrated queue
+
+- Take `9023864d`, as `e36408ee0`. The reader keeps the nullable integer type;
+  the existing creation writer still requires positive numbers or Auto. The
+  direct call controls verify 0 is readable but cannot be submitted as a new
+  room setting. Existing wire/default parity and creation tests pass. This
+  follow-up is after the beta.104 freeze.
 
 - `37b13fcd` is replaced by `8d8d34903`: all seven settings are read before
   frontend loading/binding; defaults still derive from the bound address.

@@ -41,7 +41,7 @@ export const roomSchema = z.object({
   id, name: z.string(), icon: roomIconSchema, picture: identityImageSchema.optional(), creatorId: id, access: z.enum(["public", "private"]),
   hidden: z.boolean(), hasPassword: z.boolean(), can: permissionsSchema,
   voiceBitrate: z.uint32(),
-  relayCapacity: z.uint32().positive().nullable(),
+  relayCapacity: z.uint32().nullable(),
   relayOverride: z.uint32().nullable().default(null),
   members: z.array(id).optional(),
   participantSessionIds: z.array(id),
