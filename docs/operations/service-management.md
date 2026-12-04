@@ -65,6 +65,18 @@ export without stopping the container; the ZIP remains in the mounted log direct
 
 ## systemd
 
+On Debian or Ubuntu with systemd, download and extract the official **2.x Server** archive for your architecture. Prepare `piik.env` using the [self-hosting guide](./self-hosting.md#1-configure-and-start-piik). Save [install.sh](../../deploy/systemd/install.sh) and [piik.service.example](../../deploy/systemd/piik.service.example) in the same directory, then run:
+
+```sh
+sudo sh ./install.sh ./extracted-server ./piik.env
+```
+
+Replace the two arguments with your extracted package directory and configuration file. The installer creates the `piik` service account, installs the program under `/opt/piik/current`, saves the configuration as `/etc/piik/piik.env`, and starts Piik at boot. The service stores room data in `/var/lib/piik/rooms.sqlite`; omit `ROOM_DATABASE_PATH` or set it to that path. In a source checkout, use `./deploy/systemd/install.sh` as the script path.
+
+For startup errors, run `sudo journalctl -u piik.service -n 50 --no-pager`. After editing the installed configuration, run `sudo systemctl restart piik.service`.
+
+To remove the service, run `sudo systemctl disable --now piik.service`, remove `/etc/systemd/system/piik.service`, and run `sudo systemctl daemon-reload`. Keep `/var/lib/piik`, `/etc/piik` and any backups. The account and installed program remain available for manual maintenance.
+
 The [service template](../../deploy/systemd/piik.service.example) runs as the
 `piik` user, reads `/etc/piik/piik.env`, and starts
 `/opt/piik/current/piik-server`. Create the service account and place the extracted

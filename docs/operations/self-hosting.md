@@ -32,6 +32,8 @@ On Linux, use `uname -m` to check the architecture:
 | Linux `aarch64` (ARM64) | `piik-<revision>-linux-arm64-runtime.tar.gz` |
 | Windows x64 | `piik-<revision>-windows-amd64-runtime.zip` |
 
+On Debian or Ubuntu, the [systemd installer](./service-management.md#systemd) can install the release as a service and start it at boot.
+
 Extract it and run the following in its directory on Linux:
 
 ```sh

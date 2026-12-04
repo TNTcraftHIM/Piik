@@ -61,6 +61,18 @@ ZIP 保存在挂载的日志目录中。
 
 ## systemd
 
+在使用 systemd 的 Debian 或 Ubuntu 上，下载并解压与机器架构匹配的 **2.x Server** 正式包，按[自托管指南](./self-hosting.zh-CN.md)准备 `piik.env`。将 [install.sh](../../deploy/systemd/install.sh) 和 [piik.service.example](../../deploy/systemd/piik.service.example) 放在同一目录，然后运行：
+
+```sh
+sudo sh ./install.sh ./extracted-server ./piik.env
+```
+
+将两个参数替换为实际的解压目录和配置文件路径。脚本会创建 `piik` 服务账户，将程序安装到 `/opt/piik/current`，将配置保存为 `/etc/piik/piik.env`，并设置开机启动。房间数据存储在 `/var/lib/piik/rooms.sqlite`；省略 `ROOM_DATABASE_PATH` 或将其设为这个路径。如果使用源码目录，脚本路径是 `./deploy/systemd/install.sh`。
+
+启动失败时运行 `sudo journalctl -u piik.service -n 50 --no-pager` 查看原因；修改已安装的配置后运行 `sudo systemctl restart piik.service`。
+
+移除服务时，先运行 `sudo systemctl disable --now piik.service`，移除 `/etc/systemd/system/piik.service`，再运行 `sudo systemctl daemon-reload`。保留 `/var/lib/piik`、`/etc/piik` 和备份；账户与已安装的程序保留供手动维护。
+
 [服务模板](../../deploy/systemd/piik.service.example)使用 `piik` 用户运行，
 读取 `/etc/piik/piik.env`，启动 `/opt/piik/current/piik-server`。
 请创建服务账号，将解压后的发布产物放在该路径，或让 `current` 指向对应发布目录。
