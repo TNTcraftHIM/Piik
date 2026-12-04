@@ -218,7 +218,7 @@ enum ServiceEvent {
     Download(WindowId, String, download::Status),
     Permission,
     PermissionReady(WindowId),
-    PermissionDecision(WindowId, bool),
+    PermissionDecision(WindowId, permission::Decision),
     Fullscreen(bool),
     Caption(WindowId, WindowAction),
     CaptionReady(WindowId),
@@ -1044,7 +1044,6 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     impact.sharing |= sharing_document == Some(main.document.get()) || pages.sharing();
                     if !impact.rooms && !impact.sharing { core.stop(); }
                     else if prompt.is_none() {
-                        main.present();
                         match Prompt::new(target, permission_events.clone(), &mut context, permission::Action::Quit(impact),
                             main.window.clone(), &theme, language) {
                             Ok(next) => prompt = Some(next),
@@ -1294,15 +1293,17 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     prompt.show();
                 }
             }
-            Event::UserEvent(ServiceEvent::PermissionDecision(id, allowed)) => {
-                if prompt.as_ref().is_some_and(|prompt| prompt.id() == id) {
+            Event::UserEvent(ServiceEvent::PermissionDecision(id, decision)) => {
+                if prompt.as_ref().is_some_and(|prompt| prompt.id() == id
+                    && (decision != permission::Decision::Background || prompt.is_quit())) {
                     let current = prompt.take().unwrap();
                     let owner = current.owner();
                     let quitting = current.is_quit();
+                    let allowed = decision == permission::Decision::Allow;
                     current.answer(allowed, window.as_ref(), &pending);
                     if quitting {
                         if allowed { core.stop(); }
-                        else if let Some(main) = &window {
+                        else if let Some(main) = window.as_ref().filter(|_| decision == permission::Decision::Background) {
                             if tray.as_ref().is_some_and(tray::Tray::can_hide) { main.window.set_visible(false); }
                             else { main.window.set_visible(true); main.window.set_minimized(true); }
                         }
@@ -1453,7 +1454,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     .is_some_and(|prompt| prompt.id() == window_id)
                 {
                     let _ = permission_events
-                        .send_event(ServiceEvent::PermissionDecision(window_id, false));
+                        .send_event(ServiceEvent::PermissionDecision(window_id, permission::Decision::Deny));
                 } else if window
                     .as_ref()
                     .is_some_and(|main| main.window.id() == window_id)

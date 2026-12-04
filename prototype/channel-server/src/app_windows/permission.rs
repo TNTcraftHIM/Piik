@@ -268,6 +268,13 @@ pub(super) fn permissions(
 }
 
 // The request and WebView retire before the dialog, which retires before its owner.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Decision {
+    Allow,
+    Deny,
+    Background,
+}
+
 pub(super) enum Action {
     Quit(crate::app::QuitImpact),
     Media(Permission),
@@ -324,6 +331,7 @@ impl Prompt {
             "theme": theme.code(),
             "language": language.code(),
         });
+        let quitting = matches!(&request, Action::Quit(_));
         let webview = WebViewBuilder::new_with_web_context(context)
             .with_focused(false)
             .with_browser_accelerator_keys(false)
@@ -337,8 +345,9 @@ impl Prompt {
             .with_ipc_handler(move |message| {
                 let event = match message.body().as_str() {
                     "ready" => ServiceEvent::PermissionReady(id),
-                    "allow" => ServiceEvent::PermissionDecision(id, true),
-                    "deny" => ServiceEvent::PermissionDecision(id, false),
+                    "allow" => ServiceEvent::PermissionDecision(id, Decision::Allow),
+                    "deny" => ServiceEvent::PermissionDecision(id, Decision::Deny),
+                    "background" if quitting => ServiceEvent::PermissionDecision(id, Decision::Background),
                     "systemmenu" => ServiceEvent::Caption(id, super::WindowAction::SystemMenu),
                     "drag" => ServiceEvent::Caption(id, super::WindowAction::Drag),
                     other => match serde_json::from_str(other) {
@@ -419,7 +428,9 @@ impl Prompt {
         }
         let owner = self.owner.clone();
         drop(self);
-        owner.set_focus();
+        if owner.is_visible() && !owner.is_minimized() {
+            owner.set_focus();
+        }
     }
 }
 impl Drop for Prompt {
