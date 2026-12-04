@@ -94,11 +94,12 @@ impl Preparing {
             }),
         }
     }
-    async fn close(self) {
+    async fn close(self) -> Result<()> {
         self.control.stop();
         let (input, _) = self.ready.await;
-        close(input).await;
+        let result = close(input).await;
         let _ = self.reply.send(Err(anyhow!("capture_cancelled")));
+        result
     }
 }
 impl Control {
@@ -285,39 +286,43 @@ fn run(
                         continue;
                     }
                     request = received.recv() => {
-                        if pending.as_ref().is_some_and(|p| matches!(&p.kind, PreparingKind::System { cancelled, .. } if *cancelled.borrow())) { pending.take().unwrap().close().await; }
-                        if prepared.as_ref().is_some_and(|p| *p.cancelled.borrow()) { if let Some(input) = prepared.take().unwrap().input { close(input).await; } }
+                        if !matches!(request, Some(Request::StopSystem(_))) && pending.as_ref().is_some_and(|p| matches!(&p.kind, PreparingKind::System { cancelled, .. } if *cancelled.borrow())) { report_cleanup(pending.take().unwrap().close().await); }
+                        if !matches!(request, Some(Request::StopSystem(_))) && prepared.as_ref().is_some_and(|p| *p.cancelled.borrow()) { if let Some(input) = prepared.take().unwrap().input { report_cleanup(close(input).await); } }
                         match request {
                         None => break,
                         Some(Request::StopSystem(done)) => {
-                            if pending.as_ref().is_some_and(|p| matches!(p.kind, PreparingKind::System { .. })) { pending.take().unwrap().close().await; }
-                            if let Some(input) = prepared.take().and_then(|p| p.input) { close(input).await; }
-                            if let Some(input) = system.take() { close(input).await; }
+                            let mut result = Ok(());
+                            if pending.as_ref().is_some_and(|p| matches!(p.kind, PreparingKind::System { .. })) { result = pending.take().unwrap().close().await; }
+                            if let Some(input) = prepared.take().and_then(|p| p.input) { result = result.and(close(input).await); }
+                            if let Some(input) = system.take() { result = result.and(close(input).await); }
                             mix.clear(0);
-                            response = Some((done, Ok(())));
+                            response = Some((done, result));
                         }
                         Some(Request::CancelMicrophone(done)) => {
-                            if pending.as_ref().is_some_and(|p| matches!(p.kind, PreparingKind::Microphone(_))) { pending.take().unwrap().close().await; }
-                            response = Some((done, Ok(())));
+                            let result = match pending.take_if(|p| matches!(p.kind, PreparingKind::Microphone(_))) {
+                                Some(input) => input.close().await,
+                                None => Ok(()),
+                            };
+                            response = Some((done, result));
                         }
                         Some(Request::PrepareSystem(input, cancelled, reply)) => {
-                            if pending.is_some() || prepared.is_some() { response = Some((reply, Err(anyhow!("capture_pending")))); if let Some(input) = input { close(input).await; } }
+                            if pending.is_some() || prepared.is_some() { response = Some((reply, Err(anyhow!("capture_pending")))); if let Some(input) = input { report_cleanup(close(input).await); } }
                             else if let Some(input) = input { pending = Some(Preparing::new(input, PreparingKind::System { cancelled, committed: false }, reply)); }
                             else { prepared = Some(PreparedSystem { input: None, cancelled }); response = Some((reply, Ok(()))); }
                         }
                         Some(Request::CommitSystem(cancelled, reply)) => {
                             if !*cancelled.borrow() && pending.as_ref().is_some_and(|p| matches!(&p.kind, PreparingKind::System { cancelled: current, .. } if current.same_channel(&cancelled))) {
                                 if let PreparingKind::System { committed, .. } = &mut pending.as_mut().unwrap().kind { *committed = true; }
-                                if let Some(old) = system.take() { close(old).await; }
+                                let result = close_optional(system.take()).await;
                                 mix.clear(0);
-                                response = Some((reply, Ok(())));
+                                response = Some((reply, result));
                             } else if *cancelled.borrow() || !prepared.as_ref().is_some_and(|p| p.cancelled.same_channel(&cancelled)) {
                                 response = Some((reply, Err(anyhow!("capture_unavailable"))));
                             } else {
                                 let next = prepared.take().unwrap().input;
-                                if let Some(old) = std::mem::replace(&mut system, next) { close(old).await; }
+                                let result = close_optional(std::mem::replace(&mut system, next)).await;
                                 mix.clear(0);
-                                response = Some((reply, Ok(())));
+                                response = Some((reply, result));
                             }
                         }
                         Some(Request::Microphone(settings, _picker, reply)) => {
@@ -332,9 +337,9 @@ fn run(
                                 mix.clear(1);
                                 microphone = next;
                                 publish_state(&system, &microphone);
-                                if let Some(input) = old { close(input).await; }
-                                if let Some(preparing) = preparing { preparing.close().await; }
-                                response = Some((reply, Ok(())));
+                                let mut result = close_optional(old).await;
+                                if let Some(preparing) = preparing { result = result.and(preparing.close().await); }
+                                response = Some((reply, result));
                             } else if pending.is_some() || prepared.is_some() { response = Some((reply, Err(anyhow!("capture_pending")))); }
                             else if mic.is_some() && microphone.device_id == next.device_id {
                                 microphone = next;
@@ -357,12 +362,13 @@ fn run(
                         match ready.kind {
                             PreparingKind::System { cancelled, committed } => {
                                 if *cancelled.borrow() {
-                                    close(input).await;
+                                    report_cleanup(close(input).await);
                                     response = Some((ready.reply, Err(anyhow!("capture_cancelled"))));
                                 } else {
+                                    let mut result = result;
                                     let input = if let Err(error) = &result { failed(input, &format!("{error:#}")).await; None } else { Some(input) };
                                     if committed {
-                                        if let Some(old) = std::mem::replace(&mut system, input) { close(old).await; }
+                                        result = result.and(close_optional(std::mem::replace(&mut system, input)).await);
                                         mix.clear(0);
                                     } else { prepared = Some(PreparedSystem { input, cancelled }); }
                                     response = Some((ready.reply, result));
@@ -373,18 +379,18 @@ fn run(
                                     failed(input, &format!("{error:#}")).await;
                                     response = Some((ready.reply, Err(error)));
                                 } else if ready.control.is_stopped() || ready.reply.is_closed() {
-                                    close(input).await;
+                                    report_cleanup(close(input).await);
                                 } else {
-                                    if let Some(old) = mic.replace(input) { close(old).await; }
+                                    let result = close_optional(mic.replace(input)).await;
                                     mix.clear(1);
                                     microphone = next;
-                                    response = Some((ready.reply, Ok(())));
+                                    response = Some((ready.reply, result));
                                 }
                             }
                         }
                     },
                     _ = async { prepared.as_mut().unwrap().cancelled.wait_for(|v| *v).await.ok(); }, if prepared.is_some() => {
-                        if let Some(input) = prepared.take().and_then(|p| p.input) { close(input).await; }
+                        if let Some(input) = prepared.take().and_then(|p| p.input) { report_cleanup(close(input).await); }
                     },
                     frame = async { system.as_mut().unwrap().capture.recv().await }, if system.is_some() => {
                         match frame {
@@ -452,20 +458,20 @@ fn run(
         received.close();
         while let Some(request) = received.recv().await {
             if let Request::PrepareSystem(Some(input), _, _) = request {
-                close(input).await;
+                report_cleanup(close(input).await);
             }
         }
         if let Some(pending) = pending {
-            pending.close().await;
+            report_cleanup(pending.close().await);
         }
         if let Some(input) = prepared.and_then(|p| p.input) {
-            close(input).await;
+            report_cleanup(close(input).await);
         }
         if let Some(input) = system.take() {
-            close(input).await;
+            report_cleanup(close(input).await);
         }
         if let Some(input) = mic.take() {
-            close(input).await;
+            report_cleanup(close(input).await);
         }
         microphone.enabled = false;
         publish_state(&system, &microphone);
@@ -498,8 +504,21 @@ fn ended(end: Option<Result<AudioFrame>>) -> String {
         .map(|error| format!("{error:#}"))
         .unwrap_or_else(|| "audio input ended".into())
 }
-async fn close(input: Input) {
-    let _ = tokio::task::spawn_blocking(move || input.capture.stop()).await;
+async fn close(input: Input) -> Result<()> {
+    tokio::task::spawn_blocking(move || input.capture.stop()).await?
+}
+
+async fn close_optional(input: Option<Input>) -> Result<()> {
+    match input {
+        Some(input) => close(input).await,
+        None => Ok(()),
+    }
+}
+
+fn report_cleanup(result: Result<()>) {
+    if let Err(error) = result {
+        log::warn!(target: "piik.capture", "Native audio input cleanup failed: {error:#}");
+    }
 }
 async fn failed(mut input: Input, error: &str) {
     if let Some((cancel, warning)) = input.system.take() {
@@ -508,7 +527,7 @@ async fn failed(mut input: Input, error: &str) {
         }
     }
     log::warn!(target: "piik.capture", "Native audio input ended: {error}");
-    close(input).await;
+    report_cleanup(close(input).await);
 }
 
 struct AlignedFrame {
@@ -947,7 +966,10 @@ mod tests {
                 let (events, _ended) = mpsc::channel(4);
                 let (_cancel, cancelled) = watch::channel(false);
                 let (_joining, joined) = oneshot::channel();
-                let (mic, _pcm, mic_joined) = AudioCapture::fixture(true)?;
+                let (mic, _pcm, mic_joined) = AudioCapture::fixture_with_completion(true, move || {
+                    if preparing_microphone { anyhow::bail!("active microphone teardown failed"); }
+                    Ok(())
+                })?;
                 let mic_control = mic.control();
                 let (candidate, _candidate_pcm, candidate_joined) = AudioCapture::fixture(false)?;
                 let candidate_control = candidate.control();
@@ -1037,7 +1059,11 @@ mod tests {
                 if let Some(started) = system_started {
                     assert!(started.await?.is_err());
                 }
-                assert_eq!(off?, state.microphone);
+                if preparing_microphone {
+                    assert_eq!(off.unwrap_err().to_string(), "active microphone teardown failed");
+                } else {
+                    assert_eq!(off?, state.microphone);
+                }
                 assert!(stopped && !state.microphone.enabled);
                 assert_eq!(state.microphone.device_id, "successor-device");
                 assert_eq!(state.microphone.volume, 0.6);

@@ -33,8 +33,6 @@ use subtle::ConstantTimeEq;
 use tokio::sync::{mpsc, watch, Notify};
 use uuid::Uuid;
 
-const MAX_CONTROLLERS: usize = 20;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -605,10 +603,6 @@ impl Source {
             if let Some(mut old) = source.controllers.remove(&registration.controller) {
                 e.release(source, &mut old);
             }
-            ensure!(
-                source.controllers.len() < MAX_CONTROLLERS,
-                "input_controller_limit"
-            );
             source.controllers.insert(
                 registration.controller,
                 Controller {

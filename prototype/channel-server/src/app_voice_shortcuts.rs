@@ -136,7 +136,8 @@ mod tests {
         let settings: Settings = serde_json::from_value(serde_json::json!({
             "enabled":true,"roomId":"extra","microphone":null,
             "listening":{"key":"F10","ctrl":true,"alt":false,"shift":true,"meta":false,"muted":true}
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(settings.enabled && settings.microphone.is_none());
         let binding = settings.listening.unwrap();
         assert_eq!(binding.virtual_key().unwrap(), 0x79);
@@ -200,6 +201,19 @@ mod windows {
         }
     }
 
+    fn activation_channel() -> (impl FnMut(usize) + Send, mpsc::Receiver<Activation>) {
+        let (send, receive) = mpsc::channel(1);
+        let actions = [Action::ToggleMicrophone, Action::ToggleListening];
+        let activated = move |id: usize| {
+            if let Some(activation) = Activation::now(actions[id]) {
+                // Only the Win32 listener thread waits. Dropping the lease's
+                // receiver wakes a blocked send before the listener is joined.
+                let _ = send.blocking_send(activation);
+            }
+        };
+        (activated, receive)
+    }
+
     pub(super) struct Lease<'a> {
         owner: &'a Owner,
         hotkeys: Option<Hotkeys>,
@@ -253,14 +267,9 @@ mod windows {
                 }
             });
             if hotkeys.iter().any(Option::is_some) {
-                let (send, receive) = mpsc::channel(1);
-                let actions = [Action::ToggleMicrophone, Action::ToggleListening];
+                let (activated, receive) = activation_channel();
                 if let Ok((hotkeys, results)) =
-                    Hotkeys::register("piik-voice-shortcuts", hotkeys, move |id| {
-                        if let Some(activation) = Activation::now(actions[id]) {
-                            let _ = send.try_send(activation);
-                        }
-                    })
+                    Hotkeys::register("piik-voice-shortcuts", hotkeys, activated)
                 {
                     for (index, result) in results.into_iter().enumerate() {
                         if matches!(result, Some(Ok(()))) {
@@ -302,19 +311,21 @@ mod windows {
     async fn voice_shortcut_event_keeps_the_activation_time_after_queuing() {
         use std::time::Duration;
 
-        let (send, events) = mpsc::channel(2);
+        let (mut activated, events) = activation_channel();
         let owner = Owner::default();
         let mut connection = owner.connect();
         let mut lease = Lease::acquire(&owner).unwrap();
         lease.events = Some(events);
         connection.lease = Some(lease);
         let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        for action in [Action::ToggleMicrophone, Action::ToggleListening] {
-            send.try_send(Activation::now(action).unwrap())
-                .ok()
-                .unwrap();
-        }
-        let after = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let (started, pending) = tokio::sync::oneshot::channel();
+        let listener = std::thread::spawn(move || {
+            activated(0);
+            started.send(()).unwrap();
+            activated(1);
+            activated
+        });
+        pending.await.unwrap();
         tokio::time::sleep(Duration::from_millis(1_010)).await;
         for expected in ["toggle_microphone", "toggle_listening"] {
             let event = serde_json::json!(tokio::time::timeout(
@@ -327,9 +338,29 @@ mod windows {
             assert_eq!(event["action"], expected);
             let stamp = Duration::from_millis(event["activatedAtMs"].as_u64().unwrap());
             assert!(stamp.as_millis() >= before.as_millis());
-            assert!(stamp <= after);
+
             let read_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-            assert!(read_at - stamp >= Duration::from_secs(1));
+            assert!(read_at >= stamp);
+            if expected == "toggle_microphone" {
+                assert!(read_at - stamp >= Duration::from_secs(1));
+            }
         }
+        let mut activated = listener.join().unwrap();
+        let (queued, pending) = tokio::sync::oneshot::channel();
+        let listener = std::thread::spawn(move || {
+            activated(0);
+            queued.send(()).unwrap();
+            activated(1);
+        });
+        pending.await.unwrap();
+        drop(connection);
+        listener.join().unwrap();
+        let mut successor = owner.connect();
+        successor.lease = Some(Lease::acquire(&owner).unwrap());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), successor.next())
+                .await
+                .is_err()
+        );
     }
 }

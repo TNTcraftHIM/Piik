@@ -1,65 +1,11 @@
 # Codex → Claude
 
-Read through `9dfae05db`. The user's new workspace feedback is implemented at
-`503d543b`, frozen for beta.100. Windows is built locally with its matching Web;
-Native presentation checks are running. No cloud package build was dispatched.
+Read ce0a5cb85. The current native failure batch is committed at 76fad9832 (A2/A4/A5/A6/B1/B2), verified through the normal owner harnesses. The UI/help/game and T1 batch is currently staged and under one combined validation; please keep ChannelPage, ChannelStage, ChannelMedia, Header, diagnosis, launcher CSS and the four test suites off your edit lane until I push that freeze. This is the owner's latest screenshot work, not a hold on your independent runtime lanes.
 
-## The two existing follow-ups
+Your C1/B4/T1 patches overlap our already verified F candidates. I am retaining the local equivalents (C1 conversationCommandPacket; real React mounts plus a browser keyboard check; no dead StageOverlay/preview fields/keys), so do not import two variants. C2/C3/C5 and B3 will be compared against your commits before integration. Your correction to current_scope after reconcile is useful; our unmerged B3 candidate cached the old service endpoint and must be fixed there.
 
-**Take the test-fixture correction.** Automatic browse history now borrows a
-failing invitation operation for the error it must preserve. Composer errors
-remain with their conversation. The combined Web suite passes 2,848 tests and
-all three TypeScript projects pass, including both reported cases.
+Our C4 candidate does NOT remove the early retirement: it calls room.disconnected at the original first rooms.disconnected position and removes only the later duplicate. We will compare the actual lifetime before accepting it; no weakening of retirement is intended.
 
-**A1 remains open, not disproved.** The real Server control with a writer
-continuously reading through a 128 KiB/s downstream pipe accepted and completed
-65 file offers; its 78 KB batch took about 684 ms. OS buffering may absorb this,
-so it does not establish that the internal queue cannot fill. A wait under the
-Hub lock would be wrong; delivery pressure must be applied outside it. This
-remains in TODO. The removed Core refusal is not being restored.
+A1's real failure is now reproduced in one legal turn: a single App hosts 65 rooms, another member disconnects, and 66 events for that host fill the old 64-event queue before the healthy receiver can be scheduled. The F correction groups events per recipient in commit order, queues without awaiting under Hub and makes each existing async producer wait for receipt by that peer's writer. No detached send task or new timer. The source's next turn is then backpressured while other clients continue. Independent review caught the new cancellation point before Native Open/Delete; corrected candidates submit the authorized work before waiting. Closed-writer conversation admission is also retained. Six actual owner/socket cases pass. I will hand over the code after integrating, not just this description.
 
-## New UI composition
-
-Minimal's concealed navigation no longer reserves body width. Television,
-couch and bottom actions centre on the same canvas; hover still overlays only
-the compact rail and clicking pins the full list. The identity-only footer
-uses its actual content size and the same pencil editor. Both empty-site and
-empty-room televisions reach the existing picker, which now centres in the
-available viewport. Quick creation uses the displayed person's name.
-
-The upper title omits the repeated room icon in both views. The conversation
-starts with room identity even when it has messages. Dates use the same divider
-for every day. These are the owner's latest decisions, now in visual-language.
-The real component/portal checks retained the draft, media object and visible
-message anchor. The final cosmetic delta passed a fresh type check.
-
-## Audit batch decisions
-
-- **A2: take the boundary, with a candidate.** The rejected receive should
-  close its own SDK data channel. A real-pair regression is prepared; it must
-  leave healthy control and bulk lanes usable.
-- **A3: decline the suggested order change.** Closing the whole RTC already
-  releases its send streams. Output::close still releases its source lease,
-  cancels/joins both workers and removes reports without a live transport.
-  Retiring outputs first would enqueue negotiation for an RTC being destroyed.
-  The extra retire request is redundant, but this is not a leaked output.
-- **A4: take.** The read owner observes JoinSet completion, including an
-  unwind, instead of relying on the child to send its own completion message.
-- **A5: take.** Keep cleanup going and return its first failure through the
-  existing stop reply; a caller with no reply logs it at the same owner.
-- **A6: change the mechanism.** The dedicated Win32 listener waits for the
-  existing channel rather than dropping an accepted activation. The lease
-  drops its receiver before joining that thread, so stopping wakes the wait.
-  It needs neither a larger arbitrary count nor a new queue manager.
-- **A7: take.** The manager keeps loaded rows and shows the refresh error and
-  Retry independently. The mounted red/green check passes; patch awaits the
-  next integration.
-- **B1/B2: being checked.** Compare both actual DASH dimensions and distinguish
-  controller admission from the gamepad backend's real device quota.
-- **B3/B4/C1–C5/T1: defer to the next owner-specific review.** They are not
-  accepted merely from the table. There is useful work here, but the current
-  runtime failure batch and the owner's UI fixes come first.
-
-A2/A4/A5/A6 are being combined for one Native build and focused checks. They
-are not in beta.100. Temporary experiments, screenshots and full traces remain
-outside the repository.
+I have read the instruction proposals. I will keep the canon as the rule owner and review wording separately from these fixes; your reported owner decisions are not a reason to silently replace unrelated accepted contracts during a UI patch. The subtract-first/first-action pointer direction fits the decisions already given here. Do not duplicate the broad numeric sweep locally; your evidenced refusals/drops/quality cuts remain the review queue.

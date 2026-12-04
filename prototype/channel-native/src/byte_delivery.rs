@@ -17,7 +17,7 @@ use std::{
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
-    task::JoinHandle,
+    task::{AbortHandle, JoinHandle, JoinSet},
 };
 use uuid::Uuid;
 
@@ -110,7 +110,6 @@ fn pull(control: &ControlFrame) -> Option<(ByteKey, Uuid)> {
 impl Delivery {
     pub fn new(session: Uuid) -> Self {
         let (input, mut messages) = mpsc::channel(INPUT_QUEUE);
-        let completed = input.clone();
         let (cancel, mut cancelled) = watch::channel(false);
         let task = tokio::spawn(async move {
             let mut core = ByteDelivery::new();
@@ -119,11 +118,26 @@ impl Delivery {
             // The reader of each scope whose origin is a page of this session.
             let mut origins: BTreeMap<ByteScope, Uuid> = BTreeMap::new();
             // Origin reads in flight, each with its reader.
-            let mut reads: BTreeMap<Uuid, (Uuid, JoinHandle<()>)> = BTreeMap::new();
+            let mut reads: BTreeMap<Uuid, (Uuid, AbortHandle)> = BTreeMap::new();
+            let mut tasks = JoinSet::new();
             loop {
                 let message = tokio::select! {
                     _ = cancelled.changed() => break,
                     message = messages.recv() => match message { Some(message) => message, None => break },
+                    Some(done) = tasks.join_next_with_id(), if !tasks.is_empty() => {
+                        let (task, request, reply) = match done {
+                            Ok((task, (request, reply))) => (task, request, reply),
+                            Err(error) => {
+                                let task = error.id();
+                                let Some(request) = reads.iter().find_map(|(&id, (_, handle))|
+                                    (handle.id() == task).then_some(id)) else { continue };
+                                (task, request, None)
+                            }
+                        };
+                        // A cancelled read can finish after a replacement was admitted.
+                        if reads.get(&request).is_none_or(|(_, handle)| handle.id() != task) { continue; }
+                        Input::Read(request, reply)
+                    }
                 };
                 let current = |peer: Uuid, lane: Lane, token: Uuid, open: bool| {
                     links
@@ -269,14 +283,8 @@ impl Delivery {
                             });
                             match (key, reader) {
                                 (ByteKey::Watch(key), Some((resource, reader))) => {
-                                    let completed = completed.clone();
-                                    let task = tokio::spawn(async move {
-                                        let result = reader
-                                            .read(key.resource_id, offset, length)
-                                            .await
-                                            .ok();
-                                        let _ =
-                                            completed.send(Input::Read(request_id, result)).await;
+                                    let task = tasks.spawn(async move {
+                                        (request_id, reader.read(key.resource_id, offset, length).await.ok())
                                     });
                                     reads.insert(request_id, (resource, task));
                                 }
@@ -303,10 +311,7 @@ impl Delivery {
                     }
                 }
             }
-            for (_, (_, task)) in reads {
-                task.abort();
-                let _ = task.await;
-            }
+            tasks.shutdown().await;
         });
         Self {
             input,
