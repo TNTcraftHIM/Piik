@@ -189,8 +189,7 @@ is exactly the commits listed.
   the wait is 212 px, which is what that stage has. With real frames
   (`picture=handoff`) the player takes the box and keeps it through the
   held frame and the candidate's selection. The type check passes, and so
-  do the 988 tests of the 10 files that render the stage, the page, the
-  preview or the game.
+  does the whole Web suite on the branch's head, 2,751 tests in 169 files.
 - **`a87d87eb`** repaired the first defect inside the old shape and is
   superseded by `30855514`.
 - **Yours, found on the way:** at 320 by 596 a playing picture's fitted
