@@ -136,6 +136,17 @@ establish automatic codec creation, different-budget reuse or field-network
 recovery. Per-output queue overflow was observed separately, including discarded
 keyframes, and still needs a backpressure policy justified by delivered media.
 
+A later prototype starts with only H264 supply. An AV1-only receiver's actual
+SDP and positive allocation cause the existing demand/reconcile path to create
+its first AV1 worker. A second matching receiver reuses that derived Video;
+both receive an identical AU and independently decode matching pixels. After
+the final AV1 consumer leaves, its process exits while the H264 worker remains.
+The actual AV1 sequence header matches the declared profile 0, level-idx 9,
+tier 1. This uses generated 1080p60 NV12 and a controlled 6-Mbps allocation;
+it bypasses the full room/Driver path. Production codec election, other
+configurations and H265 remain open. The experiment extends the existing
+owners rather than supplying an AV1 Video before demand exists.
+
 ### Rust Worker Cadence Control
 
 The Rust Windows worker with owned 640 × 360 textures, H264 at 4 Mbps and a
