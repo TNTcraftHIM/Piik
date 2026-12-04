@@ -55,6 +55,17 @@ function run(command, args, options = {}) {
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} failed with exit code ${result.status}`);
 }
+
+function hasAndroidLoadAlignment(elf) {
+  const loads = elf.match(/^\s*LOAD\s+.*$/gm) ?? [];
+  return loads.length > 0 && loads.every(line => {
+    const field = line.trim().split(/\s+/).at(-1);
+    if (!/^0x[0-9a-f]+$/i.test(field)) return false;
+    const alignment = BigInt(field);
+    return alignment >= 0x4000n && (alignment & (alignment - 1n)) === 0n;
+  });
+}
+
 function archiveFrontend(frontend, archive) {
   // AGP rewrites .gz assets; an opaque archive preserves the shared Web tree.
   run('jar', ['--create', '--no-manifest', '--file', archive, '-C', frontend, '.']);
@@ -128,11 +139,9 @@ for (const { abi, goarch, rust, machine } of targets) {
     '-o', output, './cmd/cloudflared'], { cwd: source, env });
   chmodSync(output, 0o755);
   const elf = execFileSync(join(tools, `llvm-readelf${exe}`), ['-h', '-l', '-d', output], { encoding: 'utf8', windowsHide: true });
-  const loads = [...elf.matchAll(/^\s*LOAD\s+.*$/gm)];
-  if (!elf.includes(machine) || !/Type:\s+DYN/.test(elf) || !/INTERP/.test(elf) || !loads.length ||
-      !/\/system\/bin\/linker64/.test(elf) ||
-      loads.some(([line]) => !/0x4000\s*$/.test(line))) {
-    throw new Error(`Cloudflared ${abi} must be Android PIE with 16KB LOAD alignment.`);
+  if (!elf.includes(machine) || !/Type:\s+DYN/.test(elf) || !/INTERP/.test(elf) ||
+      !/\/system\/bin\/linker64/.test(elf) || !hasAndroidLoadAlignment(elf)) {
+    throw new Error(`Cloudflared ${abi} must be Android PIE with at least 16KB LOAD alignment.`);
   }
   for (const [, library] of elf.matchAll(/Shared library: \[([^\]]+)\]/g)) {
     if (!['libc.so', 'libdl.so', 'libm.so', 'liblog.so', 'libandroid.so'].includes(library)) {
@@ -173,9 +182,8 @@ if (!tunnelOnly) {
       ['--strip-unneeded', '-o', output, join(cargoTarget, rust, variant, rustLibrary)]);
     rmSync(join(dirname(output), 'libpiik_frame_dropper.so'), { force: true });
     const elf = execFileSync(join(tools, `llvm-readelf${exe}`), ['-h', '-l', '-d', output], { encoding: 'utf8', windowsHide: true });
-    const loads = [...elf.matchAll(/^\s*LOAD\s+.*$/gm)];
-    if (!elf.includes(machine) || !/Type:\s+DYN/.test(elf) || !loads.length || loads.some(([line]) => !/0x4000\s*$/.test(line)))
-      throw new Error(`Rust JNI ${abi} must have 16KB LOAD alignment.`);
+    if (!elf.includes(machine) || !/Type:\s+DYN/.test(elf) || !hasAndroidLoadAlignment(elf))
+      throw new Error(`Rust JNI ${abi} must have at least 16KB LOAD alignment.`);
     for (const [, library] of elf.matchAll(/Shared library: \[([^\]]+)\]/g))
       if (!['libc.so', 'libdl.so', 'libm.so', 'liblog.so', 'libandroid.so', 'libmediandk.so', 'libEGL.so', 'libGLESv2.so'].includes(library))
         throw new Error(`Unexpected Rust JNI Android dependency: ${library}`);
