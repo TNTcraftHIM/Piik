@@ -97,6 +97,7 @@ export class BrowserEncodingProducer {
           }
         };
       }
+      const signal = this.streamAbort.signal;
       const forward = (from: RTCPeerConnection, to: RTCPeerConnection) => {
         const pending: RTCIceCandidate[] = [];
         from.onicecandidate = ({ candidate }) => {
@@ -106,8 +107,7 @@ export class BrowserEncodingProducer {
         };
         return async () => {
           for (const candidate of pending.splice(0)) {
-            this.checkAlive();
-            await addRemoteIceCandidate(to, candidate);
+            await waitForConnectionOperation(signal, () => addRemoteIceCandidate(to, candidate));
           }
         };
       };
@@ -116,14 +116,15 @@ export class BrowserEncodingProducer {
         this.fail(new DOMException("Local encoding connection timed out", "TimeoutError"));
       }, LOCAL_CONNECTION_TIMEOUT_MS);
       await this.serialize(() => this.applyCurrent());
-      await send.setLocalDescription(await send.createOffer());
-      this.checkAlive();
-      await receive.setRemoteDescription({ type: "offer", sdp: withoutVideoOrientation(normalizeVideoOfferSdp(send.localDescription!.sdp)) });
+      const offer = await waitForConnectionOperation(signal, () => send.createOffer());
+      await waitForConnectionOperation(signal, () => send.setLocalDescription(offer));
+      await waitForConnectionOperation(signal, () => receive.setRemoteDescription({
+        type: "offer", sdp: withoutVideoOrientation(normalizeVideoOfferSdp(send.localDescription!.sdp)),
+      }));
       await flushReceive();
-      this.checkAlive();
-      await receive.setLocalDescription(this.seedLocalAnswer(await receive.createAnswer()));
-      this.checkAlive();
-      await send.setRemoteDescription(receive.localDescription!);
+      const answer = await waitForConnectionOperation(signal, () => receive.createAnswer());
+      await waitForConnectionOperation(signal, () => receive.setLocalDescription(this.seedLocalAnswer(answer)));
+      await waitForConnectionOperation(signal, () => send.setRemoteDescription(receive.localDescription!));
       await flushSend();
       this.checkAlive();
     } catch (error) {
