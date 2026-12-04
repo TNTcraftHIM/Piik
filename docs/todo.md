@@ -37,9 +37,9 @@ awaiting reproduction and planned features remain in Now or Next.
   consistently at archive admission and new sequence allocation. Preserve nonce
   retries at the final valid sequence and make the browser's exclusive history
   cursor able to retrieve it without constructing an unsafe integer.
-- [ ] **Native page-event delivery.** Separate replaceable page observations
-  from ordered actions and retirement, so a valid burst does not close the App
-  control connection and retire its unrelated captures and pages.
+- [ ] **Native page-event delivery.** Finish separating catalog and playback
+  observations from ordered actions and retirement, so a valid burst does not
+  close the App control connection and retire unrelated captures and pages.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
@@ -53,6 +53,8 @@ awaiting reproduction and planned features remain in Now or Next.
   machine to identify where discovery stops.
 - [ ] **Automatic encoding under load.** Compare capture, encoder service and
   output waiting under the same workload before choosing a switching policy.
+  Trace encoded-frame overflow under sender backpressure, including delivery
+  of a requested recovery frame and continued playback on other outputs.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate
@@ -142,8 +144,9 @@ awaiting reproduction and planned features remain in Now or Next.
   the actual Native windows. After an explicit stop, verify the waiting tile,
   viewer dismissal and a separately started share that requires a new Watch
   action. Keep member-site field acceptance separate.
-  Verify changing the selected video or its media source through private
-  preview, confirmation and cancellation on the reporting website.
+  On the reporting website, verify that choosing another video reuses the
+  current App page and that changing its media source, confirming or cancelling
+  private preview preserves the expected viewing state.
   If the original webpage closes when a viewer joins, correlate its stop reason
   with the activity, selected page and first App control close on the reporting
   Windows setup. [Original-page controls](./verification-status.md#current-evidence)
