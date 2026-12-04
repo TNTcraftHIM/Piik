@@ -653,19 +653,10 @@ async fn run(
                 // Keep host creation exclusive through shutdown and replacement;
                 // ordinary registry reads do not wait for Native retirement.
                 let creation = app.host_creation.write().await;
-                let mut registry = app.registry.lock().await;
-                let domain_id = domain.identity().0;
-                let keys: Vec<_> = registry.hosts.keys()
-                    .filter(|(site, id, _)| *id == domain_id && domain.allows_origin(site))
-                    .cloned().collect();
-                let mut hosts = vec![];
-                let mut restart = vec![];
-                for key in keys {
-                    let host = registry.hosts.remove(&key).unwrap();
-                    restart.push((key, host.credential.clone()));
-                    hosts.push(host);
-                }
-                drop(registry);
+                let (restart, hosts): (Vec<_>, Vec<_>) = app.registry.lock().await
+                    .take_domain_hosts(&domain)
+                    .map(|(key, host)| ((key, host.credential.clone()), host))
+                    .unzip();
                 stop_hosts(hosts).await;
                 let result = domain.restore(request.metadata, &request.credential);
                 drop(creation);
@@ -690,15 +681,7 @@ async fn run(
         let mut registry = app.registry.lock().await;
         registry.local = None;
         permission.revoked.send_replace(true);
-        let keys: Vec<_> = registry
-            .hosts
-            .keys()
-            .filter(|(site, id, _)| *id == domain.identity().0 && domain.allows_origin(site))
-            .cloned()
-            .collect();
-        keys.into_iter()
-            .map(|key| registry.hosts.remove(&key).unwrap())
-            .collect()
+        registry.take_domain_hosts(&domain).map(|(_, host)| host).collect()
     };
     stop_hosts(hosts).await;
     stop_domain.send_replace(true);

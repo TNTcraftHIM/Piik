@@ -183,6 +183,16 @@ struct Registry {
     local: Option<LocalSite>,
 }
 impl Registry {
+    fn take_domain_hosts<'a>(
+        &'a mut self,
+        domain: &'a crate::domain::Domain,
+    ) -> impl Iterator<Item = (HostKey, Host)> + 'a {
+        let domain_id = domain.identity().0;
+        self.hosts.extract_if(.., move |(site, id, _), _| {
+            *id == domain_id && domain.allows_origin(site)
+        })
+    }
+
     fn owned_loopback(&self, site: &str) -> Option<&str> {
         self.local
             .as_ref()
