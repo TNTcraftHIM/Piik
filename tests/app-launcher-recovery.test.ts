@@ -407,6 +407,11 @@ it("enters the fresh App-owned startup result once with its current debug settin
   try {
     await settle();
     expect(page.navigate).not.toHaveBeenCalled();
+    fetch.mockRejectedValueOnce(new Error("temporary launcher read failure"));
+    page.retry();
+    await settle();
+    expect(page.state.Error).toMatchObject({ kind: "load" });
+    expect(page.navigate).not.toHaveBeenCalled();
     const fresh = "http://127.0.0.1:45678/#piik-client=1";
     fetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ ...saved, target: fresh, debug: true, controlPort: 39732 }) });
     page.retry();
