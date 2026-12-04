@@ -70,11 +70,10 @@ pub(crate) fn demands(
     now: Instant,
 ) -> Vec<VideoDemand> {
     let negotiated: Arc<[RtpCodecParameters]> = codecs.into();
+    let directed = inputs.iter().any(|(_, input)| input.upgrade().is_some_and(|i|i.wants_av1()));
     let grant = allocation.forwarding;
     let accepts = |codec: &super::RtpCodec| {
-        codecs
-            .iter()
-            .any(|negotiated| super::compatible(codec, &negotiated.rtp_codec))
+        (!directed || codec.mime_type.eq_ignore_ascii_case("video/AV1")) && codecs.iter().any(|negotiated| super::compatible(codec, &negotiated.rtp_codec))
     };
     let target = source.encoder_target(accepts);
     let can_encode = target.is_some();

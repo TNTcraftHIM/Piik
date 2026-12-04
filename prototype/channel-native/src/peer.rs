@@ -843,11 +843,15 @@ impl Pair {
                 continue;
             };
             #[cfg(all(windows,feature="av1-picture-trial"))]
-            let previous = output.trial_attempt.as_ref().map(|_| output.av1_receive_points());
+            let previous = (output.trial_attempt.is_some() || output.wants_av1()).then(|| output.av1_receive_points());
             let available = output.confirm(codec, capture_source(output.source).as_ref());
             #[cfg(all(windows, feature = "av1-picture-trial"))]
-            if previous.is_some_and(|old| old != output.av1_receive_points()) {
-                output.trial_attempt = None;
+            if let Some(old)=previous {
+                let current=output.av1_receive_points();
+                if old!=current {
+                    output.trial_attempt=None;
+                    output.restore_removed_format();
+                }
             }
             if available {
                 stable.insert(output.id);
@@ -2705,7 +2709,7 @@ impl Driver {
                 let offered = p.pending_offer.take().unwrap().outputs;
                 p.answer = None;
                 p.confirm_outputs(offered, capture_source).await?;
-                if p.picture.as_ref().is_some_and(|t| t.exchange==Some(exchange)) && signal.picture.is_none() {
+                if p.picture.as_ref().is_some_and(|t|t.exchange==Some(exchange) && (signal.picture.is_none() || !t.has_floor() || !t.output.has_trial_codec())) {
                     p.picture.take().unwrap().output.close(&p.pc).await;
                 }
                 if let Some(receipt)=signal.picture { self.picture_receipt(id,receipt).await; }
@@ -3088,7 +3092,7 @@ impl Driver {
                         .iter()
                         .flat_map(|(pair, p)| {
                             p.outputs.iter().filter_map(|(key, current)| {
-                                (current.source == source
+                                (current.source == source && !current.recover_presentation(&video)
                                     && current.encoding_failed(&video, retired_supply.as_ref()))
                                 .then_some((*pair, *key, current.id))
                             })

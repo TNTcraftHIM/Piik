@@ -340,9 +340,8 @@ impl Input {
     /// An already-declared RID can await its first feed without borrowing another RID.
     pub fn new(time: SourceTime, changed: Arc<Notify>) -> Arc<Self> {
         Arc::new(Self {
-            trial: false.into(),
-            first_trial_feed: std::sync::OnceLock::new(),
             state: Mutex::new(State {
+                trial: None,
                 rejected_format: None,
                 current: None,
                 temporal: Temporal::default(),
@@ -360,7 +359,14 @@ impl Input {
     }
 }
 
+// One receiver's exception belongs to the representation it actually displayed.
+enum Av1Trial {
+    Pending(Option<(Video, RtpCodec)>),
+    Presented(Video, RtpCodec),
+}
+
 struct State {
+    trial: Option<Av1Trial>,
     rejected_format: Option<((crate::capture::VideoCodec, std::num::NonZeroU32), RtpCodec)>,
     current: Option<Video>,
     temporal: Temporal,
@@ -401,8 +407,6 @@ struct Pending {
     )>,
 }
 pub(crate) struct Input {
-    trial: std::sync::atomic::AtomicBool,
-    first_trial_feed: std::sync::OnceLock<Video>,
     state: Mutex<State>,
     available: Notify,
     time: SourceTime,
@@ -417,23 +421,98 @@ impl Input {
     pub(super) fn reset_format_rejection(&self) {
         self.state.lock().unwrap().rejected_format = None;
     }
-    /// A receipt for a former selection cannot promote this carrier, even if both
-    /// encoders emitted the same codec and the public source UUID was retained.
-    pub(crate) fn trial_feed_is_current(&self) -> bool {
-        let s = self.state.lock().unwrap();
-        s.active && !s.closed && s.pending.is_none() && self.first_trial_feed.get()
-            .zip(s.current.as_ref()).is_some_and(|(first,current)| first.same(current))
+    pub(crate) fn promote_trial(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let Some(Av1Trial::Pending(Some((feed, receiver)))) = &state.trial else {
+            return false;
+        };
+        if !state.active
+            || state.closed
+            || state.pending.is_some()
+            || !state.current.as_ref().is_some_and(|v| v.same(feed))
+        {
+            return false;
+        }
+        state.trial = Some(Av1Trial::Presented(feed.clone(), receiver.clone()));
+        true
     }
     pub(crate) fn mark_trial(&self) {
-        self.trial.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.state.lock().unwrap().trial = Some(Av1Trial::Pending(None));
     }
-    fn accepts_format(&self, actual: &RtpCodec, receiver: &RtpCodec) -> bool {
-        if self.trial.load(std::sync::atomic::Ordering::Relaxed) {
-            super::picture_compatible(actual,receiver)
-        } else {
-            super::compatible(actual,receiver)
+    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    pub(crate) fn presented_feed(&self) -> Option<Video> {
+        match &self.state.lock().unwrap().trial {
+            Some(Av1Trial::Presented(feed, _)) => Some(feed.clone()),
+            _ => None,
         }
     }
+    pub(crate) fn wants_av1(&self) -> bool {
+        self.state.lock().unwrap().trial.is_some()
+    }
+    pub(super) fn is_optional_trial(&self) -> bool {
+        matches!(self.state.lock().unwrap().trial, Some(Av1Trial::Pending(_)))
+    }
+    pub(crate) fn permits_write(&self, feed: &Video) -> Option<bool> {
+        let state = self.state.lock().unwrap();
+        if !state.active || state.closed || !state.current.as_ref().is_some_and(|v| v.same(feed)) {
+            return None;
+        }
+        Some(match &state.trial {
+            Some(Av1Trial::Pending(None)) => true,
+            Some(Av1Trial::Pending(Some((v, _))) | Av1Trial::Presented(v, _)) => v.same(feed),
+            _ => false,
+        })
+    }
+    pub(crate) fn accepts_trial_packet(
+        &self,
+        feed: &Video,
+        actual: &RtpCodec,
+        remote: &RtpCodec,
+    ) -> bool {
+        let state = self.state.lock().unwrap();
+        if !state.active || state.closed || !state.current.as_ref().is_some_and(|v| v.same(feed)) {
+            return false;
+        }
+        match &state.trial {
+            Some(Av1Trial::Pending(first)) => {
+                first.as_ref().is_none_or(|(old, _)| old.same(feed))
+                    && super::picture_compatible(actual, remote)
+            }
+            Some(Av1Trial::Presented(proved, receiver)) => {
+                proved.same(feed)
+                    && (super::compatible(actual, remote)
+                        || super::picture_compatible(actual, remote)
+                            && super::compatible(receiver, remote))
+            }
+            None => false,
+        }
+    }
+
+    pub(crate) fn sent_trial_packet(&self, feed: &Video, receiver: RtpCodec) {
+        let mut state = self.state.lock().unwrap();
+        if !state.current.as_ref().is_some_and(|v| v.same(feed)) {
+            return;
+        }
+        if let Some(Av1Trial::Pending(first)) = &mut state.trial {
+            first.get_or_insert_with(|| (feed.clone(), receiver));
+        }
+    }
+    /// Return a promoted consumer to ordinary negotiation before the old encoder is retired.
+    pub(crate) fn resume_ordinary(&self, replaced: Option<&Video>) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !matches!(&state.trial,Some(Av1Trial::Presented(feed,_)) if replaced.is_none_or(|v|v.same(feed)))
+        {
+            return false;
+        }
+        state.trial = None;
+        state.pending = None;
+        state.clear_current();
+        drop(state);
+        self.changed.notify_one();
+        self.available.notify_waiters();
+        true
+    }
+
     #[cfg(feature = "capture")]
     pub fn needs_picture(&self) -> bool {
         let state = self.state.lock().unwrap();
@@ -582,11 +661,20 @@ impl Input {
             self.time.epoch == video.time().epoch,
             "encoding belongs to another capture"
         );
+        if matches!(&state.trial, Some(Av1Trial::Presented(prior,_)) if !prior.same(video)) {
+            state.trial = None;
+            state.clear_current();
+            state.pending = None;
+            drop(state);
+            self.changed.notify_one(); self.available.notify_waiters();
+            anyhow::bail!("the selected encoding was replaced");
+        }
         let required = if let Some((formats, request)) = constraints {
+            let trial = state.trial.is_some();
             let accepts = |actual: &RtpCodec| {
                 formats
                     .iter()
-                    .any(|p| self.accepts_format(actual, &p.rtp_codec))
+                    .any(|p| if trial { super::picture_compatible(actual,&p.rtp_codec) } else { super::compatible(actual,&p.rtp_codec) })
             };
             // Encode already carries this RID's positive share of the Output grant.
             let retained = state.current.as_ref().and_then(|old| {
@@ -741,7 +829,7 @@ impl Input {
                 if !video.codec().is_some_and(|actual| {
                     formats
                         .iter()
-                        .any(|p| self.accepts_format(actual, &p.rtp_codec))
+                        .any(|p| if state.trial.is_some() { super::picture_compatible(actual,&p.rtp_codec) } else { super::compatible(actual,&p.rtp_codec) })
                 }) {
                     let required = candidate.required;
                     state.rejected_format = video.codec().map(|actual| (*request, actual.clone()));
@@ -860,9 +948,6 @@ impl Input {
                 let mut state = self.state.lock().unwrap();
                 if let Some(frame) = state.queue.pop_front() {
                     let video = state.current.as_ref().unwrap().clone();
-                    if self.trial.load(std::sync::atomic::Ordering::Relaxed) {
-                        self.first_trial_feed.get_or_init(|| video.clone());
-                    }
                     state.last = Some((video.clone(), frame.presentation_time));
                     return Some((video, frame));
                 }
@@ -989,6 +1074,63 @@ mod tests {
                 ..Default::default()
             }),
         }
+    }
+
+    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    #[tokio::test]
+    async fn presented_frames_follow_the_live_receiver_envelope() -> Result<()> {
+        let epoch = Instant::now();
+        let video = Video::new(
+            SourceTime::local(epoch, SystemInstant::now(epoch)),
+            Arc::new(Notify::new()),
+        );
+        let input = video.subscribe();
+        let av1 = |level: u8, tier: u8| RtpCodec {
+            mime_type: "video/AV1".into(),
+            clock_rate: 90000,
+            sdp_fmtp_line: format!("profile=0;level-idx={level};tier={tier}"),
+            ..Default::default()
+        };
+        let actual = av1(8, 1);
+        let accepted = av1(5, 0);
+        video.set_codec(actual.clone())?;
+        input.mark_trial();
+        video.write(temporal_frame(epoch, 1, None, true, true, 8));
+        input.recv_with_source().await.unwrap();
+        assert!(!input.promote_trial()); // The keyframe has not been sent yet.
+        assert!(input.accepts_trial_packet(&video, &actual, &accepted));
+        input.sent_trial_packet(&video, accepted.clone());
+        assert!(input.promote_trial());
+        assert!(input.accepts_trial_packet(&video, &actual, &accepted));
+        assert!(input.accepts_trial_packet(&video, &actual, &av1(6, 0)));
+        assert!(!input.accepts_trial_packet(&video, &actual, &av1(4, 0)));
+        assert!(!input.accepts_trial_packet(&video, &actual, &RtpCodec::h264([0x42, 0xe0, 0x1f])));
+        Ok(())
+    }
+    #[tokio::test]
+    async fn a_presented_av1_reader_cannot_authorize_a_replacement_video() -> Result<()> {
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let notify = Arc::new(Notify::new());
+        let first = Video::new(time.clone(), notify.clone());
+        let next = Video::new(time.clone(), notify.clone());
+        let floor = Video::new(time, notify);
+        let input = first.subscribe();
+        input.mark_trial();
+        first.write(temporal_frame(epoch, 1, None, true, true, 10));
+        input.recv_with_source().await.unwrap();
+        input.sent_trial_packet(&first, RtpCodec::default());
+        assert!(input.promote_trial());
+        assert_eq!(input.permits_write(&first), Some(true));
+        assert!(input.select(&next, true).is_err());
+        assert_eq!(input.permits_write(&first), None);
+        assert_eq!(input.permits_write(&next), None);
+        assert!(!input.wants_av1());
+        input.select(&floor, true)?;
+        floor.write(temporal_frame(epoch, 2, None, true, true, 10));
+        assert!(input.recv_with_source().await.unwrap().0.same(&floor));
+        assert_eq!(input.permits_write(&floor), Some(false));
+        Ok(())
     }
 
     #[tokio::test]

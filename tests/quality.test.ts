@@ -60,7 +60,7 @@ describe("realtime quality controls", () => {
 
   it("rejects unsupported requests", () => {
     for (const change of [{ maxFramerate: 241 }, { maxFramerate: 30.5 }, { maxFramerate: 0 },
-      { maxBitrate: 99_999 }, { maxBitrate: 240_000_001 },
+      { maxBitrate: 0 }, { maxBitrate: 240_000_001 },
       { resolution: { width: -2, height: 32768 } }, { maxAudioBitrate: 510_000 }]) {
       const requested = { ...QUALITY_PROFILES["1080p30"], ...change };
       expect(supportsCaptureProfile(requested)).toBe(false);
@@ -585,4 +585,14 @@ describe("realtime quality controls", () => {
     expect(videoTrack.enabled).toBe(true);
     expect(audioTrack.enabled).toBe(true);
   });
+});
+
+it("manual video ceilings use positive whole bits per second within the capture limit", () => {
+  const profile = QUALITY_PROFILES["1080p30"];
+  for (const maxBitrate of [1, 50_000, 60_000, 99_999, 240_000_000]) {
+    expect(supportsCaptureProfile({ ...profile, maxBitrate })).toBe(true);
+  }
+  for (const maxBitrate of [0, -1, 0.5, 50_000.5, 240_000_001]) {
+    expect(supportsCaptureProfile({ ...profile, maxBitrate })).toBe(false);
+  }
 });

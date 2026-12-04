@@ -1068,14 +1068,6 @@ export class ChannelTransport {
           const senders = new Map([...this.sending.values()].flatMap(output => output.senders.map(({ sender }) => [sender, sender.track] as const)));
           const tracks = this.outgoingTracks();
           let accepted: Av1PictureSignal | undefined;
-          if (picture && [...remoteIds].some(([stream,flow]) => flow === picture.flowId && stream !== picture.streamId)) {
-            const stream = this.receiving.get(picture.streamId), video = stream?.getVideoTracks()[0];
-            const transceiver = video && this.pc.getTransceivers().find(item => item.receiver.track === video);
-            const codecs = RTCRtpReceiver.getCapabilities?.("video")?.codecs.filter(c => c.mimeType.toLowerCase() === "video/av1");
-            if (stream && transceiver?.mid && codecs?.length && this.options.picture) {
-              try { transceiver.setCodecPreferences(codecs); } catch { /* Candidate participation is optional. */ }
-            }
-          }
           const answer = await waitForConnectionOperation(this.lifetime.signal, () => this.pc.createAnswer());
           await waitForConnectionOperation(this.lifetime.signal, () => this.pc.setLocalDescription(preferOpusStereoReceive(answer)));
           if (!this.closed && picture && [...remoteIds.values()].includes(picture.flowId)) {

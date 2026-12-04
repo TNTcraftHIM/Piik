@@ -200,7 +200,7 @@ export function VideoRateControls({ value, limits, disabled, onChange }: {
       change: (maxFramerate: number) => onChange({ maxFramerate }) },
     { name: "maxBitrate", label: "host.advanced.bitrate", icon: "gauge", hint: "hint-metric-bitrate",
       value: value.maxBitrate / 1_000_000, min: MIN_VIDEO_BITRATE / 1_000_000,
-      max: limits.maxVideoBitrate / 1_000_000, step: 0.1, unit: "Mbps",
+      max: limits.maxVideoBitrate / 1_000_000, step: 0.000001, stepCount: 100_000, unit: "Mbps",
       sliderMin: 2, sliderMax: 12, sliderStep: 0.5,
       change: (mbps: number) => onChange({ maxBitrate: Math.round(mbps * 1_000_000) }) },
   ] as const;

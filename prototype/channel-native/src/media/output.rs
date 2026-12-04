@@ -5,7 +5,7 @@ use super::{
 };
 use crate::media::{RtpCodec, RtpCodecParameters};
 use crate::peer::transport::Transport;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use rtc_rtp as rtp;
 use std::sync::Arc;
@@ -34,12 +34,12 @@ enum Reader {
     Video(Arc<video::Input>, Packetizer),
 }
 impl Reader {
-    async fn recv(&mut self) -> Option<Result<(RtpCodec, Vec<rtp::Packet>, Option<(u32, u32)>)>> {
+    async fn recv(&mut self) -> Option<Result<(Option<video::Video>, RtpCodec, Vec<rtp::Packet>, Option<(u32, u32)>)>> {
         match self {
             Self::Rtp(codec, rx) => rx
                 .recv()
                 .await
-                .map(|packet| Ok((codec.clone(), vec![packet], None))),
+                .map(|packet| Ok((None, codec.clone(), vec![packet], None))),
             Self::Video(input, packetizer) => {
                 let Some((video, frame)) = input.recv_with_source().await else {
                     return input.closed_error().map(Err);
@@ -52,7 +52,7 @@ impl Reader {
                         })?
                         .clone();
                     let packets = packetizer.packetize_source(&video, &frame)?;
-                    Ok((codec, packets, packetizer.dimensions))
+                    Ok((Some(video), codec, packets, packetizer.dimensions))
                 })())
             }
         }
@@ -88,7 +88,7 @@ async fn write(
     let (transport, output_reports, writable) =
         (&writer.transport, &writer.reports, &writer.writable);
     let writing = async {
-        let (codec, packets, dimensions) = packets;
+        let (feed, codec, packets, dimensions) = packets;
         let timestamp = packets.first().map(|p| p.header.timestamp).unwrap_or(0);
         let wallclock = {
             let streams = output_reports.0.lock().unwrap();
@@ -124,7 +124,8 @@ async fn write(
             tokio::pin!(changed);
             changed.as_mut().enable();
             match transport
-                .write_au(
+                .write_feed_au(
+                    feed.clone(),
                     id,
                     rid.clone(),
                     codec.clone(),
@@ -134,11 +135,11 @@ async fn write(
                 )
                 .await?
             {
-                None => {
-                    if has_media { writer.delivered.store(true,std::sync::atomic::Ordering::Relaxed); }
+                (sent, None) => {
+                    if sent && has_media { writer.delivered.store(!codec.mime_type.eq_ignore_ascii_case("video/AV1"),std::sync::atomic::Ordering::Relaxed); }
                     break;
                 }
-                Some(au) => pending = au,
+                (_, Some(au)) => pending = au,
             }
             changed.await;
         }
@@ -157,7 +158,7 @@ pub(crate) struct Output {
     pub source: Uuid,
     #[cfg(all(windows, feature = "av1-picture-trial"))]
     pub trial_attempt: Option<video::Video>,
-    pub av1_picture: bool,
+    /// Whether the latest video batch actually sent was a compatible floor for another AV1 trial.
     pub delivered: Arc<std::sync::atomic::AtomicBool>,
     pub stream: String,
 
@@ -339,7 +340,6 @@ impl Output {
             id,
             #[cfg(all(windows, feature = "av1-picture-trial"))]
             trial_attempt: None,
-            av1_picture: false,
             delivered,
             source: source.id,
             stream,
@@ -436,13 +436,60 @@ impl Output {
         self.negotiated.borrow().clone().unwrap_or_default()
     }
     pub async fn prepare_picture(&mut self, pc: &Transport) -> Result<()> {
-        self.av1_picture = true;
         for encoding in &self.encodings {
-            if let Input::Video(input) = &encoding.input { input.mark_trial(); }
+            if let Input::Video(input) = &encoding.input {
+                input.mark_trial();
+            }
         }
-        pc.picture_output(self.id).await
+        pc.picture_output(
+            self.id,
+            self.video_input().context("missing trial video reader")?,
+        )
+        .await
     }
+    #[cfg(all(windows, feature = "av1-picture-trial"))]
+    pub fn restore_removed_format(&self) {
+        let Some(input) = self.video_input().and_then(|i| i.upgrade()) else {
+            return;
+        };
+        let Some(feed) = input.presented_feed() else {
+            return;
+        };
+        if feed.codec().is_some_and(|actual| {
+            self.codecs()
+                .iter()
+                .any(|p| input.accepts_trial_packet(&feed, actual, &p.rtp_codec))
+        }) {
+            return;
+        }
+        input.resume_ordinary(Some(&feed));
+    }
+    #[cfg(feature = "capture")]
+    pub fn recover_presentation(&self, feed: &video::Video) -> bool {
+        self.video_input()
+            .and_then(|i| i.upgrade())
+            .is_some_and(|i| i.resume_ordinary(Some(feed)))
+    }
+    pub fn has_trial_codec(&self) -> bool {
+        self.codecs()
+            .iter()
+            .any(|p| super::picture_compatible(&p.rtp_codec, &p.rtp_codec))
+    }
+    pub fn has_floor(&self, source: &video::Video) -> bool {
+        source.codec().is_some_and(|codec| {
+            self.codecs()
+                .iter()
+                .any(|p| super::compatible(codec, &p.rtp_codec))
+        })
+    }
+    pub fn wants_av1(&self) -> bool {
+        self.video_input()
+            .and_then(|i| i.upgrade())
+            .is_some_and(|i| i.wants_av1())
+    }
+
     pub fn can_forward(&self, codec: &RtpCodec) -> bool {
+        if self.wants_av1() && !codec.mime_type.eq_ignore_ascii_case("video/AV1"){return false}
         self.negotiated.borrow().as_ref().map_or_else(
             || super::compatible(codec, &self.source_codec),
             |formats| {
@@ -471,8 +518,7 @@ impl Output {
         let candidates = capture
             .map(Source::encoder_candidates)
             .unwrap_or(&self.encoder_formats);
-        let mut codecs = codecs.unwrap_or_default();
-        if self.av1_picture { codecs.retain(|p| super::picture_compatible(&p.rtp_codec,&p.rtp_codec)); }
+        let codecs = codecs.unwrap_or_default();
         let viable = codecs.iter().any(|p| {
             super::compatible(original, &p.rtp_codec)
                 || candidates

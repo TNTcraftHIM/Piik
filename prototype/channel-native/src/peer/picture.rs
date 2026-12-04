@@ -13,6 +13,10 @@ pub(super) struct Picture {
     pub(super) deadline: Instant,
 }
 impl Picture {
+    pub(super) fn has_floor(&self) -> bool {
+        self.output.has_floor(&self.source_feed)
+    }
+
     pub(super) fn binding(&self, exchange: Uuid) -> Av1Picture {
         Av1Picture {
             flow_id: self.flow,
@@ -76,7 +80,7 @@ pub(super) fn picture_slot(
     pair.plan.outgoing.iter().find_map(|flow| {
         let old = pair.outputs.get(&(flow.id, MediaKind::Video))?;
         if publications.get(&flow.publication_id)?.paused
-            || old.av1_picture
+            || old.wants_av1()
             || !old.delivered.load(Ordering::Relaxed)
             || !pair.stable_outputs.as_ref()?.contains(&old.id)
         {
@@ -169,12 +173,12 @@ impl Driver {
             PictureState::Presented
                 if grant
                     && trial.accepted
-                    && !trial.output.codecs().is_empty()
+                    && trial.has_floor()
                     && trial
                         .output
                         .video_input()
                         .and_then(|i| i.upgrade())
-                        .is_some_and(|i| i.trial_feed_is_current()) =>
+                        .is_some_and(|i| i.promote_trial()) =>
             {
                 let trial = p.picture.take().unwrap();
                 let old = p.outputs.insert(key, trial.output).unwrap();

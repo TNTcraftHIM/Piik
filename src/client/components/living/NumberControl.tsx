@@ -2,11 +2,12 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 
-export function NumberControl({ value, min, max, step, unit, showUnit = true, name, label, placeholder, invalidMessage, disabled, onChange, className, children }: {
+export function NumberControl({ value, min, max, step, stepCount = 1, unit, showUnit = true, name, label, placeholder, invalidMessage, disabled, onChange, className, children }: {
   value: number | null;
   min: number;
   max: number;
   step: number;
+  stepCount?: number;
   unit: string;
   showUnit?: boolean;
   name: string;
@@ -33,7 +34,7 @@ export function NumberControl({ value, min, max, step, unit, showUnit = true, na
   };
   const adjust = (direction: number) => {
     const field = input.current!;
-    if (direction > 0) field.stepUp(); else field.stepDown();
+    if (direction > 0) field.stepUp(stepCount); else field.stepDown(stepCount);
     const valid = field.validity.valid && Number.isFinite(field.valueAsNumber);
     if (valid) select(field.valueAsNumber); else setInvalid(true);
   };

@@ -303,7 +303,7 @@ fn validate_local_offer(offer: &SdpOffer) -> Result<()> {
     Ok(())
 }
 struct Outgoing {
-    picture: bool,
+    picture: Option<std::sync::Weak<crate::media::video::Input>>,
     since: Instant,
     codec: RtpCodec,
     kind: MediaKind,
@@ -1651,7 +1651,7 @@ impl Transport {
             e.outputs.insert(
                 id,
                 Outgoing {
-                    picture: false,
+                    picture: None,
                     since: Instant::now(),
                     codec,
                     kind,
@@ -1672,9 +1672,21 @@ impl Transport {
         })
         .await
     }
-    pub async fn picture_output(&self, id: Uuid) -> Result<()> {
-        self.call(move |e| { e.outputs.get_mut(&id).context("picture output retired")?.picture = true; Ok(()) }).await
+    pub async fn picture_output(
+        &self,
+        id: Uuid,
+        input: std::sync::Weak<crate::media::video::Input>,
+    ) -> Result<()> {
+        self.call(move |e| {
+            e.outputs
+                .get_mut(&id)
+                .context("picture output retired")?
+                .picture = Some(input);
+            Ok(())
+        })
+        .await
     }
+
     pub async fn confirm(&self, id: Uuid) -> Result<Option<Option<Vec<RtpCodecParameters>>>> {
         self.call(move |e| {
             let out = e.outputs.get(&id).context("output retired")?;
@@ -1751,6 +1763,7 @@ impl Transport {
         .await
     }
     /// One complete access unit is admitted atomically against a freshly drained pacer snapshot.
+    #[cfg(test)]
     pub async fn write_au(
         &self,
         id: Uuid,
@@ -1760,6 +1773,22 @@ impl Transport {
         wallclock: Instant,
         dimensions: Option<(u32, u32)>,
     ) -> Result<Option<Vec<rtp::Packet>>> {
+        self.write_feed_au(None, id, rid, actual_codec, packets, wallclock, dimensions)
+            .await
+            .map(|(_, pending)| pending)
+    }
+    /// `(true, None)` admitted the AU; `(false, Some(batch))` returns it for backpressure.
+    /// `(false, None)` discards a superseded trial batch without counting it as sent.
+    pub async fn write_feed_au(
+        &self,
+        feed: Option<crate::media::video::Video>,
+        id: Uuid,
+        rid: String,
+        actual_codec: RtpCodec,
+        packets: Vec<rtp::Packet>,
+        wallclock: Instant,
+        dimensions: Option<(u32, u32)>,
+    ) -> Result<(bool, Option<Vec<rtp::Packet>>)> {
         self.call(move |e| {
             e.drain();
             e.rtc.handle_input(Input::Timeout(Instant::now()))?;
@@ -1769,11 +1798,32 @@ impl Transport {
             ensure!(!out.retired, "output retired");
             let mid = out.mid.context("output not negotiated")?;
             let media = e.rtc.media(mid).context("missing media")?;
-            let pt = media
-                .send_payload_params()
-                .find(|p| if out.picture { crate::media::picture_compatible(&actual_codec,&codec(p).rtp_codec) } else { crate::media::compatible(&actual_codec,&codec(p).rtp_codec) })
-                .context("no compatible negotiated codec")?
-                .pt();
+            let trial_input = out.picture.as_ref().and_then(|i| i.upgrade());
+            let scope = trial_input.as_deref().zip(feed.as_ref());
+            let trial = match scope {
+                Some((input, feed)) => match input.permits_write(feed) {
+                    Some(v) => v,
+                    None => return Ok((false, None)),
+                },
+                None if out.picture.is_some() => return Ok((false, None)),
+                None => false,
+            };
+            let selected = media.send_payload_params().map(codec).find(|p| {
+                if trial {
+                    scope.is_some_and(|(input, feed)| {
+                        input.accepts_trial_packet(feed, &actual_codec, &p.rtp_codec)
+                    })
+                } else {
+                    crate::media::compatible(&actual_codec, &p.rtp_codec)
+                }
+            });
+            let Some(selected) = selected else {
+                if trial {
+                    return Ok((false, None));
+                }
+                anyhow::bail!("no compatible negotiated codec");
+            };
+            let pt = selected.payload_type.into();
             let mut direct = e.rtc.direct_api();
             let stream = direct
                 .stream_tx_by_mid(mid, (!rid.is_empty()).then(|| Rid::from(rid.as_str())))
@@ -1781,7 +1831,7 @@ impl Transport {
             // Keep at most one whole AU in this stream's unsent queue.
             if !can_send || stream.queue_info().is_none_or(|q| q.packet_count() != 0) {
                 out.waiting.insert(rid);
-                return Ok(Some(packets));
+                return Ok((false, Some(packets)));
             }
             let count_video = out.kind == MediaKind::Video
                 && packets.iter().any(|packet| !packet.payload.is_empty());
@@ -1805,15 +1855,19 @@ impl Transport {
                 );
             }
             if count_video {
+                if let Some((input, feed)) = scope.filter(|_| trial) {
+                    input.sent_trial_packet(feed, selected.rtp_codec);
+                }
                 let video = out.video_outputs.entry(rid).or_default();
                 out.codec = actual_codec;
                 video.frames += 1;
                 video.dimensions = dimensions;
             }
-            Ok(None)
+            Ok((true, None))
         })
         .await
     }
+
     pub async fn close(&self) -> Result<()> {
         let (done, reply) = oneshot::channel();
         self.tx

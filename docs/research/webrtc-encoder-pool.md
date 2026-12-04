@@ -143,14 +143,17 @@ keyframes, and still needs a backpressure policy justified by delivered media.
 Windows Auto capture can nominate a hardware AV1 encoder on the capture
 adapter. A positive bitrate allocation can start an encoder for a viewer. The pool shares
 its output with compatible readers and stops it when the last reader leaves.
-The optional `av1-picture-trial` feature keeps the current video playing and
-uses spare allocation to try AV1 for one output of the same flow. Only an
-acknowledged trial may try a higher AV1 level, with Main profile and tier 0 on
-both sides. The Driver retires the old video after the browser reports decode
-progress and presentation of that exact candidate. A Windows MFT and Chrome
-156 exercised this path with moving 640 by 360 input. The audio track retained
-its identity and a second viewer continued receiving H264. Default builds
-leave the trial disabled.
+The optional `av1-picture-trial` feature uses spare allocation to try a Main
+profile AV1 representation above a receiver's declared level or tier. The
+browser must decode and present that candidate on its own track before the
+Driver retires the incumbent video. The selected representation and its
+receiver proof belong to one output. Its MID retains all negotiated formats.
+Changing codec mode or rebuilding an encoding for new quality settings
+releases the old proof and allows a compatible keyframe on an already
+negotiated PT. A fresh AV1 upgrade requires its own presentation proof.
+Windows MFT and Chrome 156 exercised AV1, manual H264 on the same MID, and
+a second AV1 upgrade with moving 1080p input. Audio and a second H264 viewer
+continued through the changes. Default builds leave the trial disabled.
 
 An isolated HEVC probe on the same class of Windows hardware activates a
 hardware MFT by its actual adapter LUID, with generated 1080p30 NV12 and a

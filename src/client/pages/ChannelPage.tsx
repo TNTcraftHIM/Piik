@@ -561,7 +561,17 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const [, refreshPeerSupport] = useReducer(value => value + 1, 0);
   const inspectHls = stageWatches.some(activity => activity.sessionId !== sessionId && needsPeerWatchProbe(confirmedWatches.find(value => value.id === activity.id)?.byteSource?.format));
   useEffect(() => {
-    if (inspectHls) void probeWatchHls().then(refreshPeerSupport, () => {});
+    if (!inspectHls) return;
+    const lifetime = new AbortController();
+    const probe = () => {
+      void probeWatchHls().then(() => {
+        if (!lifetime.signal.aborted) refreshPeerSupport();
+      }, () => {
+        if (!lifetime.signal.aborted) window.addEventListener("online", probe, { once: true, signal: lifetime.signal });
+      });
+    };
+    probe();
+    return () => lifetime.abort();
   }, [inspectHls]);
   const watchSources: WatchStageSource[] = stageWatches.map(activity => {
     const fallback = shareTitle(activity, t);

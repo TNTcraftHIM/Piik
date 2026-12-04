@@ -218,13 +218,13 @@ fn h264_format(codec: &RtpCodec) -> Option<(u32, u32)> {
 fn h264_level(codec: &RtpCodec) -> Option<u8> {
     h264_format(codec).map(|(value, _)| value as u8)
 }
-/// Only the isolated, positively acknowledged picture carrier may try a higher level.
+/// Only a scoped AV1 picture trial may exceed a receiver's level or tier declaration.
 pub(crate) fn picture_compatible(actual: &RtpCodec, remote: &RtpCodec) -> bool {
     #[cfg(all(windows, feature = "capture"))]
     if actual.mime_type.eq_ignore_ascii_case("video/AV1") && remote.mime_type.eq_ignore_ascii_case("video/AV1")
         && actual.clock_rate == 90000 && remote.clock_rate == 90000 {
         return av1::OperatingPoint::receive(actual).zip(av1::OperatingPoint::receive(remote))
-            .is_some_and(|(a,b)| a.profile == 0 && b.profile == 0 && a.tier == 0 && b.tier == 0);
+            .is_some_and(|(a,b)| a.profile == 0 && b.profile == 0);
     }
     false
 }

@@ -36,7 +36,7 @@ struct Prepared {
 /// the new available formats, independently of this output's current grant.
 fn accepts_replacement(demands: &[VideoDemand], high: &Video, low: Option<&Video>, candidates: &[VideoCodec]) -> bool {
     demands.iter().all(|demand| {
-        demand.codecs.is_empty()
+        demand.input.upgrade().is_some_and(|input|input.is_optional_trial()) ||         demand.codecs.is_empty()
             || high.codec().is_some_and(|format| demand.accepts(format))
             || (demand.rid != "h" && low.and_then(Video::codec).is_some_and(|format| demand.accepts(format)))
             || candidates.iter().any(|c| demand.accepts(&c.matching_format()))
@@ -323,7 +323,7 @@ pub(super) async fn run(
                     // Reuse the existing fresh-IDR admission boundary. A prepared
                     // AU can precede the incumbent's last sent source timestamp.
                     for demand in &next {
-                        if let Some(input) = demand.input.upgrade() { input.set_active(false); }
+                        if let Some(input) = demand.input.upgrade() { input.resume_ordinary(None); input.set_active(false); }
                     }
                     let previous = std::mem::replace(encodings, Encodings::new(time.clone(), changed.clone()));
                     previous.stop().await;

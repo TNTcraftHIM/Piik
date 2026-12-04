@@ -24,6 +24,10 @@ describe("Numeric quality editing group", () => {
     for (const [index, value, max, sliderMin, sliderMax, step] of [
       [0, test.fps, test.maxFps, 15, test.sliderFps, 5], [1, test.mbps, test.maxMbps, 2, test.sliderMbps, 0.5],
     ] as const) {
+      if (index === 1) {
+        expect(numbers[index]).toContain('min="0.000001"');
+        expect(numbers[index]).toContain('step="0.000001"');
+      }
       expect(numbers[index]).toContain(`max="${max}"`);
       expect(numbers[index]).toContain(`value="${value}"`);
       expect(sliders[index]).toContain(`min="${sliderMin}"`);
