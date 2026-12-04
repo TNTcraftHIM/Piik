@@ -24,7 +24,7 @@ freezes, and what I propose. It is a proposal to settle with the maintainer, not
 | Order on one uplink | Voice; then one picture at the floor for every viewer of every share; then quality; then the reserve for alternates; files from what is left, with no scavenger controller beside live media. | libwebrtc's pacer order; LiveKit and Jitsi (a low picture for all before a high one for any); RFC 6817's own caveat |
 | Demand | What a viewer displays. A hidden share costs nothing. | Jitsi's receiver constraints, LiveKit's dynacast |
 | Planning | In strict order: everyone has a picture; nothing healthy moves; more delivered rate; fewer hops; least use of the operator's forwarder. Incremental and greedy, never a re-solve of the room. Repairs at once; improvements one at a time, make before break, judged by the viewer's playback afterwards, reverted if worse, with a penalty that decays. | Deployed End System Multicast; RFC 2439 |
-| What "a mesh" is | Every viewer has an active parent and one silent alternate: a connection already open to a member that holds the same rendition and reaches the source without passing through the active parent, with floor-rate budget reserved for one failure. No second copy of the media, no stripes, no added playout buffer. | RFC 7198 (no duplication where loss is congestion); RFC 5286 (node-protecting alternate); CoolStreaming's buffer of tens of seconds |
+| Redundancy for one stream | Every viewer has an active parent and one silent alternate: a connection already open to a member that holds the same rendition and reaches the source without passing through the active parent, with floor-rate budget reserved for one failure. No second copy of the media, no stripes, no added playout buffer. This is their answer to "a mesh"; it is not ours, see below. | RFC 7198 (no duplication where loss is congestion); RFC 5286 (node-protecting alternate); CoolStreaming's buffer of tens of seconds |
 | A parent that vanishes | Consent expiry takes thirty seconds, so the parent says `alive` on a stream whose screen is still. After a few hundred milliseconds of silence the viewer asks its alternate, which forwards from its next packet and passes one keyframe request up. The viewer holds the last frame for about a second. | RFC 7675 |
 | How the room gets there | A joiner has one parent. After steady playback it is given an alternate, one new link at a time across the room. | — |
 | Codec scope | Per share, at most two renditions: a floor in H.264 or VP8, and a better one beside it. Each viewer is on one. The room is never the scope: a rule of "the best codec everyone decodes" lets one old phone move everyone back. | RFC 7742 (the mandatory pair); LiveKit's backup codec against Jitsi's and Discord's room-wide switch |
@@ -52,9 +52,22 @@ From the readings of 2026-12-03 and ADR-0018.
   that this is not the rule: with a right estimate it is not needed, and beyond a right estimate it is wrong.
   All three designs put the probing inside the estimator, asked for by the plan. ADR-0018's "no probe with dummy
   traffic on a pair that carries nothing" stands and none of the three needs one.
-- Spare connections are ring neighbours at one and two steps. No viewer has an assigned alternate, nothing is
-  reserved for one, and a still screen sends nothing by which a child could tell a dead parent from a quiet one:
-  the recorded waits after a relay vanished are 7 and 16 seconds.
+- **The mesh is already designed, and it is not where the three designs put it.** The canon has two layers:
+  an activity delivers over a one-way tree, and the channel and the room keep one graph of real connections that
+  completes itself ("Two shared pools": a pool "improves itself slowly: connections toward a more reliable
+  graph"; "When idle, the pool may also build and check connections ahead of need"). The forwarding plan gives
+  the method under "One channel connection graph" and "Pool maintenance aims for reachability and alternate
+  paths", and `connectivity::standby` is its first form: tree and back edges kept, ring neighbours tried across
+  a gap or a cut. The designers were given neither layer and answered with an alternate parent per viewer,
+  which is a rule inside one activity's tree. I first carried their answer over as the meaning of the mesh;
+  the owner corrected it on 2026-12-04, and the correction is right.
+- Where the first form stops: once no single departure separates the others. Six idle friends who all reach
+  one another settle on a ring of six links, and a confirmed link outside the kept subset is released with its
+  last use. The owner's word, 2026-12-04: the pool's members should have as many spare links among them as
+  possible ("互相尽可能多的有备用线路"), added slowly.
+- A still screen sends nothing by which a child could tell a dead parent from a quiet one: the recorded waits
+  after a relay vanished are 7 and 16 seconds. That is a question inside the activity's tree, and ADR-0018's
+  ninth decision holds it for a measurement of silent loss.
 - The live picture knows H.264 and VP8. Automatic choice proves one H.264 frame at the start of a share and
   nothing afterwards. One capture has one codec family across its renditions. The pool that already runs several
   encodings of a screen by rate is the mechanism a second rendition by codec would use.
@@ -69,9 +82,14 @@ From the readings of 2026-12-03 and ADR-0018.
 3. **Probing stays with the transport.** The plan carries the uplink it would like to use; the sender raises the
    desired rate on its live connections and the library's own probe controller does the rest. This also repairs
    the reading's finding that an unresolved source asks for 100 Mbps.
-4. **The mesh is one silent alternate per viewer**, given after steady playback, with a floor-rate reserve, an
-   `alive` on quiet streams and a takeover the viewer starts itself. The ring stays for a room in which nobody
-   is watching.
+4. **The mesh stays the pool's, and the pool keeps growing.** Delivery remains a one-way tree per activity. The
+   channel's and the room's graph goes on past the first graph that survives one departure: while idle, one
+   more link at a time, ordered by what it protects (a cut first, then a receiver's only relay, then the rest),
+   within what a device affords. The measured cost on a desktop is small (64 idle pairs: 7.8 KiB/s and 26 MiB
+   an endpoint); a phone's is not measured, and that is what sets its pace there. What changes is the stopping
+   rule and the release of a confirmed link that has no other use. A tree that loses a parent then finds its
+   alternate already confirmed, which is what the pool is for. The designers' `alive` on a quiet stream and a
+   takeover the viewer starts are a possible later step inside the tree, not part of this.
 5. **A share has a floor and, once proved, a better rendition**, each with its own tree; viewers are assigned by
    what their decoder has proved. Where the sharer can run only one encoder, the choice is among what every
    current viewer has proved, and the change happens at a keyframe.
@@ -81,14 +99,13 @@ From the readings of 2026-12-03 and ADR-0018.
 ## What has to be right before the wire freezes
 
 Shapes, not behaviour: the report (uplink with basis and age; a viewer's health per received stream in three
-levels; what it wants to see); the plan slice (the alternate's role; the uplink the plan would like to use); the
-rendition descriptor (an open codec string, size, rate, a layers field from the start); the capability with its
-evidence level; the two messages between peers (`alive`, takeover); and the rule that a forwarder keeps the
-source's numbering, without which an alternate cannot resume. Every threshold and every ordering rule can change
+levels; what it wants to see); the plan slice (the uplink the plan would like to use); the rendition descriptor
+(an open codec string, size, rate, a layers field from the start); and the capability with its evidence level.
+The pool's growth needs no new shape: it is the channel's own scheduling. Every threshold and every ordering rule can change
 after the release without a client noticing, as long as it lives in the room writer.
 
 ## What only a measurement can settle
 
-Whether a failover fits in a second through two or three hops; whether a sharer running a game sustains a second
-encoder; what an idle alternate costs a phone. None can be measured from this machine. They are for the
+What idle links cost a phone, at 3, 7 and 19 (the topology research already lists it); whether a sharer running
+a game sustains a second encoder; how long a tree waits after a parent vanishes silently. None can be measured from this machine. They are for the
 maintainer's lab and the private beta, as verification and not as a gate.

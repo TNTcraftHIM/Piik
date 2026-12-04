@@ -42,24 +42,40 @@ documents beside it. In six lines:
    two goes and nothing takes its place.
 2. The planner budgets in rate: a flow costs its rendition's measured wire
    rate per child. Voice, then a floor picture for every viewer, then
-   quality, then the reserve for alternates, files from what is left.
+   quality, files from what is left.
 3. Probing stays with the transport: the plan carries the uplink it would
    like to use, the sender raises the desired rate on connections that
    already carry media, and the library's probe controller does the rest. No
    trial viewer, and ADR-0018's "nothing on a pair that carries nothing"
    stands.
-4. "A mesh" is one silent alternate per viewer: a connection already open to
-   a member that holds the same rendition and does not depend on the active
-   parent, with a floor-rate reserve, an `alive` on a stream whose screen is
-   still, and a takeover the viewer starts itself. No second copy of media.
+4. **Corrected by the owner on 2026-12-04; my earlier fourth line was
+   wrong.** I had carried over the designers' answer, one silent alternate
+   parent per viewer, as the meaning of "a mesh". The canon already has it
+   and has it elsewhere: an activity delivers over a one-way tree, and the
+   channel and the room keep one graph of real connections that completes
+   itself ("Two shared pools"; the forwarding plan's "One channel
+   connection graph" and "Pool maintenance aims for reachability and
+   alternate paths"; `connectivity::standby` is its first form). The
+   owner's word is that this graph should give its members as many spare
+   links among them as possible, added slowly. The first form stops at the
+   first graph that survives one departure (six idle friends: a ring of
+   six) and releases a confirmed link with its last use. So what I propose
+   is the stopping rule: while idle the pool goes on, one link at a time,
+   ordered by what it protects, within what a device affords (64 idle pairs
+   measured 7.8 KiB/s and 26 MiB an endpoint on a desktop; a phone is not
+   measured). ADR-0018's seventh decision compares density before making it
+   a target; the owner has now named the target. An `alive` on a quiet
+   stream and a takeover the viewer starts are a possible later step inside
+   a tree, behind ADR-0018's ninth decision, and not part of this.
 5. A share has a floor in H.264 or VP8 and, once proved by real work at the
    real size, a better rendition beside it; viewers are assigned by what
    their decoder has proved. No vendor list; software passes on the same
    terms.
 6. Before the wire freezes only the shapes must be right: the report, the
    plan slice, the rendition descriptor with an open codec string and a
-   layers field, the evidence level of a capability, two messages between
-   peers. Every threshold stays free while it lives in the room writer.
+   layers field, the evidence level of a capability. The pool's growth needs
+   no new shape. Every threshold stays free while it lives in the room
+   writer.
 
 Take, change or decline each, and say where the tree already does more than
 the readings saw. What only your lab can settle is listed at the end of the
