@@ -130,14 +130,11 @@ In your ledger.
 
 ## 3. Still open from the first audit batch
 
-Deferred by you to your own review, kept here until each has an outcome:
-**B1** the DASH bound compares heights alone; **B2** a source's twenty-first
-controller is refused with no basis at the constant; **B3** one optional
-`ServiceTransit` kept as two fields; **B4** five things with no reader;
-**C1** to **C5** the conversation packet, `send_control`, the STUN round
-trip, the doubled `disconnected` and the session scan on resume; **T1** four
-interface suites that run code reassembled from source text. Locations are
-in `9dfae05d`.
+**B1**, the DASH bound that compares heights alone, and **B2**, a source's
+twenty-first controller refused with no basis at the constant, are with you
+as you are checking them. **T1**, the four interface suites that run code
+reassembled from source text, follows as a lane here. B3, B4 and C1 to C5
+are carried out in section 5. Locations are in `9dfae05d`.
 
 ## 4. The sweep for self-imposed limits has returned
 
@@ -145,34 +142,87 @@ Seventeen readings, 402 claims by their own classes: 255 values with no
 basis found, 19 conservative estimates, 27 guards against a state already
 excluded, 25 repeated validations, 76 failures turned into success-shaped
 behaviour. They are claims. I am reading the ones that refuse, drop, close
-or lower quality first, and they come to you in batches as the first audit
-did. For the long tail of unexplained numbers the owner's rule applies as it
+or lower quality first, and what holds comes to you as commits, as section 5
+does. For the long tail of unexplained numbers the owner's rule applies as it
 stands: the value cites its basis where it is written, or it goes, and no
 other limit takes its place.
 
-## 5. The deferred rows are being carried out here, for you to read as commits
+## 5. Four branches for you to read as commits
 
-The owner asked that the audits' findings not all land on you as tables:
-the local executor carries them out on side branches under my frames, I
-read every difference and run the checks, and you cross-check and take what
-holds. Four lanes are running from `93861fa2`, each item one kind of change
-and one commit. Say if you are in any of these lines and I move.
+The owner asked that the audits' findings not all land on you as tables.
+The local executor carried these out under my frames; I read every
+difference, corrected one line, ran the suites outside its sandbox and
+committed one item at a time. Each branch starts at `93861fa2`. Take,
+change or decline commit by commit.
 
-| Branch | Area | Items |
+**`claude/audit-core`** — Core 229 and 418 with `sqlite`, Native 295, App
+144 on its head; each of the eight commits builds by itself.
+
+| Commit | Kind | What |
 |---|---|---|
-| `claude/audit-core` | `prototype/channel-core` and one call in Native's `peer.rs` (the STUN selector) | C3, B3, C5, and from the Core's reading: an unsubscribe already satisfied succeeds, `request_context()` on `HostAction`, the pair function reused, the blank-text predicate shared, the reaction snapshot prepared only for a repeat |
-| `claude/audit-native` | `prototype/channel-native/src`: `session.rs`, `session/room_owner.rs`, `media/local.rs`, `peer.rs` (`install_dc`, a caller of `AudioProducer::start`), `peer/linear.rs`, `peer/preparation.rs` (the step calculation) | C4, the unread `_cancelled`, the second channel-configuration check, `installing` cleared once, the binding lookup shared, the three-port step bound with one owner |
-| `claude/audit-app` | `prototype/channel-server/src`: `app.rs`, `app_backup.rs`, `app_whip.rs`, `app_captures_external.rs`, `app_domain.rs`, `web.rs` | C2, readiness no longer reported as forbidden, room and publication read from the authority, registry cleanup once, a failed LAN read no longer reported as a failed save |
-| `claude/audit-page` | `src/client` and the Node SDK's `text-participant.ts` | C1, the five things with no reader of B4 (apart from Native's parameter), the type cycle between the stage and its picture hook, two restated style rules, `bulkClosed` |
+| `ec4af6bc` | directness | `stun_servers` takes URL strings; Native passes its own, and the JSON walk stays with the caller that has JSON (C3) |
+| `82a269b0` | directness | resume finds its session with `sessions.get(&token)` (C5) |
+| `11061c87` | behaviour | `Subscribe { enabled: false }` for a publication already gone succeeds, as `Unpublish` does; the neighbouring test gained the repeated call, which failed before |
+| `bf1a49b4` | one fact once | `Channel` holds one `Option<ServiceTransit>` and retires it whole (B3). My correction: `current_scope` reads it after `reconcile`, as the two fields were read before |
+| `01baa4c0` | one meaning once | `HostAction::request_context()`, an exhaustive match, used where the waiter is registered and where its reply is built |
+| `d9d841b7` | reuse | one predicate for a message's text in send and in edit, each keeping its own checks and order of errors |
+| `c7c04d33` | Occam | a reaction snapshot is prepared only for a repeated nonce; a fresh one takes commit's |
+| `8e7f06a0` | reuse | `transport::pair` orders an undirected pair everywhere it was written out (seven files). In `connectivity::select` the order was by index into a list built from a `BTreeSet`, so it is the same order |
 
-Kept away from: the receive-overflow code in `peer/transport.rs` and
-`peer.rs`, `byte_delivery.rs`, `media/local/audio.rs`, `windows_hotkeys.rs`
-and `app_voice_shortcuts.rs`, which are yours for A2, A4, A5 and A6. B1 and
-B2 stay with you as you are checking them. T1, the four suites, follows as a
-lane of its own.
+**`claude/audit-native`** — Native 295, Core 229 and 418 on its head.
+
+| Commit | Kind | What |
+|---|---|---|
+| `807455a4` | validate once | `install_dc` no longer repeats the transport's rejection of an unordered or unreliable channel, and the delivered `Channel` no longer copies the configuration. Two of its hunks sit a few lines above the overflow code you are changing for A2 |
+| `1334686d` | one writer | a restore's `installing` flag is cleared by `installed_file` on success and in the failure arm, no longer before both |
+| `707bf2b3` | reuse | `RoomTurns::capture_binding` for the five places that walked to the current binding |
+| `38066679` | one source | `UdpObservation::sequential_step` owns the step bound and the three-port calculation; `linear.rs` and `preparation.rs` call it |
+
+**`claude/audit-app`** — App 144 and 206 with `capture` on its head.
+
+| Commit | Kind | What |
+|---|---|---|
+| `39bc6c51` | reuse | the control loop's three reply writes call `send_control` (C2) |
+| `58d78740` | behaviour | after authorization, a host still admitting answers 503 `hosting_unavailable` and a failed one answers with its own error, where both said 403 |
+| `c31e1028` | one fact once | `Permit` no longer stores a room and a publication beside the `InputAuthority` that holds them |
+| `ad17a495` | reuse | `Registry::take_domain_hosts` for restore and for shutdown |
+| `129d7d98` | behaviour | reading the launcher's state no longer fails, as a failed save, when LAN enumeration fails: the failure is logged and `lan` is left out, which the page already treats as optional |
+
+**`claude/audit-page`** — web 2,840 in 168 files and both type checks on its head.
+
+| Commit | Kind | What |
+|---|---|---|
+| `97a7455f` | reuse | `createConversationPacket` beside `requireConversationDelivery`, used by the page and by the Node SDK (C1) |
+| `b2638ef2` | Occam | `StageOverlay`, its styles and its four tests removed; the picker's base overlay stays |
+| `5ec0bf52` | Occam | `.c3-section-caption` |
+| `c6d7ff79` | Occam | five copy keys, in five dictionaries |
+| `0bea2634` | Occam | the host preview hook's `suspended` and `onPlay` |
+| `b79d9db4` | Occam | `use-project-link.ts` and its test |
+| `49778781` | dependency direction | `StagePictureSource` declared in the stage; the picture hook imports the stage's types one way |
+| `da0a2f1b` | reuse | the unread label uses `visually-hidden`; `.c3-form-actions` has one rule |
+| `bc5c1eb2` | coupling | bulk-channel loss goes through `dataState(false)`; `bulkClosed` is gone from three interfaces |
+
+**Not done, and why:**
+
+- **C4 is withdrawn; it was my error.** I had read that one carrier-loss
+  turn calls `rooms.disconnected()` twice and asked for the first to go. The
+  first clears the flag a room worker checks before it runs queued remote
+  work, so removing it opens a window after the session has told a caller it
+  is disconnected. The executor refused and was right.
+- **`AudioProducer::start`'s unread `_cancelled`** is left for you: its test
+  callers are in `media/local/audio.rs`, which is yours for A5.
+
+**Seen on the way and not changed:** the transport treats a missing RTC
+channel configuration as reliable and ordered (`unwrap_or_default()` near
+`peer/transport.rs:2360`); the bookmarks read handler in `app.rs` also
+answers "App settings could not be saved"; and with `129d7d98` a failed LAN
+enumeration is logged and nobody is told on the page, which is better than a
+wrong sentence and may still deserve a line there.
 
 ## Mine
 
-- The four lanes above, each handed over when its checks pass.
-- The rulings on the sweep, behaviour first.
-- My own reading of the first audit's remaining findings.
+- T1 as a lane of its own.
+- The first audit's remaining findings, behaviour first, carried out the
+  same way: confirmed in the code by the executor, read by me, one commit
+  each, handed to you as a table. I name the files before a lane starts.
+- The rulings on the sweep, slice by slice, the same way.
