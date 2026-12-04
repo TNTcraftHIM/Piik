@@ -1,8 +1,8 @@
-Cloudflared 2026.11.2
-Source: https://github.com/cloudflare/cloudflared/tree/dc57315806d5faa8715f728fd37b5302c81c467b
+Cloudflared 2026.12.0
+Source: https://github.com/cloudflare/cloudflared/tree/735442ba3f83806cb7e9c350d94b1b3904de1638
 
 Root and dependency license/notice texts from the pinned source and Go modules,
-including platform variants. All 98 upstream files are represented below;
+including platform variants. All 97 upstream files are represented below;
 identical texts share one section without dropping any source attribution.
 
 ===== License text 1 =====
@@ -1413,33 +1413,6 @@ SOFTWARE.
 ===== License text 20 =====
 
 Applies to:
-- vendor/github.com/gobwas/pool/LICENSE
-
-The MIT License (MIT)
-
-Copyright (c) 2017-2019 Sergey Kamardin <gobwas@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-===== License text 21 =====
-
-Applies to:
 - vendor/github.com/gobwas/ws/LICENSE
 
 The MIT License (MIT)
@@ -1464,7 +1437,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== License text 22 =====
+===== License text 21 =====
 
 Applies to:
 - vendor/github.com/google/gopacket/LICENSE
@@ -1498,7 +1471,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 23 =====
+===== License text 22 =====
 
 Applies to:
 - vendor/github.com/google/uuid/LICENSE
@@ -1531,7 +1504,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 24 =====
+===== License text 23 =====
 
 Applies to:
 - vendor/github.com/gorilla/websocket/LICENSE
@@ -1559,7 +1532,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 25 =====
+===== License text 24 =====
 
 Applies to:
 - vendor/github.com/grpc-ecosystem/grpc-gateway/v2/LICENSE
@@ -1592,7 +1565,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 26 =====
+===== License text 25 =====
 
 Applies to:
 - vendor/github.com/json-iterator/go/LICENSE
@@ -1619,7 +1592,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== License text 27 =====
+===== License text 26 =====
 
 Applies to:
 - vendor/github.com/klauspost/compress/LICENSE
@@ -1929,7 +1902,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-===== License text 28 =====
+===== License text 27 =====
 
 Applies to:
 - vendor/github.com/lufia/plan9stats/LICENSE
@@ -1964,7 +1937,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 29 =====
+===== License text 28 =====
 
 Applies to:
 - vendor/github.com/mattn/go-colorable/LICENSE
@@ -1991,7 +1964,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== License text 30 =====
+===== License text 29 =====
 
 Applies to:
 - vendor/github.com/mattn/go-isatty/LICENSE
@@ -2006,7 +1979,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-===== License text 31 =====
+===== License text 30 =====
 
 Applies to:
 - vendor/github.com/mitchellh/go-homedir/LICENSE
@@ -2033,7 +2006,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-===== License text 32 =====
+===== License text 31 =====
 
 Applies to:
 - vendor/github.com/munnerz/goautoneg/LICENSE
@@ -2070,7 +2043,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 33 =====
+===== License text 32 =====
 
 Applies to:
 - vendor/github.com/pkg/errors/LICENSE
@@ -2099,7 +2072,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 34 =====
+===== License text 33 =====
 
 Applies to:
 - vendor/github.com/power-devops/perfstat/LICENSE
@@ -2126,7 +2099,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== License text 35 =====
+===== License text 34 =====
 
 Applies to:
 - vendor/github.com/prometheus/client_golang/internal/github.com/golang/gddo/LICENSE
@@ -2159,7 +2132,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 36 =====
+===== License text 35 =====
 
 Applies to:
 - vendor/github.com/prometheus/client_golang/NOTICE
@@ -2183,7 +2156,7 @@ http://github.com/golang/protobuf/
 Copyright 2010 The Go Authors
 See source code for license details.
 
-===== License text 37 =====
+===== License text 36 =====
 
 Applies to:
 - vendor/github.com/prometheus/client_model/NOTICE
@@ -2194,7 +2167,7 @@ Copyright 2012-2015 The Prometheus Authors
 This product includes software developed at
 SoundCloud Ltd. (http://soundcloud.com/).
 
-===== License text 38 =====
+===== License text 37 =====
 
 Applies to:
 - vendor/github.com/prometheus/common/NOTICE
@@ -2205,7 +2178,7 @@ Copyright 2015 The Prometheus Authors
 This product includes software developed at
 SoundCloud Ltd. (http://soundcloud.com/).
 
-===== License text 39 =====
+===== License text 38 =====
 
 Applies to:
 - vendor/github.com/prometheus/procfs/NOTICE
@@ -2218,7 +2191,7 @@ Copyright 2014-2015 The Prometheus Authors
 This product includes software developed at
 SoundCloud Ltd. (http://soundcloud.com/).
 
-===== License text 40 =====
+===== License text 39 =====
 
 Applies to:
 - vendor/github.com/quic-go/quic-go/LICENSE
@@ -2245,7 +2218,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== License text 41 =====
+===== License text 40 =====
 
 Applies to:
 - vendor/github.com/rs/zerolog/LICENSE
@@ -2272,7 +2245,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== License text 42 =====
+===== License text 41 =====
 
 Applies to:
 - vendor/github.com/russross/blackfriday/v2/LICENSE.txt
@@ -2307,7 +2280,7 @@ Blackfriday is distributed under the Simplified BSD License:
 > ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 > POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 43 =====
+===== License text 42 =====
 
 Applies to:
 - vendor/github.com/shirou/gopsutil/v4/LICENSE
@@ -2374,7 +2347,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 44 =====
+===== License text 43 =====
 
 Applies to:
 - vendor/github.com/stretchr/testify/LICENSE
@@ -2401,7 +2374,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== License text 45 =====
+===== License text 44 =====
 
 Applies to:
 - vendor/github.com/tklauser/go-sysconf/LICENSE
@@ -2436,7 +2409,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 46 =====
+===== License text 45 =====
 
 Applies to:
 - vendor/github.com/urfave/cli/v2/LICENSE
@@ -2463,7 +2436,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== License text 47 =====
+===== License text 46 =====
 
 Applies to:
 - vendor/github.com/yusufpapurcu/wmi/LICENSE
@@ -2489,7 +2462,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-===== License text 48 =====
+===== License text 47 =====
 
 Applies to:
 - vendor/go.opentelemetry.io/otel/exporters/otlp/otlptrace/LICENSE
@@ -2731,7 +2704,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 49 =====
+===== License text 48 =====
 
 Applies to:
 - vendor/go.uber.org/automaxprocs/LICENSE
@@ -2756,7 +2729,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-===== License text 50 =====
+===== License text 49 =====
 
 Applies to:
 - vendor/golang.org/x/crypto/LICENSE
@@ -2795,7 +2768,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 51 =====
+===== License text 50 =====
 
 Applies to:
 - vendor/google.golang.org/grpc/NOTICE.txt
@@ -2814,7 +2787,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-===== License text 52 =====
+===== License text 51 =====
 
 Applies to:
 - vendor/google.golang.org/protobuf/LICENSE
@@ -2847,7 +2820,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 53 =====
+===== License text 52 =====
 
 Applies to:
 - vendor/gopkg.in/natefinch/lumberjack.v2/LICENSE
@@ -2874,7 +2847,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== License text 54 =====
+===== License text 53 =====
 
 Applies to:
 - vendor/gopkg.in/yaml.v2/LICENSE.libyaml
@@ -2911,7 +2884,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== License text 55 =====
+===== License text 54 =====
 
 Applies to:
 - vendor/gopkg.in/yaml.v2/NOTICE
@@ -2932,7 +2905,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-===== License text 56 =====
+===== License text 55 =====
 
 Applies to:
 - vendor/gopkg.in/yaml.v3/LICENSE
@@ -2989,7 +2962,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-===== License text 57 =====
+===== License text 56 =====
 
 Applies to:
 - vendor/nhooyr.io/websocket/LICENSE.txt
@@ -3016,7 +2989,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== License text 58 =====
+===== License text 57 =====
 
 Applies to:
 - vendor/zombiezen.com/go/capnproto2/LICENSE
@@ -3047,7 +3020,7 @@ THE SOFTWARE.
 
 ===============================================================================
 
-===== License text 59 =====
+===== License text 58 =====
 
 Applies to:
 - vendor/github.com/fsnotify/fsnotify/AUTHORS
@@ -3105,7 +3078,7 @@ debrando <denis.brandolini@gmail.com>
 henrikedwards <henrik.edwards@gmail.com>
 铁哥 <guotie.9@gmail.com>
 
-===== License text 60 =====
+===== License text 59 =====
 
 Applies to:
 - vendor/github.com/google/gopacket/AUTHORS
@@ -3165,7 +3138,7 @@ Miek Gieben <miek@miek.nl>
 Mike Bell <mike@mikebell.org>
 Trevor Strohman <strohman@google.com>
 
-===== License text 61 =====
+===== License text 60 =====
 
 Applies to:
 - vendor/github.com/gorilla/websocket/AUTHORS
@@ -3179,7 +3152,7 @@ Gary Burd <gary@beagledreams.com>
 Google LLC (https://opensource.google.com/)
 Joachim Bauch <mail@joachim-bauch.de>
 
-===== License text 62 =====
+===== License text 61 =====
 
 Applies to:
 - vendor/github.com/stretchr/testify/internal/difflib/LICENSE
@@ -3212,7 +3185,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-===== License text 63 =====
+===== License text 62 =====
 
 Applies to:
 - vendor/github.com/stretchr/testify/internal/spew/LICENSE
@@ -3233,7 +3206,7 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-===== License text 64 =====
+===== License text 63 =====
 
 Applies to:
 - vendor/go.uber.org/mock/AUTHORS
@@ -3251,14 +3224,14 @@ Applies to:
 Alex Reece <awreece@gmail.com>
 Google Inc.
 
-===== License text 65 =====
+===== License text 64 =====
 
 Applies to:
 - vendor/google.golang.org/grpc/AUTHORS
 
 Google Inc.
 
-===== License text 66 =====
+===== License text 65 =====
 
 Applies to:
 - vendor/zombiezen.com/go/capnproto2/AUTHORS
