@@ -784,11 +784,12 @@ fn transit_retirement_keeps_other_room_leases_and_rejects_old_service_outputs() 
         json!({"type":"host_stop","roomId":second_room,"bindingId":current.binding_id}),
     );
     assert_no_payload(&net, successor);
+    let installation = net.installation(&second_room);
     let summary = piik_channel_core::host::RoomSummary::from_policy(&net.policy(&second_room));
     command(
         &mut net,
         host,
-        json!({"type":"host_register","room":summary}),
+        json!({"type":"host_register","installation":installation,"room":summary}),
     );
     let restarted = topology(&mut net, host, &second_room);
     assert_ne!(restarted.binding_id, current.binding_id);
@@ -1083,11 +1084,12 @@ fn service_socket_reconnect_cannot_revive_a_lease_even_when_host_missed_disconne
         resumed_host,
         json!({"type":"join","name":"Browser host","credential":credential,"sessionId":source}),
     );
+    let installation = net.installation(&room);
     let summary = piik_channel_core::host::RoomSummary::from_policy(&net.policy(&room));
     command(
         &mut net,
         resumed_host,
-        json!({"type":"host_register","room":summary,"resumeBinding":original_binding}),
+        json!({"type":"host_register","installation":installation,"room":summary,"resumeBinding":original_binding}),
     );
     let restored = topology(&mut net, resumed_host, &room);
     assert_eq!(restored.binding_id, original_binding);
@@ -1182,7 +1184,7 @@ fn hosted_writer_projects_the_confirmed_pair_and_voice_flow_between_participants
         .unwrap();
     net.authority.reserve_hosted_creation(&creation).unwrap();
     policy.id = creation.summary().id.clone();
-    let room = net.restore_room(writer, policy);
+    let room = net.open_room(writer, policy);
     for peer in [a, b] {
         command(
             &mut net,
@@ -1262,7 +1264,7 @@ fn hosted_transit_pair_survives_room_manager_session_expiry_until_revoked() {
         .unwrap();
     net.authority.reserve_hosted_creation(&creation).unwrap();
     policy.id = creation.summary().id.clone();
-    let room = net.restore_room(writer, policy);
+    let room = net.open_room(writer, policy);
     set_preference(&mut net, manager, &room, true);
     let picture = screen(&mut net, source, viewer, &room);
     let direct = pair(&net, viewer, sender);

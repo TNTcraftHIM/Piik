@@ -106,11 +106,7 @@ impl LanHttps {
 
     /// SHA-256 leaf fingerprint, matching the existing terminal's uppercase hex.
     pub fn fingerprint(&self) -> String {
-        ring::digest::digest(&ring::digest::SHA256, self.certificate.as_ref())
-            .as_ref()
-            .iter()
-            .map(|byte| format!("{byte:02X}"))
-            .collect()
+        crate::app_tls::fingerprint(&self.certificate)
     }
 }
 

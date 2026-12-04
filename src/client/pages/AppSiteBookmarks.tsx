@@ -6,7 +6,7 @@ import { Btn } from "../components/living/primitives";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
-import { openLauncherSite, siteEntryError, siteEntryURL } from "../lib/site-address";
+import { openLauncherSite, SiteCertificateRequired, siteEntryError, siteEntryURL, siteResponseError } from "../lib/site-address";
 import { launcherPost } from "../lib/launcher-request";
 import "../components/living/site-bookmarks.css";
 
@@ -35,6 +35,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const [pending, setPending] = useState(() => entry.open ? siteEntryURL(entry.open)?.href : undefined);
   const [openError, setOpenError] = useState<string>();
   const [opening, setOpening] = useState(false);
+  const [certificatePrompt, setCertificatePrompt] = useState<{ details: SiteCertificateRequired; decide(trust: boolean): void }>();
   const [management, setManagement] = useState<{ origin?: string }>();
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const busy = bookmarkBusy || access.busy;
@@ -69,16 +70,36 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       bookmarkRead.current?.abort();
     };
   }, [refreshBookmarks]);
+  async function withCertificateConfirmation<T,>(action: (certificate?: string) => Promise<T>): Promise<T> {
+    let certificate: string | undefined;
+    for (;;) {
+      try { return await action(certificate); }
+      catch (error) {
+        if (!(error instanceof SiteCertificateRequired)) throw error;
+        const proceed = await new Promise<boolean>(decide => setCertificatePrompt({ details: error, decide }));
+        if (!proceed) throw new Error("site_certificate_cancelled");
+        certificate = error.fingerprint;
+      }
+    }
+  }
+  function decideCertificate(trust: boolean) {
+    certificatePrompt?.decide(trust);
+    setCertificatePrompt(undefined);
+  }
   async function change(method: "POST" | "DELETE", body?: { id?: string; origin: string; name: string }, id?: string): Promise<void> {
     if (busy) throw new Error("save_pending");
     setBookmarkBusy(true);
     try {
       const response = method === "POST"
-        ? await launcherPost("bookmarks", body)
+        ? await withCertificateConfirmation(async certificate => {
+          const response = await launcherPost("bookmarks", { ...body, certificate });
+          if (!response.ok) throw response.status === 409 ? new Error("bookmark_exists") : siteResponseError(await response.json());
+          return response;
+        })
         : await fetch(`/api/client-launcher/bookmarks${id ? `/${encodeURIComponent(id)}` : ""}`, {
           method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
         });
-      if (!response.ok) throw new Error(response.status === 409 ? "bookmark_exists" : (await response.json()).detail);
+      if (!response.ok) throw siteResponseError(await response.json());
       const result = bookmarksSchema.parse(await response.json());
       bookmarkRead.current?.abort();
       setBookmarks(result.bookmarks);
@@ -102,10 +123,14 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     if (!target || busy || opening) return;
     setOpening(true); setOpenError(undefined);
     try {
-      await openLauncherSite(entryURL(target));
+      await withCertificateConfirmation(certificate => openLauncherSite(entryURL(target), certificate));
       setPending(undefined);
       if (closeOnOpen && windowNavigation) window.close();
-    } catch (error) { setOpenError(t(siteEntryError(error instanceof Error && error.message, siteEntryURL(target)) ?? "client.bookmarks.openFailed")); }
+    } catch (error) {
+      const reason = error instanceof Error && error.message;
+      if (reason === "site_certificate_cancelled") cancelNavigation();
+      else setOpenError(t(siteEntryError(reason, siteEntryURL(target)) ?? "client.bookmarks.openFailed"));
+    }
     finally { setOpening(false); }
   }
   const editor = <>
@@ -136,7 +161,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         </div>
       </section>}
     {render && management && <ChannelSettingsDialog title={t("client.sites.title")} closeDisabled={busy} onClose={() => setManagement(undefined)}>{editor}</ChannelSettingsDialog>}
-    {pending && <ChannelSettingsDialog compact closeDisabled={opening} title={t(windowNavigation ? "client.bookmarks.switchTitle" : "client.connect.openSite")} onClose={cancelNavigation}>
+    {pending && !certificatePrompt && <ChannelSettingsDialog compact closeDisabled={opening} title={t(windowNavigation ? "client.bookmarks.switchTitle" : "client.connect.openSite")} onClose={cancelNavigation}>
       <div className="c3-settings-panels lr-site-bookmark-form"><strong className="lr-site-bookmark-target" dir="ltr">{new URL(pending).origin}</strong>
         {opening ? <p role="status">{t("channel.siteEntry.checkingSite")}</p> : windowNavigation && <p>{t("client.bookmarks.switchHint")}</p>}
         {openError && <p role="alert">{openError}</p>}
@@ -144,6 +169,21 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
           <Btn icon="x" size="compact" title="common.cancel" cap="common.cancel" disabled={opening} onClick={cancelNavigation} />
           <Btn icon="arrowRight" size="compact" tone="primary" title={windowNavigation ? "client.bookmarks.switchConfirm" : "client.connect.openSite"}
             cap={windowNavigation ? "client.bookmarks.switchConfirm" : "client.connect.openSite"} busy={opening} disabled={busy || opening} onClick={() => void open()} />
+        </div></div>
+      </div>
+    </ChannelSettingsDialog>}
+    {certificatePrompt && <ChannelSettingsDialog compact title={t("client.bookmarks.certificateTitle")} onClose={() => decideCertificate(false)}>
+      <div className="c3-settings-panels lr-site-bookmark-form">
+        <strong className="lr-site-bookmark-target" dir="ltr">{certificatePrompt.details.origin}</strong>
+        <p>{t("client.bookmarks.certificateHint")}</p>
+        <details>
+          <summary>{t("client.bookmarks.certificateFingerprint")}</summary>
+          <code className="lr-site-bookmark-target" dir="ltr">{certificatePrompt.details.fingerprint}</code>
+        </details>
+        <div className="lr-site-bookmark-form-actions lr-site-bookmark-certificate-actions"><div>
+          <Btn icon="x" size="compact" title="common.cancel" cap="common.cancel" onClick={() => decideCertificate(false)} />
+          <Btn icon="check" size="compact" tone="primary" title="client.bookmarks.certificateTrust"
+            cap="client.bookmarks.certificateTrust" onClick={() => decideCertificate(true)} />
         </div></div>
       </div>
     </ChannelSettingsDialog>}

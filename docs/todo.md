@@ -27,12 +27,10 @@ awaiting reproduction and planned features remain in Now or Next.
 
 ### Active work
 
-- [ ] **Superseded room copies.** A retained copy can automatically register
-  after a later explicit restore and bring back older history and revoked
-  grants. Reproduce the accepted installation across Domain restart, keep that
-  identity in the persistent directory, and require an explicit creator action
-  to replace it. Confirm history purge and ordinary reopen lifetimes before
-  reusing a history lineage as the installation identity.
+- [ ] **Room installation package acceptance.** In the combined App package,
+  verify new-room creation and room-copy restoration through its page and Native
+  sessions, along with the displayed outcome of a refused or unconfirmed install.
+  Keep ordinary reopen distinct from an explicit creator-authorized restore.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
@@ -97,10 +95,8 @@ awaiting reproduction and planned features remain in Now or Next.
   with matching newly built executables and record their outcomes.
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
-  Let an explicitly confirmed self-signed HTTPS site open through the App's
-  identity check, WebView and Native connection with the same session trust.
-  Distinguish an untrusted certificate from an unreachable site; preserve
-  normal certificate checks and the Piik identity marker.
+  Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
+  after explicit certificate confirmation, including the Native connection.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network. Mobile entry responsiveness follows desktop work.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host

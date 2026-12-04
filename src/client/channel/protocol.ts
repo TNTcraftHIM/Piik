@@ -412,7 +412,8 @@ export type ChannelCommand =
   | { type: "set_room_creation_policy"; policy: RoomCreationPolicy }
   | { type: "profiles"; ids?: string[]; after?: string; query?: string }
   | { type: "input_register"; publicationId: string; flowId: string; secret: number[] }
-  | { type: "host_register"; room: RoomSummary; resumeBinding?: string }
+  | { type: "accept_room_installation"; roomId: string; installation: string }
+  | { type: "host_register"; installation: string; room: RoomSummary; resumeBinding?: string }
   | { type: "create_room"; room: z.infer<typeof roomCreationSettingsSchema>; hasPassword?: boolean; picture?: string; password?: string; allowServiceRelay?: boolean }
   | { type: "cancel_room_creation"; roomId: string }
   | { type: "admit_room"; room: RoomSummary }

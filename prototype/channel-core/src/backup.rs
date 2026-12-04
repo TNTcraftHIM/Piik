@@ -95,7 +95,7 @@ pub struct DomainArchiveMetadata {
 
 impl DomainArchiveMetadata {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.version != 3 {
+        if self.version != 4 {
             return Err("unsupported_backup_version");
         }
         if !valid_id(&self.owner_key) {
@@ -124,14 +124,14 @@ impl DomainArchiveMetadata {
 }
 
 impl DomainMetadata {
-    pub(crate) const VERSION: u32 = 2;
+    pub(crate) const VERSION: u32 = 3;
 
     pub fn archive_metadata(&self) -> Result<DomainArchiveMetadata, &'static str> {
         if self.version != Self::VERSION || self.state.version != DurableState::VERSION {
             return Err("unsupported_backup_version");
         }
         let metadata = DomainArchiveMetadata {
-            version: 3,
+            version: 4,
             state: self.state.header.clone(),
             owner_key: self.owner_key.clone(),
         };
@@ -183,7 +183,7 @@ impl DomainArchiveCheck {
                         .state
                         .hosted_rooms
                         .values()
-                        .map(|room| room.creator_id),
+                        .map(|room| room.summary.creator_id),
                 )
                 .collect(),
         })

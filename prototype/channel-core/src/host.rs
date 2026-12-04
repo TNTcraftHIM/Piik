@@ -1682,6 +1682,8 @@ impl RoomHost {
             pending: None,
         }
     }
+    pub fn installation(&self) -> Uuid { self.room.history_lineage }
+
     pub fn seed_history(&mut self, history_lineage: Uuid, last_seq: u64) -> Result<(), &'static str> {
         if history_lineage.is_nil() || last_seq > crate::history::MAX_HISTORY_SEQ {
             return Err("invalid_history_seed");

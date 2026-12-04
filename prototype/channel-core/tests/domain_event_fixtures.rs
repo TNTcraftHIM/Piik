@@ -87,7 +87,8 @@ fn native_reader_accepts_every_known_domain_event() {
     else {
         panic!("Domain created the room")
     };
-    let registered = command(json!({"type": "host_register", "room": room}));
+    let host = piik_channel_core::host::RoomHost::new(room.new_policy(None, None, None).unwrap());
+    let registered = command(json!({"type": "host_register", "installation":host.installation(), "room": room}));
     let bound = emitted(&registered, |event| {
         matches!(event, Event::HostBound { .. })
     });

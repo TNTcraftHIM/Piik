@@ -12760,10 +12760,10 @@ async function setupRoomBackup() {
   const snapshot = { policy, get rows() { return rows(); }, close: vi.fn(async () => {}) };
   const stage = { policy, get rows() { return rows(); }, append: vi.fn(async () => {}), createRoom: vi.fn(async (_policy: string, _signal: AbortSignal) => {}), replace: vi.fn(async () => {}), close: vi.fn(async () => {}) };
   const host = {
-    roomId: "first", summary: () => ({ id: "first", name: "First", icon: "couch", creatorId: "self", access: "public", hidden: false, hasPassword: false }),
+    roomId: "first", installation: crypto.randomUUID(), summary: () => ({ id: "first", name: "First", icon: "couch", creatorId: "self", access: "public", hidden: false, hasPassword: false }),
     bind: vi.fn(async () => {}), close: vi.fn(async () => {}), snapshot: vi.fn(async () => snapshot),
   };
-  const nextHost = { ...host, close: vi.fn(async () => {}), bind: vi.fn(async () => {}) };
+  const nextHost = { ...host, installation: crypto.randomUUID(), close: vi.fn(async () => {}), bind: vi.fn(async () => {}) };
   const open = vi.fn().mockResolvedValueOnce(host).mockResolvedValue(nextHost);
   vi.stubGlobal("indexedDB", {});
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
@@ -12885,7 +12885,7 @@ test.each(["success", "rejected", "partial", "unconfirmed"] as const)("page tear
   const { session, socket } = await setup(3, false, "");
   const page = await mountRestorePage(session);
   const domainId = crypto.randomUUID(), ownerId = crypto.randomUUID();
-  const metadata = { kind: "domain" as const, version: 3 as const, state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "archived-key" };
+  const metadata = { kind: "domain" as const, version: 4 as const, state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "archived-key" };
   vi.spyOn(backupArchive, "readBackup").mockResolvedValue(metadata);
   let answer!: (response: Response) => void;
   const fetch = vi.fn(() => new Promise<Response>(resolve => { answer = resolve; }));
@@ -12921,7 +12921,7 @@ test.each(["quota", "success", "committed with hosting failure"] as const)("doma
   const { session, socket } = await setup(3, false, "owner=old-key&room=old-room");
   const page = await mountRestorePage(session);
   const domainId = crypto.randomUUID(), ownerId = crypto.randomUUID();
-  const metadata = { kind: "domain" as const, version: 3 as const, state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
+  const metadata = { kind: "domain" as const, version: 4 as const, state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
   const inspect = vi.spyOn(backupArchive, "readBackup").mockResolvedValue(metadata);
   let answer!: (response: Response) => void;
   const fetch = vi.fn((_url: string, _options: RequestInit) => new Promise<Response>(resolve => { answer = resolve; })); vi.stubGlobal("fetch", fetch);
@@ -13004,7 +13004,7 @@ test("a rejected domain replacement restarts the unchanged personal identity wit
   const { session, socket } = await setup();
   const page = await mountRestorePage(session);
   const state = structuredClone(page.current().getSnapshot().state!);
-  const metadata = { kind: "domain" as const, version: 3 as const, state: { id: crypto.randomUUID(), ownerId: crypto.randomUUID(), name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "not-committed" };
+  const metadata = { kind: "domain" as const, version: 4 as const, state: { id: crypto.randomUUID(), ownerId: crypto.randomUUID(), name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "not-committed" };
   vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => { await visitor?.metadata(metadata); return metadata; });
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "restore_rejected" }), { status: 409 })));
   try {
@@ -13021,7 +13021,7 @@ test("a rejected domain replacement restarts the unchanged personal identity wit
 test("domain admission does not save a Welcome whose current owner differs from the restored authority", async () => {
   const { session, socket } = await setup();
   const page = await mountRestorePage(session);
-  const domainId = crypto.randomUUID(), metadata = { kind: "domain" as const, version: 3 as const,
+  const domainId = crypto.randomUUID(), metadata = { kind: "domain" as const, version: 4 as const,
     state: { id: domainId, ownerId: "self", name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
   vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => { await visitor?.metadata(metadata); return metadata; });
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ domainId }))));
@@ -13043,7 +13043,7 @@ test("domain admission does not save a Welcome whose current owner differs from 
 test.each(["lost", "wrong site"] as const)("a %s site restore reply leaves the old identity available for explicit reconnect", async outcome => {
   const { session, socket } = await setup();
   const page = await mountRestorePage(session);
-  const metadata = { kind: "domain" as const, version: 3 as const,
+  const metadata = { kind: "domain" as const, version: 4 as const,
     state: { id: crypto.randomUUID(), ownerId: crypto.randomUUID(), name: "Restored", icon: "couch", hostedRooms: {} },
     ownerKey: "archived-owner" };
   vi.spyOn(backupArchive, "readBackup").mockResolvedValue(metadata);
@@ -13073,7 +13073,7 @@ test("a committed domain restore with unavailable hosting keeps the restored ide
   const page = await mountRestorePage(session);
   const oldState = structuredClone(page.current().getSnapshot().state!);
   const domainId = crypto.randomUUID(), ownerId = crypto.randomUUID();
-  const metadata = { kind: "domain" as const, version: 3 as const,
+  const metadata = { kind: "domain" as const, version: 4 as const,
     state: { id: domainId, ownerId, name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
   vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => { await visitor?.metadata(metadata); return metadata; });
   const fetch = vi.fn(async () => new Response(JSON.stringify({ error: "domain_restored_connection_failed" }), { status: 409 }));
@@ -13525,13 +13525,25 @@ test("room restore rebinds before installing file copies, and optional cache fai
   try {
     const activities = await startBackupActivities(context, ["first", "second"]);
     const replaced = activities.get("first")!, sibling = activities.get("second")!;
+    let finishInstall!: () => void;
+    stage.replace.mockImplementationOnce(() => new Promise(resolve => { finishInstall = resolve; }));
     const restoring = page.channel.restoreRoomBackup(new Blob(), "first");
     await vi.waitFor(() => expect(stage.replace).toHaveBeenCalledOnce());
+    expect(socket.sent.some(command => command.type === "accept_room_installation")).toBe(false);
+    finishInstall();
+    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "accept_room_installation", roomId: "first", installation: nextHost.installation }));
+    const acceptance = socket.sent.at(-1)!;
+    expect(socket.sent.filter(command => command.type === "host_register")).toHaveLength(1);
+    socket.receive({ type: "reply", requestId: crypto.randomUUID(), result: { type: "done" } });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(socket.sent.filter(command => command.type === "host_register")).toHaveLength(1);
+    socket.receive({ type: "reply", requestId: acceptance.requestId, result: { type: "done" } });
     await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "host_register")).toHaveLength(2));
     expect(host.close).toHaveBeenCalledOnce(); expect(cache).not.toHaveBeenCalled();
     expect(replaced.screen.stop).not.toHaveBeenCalled();
     expect(replaced.voice.stop).not.toHaveBeenCalled();
     const register = socket.sent.findLast(command => command.type === "host_register")!;
+    expect(register).toMatchObject({ installation: nextHost.installation });
     socket.receive({ type: "host_bound", roomId: "first", bindingId: "restored-binding" });
     socket.receive({ type: "reply", requestId: register.requestId, result: { type: "done" } });
     expect(cache).not.toHaveBeenCalled();
@@ -13569,6 +13581,8 @@ test("room restore stops registration when its committed Browser writer leaves t
   Object.assign(nextHost, { summary: delayed });
   try {
     const restoring = page.channel.restoreRoomBackup(new Blob(), "first").catch(error => error);
+    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "accept_room_installation", installation: nextHost.installation }));
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await vi.waitFor(() => expect(delayed).toHaveBeenCalledOnce());
     expect(stage.replace).toHaveBeenCalledOnce();
     state.channel.rooms = state.channel.rooms.filter(room => room.id !== "first");
@@ -13581,16 +13595,24 @@ test("room restore stops registration when its committed Browser writer leaves t
   } finally { await page.close(); }
 });
 
-test("room restore reports a committed replacement when its fresh registration fails", async () => {
-  const { session, socket, host, stage } = await setupRoomBackup();
+test.each(["accept_room_installation", "host_register"] as const)("room restore reports a committed replacement when %s fails", async rejectedCommand => {
+  const { session, socket, host, nextHost, stage } = await setupRoomBackup();
   const page = await mountRestorePage(session);
   try {
     const restoring = page.channel.restoreRoomBackup(new Blob(), "first");
-    const failed = expect(restoring).rejects.toThrow("room_restored_connection_failed");
-    await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "host_register")).toHaveLength(2));
-    const request = socket.sent.findLast(command => command.type === "host_register")!;
-    socket.receive({ type: "reply", requestId: request.requestId, result: { type: "error", code: "room_host_conflict" } });
+    const failed = expect(restoring).rejects.toThrow(rejectedCommand === "accept_room_installation"
+      ? "room_restore_acceptance_unconfirmed" : "room_restored_connection_failed");
+    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "accept_room_installation", installation: nextHost.installation }));
+    if (rejectedCommand === "host_register") {
+      socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+      await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "host_register", installation: nextHost.installation }));
+    }
+    const request = socket.sent.at(-1)!;
+    const code = rejectedCommand === "accept_room_installation" ? "forbidden" : "room_installation_mismatch";
+    socket.receive({ type: "reply", requestId: request.requestId, result: { type: "error", code } });
     await failed;
+    expect(socket.sent.filter(command => command.type === "host_register")).toHaveLength(rejectedCommand === "host_register" ? 2 : 1);
+    if (rejectedCommand === "accept_room_installation") expect(nextHost.close).toHaveBeenCalledOnce();
     expect(stage.replace).toHaveBeenCalledOnce();
     expect(host.close).toHaveBeenCalledOnce();
     expect(stage.close).toHaveBeenCalledOnce();
@@ -13801,7 +13823,7 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
       finishWriter = () => outcome === "hidden-commit" ? resolve() : reject(new Error(outcome === "hidden-rejection" ? "storage_failed" : "room_restore_unconfirmed"));
     }));
     const failed = hiddenWriter ? expect(importing).rejects.toThrow(outcome === "hidden-rejection" ? "storage_failed"
-      : outcome === "hidden-unconfirmed" ? "room_restore_unconfirmed" : "room_restored_connection_failed")
+      : outcome === "hidden-unconfirmed" ? "room_restore_unconfirmed" : "room_restore_acceptance_unconfirmed")
       : outcome === "admission-refused" ? expect(importing).rejects.toThrow("hosting_unavailable")
       : outcome === "registration-failed" ? expect(importing).rejects.toThrow("room_restored_connection_failed") : null;
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
@@ -13860,9 +13882,12 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
       expect(stage.close).toHaveBeenCalledOnce();
       return;
     }
+    await vi.waitFor(() => expect(admission.sent.at(-1)).toMatchObject({ type: "accept_room_installation", roomId: "imported", installation: nextHost.installation }));
+    admission.receive({ type: "reply", requestId: admission.sent.at(-1)!.requestId, result: { type: "done" } });
     await vi.waitFor(() => expect(admission.sent.some(command => command.type === "host_register")).toBe(true));
     expect(read).toHaveBeenCalledOnce(); expect(stage.replace).toHaveBeenCalledOnce(); expect(saved).toHaveBeenCalledWith("piik.channel.prototype.credential", "accepted-credential");
     const registration = admission.sent.find(command => command.type === "host_register")!;
+    expect(registration).toMatchObject({ installation: nextHost.installation });
     if (outcome === "registration-failed") {
       admission.receive({ type: "reply", requestId: registration.requestId, result: { type: "error", code: "room_host_conflict" } });
       await failed;

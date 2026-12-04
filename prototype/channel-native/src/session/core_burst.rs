@@ -113,6 +113,7 @@ impl CoreBurst {
             .map_err(anyhow::Error::msg)?;
             policy.appearance.picture = Some(picture.clone());
             let host = HostedRoom::create(&path, policy)?;
+            let installation = host.installation();
             let summary = host.summary();
             value.hosts.insert(id.clone(), host);
             value.paths.insert(id.clone(), path);
@@ -124,8 +125,11 @@ impl CoreBurst {
                 None,
             );
             value.settle(admitted)?;
+            let accepted = value.command(Command::AcceptRoomInstallation { room_id: summary.id.clone(), installation }, None);
+            value.settle(accepted)?;
             let e = value.command(
                 Command::HostRegister {
+                    installation,
                     room: summary,
                     resume_binding: None,
                 },
@@ -230,11 +234,12 @@ impl CoreBurst {
         let registrations: Vec<_> = self
             .hosts
             .values()
-            .map(|host| (host.summary(), host.binding()))
+            .map(|host| (host.summary(), host.installation(), host.binding()))
             .collect();
-        for (room, resume_binding) in registrations {
+        for (room, installation, resume_binding) in registrations {
             let effects = self.command(
                 Command::HostRegister {
+                    installation,
                     room,
                     resume_binding,
                 },

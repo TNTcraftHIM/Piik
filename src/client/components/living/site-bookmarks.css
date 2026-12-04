@@ -25,4 +25,8 @@ html[data-piik-native-window="system"] .lr-site-bookmark-body > .c3-settings-pan
 .lr-site-bookmark-form { display: grid; gap: 20px; }
 .lr-site-bookmark-form-actions, .lr-site-bookmark-form-actions > div { display: flex; align-items: center; gap: 8px; }
 .lr-site-bookmark-form-actions { justify-content: space-between; flex-wrap: wrap; }
-.lr-site-bookmark-form-actions > div { margin-left: auto; }
+.lr-site-bookmark-form-actions > div { margin-left: auto; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 360px) {
+  .lr-site-bookmark-certificate-actions > div { gap: 4px; }
+  .lr-site-bookmark-certificate-actions .lr-btn.is-compact { --button-padding: 6px; }
+}

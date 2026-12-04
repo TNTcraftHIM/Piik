@@ -512,6 +512,14 @@ directory entry; automatic recovery cannot recreate a removed room. Explicit
 backup import may restore an absent entry after authenticating as that room's
 creator. An archive's identifiers alone do not grant that authority.
 
+The directory records the accepted installation using the room's existing history
+lineage. First registration completes the creator's creation reservation; later
+ordinary registration must match that saved installation. An explicit restore
+commits the local copy, then asks the Domain to accept it on the creator's
+authority before registering. A superseded copy stays unavailable and reports
+its own refusal without ending other rooms. A Hosted room's creator can still
+explicitly restore it while its writer is unavailable.
+
 App creation sends the allocated ID and room settings. The authenticated hosting
 runtime constructs and validates the policy through the shared core. Opening
 an existing room reads its saved policy. A settings rejection before installation
@@ -539,7 +547,7 @@ The [storage and backup contract](./server-hosting-plan.md#storage-recovery-and-
 | Room copy | Complete confirmed history and reaction counts, with the same choice of local file originals. Room name, icon and connection/voice settings are optional. Import creates a new room owned by the importer under the site's room-creation policy. |
 | Personal record export | Records obtained by that client. The current text export includes the messages loaded on the page. |
 
-The Domain uses SQLite schema 1 with a domain header and one row per retained identity. Native room storage uses SQLite schema 12. An older private Domain can be exported with its matching build and restored into a fresh domain directory. Browser room hosting uses IndexedDB schema 10. Opening an older private room store reports `unsupported_storage_version` and preserves its contents. Use the build that created it to access the existing history. Room backups use archive version 4 and room copies use version 2. Import checks the format before replacing a room. Deleted rows carry only their room sequence and hashed retry identity, so restore preserves message order and rejects a delayed send after deletion.
+The Domain uses SQLite schema 2 with a domain header and one row per retained identity. Native room storage uses SQLite schema 12. Browser room hosting uses IndexedDB schema 10. Opening an older private store reports `unsupported_storage_version` and preserves its contents. Use the build that created it to access the existing history. Domain and room backups use archive version 4 and room copies use version 2. Import checks the format before replacing a room. Deleted rows carry only their room sequence and hashed retry identity, so restore preserves message order and rejects a delayed send after deletion.
 
 A new Native room is initialized and closed in a private staging directory before
 its final database path is published without replacing an existing file. The
@@ -610,11 +618,13 @@ scoped to their domain and owner; importing another domain preserves the former
 files without registering them under the new authority. A missing room database
 remains unavailable rather than being recreated from its directory summary.
 
-Storage commit and renewed connectivity have separate outcomes. If room or domain
-data was restored but registration or reconnection fails, report that committed
-result and retain the restored identity for reconnection. If the Native room
-writer's reply is lost, report that the outcome is unknown. On reconnect the
-creator can check the room list before deciding whether to apply the archive again.
+Storage commit, Domain acceptance and renewed connectivity have separate outcomes.
+A locally committed room restore without confirmed Domain acceptance reports that
+unfinished installation; ordinary reconnection cannot implicitly accept it.
+After acceptance, a failed registration can reopen the same installed copy.
+If the local writer's reply itself is lost, report that the outcome is unknown.
+Domain restore likewise reports a committed replacement separately from a later
+connection failure. No failure silently reinstalls the preceding data.
 
 A conversation export for reading contains no authentication secrets. A hosting
 backup needs private handling because it preserves authority.

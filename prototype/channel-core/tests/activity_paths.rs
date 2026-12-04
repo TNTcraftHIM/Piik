@@ -105,7 +105,7 @@ fn file_and_watch_use_the_confirmed_shortcut_while_voice_keeps_its_relay() {
         .unwrap();
     net.authority.reserve_hosted_creation(&creation).unwrap();
     policy.id = creation.summary().id.clone();
-    let room = net.restore_room(writer, policy);
+    let room = net.open_room(writer, policy);
 
     for socket in [b, a, c] {
         command(

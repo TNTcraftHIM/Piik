@@ -89,7 +89,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const [longNames, setLongNames] = useState(() => query.has("long-names"));
   const [roomCount, setRoomCount] = useState(() => firstUse || query.has("no-rooms") ? 0 : 2);
   const [emptyChat, setEmptyChat] = useState(() => query.has("empty-chat"));
-  const unopened = (["unreadable", "unsupported_version"] as const).find(value => value === query.get("unopened"));
+  const unopened = (["unreadable", "unsupported_version", "installation_mismatch"] as const).find(value => value === query.get("unopened"));
   const [hostOffline, setHostOffline] = useState(() => query.has("host-offline") || !!unopened);
   const [fileSample, setFileSample] = useState(() => query.has("file"));
   const [audienceSample, setAudienceSample] = useState(() => query.has("audience"));

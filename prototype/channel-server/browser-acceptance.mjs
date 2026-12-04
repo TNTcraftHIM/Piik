@@ -1038,7 +1038,9 @@ async function roomBackupControls() {
   assert.notEqual(admitted.self.id, admitted.state.channel.ownerId, "backup uses an ordinary member");
   assert.equal(await evaluate(index, `${hook}.snapshot().appConnected`), false);
   assert.equal(await evaluate(index, "typeof window.__channelProbe"), "undefined", "no media fixture is installed");
+  await browser(index, "click", ".lr-header-more button");
   await browser(index, "find", "role", "button", "click", "--name", "English", "--exact");
+  await browser(index, "press", "Escape");
   await browser(index, "find", "role", "button", "click", "--name", "Create room", "--exact");
   await browser(index, "find", "label", "Room name", "fill", name);
   await browser(index, "click", ".c3-room-form button[type=submit]");
@@ -1063,14 +1065,14 @@ async function roomBackupControls() {
   await settings();
   const archive = join(output, "piik-room-backup.zip");
   await rm(archive, { force: true });
-  await browser(index, "click", '.c3-backup-actions button[aria-label="Export backup"]');
+  await browser(index, "click", '.c3-backup-actions button[aria-label="Export room backup"]');
   const bytes = await until("normal export finishes its Browser download", () => readFile(archive).catch(() => undefined), value => value?.length > 0);
   assert.equal(bytes.subarray(0, 2).toString(), "PK", "normal export downloads a ZIP");
   await browser(index, "press", "Escape");
   await send(newer);
   const changed = await until("B is visible in the newer reading", current, value => value.messages.length === 2 && value.messages[1].text === newer && value.text.includes(newer));
   await settings();
-  await browser(index, "click", '.c3-backup-actions button[aria-label="Restore backup"]');
+  await browser(index, "click", '.c3-backup-actions button[aria-label="Restore room backup"]');
   await browser(index, "upload", '.c3-backup-controls input[type="file"]', archive);
   assert((await browser(index, "get", "text", ".c3-backup-confirm")).text.includes("Restoring replaces this room"));
   await browser(index, "screenshot", join(output, "room-backup-confirm.png"));

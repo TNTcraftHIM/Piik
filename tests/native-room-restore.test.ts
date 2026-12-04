@@ -10,6 +10,7 @@ test.each([
   [Response.json({ error: "restore_scratch_limit" }, { status: 413 }), "restore_scratch_limit"],
   [Response.json({ error: "restore_scratch_limit" }, { status: 507 }), "restore_scratch_limit"],
   [Response.json({ error: "room_restored_connection_failed" }, { status: 409 }), "room_restored_connection_failed"],
+  [Response.json({ error: "room_restore_acceptance_unconfirmed" }, { status: 409 }), "room_restore_acceptance_unconfirmed"],
   [Response.json({ error: "hosting_unavailable" }, { status: 503 }), "hosting_unavailable"],
   [Response.json({ error: "upstream unavailable" }, { status: 503 }), "room_restore_unconfirmed"],
   [new Response("bad gateway", { status: 502 }), "room_restore_unconfirmed"],
@@ -25,4 +26,13 @@ test("reports lost restore reply without repeating the upload", async () => {
   vi.stubGlobal("fetch", fetch);
   await expect(hosting.restore(new Blob())).rejects.toThrow("room_restore_unconfirmed");
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test("the hosting description includes rooms whose saved installation the Domain superseded", async () => {
+  const description = {
+    sessionId: crypto.randomUUID(), roomIds: [],
+    unavailable: [{ roomId: "first", reason: "installation_mismatch" }],
+  };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(description)));
+  await expect(hosting.describe()).resolves.toEqual(description);
 });

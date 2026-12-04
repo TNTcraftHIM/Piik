@@ -682,10 +682,11 @@ impl Domain {
         &self,
         endpoint: piik_channel_core::host::ServiceEndpoint,
         transit: Option<piik_channel_core::host::TransitKinds>,
+        seeds: &[(&str, &str)],
     ) -> bool {
         let delivery = {
             let mut hub = self.hub.lock().unwrap();
-            if hub.authority.set_room_writer(endpoint).is_err() {
+            if hub.authority.set_room_writer(endpoint).is_err() || hub.authority.reserve_bootstrap_rooms(endpoint, seeds).is_err() {
                 return false;
             }
             if let Some(kinds) = transit {
@@ -1023,7 +1024,7 @@ mod tests {
         let mut host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
         hub.request(
             connection,
-            request(json!({"type":"host_register","room":host.summary()})),
+            request(json!({"type":"host_register","installation":host.installation(),"room":host.summary()})),
         );
         let input: HostInput = drain(&mut receiver)
             .into_iter()

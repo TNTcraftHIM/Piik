@@ -186,11 +186,15 @@ fn review_register(
         },
         0,
     );
+    core.handle(host_connection, piik_channel_core::wire::Request {
+        request_id: None, command: Command::AcceptRoomInstallation { room_id: host.summary().id, installation: host.installation() },
+    }, 0);
     core.handle(
         host_connection,
         piik_channel_core::wire::Request {
             request_id: None,
             command: Command::HostRegister {
+                installation: host.installation(),
                 room: host.summary(),
                 resume_binding: None,
             },
@@ -428,6 +432,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
                 Request {
                     request_id: None,
                     command: Command::HostRegister {
+                        installation: host.installation(),
                         room: host.summary(),
                         resume_binding: (case == "resume").then_some(binding),
                     },
@@ -2193,10 +2198,11 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
             1,
         )
     };
-    let register = |core: &mut Authority, room: RoomSummary, resume_binding| {
+    let register = |core: &mut Authority, room: RoomSummary, installation, resume_binding| {
         host_input(request(
             core,
             Command::HostRegister {
+                installation,
                 room,
                 resume_binding,
             },
@@ -2208,7 +2214,8 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
             room: host.summary(),
         },
     );
-    let initial = register(&mut domain, host.summary(), None);
+    request(&mut domain, Command::AcceptRoomInstallation { room_id: id.into(), installation: host.installation() });
+    let initial = register(&mut domain, host.summary(), host.installation(), None);
     let binding = initial.binding_id;
     let output = host.dispatch(initial).unwrap();
     let g = output.projection.history_lineage;
@@ -2227,7 +2234,7 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
     drop(host);
     let mut host = StoredRoomHost::open(&path).unwrap();
     assert_eq!(host.summary().name, "Changed");
-    let resumed = register(&mut domain, host.summary(), Some(binding));
+    let resumed = register(&mut domain, host.summary(), host.installation(), Some(binding));
     assert_eq!(resumed.binding_id, binding);
     let resumed = host.dispatch(resumed).unwrap();
     assert_eq!(resumed.projection.history_lineage, g);
@@ -2239,7 +2246,14 @@ fn registered_writer_reloads_lineage_across_summary_change_and_full_install() {
     ));
 
     host.replace(&archive).unwrap();
-    let fresh = register(&mut domain, host.summary(), None);
+    // The installed copy is a new installation: it registers only after its creator has the Domain accept it.
+    let refused = request(&mut domain, Command::HostRegister {
+        installation: host.installation(), room: host.summary(), resume_binding: None,
+    });
+    assert!(refused.events.iter().any(|(_, event)| matches!(event,
+        Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == "room_installation_mismatch")));
+    request(&mut domain, Command::AcceptRoomInstallation { room_id: id.into(), installation: host.installation() });
+    let fresh = register(&mut domain, host.summary(), host.installation(), None);
     assert_ne!(fresh.binding_id, binding);
     let output = host.dispatch(fresh).unwrap();
     assert_ne!(output.projection.history_lineage, g);

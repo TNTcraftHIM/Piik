@@ -29,6 +29,7 @@ export interface PeerDelivery {
 export interface HostDispatchOptions { current?: () => boolean; signal?: AbortSignal }
 
 export interface HostedRoom {
+  readonly installation: string;
   readonly roomId: string;
   summary(): RoomSummary | Promise<RoomSummary>;
   bind(bindingId: string): Promise<void>;

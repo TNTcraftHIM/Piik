@@ -34,6 +34,7 @@ fn deletion_withdraws_directory_authority_across_restart_without_recreating_the_
     );
     let deleted = room(&mut network, creator, "private", true);
     let sibling = room(&mut network, owner, "public", false);
+    let installation = network.installation(&deleted);
     let policy = network.policy(&deleted);
     let summary = piik_channel_core::host::RoomSummary::from_policy(&policy);
     let forbidden = command(
@@ -105,7 +106,7 @@ fn deletion_withdraws_directory_authority_across_restart_without_recreating_the_
         returning,
         json!({"type":"join","name":"Creator","credential":credential}),
     );
-    for value in [json!({"type":"host_register","room":summary})] {
+    for value in [json!({"type":"host_register","installation":installation,"room":summary})] {
         let result = command(&mut reopened, returning, value);
         assert!(result
             .events
@@ -169,6 +170,7 @@ fn channel_owner_removal_retires_an_offline_rooms_invite_and_creator_restore() {
         .rooms
         .iter()
         .any(|room| room.id == id && room.reads()));
+    let installation = network.installation(&id);
     let summary = piik_channel_core::host::RoomSummary::from_policy(&network.policy(&id));
 
     let disconnected = network.authority.disconnect(creator, 200);
@@ -212,7 +214,7 @@ fn channel_owner_removal_retires_an_offline_rooms_invite_and_creator_restore() {
         }),
     );
     for request in [
-        json!({"type":"host_register","room":summary}),
+        json!({"type":"host_register","installation":installation,"room":summary}),
         json!({"type":"admit_room","room":summary,"requestId":"restore"}),
     ] {
         let denied = command(&mut reopened, returning_creator, request);
@@ -443,7 +445,7 @@ fn room_picture_only_reaches_an_admitted_reader_while_the_room_is_online() {
 
     let metadata = network.authority.export_backup();
     let archive = serde_json::to_value(metadata.archive_metadata().unwrap()).unwrap();
-    let summary = &archive["state"]["hostedRooms"][&id];
+    let summary = &archive["state"]["hostedRooms"][&id]["summary"];
     assert_eq!(summary["icon"], "star");
     assert!(summary.get("picture").is_none());
     let mut reopened = RoomNetwork::new();
@@ -494,6 +496,74 @@ fn rooms_rebind_after_restoring_a_directory_of_65_room_writers() {
     admit(&mut restored, next, json!({"type":"join","name":"Creator","credential":credential}));
     restored.restore_room(next, policy);
     assert!(restored.state(next).channel.rooms.iter().any(|r| &r.id == last && r.available));
+}
+
+fn installation_refused(effects: Effects) {
+    assert!(effects.events.iter().any(|(_, event)| matches!(event,
+        Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == "room_installation_mismatch")));
+}
+
+#[test]
+fn a_superseded_copy_stays_refused_while_the_accepted_one_reopens_across_a_restart() {
+    let mut site = RoomNetwork::new();
+    let creator = Uuid::new_v4();
+    let (_, credential, _) = admit(&mut site, creator, json!({"type":"join","name":"Creator"}));
+    let id = room(&mut site, creator, "public", false);
+    let policy = site.policy(&id);
+    let summary = piik_channel_core::host::RoomSummary::from_policy(&policy);
+    let superseded = site.installation(&id);
+    site.restore_room(creator, policy);
+    let accepted = site.installation(&id);
+    assert_ne!(superseded, accepted);
+    let register = |installation: Uuid| json!({"type":"host_register","installation":installation,"room":summary});
+    installation_refused(command(&mut site, creator, register(superseded)));
+
+    let saved = site.authority.export_state();
+    assert_eq!(serde_json::to_value(&saved).unwrap()["hostedRooms"][&id]["installation"], json!(accepted));
+    let copy = site.take_copy(&id);
+    let mut restarted = RoomNetwork::new();
+    restarted.authority.import_state(saved).unwrap();
+    let returning = Uuid::new_v4();
+    admit(&mut restarted, returning, json!({"type":"join","name":"Creator","credential":credential}));
+    installation_refused(command(&mut restarted, returning, register(superseded)));
+    restarted.register_room(returning, copy);
+    assert!(restarted.state(returning).channel.rooms.iter().any(|room| room.id == id && room.available));
+}
+
+/// With the App attached the creator's page reserves a room and the App's session, another
+/// session of the same person, installs it: by registering a new room, or by a copy's acceptance.
+#[test]
+fn the_creators_other_session_completes_a_creation_its_page_reserved() {
+    for copy in [false, true] {
+        let mut site = RoomNetwork::new();
+        let (page, app) = (Uuid::new_v4(), Uuid::new_v4());
+        let (_, credential, _) = admit(&mut site, page, json!({"type":"join","name":"Creator"}));
+        let (app_session, _, state) = admit(&mut site, app, json!({"type":"join","name":"Creator","credential":credential}));
+        let creator = state.sessions.iter().find(|session| session.id == app_session).unwrap().user_id;
+        let settings = json!({"name":"Room","icon":"couch","access":"public","hidden":false});
+        let reserved = command(&mut site, page, json!({"type":"create_room","room":settings,"requestId":"create"}))
+            .events.into_iter().find_map(|(_, event)| match event {
+                Event::Reply { result: ReplyResult::RoomCreated { room }, .. } => Some(room),
+                _ => None,
+            }).unwrap();
+        let policy = reserved.new_policy(None, None, None).unwrap();
+        assert_eq!(policy.creator_id, creator);
+        if copy {
+            let host = piik_channel_core::StoredRoomHost::create(std::path::Path::new(":memory:"), policy).unwrap();
+            let accepted = command(&mut site, app, json!({"type":"accept_room_installation",
+                "roomId":reserved.id, "installation":host.installation(), "requestId":"copy"}));
+            assert!(accepted.events.iter().any(|(_, event)| matches!(event,
+                Event::Reply { result: ReplyResult::Done, request_id, .. } if request_id == "copy")));
+            let saved = serde_json::to_value(site.authority.export_state()).unwrap();
+            assert!(saved["hostedRooms"].get(&reserved.id).is_none());
+            site.register_room(app, host);
+        } else {
+            site.open_room(app, policy);
+        }
+        assert!(site.state(page).channel.rooms.iter().any(|room| room.id == reserved.id && room.available));
+        let saved = serde_json::to_value(site.authority.export_state()).unwrap();
+        assert_eq!(saved["hostedRooms"][&reserved.id]["installation"], json!(site.installation(&reserved.id)));
+    }
 }
 
 fn command(core: &mut RoomNetwork, connection: Uuid, value: Value) -> Effects {
@@ -867,6 +937,7 @@ fn topology_read_uses_current_room_admission_and_binding_without_host_turns() {
         json!({"type":"revoke_room_access","roomId":private,"userId":reader_user}),
     );
     rejected(command(&mut core, reader, query(&private, None)));
+    let installation = core.installation(&private);
     let summary = core
         .state(owner)
         .channel
@@ -884,7 +955,7 @@ fn topology_read_uses_current_room_admission_and_binding_without_host_turns() {
     command(
         &mut core,
         owner,
-        json!({"type":"host_register","room":summary}),
+        json!({"type":"host_register","installation":installation,"room":summary}),
     );
     let effects = command(&mut core, owner, query(&private, None));
     assert!(effects.events.iter().any(|(_, event)| matches!(event,

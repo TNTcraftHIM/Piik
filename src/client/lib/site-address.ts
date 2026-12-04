@@ -29,9 +29,23 @@ export function siteEntryError(reason: unknown, target?: URL | null) {
   return undefined;
 }
 
-export async function openLauncherSite(url: string): Promise<void> {
-  const response = await launcherPost("open", { url });
+export class SiteCertificateRequired extends Error {
+  constructor(readonly origin: string, readonly fingerprint: string) {
+    super("site_certificate_untrusted");
+  }
+}
+
+export function siteResponseError(result: { detail?: string; fingerprint?: string; origin?: string }): Error {
+  const { detail, origin, fingerprint } = result;
+  if (detail === "site_certificate_untrusted" && origin && fingerprint && /^[0-9A-F]{64}$/.test(fingerprint)) {
+    return new SiteCertificateRequired(origin, fingerprint);
+  }
+  return new Error(detail);
+}
+
+export async function openLauncherSite(url: string, certificate?: string): Promise<void> {
+  const response = await launcherPost("open", { url, certificate });
   const result = await response.json();
-  if (!response.ok || typeof result.opened !== "boolean") throw new Error(result.detail);
+  if (!response.ok || typeof result.opened !== "boolean") throw siteResponseError(result);
   if (!result.opened) location.assign(url);
 }

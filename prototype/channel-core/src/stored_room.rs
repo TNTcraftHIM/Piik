@@ -169,6 +169,8 @@ impl StoredRoomHost {
         self.host.policy()
     }
 
+    pub fn installation(&self) -> Uuid { self.host.installation() }
+
     pub fn summary(&self) -> RoomSummary {
         self.host.summary()
     }
