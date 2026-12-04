@@ -98,7 +98,7 @@ impl Console {
                     ));
                 }
             }
-            Address::Acquiring => eprintln!(
+            Address::Acquiring { .. } => eprintln!(
                 "\n {}",
                 self.paint(34, &self.text("Getting a public address...", "正在获取公网地址…"))
             ),

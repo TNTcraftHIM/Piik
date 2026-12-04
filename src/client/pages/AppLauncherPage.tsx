@@ -23,6 +23,10 @@ import { diagnosisGuide } from "../ui/diagnosis";
 import { launcherPost } from "../lib/launcher-request";
 
 const localCertificateSchema = z.object({ origin: z.string().url(), sha256Fingerprint: z.string().regex(/^[A-Fa-f0-9]{64}$/) });
+const addressFailureSchema = z.object({
+  reason: z.string(), status: z.number().int().nullish(),
+  provider: z.object({ stage: z.string(), httpStatus: z.number().int().min(100).max(599).optional() }).optional(),
+});
 const launcherStateSchema = z.object({
   sites: z.array(z.string()),
   startupSite: z.string(),
@@ -37,9 +41,9 @@ const launcherStateSchema = z.object({
   localCertificate: localCertificateSchema.optional(),
   // The temporary public address of a running site: on its way, there, or gone, said by the App.
   invitation: z.discriminatedUnion("state", [
-    z.object({ state: z.literal("acquiring") }),
+    z.object({ state: z.literal("acquiring"), lastFailure: addressFailureSchema.optional() }),
     z.object({ state: z.literal("published"), origin: z.string().url(), reachable: z.boolean() }),
-    z.object({ state: z.literal("unavailable"), reason: z.string(), status: z.number().int().nullish() }),
+    addressFailureSchema.extend({ state: z.literal("unavailable") }),
   ]).optional(),
   starting: z.boolean().optional(),
   reason: z.string().optional(),
@@ -126,6 +130,7 @@ export function AppLauncherPage() {
     // Another launcher can acquire or replace a temporary address while this page stays open.
     const watchEvery = 5_000;
     let watched: string | undefined;
+    let pollDelay: number | undefined;
     const readState = (watching?: string) => {
       if (stateRead.current && !stateRead.current.signal.aborted) return;
       clearTimeout(timer);
@@ -143,10 +148,9 @@ export function AppLauncherPage() {
       .then((state) => {
         if (read.signal.aborted) return;
         const address = JSON.stringify(state.invitation ?? null);
+        pollDelay = state.starting || state.invitation?.state === "acquiring" ? 750 : state.invitation ? watchEvery : undefined;
         const readAgain = () => {
-          // A site that is starting and an address that is on its way are both read again soon.
-          if (state.starting || state.invitation?.state === "acquiring") timer = setTimeout(() => void readState(), 750);
-          else if (state.invitation) timer = setTimeout(() => void readState(address), watchEvery);
+          if (pollDelay !== undefined) timer = setTimeout(() => void readState(pollDelay === watchEvery ? address : undefined), pollDelay);
         };
         setServerState(state);
         // A repeated invitation can still carry new site settings. Keep local launch feedback during that poll.
@@ -169,6 +173,7 @@ export function AppLauncherPage() {
       })
       .catch(() => {
         if (read.signal.aborted) return;
+        if (pollDelay !== undefined) timer = setTimeout(readState, pollDelay);
         setError({ kind: "load" });
         setLaunching(false);
         setLoading(false);
