@@ -132,8 +132,14 @@ Fresh Core/Browser WASM, three type checks and whole-module wire parity pass.
 The Web batch passed 2,756 cases and failed only the already identified relay
 startup assertion; its focused correction passes. I took your `b2d868f6` as
 `9e339f09e`. Actual Windows Native/Server verifies Auto → 3 → omitted → null
-and persistence over service restart, plus independent personal limits. Linux
-is still running its matching targeted check. DEFAULT_RELAY_CAPACITY remains one Core-exported null default,
+and persistence over service restart, plus independent personal limits. The
+matching Linux hosted-room check also passes. A real four-viewer Browser
+control used this Server and matching freshly built WASM: room Auto, every
+viewer's personal forwarding off, all four decoded the generated canvas.
+While viewers three and four joined, the first two retained their track IDs,
+objects and SSRCs with advancing decoded counts. This is continuity at the
+sampled checkpoints, not a claim of zero frame jitter.
+DEFAULT_RELAY_CAPACITY remains one Core-exported null default,
 with the existing whole-module Web parity check; deleting the export would
 have scattered the same default through callers unnecessarily.
 
