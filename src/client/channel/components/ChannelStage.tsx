@@ -17,7 +17,7 @@ import type { RoomInteractionSession } from "../../lib/room-interactions";
 import type { RemoteControlMode } from "../../remote-control/protocol";
 import type { ChannelRemoteControlState, ChannelStopShortcut } from "../app-link";
 import { HostRemoteControl } from "../../components/living/HostRemoteControl";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { stageFocusSidebar, fittedStage, type StageTile } from "../stage-layout";
 import type { useTheaterMode } from "../../components/living/use-theater-mode";
 import { VoiceMicrophoneButton } from "../../room-voice/VoiceAudioButtons";
@@ -182,6 +182,13 @@ export type ChannelStageSource = ScreenStageSource | WatchStageSource | WaitingS
 /** A picture's surface lives while it has any live input, so a moment without a selection keeps its candidate. */
 const hasPicture = (source: ScreenStageSource) => source.stage?.step !== "requesting" && (!!source.stream || !!source.inputs?.length);
 const stageTitle = (source: ChannelStageSource, t: Copy["t"]) => source.kind === "screen" ? screenTitle(source, t) : source.title;
+
+/** A watched screen's player lasts from its wait through its picture. A withdrawn picture ends it, so the next wait starts without the old frame, and a stream is the player's only while the source has a picture. */
+function ScreenVideo({ pictured, ...props }: ComponentProps<typeof ChannelVideo> & { pictured: boolean }) {
+  const [life, setLife] = useState({ pictured, epoch: 0 });
+  if (life.pictured !== pictured) setLife({ pictured, epoch: life.epoch + (pictured ? 0 : 1) });
+  return <ChannelVideo key={life.epoch} {...props} stream={pictured ? props.stream : undefined} inputs={pictured ? props.inputs : undefined} />;
+}
 
 function stagePictureRatio(tile: Element) {
   const video = tile.querySelector<HTMLVideoElement>('video[data-selected="true"]');
@@ -497,7 +504,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
             }}>
-            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : (canWaitForPicture || hasPicture(source)) ? <ChannelVideo waitingGame={canWaitForPicture} waitActions={waitActions} buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
+            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : (canWaitForPicture || hasPicture(source)) ? <ScreenVideo pictured={hasPicture(source)} waitingGame={canWaitForPicture} waitActions={waitActions} buffering={buffering} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
