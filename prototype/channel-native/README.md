@@ -232,7 +232,7 @@ interface notification and lease fixes. Regenerate the Native, Server and Androi
 locks and verify IPv6 trickle, mapping lifecycle and package notices.
 
 Native, Server and Android use str0m 0.26.0 with the `rust-crypto` provider
-from [revision `04fc0ab1`](https://github.com/TNTcraftHIM/str0m/commit/04fc0ab128a6047ad51e2b8eb2fe0eec3baf4dd0),
+from [revision `a4353fbf`](https://github.com/TNTcraftHIM/str0m/commit/a4353fbf56842fa08762d7f82956cdc6e809d84e),
 based on official [release commit `6b996d99`](https://github.com/algesten/str0m/commit/6b996d994df0f333c943e77fba2cc35ee484cabe).
 The temporary SDK repair separates send-consent expiry from candidate
 connectivity, retains authorized playback during ICE restart, and permits
@@ -252,6 +252,11 @@ clock at the first admitted DTLS packet. Applications using only the Direct API
 retain immediate startup. The DTLS wrapper follows the merged
 [upstream repair](https://github.com/algesten/str0m/commit/aeb10ea0fea71808ba2c74a3dda08122d776c4ba),
 with the selected-path send-consent condition retained above.
+The fork also exposes the current consented ICE send path and candidate types via
+`Rtc::consented_send_path`. ICE supplies the validated local and nominated remote types
+for that generation. Native uses those types to retire optional preparation when
+both ends are known direct. Return this part to upstream when a released SDK
+exposes the same current-generation path and validated candidate types.
 The SDK's `is`, `str0m-proto` and `str0m-rust-crypto` packages remain in its
 official workspace layout and share that Git revision and MIT/Apache-2.0
 licensing.
