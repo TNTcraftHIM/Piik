@@ -107,11 +107,11 @@ and [protocol fallback](https://github.com/cloudflare/cloudflared/blob/2026.8.3/
 own the dependency behavior.
 
 App diagnostics record the observed allocation or edge-registration stage and
-a provider rejection's HTTP status. The packaged cloudflared 2026.11.2 can exit
+a provider rejection's HTTP status. The packaged cloudflared can exit
 with code 1 for an unsuccessful allocation request, an invalid response or an
 HTTP rejection; its final CLI error may be plain stderr even in JSON log mode.
 The recorder extracts these fixed facts without copying provider text or URLs.
-[Pinned allocation implementation](https://github.com/cloudflare/cloudflared/blob/dc57315806d5faa8715f728fd37b5302c81c467b/cmd/cloudflared/tunnel/quick_tunnel.go)
+[Pinned allocation implementation](https://github.com/cloudflare/cloudflared/blob/735442ba3f83806cb7e9c350d94b1b3904de1638/cmd/cloudflared/tunnel/quick_tunnel.go)
 
 [HTTP 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/)
 means Cloudflare cannot find a healthy tunnel connector. A temporary public

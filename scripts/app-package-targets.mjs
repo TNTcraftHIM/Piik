@@ -1,7 +1,7 @@
 import semver from "semver";
 
-export const CLOUDFLARED_VERSION = "2026.11.2";
-export const CLOUDFLARED_SOURCE_SHA256 = "e9122343a3708e9a691239b5901916819e4933f8751a0364b3800fc5bc6a7ca4";
+export const CLOUDFLARED_VERSION = "2026.12.0";
+export const CLOUDFLARED_SOURCE_SHA256 = "e20d1f1d1722bd15877a0efc573b4be7e564eaae55e66de8ff0d89fbb5add93e";
 export const MACOS_MIN_VERSION = "13.0";
 
 // Android packages both supported ABIs in one installable APK, not a Go CLI.
@@ -31,7 +31,7 @@ export const APP_PACKAGE_TARGETS = [
     appName: "piik-app.exe",
     tunnelName: "cloudflared.exe",
     tunnelAsset: "cloudflared-windows-amd64.exe",
-    tunnelSha256: "555b46c85582461d189cac30d14ad05480d612613801be9f110b8ce08c5b2113",
+    tunnelSha256: "d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba",
     tunnelArchive: false,
   },
   {
@@ -44,7 +44,7 @@ export const APP_PACKAGE_TARGETS = [
     appName: "piik-app",
     tunnelName: "cloudflared",
     tunnelAsset: "cloudflared-linux-amd64",
-    tunnelSha256: "56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf",
+    tunnelSha256: "55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef",
     tunnelArchive: false,
   },
   {
@@ -57,7 +57,7 @@ export const APP_PACKAGE_TARGETS = [
     appName: "piik-app",
     tunnelName: "cloudflared",
     tunnelAsset: "cloudflared-linux-arm64",
-    tunnelSha256: "04a7b7f08bce85d56b26ffe1fdbfbb21a074495a363d16f0783c40e25b5c5281",
+    tunnelSha256: "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373",
     tunnelArchive: false,
   },
   {
@@ -70,7 +70,7 @@ export const APP_PACKAGE_TARGETS = [
     appName: "piik-app",
     tunnelName: "cloudflared",
     tunnelAsset: "cloudflared-darwin-arm64.tgz",
-    tunnelSha256: "f6d58eeec91ad1ec5fd1f7e4a587303772929b2625be5d24068033851c36ff55",
+    tunnelSha256: "898c3fbb9660b56c1badc03e9cb978e9c503c206dc9ce611126da681de726d60",
     tunnelArchive: true,
   },
   {
@@ -83,7 +83,7 @@ export const APP_PACKAGE_TARGETS = [
     appName: "piik-app",
     tunnelName: "cloudflared",
     tunnelAsset: "cloudflared-darwin-amd64.tgz",
-    tunnelSha256: "6153d9ec629174882a3adbff2f7dc5a24b4f3bdd7ccc38eaa84fba26eb890311",
+    tunnelSha256: "09d1bf18ac1659e14d008e4111be2e312b0227173ace39f96219c8e1fa3bf5a7",
     tunnelArchive: true,
   },
 ];

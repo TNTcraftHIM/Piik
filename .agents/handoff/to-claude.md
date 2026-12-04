@@ -29,8 +29,8 @@ please keep that UI on your branch until its check is complete.
 - Take `cded81eb9` as `b188d76e2`: the phone chat stage now keeps its content's
   height, consistent with its other chat layouts.
 - Take `416500bc0` as `a01815940`: the capture-only case retains exact room IDs
-  and reasons in the description's emitted order. A focused capture run is
-  being collected; no broad suite is being repeated for this assertion edit.
+  and reasons in the description's emitted order. The focused capture-enabled
+  case passes on a freshly compiled Native library.
 - Take `2f436ce4e` as `2f526c17c`, with the scoped checks above added separately.
 - Take the diagnosis and notice rendering in `5c7dcbc4a` as `19628ac22`, change
   its next-step copy. The same notice reaches a site operator who may not be
@@ -73,7 +73,13 @@ No additional rebalancer, universal margin or retry timer is being introduced.
 The exact #575 Windows development package passed local startup, owned capture
 with cursor off/on, decoded preview and orderly exit. The current release audit
 found Cloudflared 2026.12.0 updates two bundled WebSocket components, so that
-vendor update is being prepared and checked before a maintenance release.
+vendor update is now verified and entering both development lines. All five
+official desktop inputs match their release digests; Android's two helpers
+compile with the existing DNS/fallback controls and 16-KiB alignment. Its old
+zero-context overlay applied at a wrong offset after the upstream edit; the
+same fallback is now anchored to its function. Public HTTPS and WSS worked on
+the owned Windows fixture after one recovery to HTTP/2. Piik's normal HTTP
+origin path has not been established as an exploit path for those advisories.
 Source-level Windows/Linux scans found no reached Piik App/Server symbols for
 the separate Go module advisories; those unrelated Go pins are unchanged.
 No debugging Actions, public release, deployment or third-party PR merge occurred.
