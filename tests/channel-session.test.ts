@@ -9707,7 +9707,8 @@ test("a relay applies the accepted source ceiling to its retained sender without
     await vi.waitFor(() => expect(downstream.senders).toHaveLength(2));
     const [picture, sound] = downstream.senders;
     await vi.waitFor(() => expect(picture.getParameters().encodings[0]).toMatchObject({ maxBitrate: 5_000_000, maxFramerate: 30 }));
-    expect(picture.getParameters().degradationPreference).toBe("balanced");
+    // A relay's fresh sender is cold too, so it starts on the startup profile.
+    expect(picture.getParameters().degradationPreference).toBe("maintain-resolution");
     expect(picture.track).toBe(lastClone(video));
     state.publications[0] = { ...state.publications[0], kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: {
       ceiling: { resolution: { width: 1920, height: 1080 }, maxFramerate: 60, maxBitrate: 8_000_000 },
