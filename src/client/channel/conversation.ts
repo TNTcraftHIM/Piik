@@ -87,10 +87,10 @@ export class ChannelConversation {
 
   async sendHostReplies(host: HostedRoom, replies: (ConversationReply | ConversationNotice)[]): Promise<void> {
     await this.ready();
-    await Promise.allSettled(replies.map(async reply => {
+    for (const reply of replies) {
       if (this.currentWriter(host, reply))
         this.options.send(reply);
-    }));
+    }
   }
 
   close(): void {
