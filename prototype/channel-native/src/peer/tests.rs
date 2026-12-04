@@ -317,10 +317,11 @@ async fn capture_scope_survives_host_signaling_recovery_but_not_retired_authorit
         .events
         .iter()
         .any(|(_, event)| matches!(event, CoreEvent::Error { .. })));
+    send(&mut core, host_connection, json!({"type":"accept_room_installation","roomId":host.summary().id,"installation":host.installation()}), 2);
     let registered = send(
         &mut core,
         host_connection,
-        json!({"type":"host_register","room":host.summary()}),
+        json!({"type":"host_register","installation":host.installation(),"room":host.summary()}),
         2,
     );
     let registered = finish(&mut core, &mut host, host_connection, registered, 2);
@@ -386,7 +387,7 @@ async fn capture_scope_survives_host_signaling_recovery_but_not_retired_authorit
     let registered = send(
         &mut core,
         resumed_connection,
-        json!({"type":"host_register","room":host.summary(),"resumeBinding":binding}),
+        json!({"type":"host_register","installation":host.installation(),"room":host.summary(),"resumeBinding":binding}),
         201,
     );
     let resumed = finish(&mut core, &mut host, resumed_connection, registered, 201);
@@ -416,10 +417,11 @@ async fn capture_scope_survives_host_signaling_recovery_but_not_retired_authorit
 
     let mut replacing = core.clone();
     let mut replacement_host = RoomHost::new(policy);
+    send(&mut replacing, resumed_connection, json!({"type":"accept_room_installation","roomId":replacement_host.summary().id,"installation":replacement_host.installation()}), 300);
     let registered = send(
         &mut replacing,
         resumed_connection,
-        json!({"type":"host_register","room":replacement_host.summary()}),
+        json!({"type":"host_register","installation":replacement_host.installation(),"room":replacement_host.summary()}),
         300,
     );
     let replaced = finish(

@@ -186,6 +186,9 @@ fn review_register(
         },
         0,
     );
+    core.handle(host_connection, piik_channel_core::wire::Request {
+        request_id: None, command: Command::AcceptRoomInstallation { room_id: host.summary().id, installation: host.installation() },
+    }, 0);
     core.handle(
         host_connection,
         piik_channel_core::wire::Request {

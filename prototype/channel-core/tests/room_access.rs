@@ -34,6 +34,7 @@ fn deletion_withdraws_directory_authority_across_restart_without_recreating_the_
     );
     let deleted = room(&mut network, creator, "private", true);
     let sibling = room(&mut network, owner, "public", false);
+    let installation = network.installation(&deleted);
     let policy = network.policy(&deleted);
     let summary = piik_channel_core::host::RoomSummary::from_policy(&policy);
     let forbidden = command(
@@ -105,7 +106,7 @@ fn deletion_withdraws_directory_authority_across_restart_without_recreating_the_
         returning,
         json!({"type":"join","name":"Creator","credential":credential}),
     );
-    for value in [json!({"type":"host_register","room":summary})] {
+    for value in [json!({"type":"host_register","installation":installation,"room":summary})] {
         let result = command(&mut reopened, returning, value);
         assert!(result
             .events
@@ -169,6 +170,7 @@ fn channel_owner_removal_retires_an_offline_rooms_invite_and_creator_restore() {
         .rooms
         .iter()
         .any(|room| room.id == id && room.reads()));
+    let installation = network.installation(&id);
     let summary = piik_channel_core::host::RoomSummary::from_policy(&network.policy(&id));
 
     let disconnected = network.authority.disconnect(creator, 200);
@@ -212,7 +214,7 @@ fn channel_owner_removal_retires_an_offline_rooms_invite_and_creator_restore() {
         }),
     );
     for request in [
-        json!({"type":"host_register","room":summary}),
+        json!({"type":"host_register","installation":installation,"room":summary}),
         json!({"type":"admit_room","room":summary,"requestId":"restore"}),
     ] {
         let denied = command(&mut reopened, returning_creator, request);
@@ -867,6 +869,7 @@ fn topology_read_uses_current_room_admission_and_binding_without_host_turns() {
         json!({"type":"revoke_room_access","roomId":private,"userId":reader_user}),
     );
     rejected(command(&mut core, reader, query(&private, None)));
+    let installation = core.installation(&private);
     let summary = core
         .state(owner)
         .channel
@@ -884,7 +887,7 @@ fn topology_read_uses_current_room_admission_and_binding_without_host_turns() {
     command(
         &mut core,
         owner,
-        json!({"type":"host_register","room":summary}),
+        json!({"type":"host_register","installation":installation,"room":summary}),
     );
     let effects = command(&mut core, owner, query(&private, None));
     assert!(effects.events.iter().any(|(_, event)| matches!(event,

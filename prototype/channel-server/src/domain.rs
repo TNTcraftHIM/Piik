@@ -1024,7 +1024,7 @@ mod tests {
         let mut host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
         hub.request(
             connection,
-            request(json!({"type":"host_register","room":host.summary()})),
+            request(json!({"type":"host_register","installation":host.installation(),"room":host.summary()})),
         );
         let input: HostInput = drain(&mut receiver)
             .into_iter()

@@ -7,7 +7,8 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 test("hosts released by an ended session finish closing before the next session opens the same room", async () => {
   const room = { id: "first", creatorId: "self" };
-  const host = (closed: Promise<void>) => ({ roomId: room.id, summary: () => room, close: vi.fn(() => closed) });
+  const installation = crypto.randomUUID();
+  const host = (closed: Promise<void>) => ({ installation, roomId: room.id, summary: () => room, close: vi.fn(() => closed) });
   let finishClose!: () => void;
   const released = host(new Promise(resolve => { finishClose = resolve; })), reopened = host(Promise.resolve());
   const openExisting = vi.fn().mockResolvedValueOnce(released).mockResolvedValueOnce(reopened);
@@ -29,7 +30,7 @@ test("hosts released by an ended session finish closing before the next session 
   await restoring;
   expect(openExisting).toHaveBeenCalledTimes(2);
   expect(owner.host(room.id)).toBe(reopened);
-  expect(request).toHaveBeenLastCalledWith({ type: "host_register", room, resumeBinding: undefined });
+  expect(request).toHaveBeenLastCalledWith({ type: "host_register", installation: reopened.installation, room, resumeBinding: undefined });
 });
 
 test("a room has one host: a host registered over another closes the one it replaces", async () => {

@@ -2357,6 +2357,7 @@ fn offline_room_host_consumes_pair_failure_before_resuming_a_prepared_branch() {
         json!({"type":"flow_state","pairId":relay_candidate.0,"flowId":relay_candidate.1,"state":"switch_ready"}),
     );
     let before = topology(&mut network, connections[0], &room, Some(picture));
+    let installation = network.installation(&room);
     let room_summary = serde_json::to_value(
         network
             .state(connections[0])
@@ -2401,7 +2402,7 @@ fn offline_room_host_consumes_pair_failure_before_resuming_a_prepared_branch() {
     let effects = network.authority.handle(
         resumed,
         Request::parse(
-            &json!({"type":"host_register","room":room_summary,"resumeBinding":before.binding_id})
+            &json!({"type":"host_register","room":room_summary,"installation":installation,"resumeBinding":before.binding_id})
                 .to_string(),
         )
         .unwrap(),

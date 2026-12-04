@@ -345,7 +345,7 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
     // relaying private history from a preceding turn.
     let summary = piik_channel_core::host::RoomSummary::from_policy(&network.policy(&room));
     let register = piik_channel_core::wire::Request::parse(
-        &json!({"type":"host_register","room":summary,"resumeBinding":address.binding_id}).to_string(),
+        &json!({"type":"host_register","installation":network.installation(&room),"room":summary,"resumeBinding":address.binding_id}).to_string(),
     ).unwrap();
     let resume = network.authority.handle(owner, register, 108);
     refused(&mut network, owner, reader, &private_reply, "room_busy");

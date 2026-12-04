@@ -125,6 +125,8 @@ impl CoreBurst {
                 None,
             );
             value.settle(admitted)?;
+            let accepted = value.command(Command::AcceptRoomInstallation { room_id: summary.id.clone(), installation }, None);
+            value.settle(accepted)?;
             let e = value.command(
                 Command::HostRegister {
                     installation,

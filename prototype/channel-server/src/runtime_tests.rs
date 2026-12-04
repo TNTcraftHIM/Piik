@@ -490,9 +490,10 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
         .as_array()
         .unwrap()
         .len();
+    operator.request(&mut hub, json!({"type":"accept_room_installation","roomId":host.policy().id,"installation":host.installation()}));
     operator.request(
         &mut hub,
-        json!({"type":"host_register", "room":host.summary()}),
+        json!({"type":"host_register", "installation":host.installation(), "room":host.summary()}),
     );
     complete_host_turn(&mut hub, &mut operator, &mut host, &mut room_store);
     let publication = Uuid::new_v4();
@@ -714,9 +715,10 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
         .unwrap();
         let mut room = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
         host.request(&mut hub, json!({"type":"admit_room","room":room.summary()}));
+        host.request(&mut hub, json!({"type":"accept_room_installation","roomId":room.policy().id,"installation":room.installation()}));
         host.request(
             &mut hub,
-            json!({"type":"host_register","room":room.summary()}),
+            json!({"type":"host_register","installation":room.installation(),"room":room.summary()}),
         );
         stored_turn(&mut hub, &mut host, &mut room);
         reader.request(
@@ -851,9 +853,10 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
                 &mut hub,
                 json!({"type":"admit_room", "room":host.summary()}),
             );
+            sender.request(&mut hub, json!({"type":"accept_room_installation","roomId":host.policy().id,"installation":host.installation()}));
             sender.request(
                 &mut hub,
-                json!({"type":"host_register", "room":host.summary()}),
+                json!({"type":"host_register", "installation":host.installation(), "room":host.summary()}),
             );
             let binding = stored_turn(&mut hub, &mut sender, &mut host);
             (host, binding)
@@ -950,7 +953,7 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
     let mut reopened = StoredRoomHost::open(&folder.path().join("rooms/living.sqlite")).unwrap();
     sender.request(
         &mut hub,
-        json!({"type":"host_register", "room":reopened.summary()}),
+        json!({"type":"host_register", "installation":reopened.installation(), "room":reopened.summary()}),
     );
     let binding = stored_turn(&mut hub, &mut sender, &mut reopened);
     let HistoryResult::Sent(retry) =
@@ -3914,7 +3917,7 @@ async fn room_writer_work_does_not_spend_the_socket_read_timeout() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn buffered_room_registrations_drain_with_one_runtime_worker() {
-    use piik_channel_core::{host::RoomSummary, wire::RoomAccess};
+    use piik_channel_core::wire::RoomAccess;
 
     let folder = tempfile::tempdir().unwrap();
     let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
@@ -3923,24 +3926,27 @@ async fn buffered_room_registrations_drain_with_one_runtime_worker() {
     let (stop, stopped) = oneshot::channel();
     let service = tokio::spawn(domain.clone().serve(listener, Router::new(), async { let _ = stopped.await; }));
     let (mut socket, session, _) = connect(address, "owner", "Owner").await;
-    let rooms: Vec<_> = (0..32).map(|index| RoomSummary::from_policy(&RoomState::new(
+    let rooms: Vec<_> = (0..32).map(|index| piik_channel_core::host::RoomHost::new(RoomState::new(
         format!("room-{index}"), format!("Room {index}"), Default::default(),
         domain.identity().1, RoomAccess::Public, false, None,
     ).unwrap())).collect();
     {
         let mut hub = domain.hub.lock().unwrap();
         let connection = hub.authority.current_connection(session).unwrap();
-        for room in &rooms {
+        for host in &rooms {
+            let room = host.summary();
             let effects = hub.authority.handle(connection, Request::parse(&json!({
                 "type":"admit_room", "room":room,
             }).to_string()).unwrap(), now());
+            let accepted = hub.authority.handle(connection, Request::parse(&json!({"type":"accept_room_installation","roomId":room.id,"installation":host.installation()}).to_string()).unwrap(), now());
+            assert!(!accepted.events.iter().any(|(_, event)| matches!(event, Event::Error { .. })));
             assert!(effects.close.is_empty());
             assert!(!effects.events.iter().any(|(_, event)| matches!(event, Event::Error { .. })));
         }
     }
-    for (index, room) in rooms.iter().enumerate() {
+    for (index, host) in rooms.iter().enumerate() {
         socket.feed(Message::Text(json!({
-            "type":"host_register", "room":room, "requestId":format!("register-{index}"),
+            "type":"host_register", "installation":host.installation(), "room":host.summary(), "requestId":format!("register-{index}"),
         }).to_string().into())).await.unwrap();
     }
     socket.flush().await.unwrap();
@@ -3976,7 +3982,7 @@ async fn buffered_room_registrations_drain_with_one_runtime_worker() {
 
 #[test]
 fn one_disconnect_turn_delivers_all_room_inputs_in_order() {
-    use piik_channel_core::{host::RoomSummary, wire::RoomAccess};
+    use piik_channel_core::wire::RoomAccess;
     let temp = tempfile::tempdir().unwrap();
     let domain = Domain::open(temp.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
     let mut hub = domain.hub.lock().unwrap();
@@ -3984,9 +3990,10 @@ fn one_disconnect_turn_delivers_all_room_inputs_in_order() {
     let mut member = Endpoint::join(&mut hub, "invite");
     writer.drain();
     for index in 0..65 {
-        let room = RoomSummary::from_policy(&RoomState::new(format!("room-{index}"), format!("Room {index}"),
+        let host = piik_channel_core::host::RoomHost::new(RoomState::new(format!("room-{index}"), format!("Room {index}"),
             Default::default(), writer.user, RoomAccess::Public, false, None).unwrap());
-        for command in [json!({"type":"admit_room","room":room}), json!({"type":"host_register","room":room})] {
+        let room = host.summary();
+        for command in [json!({"type":"admit_room","room":room}), json!({"type":"accept_room_installation","roomId":room.id,"installation":host.installation()}), json!({"type":"host_register","room":room,"installation":host.installation()})] {
             writer.request(&mut hub, command);
             let events = writer.drain();
             assert!(events.iter().all(|e| e["type"] != "error"));
