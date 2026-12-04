@@ -46,11 +46,10 @@ awaiting reproduction and planned features remain in Now or Next.
   Trace encoded-frame overflow under sender backpressure, including delivery
   of a requested recovery frame and continued playback on other outputs.
 - [ ] **Additional codecs from actual demand.** Extend the demand-driven
-  representation and per-output playback checks to H.265. Verify AV1 on other
-  capture adapters and receiving browsers before choosing when to enable the
-  Windows picture trial by default. Measure repeated trial starts on real
-  feedback near the selected media's ceiling, preserving the compatible
-  picture and independent audio when a candidate loses its allocation.
+  representation and per-output playback checks to H.265. Field-test Windows
+  Auto AV1 on additional capture adapters and receiving browsers. Extend the
+  real-feedback trial observations to difficult networks, preserving the
+  compatible picture and independent audio when a candidate loses its allocation.
   Compare hardware and software under matched contention before choosing an
   automatic execution policy. Settle H264 receive-level admission against the
   actual negotiated format and decoder evidence before changing the existing
