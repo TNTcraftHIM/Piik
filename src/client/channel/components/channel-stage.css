@@ -67,7 +67,8 @@
 .c3-monitor-tile.is-thumbnail > :is(.c3-video, .c3-monitor-wait) { flex: none; min-height: 90px; aspect-ratio: 16 / 9; }
 /* Waiting messages and their actions can outgrow the picture box. */
 .c3-monitor-grid[data-fitted] > .c3-monitor-tile > .c3-monitor-wait,
-.c3-monitor-tile.is-thumbnail > .c3-monitor-wait { min-height: min-content; }
+.c3-monitor-tile.is-thumbnail > .c3-monitor-wait,
+.c3-monitor-grid[data-fitted] > .c3-monitor-tile > .c3-video[data-screen-wait] { min-height: min-content; }
 .c3-monitor-tile.is-thumbnail .c3-monitor-source-row { padding: 0 4px; }
 /* Keep source drafts and detached panels mounted; only their tile invokers hide. */
 .c3-monitor-tile.is-thumbnail .c3-monitor-tile-actions > :not(.c3-monitor-close, .c3-monitor-publishing, .c3-monitor-layout-action),
@@ -115,11 +116,13 @@
 }
 
 .c3-monitor-source-row .lr-btn:not(:where(.c3-monitor-source-row [popover] *)) { --button-size: var(--control-dense-size); --button-padding: 0; min-width: var(--button-size); height: var(--button-size); gap: 2px; }
-.c3-monitor-wait {
+:is(.c3-monitor-wait, .c3-mini-player[data-screen-wait] > .c3-mini-message) {
   --ink: var(--piik-dark-ink);
   --muted: var(--piik-dark-muted);
   --action: var(--piik-dark-action);
   --control-hover: var(--piik-dark-hover);
+}
+.c3-monitor-wait {
   display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px;
   aspect-ratio: 16 / 9; padding: 18px;
   background: var(--stage, var(--wall-2)); color: var(--muted); font-size: 12px;

@@ -201,17 +201,18 @@
 .c3-monitor-wait .c3-screen-stage-caption { display: block; text-align: center; }
 /* A wait whose figure is the game's shows that figure over its words, and the words stand on the stage without their chip. */
 .c3-mini-message:has(> .c3-waiting-game) { align-content: safe center; gap: 12px; }
+.c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-frame-wait { min-block-size: calc(var(--type-label-line) + 2 * var(--type-caption-line)); }
 /* Keep the wait and the live audio controls in separate rows until the first picture. */
 .c3-video[data-screen-wait] {
   display: grid;
-  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  grid-template: minmax(min-content, 1fr) auto / minmax(0, 1fr);
 }
 .c3-mini-player[data-screen-wait] > .c3-mini-message {
   position: relative;
   grid-area: 1 / 1;
   align-content: safe center;
   gap: 4px;
-  overflow-y: auto;
+  padding: 8px var(--room-inset);
   pointer-events: auto;
 }
 .c3-mini-player[data-screen-wait] > .c3-mini-controls {
@@ -219,9 +220,7 @@
   inset: auto;
   grid-area: 2 / 1;
 }
-.c3-screen-wait-status { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px; width: fit-content; max-width: 100%; }
-.c3-screen-wait-status.is-static { display: contents; }
-:is(.c3-mini-message > .c3-waiting-game ~ .c3-frame-wait, .c3-screen-wait-status:not(.is-static) > .c3-frame-wait) { align-items: start; min-height: 2lh; padding: 0; background: none; color: var(--piik-dark-muted); text-align: center; }
+.c3-mini-message > .c3-waiting-game ~ .c3-frame-wait { align-items: start; min-height: 2lh; padding: 0; background: none; color: var(--piik-dark-muted); text-align: center; }
 /* A picture box with no picture shows the drawing of its state where it is wide enough to hold one; a smaller box keeps the glyph. */
 .c3-picture-comic { display: none; --paper: var(--piik-dark-paper); --ink: var(--piik-dark-ink); }
 @container (min-width: 400px) {
