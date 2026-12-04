@@ -181,7 +181,7 @@ export const zhHant = {
   "room.unopened.ambiguous": "房間目錄裡有多份與這間房間相符的檔案。",
   "room.unopened.moveCopies": "在託管這間房間的裝置上，停止上方顯示的 App 或伺服器，把多餘的副本移出房間目錄，再重新啟動。",
   "room.unopened.installationMismatch": "站點認可的是這間房間的另一份存檔，目前的副本無法託管這間房間。",
-  "room.unopened.openOrRestore": "請在存有那份存檔的裝置上開啟房間，或在這裡還原一份房間備份，改由這裡託管。",
+  "room.unopened.openOrRestore": "房主可以開啟站點認可的那份存檔，或還原一份房間備份。",
   "room.unopened.unreadable": "這台裝置無法讀取這間房間儲存的資料，所以無法在這裡開啟。",
   "room.entry.password": "房間密碼",
   "room.entry.enter": "進入房間",

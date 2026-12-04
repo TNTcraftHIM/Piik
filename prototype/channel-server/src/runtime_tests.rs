@@ -2767,7 +2767,24 @@ async fn member_restores_history_after_hosted_registration_refuses_another_insta
         RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
     ).unwrap());
     let (address, stop, task, hub) = start_server(folder.path()).await;
-    let (_owner, _, _, operator) = connect_with_credential(address, "owner", "Operator").await;
+    let (mut owner, _, _, operator) = connect_with_credential(address, "owner", "Operator").await;
+    send_request(&mut owner, json!({
+        "type":"create_room", "room":{"name":"Operator room","icon":"couch","access":"public","hidden":false}
+    })).await;
+    let owner_state = state_when(&mut owner, |state| {
+        state
+            .channel
+            .rooms
+            .iter()
+            .any(|r| r.name == "Operator room" && r.available)
+    })
+    .await;
+    let other_room = owner_state
+        .channel
+        .rooms
+        .iter()
+        .find(|r| r.name == "Operator room")
+        .unwrap();
     let (mut creator, session, _, credential) = connect_with_credential(address, "invite", "Creator").await;
     send_request(&mut creator, json!({
         "type":"create_room", "room":{"name":"Member room","icon":"couch","access":"public","hidden":false}
@@ -2793,23 +2810,81 @@ async fn member_restores_history_after_hosted_registration_refuses_another_insta
     stop.send(()).unwrap();
     task.await.unwrap().unwrap();
 
-    // Restart the Domain from its earlier header while keeping the replaced room file.
+    // A second creator has its own mismatched writer in the same site.
+    let identity = earlier.identity();
+    let other =
+        crate::room_directory(folder.path(), identity).join(format!("{}.sqlite", other_room.id));
+    let snapshot = tempfile::tempdir().unwrap();
+    let mut writer = piik_channel_core::StoredRoomHost::open(&other).unwrap();
+    let backup = piik_channel_core::RoomBackup::snapshot_readonly(
+        &other,
+        &snapshot.path().join("other.sqlite"),
+        identity.0,
+        &other_room.id,
+        identity.1,
+        None,
+        || false,
+    )
+    .unwrap();
+    writer.replace(&backup).unwrap();
+    drop(writer);
+
+    // Restart the Domain from its earlier header while keeping the replaced room files.
     hub.lock().unwrap().storage.save_header(&earlier).unwrap();
     drop(hub);
     let (address, stop, task, _) = start_server(folder.path()).await;
-    let (mut creator, session, _, _) = join_with_credential(address, "invite", "Creator", Some(&credential)).await;
+    let (mut creator, session, _, _) =
+        join_with_credential(address, "invite", "Creator", Some(&credential)).await;
+    let hosting_path = "/prototype/channel/hosting";
+    let description_path = format!("{hosting_path}?room={}", room.id);
+    let other_path = format!("{hosting_path}?room={}", other_room.id);
+    let reason = |id: &str| json!({"roomId":id,"reason":"installation_mismatch"});
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let (status, body) = room_backup_http(address, "/prototype/channel/hosting", &operator, None).await;
+            let (status, body) = room_backup_http(address, hosting_path, &operator, None).await;
             let description: Value = serde_json::from_slice(&body).unwrap();
-            if status == 200 && description["unavailable"] == json!([{"roomId":room.id,"reason":"installation_mismatch"}]) {
+            if status == 200
+                && description["unavailable"].as_array().is_some_and(|rooms| {
+                    rooms.contains(&reason(&room.id)) && rooms.contains(&reason(&other_room.id))
+                })
+            {
                 break;
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .expect("both writers report installation mismatches");
+
+    let (_, _, _, member) = connect_with_credential(address, "invite", "Member").await;
+    for (path, bearer) in [
+        (hosting_path, credential.as_str()),
+        (description_path.as_str(), member.as_str()),
+        (other_path.as_str(), credential.as_str()),
+    ] {
+        let (status, body) = room_backup_http(address, path, bearer, None).await;
+        assert_eq!(status, 403);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error":"forbidden"})
+        );
+    }
+    for bearer in [&credential, &operator] {
+        let (status, body) = room_backup_http(address, &description_path, bearer, None).await;
+        assert_eq!(status, 200);
+        let description: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(description["unavailable"], json!([reason(&room.id)]));
+        assert_eq!(description["roomIds"], json!([]));
+    }
+
     let (status, body) = room_backup_http(address, &path, &credential, Some(saved)).await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let (status, body) = room_backup_http(address, &description_path, &credential, None).await;
+    assert_eq!(status, 200);
+    assert!(serde_json::from_slice::<Value>(&body)
+        .unwrap()
+        .get("unavailable")
+        .is_none());
     send_request(&mut creator, json!({"type":"browse","roomId":room.id,"active":true})).await;
     let state = state_when(&mut creator, reading).await;
     let history = room_conversation(&mut creator, session, &state, &room.id,
