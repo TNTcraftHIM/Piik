@@ -64,23 +64,18 @@ export function defaultIndexedTracks(indexed: WatchMediaSources["indexed"], play
 /** A room of mixed devices decodes these in this order of likelihood. */
 const CODEC_REACH = ["avc1", "avc3", "vp09", "vp9", "av01", "hvc1", "hev1"];
 const reach = (codec: string) => { const index = CODEC_REACH.indexOf(codec.split(".")[0]); return index < 0 ? CODEC_REACH.length : index; };
-/** Above this height the upload of one sharer rarely serves a room. */
-const DEFAULT_PICTURE_HEIGHT = 1080;
-
 /**
- * The largest picture this browser plays that is not above 1080 lines; among equal pictures the
- * codec more devices decode, then the richer one. The sound marked as the main one, else the first.
+ * The largest picture this browser plays; among equal pictures the codec more devices decode, then the
+ * richer one. The sound marked as the main one, else the first.
  */
 export function defaultMpdTracks(catalog: NativePageMpdCatalog,
   plays: (mimeType: string, codec: string) => boolean = () => true): NativePageMpdSelection | undefined {
   const usable = catalog.tracks.filter(track => plays(track.mimeType, track.codec));
   const videos = usable.filter(track => track.kind === "video");
-  const fitting = videos.filter(track => (track.height ?? 0) <= DEFAULT_PICTURE_HEIGHT);
-  const video = (fitting.length ? fitting : videos).reduce<typeof videos[number] | undefined>((best, track) => {
+  const video = videos.reduce<typeof videos[number] | undefined>((best, track) => {
     if (!best) return track;
     const size = picture(track) - picture(best);
-    // With nothing under the limit, the smallest picture above it is the nearest.
-    if (size) return (size > 0) === fitting.length > 0 ? track : best;
+    if (size) return size > 0 ? track : best;
     const codec = reach(best.codec) - reach(track.codec);
     return codec > 0 || !codec && (track.bandwidth ?? 0) > (best.bandwidth ?? 0) ? track : best;
   }, undefined);
