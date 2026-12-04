@@ -10,19 +10,19 @@ import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import "./channel-interface-control.css";
 
-function ForwardingLimit({ name, label, value, disabled = false, onChange }: {
-  name: string; label: string; value: number | null; disabled?: boolean; onChange(value: number | null): void;
+export function ForwardingLimit({ name, label, value, min = 0, resetLabel, disabled = false, onChange }: {
+  name: string; label: string; value: number | null; min?: number; resetLabel?: string; disabled?: boolean; onChange(value: number | null): void;
 }) {
   const { t } = useCopy();
-  const auto = t("channel.forwarding.auto");
-  return <NumberControl name={name} label={label} value={value} min={0} max={U32_MAX} invalidMessage={t("room.relay.invalidCount")}
+  const auto = resetLabel ?? t("channel.forwarding.auto");
+  return <NumberControl name={name} label={label} value={value} min={min} max={U32_MAX} invalidMessage={t("room.relay.invalidCount")}
     step={1} unit={t("room.relay.routes")} showUnit={false}
     disabled={disabled} onChange={onChange} className="c3-forwarding-limit">
     {(input, _, reset) => <div className="c3-interface-choice">
       <span>{label}</span>
       <div className="c3-forwarding-value">
         {input}
-        <Chip selected={value === null} disabled={disabled} title={`${label}\n${auto}`} onClick={() => {
+        <Chip selected={value === null} disabled={disabled} title={auto} onClick={() => {
           reset();
           if (value !== null) onChange(null);
         }}>{auto}</Chip>

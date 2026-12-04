@@ -4290,6 +4290,37 @@ fn check_hosted_file_shortcut(warmed: bool) {
 }
 
 #[test]
+fn auto_room_serves_new_viewers_over_their_confirmed_source_pairs() {
+    let mut net = RoomNetwork::new();
+    let publisher = Uuid::new_v4();
+    let (source, _) = join(&mut net, publisher, None);
+    let room = net.create(publisher, RoomAccess::Public, false);
+    let screen = publish(&mut net, publisher, &room, "screen");
+    let mut incumbents = Vec::new();
+
+    for _ in 0..4 {
+        let viewer = Uuid::new_v4();
+        join(&mut net, viewer, None);
+        browse(&mut net, viewer, &room, true);
+        command(&mut net, viewer, json!({"type":"relay_capacity","roomId":room,"capacity":0}));
+        let ready = warm_pair(&mut net, publisher, viewer, source);
+        subscribe_screen(&mut net, viewer, screen);
+
+        let (edge, input) = screen_input(&net, viewer, source, screen)
+            .expect("a ready source can directly serve the new viewer in an Auto room");
+        assert_eq!(edge, ready);
+        assert!(input.selected && input.input_flow_id.is_none());
+        command(&mut net, viewer, json!({"type":"flow_state","pairId":edge,"flowId":input.id,"state":"decoded"}));
+        incumbents.push((viewer, edge, input.id));
+
+        for &(recipient, expected_edge, expected_flow) in &incumbents {
+            let (edge, flow) = screen_input(&net, recipient, source, screen).unwrap();
+            assert_eq!((edge, flow.id, flow.selected), (expected_edge, expected_flow, true));
+        }
+    }
+}
+
+#[test]
 fn demand_probes_one_shortcut_over_a_working_relay() {
     use piik_channel_core::wire::Request;
 
@@ -5892,7 +5923,7 @@ fn watch_uses_an_alternate_while_a_file_keeps_the_relays_only_slot() {
         for &(socket, member) in live {
             let state = net.state(socket);
             let room = state.channel.rooms.iter().find(|entry| entry.id == room).unwrap();
-            let limit = room.relay_override.unwrap_or(room.relay_capacity) as usize;
+            let limit = room.relay_override.or(room.relay_capacity).map_or(live.len(), |n| n as usize);
             let mut used = 0;
             for plan in state.watch_bytes.iter().filter(|p| p.activity_id == watch) {
                 if let Some(parent) = plan.upstream {

@@ -68,8 +68,6 @@ awaiting reproduction and planned features remain in Now or Next.
   Validate the proposed incumbent-quality observations against delivered media;
   correlated trouble is not proof of sender exhaustion. Account for local UDP
   and TURN discards before attributing receiver-reported loss to the network.
-  Room defaults are to use Auto directly, as the owner confirmed; integrate the
-  nullable setting across Core, Web and runtime without private-data migration.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate

@@ -2267,7 +2267,7 @@ fn new_host_policy_preserves_advertised_media_and_site_relay_choice() {
     .unwrap();
     for (bitrate, capacity, allow) in [
         (policy.voice_bitrate, policy.relay_capacity, None),
-        (96_000, 3, Some(false)),
+        (96_000, Some(3), Some(false)),
     ] {
         policy.voice_bitrate = bitrate;
         policy.relay_capacity = capacity;

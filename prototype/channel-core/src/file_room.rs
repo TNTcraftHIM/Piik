@@ -37,11 +37,11 @@ struct File {
     bytes: ByteTree,
 }
 impl File {
-    fn source_limit(&self, session: Uuid, endpoint: &Endpoint, limits: &RelayLimits) -> usize {
+    fn source_limit(&self, session: Uuid, endpoint: &Endpoint, limits: &RelayLimits) -> Option<usize> {
         if endpoint.member.user_id == self.author_id {
             limits.default
         } else {
-            limits.overrides.get(&session).copied().unwrap_or(limits.default)
+            limits.relay_limit(session)
         }
     }
 }
@@ -52,7 +52,7 @@ pub(crate) struct FileRoom {
 impl FileRoom {
     pub fn available(&self, key: &(u64, Uuid), endpoints: &BTreeMap<Uuid, Endpoint>, limits: &RelayLimits) -> bool {
         self.files.get(key).is_some_and(|file| file.holders.iter().any(|id| {
-            endpoints.get(id).is_some_and(|endpoint| endpoint.connected && file.source_limit(*id, endpoint, limits) > 0)
+            endpoints.get(id).is_some_and(|endpoint| endpoint.connected && file.source_limit(*id, endpoint, limits) != Some(0))
         }))
     }
 
@@ -179,11 +179,11 @@ impl FileRoom {
                     continue;
                 };
                 let limit = file.source_limit(source, endpoint, limits);
-                if limit == 0 {
+                if limit == Some(0) {
                     continue;
                 }
                 let mut grants = limits.clone();
-                grants.source_direct_limit = Some(limit);
+                grants.source_direct_limit = limit;
                 let parents = file
                     .bytes
                     .branches(source, &file.receivers, neighbors, relays, &grants);
@@ -220,7 +220,7 @@ impl FileRoom {
                 continue;
             };
             let mut limits = limits.clone();
-            limits.source_direct_limit = Some(file.source_limit(source, endpoint, &limits));
+            limits.source_direct_limit = file.source_limit(source, endpoint, &limits);
             file.bytes
                 .collect_frontiers(&file.receivers, unavailable, neighbors, relays, &limits, frontiers);
         }

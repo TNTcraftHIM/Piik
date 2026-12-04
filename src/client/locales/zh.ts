@@ -125,7 +125,7 @@ export const zh = {
   "room.settings.removePassword": "移除密码",
   "room.settings.hidden": "对未获准的用户隐藏房间",
   "room.relay.default": "房间直连接收端上限",
-  "room.relay.defaultNote": "房间内每个发送端直接发送画面、语音或文件时的默认上限。每个接收的网页或 App 会话单独计数。",
+  "room.relay.defaultNote": "自动按需要安排转发。也可指定每个发送端的直连上限，画面、语音和文件分别计数。",
   "room.action.cancel": "取消",
   "room.action.save": "保存",
   "room.action.create": "创建房间",

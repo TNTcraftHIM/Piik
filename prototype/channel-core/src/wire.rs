@@ -157,13 +157,13 @@ pub enum Command {
         hidden: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         voice_bitrate: Option<u32>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        relay_capacity: Option<u32>,
+        #[serde(default, deserialize_with = "nullable_patch", skip_serializing_if = "Option::is_none")]
+        relay_capacity: Option<Option<u32>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         allow_service_relay: Option<bool>,
         #[serde(
             default,
-            deserialize_with = "nullable_password",
+            deserialize_with = "nullable_patch",
             skip_serializing_if = "Option::is_none"
         )]
         password: Option<Option<String>>,
@@ -359,10 +359,10 @@ fn picture_patch<'de, D: serde::Deserializer<'de>>(
     avatar(d).map(Some)
 }
 
-fn nullable_password<'de, D: serde::Deserializer<'de>>(
+fn nullable_patch<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     d: D,
-) -> Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(d).map(Some)
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -978,7 +978,8 @@ pub struct Room {
     pub hidden: bool,
     pub has_password: bool,
     pub voice_bitrate: u32,
-    pub relay_capacity: u32,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub relay_capacity: Option<u32>,
     pub relay_override: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_relay: Option<ServiceRelay>,

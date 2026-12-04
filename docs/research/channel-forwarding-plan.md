@@ -171,8 +171,7 @@ provide separate controls for application importance, reliability and ordering.
 
 One personal **Forwarding limit** applies independently to files, room voice
 and shared screens (including source audio). Auto (`-1`) leaves the number to the program.
-The current count-based planner starts at the room's configured default,
-initially two. Off (`0`) withdraws
+Off (`0`) withdraws
 third-party business forwarding. A positive value limits distinct downstream peers
 for **each kind**. The baseline accounts for the peers of a Browser page or
 App runtime across the rooms it serves. When the user lowers this limit, the
@@ -187,7 +186,10 @@ binding. A rejected update can be retried on the next projection; reconnecting
 does not preserve an unconfirmed write. This contribution cap does not limit
 one's own voice or original byte source.
 
-The room manager sets the default number of downstream connections. A live
+The accepted room default is Auto: use current eligible downstream demand.
+A manager may set a positive manual count. Zero remains invalid for the room.
+On a room settings update, an omitted limit keeps the current choice and
+an explicit null restores Auto. A live
 screen follows the room default until its publisher chooses a direct limit
 for that share. A limit of one lets the publisher send to one viewer or
 relay, which can serve further viewers. The setting follows the publication

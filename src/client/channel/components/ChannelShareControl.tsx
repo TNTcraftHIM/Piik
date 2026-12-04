@@ -8,8 +8,8 @@ import { defaultIndexedTracks, type WatchOffer } from "../watch-plan";
 import { indexedMediaSelection } from "../watch-indexed-source";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CaptureSourcePicker, RenderEndpointSelect, type NativeSourceList } from "../../components/living/CaptureSourcePicker";
-import { Btn, Chip, SwitchItem } from "../../components/living/primitives";
-import { NumberControl } from "../../components/living/NumberControl";
+import { Btn, SwitchItem } from "../../components/living/primitives";
+import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { LiveAudioExclusion } from "../../components/living/AudioExclusionSelect";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { useCopy } from "../../ui/copy";
@@ -30,7 +30,7 @@ import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDi
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import { ChannelAction } from "./ChannelAction";
 import { can, sharableWatchURL, type ChannelPublication } from "../protocol";
-import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, U32_MAX, MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
+import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
 import "./channel-share-control.css";
 import "./channel-interface-control.css";
 import { CaptureSourceCard } from "../../components/living/CaptureSourceCard";
@@ -39,30 +39,18 @@ import { BrandLoader } from "../../components/living/BrandMark";
 import { Tooltip } from "../../components/living/Tooltip";
 
 function ScreenDirectLimit({ sharing, channel, roomLimit, disabled }: {
-  sharing: Extract<ChannelPublication, { kind: "screen" }>; channel: ChannelController; roomLimit: number; disabled: boolean;
+  sharing: Extract<ChannelPublication, { kind: "screen" }>; channel: ChannelController; roomLimit: number | null; disabled: boolean;
 }) {
   const { t } = useCopy();
   const { error, run } = useSettingsAction();
   const pending = channel.pending.has(`direct-limit:${sharing.id}`);
   const label = t("screen.directLimit");
-  const roomDefault = t("screen.directLimitDefault", { count: String(roomLimit) });
+  const roomDefault = t("screen.directLimitDefault", { count: roomLimit === null ? t("channel.forwarding.auto") : String(roomLimit) });
   const value = sharing.directLimit ?? null;
   const change = (limit: number | null) => { void run(() => channel.setScreenDirectLimit(sharing.id, limit)); };
   return <div aria-busy={pending}>
-    <NumberControl name="screen-direct-limit" label={label} value={value} min={1} max={U32_MAX} invalidMessage={t("room.relay.invalidCount")}
-      step={1} unit={t("room.relay.routes")} showUnit={false} placeholder={String(roomLimit)}
-      disabled={disabled || pending} onChange={change} className="c3-forwarding-limit">
-      {(input, _, reset) => <div className="c3-interface-choice">
-        <span>{label}</span>
-        <div className="c3-forwarding-value">
-          {input}
-          <Chip selected={value === null} title={roomDefault} disabled={disabled || pending} onClick={() => {
-            reset();
-            if (value !== null) change(null);
-          }}>{roomDefault}</Chip>
-        </div>
-      </div>}
-    </NumberControl>
+    <ForwardingLimit name="screen-direct-limit" label={label} value={value} min={1} resetLabel={roomDefault}
+      disabled={disabled || pending} onChange={change} />
     <p>{t("screen.directLimitHelp")}</p>
     {pending && <p role="status">{t("common.loading")}</p>}
     <ChannelSettingsError error={error} />

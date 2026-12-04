@@ -1470,7 +1470,7 @@ fn separate_room_databases_reopen_without_overwriting_policy_or_restoring_activi
         let mut restored = StoredRoomHost::open(path).unwrap();
         assert_eq!(restored.policy().id, room);
         assert_eq!(restored.summary().name, format!("Saved {room}"));
-        assert_eq!(restored.policy().relay_capacity, 24);
+        assert_eq!(restored.policy().relay_capacity, Some(24));
         assert!(restored.policy().accepts_invite(&invitations[room]));
         let output = command(
             &mut restored,
@@ -1494,7 +1494,7 @@ fn separate_room_databases_reopen_without_overwriting_policy_or_restoring_activi
             .unwrap();
         assert!(!output.projection.views[&owner].reading);
         assert_eq!(output.projection.views[&owner].relay_override, None);
-        assert_eq!(output.projection.summary.relay_capacity, 24);
+        assert_eq!(output.projection.summary.relay_capacity, Some(24));
         assert!(output.projection.participant_session_ids.is_empty());
         assert!(output.projection.publications.is_empty());
         assert!(output.projection.flows.is_empty());
