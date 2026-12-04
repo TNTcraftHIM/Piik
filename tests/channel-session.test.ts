@@ -10212,6 +10212,53 @@ test("a Browser codec edit reports a refused output without undoing a sibling's 
   } finally { media.reset(); session.close(); }
 });
 
+test.each(["progress", "unavailable", "edit", "replace"] as const)("ordinary cold sender startup follows its binding through %s", async outcome => {
+  const { session, media, state, pc } = await setupRoomMedia(true);
+  const video = Object.assign(remoteTrack("video"), { getSettings: () => ({ width: 1920, height: 1080 }), applyConstraints: vi.fn(async () => {}) });
+  const profile = { ...QUALITY_PROFILES["1080p30"], degradationPreference: "balanced" as const };
+  try {
+    vi.useFakeTimers();
+    pc.connected();
+    state.publications = [{ audience: [], id: "screen", roomId: "first", sessionId: "a", userId: "self", kind: "screen",
+      source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(profile), paused: false }];
+    state.pairs[0].outgoing = [{ id: "flow", publicationId: "screen", selected: true, inputFlowId: null }];
+    media.setLocal("screen", remoteStream("source", [video]), profile);
+    media.update("a", state);
+    const sender = pc.senders[0];
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
+    let count: number | undefined = 1;
+    const report = vi.fn(async () => new Map(["q", "h"].map(id => [id, { type: "outbound-rtp", kind: "video", framesEncoded: count }])));
+    Object.assign(sender, { getStats: report });
+    media.signal("pair", { exchangeId: "established", description: { type: "offer", sdp: "offer" } });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(report).toHaveBeenCalledOnce();
+    expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
+    if (outcome === "edit") await media.configureLocal("screen", { ...profile, degradationPreference: "maintain-framerate" });
+    if (outcome === "replace") media.setLocal("screen", remoteStream("next", [remoteTrack("video")]), profile);
+    if (outcome === "progress") {
+      // Direction renegotiation keeps the same sender, track and startup observation.
+      const transceiver = pc.getTransceivers().find(tx => tx.sender === sender)!;
+      for (const direction of ["recvonly", "sendrecv"] as const) {
+        transceiver.direction = direction;
+        media.signal("pair", { exchangeId: direction, description: { type: "offer", sdp: "offer" } });
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      // Cold VP8 capture stayed on one frame through 1.51 s and reached five at 3.66 s.
+      for (const frames of [1, 1, 2, 3, 3, 4]) {
+        count = frames;
+        await vi.advanceTimersByTimeAsync(500);
+        expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
+      }
+      count = 5;
+    }
+    if (outcome === "unavailable") count = undefined;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sender.getParameters().degradationPreference).toBe(outcome === "edit" ? "maintain-framerate" : "balanced");
+    expect(report).toHaveBeenCalledTimes(outcome === "progress" ? 8 : outcome === "unavailable" ? 2 : 1);
+  } finally { media.reset(); session.close(); vi.useRealTimers(); }
+});
+
 test("live picture settings apply to the same capture and senders, and a refused sender restores the old profile", async () => {
   const { session, media, state, sent, pc } = await setupRoomMedia(true);
   const video = Object.assign(remoteTrack("video"), {
@@ -10226,7 +10273,7 @@ test("live picture settings apply to the same capture and senders, and a refused
     media.setLocal("screen", remoteStream("source", [video, audio]), profile);
     media.update("a", state);
     const [sender, audioSender] = pc.senders;
-    await vi.waitFor(() => expect(sender.getParameters().degradationPreference).toBe(profile.degradationPreference));
+    await vi.waitFor(() => expect(sender.getParameters().degradationPreference).toBe("maintain-resolution"));
     const next = QUALITY_PROFILES["1080p60"];
     await media.configureLocal("screen", next);
     expect(video.applyConstraints).toHaveBeenLastCalledWith({ width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 60, max: 60 } });
@@ -10270,7 +10317,7 @@ test.each([false, true])("source replacement rescales the retained video sender 
   try {
     publish(track(1920, 1080));
     const sender = pc.senders[0], binding = sender.stream;
-    await vi.waitFor(() => expect(sender.getParameters().degradationPreference).toBe(profile.degradationPreference));
+    await vi.waitFor(() => expect(sender.getParameters().degradationPreference).toBe("maintain-resolution"));
     const parameters = sender.getParameters();
     expect(parameters.encodings.map(encoding => encoding.rid)).toEqual(layered ? ["q", "h"] : [undefined]);
     parameters.encodings.forEach((encoding, index) => { encoding.active = index % 2 === 1; });

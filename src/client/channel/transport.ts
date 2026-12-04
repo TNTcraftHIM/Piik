@@ -11,12 +11,14 @@ import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
 import { applyVideoCodecPreference, matchesVideoCodec, switchableCodecPreferences, normalizeVideoOfferSdp, type BrowserVideoCodec, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import type { ChannelPublication, ChannelSignal } from "./protocol";
 import { DEFAULT_ROOM_VOICE_BITRATE } from "../../shared/core-limits";
-import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
+import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
 import { BrowserEncodingOutput, supportsBrowserEncoding } from "../media/browser-encoding-output";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../media/browser-encoding-pool";
 import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "../media/sender-video-track";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 
+// Bound observation work while the binding waits for its first encoded frames.
+const STARTUP_FRAME_SAMPLE_MS = 500;
 const INPUT_SEND_BUFFER_BYTES = 8192;
 const DATA_SEND_BUFFER_BYTES = 65536;
 
@@ -40,6 +42,7 @@ interface SenderBinding {
   lifetime: AbortController;
   encoded?: BrowserEncodingOutput;
   pooled?: BrowserPooledSender | null;
+  startup?: { controller: AbortController; observing: boolean };
 }
 
 interface OutgoingBinding {
@@ -419,6 +422,7 @@ export class ChannelTransport {
         output.profile = profile;
         const owner = output;
         for (const sender of owner.senders) if (sender.source.kind === "video") {
+          sender.startup?.controller.abort();
           this.enqueue(() => this.applyVideoProfile(id, owner, sender, profile));
         }
       }
@@ -427,6 +431,10 @@ export class ChannelTransport {
         const owner = output;
         for (const sender of owner.senders) {
           if (sender.sender.track && sender.sender.track !== sender.source) sender.sender.track.enabled = !paused;
+          if (paused && sender.startup && !sender.startup.controller.signal.aborted) {
+            sender.startup.controller.abort();
+            if (owner.profile) this.enqueue(() => this.applyVideoProfile(id, owner, sender, owner.profile!));
+          }
           sender.encoded?.setPaused(paused);
           sender.pooled?.setPaused(paused);
           this.enqueue(() => this.applyPaused(id, owner, sender));
@@ -573,6 +581,7 @@ export class ChannelTransport {
       if (!this.ownsSender(id, owner, binding)) return;
       const pooled = binding.pooled;
       binding.pooled = undefined;
+      binding.startup?.controller.abort();
       binding.source = source;
       retained = true;
       pooled?.dispose();
@@ -696,6 +705,11 @@ export class ChannelTransport {
         binding.encoded.setPaused(owner.paused);
         this.attachPool(id, owner, binding);
       }
+      if (!reused && video && profile && !owner.paused && !binding.encoded && needsStartupVideoProfile(profile)) {
+        const cold = binding;
+        cold.startup = { controller: new AbortController(), observing: false };
+        this.enqueue(() => this.applyVideoProfile(id, owner, cold, profile));
+      }
       return binding;
     } catch (error) {
       if (binding) this.removeSender(binding);
@@ -794,13 +808,56 @@ export class ChannelTransport {
         if (current()) console.warn("Channel source quality parameters could not be applied", { flowId: id }, error);
       });
       const applied = await waitForConnectionOperation(binding.lifetime.signal,
-        () => configureVideoSender(sender, profile, binding.pooled?.carrierScale()));
+        () => configureVideoSender(sender, profile, binding.pooled?.carrierScale(), !!binding.startup && !binding.startup.controller.signal.aborted));
       if (current() && applied.mismatches.length) {
         console.warn("Channel source quality parameters were not fully applied", { flowId: id, parameters: applied.mismatches });
       }
     } catch (error) {
       if (current()) console.warn("Channel source quality parameters could not be applied", { flowId: id }, error);
     }
+  }
+
+  private observeStartup(id: string, owner: OutgoingBinding, binding: SenderBinding, startup: AbortController): void {
+    // Only the first confirmed send starts this observation, even across renegotiation.
+    let timer: ReturnType<typeof setTimeout>;
+    startup.signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      binding.source.removeEventListener("ended", ended);
+      track?.removeEventListener("ended", ended);
+    }, { once: true });
+    const track = binding.sender.track;
+    const ended = () => startup.abort();
+    binding.source.addEventListener("ended", ended, { once: true });
+    track?.addEventListener("ended", ended, { once: true });
+    if (binding.source.readyState === "ended" || track?.readyState === "ended") { startup.abort(); return; }
+    const sample = async () => {
+      if (startup.signal.aborted) return;
+      let frames: number | undefined;
+      try {
+        const report = await waitForConnectionOperation(startup.signal, () => binding.sender.getStats());
+        report.forEach(row => {
+          if (row.type === "outbound-rtp" && row.kind === "video" && Number.isFinite(row.framesEncoded))
+            frames = Math.max(frames ?? 0, row.framesEncoded);
+        });
+      } catch { if (startup.signal.aborted) return; }
+      if (frames !== undefined && frames < STARTUP_VIDEO_ENCODED_FRAMES) {
+        timer = setTimeout(sample, STARTUP_FRAME_SAMPLE_MS);
+        return;
+      }
+      // An unavailable counter cannot establish startup progress.
+      void this.senderOperation(async () => {
+        if (startup.signal.aborted || !this.ownsSender(id, owner, binding)) return;
+        startup.abort();
+        if (owner.profile) await this.applyVideoProfile(id, owner, binding, owner.profile);
+      });
+    };
+    const connected = () => {
+      if (this.pc.connectionState !== "connected") return;
+      this.pc.removeEventListener("connectionstatechange", connected);
+      timer = setTimeout(sample, STARTUP_FRAME_SAMPLE_MS);
+    };
+    this.pc.addEventListener("connectionstatechange", connected, { signal: startup.signal });
+    connected();
   }
 
   /** An explicit source edit shares the negotiation queue, but cannot fail the pair. */
@@ -817,6 +874,7 @@ export class ChannelTransport {
     return this.senderOperation(async () => {
       if (this.closed || !owner || this.sending.get(id) !== owner || owner.failed) return;
       for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
+        binding.startup?.controller.abort();
         const applied = await waitForConnectionOperation(binding.lifetime.signal,
           () => configureVideoSender(binding.sender, profile, binding.pooled?.carrierScale()));
         if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
@@ -856,6 +914,7 @@ export class ChannelTransport {
 
   private removeSender(binding: SenderBinding): void {
     const { sender, encoded, pooled } = binding;
+    binding.startup?.controller.abort();
     binding.lifetime.abort();
     encoded?.setPaused(true);
     binding.pooled = undefined;
@@ -930,7 +989,13 @@ export class ChannelTransport {
         });
       }
       if (sender.source.kind === "audio") this.enqueue(() => this.applyAudioBitrate(id, owner, sender));
-      if (sender.source.kind === "video" && owner.profile) this.enqueue(() => this.applyVideoProfile(id, owner, sender, owner.profile!));
+      if (sender.source.kind === "video" && owner.profile) {
+        this.enqueue(() => this.applyVideoProfile(id, owner, sender, owner.profile!));
+        if (sender.startup && !sender.startup.controller.signal.aborted && !sender.startup.observing) {
+          sender.startup.observing = true;
+          this.observeStartup(id, owner, sender, sender.startup.controller);
+        }
+      }
       this.enqueue(() => this.applyPaused(id, owner, sender));
     }
   }
