@@ -136,15 +136,13 @@ export async function checkReleaseUpdate(
     signal?: AbortSignal;
     timeoutMs?: number;
     packageTarget?: string;
-    release?: ReleaseIdentity;
   } = {},
 ): Promise<ReleaseUpdateNotice | null> {
   if (!normalizeVersion(current.version) && !normalizeReleaseRevision(current.revision)) return null;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const sources = [
-    { url: options.apiURL ?? (options.release ? DEFAULT_RELEASE_API_URL.replace(/latest$/, `tags/${encodeURIComponent(options.release.version)}`) : DEFAULT_RELEASE_API_URL), mirror: false },
-    { url: options.mirrorAPIURL ?? (options.apiURL ? undefined : options.release
-      ? `${MIRROR_RELEASE_API_URL}/tags/${encodeURIComponent(options.release.version)}` : MIRROR_RELEASE_API_URL), mirror: true },
+    { url: options.apiURL ?? DEFAULT_RELEASE_API_URL, mirror: false },
+    { url: options.mirrorAPIURL ?? (options.apiURL ? undefined : MIRROR_RELEASE_API_URL), mirror: true },
   ];
   let failure: unknown;
   for (const source of sources) {
@@ -158,7 +156,7 @@ export async function checkReleaseUpdate(
       let latest: PublishedRelease | null = null;
       // Bound both time and pages. Never treat a truncated mirror list as latest.
       for (let page = 1; page <= 10; page++) {
-        if (source.mirror && !options.release) {
+        if (source.mirror) {
           endpoint.searchParams.set("per_page", "100");
           endpoint.searchParams.set("page", String(page));
           endpoint.searchParams.set("direction", "desc");
@@ -169,12 +167,12 @@ export async function checkReleaseUpdate(
             { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
         });
         const data = await readReleaseMetadata(response);
-        if (!source.mirror || options.release) {
-          latest = source.mirror ? parseMirrorReleaseMetadata(data, options.packageTarget) : parseReleaseMetadata(data, options.packageTarget);
-          if (latest && (!options.release || latest.version === options.release.version && latest.revision === options.release.revision)) return releaseUpdateNotice(current, latest);
-          break;
+        if (!source.mirror) {
+          const release = parseReleaseMetadata(data, options.packageTarget);
+          if (!release) throw new Error("Invalid release metadata");
+          return releaseUpdateNotice(current, release);
         }
-        if (!Array.isArray(data) || data.length > 100) break;
+        if (!Array.isArray(data) || data.length > 100) throw new Error("Invalid release list");
         for (const value of data) {
           const candidate = parseMirrorReleaseMetadata(value, options.packageTarget);
           if (candidate && (!latest || compare(candidate.version, latest.version) > 0)) latest = candidate;

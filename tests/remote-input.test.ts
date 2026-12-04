@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { RemoteInputSession } from "../src/client/remote-control/input-session";
 import { picturePoint, rotatePicturePoint, rotatePictureDelta, type VideoRotation } from "../src/client/media/video-geometry";
 import { INPUT_FRAME_BYTES } from "../src/shared/core-limits";
-import { inputFrameFits, matchesRemoteShortcut, remoteInputStateSchema, remoteTextFits } from "../src/client/remote-control/protocol";
+import { remoteTextAvailable, remoteGamepadAvailable, inputFrameFits, matchesRemoteShortcut, remoteInputStateSchema, remoteTextFits } from "../src/client/remote-control/protocol";
 import { RemoteGamepad } from "../src/client/remote-control/gamepad";
 import { EncryptedInput } from "../src/client/remote-control/input-route";
 
@@ -569,4 +569,14 @@ it("exchanges sync and ready packets with the Native input cipher", async () => 
   // Captured from Native Cipher::seal with the same synthetic key and epoch.
   channel.receive(fixture.reply);
   expect(remoteInputStateSchema.parse(JSON.parse(await message))).toMatchObject(fixture.state);
+});
+
+it("unknown capabilities do not hide known controls or admit invalid state", () => {
+  const state = {state: "ready", mode: "ask", platform: "windows"};
+  const capabilities = [...Array.from({length: 17}, (_, i) => "future-" + i), "a".repeat(40), "text"];
+  expect(inputFrameFits(JSON.stringify({...state, capabilities}))).toBe(true);
+  const parsed = remoteInputStateSchema.parse({...state, capabilities});
+  expect(remoteTextAvailable(parsed)).toBe(true);
+  expect(remoteGamepadAvailable(parsed)).toBe(false);
+  for (const wrong of [false, [""], [1]]) expect(remoteInputStateSchema.safeParse({...state, capabilities: wrong}).success).toBe(false);
 });
