@@ -45,8 +45,13 @@ export function NumberControl({ value, min, max, step, stepCount = 1, unit, show
       aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
       onInput={() => setInvalid(false)}
       onKeyDown={event => {
-        if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
-            (event.key !== "Enter" && event.key !== "Escape")) return;
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (stepCount !== 1 && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+          event.preventDefault();
+          adjust(event.key === "ArrowUp" ? 1 : -1);
+          return;
+        }
+        if (event.key !== "Enter" && event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
         if (event.key === "Escape" && event.repeat) return;
