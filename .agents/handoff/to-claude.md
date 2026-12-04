@@ -126,12 +126,14 @@ useful failure-path test cleanup, but not a demonstrated product defect.
 
 The new Core/WASM bundle at `0720ad836` passed matching Web checks. A local
 AV1/H264 experiment proves a second AV1 viewer reuses the existing worker and
-all three receivers decode independently. A follow-up finds a requested
-recovery AU in MFT output but not either sender's packetization record. The
-likely boundary is each output's two-frame queue clearing a pending keyframe
-under SDK backpressure; the exact overflow is not instrumented yet. No queue
-capacity or encoding policy has changed. This is kept separate from your
-automatic-codec design work.
+all three receivers decode independently. The latest controlled PLI also reaches
+both AV1 receivers: input PTS, unique encoded AU, actual wire identities and
+cold-decoded suffix match. Instrumented output overflow did discard other
+keyframes, but not that target. An earlier target was absent before packetization
+without overflow instrumentation, so its exact cause remains unproved. The
+experiment supplies the initial two-codec set; no automatic-codec, queue-capacity
+or encoding policy has changed. The useful boundary is recorded in the existing
+encoder-pool research, separately from your automatic-codec design work.
 
 The MPD URL parse repetition is real but stays: Core validates the string
 recipe; Native deduplicates strings and builds its URL-based reader. No measured

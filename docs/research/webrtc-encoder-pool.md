@@ -125,6 +125,17 @@ independent libaom decoder with unchanged timestamps, at 5.884 Mbps for a
 6 Mbps request. This proves that hardware configuration, not product codec
 admission, mixed-capability forwarding, end-to-end latency or codec efficiency.
 
+A follow-up with generated GPU frames supplied one AV1 and one H264 encoding
+to three RTC receivers. The second AV1 receiver reused the existing Video and
+worker through normal demand reconciliation; all three independently decoded
+their streams. One controlled PLI was traced through its forced input PTS,
+encoded AU, both AV1 outputs' actual RTP identities and receiver markers.
+Both receivers cold-decoded from that AU and matched the full-stream suffix.
+The experiment supplied the initial two-codec representation set; it does not
+establish automatic codec creation, different-budget reuse or field-network
+recovery. Per-output queue overflow was observed separately, including discarded
+keyframes, and still needs a backpressure policy justified by delivered media.
+
 ### Rust Worker Cadence Control
 
 The Rust Windows worker with owned 640 × 360 textures, H264 at 4 Mbps and a
