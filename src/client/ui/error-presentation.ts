@@ -51,6 +51,7 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["file_transfer_interrupted"], "channel.attachment.transferInterrupted"],
   [["file_storage_full"], "channel.attachment.storageFull"],
   [["file_storage_unavailable"], "channel.attachment.storageUnavailable"],
+  [["saved_receipt_not_stored"], "channel.attachment.savedReceiptNotStored"],
   [["saved_copy_missing"], "channel.attachment.savedCopyMissing"],
   [["reveal_saved_copy_failed"], "channel.attachment.revealSavedFailed"],
   [["download_failed"], "channel.attachment.saveFailed"],

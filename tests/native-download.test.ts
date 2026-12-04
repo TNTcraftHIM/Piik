@@ -345,7 +345,8 @@ test("a saved download reports a receipt storage failure and stays revealable in
   const f = fixture(), files = new ChannelAttachments(async () => {}, noDelivery);
   const key = { roomId: "room", messageSeq: 1, attachmentId: "item" };
   const file = { id: key.attachmentId, name: "mine.txt", size: 4, mediaType: "text/plain", sha256: "a".repeat(64) };
-  Object.assign(f.view, { piikRevealDownload: vi.fn() });
+  const reveal = vi.fn(async () => "revealed" as const);
+  Object.assign(f.view, { piikRevealDownload: reveal });
   vi.spyOn(FileStore.prototype, "receipts").mockResolvedValue([]);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   vi.spyOn(FileStore.prototype, "saveReceipt").mockRejectedValue(new DOMException("", "QuotaExceededError"));
@@ -353,9 +354,11 @@ test("a saved download reports a receipt storage failure and stays revealable in
   try {
     files.update("session", { domainId: "domain", userId: "reader" }, [], [{ id: key.roomId, can: ["read"] }] as ChannelRoom[]);
     await files.download(key, file);
-    f.report(f.clicked[0].href, { status: "saved", receipt: "a2ba9eea-8aa4-4ce9-97f2-3ff030242412" });
-    await vi.waitFor(() => expect(files.status(key)).toMatchObject({ outcome: "saved", error: "file_storage_full" }));
-    expect(files.hasSavedCopy(key, file)).toBe(true);
+    const receipt = "a2ba9eea-8aa4-4ce9-97f2-3ff030242412";
+    f.report(f.clicked[0].href, { status: "saved", receipt });
+    await vi.waitFor(() => expect(files.status(key)).toMatchObject({ outcome: "saved", error: "saved_receipt_not_stored" }));
+    await files.revealSavedCopy(key, file, { ownerDocument: f.document } as Element);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(receipt);
   } finally { files.reset(); }
 });
 
