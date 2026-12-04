@@ -6,11 +6,12 @@ MPD. The approved page owns the input and opaque choice IDs. Public
 Piik maps the selected resources to IDs and serializes the selected manifest.
 
 Manual selection keeps the chosen video and audio tracks. Automatic selection
-also offers equivalent representations from the same adaptation group in every
-Period, within the chosen video's dimensions, for each viewer to select a
-compatible encoding. If the expanded projection exceeds the existing manifest
-or resource allowance, it discards that attempt and projects the original
-selection once. Cancellation and other failures keep their normal outcome.
+favors a widely decoded video codec the sharer's browser can play, then picture
+size and bandwidth. Each viewer can select from all equivalent representations
+in the same adaptation group across every Period. If the expanded projection
+exceeds the existing manifest or resource allowance, it discards that attempt
+and projects the original selection once. Cancellation and other failures keep
+their normal outcome.
 
 Each operation runs the fixed resolver bundle in a short-lived `rquickjs`
 context. The only host function resolves URLs through Rust's `url` crate.

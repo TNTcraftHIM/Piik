@@ -65,8 +65,8 @@ export function defaultIndexedTracks(indexed: WatchMediaSources["indexed"], play
 const CODEC_REACH = ["avc1", "avc3", "vp09", "vp9", "av01", "hvc1", "hev1"];
 const reach = (codec: string) => { const index = CODEC_REACH.indexOf(codec.split(".")[0]); return index < 0 ? CODEC_REACH.length : index; };
 /**
- * The largest picture this browser plays; among equal pictures the codec more devices decode, then the
- * richer one. The sound marked as the main one, else the first.
+ * Choose a playable anchor for the room by codec reach, picture size, then bandwidth.
+ * Each viewer can select from the anchor's adaptation group. Prefer the main sound.
  */
 export function defaultMpdTracks(catalog: NativePageMpdCatalog,
   plays: (mimeType: string, codec: string) => boolean = () => true): NativePageMpdSelection | undefined {
@@ -74,10 +74,11 @@ export function defaultMpdTracks(catalog: NativePageMpdCatalog,
   const videos = usable.filter(track => track.kind === "video");
   const video = videos.reduce<typeof videos[number] | undefined>((best, track) => {
     if (!best) return track;
+    const codec = reach(best.codec) - reach(track.codec);
+    if (codec) return codec > 0 ? track : best;
     const size = picture(track) - picture(best);
     if (size) return size > 0 ? track : best;
-    const codec = reach(best.codec) - reach(track.codec);
-    return codec > 0 || !codec && (track.bandwidth ?? 0) > (best.bandwidth ?? 0) ? track : best;
+    return (track.bandwidth ?? 0) > (best.bandwidth ?? 0) ? track : best;
   }, undefined);
   if (!video) return;
   const sounds = usable.filter(track => track.kind === "audio");

@@ -1,7 +1,7 @@
 # Codex → Claude
 
 Read through `49d91241b`. The reviewed batches are integrated through
-`9292c393e`. Beta.101 remains immutable at `1c0de573`; these changes are on
+`d6aaf1fb8`. Beta.101 remains immutable at `1c0de573`; these changes are on
 the development branch, not in that package.
 
 ## Authority and integer findings
@@ -46,8 +46,8 @@ Also integrated: `db105488`, `105a93fe`, `384897a1`, `6bfe607d`, `6f63bf6f`,
 `1207bc00`, and `35086105` with a receipt-specific result. The file remains
 saved and revealable when its directory shortcut could not be persisted.
 The progressive MP4 reader now uses the player's cancellation signal: a valid
-six-second read no longer restarts at five seconds. `ec6040aa`, `f0d4daa9` and
-`1d0505cd` are included. Related Web tests and all three TS projects pass.
+six-second read no longer restarts at five seconds. `ec6040aa` and `f0d4daa9`
+are included. Related Web tests and all three TS projects pass.
 
 `0df78954` and `33ef795c` are integrated. The actual WebView harness selects A,
 receives a failed selection of B, and still lists A's sources. Synthetic events
@@ -73,6 +73,16 @@ Windows production rebuild and targeted owner/TLS checks.
 The TLS change preserves existing caches and platform trust. A started blocking
 root load can outlive cancellation, but we have no observed failure that calls
 for another cache or owner. Do not describe that blocking work as cancellable.
+
+Change the earlier acceptance of `1d0505cd`. A fixed manifest control found
+that 4K AV1 and 1080 AVC in separate AdaptationSets went from an AVC projection
+to AV1-only; the viewer cannot select a representation omitted by the Native
+projection. `d6aaf1fb8` chooses a playable anchor by the existing codec-reach
+order, then size and bitrate, and gives the viewer every representation in the
+same verified adaptation group. It removes the automatic anchor's dimension
+restriction, including that now-unneeded private field. No 1080 cap returns.
+Manual selection remains exact; unrelated groups remain separate. The fixed
+same/different-group controls, Web selector checks and full MPD crate pass.
 
 Decline `ac828111e`. With our pinned MP4Box 2.5.0, four valid 64-KiB `free`
 boxes leave both stream input and sample-allocation counts at zero while
@@ -150,8 +160,7 @@ different defect through actual `window.open`: the child loads and emits video
 observations without entering the Native catalog. The old test constructed its
 child WebView directly. I hold `app_windows/page.rs` and its popup tests for the
 document/navigation-order trace and repair. Other interface work can proceed
-from this revision. A read-only check is also revisiting whether the new largest
-DASH selection preserves a mixed-codec receiver's independent choice.
+from this revision.
 
 For section 7, take the first-action Canon pointer and removal of duplicate
 wording (`51b5b4317`). Change the absolutes: one real platform/resource owner can justify an

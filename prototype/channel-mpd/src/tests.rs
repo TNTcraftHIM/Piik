@@ -196,15 +196,14 @@ fn automatic_tracks_keep_equivalent_representations_in_every_period() -> Result<
     let video = id("avc");
     let audio = id("aac");
     let selected = doc.select_tracks(video, Some(audio), true)?;
-    assert_eq!(selected, vec![video, id("av1"), audio, id("opus")]);
-    let unknown = id("unknown");
-    assert_eq!(doc.select_tracks(unknown, None, true)?, [unknown]);
+    let pictures = [video, id("av1"), id("grows"), id("unknown"), id("wide"), id("hd")];
+    assert_eq!(selected, [&pictures[..], &[audio, id("opus")]].concat());
     let (_, manifest) = doc.project_selected(&selected, Arc::new(|| false), bindings)?;
-    assert_eq!(manifest.matches("<Representation ").count(), 8);
+    assert_eq!(manifest.matches("<Representation ").count(), selected.len() * 2);
     assert!(manifest.contains("av01.0.08M.08") && manifest.contains("opus"));
     assert_eq!(doc.select_tracks(video, Some(audio), false)?, [video, audio]);
     assert_eq!(doc.select_tracks(video, None, false)?, [video]);
-    assert_eq!(doc.select_tracks(video, None, true)?, [video, id("av1")]);
+    assert_eq!(doc.select_tracks(video, None, true)?, pictures);
     Ok(())
 }
 
