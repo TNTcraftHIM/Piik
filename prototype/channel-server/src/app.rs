@@ -1928,13 +1928,9 @@ async fn connection(
                         let request_id = request.id.clone();
                         operations.push(async move {
                             let work = async {
-                                let response = session::request(commands.reserve().await, |result| {
+                                let result = session::request(commands.reserve().await, |result| {
                                     HostCommand::RelayCapacity { request: relay, result }
-                                });
-                                let result = timeout(IO_TIMEOUT, response)
-                                    .await
-                                    .map_err(|_| anyhow!("request_timeout"))??
-                                    .map_err(anyhow::Error::msg)?;
+                                }).await?.map_err(anyhow::Error::msg)?;
                                 serde_json::to_value(result).map_err(anyhow::Error::from)
                             }.await;
                             control_reply(request_id, work)
@@ -1950,13 +1946,10 @@ async fn connection(
                         } else {
                             let commands = host.clone();
                             let work = async move {
-                                let measured = timeout(IO_TIMEOUT, async {
-                                    let measured = session::request(commands.reserve().await, |result| {
-                                        HostCommand::ConnectionMetrics { room_id, publication_id, result }
-                                    }).await?.map_err(anyhow::Error::msg)?;
-                                    Ok::<_, anyhow::Error>(serde_json::to_value(measured)?)
-                                }).await;
-                                measured.unwrap_or_else(|_| Err(anyhow!("request_timeout")))
+                                let measured = session::request(commands.reserve().await, |result| {
+                                    HostCommand::ConnectionMetrics { room_id, publication_id, result }
+                                }).await?.map_err(anyhow::Error::msg)?;
+                                Ok(serde_json::to_value(measured)?)
                             };
                             metrics = Some(PendingReply {
                                 id: request.id,
