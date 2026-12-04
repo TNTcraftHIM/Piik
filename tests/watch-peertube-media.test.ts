@@ -20,7 +20,7 @@ function fixture(suspendWhenHidden = false) {
 }
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-test("close retires a slow metadata fetch even when its response arrives later", async () => {
+test.each(["close", "deadline"])("%s retires a metadata fetch even when its response arrives later", async reason => {
   const { media, element } = fixture();
   let deliver!: (response: Response) => void;
   const response = new Promise<Response>(resolve => { deliver = resolve; });
@@ -30,9 +30,7 @@ test("close retires a slow metadata fetch even when its response arrives later",
   media.listen(event => events.push(event));
   media.presentation.setVisible(true);
   const readiness = expect(media.ready(new AbortController().signal)).rejects.toThrow();
-  await vi.advanceTimersByTimeAsync(20000);
-  expect(signal.aborted).toBe(false);
-  media.close();
+  if (reason === "close") media.close(); else await vi.runAllTimersAsync();
   await readiness;
   expect(signal.aborted).toBe(true);
   deliver(metadata());
@@ -102,6 +100,26 @@ test("closing pending commands rejects with AbortError and retires their replies
   expect(events).toEqual(["visibility-resumed","closed"]);
   expect(vi.getTimerCount()).toBe(0);
 });
+test("a slow metadata lookup leaves the handshake its whole window", async () => {
+  const { media, frame } = fixture();
+  let deliver!: (response: Response) => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>(resolve => { deliver = resolve; }));
+  const events: string[] = [];
+  media.listen(event => events.push(event));
+  media.presentation.setVisible(true);
+  await vi.advanceTimersByTimeAsync(15000);
+  deliver(metadata());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(frame.src).not.toBe("");
+  await vi.advanceTimersByTimeAsync(15000);
+  expect(events).not.toContain("error");
+  expect(frame.remove).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(events).toContain("error");
+  media.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 test.each(["event", "reply", "silent"] as const)("PeerTube handshake uses its startup deadline with %s", async result => {
   const { media, frame, packet } = fixture();
   vi.stubGlobal("fetch", async () => metadata());
