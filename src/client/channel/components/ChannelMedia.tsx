@@ -497,12 +497,12 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   return <span key={stage.step} className="c3-screen-stage-caption">{label}{stage.udpPreparation && <><br /><small>{t(udpPreparationCopy[stage.udpPreparation])}</small></>}{slow && !stage.udpPreparation && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
 }
 
-export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, waitingGame = false, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, buffering, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {
+export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, waitingGame = false, waitRetry = false, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, buffering, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {
   /** The selected stream; a remote picture may have only an unselected candidate for a moment. */
   stream?: MediaStream; owned: boolean; localSource: boolean; label: string; inputs?: readonly ChannelScreenInput[];
   presentation?: "full" | "thumbnail" | "background"; sourcePaused?: boolean; stage?: ScreenStageStatus;
   /** The wait for this picture's first frame shows the waiting game's figure. */
-  waitingGame?: boolean;
+  waitingGame?: boolean; waitRetry?: boolean;
   input?: InputTransport;
   buffering?: PlaybackSettingsProps["buffering"];
   onRetryPicture?(): void; retryAvailable?: boolean;
@@ -631,7 +631,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
     const binding = consumers.current.get(selected.stream);
     if (!binding) return;
     const swapping = !shown(selected);
-    if (swapping && !binding.composited) return;
+    if (displayed && swapping && !binding.composited) return;
     // Only remote playback owns a listening output, even when the video stays.
     if (ref.current !== binding.element || Boolean(output.current) !== !localSource) {
       const previous = ref.current, listening = output.current;
@@ -712,8 +712,8 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   // A held frame is a picture: its status stays a line over it.
   const comic = !interactive || ready || held || failure ? undefined
     : sourcePaused ? "host-paused" : stage && screenStageComic(stage);
-  const game = waitingGame && !blocked && !sourcePaused && !held && !ready && !failure && (!activeVideo || !paused);
-  return <div className="c3-video c3-mini-player" data-tooltip-player data-controls-hidden={visibility.hidden} data-thumbnail={thumbnail || undefined} inert={presentation === "background"}>
+  const game = waitingGame && !blocked && !sourcePaused && !held && !ready && !failure;
+  return <div className="c3-video c3-mini-player" data-tooltip-player data-screen-wait={game || undefined} data-controls-hidden={visibility.hidden} data-thumbnail={thumbnail || undefined} inert={presentation === "background"}>
     {rendered.map(input => <ChannelVideoInput key={`${input.flowId}:${input.stream.id}`} input={input} visible={shown(input)} held={held && shown(input)}
       negotiatedFlowId={"localDisplayKey" in input ? undefined : input.flowId}
       interactive={interactive} label={label} fit={pictureFit} rotation={pictureRotation} register={register} frame={frame} issue={issue} playing={playing} fullscreen={fullscreenToggle} />)}
@@ -721,9 +721,11 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
     {browserUpdateRequired ? <div className="c3-mini-message"><PictureFailure error="browser_update_required" /></div>
       : (sourcePaused || !blocked && (waitingForFrame || failure)) && <div className="c3-mini-message" data-source-paused={sourcePaused || undefined}>
       {game && <WaitingGame canStart={screenStageHoldsGame(stage)}>{comic && <PictureComic kind={comic} />}</WaitingGame>}
-      {(sourcePaused || waitingForFrame) && <span className="c3-frame-wait" role="status">
+      {(sourcePaused || waitingForFrame) && <div className={game ? "c3-screen-wait-status" : "c3-screen-wait-status is-static"}><span className="c3-frame-wait" role="status">
         {!game && <>{comic && <PictureComic kind={comic} />}{sourcePaused ? <Glyph name="pause" size={24} /> : <BrandMark size={32} motion="loop" />}</>}
-        {sourcePaused ? t("host.pauseNotice") : stage && stage.step !== "ready" ? <ScreenStageCaption stage={stage} /> : t("screen.waitingPicture")}</span>}
+        {sourcePaused ? t("host.pauseNotice") : stage && stage.step !== "ready" ? <ScreenStageCaption stage={stage} /> : t("screen.waitingPicture")}</span>
+      {game && waitRetry && onRetryPicture && <Btn icon="refresh" size="compact" quiet
+        title="screen.retryPicture" cap="screen.retryPicture" disabled={!retryAvailable} onClick={onRetryPicture} />}</div>}
       {failure && <PictureFailure error={failure} onDismiss={clearFailure} />}
     </div>}
     {blocked && !sourcePaused && <div className="c3-mini-message"><Btn icon="play" title="playback.play" cap="playback.play"

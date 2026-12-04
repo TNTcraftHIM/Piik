@@ -87,7 +87,7 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
       const role = index === sourceBrowser ? 'source' : index === viewerBrowser ? 'viewer' : 'relay';
       await f.action(index, `updateProfile({name:${JSON.stringify('Owned ' + role)},avatar:null})`);
       await f.until('Native room available', () => f.view(index), (value: any) => value.state.channel.rooms.some((entry: any) => entry.id === room && entry.available));
-      await browser(index, 'click', '.c3-room-link[aria-label="Kernel room"]');
+      await browser(index, 'find', 'role', 'button', 'click', '--name', 'Kernel room', '--exact');
     }
     for (const index of indices) await f.action(index, `joinVoice('${room}')`);
     result.initial = await Promise.all(indices.map(index => f.view(index)));

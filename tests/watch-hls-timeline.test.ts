@@ -123,3 +123,30 @@ test("EXT-X-GAP keeps program time but excludes missing media at either edge and
     expect(timeline.read(video)!.position).toBeCloseTo(epoch + offset, 5);
   }
 });
+
+test("rounded EXTINF keeps playback readable and seeks use the same corrected PDT ranges", () => {
+  const details = M3U8Parser.parseLevelPlaylist([
+    "#EXTM3U", "#EXT-X-VERSION:2", "#EXT-X-TARGETDURATION:3",
+    "#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:00.000Z",
+    "#EXTINF:2,", "a.ts", "#EXTINF:2,", "b.ts",
+    "#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:03.600Z", "#EXTINF:2,", "c.ts",
+  ].join("\n"), "https://example.test/live.m3u8", 0, PlaylistLevelType.MAIN, 0, null);
+  const { hls, video } = fixture(0, epoch);
+  Object.defineProperty(hls, "latestLevelDetails", { value: details });
+  const timeline = new WatchHlsTimeline(hls, "program");
+  const [first, second, third] = details.fragments;
+  const origin = first.programDateTime! / 1000;
+  video.currentTime = 3.8;
+  expect(timeline.read(video)!.position - origin).toBeCloseTo(3.6, 5);
+  expect(timeline.localPosition(origin + 3.6)).toBe(4);
+
+  // hls.js may retain inferred PDT after its PTS update changes fragment timing.
+  first.setDuration(1.8);
+  second.setStart(1.8);
+  second.setDuration(1.8);
+  third.setStart(3.6);
+  video.currentTime = 1.9;
+  expect(second.programDateTime! / 1000 - origin).toBe(2);
+  expect(timeline.read(video)!.position - origin).toBeCloseTo(1.9, 5);
+  expect(timeline.localPosition(origin + 1.9)).toBeCloseTo(1.9, 5);
+});

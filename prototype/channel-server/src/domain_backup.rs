@@ -220,14 +220,14 @@ pub(super) async fn create_copy(
     .await
     .map_err(|cause| backup::error(StatusCode::INTERNAL_SERVER_ERROR, cause))??;
 
+    let commands = room_commands(&domain.hub.lock().unwrap())?;
+    let writer = tokio::select! {
+        biased;
+        _ = closing.wait_for(|closed| *closed) => return Err(creation_error("disconnected")),
+        slot = commands.reserve() => slot.map_err(|_| creation_error("hosting_unavailable"))?,
+    };
     let response = {
         let mut hub = domain.hub.lock().unwrap();
-        let commands = room_commands(&hub)?;
-        let writer = commands.try_reserve()
-            .map_err(|error| match error {
-                mpsc::error::TrySendError::Full(_) => creation_error("room_busy"),
-                mpsc::error::TrySendError::Closed(_) => creation_error("hosting_unavailable"),
-            })?;
         hub.authority
             .reserve_hosted_creation(&creation)
             .map_err(creation_error)?;

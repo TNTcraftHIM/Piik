@@ -297,22 +297,7 @@ pub fn install() -> Result<()> {
 /// A report of this process as it stands: the pairs' state and the history recorded since
 /// [`install`].
 pub fn snapshot() -> Snapshot {
-    let state = RECORDER.0.lock().unwrap();
-    let buffer = state.buffer.as_ref();
-    Snapshot {
-        previous_session: None,
-        #[cfg(all(feature = "capture", windows))]
-        capture_sources: state.captures.samples(),
-        started_at_ms: buffer.map(|buffer| buffer.started_at_ms),
-        evicted: buffer.map_or(0, |buffer| buffer.evicted),
-        truncated: buffer.map_or(0, |buffer| buffer.truncated),
-        retained_bytes: buffer.map_or(0, |buffer| buffer.bytes),
-        events: buffer
-            .map(|buffer| buffer.events.iter().cloned().collect())
-            .unwrap_or_default(),
-        pairs: state.pairs.snapshot(),
-        video_samples: buffer.map(|buffer| buffer.video_samples.clone()).unwrap_or_default(),
-    }
+    RECORDER.snapshot()
 }
 
 #[derive(Clone, Serialize)]
@@ -467,6 +452,25 @@ struct RecorderState {
 
 struct Recorder(Mutex<RecorderState>);
 impl Recorder {
+    fn snapshot(&self) -> Snapshot {
+        let state = self.0.lock().unwrap();
+        let buffer = state.buffer.as_ref();
+        Snapshot {
+            previous_session: None,
+            #[cfg(all(feature = "capture", windows))]
+            capture_sources: state.captures.samples(),
+            started_at_ms: buffer.map(|buffer| buffer.started_at_ms),
+            evicted: buffer.map_or(0, |buffer| buffer.evicted),
+            truncated: buffer.map_or(0, |buffer| buffer.truncated),
+            retained_bytes: buffer.map_or(0, |buffer| buffer.bytes),
+            events: buffer
+                .map(|buffer| buffer.events.iter().cloned().collect())
+                .unwrap_or_default(),
+            pairs: state.pairs.snapshot(),
+            video_samples: buffer.map(|buffer| buffer.video_samples.clone()).unwrap_or_default(),
+        }
+    }
+
     const fn new() -> Self {
         Self(Mutex::new(RecorderState {
             buffer: None,
@@ -936,21 +940,10 @@ mod tests {
         assert_eq!(buffer.video_samples.len(), MAX_RECORDS);
         assert_eq!(buffer.video_samples[0].1.output_elapsed_ms, 18_500);
         assert_eq!(buffer.evicted, 0);
-        let snapshot = Snapshot {
-            previous_session: None,
-            #[cfg(all(feature = "capture", windows))]
-            capture_sources: Vec::new(),
-            pairs: Vec::new(),
-            started_at_ms: Some(buffer.started_at_ms),
-            evicted: buffer.evicted,
-            truncated: buffer.truncated,
-            retained_bytes: buffer.bytes,
-            events: buffer.events.iter().cloned().collect(),
-            video_samples: buffer.video_samples.clone(),
-        };
         drop(state);
         let mut bytes = Vec::new();
-        snapshot
+        recorder
+            .snapshot()
             .write_archive(&mut bytes, "test", "revision", "fixture", None)
             .unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
@@ -1098,21 +1091,10 @@ mod tests {
             technical_text("codec failed: https://private.invalid/#key token=private"),
             "codec failed: [URL omitted] [private detail omitted]"
         );
-        let snapshot = Snapshot {
-            previous_session: None,
-            #[cfg(all(feature = "capture", windows))]
-            capture_sources: Vec::new(),
-            pairs: Vec::new(),
-            started_at_ms: Some(buffer.started_at_ms),
-            evicted: buffer.evicted,
-            truncated: buffer.truncated,
-            retained_bytes: buffer.bytes,
-            events: buffer.events.iter().cloned().collect(),
-            video_samples: buffer.video_samples.clone(),
-        };
         drop(state);
         let mut bytes = Vec::new();
-        snapshot
+        recorder
+            .snapshot()
             .write_archive(&mut bytes, "test", "revision", "fixture", None)
             .unwrap();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();

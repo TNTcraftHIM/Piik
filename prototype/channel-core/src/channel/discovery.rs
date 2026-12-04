@@ -1030,15 +1030,17 @@ mod tests {
             *edge == last && *prefix == discovery.confirmed));
     }
 
-    #[test]
-    fn refused_file_rotates_terminal_pairs_and_commits_only_after_confirmation() {
-        use crate::{
-            access::RoomState,
-            room::RoomRuntime,
-            wire::{ByteBranchTarget, RoomAccess},
-        };
-        let mut identity = Identity::new(String::new());
-        let peers = join(&mut identity, ["1", "2", "3", "4", "5", "6"]);
+    struct FileRing {
+        room: crate::room::RoomRuntime,
+        book: TransportBook,
+        keep: BTreeMap<DiscoveryEdge, Interest>,
+        ring: BTreeSet<Pair>,
+        projection: RoomProjection,
+        item: crate::AttachmentDescriptor,
+    }
+
+    fn refused_file_ring(identity: &Identity, peers: [Uuid; 6]) -> FileRing {
+        use crate::{access::RoomState, room::RoomRuntime, wire::{ByteBranchTarget, RoomAccess}};
         let [src, left, left_block, dst, right_block, right] = peers;
         let endpoints = identity.endpoints();
         let mut room = RoomRuntime::new(
@@ -1074,8 +1076,7 @@ mod tests {
             )
             .unwrap();
         }
-        let pair = |a: Uuid, b: Uuid| (a.min(b), a.max(b));
-        let edge = |p| DiscoveryEdge::current(p, &identity).unwrap();
+        let edge = |p| DiscoveryEdge::current(p, identity).unwrap();
         let direct = pair(src, dst);
         let ring: BTreeSet<_> = (0..6).map(|i| pair(peers[i], peers[(i + 1) % 6])).collect();
         let mut book = TransportBook::default();
@@ -1099,7 +1100,7 @@ mod tests {
                 .unwrap()
                 .id;
             if key == direct {
-                book.retire(id, &identity, 0);
+                book.retire(id, identity, 0);
                 keep.remove(&e);
             } else {
                 book.connected(key.0, e.sockets.0, Some(e.sockets.1), id);
@@ -1131,6 +1132,17 @@ mod tests {
                 .collect::<BTreeSet<_>>(),
             [(left, dst), (right, dst)].into()
         );
+        FileRing { room, book, keep, ring, projection, item }
+    }
+
+    #[test]
+    fn refused_file_rotates_terminal_pairs_and_commits_only_after_confirmation() {
+        let mut identity = Identity::new(String::new());
+        let peers = join(&mut identity, ["1", "2", "3", "4", "5", "6"]);
+        let [src, left, _, dst, _, right] = peers;
+        let endpoints = identity.endpoints();
+        let direct = pair(src, dst);
+        let FileRing { mut room, mut book, keep, ring, projection, .. } = refused_file_ring(&identity, peers);
         let mut revoked = room.clone();
         revoked
             .set_relay_capacity(endpoints[&left].member, left, Some(0))
@@ -1141,6 +1153,7 @@ mod tests {
             .delivery_frontiers
             .iter()
             .all(|f| f.candidates(dst).all(|(a, b)| a != left && b != left)));
+
         let mut attempted = BTreeSet::new();
         let mut repairs = Repairs::new();
         for step in 0..2 {
@@ -1200,117 +1213,15 @@ mod tests {
 
     #[test]
     fn additional_room_completion_shares_an_endpoint_with_existing_room_grants() {
-        use crate::{
-            access::RoomState,
-            room::RoomRuntime,
-            wire::{ByteBranchTarget, RoomAccess},
-        };
+        use crate::{access::RoomState, room::RoomRuntime, wire::RoomAccess};
         let mut identity = Identity::new(String::new());
         let peers = join(&mut identity, ["1", "2", "3", "4", "5", "6"]);
-        let [src, left, left_block, dst, right_block, right] = peers;
+        let [src, left, _, dst, _, right] = peers;
         let extra = join(&mut identity, ["extra"; 62]);
         let endpoints = identity.endpoints();
-        let mut room = RoomRuntime::new(
-            RoomState::new(
-                "room".into(),
-                "Room".into(),
-                Default::default(),
-                endpoints[&src].member.user_id,
-                RoomAccess::Public,
-                false,
-                None,
-            )
-            .unwrap(),
-        );
-        for &id in &peers {
-            room.browse(endpoints[&id].member, id, true).unwrap();
-        }
-        let item = crate::AttachmentDescriptor {
-            id: Uuid::new_v4(),
-            name: "file".into(),
-            size: 3,
-            media_type: "application/octet-stream".into(),
-            sha256: crate::attachment::sha256_hex(b"abc"),
-        };
-        for (p, offer) in [(src, true), (dst, false)] {
-            room.finish_file(
-                p,
-                1,
-                endpoints[&src].member.user_id,
-                item.clone(),
-                offer,
-                true,
-            )
-            .unwrap();
-        }
-        let pair = |a: Uuid, b: Uuid| (a.min(b), a.max(b));
-        let edge = |p| DiscoveryEdge::current(p, &identity).unwrap();
         let direct = pair(src, dst);
-        let ring: BTreeSet<_> = (0..6).map(|i| pair(peers[i], peers[(i + 1) % 6])).collect();
-        let mut book = TransportBook::default();
-        let mut keep = BTreeMap::new();
-        for key in ring.iter().copied().chain([direct]) {
-            let e = edge(key);
-            keep.insert(e.clone(), Interest::Activity);
-            book.reconcile_with_standby(
-                [],
-                [],
-                &keep,
-                &[],
-                &BTreeSet::new(),
-                &BTreeSet::new(),
-                0,
-            );
-            let id = book
-                .snapshot(key.0, |_| false, |_| false)
-                .into_iter()
-                .find(|p| p.peer_id == key.1)
-                .unwrap()
-                .id;
-            if key == direct {
-                book.retire(id, &identity, 0);
-                keep.remove(&e);
-            } else {
-                book.connected(key.0, e.sockets.0, Some(e.sockets.1), id);
-                assert!(book.connected(key.1, e.sockets.1, Some(e.sockets.0), id));
-            }
-        }
-        let target = ByteBranchTarget::File {
-            message_seq: 1,
-            attachment_id: item.id,
-            source_id: src,
-        };
-        for _ in 0..2 {
-            room.reconcile_with_pairs(&endpoints, 1, &ring);
-            let parent = room.projection(&endpoints, Uuid::nil()).views[&dst].files[0]
-                .upstream
-                .unwrap();
-            assert!([left_block, right_block].contains(&parent));
-            room.refuse_byte_branch(endpoints[&parent].member, parent, target.clone(), dst)
-                .unwrap();
-        }
-        room.reconcile_with_pairs(&endpoints, 2, &ring);
-        let projection: RoomProjection =
-            serde_json::from_value(serde_json::to_value(room.projection(&endpoints, Uuid::nil())).unwrap())
-                .unwrap();
-        assert_eq!(
-            projection.delivery_frontiers[0]
-                .candidates(dst)
-                .filter(|&(a, b)| pair(a, b) != direct)
-                .collect::<BTreeSet<_>>(),
-            [(left, dst), (right, dst)].into()
-        );
-        let mut revoked = room.clone();
-        revoked
-            .set_relay_capacity(endpoints[&left].member, left, Some(0))
-            .unwrap();
-        revoked.reconcile_with_pairs(&endpoints, 2, &ring);
-        assert!(revoked
-            .projection(&endpoints, Uuid::nil())
-            .delivery_frontiers
-            .iter()
-            .all(|f| f.candidates(dst).all(|(a, b)| a != left && b != left)));
-
+        let edge = |p| DiscoveryEdge::current(p, &identity).unwrap();
+        let FileRing { mut room, mut book, keep, ring, projection, item } = refused_file_ring(&identity, peers);
         let first = if pair(left, dst) < pair(right, dst) {
             left
         } else {

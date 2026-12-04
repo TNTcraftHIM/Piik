@@ -76,3 +76,23 @@ async fn current_configuration_reaches_the_next_startup_check() {
     assert!(error.contains("Load Server frontend"), "{error}");
     assert!(!directory.exists());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unreadable_startup_setting_names_the_key_before_io() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("new-site");
+    let key = "PIIK_CHANNEL_UDP_PUBLIC_ADDRESS";
+    let output = server(&directory)
+        .env("PIIK_CHANNEL_WEB_DIR", temp.path().join("missing-web"))
+        .env(key, OsString::from_vec(b"fixture-secret-\xff".to_vec()))
+        .output()
+        .await
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains(&format!("{key} must be valid Unicode")), "{error}");
+    assert!(!error.contains("fixture-secret"));
+    assert!(!directory.exists());
+}

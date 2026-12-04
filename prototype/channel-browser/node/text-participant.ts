@@ -31,7 +31,7 @@ const conversationRoomSchema = roomSchema.pick({ id: true, can: true, available:
 const conversationStateSchema = z.object({
   channel: snapshotSchema.shape.channel.pick({ hostingMode: true })
     .extend({ rooms: z.array(conversationRoomSchema) }),
-  sessions: z.array(snapshotSchema.shape.sessions.element.pick({ id: true, major: true, minor: true })),
+  sessions: z.array(snapshotSchema.shape.sessions.element.pick({ id: true })),
 });
 const textWelcomeSchema = channelWelcomeSchema.extend({ state: conversationStateSchema,
   selfProfile: channelWelcomeSchema.shape.selfProfile.pick({ id: true }) });
