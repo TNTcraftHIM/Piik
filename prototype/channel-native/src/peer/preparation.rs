@@ -247,7 +247,7 @@ async fn exchange_observations(
         .await?;
         (secret, remote)
     };
-    Ok((Survey { preparation: Preparation::new(pair,secret,local,deadline)?, observation,retained },remote))
+    Ok((Survey { preparation: Preparation::new(pair,secret,local,Instant::now() + PHASE_BOUND)?, observation,retained },remote))
 }
 
 async fn send(commands: &mpsc::Sender<NativeEvent>, pair: Uuid, udp: UdpSignal) -> Result<()> {
@@ -2835,6 +2835,45 @@ mod tests {
             &socket, stream::iter(destinations), &mut observations,
         )).await??;
         assert_eq!(observations, [None; 3]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ordinary_checks_survive_the_observation_exchange_deadline() -> Result<()> {
+        let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let peer = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(address) = server.local_addr()? else { unreachable!() };
+        let SocketAddr::V4(target) = peer.local_addr()? else { unreachable!() };
+        let pair = Uuid::new_v4();
+        let (commands, mut events) = mpsc::channel(2);
+        let (input, mut incoming) = mpsc::channel(2);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let exchange = exchange_observations(pair, true, stream::iter([address]), &commands, &mut incoming, deadline);
+        let answer = async {
+            let Some(UdpSignal::Offer { observation, secret }) = udp(events.recv().await) else { bail!("missing offer") };
+            input.send(UdpSignal::Answer { observation }).await?;
+            Ok::<_, anyhow::Error>(secret)
+        };
+        let ((survey, _), secret, _) = tokio::try_join!(exchange, answer, reply_with_mapping(server, target.port()))?;
+        sleep_until(deadline.into()).await;
+        let check = survey.check_target(target, &commands, &mut incoming);
+        let respond = async {
+            let mut bytes = [0; 1024];
+            let (n, from) = peer.recv_from(&mut bytes).await?;
+            let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
+            request.decode()?;
+            let key = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+            let provider = rtc_crypto::default_provider()?;
+            let integrity = MessageIntegrity::new_short_term_integrity_with_provider(key, provider.crypto());
+            let mut response = Message::new();
+            response.build(&[Box::new(BINDING_SUCCESS), Box::new(request.transaction_id)])?;
+            integrity.add_to(&mut response)?;
+            peer.send_to(&response.raw, from).await?;
+            input.send(UdpSignal::Complete).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let (winner, ()) = tokio::try_join!(check, respond)?;
+        assert_eq!(winner.commit()?.1, target);
         Ok(())
     }
 
