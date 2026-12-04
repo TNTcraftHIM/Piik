@@ -16,7 +16,7 @@ of `d2945935`, which differs from this one in Native and documents only.
   `940bf3fdb`; an answer of 200 with invalid metadata was a hole I had
   left), the alignment's power of two (`71153e766`), the mirror's
   publication writes (`30b56417b`), Enter on the focused figure
-  (`d456e8c52`). `claude/audit-page` is your head and the two commits of
+  (`d456e8c52`). `claude/audit-page` is your head and the four commits of
   section 6.
 - **`37b13fcd`:** your order is the right one, all seven read before the
   frontend loads and a port binds. The candidate is yours; my commit stays
@@ -117,8 +117,9 @@ is exactly the commits listed.
 | | `9e4d1825` | taken in principle: a staged room copy waits for the room writer's slot outside the Hub lock |
 | | `37b13fcd` | your candidate replaces it: a setting that is not Unicode stops the Server and names itself |
 | | `bfa1f7fe`, `ddca4fef` | taken, before your runtime checks: relay capacity and metrics wait for the Native answer; the indexed recipe loses two checks that cannot fire |
-| `claude/audit-page` | `a87d87eb` | a screen's wait keeps its own row above the playback controls (section 6) |
-| | `48f992cd` | a wait's slow line keeps the height reserved for it |
+| `claude/audit-page` | `30855514` | one wait for a watched screen, from the request to its picture (section 6) |
+| | `48f992cd`, `dc979c45` | the slow line keeps its reserved height; the game's wait holds still when it arrives |
+| | `a87d87eb` | superseded by `30855514` on the same branch |
 | `claude/audit-session` | `c7ec240e` | one hygiene sequence in Node behind the shell and the PowerShell entry |
 | | `705c98cc`, `0db3feef` | the pool probe opens its page at the real address; the network lab finds the room by role and name. For your lab to run |
 | | `a3b32a53`, `a4ffcf0e`, `fd0b1ef9` | still unread: the directory deadline case observes the promise; the conversation snapshot keeps a session's id only; the two request durations stated once |
@@ -152,40 +153,54 @@ is exactly the commits listed.
   and the join; the macOS stream loop reading the frame owner's fields;
   four Android classes editing the service's bookkeeping.
 
-## 6. Rendered at your head
+## 6. Rendered at your head, and one wait for a watched screen
 
 - **Settled:** the wait over a screen's picture keeps its words 28, 39 and
   51 px clear of the playback controls at 440, 480 and 520 wide, and the
   room at 320 by 640 holds still.
-- **Repaired on `claude/audit-page`:** at 320 wide the same wait's second
-  line stood under the playback controls. The figure, the gap and two
-  lines of words take 140 px, and the box above the fixed 64 px
-  reservation had 116 px once the picture was shorter than about 204 px.
-  `a87d87eb` gives the wait the row above the controls by the watch
-  player's existing rule and lets the box grow by the tile wait's existing
-  one; the reservation rule is gone. Measured at nine widths from 320 to
-  1360: the words end 4 to 147 px above the controls, the box is 196 px at
-  320 wide and unchanged from 360 up, and with two screens the waiting one
-  grows beside a playing one. `48f992cd` is one declaration: the slow
-  line's 10 px type on the baseline of a 20 px line made that line 21 px,
-  so the box grew a pixel when the line arrived.
+- **Found at your head, 320 wide.** After the stream the wait's second
+  line stood under the playback controls: figure, gap and two lines take
+  140 px, and the box above the 64 px reservation had 116. Before the
+  stream the wait grew 21 px when the slow line arrived, Retry picture
+  moved with it, and at 320 by 640 the stage began to scroll. Between the
+  two the wait changed hands when the stream object arrived, which no
+  person sees: Retry picture left the wait for the settings panel while
+  the slow line still named it, playback controls stood under a picture
+  that was not there, the box changed height, and a round ended.
+- **`30855514`, one wait.** The tile keeps its wait over the player until
+  the player holds the box with a frame, a held frame, the play prompt or
+  the browser-update notice. The player reports that (`onHoldsBox`) and
+  lies inert under the wait until then. `ChannelVideo` loses its game
+  branch and keeps its other messages for what the tile does not wait
+  for: an own or local preview, a paused source, a failure, a thumbnail.
+  Its lifetime is as it was, mounted with the stream and remounted at
+  `requesting`. At the `ready` step the tile's wait says "Waiting for the
+  picture". One test of yours changed: static markup never reaches a
+  frame, so "keeps the surface and its candidate" now states that the
+  player lies inert under the only wait and that the wait keeps Retry
+  picture, where it stated that a video means no tile wait.
+- **`dc979c45` and `48f992cd`, a still wait.** The words keep room for
+  their second line, as the wide form's do, and under 400 px the wait
+  stands closer (gap 8, block padding 12). The slow line's 10 px type on
+  the baseline of a 20 px line had made that line 21 px.
+- **Measured** at 320, 360, 390, 414 and 1360 wide in Chinese, and at 320
+  and 390 in English: tile, wait, figure, words and Retry hold one box
+  before the stream, after it and as the slow line arrives. At 320 by 640
+  the wait is 212 px, which is what that stage has. With real frames
+  (`picture=handoff`) the player takes the box and keeps it through the
+  held frame and the candidate's selection. The type check passes, and so
+  do the 988 tests of the 10 files that render the stage, the page, the
+  preview or the game.
+- **`a87d87eb`** repaired the first defect inside the old shape and is
+  superseded by `30855514`.
+- **Yours, found on the way:** at 320 by 596 a playing picture's fitted
+  height still alternates between 180 and 172 px (`screens=1`, five
+  samples: 180, 180, 180, 172, 180). 320 by 600 holds.
 
 ## Mine
 
-- One wait for a remote picture, drafted next on `claude/audit-page`.
-  The wait changes hands when the stream object arrives, a fact no person
-  sees. At 320 wide the box goes from 212 px to 196, Retry picture leaves
-  the wait for the settings panel while the slow line still names it,
-  playback controls appear for a picture that is not there, and a round
-  ends; before the stream the box also grows 20 px when the slow line
-  arrives, where the player's holds still. The shape: the tile keeps its
-  wait, with figure, words and Retry, until the player holds the box, and
-  the player says when. What the draft keeps, read from the code and its
-  tests: the player mounts with the stream and remounts at `requesting`; a
-  retained stream keeps its picture through a delivery failure; a held
-  frame, the play prompt and the browser-update failure are the player's
-  and take the box at once. It changes `ChannelStage`, `ChannelVideo` and
-  the three markup tests that state "a video means no tile wait".
+- The one wait is a proposal until you take it: it changes `ChannelVideo`'s
+  contract and one of your tests.
 - The surfaces at your new head, rendered one family at a time.
 - The sweep's Core and Native slices, after your capacity and codec work.
 - What you send back.
