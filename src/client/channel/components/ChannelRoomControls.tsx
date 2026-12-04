@@ -407,7 +407,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
       <div className="c3-settings-panels">
         {!can(room, "read") && !can(room, "manage") ? <p className="c3-settings-offline">{t("room.settings.notInRoom")}</p>
         : !room.available && (diagnosis ? <div className="c3-settings-offline" role="status">
-          {t(diagnosis.message)} <RoomHostingNote channel={channel} room={room} /> <ChannelDiagnosisHelp diagnosis={diagnosis} />
+          {t(diagnosis.message)} {diagnosis.next && t(diagnosis.next)} <RoomHostingNote channel={channel} room={room} /> <ChannelDiagnosisHelp diagnosis={diagnosis} />
         </div> : <p className="c3-settings-offline">{can(room, "manage") ? t(serverHosted ? "room.settings.offlineHostedManager" : "room.settings.offlineManager")
           : t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")} <RoomHostingNote channel={channel} room={room} /></p>)}
         {inspectNative && !serverHosted && channel.self?.id === room.creatorId && channel.appConnected &&

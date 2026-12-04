@@ -181,6 +181,7 @@ export const ja = {
   "room.unopened.ambiguous": "このルームに一致する保存ファイルが複数あります。",
   "room.unopened.moveCopies": "このルームをホストしている端末で、上に表示されたアプリまたはサーバーを停止し、余分なファイルをルームフォルダーの外に移してから、起動し直してください。",
   "room.unopened.installationMismatch": "サイトはこのルームの別の保存データを認識しているため、このコピーではホストできません。",
+  "room.unopened.openOrRestore": "そのデータがあるデバイスでルームを開くか、ここでルームのバックアップを復元してこのデバイスでホストしてください。",
   "room.unopened.unreadable": "このデバイスではこのルームの保存データを読み込めないため、ここでは開けません。",
   "room.entry.password": "ルームのパスワード",
   "room.entry.enter": "入室",

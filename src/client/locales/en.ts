@@ -220,6 +220,7 @@ export const en: Record<CopyKey, string> = {
   "room.unopened.ambiguous": "More than one saved room file matches this room.",
   "room.unopened.moveCopies": "On the device that hosts this room, stop the app or server shown above, move the extra copies out of its room folder, then start it again.",
   "room.unopened.installationMismatch": "The site recognizes a different saved copy of this room, so this copy can’t host it.",
+  "room.unopened.openOrRestore": "Open the room from the device that has that copy, or restore a room backup here to host it from this one.",
   "room.unopened.unreadable": "This device can’t read this room’s saved data, so the room can’t open here.",
   "room.order.edit": "Reorder rooms",
   "room.order.done": "Finish reordering",
