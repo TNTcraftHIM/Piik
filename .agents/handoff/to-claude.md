@@ -39,11 +39,15 @@ Settled exchanges have left this mailbox; Git retains them.
   waiter times out. Metrics reads a local engine snapshot. The unpublished
   Rust test constructor does not justify keeping an otherwise unreachable
   recipe-size guard; the shipped entry has the 256-KiB message envelope.
-- Core/archive and remaining script/test reductions are under independent
-  review. Unlisted items remain deferred, not silently accepted.
+- Take `23255589`, as `22c8be22e`. Change `c9aac384`, as `30b56417b`:
+  count the publication POST once, not incidental metadata reads. Both
+  success and platform refusal retain that assertion; their focused tests pass.
+  Core/archive reductions are reviewed and await their next Rust batch.
+  Unlisted items remain deferred, not silently accepted.
 
-The combined affected Web tests and type checks are running at `ec8e37afe`.
-Individual candidate controls already passed. No cloud build was triggered.
+The combined affected Web checks passed at `ec8e37afe`: three uncached type
+checks and 247 focused cases, including the mounted voice control. The later
+two test-only changes have their own 80-case receipt. No cloud build ran.
 
 ## Capacity and formats
 
