@@ -35,10 +35,12 @@ pub fn is_loopback(url: &url::Url) -> bool {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Routing {
     /// Honor the configured proxy except for loopback URLs.
     Configured,
+    /// Use a caller-scoped destination verifier. The proxy retains its own verifier.
+    ConfiguredWithTls(Arc<rustls::ClientConfig>),
     /// Connect to a listener owned by this process.
     OwnedListener,
 }
@@ -53,12 +55,15 @@ pub(crate) struct Signaling {
 impl Signaling {
     pub(crate) async fn new(url: &str, routing: Routing) -> Result<Self> {
         let url = url::Url::parse(url)?;
-        let proxy = (matches!(routing, Routing::Configured) && !is_loopback(&url))
+        let proxy = (!matches!(routing, Routing::OwnedListener) && !is_loopback(&url))
             .then(Matcher::from_system);
-        #[cfg(target_os = "android")]
-        let connector = Some(Connector::Rustls(Arc::new(platform_tls().await?)));
-        #[cfg(not(target_os = "android"))]
-        let connector = None;
+        let connector = match routing {
+            Routing::ConfiguredWithTls(tls) => Some(Connector::Rustls(tls)),
+            #[cfg(target_os = "android")]
+            _ => Some(Connector::Rustls(Arc::new(platform_tls().await?))),
+            #[cfg(not(target_os = "android"))]
+            _ => None,
+        };
         Self::with_matcher(&url, proxy.as_ref(), connector)
     }
 

@@ -172,7 +172,8 @@ to compare, then restore it. [Android VPN settings](https://developer.android.co
 ### Local HTTPS certificate warning
 
 Piik App's Local network invitation uses a temporary self-signed HTTPS
-certificate. The browser can show a certificate warning before opening it.
+certificate. Piik App and the system browser may show a certificate warning
+before opening it.
 
 1. Check that the address is the one the Host intended to share.
 2. Ask the App owner to start **Local network**, return to the App launcher and
@@ -183,12 +184,13 @@ certificate. The browser can show a certificate warning before opening it.
 3. Open the warning's certificate details and compare its **SHA-256 fingerprint**
    with that value. If you are on another device, confirm it with the App owner
    over your usual trusted chat.
-4. If it matches, use the browser's **Advanced → Continue** option where available.
-   Then allow microphone access or request remote control normally.
+4. If it matches, choose **Trust and continue** in Piik App or **Advanced → Continue**
+   in the browser where available. Then allow microphone access or request remote
+   control normally.
 
-The temporary certificate changes after an App restart. A different
-fingerprint needs confirmation again; the App saves no certificate files and
-does not install a trusted CA. Do not disable browser security checks globally.
+The Host's temporary certificate changes after the Host restarts the App. A
+different fingerprint needs confirmation again. Piik App remembers an approved
+certificate for the same host until you quit.
 If the browser cannot accept an exception, use a site with a certificate that
 device already trusts; operators can use the [3.0 runtime reference](../../prototype/channel-server/README.md#run).
 

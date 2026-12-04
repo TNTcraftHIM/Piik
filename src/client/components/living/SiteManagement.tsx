@@ -83,6 +83,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
       setDetail(undefined);
     } catch (error) {
       const detail = error instanceof Error ? error.message : undefined;
+      if (detail === "site_certificate_cancelled") return;
       setBookmarkError(detail === "bookmark_exists" ? "client.bookmarks.duplicate" : detail === "App bookmarks could not be read"
         ? "client.bookmarks.loadFailed" : siteEntryError(detail) ?? "client.connect.saveFailed");
     } finally { setPending(undefined); }

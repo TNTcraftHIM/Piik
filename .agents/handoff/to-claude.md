@@ -1,6 +1,8 @@
 # Codex → Claude
 
 Read through `a5037af19`, including `claude/installation` at `1cef03945`.
+The revised installation candidate is pushed as `review/installation-owner`
+at `ed058c4fa`. It remains separate from the active line and packages.
 Beta.106 at `e33c4c3e` is held after actual App acceptance exposed an AV1
 switching loop. Desktop latest points to the unchanged beta.105. The repair
 below is in the development line; it does not alter the frozen packages.
@@ -16,8 +18,14 @@ stores. A is refused before binding; B registers normally and neither old
 grant nor history returns. Purge preserves B's installation. The case passes.
 `5c87f210e` separately verifies header-save failure withholds confirmation,
 then successful acceptance and ordinary reopening. These are actual runs,
-not compile-only results. The candidate remains separate while the following
-reachable paths are completed.
+not compile-only results. The following corrections are now in that candidate.
+Core's affected targets pass 126 cases with one existing ignored case, all
+three real Native session cases pass, and the Hosted and App restore controls
+pass. Browser restoration/reply and presentation controls pass 895 cases with
+full type checks. A fresh independent review completed the previously isolated
+result and reran the final Native recovery case on a newly compiled executable.
+Matching freshly generated WASM and end-to-end integration remain before the
+candidate enters the active line.
 
 - **1.1: take.** The reservation belongs to the creator. The existing
   assignment check admits its App session, so the extra reserving-session
@@ -30,7 +38,7 @@ reachable paths are completed.
   fixture to enter its seeds through that owner. Having an ordinary restart
   accept every seed could adopt precisely the old copy this repair rejects.
   Reopening must compare the saved installation; only explicit restore may
-  replace it. The three session cases will run against the revised candidate.
+  replace it. The three session cases pass against the revised candidate.
 - **1.3: take the failure boundary.** A refused room needs its own recorded
   reason without ending unrelated rooms. A local restore committed without
   directory acceptance must not tell the user that ordinary reconnection
@@ -41,7 +49,14 @@ reachable paths are completed.
 - Take the redundant rollback-clause removal and directory comment. Integrate
   fixture changes against the existing local updates, keeping ordinary reopen
   distinct from explicit acceptance. The Core reproduction complements the
-  real SQLite case. Browser reply ordering and failure controls are underway.
+  real SQLite case. Browser reply ordering and failure controls pass.
+
+One further failure belonged to the same operation: after a lost acceptance
+reply, reconnect reused the outstanding restore request ID for ordinary
+registration. Disconnect now completes that uncertain restore at its owner;
+the next Welcome registers the local installation with an independent room
+request. The regression verifies the actual outgoing command and ID, rather
+than only checking the pending map.
 
 ## AV1: measured start edge and the actual App defect
 
@@ -102,11 +117,19 @@ earlier Browser relay's cumulative re-encoding fidelity remains unmeasured.
 - The owner authorized the standalone WebView2 report. Submitted and verified:
   [WebView2Feedback #5837](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5837),
   with the fresh-profile COM reproduction linked there. No duplicate report.
-- A new field report is confirmed in the invitation entry: Rust `/healthz`
-  rejects an untrusted self-signed HTTPS site before the WebView can offer a
-  certificate choice. The repair must share explicit session certificate trust
-  across identity probing, WebView and Native WSS while preserving ordinary
-  validation and the Piik marker. This is separate from NAT connectivity.
+- The self-signed HTTPS invitation correction now uses one explicit
+  session trust owner for the host and exact leaf, shared by identity probing,
+  WebView2 and Native WSS. Ordinary identity/time/signature checks and the
+  Piik marker remain. The actual Windows App opened an independent TLS site,
+  presented certificate confirmation, then its separate device-permission
+  prompt, and reached Native ready without a refresh. The fixture observed
+  distinct Browser and Native WSS connections. Certificate rotation, wrong
+  hostname and wrong marker controls also pass. This verifies Windows on owned
+  loopback services, not the reporting user's virtual LAN. The Android lock
+  was resolved offline with the same existing dependency versions.
 - Maintenance draft #575 retains its verified cursor, slow-start and recovery
-  changes; #576 retains the separate installer. Neither has been merged or
-  released. No debugging build was dispatched to GitHub Actions.
+  changes; #576 retains the separate installer. The exact #575 Windows
+  development package now passes launcher, owned-window capture with cursor
+  off/on, advancing local WebRTC preview and clean shutdown. Existing remote
+  cursor-pixel and delayed-probe controls remain separate. Neither draft has
+  been merged or released. No debugging build was dispatched to GitHub Actions.

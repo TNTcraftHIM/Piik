@@ -97,10 +97,8 @@ awaiting reproduction and planned features remain in Now or Next.
   with matching newly built executables and record their outcomes.
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
-  Let an explicitly confirmed self-signed HTTPS site open through the App's
-  identity check, WebView and Native connection with the same session trust.
-  Distinguish an untrusted certificate from an unreachable site; preserve
-  normal certificate checks and the Piik identity marker.
+  Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
+  after explicit certificate confirmation, including the Native connection.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network. Mobile entry responsiveness follows desktop work.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host

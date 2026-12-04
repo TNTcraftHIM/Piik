@@ -73,7 +73,7 @@ fn native_system_menu_targets_main_and_permission() {
     let pending: PendingPermissions = Rc::default();
     let main = MainWindow::new(&events, events.create_proxy(), &mut context,
         Rc::new(download::ReceiptBook::new(profile.path().join("receipts"))),
-        pending.clone(), Rc::default(), &serde_json::from_str(CONTROLS).unwrap()).unwrap();
+        pending.clone(), Rc::default(), Default::default(), &serde_json::from_str(CONTROLS).unwrap()).unwrap();
     main.window.set_visible(true);
     main.window.set_focus();
     let owner = HWND(main.window.hwnd() as _);

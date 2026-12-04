@@ -1,5 +1,6 @@
 //! Domain I/O and explicit App/Server hosting composition.
 pub mod app;
+mod app_tls;
 #[cfg(target_os = "macos")]
 pub mod app_macos;
 #[cfg(all(target_os = "windows", feature = "capture"))]

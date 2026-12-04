@@ -56,6 +56,7 @@ impl Fixture {
             })),
         };
         let app = Arc::new(App {
+            trust: Default::default(),
             config: Config {
                 data_root: directory.path().into(),
                 assets: directory.path().into(),

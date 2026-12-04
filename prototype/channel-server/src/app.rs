@@ -30,7 +30,7 @@ mod whip;
 #[path = "app_page.rs"]
 pub mod page;
 
-use crate::web;
+use crate::{app_tls, web};
 use anyhow::{anyhow, bail, Result};
 use axum::{
     extract::{
@@ -93,13 +93,14 @@ pub type WebsitePermissionReset =
     Arc<dyn Fn(String, oneshot::Sender<std::result::Result<(), String>>) -> bool + Send + Sync>;
 
 pub struct WindowNavigation {
+    pub(crate) trust: app_tls::Trust,
     latest: std::sync::Mutex<u64>,
     dispatch: Box<dyn Fn(String, bool) -> bool + Send + Sync>,
 }
 
 impl WindowNavigation {
     pub fn new(dispatch: impl Fn(String, bool) -> bool + Send + Sync + 'static) -> Self {
-        Self { latest: std::sync::Mutex::new(0), dispatch: Box::new(dispatch) }
+        Self { trust: Default::default(), latest: std::sync::Mutex::new(0), dispatch: Box::new(dispatch) }
     }
 }
 
@@ -225,6 +226,7 @@ struct CaptureTargetReader {
 
 struct App {
     config: Config,
+    trust: app_tls::Trust,
     port: u16,
     token: String,
     host_creation: tokio::sync::RwLock<()>,
@@ -345,6 +347,7 @@ impl App {
             capture_targets: CaptureTargetReader::default(),
             capture_microphones: CaptureTargetReader::default(),
             voice_shortcuts: voice_shortcuts::Owner::default(),
+            trust: config.window_navigation.as_ref().map(|navigation| navigation.trust.clone()).unwrap_or_default(),
             config,
             port,
             token: Uuid::new_v4().to_string(),
@@ -426,7 +429,14 @@ impl App {
             let (stop, mut stopped) = watch::channel(false);
             let (dial_origin, routing) = match registry.owned_loopback(site) {
                 Some(origin) => (origin, session::Routing::OwnedListener),
-                None => (site, session::Routing::Configured),
+                None => {
+                    let target = url::Url::parse(site)?;
+                    let routing = match app_tls::tls_host(&target) {
+                        Some(host) => session::Routing::ConfiguredWithTls(Arc::new(self.trust.config(host, None)?)),
+                        None => session::Routing::Configured,
+                    };
+                    (site, routing)
+                }
             };
             let config = session::Config {
                 url: format!("{}/prototype/channel", dial_origin.replacen("http", "ws", 1)),
@@ -1066,6 +1076,7 @@ async fn launcher(State(app): State<Arc<App>>) -> ApiResult {
 }
 #[derive(Deserialize)]
 struct SaveBookmark {
+    certificate: Option<String>,
     id: Option<Uuid>,
     origin: String,
     name: String,
@@ -1103,7 +1114,7 @@ async fn save_bookmark(
             return Err(invalid_request("temporary_bookmark"));
         }
         drop(registry);
-        verify_launcher_site(&app, &origin).await?;
+        verify_launcher_site(&app, &origin, request.certificate.as_deref()).await?;
         registry = app.registry.lock().await;
         if saved(&registry)? != previous {
             return Err((StatusCode::PRECONDITION_FAILED, Json(json!({"detail":"Bookmark changed"}))));
@@ -1139,7 +1150,7 @@ async fn delete_bookmark(State(app): State<Arc<App>>, Path(id): Path<Uuid>) -> A
     ))
 }
 // Check the public marker without sending invitation parameters or App credentials.
-async fn verify_launcher_site(app: &App, origin: &str) -> std::result::Result<(), (StatusCode, Json<Value>)> {
+async fn verify_launcher_site(app: &App, origin: &str, confirmation: Option<&str>) -> std::result::Result<(), (StatusCode, Json<Value>)> {
     // An active LAN listener and the loopback listener serve the same App-owned domain.
     // Its ephemeral HTTPS certificate belongs to that listener only.
     let local = app
@@ -1148,27 +1159,90 @@ async fn verify_launcher_site(app: &App, origin: &str) -> std::result::Result<()
         .await
         .owned_loopback(origin)
         .map(str::to_owned);
-    verify_site(local.as_deref().unwrap_or(origin)).await
+    let origin = local.as_deref().unwrap_or(origin);
+    let target = health_target(origin)?;
+    let host = app_tls::tls_host(&target).filter(|_| !crate::outbound::https_proxy_shares_host(&target));
+    let Some(host) = host else {
+        return verify_marker(probe_site(target, None).await?).await;
+    };
+    let attempt = app_tls::Attempt {
+        confirmation: confirmation.map(str::to_owned),
+        ..Default::default()
+    };
+    let tls = app.trust.config(host, Some(attempt.clone())).map_err(|_| site_unavailable())?;
+    let response = probe_site(target.clone(), Some(tls)).await;
+    let observed = attempt.observed.lock().unwrap().take();
+    match (response, observed) {
+        (Ok(response), certificate) => {
+            let accepted = certificate.filter(|cert| {
+                confirmation == Some(app_tls::fingerprint(cert).as_str())
+            });
+            if let Some(cert) = &accepted {
+                let peer = response.extensions().get::<reqwest::tls::TlsInfo>()
+                    .and_then(reqwest::tls::TlsInfo::peer_certificate);
+                if peer != Some(cert.as_ref()) {
+                    return Err(site_unavailable());
+                }
+            }
+            verify_marker(response).await?;
+            if let Some(cert) = accepted {
+                app.trust.remember(host, cert);
+            }
+            Ok(())
+        }
+        (Err(error), Some(cert)) => {
+            let fingerprint = app_tls::fingerprint(&cert);
+            if confirmation == Some(fingerprint.as_str()) {
+                return Err(error);
+            }
+            Err((StatusCode::PRECONDITION_REQUIRED, Json(json!({
+                "detail":"site_certificate_untrusted",
+                "fingerprint":fingerprint,
+                "origin":origin,
+            }))))
+        }
+        (Err(error), None) => Err(error),
+    }
 }
 
-async fn verify_site(origin: &str) -> std::result::Result<(), (StatusCode, Json<Value>)> {
-    let unavailable = || (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"detail":"site_unavailable"})));
-    let mismatch = || (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail":"not_piik_site"})));
-    let target = url::Url::parse(&format!("{origin}/healthz")).map_err(|_| unavailable())?;
-    let client = crate::outbound::client(&target)
+type SiteCheckError = (StatusCode, Json<Value>);
+
+fn site_unavailable() -> SiteCheckError {
+    (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"detail":"site_unavailable"})))
+}
+
+fn health_target(origin: &str) -> std::result::Result<url::Url, SiteCheckError> {
+    url::Url::parse(&format!("{origin}/healthz")).map_err(|_| site_unavailable())
+}
+
+async fn probe_site(
+    target: url::Url,
+    tls: Option<rustls::ClientConfig>,
+) -> std::result::Result<reqwest::Response, SiteCheckError> {
+    let mut client = crate::outbound::client(&target)
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(IO_TIMEOUT)
-        .build()
-        .map_err(|_| unavailable())?;
-    let mut response = client.get(target).send().await.map_err(|_| unavailable())?;
+        .timeout(IO_TIMEOUT);
+    if let Some(tls) = tls {
+        client = client.tls_backend_preconfigured(tls).tls_info(true);
+    }
+    let client = client.build().map_err(|_| site_unavailable())?;
+    client.get(target).send().await.map_err(|_| site_unavailable())
+}
+
+async fn verify_site(origin: &str) -> std::result::Result<(), SiteCheckError> {
+    verify_marker(probe_site(health_target(origin)?, None).await?).await
+}
+
+async fn verify_marker(mut response: reqwest::Response) -> std::result::Result<(), SiteCheckError> {
+    let mismatch = || (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail":"not_piik_site"})));
     if response.status() == StatusCode::NOT_FOUND {
         return Err(mismatch());
     }
     if response.status() != StatusCode::OK {
-        return Err(unavailable());
+        return Err(site_unavailable());
     }
     let mut expected = crate::domain::HEALTH_MARKER.as_bytes();
-    while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| site_unavailable())? {
         expected = expected.strip_prefix(chunk.as_ref()).ok_or_else(mismatch)?;
     }
     if expected.is_empty() { Ok(()) } else { Err(mismatch()) }
@@ -1176,6 +1250,7 @@ async fn verify_site(origin: &str) -> std::result::Result<(), (StatusCode, Json<
 #[derive(Deserialize)]
 struct OpenWindow {
     url: String,
+    certificate: Option<String>,
 }
 async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow>) -> ApiResult {
     let url = url::Url::parse(&request.url).map_err(|_| invalid_request("Invalid site URL"))?;
@@ -1189,7 +1264,7 @@ async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow
     }
     let origin = url.origin().ascii_serialization();
     let Some(navigation) = &app.config.window_navigation else {
-        verify_launcher_site(&app, &origin).await?;
+        verify_launcher_site(&app, &origin, request.certificate.as_deref()).await?;
         return Ok(Json(json!({"opened":false})));
     };
     let intent = {
@@ -1197,7 +1272,7 @@ async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow
         *latest = latest.wrapping_add(1);
         *latest
     };
-    verify_launcher_site(&app, &origin).await?;
+    verify_launcher_site(&app, &origin, request.certificate.as_deref()).await?;
     let local = app.registry.lock().await.local.as_ref().is_some_and(|site| {
         site.origin == origin || (site.invitation().as_deref() == Some(origin.as_str()) && matches!(site.mode, hosted::Mode::Local))
     });
@@ -3486,6 +3561,8 @@ mod lifecycle_tests {
         let remote = site_origin.as_str();
         let lan = web::LanHttps::bind("127.0.0.1".parse().unwrap(), 0).await.unwrap();
         let lan_origin = lan.origin().to_owned();
+        let lan_fingerprint = lan.fingerprint();
+        let lan_tls = lan.config.clone();
         let domain = crate::domain::Domain::open(
             &directory.path().join("domain"), Some("owner"), site_origin.clone(), Some(lan_origin.clone()), vec![],
         ).unwrap();
@@ -3778,8 +3855,69 @@ mod lifecycle_tests {
             &permission
         ));
         drop(registry);
-        // The very same self-signed entry is unavailable externally and verifiable while App-owned.
+        // A remote invite and a new bookmark independently require consent for this leaf.
         assert_eq!(verify_site(&lan_origin).await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+        available.store(true, Ordering::Relaxed);
+        let invite = format!("{lan_origin}/r/test#invite=fixture");
+        let check = |route: &str, body: Value| {
+            client.post(route).header("Origin", &local).header("Content-Type", "application/json")
+                .body(body.to_string()).send()
+        };
+        for (route, body) in [(&open, json!({"url":invite})), (&endpoint, json!({"origin":lan_origin,"name":"LAN"}))] {
+            let challenge = check(route, body).await.unwrap();
+            assert_eq!(challenge.status(), StatusCode::PRECONDITION_REQUIRED);
+            let challenge: Value = serde_json::from_str(&challenge.text().await.unwrap()).unwrap();
+            assert_eq!(challenge, json!({"detail":"site_certificate_untrusted","origin":lan_origin,"fingerprint":lan_fingerprint}));
+        }
+        assert_eq!(navigations.lock().unwrap().len(), 2);
+        assert!(app.registry.lock().await.sites.bookmarks().unwrap().is_empty());
+        assert_eq!(check(&open, json!({"url":invite,"certificate":"stale"})).await.unwrap().status(), StatusCode::PRECONDITION_REQUIRED);
+        assert_eq!(check(&open, json!({"url":invite,"certificate":lan_fingerprint})).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(navigations.lock().unwrap().last(), Some(&invite));
+        assert_eq!(check(&open, json!({"url":invite})).await.unwrap().status(), StatusCode::OK);
+        assert!(app.registry.lock().await.permission(&lan_origin).is_none());
+
+        // Native WSS uses the same approved leaf and still performs a real TLS handshake.
+        let mut request = format!("{}/prototype/channel", lan_origin.replacen("https", "wss", 1))
+            .into_client_request().unwrap();
+        request.headers_mut().insert("Origin", lan_origin.parse().unwrap());
+        let tls = app.trust.config("127.0.0.1", None).unwrap();
+        let (_, response) = tokio_tungstenite::connect_async_tls_with_config(
+            request, None, false, Some(tokio_tungstenite::Connector::Rustls(Arc::new(tls))),
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+
+        let dns_origin = lan_origin.replace("127.0.0.1", "localhost");
+        assert_eq!(check(&open, json!({"url":dns_origin})).await.unwrap().status(), StatusCode::SERVICE_UNAVAILABLE);
+        let rcgen::CertifiedKey { cert, signing_key } =
+            rcgen::generate_simple_self_signed(vec!["127.0.0.1".into(), "localhost".into()]).unwrap();
+        let rotated = app_tls::fingerprint(cert.der());
+        lan_tls.reload_from_der(vec![cert.der().to_vec()], signing_key.serialize_der()).await.unwrap();
+        let challenge = check(&open, json!({"url":invite,"certificate":lan_fingerprint})).await.unwrap();
+        assert_eq!(challenge.status(), StatusCode::PRECONDITION_REQUIRED);
+        let challenge: Value = serde_json::from_str(&challenge.text().await.unwrap()).unwrap();
+        assert_eq!(challenge["fingerprint"], rotated);
+        assert_eq!(check(&open, json!({"url":invite,"certificate":rotated})).await.unwrap().status(), StatusCode::OK);
+        let dns_challenge = check(&open, json!({"url":dns_origin})).await.unwrap();
+        assert_eq!(dns_challenge.status(), StatusCode::PRECONDITION_REQUIRED);
+        let dns_challenge: Value = serde_json::from_str(&dns_challenge.text().await.unwrap()).unwrap();
+        assert_eq!(dns_challenge["fingerprint"], rotated);
+        let other = web::LanHttps::bind("127.0.0.1".parse().unwrap(), 0).await.unwrap();
+        let other_origin = other.origin().to_owned();
+        let other_fingerprint = other.fingerprint();
+        let other_cert = other.certificate.clone();
+        let other_server = axum_server::from_tcp_rustls(other.listener.into_std().unwrap(), other.config).unwrap();
+        let other_site = tokio::spawn(other_server.serve(
+            Router::new().route("/healthz", get(|| async { "unexpected marker" })).into_make_service(),
+        ));
+        let rejected = check(&open, json!({"url":other_origin,"certificate":other_fingerprint})).await.unwrap();
+        assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!app.trust.contains("127.0.0.1", &other_cert));
+        other_site.abort();
+        let _ = other_site.await;
+
+        // The independently owned listener still uses the App's loopback authority.
+
         app.registry.lock().await.local = Some(LocalSite {
             origin: site_origin.clone(), domain: domain.clone(),
             mode: hosted::Mode::Local,

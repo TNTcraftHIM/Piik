@@ -677,6 +677,45 @@ impl PopupWindow {
 }
 type Popups = Rc<RefCell<Vec<PopupWindow>>>;
 
+fn install_site_trust(view: &WebView, trust: crate::app_tls::Trust) -> Result<()> {
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
+    use windows_core::Interface;
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_14, COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW,
+            COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL,
+            COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID,
+        },
+        ServerCertificateErrorDetectedEventHandler,
+    };
+    // SAFETY: the live WebView is owned by this UI thread for the handler's lifetime.
+    unsafe {
+        view.webview().cast::<ICoreWebView2_14>()?.add_ServerCertificateErrorDetected(
+            &ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()); };
+                let mut uri = windows_core::PWSTR::null();
+                args.RequestUri(&mut uri)?;
+                let Ok(url) = url::Url::parse(&webview2_com::take_pwstr(uri)) else { return Ok(()); };
+                let Some(host) = crate::app_tls::tls_host(&url) else { return Ok(()); };
+                if !trust.knows_host(host) { return Ok(()); }
+                let mut status = Default::default();
+                args.ErrorStatus(&mut status)?;
+                if status == COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID {
+                    let mut pem = windows_core::PWSTR::null();
+                    args.ServerCertificate()?.ToPemEncoding(&mut pem)?;
+                    let pem = webview2_com::take_pwstr(pem);
+                    if CertificateDer::from_pem_slice(pem.as_bytes()).is_ok_and(|cert| trust.contains(host, &cert)) {
+                        return args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW);
+                    }
+                }
+                args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)
+            })),
+            &mut 0,
+        )?;
+    }
+    Ok(())
+}
+
 // Fields drop in this order: both WebViews retire before their native owner.
 struct MainWindow {
     origins: Rc<RefCell<WorkspaceOrigins>>,
@@ -694,6 +733,7 @@ impl MainWindow {
         receipts: Rc<download::ReceiptBook>,
         pending: PendingPermissions,
         popups: Popups,
+        trust: crate::app_tls::Trust,
         controls: &WindowControls,
     ) -> Result<Self> {
         let window = Rc::new(
@@ -721,6 +761,7 @@ impl MainWindow {
         let popup_origins = origins.clone();
         let opener_generation = document.clone();
         let popup_opener = window.clone();
+        let popup_trust = trust.clone();
         let content = WebViewBuilder::new_with_web_context(context).with_url("about:blank")
             .with_initialization_script(CAPABILITY)
             .with_initialization_script(reveal::SCRIPT)
@@ -774,6 +815,7 @@ impl MainWindow {
                         .then(|| opener_generation.get());
                     let popup = PopupWindow::new(window, overlay_document, focused, features.opener.environment, popup_events.clone(),
                         popup_pending.clone(), popup_origins.clone(), &popup_controls)?;
+                    install_site_trust(&popup.content, popup_trust.clone())?;
                     let response = NewWindowResponse::Create { webview: popup.content.webview() };
                     popups.borrow_mut().push(popup);
                     Ok(response)
@@ -788,6 +830,7 @@ impl MainWindow {
         disable_drag_regions(&content);
         let download_events = events.clone();
         workspace_navigation(&content, origins.clone())?;
+        install_site_trust(&content, trust)?;
         download::install(&content, Some(Rc::new(move |url, status| {
             let _ = download_events.send_event(ServiceEvent::Download(id, url, status));
         })), Some(receipts.clone()))?;
@@ -947,6 +990,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     let popups: Popups = Rc::default();
     let mut context = WebContext::new(Some(config.data_root.join("webview")));
     let mut pages = page::Pages::new(config.data_root.join("web-player"));
+    let site_trust = crate::app_tls::Trust::default();
     let window = match MainWindow::new(
         &events,
         events.create_proxy(),
@@ -954,6 +998,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
         Rc::new(download::ReceiptBook::new(config.data_root.join("download-receipts"))),
         pending.clone(),
         popups.clone(),
+        site_trust.clone(),
         &controls,
     ) {
         Ok(window) => Some(window),
@@ -979,9 +1024,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     });
     let navigation = events.create_proxy();
     config.window_navigation = window.as_ref().map(|_| {
-        app::WindowNavigation::new(move |url, local| {
+        let mut owner = app::WindowNavigation::new(move |url, local| {
             navigation.send_event(ServiceEvent::Navigate(url, local)).is_ok()
-        })
+        });
+        owner.trust = site_trust;
+        owner
     });
     let page_events = events.create_proxy();
     config.page_player = window.as_ref().map(|_| {

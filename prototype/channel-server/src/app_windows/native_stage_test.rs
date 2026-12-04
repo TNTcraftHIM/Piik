@@ -24,7 +24,7 @@ pub(super) fn check(target: &mut EventLoop<ServiceEvent>, pages: &mut Pages, sit
     let controls = serde_json::from_str(CONTROLS).unwrap();
     let main = MainWindow::new(target, target.create_proxy(), &mut pages.context,
         Rc::new(download::ReceiptBook::new(profile.path().join("receipts"))),
-        Rc::default(), Rc::default(), &controls).unwrap();
+        Rc::default(), Rc::default(), Default::default(), &controls).unwrap();
     main.origins.borrow_mut().site = Some(url::Url::parse(site).unwrap().origin());
     main.content.load_url(&format!("{site}stage?page={page}&candidate={candidate}")).unwrap();
     main.window.set_visible(true);
