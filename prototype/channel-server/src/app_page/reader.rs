@@ -614,8 +614,7 @@ fn parse_hls(mut bytes: Vec<u8>, was_live: bool) -> Result<(m3u8_rs::Playlist, b
                         .count(),
                 "watch_live_hls_timeline_unsupported"
             );
-            let mut next_time = None;
-            let mut anchored = false;
+            let mut previous_anchor = None;
             for segment in &media.segments {
                 ensure!(
                     segment.duration.is_finite() && segment.duration > 0.,
@@ -628,19 +627,14 @@ fn parse_hls(mut bytes: Vec<u8>, was_live: bool) -> Result<(m3u8_rs::Playlist, b
                     );
                 }
                 if let Some(pdt) = segment.program_date_time {
-                    let at = pdt.timestamp_millis() as f64 / 1000.;
                     ensure!(
-                        next_time.is_none_or(|previous: f64| at + 0.001 >= previous),
+                        previous_anchor.is_none_or(|previous| pdt > previous),
                         "watch_live_hls_timeline_unsupported"
                     );
-                    next_time = Some(at);
-                    anchored = true;
-                }
-                if let Some(at) = next_time {
-                    next_time = Some(at + f64::from(segment.duration));
+                    previous_anchor = Some(pdt);
                 }
             }
-            ensure!(anchored, "watch_live_hls_timeline_unsupported");
+            ensure!(previous_anchor.is_some(), "watch_live_hls_timeline_unsupported");
             let window: f64 = media.segments.iter().map(|s| f64::from(s.duration)).sum();
             let longest = media
                 .segments
@@ -1765,6 +1759,14 @@ mod tests {
             assert_eq!(failure.to_string(), "watch_manifest_extension_unsupported");
             assert!(resources.is_empty());
         }
+    }
+
+    #[test]
+    fn live_mapping_accepts_rounded_extinf_before_an_explicit_anchor() {
+        let playlist = b"#EXTM3U\n#EXT-X-VERSION:2\n#EXT-X-TARGETDURATION:3\n\
+#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:00Z\n#EXTINF:2,\na.ts\n#EXTINF:2,\nb.ts\n\
+#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:03.600Z\n#EXTINF:2,\nc.ts\n";
+        assert!(parse_hls(playlist.to_vec(), false).is_ok());
     }
 
     #[test]
