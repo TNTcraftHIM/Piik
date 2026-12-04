@@ -383,20 +383,16 @@ async fn observe(
         let observed = Observation::Observed { address: *first.ip(), port: first.port() };
         return Ok((local, observed, Some(socket)));
     };
-    let step = i32::from(c.port()) - i32::from(b.port());
     let observation = if a == b && b == c {
         Observation::Stable {
             address: *c.ip(),
             port: c.port(),
         }
-    } else if step != 0
-        && (-16..=16).contains(&step)
-        && i32::from(b.port()) - i32::from(a.port()) == step
-    {
+    } else if let Some(step) = Observation::sequential_step(a.port(), b.port(), c.port()) {
         Observation::Sequential {
             address: *c.ip(),
             port: c.port(),
-            step: step as i16,
+            step,
         }
     } else {
         Observation::Irregular { address: *c.ip() }
