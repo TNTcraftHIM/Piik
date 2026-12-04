@@ -35,8 +35,24 @@ pub(crate) const HEALTH_MARKER: &str = "piik-channel-prototype";
 
 #[derive(Clone)]
 struct Client {
-    events: mpsc::Sender<Event>,
+    events: mpsc::UnboundedSender<EventBatch>,
     close: watch::Sender<bool>,
+}
+
+struct EventBatch {
+    events: Vec<Event>,
+    received: tokio::sync::oneshot::Sender<()>,
+}
+
+#[derive(Default)]
+pub(crate) struct Delivery(Vec<tokio::sync::oneshot::Receiver<()>>);
+
+impl Delivery {
+    pub(crate) async fn wait(self) {
+        for received in self.0 {
+            let _ = received.await;
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -83,8 +99,8 @@ impl Hub {
         }
     }
 
-    fn request(&mut self, connection: Uuid, request: Request) {
-        self.handle_request(connection, request, false);
+    fn request(&mut self, connection: Uuid, request: Request) -> Delivery {
+        self.handle_request(connection, request, false).1
     }
 
     fn handle_request(
@@ -92,13 +108,13 @@ impl Hub {
         connection: Uuid,
         request: Request,
         defer_room_result: bool,
-    ) -> Option<ReplyResult> {
+    ) -> (Option<ReplyResult>, Delivery) {
         if !self
             .clients
             .get(&connection)
             .is_some_and(|client| !*client.close.borrow())
         {
-            return None;
+            return (None, Delivery::default());
         }
         use piik_channel_core::Checkpoint;
         let mut effects = self.authority.handle(connection, request, now());
@@ -116,8 +132,7 @@ impl Hub {
                         code: "directory_storage_failed".into(), room_id: None,
                     })),
                 }
-                self.apply(effects);
-                return None;
+                return (None, self.apply(effects));
             }
         }
         let deferred = if defer_room_result {
@@ -139,41 +154,46 @@ impl Hub {
         } else {
             None
         };
-        self.apply(effects);
-        deferred
+        (deferred, self.apply(effects))
     }
 
-    fn send(&self, connection: Uuid, mut event: Event) {
-        // Hosted storage has consumed any deferred work by this point.
-        if matches!(event, Event::Deferred { .. }) {
-            return;
-        }
-        // Where the site is reached from outside is known to whoever runs it, not to the Core.
-        if let Event::Welcome { state, .. } | Event::State { state } = &mut event {
-            state.invitation_origin = self.invitation.origin().map(str::to_owned);
-            state.invitation_status = self.invitation.status().map(str::to_owned);
-        }
-        if let Some(client) = self.clients.get(&connection) {
-            if client.events.try_send(event).is_err() {
-                let _ = client.close.send(true);
+    fn send(&mut self, connection: Uuid, event: Event) -> Delivery {
+        self.apply(Effects { events: vec![(connection, event)], ..Default::default() })
+    }
+
+    fn apply(&mut self, effects: Effects) -> Delivery {
+        let mut batches = BTreeMap::<Uuid, Vec<Event>>::new();
+        // Queue each recipient's turn in commit order under the Hub lock.
+        // Its producer waits for the writer to take it after releasing the lock.
+        let writer_event = effects.conversation_to_writer.filter(|(target, _)| {
+            self.clients.get(target).is_some_and(|writer| !*writer.close.borrow())
+        });
+        for (target, mut event) in effects.events.into_iter().chain(writer_event) {
+            if matches!(event, Event::Deferred { .. }) { continue; }
+            if let Event::Welcome { state, .. } | Event::State { state } = &mut event {
+                state.invitation_origin = self.invitation.origin().map(str::to_owned);
+                state.invitation_status = self.invitation.status().map(str::to_owned);
             }
+            batches.entry(target).or_default().push(event);
         }
-    }
-
-    fn apply(&mut self, effects: Effects) {
-        for (connection, event) in effects.events {
-            self.send(connection, event);
+        let mut delivery = Delivery::default();
+        for (target, events) in batches {
+            if let Some(client) = self.clients.get(&target) {
+                let (received, wait) = tokio::sync::oneshot::channel();
+                if client.events.send(EventBatch { events, received }).is_ok() { delivery.0.push(wait); }
+            }
         }
         for connection in effects.close {
             if let Some(client) = self.clients.remove(&connection) {
                 let _ = client.close.send(true);
             }
         }
+        delivery
     }
 
-    fn expire(&mut self) {
+    fn expire(&mut self) -> Delivery {
         let effects = self.authority.expire(now());
-        self.apply(effects);
+        self.apply(effects)
     }
 }
 
@@ -237,6 +257,18 @@ async fn send(
     send_frame(socket, Message::Text(text.into())).await
 }
 
+async fn send_batch(
+    socket: &mut (impl Sink<Message, Error = axum::Error> + Unpin),
+    batch: EventBatch,
+    images: &mut piik_channel_core::wire_images::StateImageEncoder,
+) -> bool {
+    let _ = batch.received.send(());
+    for event in batch.events {
+        if !send(socket, &event, images).await { return false; }
+    }
+    true
+}
+
 async fn send_frame(
     socket: &mut (impl Sink<Message, Error = axum::Error> + Unpin),
     frame: Message,
@@ -251,11 +283,10 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
     use piik_channel_native::session::{self, HostCommand, OpenRoom};
 
     let request_id = request.request_id.clone();
-    let (room, session, commands, password, picture, allow_service_relay) = {
+    let (start, initial_delivery) = (|| {
         let mut hub = state.hub.lock().unwrap();
         if hub.authority.hosting_mode() == HostingMode::Lightweight {
-            hub.request(connection, request);
-            return;
+            return (None, hub.request(connection, request));
         }
         let Command::CreateRoom {
             has_password,
@@ -271,20 +302,18 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
         let password = password.take();
         let picture = picture.take();
         let allow_service_relay = *allow_service_relay;
-        let Some(ReplyResult::RoomCreated { room }) =
-            hub.handle_request(connection, request, true)
-        else {
-            return;
-        };
-        (
+        let (result, delivery) = hub.handle_request(connection, request, true);
+        let Some(ReplyResult::RoomCreated { room }) = result else { return (None, delivery) };
+        (Some((
             room,
             hub.authority.session_for_connection(connection).expect("room creator session"),
             hub.room_commands.clone(),
             password,
             picture,
             allow_service_relay,
-        )
-    };
+        )), delivery)
+    })();
+    let Some((room, session, commands, password, picture, allow_service_relay)) = start else { initial_delivery.wait().await; return };
     let id = room.id.clone();
     let result = async {
         let commands = commands.ok_or_else(|| "hosting_unavailable".to_owned())?;
@@ -297,36 +326,38 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
             .map_err(|error| error.to_string())
     }
     .await;
-    let mut hub = state.hub.lock().unwrap();
-    let result = match result {
-        Ok(room) => ReplyResult::RoomCreated { room },
-        Err(code) => {
-            if !matches!(code.as_str(), "room_creation_unconfirmed" | "room_created_connection_failed") {
-                let mut effects = Effects::default();
-                hub.authority.cancel_reservation(session, &id, &mut effects);
-                hub.apply(effects);
+    let delivery = {
+        let mut hub = state.hub.lock().unwrap();
+        let mut effects = Effects::default();
+        let result = match result {
+            Ok(room) => ReplyResult::RoomCreated { room },
+            Err(code) => {
+                if !matches!(code.as_str(), "room_creation_unconfirmed" | "room_created_connection_failed") {
+                    hub.authority.cancel_reservation(session, &id, &mut effects);
+                }
+                ReplyResult::Error { code }
             }
-            ReplyResult::Error { code }
-        }
+        };
+        effects.events.push((connection, Event::completion(request_id, None, result)));
+        hub.apply(effects)
     };
-    hub.send(connection, Event::completion(request_id, None, result));
+    initial_delivery.wait().await;
+    delivery.wait().await;
 }
 
 async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: String) {
     use piik_channel_native::session::{self, HostCommand};
     let request_id = request.request_id.clone();
-    let (creator, commands) = {
+    let (start, initial_delivery) = (|| {
         let mut hub = state.hub.lock().unwrap();
         let Some(creator) = hub.authority.offline_hosted_creator(&id) else {
-            hub.request(connection, request);
-            return;
+            return (None, hub.request(connection, request));
         };
         // Only the durable, authorized directory removal may retire this room's data.
-        let Some(ReplyResult::Deleted { .. }) = hub.handle_request(connection, request, true) else {
-            return;
-        };
-        (creator, hub.room_commands.clone())
-    };
+        let (reply, delivery) = hub.handle_request(connection, request, true);
+        (matches!(reply, Some(ReplyResult::Deleted { .. })).then(|| (creator, hub.room_commands.clone())), delivery)
+    })();
+    let Some((creator, commands)) = start else { initial_delivery.wait().await; return };
     let removed = if let Some(commands) = commands {
         session::request(commands.reserve().await, |result| {
             HostCommand::DeleteRetired { id: id.clone(), creator, result }
@@ -336,25 +367,25 @@ async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: Str
     } else {
         false
     };
-    let mut hub = state.hub.lock().unwrap();
-    if removed {
-        let before = hub.authority.clone();
-        let effects = hub.authority.finish_hosted_deletion(&id);
-        let saved = hub.storage.save_header(&hub.authority).is_ok();
-        if saved {
-            hub.apply(effects);
-            hub.send(
-                connection,
-                Event::completion(request_id, Some(id), ReplyResult::Deleted { data_removed: true }),
-            );
-            return;
+    let delivery = (|| {
+        let mut hub = state.hub.lock().unwrap();
+        if removed {
+            let before = hub.authority.clone();
+            let mut effects = hub.authority.finish_hosted_deletion(&id);
+            let saved = hub.storage.save_header(&hub.authority).is_ok();
+            if saved {
+                effects.events.push((connection, Event::completion(request_id, Some(id), ReplyResult::Deleted { data_removed: true })));
+                return hub.apply(effects);
+            }
+            hub.authority = before;
         }
-        hub.authority = before;
-    }
-    hub.send(
-        connection,
-        Event::completion(request_id, Some(id), ReplyResult::Error { code: "storage_failed".into() }),
-    );
+        hub.send(
+            connection,
+            Event::completion(request_id, Some(id), ReplyResult::Error { code: "storage_failed".into() }),
+        )
+    })();
+    initial_delivery.wait().await;
+    delivery.wait().await;
 }
 
 async fn dispatch_request(state: &Domain, connection: Uuid, request: Request) {
@@ -368,47 +399,8 @@ async fn dispatch_request(state: &Domain, connection: Uuid, request: Request) {
     ) {
         return create_room(state, connection, request).await;
     }
-    let (client, event) = {
-        let mut hub = state.hub.lock().unwrap();
-        if !matches!(
-            request.command,
-            Command::Conversation { .. }
-        ) {
-            hub.request(connection, request);
-            return;
-        }
-        if !hub
-            .clients
-            .get(&connection)
-            .is_some_and(|client| !*client.close.borrow())
-        {
-            return;
-        }
-        let mut effects = hub.authority.handle(connection, request, now());
-        // Queue authority snapshots in the turn that produced them. Otherwise a
-        // later turn can reach healthy readers while this one waits for a peer.
-        let writer = effects.conversation_to_writer.take();
-        hub.apply(effects);
-        let Some((target, event)) = writer else {
-            return;
-        };
-        let Some(client) = hub.clients.get(&target).cloned() else {
-            return;
-        };
-        (client, event)
-    };
-    // A member may wait for its writer. The writer never waits for an individual reader.
-    let mut closing = client.close.subscribe();
-    if *closing.borrow() {
-        return;
-    }
-    let sent = tokio::select! {
-        _ = closing.changed() => return,
-        sent = tokio::time::timeout(Duration::from_secs(5), client.events.send(event)) => sent,
-    };
-    if !matches!(sent, Ok(Ok(()))) {
-        let _ = client.close.send(true);
-    }
+    let delivery = state.hub.lock().unwrap().request(connection, request);
+    delivery.wait().await;
 }
 
 async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
@@ -433,10 +425,10 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
         }
     };
     let connection = Uuid::new_v4();
-    let (events, mut queue) = mpsc::channel(64);
+    let (events, mut queue) = mpsc::unbounded_channel();
     let (close, mut closing) = watch::channel(false);
     let close_writer = close.clone();
-    {
+    let welcome = {
         let mut hub = state.hub.lock().unwrap();
         if *domain_closing.borrow() {
             return;
@@ -445,8 +437,8 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
             hub.redeem_launch(&mut request);
         }
         hub.clients.insert(connection, Client { events, close });
-        hub.request(connection, request);
-    }
+        hub.request(connection, request)
+    };
     let (mut writer, mut reader) = socket.split();
     {
         // The session owns independent reader and writer progress. A blocked write
@@ -457,15 +449,15 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
                 tokio::select! {
                     _ = closing.changed() => {
                         let _ = tokio::time::timeout(Duration::from_secs(5), async {
-                            while let Ok(item) = queue.try_recv() {
-                                if !send(&mut writer, &item, &mut images).await { break; }
+                            while let Ok(batch) = queue.try_recv() {
+                                if !send_batch(&mut writer, batch, &mut images).await { break; }
                             }
                         }).await;
                         break;
                     }
                     item = queue.recv() => {
                         let Some(item) = item else { break; };
-                        if !send(&mut writer, &item, &mut images).await { break; }
+                        if !send_batch(&mut writer, item, &mut images).await { break; }
                     }
                     _ = heartbeat.tick() => {
                         if !send_frame(&mut writer, Message::Ping(Vec::new().into())).await { break; }
@@ -475,6 +467,7 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
             send_frame(&mut writer, Message::Close(None)).await;
         }));
         let reading = async {
+            welcome.wait().await;
             loop {
                 let incoming = match tokio::time::timeout(Duration::from_secs(20), reader.next()).await {
                     Ok(incoming) => incoming,
@@ -483,17 +476,15 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
                 match incoming {
                     Some(Ok(Message::Text(text))) => match Request::parse(&text) {
                         Ok(value) => dispatch_request(&state, connection, value).await,
-                        Err((request_id, code)) => state.hub.lock().unwrap().send(
-                            connection,
-                            Event::completion(request_id, None, ReplyResult::Error { code: code.into() }),
-                        ),
+                        Err((request_id, code)) => {
+                            let delivery = state.hub.lock().unwrap().send(connection, Event::completion(request_id, None, ReplyResult::Error { code: code.into() }));
+                            delivery.wait().await;
+                        }
                     },
                     // Axum replies to Ping automatically.
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                     _ => break,
                 }
-                // Buffered frames can remain ready without yielding to the writer.
-                tokio::task::yield_now().await;
             }
         };
         tokio::pin!(writing, reading);
@@ -505,12 +496,13 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
             }
         }
     }
-    {
+    let delivery = {
         let mut hub = state.hub.lock().unwrap();
         hub.clients.remove(&connection);
         let effects = hub.authority.disconnect(connection, now());
-        hub.apply(effects);
-    }
+        hub.apply(effects)
+    };
+    delivery.wait().await;
 }
 
 fn now() -> u64 {
@@ -628,20 +620,23 @@ impl Domain {
         self.hub.lock().unwrap().authority.identity()
     }
 
-    pub(crate) fn register_service(
+    pub(crate) async fn register_service(
         &self,
         endpoint: piik_channel_core::host::ServiceEndpoint,
         transit: Option<piik_channel_core::host::TransitKinds>,
     ) -> bool {
-        let mut hub = self.hub.lock().unwrap();
-        if hub.authority.set_room_writer(endpoint).is_err() {
-            return false;
-        }
-        if let Some(kinds) = transit {
-            let service = piik_channel_core::host::ServiceTransit { endpoint, kinds };
-            let effects = hub.authority.set_service_endpoint(Some(service), now());
-            hub.apply(effects);
-        }
+        let delivery = {
+            let mut hub = self.hub.lock().unwrap();
+            if hub.authority.set_room_writer(endpoint).is_err() {
+                return false;
+            }
+            if let Some(kinds) = transit {
+                let service = piik_channel_core::host::ServiceTransit { endpoint, kinds };
+                let effects = hub.authority.set_service_endpoint(Some(service), now());
+                hub.apply(effects)
+            } else { Delivery::default() }
+        };
+        delivery.wait().await;
         true
     }
 
@@ -708,7 +703,7 @@ impl Domain {
 
     /// The address people outside are invited to changed, or there is none for now. The old one
     /// stops being admitted and every connected session learns the new state in the same turn.
-    pub(crate) fn set_invitation(&self, invitation: Invitation) -> anyhow::Result<()> {
+    pub(crate) fn set_invitation(&self, invitation: Invitation) -> anyhow::Result<Delivery> {
         let invitation = match invitation {
             Invitation::Available(origin) => Invitation::Available(crate::web::origin(&origin)?),
             other => other,
@@ -717,9 +712,9 @@ impl Domain {
         if hub.invitation != invitation {
             hub.invitation = invitation;
             let effects = hub.authority.announce();
-            hub.apply(effects);
+            return Ok(hub.apply(effects));
         }
-        Ok(())
+        Ok(Delivery::default())
     }
 
     pub fn owner_name(&self) -> Option<String> {
@@ -806,7 +801,8 @@ impl Domain {
             let mut timer = tokio::time::interval(Duration::from_secs(1));
             loop {
                 timer.tick().await;
-                self.hub.lock().unwrap().expire();
+                let delivery = self.hub.lock().unwrap().expire();
+                delivery.wait().await;
             }
         };
         tokio::pin!(expiry, stop);
@@ -910,7 +906,7 @@ mod tests {
             .save_header(&authority)
             .unwrap();
         let connection = Uuid::new_v4();
-        let (events, mut receiver) = mpsc::channel(64);
+        let (events, mut receiver) = mpsc::unbounded_channel();
         let mut hub = Hub {
             _directory_owner: None,
             authority,
@@ -934,10 +930,11 @@ mod tests {
             }
             Request::parse(&value.to_string()).unwrap()
         };
-        let drain = |receiver: &mut mpsc::Receiver<Event>| {
+        let drain = |receiver: &mut mpsc::UnboundedReceiver<EventBatch>| {
             let mut events = Vec::new();
-            while let Ok(event) = receiver.try_recv() {
-                events.push(event);
+            while let Ok(batch) = receiver.try_recv() {
+                let _ = batch.received.send(());
+                events.extend(batch.events);
             }
             events
         };

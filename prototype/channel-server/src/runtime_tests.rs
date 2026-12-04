@@ -7,13 +7,13 @@ struct Endpoint {
     id: Uuid,
     user: Uuid,
     session: Uuid,
-    events: mpsc::Receiver<Event>,
+    events: mpsc::UnboundedReceiver<EventBatch>,
 }
 
 impl Endpoint {
     fn connect(hub: &mut Hub) -> Self {
         let id = Uuid::new_v4();
-        let (events, queue) = mpsc::channel(64);
+        let (events, queue) = mpsc::unbounded_channel();
         let (close, _) = watch::channel(false);
         hub.clients.insert(id, Client { events, close });
         Self {
@@ -59,8 +59,15 @@ impl Endpoint {
         hub.request(self.id, Request::parse(&command.to_string()).unwrap());
     }
 
+    fn take_events(&mut self) -> Vec<Event> {
+        std::iter::from_fn(|| self.events.try_recv().ok()).flat_map(|batch| {
+            let _ = batch.received.send(());
+            batch.events
+        }).collect()
+    }
+
     fn drain(&mut self) -> Vec<Value> {
-        std::iter::from_fn(|| self.events.try_recv().ok())
+        self.take_events().into_iter()
             .map(|event| serde_json::to_value(event).unwrap())
             .collect()
     }
@@ -414,7 +421,7 @@ fn complete_host_turn(
     host: &mut piik_channel_core::host::RoomHost,
     room_store: &mut storage::Storage,
 ) -> piik_channel_core::host::HostOutput {
-    let input = std::iter::from_fn(|| endpoint.events.try_recv().ok())
+    let input = endpoint.take_events().into_iter()
         .find_map(|event| match event {
             Event::HostInput { input, .. } => Some(input),
             _ => None,
@@ -652,7 +659,7 @@ fn stored_turn(
     endpoint: &mut Endpoint,
     host: &mut piik_channel_core::StoredRoomHost,
 ) -> Uuid {
-    let input = std::iter::from_fn(|| endpoint.events.try_recv().ok())
+    let input = endpoint.take_events().into_iter()
         .find_map(|event| {
             if let Event::HostInput { input, .. } = event {
                 Some(input)
@@ -688,7 +695,7 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
         vec![],
     )
     .unwrap();
-    let (mut host, reader, mut observer, confirmation, page, history, closing) = {
+    let (mut host, mut reader, mut observer, confirmation, page, history, closing) = {
         let mut hub = domain.hub.lock().unwrap();
         let mut host = Endpoint::join(&mut hub, "owner");
         let mut reader = Endpoint::join(&mut hub, "invite");
@@ -760,47 +767,51 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
         hub.apply(disconnected);
         reader.drain();
         observer.drain();
-        let client = hub.clients.get_mut(&reader.id).unwrap();
-        let closing = client.close.subscribe();
-        (client.events, reader.events) = mpsc::channel(1);
-        let writer = hub.clients.get_mut(&host.id).unwrap();
-        // Expiry fills these slots with a host sync and the new snapshot.
-        (writer.events, host.events) = mpsc::channel(2);
+        let closing = hub.clients[&reader.id].close.subscribe();
         (host, reader, observer, packet, page, history, closing)
     };
 
     let request = |packet| {
         Request::parse(&json!({"type":"conversation","packet":packet}).to_string()).unwrap()
     };
-    let forwarding = dispatch_request(&domain, reader.id, request(history));
+    let forwarding = dispatch_request(&domain, reader.id, request(history.clone()));
     tokio::pin!(forwarding);
     assert!(forwarding.as_mut().now_or_never().is_none());
     let expiry = host.drain();
     assert!(expiry.iter().any(|event| event["type"] == "host_input"));
     assert!(expiry.iter().any(|event| event["type"] == "state"));
+    assert_eq!(expiry.last().unwrap()["type"], "conversation");
     assert!(observer.drain().iter().any(|event| event["type"] == "state"));
+    assert!(forwarding.as_mut().now_or_never().is_none());
+    reader.drain();
     forwarding.await;
-    assert!(matches!(host.events.try_recv(), Ok(Event::Conversation { .. })));
-    // The next writer turn can proceed while this recipient still has a full queue.
-    assert!(dispatch_request(&domain, host.id, request(page)).now_or_never().is_some());
-    assert!(*closing.borrow());
-    dispatch_request(&domain, host.id, request(confirmation)).await;
-    observer.request(
-        &mut domain.hub.lock().unwrap(),
-        json!({"type":"set_profile","avatar":null,"name":"Updated"}),
-    );
-    drop(reader);
-    let names: Vec<_> = std::iter::from_fn(|| observer.events.try_recv().ok())
-        .filter_map(|event| match event {
-            Event::State { state } => state
-                .users
-                .into_iter()
-                .find(|user| user.id == observer.user)
-                .map(|user| user.name),
-            _ => None,
-        })
-        .collect();
+
+    let response = dispatch_request(&domain, host.id, request(confirmation));
+    tokio::pin!(response);
+    assert!(response.as_mut().now_or_never().is_none());
+    assert!(!*closing.borrow());
+    host.drain();
+    let update = dispatch_request(&domain, observer.id, Request::parse(
+        &json!({"type":"set_profile","avatar":null,"name":"Updated"}).to_string()).unwrap());
+    tokio::pin!(update);
+    assert!(update.as_mut().now_or_never().is_none());
+    let names: Vec<_> = observer.take_events().into_iter().filter_map(|event| match event {
+        Event::State { state } => state.users.into_iter().find(|user| user.id == observer.user).map(|user| user.name),
+        _ => None,
+    }).collect();
     assert_eq!(names, ["Friend", "Updated"]);
+    host.drain();
+    let page_reply = dispatch_request(&domain, host.id, request(page));
+    tokio::pin!(page_reply);
+    assert!(page_reply.as_mut().now_or_never().is_none());
+    // The writer is still in the registry while its socket drains previously accepted output.
+    domain.hub.lock().unwrap().clients[&host.id].close.send_replace(true);
+    assert!(dispatch_request(&domain, reader.id, request(history)).now_or_never().is_some());
+    assert!(host.take_events().is_empty());
+    drop(reader);
+    page_reply.await;
+    response.await;
+    update.await;
 }
 
 #[test]
@@ -3538,6 +3549,38 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
         }
     }).to_string()).unwrap();
 
+    // Simulate the initiating socket retiring before it takes its reservation snapshot.
+    // The actual writer must already have received the work.
+    {
+        let mut creating = Box::pin(create_room(&domain, owner.id, request()));
+        assert!(creating.as_mut().now_or_never().is_none());
+        drop(creating);
+        let HostCommand::Open(open) = commands.try_recv().expect("handed off before delivery") else {
+            panic!("expected room open");
+        };
+        let path = folder.path().join(format!("{}.sqlite", open.room.id));
+        let room = HostedRoom::create(&path, open.room.into_policy(open.creator_id).unwrap()).unwrap();
+        assert!(open.result.send(Ok(room.summary())).is_err());
+        owner.drain();
+    }
+    {
+        let room_id = "offline-delete";
+        let policy = RoomState::new(room_id.into(), "Offline".into(), Default::default(), owner.user,
+            piik_channel_core::wire::RoomAccess::Public, false, None).unwrap();
+        owner.request(&mut domain.hub.lock().unwrap(), json!({
+            "type":"admit_room","room":piik_channel_core::host::RoomSummary::from_policy(&policy)
+        }));
+        owner.drain();
+        let request = Request::parse(&json!({"type":"delete_room","roomId":room_id,"deleteData":true,"requestId":"delete"}).to_string()).unwrap();
+        let mut deleting = Box::pin(delete_room(&domain, owner.id, request, room_id.into()));
+        assert!(deleting.as_mut().now_or_never().is_none());
+        drop(deleting);
+        let HostCommand::DeleteRetired { id, creator, .. } = commands.try_recv().expect("deletion handed off before delivery") else {
+            panic!("expected data retirement");
+        };
+        assert_eq!((id.as_str(), creator), (room_id, owner.user));
+        owner.drain();
+    }
     for (outcome, correlated) in [
         ("room_busy", true), ("room_created_connection_failed", true), ("room_creation_unconfirmed", true), ("success", true),
         ("room_busy", false), ("success", false),
@@ -3566,8 +3609,22 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
             }
             id
         };
-        let (_, id) = tokio::join!(create_room(&domain, owner.id, create), writer);
-        let events = owner.drain();
+        let creating = create_room(&domain, owner.id, create);
+        let mut events = Vec::new();
+        let reading = async {
+            tokio::pin!(creating);
+            loop {
+                tokio::select! {
+                    _ = &mut creating => break,
+                    batch = owner.events.recv() => {
+                        let batch = batch.unwrap();
+                        let _ = batch.received.send(());
+                        events.extend(batch.events.iter().map(|event| serde_json::to_value(event).unwrap()));
+                    }
+                }
+            }
+        };
+        let (_, id) = tokio::join!(reading, writer);
         let snapshots: Vec<_> = events.iter()
             .filter(|event| event["type"] == "state")
             .map(|event| event["state"]["channel"]["managedRoomIds"].as_array().cloned().unwrap_or_default())
@@ -3599,7 +3656,10 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
                 "the creator must still own the reservation after a lost writer reply");
         }
     }
+    let owner_id = owner.id;
     let resume_during_install = async {
+        let snapshot = owner.events.recv().await.unwrap();
+        let _ = snapshot.received.send(());
         let HostCommand::Open(open) = commands.recv().await.unwrap() else {
             panic!("expected room open");
         };
@@ -3614,12 +3674,16 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
             event["type"] == "welcome" && event["state"]["channel"]["managedRoomIds"]
                 .as_array().is_some_and(|ids| ids.contains(&json!(room_id)))));
         assert!(open.result.send(Err("room_busy".into())).is_ok());
-        (resumed, room_id)
+        drop(hub);
+        let batch = resumed.events.recv().await.unwrap();
+        let _ = batch.received.send(());
+        let events: Vec<_> = batch.events.iter().map(|e| serde_json::to_value(e).unwrap()).collect();
+        (events, room_id)
     };
-    let (_, (mut resumed, id)) = tokio::join!(
-        create_room(&domain, owner.id, request()), resume_during_install
+    let (_, (events, id)) = tokio::join!(
+        create_room(&domain, owner_id, request()), resume_during_install
     );
-    assert!(resumed.drain().iter().any(|event|
+    assert!(events.iter().any(|event|
         event["type"] == "state" && !event["state"]["channel"]["managedRoomIds"]
             .as_array().is_some_and(|ids| ids.contains(&json!(id)))),
         "confirmed failure must clear the reservation after a session resumes");
@@ -3760,4 +3824,40 @@ async fn buffered_room_registrations_drain_with_one_runtime_worker() {
     let acknowledgements = result.unwrap();
     eprintln!("single-worker buffered registration: acknowledgements={}/32", acknowledgements.len());
     assert_eq!(acknowledgements, (0..32).map(|index| format!("register-{index}")).collect::<Vec<_>>());
+}
+
+#[test]
+fn one_disconnect_turn_delivers_all_room_inputs_in_order() {
+    use piik_channel_core::{host::RoomSummary, wire::RoomAccess};
+    let temp = tempfile::tempdir().unwrap();
+    let domain = Domain::open(temp.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut hub = domain.hub.lock().unwrap();
+    let mut writer = Endpoint::join(&mut hub, "owner");
+    let mut member = Endpoint::join(&mut hub, "invite");
+    writer.drain();
+    for index in 0..65 {
+        let room = RoomSummary::from_policy(&RoomState::new(format!("room-{index}"), format!("Room {index}"),
+            Default::default(), writer.user, RoomAccess::Public, false, None).unwrap());
+        for command in [json!({"type":"admit_room","room":room}), json!({"type":"host_register","room":room})] {
+            writer.request(&mut hub, command);
+            let events = writer.drain();
+            assert!(events.iter().all(|e| e["type"] != "error"));
+            member.drain();
+        }
+    }
+    let closing = hub.clients[&writer.id].close.subscribe();
+    assert!(!*closing.borrow());
+    assert!(writer.drain().is_empty());
+    let turn = hub.authority.disconnect(member.id, now());
+    let expected = turn.events.iter().filter(|(id, event)| *id == writer.id && matches!(event, Event::HostInput { .. })).count();
+    let total = turn.events.iter().filter(|(id, _)| *id == writer.id).count();
+    let delivery = hub.apply(turn);
+    let mut waiting = Box::pin(delivery.wait());
+    assert!(waiting.as_mut().now_or_never().is_none());
+    let actual = writer.take_events();
+    assert_eq!(expected, 65);
+    assert_eq!(actual.len(), total);
+    assert_eq!(actual.iter().filter(|event| matches!(event, Event::HostInput { .. })).count(), 65);
+    assert!(!*closing.borrow());
+    assert!(waiting.as_mut().now_or_never().is_some());
 }

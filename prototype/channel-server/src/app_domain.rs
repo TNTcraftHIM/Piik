@@ -307,9 +307,13 @@ async fn publish(
         tunnel::Address::Acquiring => Invitation::Preparing,
         tunnel::Address::Unavailable(_) => Invitation::Unavailable,
     };
-    if let Err(error) = domain.set_invitation(invitation) {
-        eprintln!("App public address: {error}");
-    }
+    let delivery = match domain.set_invitation(invitation) {
+        Ok(delivery) => Some(delivery),
+        Err(error) => {
+            eprintln!("App public address: {error}");
+            None
+        }
+    };
     if previous.as_deref() != address.origin() {
         if let Some(retired) = &previous {
             let hosts: Vec<_> = {
@@ -329,6 +333,7 @@ async fn publish(
         console.invitation(&address);
     }
     state.send_replace(Some(address));
+    if let Some(delivery) = delivery { delivery.wait().await; }
 }
 
 pub(super) async fn owner_entry(State(app): State<Arc<App>>) -> ApiResult {
@@ -543,7 +548,7 @@ async fn run(
         // A site that opens without an address says so. Its own address is not one for other people.
         domain
             .set_invitation(if matches!(request.mode, Mode::Link) { Invitation::Preparing } else { Invitation::None })
-            .map_err(|error| Failure::new("local-server", error))?;
+            .map_err(|error| Failure::new("local-server", error))?.wait().await;
     }
     let ready = Ready::new(
         format!("{origin}/?piik-client-port={}#piik-client=1", app.port),
