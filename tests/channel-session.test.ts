@@ -19416,6 +19416,29 @@ test("hosted room archives use the room creator credential independently of App 
   } finally { await page.close(); }
 });
 
+test("the site tells a closed room's reason to its operator and to the creator of a room it hosts", async () => {
+  const { session, socket } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  const fetch = vi.fn().mockImplementation(async () => Response.json({ sessionId: crypto.randomUUID(), roomIds: [],
+    unavailable: [{ roomId: "first", reason: "installation_mismatch" }] }));
+  vi.stubGlobal("fetch", fetch);
+  const read = () => session.nativeRoomOpenFailure("first", "domain", new AbortController().signal);
+  state.channel.rooms[0] = { ...state.channel.rooms[0], available: false, delivery: undefined };
+  socket.receive({ type: "state", state });
+  expect(await read()).toBe("installation_mismatch");
+  expect(fetch.mock.calls.map(call => call[0])).toEqual(["/prototype/channel/hosting?room=first"]);
+  state.channel.can = ["create_room"];
+  socket.receive({ type: "state", state });
+  expect(await read()).toBeUndefined();
+  state.channel.hostingMode = "hosted";
+  socket.receive({ type: "state", state });
+  expect(await read()).toBe("installation_mismatch");
+  state.channel.rooms[0].creatorId = "another-creator";
+  socket.receive({ type: "state", state });
+  expect(await read()).toBeUndefined();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 test("a full upstream control queue preserves an admitted sibling file range", async () => {
   const { session, media, pc } = await setupRoomMedia();
   const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");

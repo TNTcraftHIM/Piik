@@ -413,7 +413,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
         {inspectNative && !serverHosted && channel.self?.id === room.creatorId && channel.appConnected &&
           <NativeRoomOpenNotice key={JSON.stringify(["app", site?.id, channel.self?.id, channel.sessionId, channel.appPort])}
             channel={channel} roomId={room.id} operator="app" />}
-        {inspectNative && can(site, "manage_site") &&
+        {inspectNative && (can(site, "manage_site") || serverHosted && channel.self?.id === room.creatorId) &&
           <NativeRoomOpenNotice key={JSON.stringify(["domain", site?.id, channel.self?.id, channel.sessionId, serverHosted])}
             channel={channel} roomId={room.id} operator="domain" serverHosted={serverHosted} />}
         {(can(room, "manage") || removable) && <section id={`${id}-room`} {...panel("room")} hidden={selected !== "room"}>

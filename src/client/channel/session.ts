@@ -1879,19 +1879,24 @@ export class ChannelSession {
   nativeRoomOpenFailure: ChannelActions["nativeRoomOpenFailure"] = async (roomId, operator, signal) => {
     const current = this.sessionContext();
     const { self, state } = this.view;
-    const eligible = () => this.view.state?.channel.rooms.some(room =>
-      room.id === roomId && can(room, "read") && !room.available && (operator === "domain" || room.creatorId === self?.id));
+    // The site answers its operator, and the creator of a room it hosts.
+    const eligible = () => {
+      const channel = this.view.state?.channel;
+      return channel?.rooms.some(room => room.id === roomId && can(room, "read") && !room.available
+        && (operator === "app" ? room.creatorId === self?.id
+          : can(channel, "manage_site") || channel.hostingMode === "hosted" && room.creatorId === self?.id));
+    };
     if (!eligible() || (operator === "app" && state?.channel.hostingMode === "hosted")) return;
     const app = this.app;
     const credential = this.credential;
-    const native = operator === "domain" && can(state?.channel, "manage_site") && credential
+    const native = operator === "domain" && credential
       ? new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${credential}` }, "/prototype/channel/hosting")
       : undefined;
     const description = operator === "app" && app?.connected ? await app.describeHosting(signal)
-      : await native?.describe(signal);
+      : await native?.describe(signal, roomId);
     current();
     if (signal.aborted || !eligible() || (operator === "app" && (app !== this.app || !app?.connected))
-      || (operator === "domain" && (credential !== this.credential || !can(this.view.state?.channel, "manage_site")))) return;
+      || (operator === "domain" && credential !== this.credential)) return;
     return description?.unavailable?.find(entry => entry.roomId === roomId)?.reason;
   };
 
