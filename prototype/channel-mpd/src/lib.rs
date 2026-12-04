@@ -21,8 +21,6 @@ pub struct ChoiceInfo {
     indices: Vec<usize>,
     #[serde(skip_serializing)]
     groups: Vec<usize>,
-    #[serde(skip_serializing)]
-    dimensions: Vec<(Option<u64>, Option<u64>)>,
     pub label: String,
     pub kind: String,
     pub role: String,
@@ -125,9 +123,6 @@ impl MpdSnapshot {
                 selected.extend(self.choices.iter().filter(|c| {
                     c.id != id && c.info.kind == kind && c.info.groups == anchor.info.groups
                         && c.info.language == anchor.info.language && c.info.role == anchor.info.role
-                        && (kind != "video" || c.info.dimensions.iter().zip(&anchor.info.dimensions)
-                            .all(|(size, limit)| matches!((size, limit),
-                                ((Some(w), Some(h)), (Some(max_w), Some(max_h))) if w <= max_w && h <= max_h)))
                 }).map(|c| c.id));
             }
         }

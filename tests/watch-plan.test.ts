@@ -60,14 +60,13 @@ test("the selected player's duration guides the private preview of separately lo
   expect(offer([samePicture, ad], 30)).toEqual({ videoId: id(2), audioId: id(3) });
 });
 
-test("a manifest defaults to the largest picture it can play, the widest decoded codec among equals, and the main sound", () => {
+test("a manifest anchors on a widely decoded playable codec, its largest picture and the main sound", () => {
   const catalog = { sourceId: id(9), tracks: [
     track(1, "video", { height: 2160, codec: "av01.0.12M.08" }), track(2, "video", { height: 1080, codec: "av01.0.08M.08" }),
     track(3, "video", { height: 1080, bandwidth: 4_000_000 }), track(4, "video", { height: 1080, bandwidth: 6_000_000 }), track(5, "video", { height: 720 }),
     track(6, "audio", { role: "dub" }), track(7, "audio", { role: "main" })] };
-  expect(defaultMpdTracks(catalog)).toEqual({ sourceId: id(9), videoId: id(1), audioId: id(7) });
-  // What this browser cannot play is never the default.
-  expect(defaultMpdTracks(catalog, (_mime, codec) => !codec.startsWith("av01"))).toEqual({ sourceId: id(9), videoId: id(4), audioId: id(7) });
+  expect(defaultMpdTracks(catalog)).toEqual({ sourceId: id(9), videoId: id(4), audioId: id(7) });
+  expect(defaultMpdTracks(catalog, (_mime, codec) => !codec.startsWith("avc1"))).toEqual({ sourceId: id(9), videoId: id(1), audioId: id(7) });
   expect(defaultMpdTracks({ sourceId: id(9), tracks: [track(1, "video", { height: 2160 }), track(2, "video", { height: 1440 })] }))
     .toEqual({ sourceId: id(9), videoId: id(1) });
   expect(defaultMpdTracks({ sourceId: id(9), tracks: [track(6, "audio")] })).toBeUndefined();
