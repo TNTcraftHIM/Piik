@@ -3278,11 +3278,6 @@ impl Session {
             let empty = host.is_none();
             drop(request.snapshot);
             Ok(Box::new(move |s, ctx| {
-                if ctx.current {
-                    if let Some(slot) = s.live.as_mut().unwrap().room.rooms.slot_mut(&target) {
-                        slot.installing = false;
-                    }
-                }
                 match restored {
                     Ok((summary, previous, path)) => {
                         s.installed_file(&target, path, &summary, ctx.current);
@@ -3298,8 +3293,13 @@ impl Session {
                         Ok(s.register_room(summary, previous, false, reply))
                     }
                     Err(e) => {
-                        if empty && ctx.current {
-                            s.live.as_mut().unwrap().room.rooms.remove(&target);
+                        if ctx.current {
+                            let rooms = &mut s.live.as_mut().unwrap().room.rooms;
+                            if empty {
+                                rooms.remove(&target);
+                            } else if let Some(slot) = rooms.slot_mut(&target) {
+                                slot.installing = false;
+                            }
                         }
                         let _ = answer.take().send(Err(OpenRoomError::Operation(e.to_string())));
                         Ok(vec![])
