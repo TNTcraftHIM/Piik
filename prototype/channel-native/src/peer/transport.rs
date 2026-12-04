@@ -374,7 +374,6 @@ pub(crate) struct Channel {
     transport: Transport,
     token: Uuid,
     pub label: String,
-    pub config: ChannelConfig,
     rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<QueuedChannelEvent>>>,
     pub low: Arc<Notify>,
     closed: Arc<AtomicBool>,
@@ -1591,7 +1590,6 @@ impl Transport {
             transport: self.clone(),
             token,
             label: label.into(),
-            config: config.clone(),
             rx: Arc::new(tokio::sync::Mutex::new(rx)),
             low: low.clone(),
             closed: closed.clone(),
@@ -2392,7 +2390,7 @@ impl Engine {
                     let closed = Arc::new(AtomicBool::new(false));
                     let state = ChannelState {
                         id: Some(id),
-                        config: config.clone(),
+                        config,
                         tx,
                         low: low.clone(),
                         closed: closed.clone(),
@@ -2405,7 +2403,6 @@ impl Engine {
                             transport: self.handle.clone(),
                             token,
                             label,
-                            config,
                             rx: Arc::new(tokio::sync::Mutex::new(rx)),
                             low,
                             closed,

@@ -2678,13 +2678,6 @@ impl Driver {
             dc.close().await?;
             return Ok(());
         }
-        if !dc.config.ordered || dc.config.reliability != str0m::channel::Reliability::Reliable {
-            dc.close().await?;
-            if lane == Lane::Control {
-                return Err(anyhow!("room data channel must be reliable ordered"));
-            }
-            return Ok(());
-        }
         let token = Uuid::new_v4();
         let ready = p.data.bind(lane, token, dc.clone());
         let events = self.events.clone();
