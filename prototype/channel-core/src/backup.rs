@@ -263,7 +263,7 @@ fn validate_files(files: &[RetainedFile]) -> Result<(), &'static str> {
     for file in files {
         file.attachment.validate()?;
         if file.message_seq == 0
-            || file.message_seq > i64::MAX as u64
+            || file.message_seq > crate::history::MAX_HISTORY_SEQ
             || !identities.insert((file.message_seq, file.attachment.id))
             || sizes
                 .insert(
@@ -411,7 +411,7 @@ impl HistoryRow {
     pub fn validate(&self) -> Result<(), &'static str> {
         match self {
             Self::Message(row) => row.validate(),
-            Self::Deleted(row) if row.seq > 0 && row.seq <= i64::MAX as u64
+            Self::Deleted(row) if row.seq > 0 && row.seq <= crate::history::MAX_HISTORY_SEQ
                 && row.retry_key.len() == 64
                 && row.retry_key.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) => Ok(()),
             Self::Deleted(_) => Err("invalid_backup_history"),
@@ -488,7 +488,7 @@ impl LiveHistoryRow {
     pub fn validate(&self) -> Result<(), &'static str> {
         let message = &self.message.message;
         if message.seq == 0
-            || message.seq > i64::MAX as u64
+            || message.seq > crate::history::MAX_HISTORY_SEQ
             || message.id.is_nil()
             || message.user_id.is_nil()
             || message.reply.as_ref().is_some_and(|reply| {

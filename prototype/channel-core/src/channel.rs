@@ -971,7 +971,7 @@ impl Channel {
                 serde::Deserialize::deserialize(body.raw)
             {
                 let seq = message.message.seq;
-                if seq == 0 || seq > i64::MAX as u64 {
+                if seq == 0 || seq > crate::history::MAX_HISTORY_SEQ {
                     return Err("invalid_message");
                 }
                 if let Some(projection) = self
@@ -1291,7 +1291,7 @@ impl Channel {
         let projection = &output.projection;
         self.check_room_policy(&projection.summary)?;
         if projection.history_lineage.is_nil()
-            || projection.last_message_seq > i64::MAX as u64
+            || projection.last_message_seq > crate::history::MAX_HISTORY_SEQ
             || projection.summary.id != id
             || projection.summary.creator_id != room.summary().creator_id
         {

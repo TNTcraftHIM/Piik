@@ -191,6 +191,25 @@ fn room_password_retries_follow_the_member_until_the_deadline() {
 }
 
 #[test]
+fn staging_rejects_a_history_sequence_above_the_browser_safe_range() {
+    use piik_channel_core::{backup::{DeletedHistoryRow, HistoryRow, RoomMetadata}, RoomBackup};
+
+    let metadata = RoomMetadata {
+        version: RoomMetadata::VERSION,
+        policy: policy("room", Uuid::new_v4(), RoomAccess::Public),
+        domain_id: Uuid::new_v4(),
+        own_credential: None,
+        retained_files: vec![],
+    };
+    let row = HistoryRow::Deleted(DeletedHistoryRow {
+        seq: 1 << 53,
+        retry_key: "0".repeat(64),
+    });
+    let staged = RoomBackup::stage(std::path::Path::new(":memory:"), metadata, [Ok(row)]);
+    assert_eq!(staged.err().map(|err| err.to_string()).as_deref(), Some("invalid_backup_history"));
+}
+
+#[test]
 fn backup_password_round_trip_and_cost_validation() {
     use piik_channel_core::backup::RoomMetadata;
 

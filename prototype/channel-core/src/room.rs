@@ -1,6 +1,6 @@
 use crate::{
     access::{RoomPermission, RoomState},
-    history::{HistoryRequest, MessageDraft},
+    history::{HistoryRequest, MessageDraft, MAX_HISTORY_SEQ},
     identity::{Endpoint, Member},
     publication::Publication,
     routes::{ByteTree, RelayLimits},
@@ -681,7 +681,7 @@ impl RoomRuntime {
         if observation_id.is_nil()
             || keys
                 .iter()
-                .any(|(seq, id)| *seq == 0 || *seq > i64::MAX as u64 || id.is_nil())
+                .any(|(seq, id)| *seq == 0 || *seq > MAX_HISTORY_SEQ || id.is_nil())
         {
             return Err("invalid_file_observation");
         }
@@ -846,6 +846,9 @@ impl RoomRuntime {
         inline_images: bool,
     ) -> Result<HistoryRequest, &'static str> {
         self.authorize(member, RoomPermission::Read)?;
+        if before.is_some_and(|seq| seq > MAX_HISTORY_SEQ) {
+            return Err("invalid_history_cursor");
+        }
         Ok(HistoryRequest::Read {
             room_id: self.policy.id.clone(),
             before,
@@ -859,9 +862,7 @@ impl RoomRuntime {
         after: u64,
     ) -> Result<HistoryRequest, &'static str> {
         self.authorize(member, RoomPermission::Read)?;
-        // Both SQLite and the Browser's numeric IndexedDB keys must represent the cursor exactly.
-        const MAX_SAFE_CURSOR: u64 = (1u64 << f64::MANTISSA_DIGITS) - 1;
-        if after > MAX_SAFE_CURSOR {
+        if after > MAX_HISTORY_SEQ {
             return Err("invalid_history_cursor");
         }
         Ok(HistoryRequest::Seek {

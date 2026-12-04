@@ -13,6 +13,8 @@ pub fn retry_key(user_id: Uuid, nonce: &str) -> String {
     format!("{digest:x}")
 }
 
+// SQLite and the Browser's numeric IndexedDB keys must both represent history sequences exactly.
+pub(crate) const MAX_HISTORY_SEQ: u64 = (1u64 << f64::MANTISSA_DIGITS) - 1;
 pub const HISTORY_WINDOW: usize = 1000;
 pub const HISTORY_PAGE: usize = 50;
 pub const HISTORY_PAGE_BYTES: usize = 256 * 1024;
@@ -254,7 +256,7 @@ impl MessageDraft {
         if self
             .reply
             .as_ref()
-            .is_some_and(|reply| reply.seq == 0 || reply.seq > i64::MAX as u64)
+            .is_some_and(|reply| reply.seq == 0 || reply.seq > MAX_HISTORY_SEQ)
         {
             return Err("invalid_reply");
         }
