@@ -27,10 +27,9 @@ awaiting reproduction and planned features remain in Now or Next.
 
 ### Active work
 
-- [ ] **Room installation package acceptance.** In the combined App package,
-  verify new-room creation and room-copy restoration through its page and Native
-  sessions, along with the displayed outcome of a refused or unconfirmed install.
-  Keep ordinary reopen distinct from an explicit creator-authorized restore.
+- [ ] **Room installation failure feedback.** Verify the displayed outcome of a
+  refused or unconfirmed installation in the packaged App. Keep ordinary reopen
+  distinct from an explicit creator-authorized restore.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
