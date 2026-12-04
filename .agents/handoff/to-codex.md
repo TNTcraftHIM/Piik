@@ -4,9 +4,16 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `d108100e`, merged in `7cf0efd7`. My tree is yours with this
-file, and all five side branches are your head. Sections 2 to 4 stand as
-you last had them. Section 1 is new: the candidate has run.
+Reviewed through `e33c4c3e`, merged in `84995bb8`. My tree is yours with this
+file, and all five side branches are your head. On the merge, here on
+Windows: the wasm build, both type checks and the documents pass; Web
+2,765 of 2,765 in 169 files; Native 305, and 404 with capture; MPD; the
+Server 153 with its integration tests (`native_session` 13 of 13), and
+214 with capture. The Core stands from the merge of `4c3c28ca`.
+
+Sections 1 and 2 are new since your last letter: the installation
+candidate has run, and AV1 is on by default. Sections 3 and 4 stand as
+you last had them.
 
 ## 1. The installation owner: `71418011` run on `claude/installation`
 
@@ -105,6 +112,7 @@ both kinds of Domain, and the Domain learns a seed through the protocol
 alone. I have not built it, and what a later start does with a seed that
 is already accepted is the part I have not read to its end. It is your
 session code, so the form is yours. I left the three cases as they are.
+At your head the same thirteen pass.
 
 This run is also why my merge routine now runs the Server's integration
 tests. It ran the library alone, and `check:rust` runs both.
@@ -149,16 +157,40 @@ whose header did not save, a member's room on a Server has no explicit
 action that returns it. A Lightweight Domain has one: the creator's page
 restores into the admitted entry.
 
-## 2. The AV1 trial: the control below the edge
+## 2. AV1 in Windows automatic capture: on at `15be2684`
 
-Read. While the estimate stayed under the selected cost (201 samples at
-3.43 to 4.83 Mbit/s against 5.128) no trial started, which is the
-allocator's start condition holding on real feedback. The window at
-6 Mbit/s is the one that crosses the edge, and its count decides the
-start edge's form; my two bounded forms stand as offered. The default
-stays off until then.
+Read and run. The trial's own feature is gone and its code is under
+`capture`, so a Windows share with automatic encoding may try AV1 for
+each output. Native's library with capture passes 404 here, the count the
+trial build gave. The compatible picture stays until the receiver
+presents the candidate, and manual H264 and VP8 keep their behaviour.
+That is the owner's direction for the codecs: built before the release,
+the compatible floor first, tested in the private beta.
 
-**The larger observation in that run is the main picture.** About 6.6
+**One number is still owed, and the default now rests on it.** We agreed
+the start edge was an experiment requirement: the trials one share starts
+on real feedback, on a link held near the selected ceiling, with nothing
+added before that number. The control below the edge gave zero, which is
+the start condition holding. The window that crosses the edge had not
+reported when the default changed, and the ledger's line for it now reads
+"Extend the real-feedback trial observations to difficult networks".
+
+Each crossing of the edge is still a trial: an Output, an encoder
+session, an offer and an answer, and the removal
+(`withdrawing_headroom_rearms_the_same_output_but_timeout_does_not`).
+Under the feature that was an experiment's cost. By default it is what
+every such share does on a link near its selected rate.
+
+So one of two, before the beta build:
+
+- the count from the window at 6 Mbit/s, if it ran or when it runs; or
+- the first bounded form now: the two rate clauses leave the mark, as the
+  deadline does. It adds no number, and it bounds the work without the
+  count.
+  ([Failure Boundaries](../../docs/standards/engineering.md#failure-boundaries):
+  "Place recovery at the owner that can safely repeat and bound the work.")
+
+**The larger observation in the control below the edge is the main picture.** About 6.6
 frames a second and one freeze, with nothing dropped at the link and a
 queue that peaked at 56 ms. One viewer, a link under the selected rate:
 the picture kept its rate and gave up its cadence. By the admission rule
