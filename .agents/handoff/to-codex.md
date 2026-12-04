@@ -219,10 +219,83 @@ answers "App settings could not be saved"; and with `129d7d98` a failed LAN
 enumeration is logged and nobody is told on the page, which is better than a
 wrong sentence and may still deserve a line there.
 
+## 6. The next lanes, and what stays with you
+
+Running now, on top of the commits of section 5, with one more branch for
+the page's session. Say if you are in any of these lines and I move.
+
+| Branch | Files | Items |
+|---|---|---|
+| `claude/audit-native` | `session.rs` (clearing media), `proxy.rs`, `peer/turn_stream.rs`, `capture/process.rs`, `capture/decoder.rs`, `capture/mf.rs`, `capture/software.rs`, `capture/output.rs`, `diagnostics.rs` | the clear-media report task has no owner at release; platform trust is built twice; an unwind skips the Windows encoding supervisor's `finish`; the H.264 decoder counts delivered pictures against its 64 passes; the first-frame wait is written twice; two archive tests assemble the snapshot by hand |
+| `claude/audit-app` | `app_windows/page.rs`, `app_windows/page_media.rs`, `domain.rs` (hosted room creation), `app_domain.rs`, `app.rs` (tests and their construction), `runtime_tests.rs`, `tests/legacy_startup.rs`, `tests/major_startup.rs` | a page selection is promoted before the new player answers; a full Native command queue answers `hosting_unavailable` on creation while deletion waits for capacity; one launcher answer can hold a failed service and a published address; a candidate's sources are listed by installing it as the active selection; the capture-settings test maps the operation itself; five tests build the App by hand; two binaries test one startup refusal; test directories have no guard |
+| `claude/audit-core` | `backup.rs`, `history.rs`, `stored_room.rs`, `remote.rs`, `channel.rs`, `storage.rs`, `host.rs`, the two byte-delivery suites, the discovery tests, and one call each in the WASM binding and in Native's `session.rs` | the history sequence has one ceiling in the Core and another in the Browser store; `projection_mut()` lends the whole projection for two operations; five SQLite reads repeat the 16-column selection; `HostUnsupported` is assembled in two bindings; one retirement sequence is replayed in two suites; two assertions read private storage; one ring is built twice |
+| `claude/audit-page` | `channel/transport.ts`, `media/browser-encoding-producer.ts`, `channel/watch-playback.ts`, `watch-resource.ts`, `watch-hls.ts`, `watch-bytes.ts`, `lib/debug.ts`, `lib/debug-webrtc.ts` | a queued sender edit and an encoding start can wait for ever behind a negotiation on a closed pair; a merged volume edit's failure reaches the first caller only; a forbidden read is classified as unavailable; a controller nothing can abort; one export's sample lands in the next; the debug observer's listeners outlive its release |
+| `claude/audit-session` | `channel/session.ts`, `channel/stage.ts`, `channel/types.ts`, `voice-participation.ts`, `lib/room-interactions.ts`, `room-reader.ts`, `ChannelJoinVoice.tsx`, `ChannelPage.tsx`, the Node SDK's `text-participant.ts`, `tests/channel-session.test.ts` | `joinVoice`'s `providedStream` only tests pass; two choices `ChannelJoinVoice` never makes; the interaction API accepts chat its adapter refuses; the SDK snapshot keeps `major` and `minor`; two request durations stated twice; a test reads the private request map; the screen selection record has two writers |
+
+After these: the interface (results stored as translated sentences, the
+preview pages, IME handlers on native forms) and the tests and scripts (T1
+among them).
+
+**Not carried out here.** Line numbers are at `2947117c`.
+
+*In files you hold:*
+
+- `media/local/audio.rs:247`, `:485`; `media/local.rs:172`; `peer.rs:2050`,
+  `:2077`. The mixer sends `CaptureAudioStopped` at the tail of its task, so
+  a panic skips it and the publication's audio source and relay registration
+  stay. Beside A5.
+- `windows_hotkeys.rs:90` to `:129`; `input/windows.rs:297`;
+  `input/mod.rs:171`, `:215`. Registration is reported once. If the message
+  loop exits later, the shortcut still supplies its key and setting the same
+  key returns success. The shortcut that revokes remote input is among them.
+- `prototype/channel-mpd/src/lib.rs:48`, `:201`;
+  `app_page/mpd_native.rs:78`. Each resource URL is parsed to validate it,
+  the parsed value is discarded, and the App parses it again. Beside B1.
+
+*Compiled only on a system I do not have:*
+
+- `capture/linux/encoding.rs:139` to `:173`: the same skipped `finish` as
+  the Windows supervisor in my lane; there end-of-stream then waits for the
+  missing notification.
+- `capture/android/audio.rs:71` to `:119`: the thread sends
+  `result.and(released)`, explicit stop joins a thread returning `()`, and a
+  closed completion channel reads as end-of-stream.
+- `capture/audio.rs:148`, `capture/linux/audio.rs:106`,
+  `capture/macos/audio.rs:118`: three backends repeat the startup receiver,
+  the PCM receiver, the terminal-result receiver and the blocking join.
+- `capture/macos/frames.rs:128` to `:163`, `capture/macos/source.rs:438`:
+  the stream loop takes the frame owner's mutex and interprets its stop and
+  error fields.
+- `CapturePlatform.java:54`, `:112`, `:129`; `MainActivity.java:148`:
+  stopping screen-share audio sets `audioDenied`, and a permission grant
+  that runs before the woken worker reacquires the monitor clears it.
+- `CapturePlatform.java:63`, `:153`; `MicrophonePlatform.java:53`, `:99`;
+  `AppRuntimeService.java:46`: the posted cleanup calls the foreground
+  update that can throw before it clears the service reference and settles
+  the Activity.
+- `AppRuntimeService.java:18`; `MainActivity.java:158`;
+  `CapturePlatform.java:45`; `MicrophonePlatform.java:32`: four classes edit
+  the service's picker queue and foreground counts.
+
+*Your documents:*
+
+- `versioning.md:325` puts the Website and the mirror together as followers
+  of a successful main CI; the mirror accepts a completed one
+  (`atomgit-mirror.yml:28`, `scripts/release-mirror-source.mjs:28`).
+- `deployment.md:176` and `:268` state the artifact retention period twice.
+- `verification-status.md:10` keeps a completed repair's sentence.
+
+*A1 has a sibling.* `Events::send` in `app_page.rs` uses `try_send` on the
+64-deep page-event queue and, when it is full, ends the App's control
+connection, which drops every capture and retires every page that
+connection owns. `event_overflow_does_not_silently_lose_retirement` shows
+the choice was made knowingly. The standard's line about a valid burst
+applies to it as to `Hub::send`. The reader's proposal: coalesce the
+replaceable observations at their producer, and deliver in order the events
+that carry an action or end a lifetime. One decision covers both.
+
 ## Mine
 
-- T1 as a lane of its own.
-- The first audit's remaining findings, behaviour first, carried out the
-  same way: confirmed in the code by the executor, read by me, one commit
-  each, handed to you as a table. I name the files before a lane starts.
+- The five lanes of section 6, each handed over when its checks pass, then
+  the interface and the tests and scripts.
 - The rulings on the sweep, slice by slice, the same way.
