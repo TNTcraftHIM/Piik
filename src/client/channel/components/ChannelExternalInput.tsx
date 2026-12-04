@@ -38,7 +38,7 @@ export function ChannelExternalInput({ input, busy, onStop, onClose }: {
       : t("screen.obsWaitingToStart");
   const { message } = channelErrorPresentation(input.error ?? (input.state === "error" ? "external_input_failed" : null), t,
     "channel.error.externalInputFailed", input.unsupportedVideoFormat);
-  return <FloatingPanel id={panelId} trigger={trigger} title="OBS / WHIP" compact anchorOnOpen
+  return <FloatingPanel id={panelId} trigger={trigger} title="OBS / WHIP" compact
     onOpenChange={open => { if (!open) onClose(); }}>
     <div className="c3-external-input c3-obs-panel-body">
       {message ? <>
