@@ -83,32 +83,39 @@ the page. Hosting determines where room settings and history are stored.
 
 ### Site forwarding
 
-Site forwarding is off by default. To offer a fallback when participants
-cannot deliver media or files to one another, start or restart Piik Server with
-`PIIK_CHANNEL_SERVICE_TRANSIT=true`. The operator pays for the traffic that
-uses this fallback. All four switches accept lowercase `true` or `false`.
+Set `PIIK_CHANNEL_SERVICE_TRANSIT` when starting or restarting Piik Server. It
+sets the default for each kind of traffic.
 
-| Optional switch | What it controls |
+| Mode | Delivery between participants |
 | --- | --- |
-| `PIIK_CHANNEL_SERVICE_TRANSIT_SCREEN` | Live screen, window and camera shares, including share audio |
-| `PIIK_CHANNEL_SERVICE_TRANSIT_VOICE` | Room voice |
-| `PIIK_CHANNEL_SERVICE_TRANSIT_FILES` | Attachments and original video sent as data when watching together |
+| `off` (default) | Use participant paths. |
+| `auto` | Prefer participant paths and offer the Server as fallback. |
+| `required` | Send from the source to the Server, then from the Server to receivers. A missing or unreachable service leaves delivery waiting. |
 
-Each optional switch defaults to `true` and takes effect only with the main
-switch on. Set a kind to `false` to disable it. Set all three to `false` to
-offer no forwarding.
+To override one kind, set its own variable to `off`, `auto` or `required`.
+An unset variable inherits the main setting.
 
-This policy applies to both Server-hosted rooms and rooms hosted by a Browser
-or App on the site. A site started from Piik App uses participant connections.
-Room managers can turn off **Use site forwarding** under **Room settings →
-Network**, then select **Save**. The setting defaults to on, stays with the room across
-reconnections, and returns to the default when copied to a new room.
+| Variable | Traffic |
+| --- | --- |
+| `PIIK_CHANNEL_SERVICE_TRANSIT_SCREEN` | Live screen, window and camera shares, including share audio. Attended control follows the selected screen path. |
+| `PIIK_CHANNEL_SERVICE_TRANSIT_VOICE` | Room voice. |
+| `PIIK_CHANNEL_SERVICE_TRANSIT_FILES` | Attachments and forwarded video bytes when watching together. |
 
-Piik uses an offered kind when assigning a route that participants cannot carry.
-An assigned route stays in use while it works and is needed. Screen viewers can
-still move to a direct connection to the sharer. Forwarding needs a reachable
-Server media path and enough bandwidth. Room hosting and chat or history access
-continue to follow their own permissions.
+For example, use `PIIK_CHANNEL_SERVICE_TRANSIT=required` to forward all three
+kinds. Adding `PIIK_CHANNEL_SERVICE_TRANSIT_FILES=auto` lets attachments and
+forwarded videos use participant paths first. The 2.x `SFU_ONLY` setting is
+rejected by the 3.0 Server.
+
+This policy applies to Server-, Browser- and App-hosted rooms on the site.
+The room manager controls **Use site forwarding** under **Room settings →
+Network**. Turning it off stops delivery for each required kind and keeps
+other traffic on eligible participant paths. The setting defaults to on, stays
+with the room across reconnections, and returns to the default for a room copy.
+
+Direct playback from the original website, opening a local file and displaying
+a paired App's capture remain local to those operations. Room hosting, access,
+history and signaling retain their usual authorities. The operator supplies
+bandwidth for traffic that actually uses forwarding.
 
 ### Development Server
 

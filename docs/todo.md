@@ -39,11 +39,12 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
-- [ ] **Required server forwarding.** Restore the server operator's SFU-only
-  choice through the existing service policy and route planner. Keep room
-  authorization, local App display paths and ordinary P2P defaults intact;
-  required traffic must not silently fall back to peer forwarding. The scope
-  beyond screen/source audio and room voice awaits the owner's choice.
+- [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
+  activity with proxy process state, TCP failures and host/network resources.
+  The reporter uses system proxy without TUN, and the trigger is not yet
+  confirmed. Native UDP preparation uses direct sockets and UDP observations;
+  neither a Clash UDP-association failure nor a product proxy-setting change
+  has been established. Collect a timestamped failure before choosing a remedy.
 - [ ] **Green edge in local preview.** Trace the reported beta.108 AV1 preview
   at 1920×1082 through capture, its selected representation and WebView2
   D3D11 playback. Only the local preview is reported affected. Generated
@@ -58,16 +59,17 @@ features and reports awaiting field reproduction remain in Now or Next.
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
   of a requested recovery frame and continued playback on other outputs.
-  Replay the existing large H264 samples through actual Native and Browser
-  receivers before changing encoded-unit admission; check NAL sizes and RTP
-  span against their reassembly limits.
+  Generate representative large H264 samples and replay them through actual
+  Native and Browser receivers before changing encoded-unit admission; check
+  NAL sizes and RTP span against their reassembly limits.
 - [ ] **Additional codecs from actual demand.** Extend the demand-driven
   representation and per-output playback checks to H.265. Field-test Windows
   Auto AV1 on additional capture adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
-  Keep the new Browser AV1 sender trial separate until its simultaneous encoding
-  cost on a constrained uplink preserves the incumbent's presented picture.
+  Compare one-flow Browser codec changes with ordinary keyframe recovery on
+  a constrained uplink. Prove decoder failure separately from queued or priming
+  frames before choosing a fallback; keep experiments outside the candidate.
   Compare hardware and software under matched contention before choosing an
   automatic execution policy. Settle H264 receive-level admission against the
   actual negotiated format and decoder evidence before changing the existing
@@ -133,6 +135,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   and source-setting operations. Review
   acquisition and release at the actual resource owner. Keep room-request
   coordination and uncertain outcomes separate from Stage-owned players.
+  Finish saved-site opening feedback in My sites, permission-reset completion
+  feedback and consistent confirmation controls. Add reactions and on-screen
+  chat to Watch tiles through the existing interaction owners.
 - [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
   Dock entry after continuing, and system termination in the packaged App.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents

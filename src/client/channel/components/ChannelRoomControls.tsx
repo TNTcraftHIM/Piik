@@ -22,7 +22,7 @@ import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import "./channel-room-controls.css";
 import { BackupControls, RoomRestoreResult } from "./BackupControls";
 import { roomRestoreRecovery, type RoomRestoreRecovery, type NativeRoomOpenReason } from "../hosting-api";
-import { messageAuthorName, userProfile } from "../presentation";
+import { messageAuthorName, requiredForwarding, userProfile } from "../presentation";
 import { fileSize, type AttachmentLimits } from "../attachments";
 import { protectRoomComposition, useRoomFormFocus } from "./room-form-interaction";
 import { readBrowserRoomPersistence } from "../browser-room-persistence";
@@ -57,13 +57,14 @@ function RoomForwardingDefault({ value, disabled, onChange }: { value: number | 
 export function ServiceTransit({ room, enabled, disabled, onChange }: {
   room: ChannelRoom; enabled?: boolean; disabled: boolean; onChange(value: boolean): void;
 }) {
-  const { t } = useCopy();
+  const { t, lang } = useCopy();
   const relay = room.serviceRelay;
   if (!can(room, "manage") || !can(room, "read") || !room.available || !relay) return null;
+  const kinds = requiredForwarding(room, lang, t);
   return <section className="c3-room-relay">
     <h4>{t("room.transit.title")}</h4>
     <SwitchItem checked={enabled ?? relay.enabled} disabled={disabled} label={t("room.transit.allow")} onChange={onChange} />
-    <p>{t("room.transit.note")}</p>
+    <p>{kinds ? t("room.transit.required", { kinds }) : t("room.transit.note")}</p>
     {!relay.available && <p role="status">{t("room.transit.unavailable")}</p>}
   </section>;
 }

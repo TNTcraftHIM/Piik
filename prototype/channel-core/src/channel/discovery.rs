@@ -1,6 +1,6 @@
 //! Select room-authorized connections and retain in-progress paths until delivery takes over.
 use super::Channel;
-use crate::host::{ConfirmedTails, DeliveryFrontier, PairDemand, RoomProjection};
+use crate::host::{ConfirmedTails, DeliveryFrontier, PairDemand, RoomProjection, TransitMode, TransitPolicy};
 use crate::identity::{Endpoint, Identity};
 use crate::transport::{pair, DiscoveryEdge, Interest, TransportBook};
 use crate::remote::RemoteRoom;
@@ -658,7 +658,7 @@ impl Discovery<'_> {
 }
 impl Channel {
     pub(super) fn reconcile_transports(&mut self, endpoints: &BTreeMap<Uuid, Endpoint>, now: u64) {
-        let service = self.service_transit.map(|offer| offer.endpoint);
+        let service = self.service_transit;
         let discovery = Discovery {
             identity: &self.identity,
             transports: &self.transports,
@@ -669,7 +669,10 @@ impl Channel {
             .iter()
             .filter_map(|(&id, endpoint)| endpoint.online_peer().then_some(id))
             .collect();
-        discovery.standby(&online, &discovery.confirmed, Interest::Channel, &mut plan);
+        let peer_standby = self.transit_policy != TransitPolicy::uniform(TransitMode::Required);
+        if peer_standby {
+            discovery.standby(&online, &discovery.confirmed, Interest::Channel, &mut plan);
+        }
         for room in self
             .remote
             .values()
@@ -678,7 +681,8 @@ impl Channel {
             let Some(projection) = room.projection() else {
                 continue;
             };
-            let requested = projection.requested_pairs();
+            let selected_service = service.filter(|_| projection.allow_service_relay).map(|s| s.session_id);
+            let requested = projection.requested_pairs(self.transit_policy, selected_service);
             let mut demand: BTreeSet<_> = requested.keys().copied().collect();
             let mut scope = room.planning_sessions(service, None);
             scope.retain(|id| online.contains(id));
@@ -711,7 +715,9 @@ impl Channel {
                 .copied()
                 .filter(|(a, b)| scope.contains(a) && scope.contains(b))
                 .collect();
-            discovery.standby(&scope, &graph, Interest::Room, &mut plan);
+            if peer_standby {
+                discovery.standby(&scope, &graph, Interest::Room, &mut plan);
+            }
             for &pair in graph.intersection(&demand) {
                 plan.retain_direct(&discovery, pair, requested[&pair].waiting());
             }
@@ -1166,7 +1172,7 @@ mod tests {
             discovery.repair(
                 &projection,
                 &peers.into(),
-                &projection.requested_pairs(),
+                &projection.requested_pairs(Default::default(), None),
                 &mut [direct].into(),
                 &mut repairs,
                 &mut plan,
@@ -1429,7 +1435,7 @@ mod tests {
         let suggestions = discovery.room_suggestions(
             &projection,
             &peers.into(),
-            &projection.requested_pairs(),
+            &projection.requested_pairs(Default::default(), None),
         );
         // Both relays offer a pair never tried. The shallower one is asked.
         assert_ne!(pair(far, viewer), pair(near, viewer));
@@ -1520,7 +1526,7 @@ mod tests {
             confirmed,
         };
         let suggestions =
-            discovery.room_suggestions(&projection, &peers.into(), &projection.requested_pairs());
+            discovery.room_suggestions(&projection, &peers.into(), &projection.requested_pairs(Default::default(), None));
         assert_eq!(
             suggestions.keys().copied().collect::<BTreeSet<_>>(),
             [key, pair(source, fresh)].into()

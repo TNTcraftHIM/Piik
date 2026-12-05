@@ -18,8 +18,9 @@ invitation. [Hosting and moderation](./research/server-hosting-plan.md)
 
 Conversation reaches the room writer through the site WebSocket. Each screen,
 voice source, file holder and forwarded webpage source uses its own delivery
-paths on authorized connections. Optional site forwarding uses the Server's
-Native endpoint for eligible traffic in rooms that allow it.
+paths on authorized connections. Site forwarding uses the Server's Native
+endpoint for eligible traffic in rooms that allow it. A site can require it
+for screen, voice and byte delivery between participants.
 [Network model](./research/channel-network-design.md) ·
 [Forwarding](./research/channel-forwarding-plan.md)
 

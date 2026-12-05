@@ -34,7 +34,8 @@ pub struct Channel {
     repairs: Repairs,
     input_registrations: BTreeMap<Uuid, Vec<crate::input::InputRegistration>>,
     ice_servers: Vec<Value>,
-    pub(crate) service_transit: Option<crate::host::ServiceTransit>,
+    pub(crate) transit_policy: crate::host::TransitPolicy,
+    pub(crate) service_transit: Option<crate::host::ServiceEndpoint>,
 }
 
 pub(crate) enum ConversationDelivery {
@@ -70,6 +71,7 @@ struct ByteBranch<'a> {
 
 fn valid_byte_tree(
     branches: &BTreeMap<Uuid, ByteBranch<'_>>,
+    path: crate::routes::ActivityPath,
     admitted: impl Fn(Uuid, Uuid) -> bool,
 ) -> bool {
     let source = branches.values().next().and_then(|branch| branch.source);
@@ -87,6 +89,7 @@ fn valid_byte_tree(
             if !branches
                 .get(&child)
                 .is_some_and(|b| b.upstream == Some(parent))
+                || !source.is_some_and(|root| path.permits(root, parent, child, None))
                 || !admitted(parent, child)
             {
                 return false;
@@ -124,15 +127,18 @@ fn byte_routes_require_matching_grants_to_a_confirmed_source_path() {
         (waiting, branch(None, &[][..], true)),
     ]);
     let confirmed = |parent, child| [(source, relay), (relay, viewer)].contains(&(parent, child));
-    assert!(valid_byte_tree(&tree, confirmed));
-    assert!(!valid_byte_tree(&tree, |p, c| (p, c) == (source, relay)));
+    assert!(valid_byte_tree(&tree, Default::default(), confirmed));
+    assert!(valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(Some(relay)), confirmed));
+    assert!(!valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(Some(waiting)), confirmed));
+    assert!(!valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(None), confirmed));
+    assert!(!valid_byte_tree(&tree, Default::default(), |p, c| (p, c) == (source, relay)));
     tree.get_mut(&relay).unwrap().downstream = &[];
-    assert!(!valid_byte_tree(&tree, confirmed));
+    assert!(!valid_byte_tree(&tree, Default::default(), confirmed));
     tree.get_mut(&source).unwrap().downstream = &[];
     tree.get_mut(&relay).unwrap().upstream = Some(viewer);
     tree.get_mut(&relay).unwrap().downstream = &next;
     tree.get_mut(&viewer).unwrap().downstream = &first;
-    assert!(!valid_byte_tree(&tree, confirmed));
+    assert!(!valid_byte_tree(&tree, Default::default(), confirmed));
 }
 
 impl crate::host::RoomProjection {
@@ -192,6 +198,7 @@ impl Channel {
             repairs: BTreeMap::new(),
             input_registrations: BTreeMap::new(),
             ice_servers,
+            transit_policy: Default::default(),
             service_transit: None,
         }
     }
@@ -416,7 +423,7 @@ impl Channel {
                 .remote
                 .iter()
                 .filter(|(_, room)| {
-                    let scope = room.planning_sessions(self.service_transit.map(|offer| offer.endpoint), None);
+                    let scope = room.planning_sessions(self.service_transit, None);
                     scope.contains(&session_id)
                         && scope.contains(&peer)
                         && (confirmed_peer.is_some()
@@ -477,8 +484,7 @@ impl Channel {
 
     pub(crate) fn reconcile(&mut self, now: u64) {
         let endpoints = self.identity.endpoints();
-        self.service_transit = self.service_transit.filter(|offer| {
-            let service = offer.endpoint;
+        self.service_transit = self.service_transit.filter(|service| {
             self.identity
                 .sessions
                 .get(&service.session_id)
@@ -486,7 +492,7 @@ impl Channel {
         });
         let transports = &self.transports;
         for room in self.remote.values_mut() {
-            room.prune_projection(&endpoints, self.service_transit.map(|offer| offer.endpoint), |pair| transports.has_pair(pair));
+            room.prune_projection(&endpoints, self.service_transit, self.transit_policy, |pair| transports.has_pair(pair));
         }
         self.reconcile_transports(&endpoints, now);
     }
@@ -1064,6 +1070,7 @@ impl Channel {
             self.identity.owner_id,
             endpoints,
             self.service_transit,
+            self.transit_policy,
             self.transports.confirmed_pairs(&self.identity),
             self.transports.disconnected_pairs(&self.identity),
             action,
@@ -1352,8 +1359,8 @@ impl Channel {
             return Err("invalid_room_projection");
         }
         // The room nominates relays inside its existing participant and service grants.
-        let service_endpoint = self.service_transit.map(|offer| offer.endpoint);
-        let service_kinds = self.service_transit.map(|offer| offer.kinds).unwrap_or_default();
+        let service_endpoint = self.service_transit;
+        let policy = self.transit_policy;
         let relay_scope = RemoteRoom::projected_sessions(binding, projection, service_endpoint, None);
         let service = service_endpoint
             .filter(|_| projection.allow_service_relay)
@@ -1424,7 +1431,7 @@ impl Channel {
                 || view.transit_endpoint.is_some_and(|endpoint| {
                     !projection.allow_service_relay
                         || Some(endpoint) != service_endpoint
-                        || view.transits_bytes() && !service_kinds.files
+                        || view.transits_bytes() && policy.files == crate::host::TransitMode::Off
                 })
             {
                 return Err("invalid_room_projection");
@@ -1579,7 +1586,7 @@ impl Channel {
         let previous_view =
             |child: Uuid| room.projection().and_then(|p| p.views.get(&child));
         for ((seq, _), ((author, attachment), tree)) in &file_trees {
-            if !valid_byte_tree(tree, |parent, child| {
+            if !valid_byte_tree(tree, policy.files.path(service), |parent, child| {
                 let (confirmed_or_retired, admitted) = current_pair(parent, child);
                 confirmed_or_retired
                     || admitted
@@ -1597,7 +1604,7 @@ impl Channel {
             }
         }
         for (activity, tree) in &watch_trees {
-            if !valid_byte_tree(tree, |parent, child| {
+            if !valid_byte_tree(tree, policy.files.path(service), |parent, child| {
                 let (confirmed_or_retired, admitted) = current_pair(parent, child);
                 confirmed_or_retired
                     || admitted
@@ -1670,6 +1677,10 @@ impl Channel {
         media_proof::validate(&projection.flows, &publications, &previous, flow_ids, |flow, retained| {
             let (confirmed_or_retired, admitted) = current_pair(flow.sender, flow.receiver);
             (confirmed_or_retired || admitted && retained)
+                && publications.get(&flow.publication_id).is_some_and(|p| {
+                    let helper = projection.views.get(&flow.receiver).and_then(|v| v.screen_helpers.get(&p.id)).copied();
+                    policy.media(p.kind).path(service).permits(p.session_id, flow.sender, flow.receiver, helper)
+                })
                 && flow.sender != flow.receiver
                 && endpoints.contains_key(&flow.sender)
                 && endpoints.contains_key(&flow.receiver)
@@ -1677,9 +1688,9 @@ impl Channel {
                 && (participant(&flow.receiver) || transit(flow.receiver))
                 && (!(transit(flow.sender) || transit(flow.receiver))
                     || publications.get(&flow.publication_id)
-                        .is_some_and(|publication| service_kinds.media(publication.kind)))
+                        .is_some_and(|publication| policy.media(publication.kind) != crate::host::TransitMode::Off))
         })?;
-        if !projection.frontiers_valid(sessions, &relay_scope) {
+        if !projection.frontiers_valid(sessions, &relay_scope, policy, service) {
             return Err("invalid_room_projection");
         }
         let room = self.remote.get_mut(id).unwrap();
@@ -1707,7 +1718,7 @@ impl Channel {
         // A room output can grant access to an already confirmed pair in another room.
         // A suspended planning scope likewise becomes visible on its covering output.
         let current_scope = self.remote[id]
-            .planning_sessions(self.service_transit.map(|offer| offer.endpoint), None);
+            .planning_sessions(self.service_transit, None);
         let previous_pairs = confirmed.iter().copied()
             .filter(|(a, b)| previous_scope.contains(a) && previous_scope.contains(b));
         let current_pairs = self.transports.confirmed_pairs(&self.identity)
@@ -1755,6 +1766,7 @@ impl Channel {
 
     fn service_relay(&self, enabled: bool) -> crate::wire::ServiceRelay {
         crate::wire::ServiceRelay {
+            policy: self.transit_policy,
             available: self.service_transit.is_some(),
             enabled,
         }
@@ -1816,7 +1828,7 @@ impl Channel {
                 })
             })
             .transpose()?;
-        let mut scope = room.planning_sessions(self.service_transit.map(|offer| offer.endpoint), None);
+        let mut scope = room.planning_sessions(self.service_transit, None);
         // A confirmed physical pair can outlive either current signaling socket.
         let confirmed: BTreeSet<_> = self
             .transports
@@ -1969,7 +1981,7 @@ impl Channel {
                             snapshot.room.service_relay = projection
                                 .views
                                 .get(&session_id)
-                                .filter(|view| view.manages())
+                                .filter(|view| view.manages() || self.transit_policy.has_required())
                                 .map(|_| self.service_relay(projection.allow_service_relay));
                         }
                     }

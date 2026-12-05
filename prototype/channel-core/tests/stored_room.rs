@@ -19,6 +19,7 @@ fn input(owner: Uuid, actor: Uuid, action: impl FnOnce(RequestContext) -> HostAc
         hosting_mode: Default::default(),
         channel_owner_id: Uuid::nil(),
         service_endpoint: None,
+        transit_policy: Default::default(),
         now: 0,
         binding_id: owner,
         host_session_id: owner,

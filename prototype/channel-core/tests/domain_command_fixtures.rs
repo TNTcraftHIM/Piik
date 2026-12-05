@@ -66,6 +66,7 @@ fn domain_reads_each_known_command_kind() {
         disconnected_pairs: Default::default(),
         endpoints: Default::default(),
         service_endpoint: None,
+        transit_policy: Default::default(),
         action: HostAction::Sync,
     })
     .unwrap();

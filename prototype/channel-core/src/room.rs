@@ -95,7 +95,8 @@ pub struct RoomRuntime {
     publications: BTreeMap<Uuid, Publication>,
     watch_activities: BTreeMap<Uuid, Watch>,
     writer: Option<(Uuid, crate::wire::HostingMode)>,
-    transit: Option<crate::host::ServiceTransit>,
+    transit: Option<crate::host::ServiceEndpoint>,
+    pub(crate) transit_policy: crate::host::TransitPolicy,
     pub(crate) disconnected_pairs: BTreeSet<(Uuid, Uuid)>,
     delivery_frontiers: Vec<crate::host::DeliveryFrontier>,
     repair_at: Option<u64>,
@@ -176,6 +177,7 @@ impl RoomRuntime {
             watch_activities: BTreeMap::new(),
             writer: None,
             transit: None,
+            transit_policy: Default::default(),
             disconnected_pairs: Default::default(),
             delivery_frontiers: Vec::new(),
             repair_at: None,
@@ -212,7 +214,7 @@ impl RoomRuntime {
 
     pub(crate) fn service_endpoint(
         &mut self,
-        service: Option<crate::host::ServiceTransit>,
+        service: Option<crate::host::ServiceEndpoint>,
         endpoints: &BTreeMap<Uuid, Endpoint>,
         now: u64,
         confirmed_pairs: &BTreeSet<(Uuid, Uuid)>,
@@ -239,7 +241,6 @@ impl RoomRuntime {
 
     fn selected_service(&self) -> Option<crate::host::ServiceEndpoint> {
         self.transit
-            .map(|transit| transit.endpoint)
             .filter(|_| self.policy.allow_service_relay)
     }
 
@@ -465,7 +466,7 @@ impl RoomRuntime {
             flows: self.flows().collect(),
         };
         if !self.delivery_frontiers.is_empty() {
-            let waiting = projection.requested_pairs();
+            let waiting = projection.requested_pairs(self.transit_policy, self.selected_service().map(|s| s.session_id));
             for mut frontier in self.delivery_frontiers.iter().cloned() {
                 frontier.waiting.retain(|&id| waiting.get(&pair(frontier.source, id)).is_some_and(|demand| demand.waiting_route));
                 if !frontier.waiting.is_empty() { projection.delivery_frontiers.push(frontier); }
@@ -490,6 +491,7 @@ impl RoomRuntime {
 
     fn relay_limits(&self) -> RelayLimits {
         RelayLimits {
+            activity_path: Default::default(),
             fallback: self.selected_service().map(|service| service.session_id),
             shared: Default::default(),
             source_direct_limit: None,
@@ -1447,10 +1449,10 @@ impl RoomRuntime {
         confirmed_pairs: &BTreeSet<(Uuid, Uuid)>,
     ) {
         // Keep the retiring service's role while deriving ordinary routing demand.
-        let transit_endpoint = self.transit.map(|transit| transit.endpoint);
+        let transit_endpoint = self.transit;
         self.transit = self.transit.filter(|service| {
             endpoints
-                .get(&service.endpoint.session_id)
+                .get(&service.session_id)
                 .is_some_and(Endpoint::online_peer)
         });
         let repair_due = self.repair_at.is_some_and(|deadline| deadline <= now);
@@ -1556,29 +1558,30 @@ impl RoomRuntime {
             .copied()
             .collect();
         // The service relays only the kinds its operator offers.
-        let kinds = self.transit.map(|transit| transit.kinds).unwrap_or_default();
+        let policy = self.transit_policy;
         let offered = |relays: &BTreeSet<Uuid>, carried: bool| -> BTreeSet<Uuid> {
             relays.iter().copied().filter(|id| carried || Some(*id) != service).collect()
         };
-        let byte_relays = offered(&new_relays, kinds.files);
+        let byte_relays = offered(&new_relays, policy.files != crate::host::TransitMode::Off);
+        let byte_limits = limits.for_kind(policy.files);
         self.failed_data_pairs
             .retain(|pair| !repair_due && confirmed_pairs.contains(pair));
         let byte_neighbors = without_pairs(&available, &self.failed_data_pairs);
         let unavailable = &self.failed_data_pairs | &self.disconnected_pairs;
         self.files
-            .route(endpoints, &byte_neighbors, &byte_relays, &limits);
-        self.files.collect_frontiers(endpoints, &byte_neighbors, &byte_relays, &limits, &unavailable, &mut self.delivery_frontiers);
+            .route(endpoints, &byte_neighbors, &byte_relays, &byte_limits);
+        self.files.collect_frontiers(endpoints, &byte_neighbors, &byte_relays, &byte_limits, &unavailable, &mut self.delivery_frontiers);
         let mut waiting_bytes = self.files.waiting();
         for (id, watch) in &mut self.watch_activities {
             let receivers: BTreeSet<_> = Self::watch_receivers(&self.activity, *id).collect();
             watch.bytes.retain_refused(&receivers, |peer| routable.contains(peer));
             let source = watch.byte_source.as_ref().map(|source| source.session_id);
             let parents = source
-                .map(|source| watch.bytes.branches(source, &receivers, &byte_neighbors, &byte_relays, &limits))
+                .map(|source| watch.bytes.branches(source, &receivers, &byte_neighbors, &byte_relays, &byte_limits))
                 .unwrap_or_default();
             watch.bytes.commit(source, parents);
             watch.bytes.collect_frontiers(&receivers, &unavailable, &byte_neighbors, &byte_relays,
-                &limits, &mut self.delivery_frontiers);
+                &byte_limits, &mut self.delivery_frontiers);
             waiting_bytes |= watch.bytes.waiting(&receivers);
         }
         let mut reserved = BTreeMap::<(Uuid, Uuid), usize>::new();
@@ -1627,7 +1630,8 @@ impl RoomRuntime {
                     }
                 }
             }
-            let mut screen_limits = limits.clone();
+            let mode = policy.media(publication.info.kind);
+            let mut screen_limits = limits.for_kind(mode);
             if publication.info.kind == Kind::Screen {
                 // A screen source owns its outputs. Forwarders share their
                 // remaining capacity across all other screens in the room.
@@ -1647,7 +1651,7 @@ impl RoomRuntime {
                     }
                 }
             }
-            let carried = kinds.media(publication.info.kind);
+            let carried = mode != crate::host::TransitMode::Off;
             publication.reconcile(
                 &self.disconnected_pairs,
                 &subscribers,
@@ -1659,7 +1663,7 @@ impl RoomRuntime {
                 &available,
                 now,
             );
-            if !publication.info.paused {
+            if !publication.info.paused && mode != crate::host::TransitMode::Required {
                 publication.collect_frontiers(&subscribers, &available, &self.disconnected_pairs,
                     &offered(&new_relays, carried), &helpers, &screen_limits, &mut self.delivery_frontiers);
             }
@@ -3025,6 +3029,7 @@ mod tests {
                 hosting_mode: Default::default(),
                 channel_owner_id: source,
                 service_endpoint: None,
+                transit_policy: Default::default(),
                 now: 0,
                 binding_id: id(30),
                 host_session_id: source,
@@ -4137,14 +4142,9 @@ mod tests {
         );
         room.set_writer(source, crate::wire::HostingMode::Lightweight);
         room.set_service_relay_preference(true);
+        room.transit_policy = ALL_KINDS;
         room.service_endpoint(
-            Some(crate::host::ServiceTransit {
-                endpoint: crate::host::ServiceEndpoint {
-                    session_id: service,
-                    connection_id: id(14),
-                },
-                kinds: ALL_KINDS,
-            }),
+            Some(crate::host::ServiceEndpoint { session_id: service, connection_id: id(14) }),
             &endpoints,
             0,
             &BTreeSet::new(),
@@ -4174,6 +4174,12 @@ mod tests {
         }
         let mut pairs = BTreeSet::from([(source, display)]);
         room.reconcile_with_pairs(&endpoints, 0, &pairs);
+        let mut local_only = room.clone();
+        local_only.transit_policy = crate::host::TransitPolicy::uniform(crate::host::TransitMode::Required);
+        local_only.set_service_relay_preference(false);
+        local_only.reconcile_with_pairs(&endpoints, 0, &pairs);
+        assert_eq!(local_only.flows().map(|f| (f.sender, f.receiver, f.presentation)).collect::<Vec<_>>(),
+            vec![(source, display, true)], "only the paired capture preview survives");
         let previews: Vec<_> = room.flows().collect();
         for preview in &previews {
             room.flow_state(
@@ -4286,15 +4292,24 @@ mod tests {
             .all(|id| room.flows().any(|flow| flow.id == *id)));
     }
 
-    const ALL_KINDS: crate::host::TransitKinds =
-        crate::host::TransitKinds { screen: true, voice: true, files: true };
+    const ALL_KINDS: crate::host::TransitPolicy =
+        crate::host::TransitPolicy::uniform(crate::host::TransitMode::Auto);
 
     /// Writer 1 shares screen 10 and voice 11 with viewer 9. Participants 5
     /// and 6 browse as relays; 2 is the site's service, offered for `kinds`.
     fn transit_room(
-        kinds: Option<crate::host::TransitKinds>,
+        kinds: Option<crate::host::TransitPolicy>,
         declined: bool,
         pairs: &[(u128, u128)],
+    ) -> RoomRuntime {
+        transit_room_with_policy(kinds, declined, pairs, false)
+    }
+
+    fn transit_room_with_policy(
+        kinds: Option<crate::host::TransitPolicy>,
+        declined: bool,
+        pairs: &[(u128, u128)],
+        required: bool,
     ) -> RoomRuntime {
         let id = Uuid::from_u128;
         let [source, service, viewer] = [1, 2, 9].map(id);
@@ -4320,11 +4335,12 @@ mod tests {
         );
         let mut room = RoomRuntime::new(policy.unwrap());
         room.set_writer(source, crate::wire::HostingMode::Lightweight);
+        room.transit_policy = if required { crate::host::TransitPolicy::uniform(crate::host::TransitMode::Required) } else { kinds.unwrap_or_default() };
         if declined {
             room.set_service_relay_preference(false);
         }
         let endpoint = crate::host::ServiceEndpoint { session_id: service, connection_id: id(12) };
-        let offer = kinds.map(|kinds| crate::host::ServiceTransit { endpoint, kinds });
+        let offer = kinds.map(|_| endpoint);
         room.service_endpoint(offer, &endpoints, 0, &BTreeSet::new());
         for relay in [5, 6].map(id) {
             room.browse(member(relay), relay, true).unwrap();
@@ -4349,6 +4365,21 @@ mod tests {
     }
 
     #[test]
+    fn required_service_is_the_only_interparticipant_media_parent_even_on_a_connected_room() {
+        let pairs = [(1, 9), (1, 5), (5, 9), (1, 2), (2, 9)];
+        for (offer, declined) in [(Some(ALL_KINDS), false), (Some(ALL_KINDS), true), (None, false)] {
+            let room = transit_room_with_policy(offer, declined, &pairs, true);
+            for publication in [10, 11] {
+                if offer.is_some() && !declined {
+                    assert_eq!(hops(&room, publication), [(1, 2), (2, 9)].into());
+                } else {
+                    assert!(hops(&room, publication).is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn service_serves_only_receivers_that_no_participant_path_reaches() {
         // The service path is shorter and its identifier sorts first.
         let both = transit_room(Some(ALL_KINDS), false, &[(1, 5), (5, 6), (6, 9), (1, 2), (2, 9)]);
@@ -4362,7 +4393,7 @@ mod tests {
     #[test]
     fn service_carries_only_the_kinds_its_operator_offers() {
         let pairs = [(1, 5), (1, 2), (2, 9)];
-        let screen_off = crate::host::TransitKinds { screen: false, ..ALL_KINDS };
+        let screen_off = crate::host::TransitPolicy { screen: crate::host::TransitMode::Off, ..ALL_KINDS };
         let room = transit_room(Some(screen_off), false, &pairs);
         assert_eq!(hops(&room, 11), [(1, 2), (2, 9)].into());
         assert!(hops(&room, 10).is_empty());
