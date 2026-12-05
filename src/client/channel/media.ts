@@ -741,10 +741,11 @@ export class ChannelMedia {
           }
           break;
         }
-        // A better picture is offered to a viewer that shows this one, while the pair compares no other route.
-        const av1 = !!local?.codec?.automatic && publication.kind === "screen" && flow.selected && !(local.paused ?? publication.paused)
-          && peer.plan.outgoing.every(other => other.selected)
-          && publication.audience.some(viewer => viewer.sessionId === peer.plan.peerId && viewer.state === "active");
+        // A better picture is for a viewer that goes on with this flow under the automatic choice. It is offered once
+        // the viewer has proved this picture, while the pair compares no other route.
+        const av1 = !local?.codec?.automatic || publication.kind !== "screen" || !flow.selected || (local.paused ?? publication.paused) ? undefined
+          : peer.plan.outgoing.every(other => other.selected)
+            && publication.audience.some(viewer => viewer.sessionId === peer.plan.peerId && viewer.state === "active") ? "offer" : "hold";
         outgoing.set(flow.id, { kind: publication.kind, stream: stream ?? null,
           profile, av1,
           audioBitrate: local?.profile?.maxAudioBitrate, codec, paused: local?.paused ?? publication.paused,

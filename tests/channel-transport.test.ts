@@ -139,8 +139,9 @@ function sharedScreen() {
   const context = setup(true), { send, transport } = context;
   vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [vp8, h264, av1] }) });
   const source = new MediaStream([track("video"), track("audio")]);
-  const publish = (proved = true) => transport.setOutgoing(new Map([["screen", {
-    kind: "screen" as const, stream: source, codec: automaticVideoCodecPreference("h264"), av1: proved,
+  /** null: the viewer is not on the flow. */
+  const publish = (av1: "offer" | "hold" | null = "offer") => transport.setOutgoing(new Map([["screen", {
+    kind: "screen" as const, stream: source, codec: automaticVideoCodecPreference("h264"), av1: av1 ?? undefined,
     profile: { resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 4_000_000, degradationPreference: "maintain-resolution" as const },
   }]]));
   /** The offer a Browser asks for once a sender is added or stopped. */
@@ -170,7 +171,7 @@ test("a better picture that falls due while this side makes an offer goes whole 
   const { add, send, transport, publish, offer, answer } = sharedScreen();
   const pc = transport.pc as unknown as { createOffer(): Promise<RTCSessionDescriptionInit> };
   try {
-    publish(false);
+    publish("hold");
     answer(await offer());
     const immediate = pc.createOffer;
     let finish = () => {};
@@ -218,23 +219,24 @@ test("a viewer that shows a screen is offered AV1 beside it, and the screen move
 });
 
 // The candidate is withdrawn and the screen stays as it was. A source the viewer judged, or that ran out its wait,
-// is not offered again; one the sharer's side withdrew is.
+// is not offered again while the viewer goes on with the flow; one the sharer's side withdrew is.
 test.each([
-  ["an answer that does not accept it", false],
-  ["the viewer's failure", false],
-  ["the end of its wait", false],
-  ["a viewer that no longer shows the screen", true],
-] as const)("a better picture ends with %s", async (ending, again) => {
+  ["an answer that does not accept it", "hold", false],
+  ["the viewer's failure", "hold", false],
+  ["the viewer's failure, after which the viewer leaves the flow and takes it up again", null, true],
+  ["the end of its wait", "hold", false],
+  ["another route the pair compares", "hold", true],
+] as const)("a better picture ends with %s", async (ending, meanwhile, again) => {
   vi.useFakeTimers();
-  const { transport, publish, offer, answer, offered, picture, candidate, flow } = await offeredPicture();
+  const { add, transport, publish, offer, answer, offered, picture, candidate, flow } = await offeredPicture();
   try {
     if (ending === "an answer that does not accept it") answer(offered);
     else {
       answer(offered, { ...picture, state: "accepted" });
       await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
-      if (ending === "the viewer's failure") transport.signal({ picture: { ...picture, state: "failed" } });
+      if (ending.startsWith("the viewer's failure")) transport.signal({ picture: { ...picture, state: "failed" } });
       else if (ending === "the end of its wait") vi.advanceTimersByTime(SCREEN_PREPARE_MS);
-      else publish(false);
+      else publish(meanwhile);
     }
     await vi.waitFor(() => expect(candidate.stop).toHaveBeenCalledOnce());
     const withdrawn = await offer();
@@ -242,7 +244,10 @@ test.each([
     expect(withdrawn.picture).toBeUndefined();
 
     answer(withdrawn);
+    // What happens to the flow before the viewer has proved it again.
+    publish(meanwhile);
     publish();
+    if (again) await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
     expect((await offer()).picture?.state).toBe(again ? "offered" : undefined);
   } finally { transport.close(); }
 });

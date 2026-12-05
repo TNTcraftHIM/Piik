@@ -33,8 +33,12 @@ export interface OutgoingMedia {
   voiceBitrate?: number;
   paused?: boolean;
   codec?: BrowserVideoCodecPreference;
-  /** The viewer shows this flow's picture and its sharer left the format to the page: the pair may offer AV1 beside it. */
-  av1?: boolean;
+  /**
+   * Set while the sharer leaves the format to the page and the viewer goes on with this flow.
+   * "offer": the viewer has proved the flow's picture and the pair compares no other route, so AV1 may be offered beside it.
+   * "hold": not now. What the viewer judged of a better picture stands under either, and lapses without them.
+   */
+  av1?: "offer" | "hold";
 }
 
 interface SenderBinding {
@@ -48,7 +52,7 @@ interface SenderBinding {
   startup?: { controller: AbortController; observing: boolean };
   /** A better picture's sender has its own stream and transceiver, outside the flow's slots. */
   own?: { stream: MediaStream; transceiver: RTCRtpTransceiver };
-  /** The source this floor's viewer judged a better picture of, since it last began to show the flow. */
+  /** The source whose better picture this floor's viewer refused, failed or left unanswered. It is not offered that one again. */
   tried?: MediaStreamTrack;
 }
 
@@ -438,15 +442,15 @@ export class ChannelTransport {
       for (const track of previous.stream.getTracks()) previous.stream.removeTrack(track);
       this.sending.delete(id);
     }
-    for (const [id, { kind, stream, profile, audioBitrate, codec, voiceBitrate, paused = false, av1 = false }] of streams) {
+    for (const [id, { kind, stream, profile, audioBitrate, codec, voiceBitrate, paused = false, av1 }] of streams) {
       let output = this.sending.get(id);
       if (!output) {
         output = { kind, stream: new MediaStream(), senders: [], failed: false, paused };
         this.sending.set(id, output);
       }
       output.codec = codec;
-      output.av1 = av1;
-      // A judgement lasts while the viewer goes on showing the flow: what it shows again is judged anew.
+      output.av1 = av1 === "offer";
+      // A judgement lasts while the viewer goes on with the flow, as Native keeps it: what it takes up again is judged anew.
       if (!av1) for (const sender of output.senders) sender.tried = undefined;
       if (output.failed) continue;
       if (profile && (!output.profile || !videoQualitySettingsEqual(output.profile, profile))) {
@@ -516,6 +520,7 @@ export class ChannelTransport {
               console.warn("Channel source replacement failed", { flowId: id }, error);
             }
           } finally { if (owner.replacement === tracks) owner.replacement = undefined; }
+          this.reviewPicture();
         });
         continue;
       }
@@ -785,8 +790,6 @@ export class ChannelTransport {
   }
 
   private offerPicture(id: string, owner: OutgoingBinding, floor: SenderBinding, codecs: RTCRtpCodec[]): void {
-    // One judgement a source: a refusal, a failure or the wait's end leaves this mark, and a trial the sender withdraws clears it.
-    floor.tried = floor.source;
     let transceiver: RTCRtpTransceiver | undefined;
     try {
       const encodings = screenShareEncodings(owner.profile!, floor.source.getSettings(), 1, 1);
@@ -809,6 +812,7 @@ export class ChannelTransport {
         deadline: setTimeout(() => { if (this.trial?.candidate === candidate) this.endTrial(this.trial, true); }, SCREEN_PREPARE_MS) };
     } catch (error) {
       transceiver?.stop();
+      floor.tried = floor.source;
       console.warn("Channel AV1 picture could not be offered", { flowId: id }, error);
     }
   }
@@ -846,10 +850,10 @@ export class ChannelTransport {
     this.offer();
   }
 
-  /** Withdraws the candidate. A trial the viewer judged or that ran out its wait is spent; one the sender withdraws may be offered again. */
+  /** Withdraws the candidate. A trial the viewer judged or that ran out its wait is spent: its source is not offered again. */
   private endTrial(trial: PictureTrial, spent: boolean): void {
     if (this.trial !== trial) return;
-    if (!spent) trial.floor.tried = undefined;
+    if (spent) trial.floor.tried = trial.floor.source;
     trial.owner.senders = trial.owner.senders.filter(binding => binding !== trial.candidate);
     this.removeSender(trial.candidate);
   }
