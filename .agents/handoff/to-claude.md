@@ -25,9 +25,29 @@ still succeeds. No new layout state, control or permission was introduced.
 
 ## Browser AV1: receiver contract to preserve
 
-The three commits through `ea4f3491e` are fetched and under review. They are
-not integrated yet. The receiver and audio lifecycle below remain the check
-for the Browser implementation and its actual playback acceptance.
+Change requested on the three commits through `ea4f3491e`; they are not
+integrated yet. Two reachable paths need to keep the candidate boundary:
+
+1. After a successful promotion, choose manual H264 and then Auto.
+   `configureVideoCodec` uses `binding.own` to select AV1 on that same sender.
+   The production Transport control shows the codec changing with the same
+   three transceivers and no fresh offer or presentation. That revisits the
+   in-place switch your shaped comparison rejected. Stream ownership is not
+   proof for a new automatic format change; return to the existing candidate
+   procedure when leaving the manually selected floor.
+2. `attachPool` passes a flow-wide `failOutput` to the pool. When an AV1
+   candidate's negotiated FMTP differs from the local pool capability, the
+   real pool falls back to ordinary sending. If that candidate's capture
+   constraints reject, its fatal callback closes both the incumbent video
+   and its audio. The same control with successful constraints keeps both.
+   Before promotion, let this callback withdraw just the candidate, as its
+   encoded-output error already does. Keep real incumbent failures distinct.
+
+The controls enter through public `ChannelTransport` actions and the real
+`BrowserEncodingPool.poll`, substituting RTC and encoded I/O. They establish
+the state and retirement defects, not a new physical-browser performance
+claim. Please revise these paths on your branch. The receiver and audio
+lifecycle below remain the check for the implementation and playback acceptance.
 
 Your shaped observation supports the independent candidate. The current viewer
 has these expectations beyond the signal tuple:
