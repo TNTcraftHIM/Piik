@@ -251,3 +251,44 @@ test.each(["open", "dismissed"] as const)("local cache completion goes to its cu
     }
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
+
+test.each(["person", "site"])("the room creation draft and unsubmitted archives retire on %s change", async replacement => {
+  const { root, container, dispatch } = mountReactDOM();
+  type CopyInspection = { settings: { name: string }; retainedFileCount: number };
+  let finishInspection!: (result: CopyInspection) => void;
+  const inspectRoomCopy = vi.fn(() => new Promise<CopyInspection>(resolve => { finishInspection = resolve; }));
+  const restoreRoomBackup = vi.fn(), onClose = vi.fn(), onCreated = vi.fn();
+  const render = (person: string, site: string, sessionId: string) => act(() => {
+    const channel = { self: { id: person }, state: { channel: { id: site, hostingMode: "lightweight" } },
+      sessionId, connection: "connected", pending: new Set(), inspectRoomCopy, restoreRoomBackup } as unknown as ChannelController;
+    root.render(createElement(ChannelRoomCreateDialog, { channel, creationPolicy: "ordinary", onClose, onCreated }));
+  });
+  const select = (sectionClass: string, name: string) => {
+    const section = Array.from(container.getElementsByTagName("section")).find(node => node.getAttribute("class") === sectionClass)!;
+    const input = section.getElementsByTagName("input")[0]!;
+    Object.assign(input, { type: "file", files: [new File(["fixture"], name)] });
+    return act(() => dispatch("change", input));
+  };
+  const hasInput = (value: string) => Array.from(container.getElementsByTagName("input"))
+    .some(node => (node as unknown as HTMLInputElement).value === value);
+  try {
+    await render("visitor", "home", "old");
+    await select("c3-backup-controls", "unsubmitted-backup.zip");
+    await select("c3-room-copy-load", "room-copy.zip");
+    await act(() => finishInspection({ settings: { name: "Personal draft" }, retainedFileCount: 2 }));
+    await render("visitor", "home", "readmitted");
+    expect(hasInput("Personal draft")).toBe(true);
+    expect(container.textContent).toContain("room-copy.zip");
+    expect(container.textContent).toContain("unsubmitted-backup.zip");
+
+    await select("c3-room-copy-load", "still-inspecting.zip");
+    await render(replacement === "person" ? "new-visitor" : "visitor", replacement === "site" ? "studio" : "home", "new");
+    expect(hasInput("Personal draft")).toBe(false);
+    expect(container.textContent).not.toContain("room-copy.zip");
+    expect(container.textContent).not.toContain("unsubmitted-backup.zip");
+    await act(() => finishInspection({ settings: { name: "Late inspection" }, retainedFileCount: 1 }));
+    expect(hasInput("Late inspection")).toBe(false);
+    expect(container.textContent).not.toContain("still-inspecting.zip");
+    expect(restoreRoomBackup).not.toHaveBeenCalled();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});

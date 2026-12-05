@@ -7,7 +7,7 @@ import { Glyph } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { downloadBlob } from "../../lib/download";
 import { formatChatTranscript } from "../../lib/room-chat-export";
-import { can, type ChannelMessage, type ChannelUser, type ChannelRoom, type RoomCreationPolicy } from "../protocol";
+import { can, type ChannelMessage, type ChannelUser, type ChannelRoom, type RoomCreationPolicy, type RoomSettings } from "../protocol";
 import { MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { RoomCreationInterrupted, roomCreationPolicyFor, roomDraft, roomSettings, roomSettingsPatch, type RoomDraft } from "../room-creation";
 import { diagnoseChannelFact } from "../../ui/diagnosis";
@@ -16,7 +16,7 @@ import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelInlineConfirm } from "./ChannelInlineConfirm";
 import { ChannelSettingsDialog, ChannelSettingsError, ChannelSettingsTabs } from "./ChannelSettingsDialog";
-import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
+import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome, type SettingsAction } from "../../ui/use-settings-action";
 import { ChannelIdentityFields } from "./ChannelIdentity";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import "./channel-room-controls.css";
@@ -148,33 +148,72 @@ function RoomIdentityAndAccess({ room, value, onChange: change, inviteOnly, disa
   </>;
 }
 
-/** Creation and management share the same form and modal surface. */
-export function ChannelRoomCreateDialog({ channel, initialName = "", initialInterruption = null, creationPolicy, onCreated, onClose, onClosedOutcome }: {
-  channel: ChannelController; initialName?: string; onClosedOutcome?: ClosedFormOutcome; initialInterruption?: RoomCreationInterrupted | null; creationPolicy: RoomCreationPolicy; onCreated(id: string): void; onClose(): void;
+function RoomCreationForm({ channel, initialName, inviteOnly, closeOnly, run, onSave, onClose }: {
+  channel: ChannelController; initialName: string; inviteOnly: boolean; closeOnly: boolean; run: SettingsAction;
+  onSave(settings: RoomSettings, file?: File): Promise<void>; onClose(): void;
 }) {
   const { t } = useCopy();
-  const { error, run } = useSettingsAction();
-  const formResult = useSubmittedForm(true, onClose, onClosedOutcome);
   const [draft, setDraft] = useState<RoomDraft>(() => ({ ...roomDraft(), name: initialName }));
   const input = useRef<HTMLInputElement>(null);
   const [imageBusy, setImageBusy] = useState(false);
   const [copy, setCopy] = useState<{ file: File; retainedFileCount: number } | null>(null), [inspecting, setInspecting] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const connected = channel.connection === "connected";
+  const busy = channel.pending.has("create-room"), backupBusy = channel.pending.has("room-backup");
+  const canLoadCopy = connected && !busy && !backupBusy && !inspecting && !imageBusy;
+  const disabled = !connected || busy || inspecting || (copy !== null && backupBusy);
+  const change = (fields: Partial<RoomDraft>) => setDraft(previous => ({ ...previous, ...fields }));
+  return <>
+    <section className="c3-room-copy-load">
+      <input ref={input} type="file" accept=".zip,application/zip" hidden onChange={event => {
+        const file = event.currentTarget.files?.[0]; event.currentTarget.value = "";
+        if (!file || !canLoadCopy) return;
+        setInspecting(true);
+        void run(() => channel.inspectRoomCopy(file), ({ settings: info, retainedFileCount }) => {
+          setCopy({ file, retainedFileCount }); setDraft({ ...roomDraft(), ...info, name: info.name ?? initialName, icon: info.icon ?? "couch", access: "private", password: "", hidden: false });
+        }).finally(() => setInspecting(false));
+      }} />
+      <ChannelAction icon="arrowUp" quiet label={t("room.copy.load")}
+        disabled={!canLoadCopy} busy={inspecting} onClick={() => input.current?.click()} />
+      {copy && <><p>{copy.file.name}</p><p>{t("room.copy.retainedFileCount", { count: String(copy.retainedFileCount) })}</p><p>{t("room.copy.loadNote")}</p>
+        <ChannelAction icon="x" quiet label={t("room.copy.remove")} disabled={busy || backupBusy || inspecting} onClick={() => setCopy(null)} /></>}
+    </section>
+    <RoomForm value={draft} disabled={disabled} busy={creating} closeOnly={closeOnly} imageBusy={imageBusy}
+      createLabel={t(copy ? "room.copy.create" : "room.action.create")}
+      onCancel={onClose} onSave={() => {
+        setCreating(true);
+        return onSave(roomSettings(draft, inviteOnly), copy?.file).finally(() => setCreating(false));
+      }}>
+      <p><RoomHostingNote channel={channel} /></p>
+      <RoomIdentityAndAccess value={draft} onChange={change} inviteOnly={inviteOnly} disabled={disabled}
+        imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
+      <details className="c3-settings-details"><summary>{t("room.relay.default")}</summary>
+        <RoomForwardingDefault value={draft.relayCapacity} disabled={disabled} onChange={relayCapacity => change({ relayCapacity })} />
+      </details>
+    </RoomForm>
+  </>;
+}
+
+/** Creation inputs follow the person; a submitted restore keeps its result owner. */
+export function ChannelRoomCreateDialog({ channel, initialName = "", initialInterruption = null, creationPolicy, onCreated, onClose, onClosedOutcome }: {
+  channel: ChannelController; initialName?: string; onClosedOutcome?: ClosedFormOutcome; initialInterruption?: RoomCreationInterrupted | null; creationPolicy: RoomCreationPolicy; onCreated(id: string): void; onClose(): void;
+}) {
+  const { t } = useCopy();
+  const owner = JSON.stringify([channel.state?.channel.id, channel.self?.id]);
+  const { error, run } = useSettingsAction(true, owner);
+  const formResult = useSubmittedForm(true, onClose, onClosedOutcome);
   const [completed, setCompleted] = useState<"uncached" | "restored-uncached" | RoomRestoreRecovery | RoomCreationInterrupted | null>(initialInterruption);
   const interrupted = completed instanceof RoomCreationInterrupted ? completed : null;
-  const [creating, setCreating] = useState(false);
   const [restoreStarted, setRestoreStarted] = useState(false);
   const connected = channel.connection === "connected";
   const inviteOnly = creationPolicy === "invite_only";
   const canRestore = creationPolicy !== "owner_only" && channel.state?.channel.hostingMode !== "hosted";
   const busy = channel.pending.has("create-room");
   const backupBusy = channel.pending.has("room-backup");
-  const canLoadCopy = connected && !busy && !backupBusy && !inspecting && !imageBusy;
   const title = t("room.action.create");
   const interruptedRoomId = interrupted?.roomId;
   const recovered = interruptedRoomId && connected && channel.state?.channel.rooms.some(room =>
     room.id === interruptedRoomId && can(room, "read") && room.available);
-  const disabled = !connected || busy || inspecting || (copy !== null && backupBusy);
-  const change = (fields: Partial<RoomDraft>) => setDraft(previous => ({ ...previous, ...fields }));
   return <ChannelSettingsDialog connection={channel.connection} title={title} compact error={error} onClose={formResult.close}>
       <div className="c3-settings-panels">
         {interrupted ? <div className="c3-backup-confirm">
@@ -192,48 +231,28 @@ export function ChannelRoomCreateDialog({ channel, initialName = "", initialInte
         {creationPolicy === "owner_only" ? !restoreStarted && <div className="c3-backup-confirm">
           <p role="status">{t("channel.previewPage.ownerCreatesRooms")}</p>
           <ChannelAction icon="x" quiet label={t("room.action.cancel")} onClick={onClose} />
-        </div> : <>
-        <section className="c3-room-copy-load">
-          <input ref={input} type="file" accept=".zip,application/zip" hidden onChange={event => {
-            const file = event.currentTarget.files?.[0]; event.currentTarget.value = "";
-            if (!file || !canLoadCopy) return;
-            setInspecting(true);
-            void run(() => channel.inspectRoomCopy(file), ({ settings: info, retainedFileCount }) => {
-              setCopy({ file, retainedFileCount }); setDraft({ ...roomDraft(), ...info, name: info.name ?? initialName, icon: info.icon ?? "couch", access: "private", password: "", hidden: false });
-            }).finally(() => setInspecting(false));
-          }} />
-          <ChannelAction icon="arrowUp" quiet label={t("room.copy.load")}
-            disabled={!canLoadCopy} busy={inspecting} onClick={() => input.current?.click()} />
-          {copy && <><p>{copy.file.name}</p><p>{t("room.copy.retainedFileCount", { count: String(copy.retainedFileCount) })}</p><p>{t("room.copy.loadNote")}</p>
-            <ChannelAction icon="x" quiet label={t("room.copy.remove")} disabled={busy || backupBusy || inspecting} onClick={() => setCopy(null)} /></>}
-        </section>
-        <RoomForm value={draft} disabled={disabled} busy={creating} closeOnly={restoreStarted} imageBusy={imageBusy}
-          createLabel={t(copy ? "room.copy.create" : "room.action.create")}
-          onCancel={formResult.close} onSave={() => { const settings = roomSettings(draft, inviteOnly); setCreating(true); return run(async () => {
+        </div> : <RoomCreationForm key={owner} channel={channel} initialName={initialName} inviteOnly={inviteOnly}
+          closeOnly={restoreStarted} onClose={formResult.close} run={run} onSave={(settings, file) => run(async () => {
             try {
-              return await formResult.submit(settings.name, async () => copy
-                ? channel.importRoomCopy(copy.file, settings)
+              return await formResult.submit(settings.name, async () => file
+                ? channel.importRoomCopy(file, settings)
                 : { roomId: await channel.createRoom(settings), cached: true },
                 result => result.cached ? undefined : "room.create.createdUncached");
-            }
-            catch (error) {
-              const recovery = error instanceof RoomCreationInterrupted ? error : copy && roomRestoreRecovery(error);
+            } catch (error) {
+              const recovery = error instanceof RoomCreationInterrupted ? error : file && roomRestoreRecovery(error);
               if (!recovery) throw error;
-              setCompleted(recovery);
-              return null;
+              return recovery;
             }
-          }, result => { if (result) { onCreated(result.roomId); if (result.cached) onClose(); else setCompleted("uncached"); } }).finally(() => setCreating(false)); }}>
-          <p><RoomHostingNote channel={channel} /></p>
-          <RoomIdentityAndAccess value={draft} onChange={change} inviteOnly={inviteOnly} disabled={disabled}
-            imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
-          <details className="c3-settings-details"><summary>{t("room.relay.default")}</summary>
-            <RoomForwardingDefault value={draft.relayCapacity} disabled={disabled} onChange={relayCapacity => change({ relayCapacity })} />
-          </details>
-        </RoomForm>
-        </>}
+          }, result => {
+            if (typeof result === "string" || result instanceof RoomCreationInterrupted) setCompleted(result);
+            else {
+              onCreated(result.roomId);
+              if (result.cached) onClose(); else setCompleted("uncached");
+            }
+          })} />}
         {(canRestore || restoreStarted) && <details className="c3-settings-details"><summary>{t("room.backup.restore")}</summary>
           {inviteOnly && <p>{t("room.backup.inviteOnlyNote")}</p>}
-          <BackupControls onClose={formResult.close} available={canRestore} disabled={!canRestore || !connected || busy} busy={backupBusy} replacing={false}
+          <BackupControls fileOwner={owner} onClose={formResult.close} available={canRestore} disabled={!canRestore || !connected || busy} busy={backupBusy} replacing={false}
             onRecovery={setCompleted} onRestore={file => { setRestoreStarted(true); return formResult.submit(file.name, () => channel.restoreRoomBackup(file),
               result => result.cached ? "channel.backupControls.roomRestored" : "channel.backupControls.roomRestoredWithoutFiles"); }} onRestored={result => {
               if (!result) return;
