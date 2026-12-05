@@ -3092,7 +3092,7 @@ impl Driver {
                         .iter()
                         .flat_map(|(pair, p)| {
                             p.outputs.iter().filter_map(|(key, current)| {
-                                (current.source == source && !current.recover_presentation(&video)
+                                (current.source == source
                                     && current.encoding_failed(&video, retired_supply.as_ref()))
                                 .then_some((*pair, *key, current.id))
                             })

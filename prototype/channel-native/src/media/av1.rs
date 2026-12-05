@@ -366,6 +366,84 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shared_worker_format_change_preserves_presented_and_pending_readers() -> Result<()> {
+        use crate::capture::{Encoding, VideoCodec};
+        use crate::media::{
+            clock::SourceTime,
+            encodings::{EncodingRequest, Encodings, VideoDemand},
+            video::{EncodingDemand, Input, Video, VideoAllocation},
+            RtpCodecParameters,
+        };
+        use futures_util::StreamExt;
+        use rtc_shared::time::SystemInstant;
+        use std::{num::NonZeroU32, sync::Arc, time::{Duration, Instant}};
+
+        let at = Instant::now();
+        let time = SourceTime::local(at, SystemInstant::now(at));
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let prior = Video::new(time.clone(), changed.clone());
+        let floor = Video::new(time.clone(), changed.clone());
+        let mut initial = KEY.to_vec();
+        initial[5] &= !0x0c; // Main/8/0 before the same worker reports Main/9/1.
+        let original = independent_format(&initial)?.rtp();
+        prior.set_codec(original.clone())?;
+        floor.set_codec(RtpCodec::h264([0x42, 0xe0, 0x1f]))?;
+        let frame = |bytes: Vec<u8>, ms| crate::EncodedFrame {
+            bytes, presentation_time: at + Duration::from_millis(ms), keyframe: true, vp8: None,
+        };
+        let waiting = prior.subscribe();
+        waiting.mark_trial();
+        prior.write(frame(initial.clone(), 1));
+        waiting.recv().await.unwrap();
+        waiting.sent_trial_packet(&prior, original.clone());
+        assert!(waiting.promote_trial());
+
+        let serving = Input::new(time.clone(), changed.clone());
+        serving.mark_trial();
+        let mut pool = Encodings::new(time, changed);
+        let demand = |input: &Arc<Input>| VideoDemand {
+            output: uuid::Uuid::new_v4(), rid: String::new(), input: Arc::downgrade(input),
+            codecs: vec![
+                RtpCodecParameters { rtp_codec: original.clone(), payload_type: 45 },
+                RtpCodecParameters { rtp_codec: floor.codec().unwrap().clone(), payload_type: 96 },
+            ].into(),
+            allocation: VideoAllocation { forwarding: EncodingDemand::Original, encoder_bps: 5_000_000 },
+            encoding: EncodingRequest::Encode(VideoCodec::Av1, NonZeroU32::new(5_000_000).unwrap()),
+            source: Some(floor.clone()),
+        };
+        let serving_demand = demand(&serving);
+        let mut worker = Some(Encoding::with_test_frame(frame(initial, 2)));
+        let control = worker.as_ref().unwrap().control();
+        assert!(pool.reconcile(std::slice::from_ref(&serving_demand), None, |_, _| Ok(worker.take().unwrap())).await.is_empty());
+        let (shared, _) = tokio::select! {
+            frame = serving.recv_with_source() => frame.unwrap(),
+            _ = pool.pumps.next() => panic!("worker ended before its first keyframe"),
+        };
+        serving.sent_trial_packet(&shared, original.clone());
+        assert!(serving.promote_trial());
+        assert!(pool.reconcile(&[serving_demand, demand(&waiting)], None, |_, _| panic!("expected shared worker")).await.is_empty());
+        assert!(waiting.needs(&shared));
+        assert_eq!(waiting.permits_write(&prior), None);
+        assert!(waiting.presented_feed().unwrap().same(&prior));
+
+        control.test_output(3, frame(KEY.to_vec(), 3));
+        let (failed, result) = tokio::time::timeout(Duration::from_secs(1), pool.pumps.next()).await?.unwrap();
+        assert!(failed.same(&shared));
+        assert!(pool.retired_or_failed(&failed, result).unwrap().unwrap_err().to_string().contains("AV1 format changed"));
+        for input in [&waiting, &serving] {
+            assert!(!input.failed(&failed));
+            assert!(!input.wants_av1() && !input.is_closed());
+            input.select(&floor, true)?;
+        }
+        floor.write(frame(vec![0, 0, 1, 0x65, 1], 4));
+        for input in [&waiting, &serving] {
+            assert!(input.recv_with_source().await.unwrap().0.same(&floor));
+        }
+        pool.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn rejected_h_rid_cannot_keep_more_than_its_own_grant() -> Result<()> {
         use crate::capture::VideoCodec;
         use crate::media::{

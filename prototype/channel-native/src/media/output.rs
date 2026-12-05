@@ -464,12 +464,6 @@ impl Output {
         }
         input.resume_ordinary(Some(&feed));
     }
-    #[cfg(feature = "capture")]
-    pub fn recover_presentation(&self, feed: &video::Video) -> bool {
-        self.video_input()
-            .and_then(|i| i.upgrade())
-            .is_some_and(|i| i.resume_ordinary(Some(feed)))
-    }
     pub fn has_trial_codec(&self) -> bool {
         self.codecs()
             .iter()
