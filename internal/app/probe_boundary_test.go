@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/TNTcraftHIM/Piik/internal/app/loopback"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TNTcraftHIM/Piik/internal/app/lan"
+	"github.com/TNTcraftHIM/Piik/internal/app/loopback"
 )
 
 func init() {
@@ -61,6 +63,10 @@ func TestNativeDiscoveryWaitsForTheHelperOrAppCancellation(t *testing.T) {
 }
 
 func TestLocalAppServesWebWhileNativeDiscoveryWaits(t *testing.T) {
+	addresses, err := lan.Addresses()
+	if err != nil {
+		t.Fatal(err)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +86,7 @@ func TestLocalAppServesWebWhileNativeDiscoveryWaits(t *testing.T) {
 	done := make(chan error, 1)
 	joined := false
 	go func() {
-		done <- Run(ctx, Options{DisableBrowser: true, Local: true, Port: addr.Port, ConfigPath: filepath.Join(folder, "client.json"), CaptureProcess: exe, Debug: true, LogDir: filepath.Join(folder, "diagnostics")})
+		done <- Run(ctx, Options{DisableBrowser: true, Local: true, Port: addr.Port, LANAddress: addresses[0], ConfigPath: filepath.Join(folder, "client.json"), CaptureProcess: exe, Debug: true, LogDir: filepath.Join(folder, "diagnostics")})
 	}()
 	defer func() {
 		cancel()
