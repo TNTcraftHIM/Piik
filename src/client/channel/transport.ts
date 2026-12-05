@@ -1198,6 +1198,8 @@ export class ChannelTransport {
           if (sdp) this.replayCandidates?.(sdp, true);
         }
         if (description.type === "offer" || description.type === "answer") this.pendingOffer = null;
+        // The offer this side gave way on named the trial's exchange, and the viewer never read it. The trial ends unjudged, as Native's does.
+        if (collision && this.trial) this.endTrial(this.trial, false);
         if (description.type === "answer") this.pictureAnswered(payload);
         // The sender's offers speak of its picture. Its answer to this side's own exchange can only say that the picture is now the flow's.
         const promoted = !!oldPicture && remoteIds.get(oldPicture.streamId) === oldPicture.flowId;

@@ -252,6 +252,20 @@ test.each([
   } finally { transport.close(); }
 });
 
+test("a better picture whose offer this side gives way on is withdrawn and offered anew", async () => {
+  const { add, transport, offer, candidate } = await offeredPicture();
+  const pc = transport.pc as unknown as { signalingState: string; setRemoteDescription(): Promise<void> };
+  try {
+    // The viewer's own offer crosses the one that carries the candidate.
+    pc.signalingState = "have-local-offer";
+    pc.setRemoteDescription = async () => { pc.signalingState = "stable"; };
+    transport.signal({ exchangeId: "crossing", description: { type: "offer", sdp: "offer" }, tracks: [] });
+    await vi.waitFor(() => expect(candidate.stop).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
+    expect((await offer()).picture).toMatchObject({ streamId: add.mock.calls[3][1].streams![0].id, state: "offered" });
+  } finally { transport.close(); }
+});
+
 // The sender's answer to the viewer's own exchange says nothing of a picture still on trial. It ends one only by
 // naming the picture's stream as the flow's, which is how a move reaches a viewer whose offer came first.
 test.each([
