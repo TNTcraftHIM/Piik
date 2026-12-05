@@ -1006,6 +1006,17 @@ impl Input {
         }
         let pending = state.pending.as_ref().is_some_and(|v| v.video.same(video));
         let required = pending && state.pending.as_ref().unwrap().required;
+        // A promoted reader may be waiting for a replacement worker to deliver
+        // its first usable IDR. Its ordinary negotiated formats still belong to this output.
+        if matches!(&state.trial, Some(Av1Trial::Presented(proved, _))
+            if proved.same(video) || pending && (required || state.current.is_none()))
+        {
+            state.clear_presentation();
+            drop(state);
+            self.changed.notify_one();
+            self.available.notify_waiters();
+            return false;
+        }
         if pending {
             state.pending = None;
         }
