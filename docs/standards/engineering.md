@@ -367,6 +367,10 @@ Add a test when requested, required by the repository or needed for a specific
 regression existing checks miss. For a regression, confirm the check catches
 the prior behavior at the owning boundary.
 
+Match each success claim to what actually ran. For a positive-path claim, verify
+that the expected subject exists and the intended assertion was reached. An empty
+selection, all-skipped cases or a loop over no subjects cannot establish it.
+
 Retain a suite case for behavior other tests do not protect or for a useful
 readable contract. A successful one-off acceptance check alone does not require
 permanent suite membership. Executed lines and test-to-code ratios help select
