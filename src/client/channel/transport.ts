@@ -50,7 +50,7 @@ interface SenderBinding {
   encoded?: BrowserEncodingOutput;
   pooled?: BrowserPooledSender | null;
   startup?: { controller: AbortController; observing: boolean };
-  /** A better picture's sender has its own stream and transceiver, outside the flow's slots. */
+  /** A sender that began as a better picture has its own stream and transceiver, outside the flow's slots. */
   own?: { stream: MediaStream; transceiver: RTCRtpTransceiver };
   /** The source whose better picture this floor's viewer refused, failed or left unanswered. It is not offered that one again. */
   tried?: MediaStreamTrack;
@@ -773,6 +773,12 @@ export class ChannelTransport {
     }
   }
 
+  /** Whether the format chosen for this sender is the better picture's. */
+  private sendsAv1(binding: SenderBinding): boolean {
+    const encodings = binding.sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }>;
+    return encodings.length > 0 && encodings.every(encoding => encoding.codec && matchesVideoCodec(encoding.codec, "av1"));
+  }
+
   /** Ends a trial its flow no longer allows, then offers one where a viewer has proved a floor not yet judged. One trial of its own a pair. */
   private reviewPicture(): void {
     if (this.closed) return;
@@ -790,8 +796,8 @@ export class ChannelTransport {
     if (this.trial || this.pc.connectionState !== "connected" || this.options.canReceiveVideoLayers) return;
     for (const [id, owner] of this.sending) {
       const floor = owner.senders.find(binding => binding.source.kind === "video");
-      if (!owner.av1 || owner.failed || owner.replacement || !owner.profile || !owner.codec || !floor || floor.own || !floor.codecSelection
-        || floor.tried === floor.source || !this.stableSenders?.has(floor.sender)) continue;
+      if (!owner.av1 || owner.failed || owner.replacement || !owner.profile || !owner.codec || !floor || !floor.codecSelection
+        || floor.tried === floor.source || !this.stableSenders?.has(floor.sender) || this.sendsAv1(floor)) continue;
       const codecs = av1CodecPreferences(owner.codec.primary);
       return codecs ? [id, owner, floor, codecs] : undefined;
     }
@@ -1033,10 +1039,12 @@ export class ChannelTransport {
   configureVideoCodec(id: string, family: BrowserVideoCodec, automatic = false): Promise<SenderCodecOutcome[]> {
     const owner = this.sending.get(id);
     if (!owner) return Promise.resolve([]);
-    return Promise.all(owner.senders.filter(binding => binding.source.kind === "video").map(async (binding): Promise<SenderCodecOutcome> => {
+    // A candidate on trial is not the flow's picture yet, and a choice that no longer allows it has already ended the trial.
+    return Promise.all(owner.senders.filter(binding => binding.source.kind === "video" && binding !== this.trial?.candidate).map(async (binding): Promise<SenderCodecOutcome> => {
       if (!binding.codecSelection) return "refused";
-      // An automatic choice returns to the better picture this viewer already proved.
-      const target: SenderVideoCodec = automatic && binding.own ? "av1" : family;
+      // The automatic choice leaves a better picture where its viewer proved it. A sender it finds on a manual family
+      // takes the automatic family, and the better picture is offered beside it and proved again.
+      const target: SenderVideoCodec = automatic && this.sendsAv1(binding) ? "av1" : family;
       const apply = () => this.senderOperation(async (): Promise<SenderCodecOutcome> =>
         this.ownsSender(id, owner, binding) ? changeSenderCodec(binding.sender, target, binding.lifetime.signal) : "unavailable");
       if (!binding.pooled) return apply();

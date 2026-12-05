@@ -139,9 +139,9 @@ function sharedScreen() {
   const context = setup(true), { send, transport } = context;
   vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [vp8, h264, av1] }) });
   const source = new MediaStream([track("video"), track("audio")]);
-  /** null: the viewer is not on the flow. */
-  const publish = (av1: "offer" | "hold" | null = "offer") => transport.setOutgoing(new Map([["screen", {
-    kind: "screen" as const, stream: source, codec: automaticVideoCodecPreference("h264"), av1: av1 ?? undefined,
+  /** null: the viewer is not on the flow, or its sharer fixed the format. */
+  const publish = (av1: "offer" | "hold" | null = "offer", codec = automaticVideoCodecPreference("h264")) => transport.setOutgoing(new Map([["screen", {
+    kind: "screen" as const, stream: source, codec, av1: av1 ?? undefined,
     profile: { resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 4_000_000, degradationPreference: "maintain-resolution" as const },
   }]]));
   /** The offer a Browser asks for once a sender is added or stopped. */
@@ -215,6 +215,34 @@ test("a viewer that shows a screen is offered AV1 beside it, and the screen move
     expect(moved.tracks).toEqual(expect.arrayContaining([flow, better]));
     expect(add.mock.results[0].value.sender.track).toBeNull();
     expect(candidate.stop).not.toHaveBeenCalled();
+  } finally { transport.close(); }
+});
+
+test("a screen moved to AV1 and then set to a manual family returns to AV1 through a new trial", async () => {
+  const { add, send, transport, publish, offer, answer, offered, picture, candidate } = await offeredPicture();
+  const chosen = () => candidate.sender.getParameters().encodings[0].codec;
+  try {
+    answer(offered, { ...picture, state: "accepted" });
+    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    const sent = send.mock.calls.length;
+    transport.signal({ picture: { ...picture, state: "presented" } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    answer(send.mock.lastCall![0]);
+
+    publish(null, { primary: "h264", vp8Fallback: false, automatic: false });
+    expect(await transport.configureVideoCodec("screen", "h264")).toEqual(["applied"]);
+    expect(chosen()).toEqual(h264);
+
+    // The automatic choice does not change this sender back in place: the viewer proves the better picture again.
+    publish();
+    expect(await transport.configureVideoCodec("screen", "h264", true)).toEqual(["applied"]);
+    expect(chosen()).toEqual(h264);
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
+    const again = await offer();
+    expect(again.picture).toMatchObject({ streamId: add.mock.calls[3][1].streams![0].id, state: "offered" });
+
+    // A choice made during that trial reaches the flow's sender and leaves the candidate alone.
+    expect(await transport.configureVideoCodec("screen", "h264", true)).toEqual(["applied"]);
   } finally { transport.close(); }
 });
 
