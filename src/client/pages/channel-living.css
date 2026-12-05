@@ -54,10 +54,7 @@
 .c3-personal { grid-column: 1; grid-row: 4; min-width: 0; background: var(--paper); padding-top: 8px; }
 .c3-identity { display: flex; align-items: center; gap: 8px; padding: 12px; }
 .c3-identity > svg { flex: none; width: 32px; height: 40px; }
-.c3-identity > div { flex: 1; min-width: 0; }
-.c3-identity-actions { display: inline-flex; align-items: center; flex: none; }
-.c3-identity strong { display: block; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; }
-.c3-identity small { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); margin-top: 3px; }
+.c3-identity > .lr-comic-tip-wrap { flex: none; }
 .c3-voice-entry { display: flex; align-items: center; gap: 8px; padding: 12px; }
 .c3-voice-entry:empty { display: none; }
 .c3-voice-entry > div { flex: 1; min-width: 0; }
@@ -140,7 +137,9 @@
 .c3-person strong > .lr-comic-tip-wrap { display: block; min-width: 0; max-width: 100%; }
 .c3-person-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-person-actions { display: flex; align-items: center; flex: none; gap: 4px; margin-inline-start: auto; }
-.c3-person-actions .lr-btn, .c3-identity-actions .lr-btn { width: var(--button-size, var(--control-dense-size)); padding-inline: 0; }
+.c3-person-actions .lr-btn,
+.c3-identity .c3-profile-pawn,
+.c3-identity > .lr-comic-tip-wrap > .lr-btn { width: var(--button-size, var(--control-dense-size)); padding-inline: 0; }
 .c3-person strong { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; }
 .c3-people-panel .c3-person strong { flex-wrap: nowrap; }
 .c3-room-people .c3-person strong { row-gap: 0; }
@@ -150,7 +149,9 @@
 .c3-user.is-offline .c3-person-identity > svg, .c3-user.is-offline .c3-avatar-preview > svg { opacity: .5; }
 /* Collapsing navigation is a layout preference, not a change of activity. */
 @media (any-pointer: coarse) {
-  .c3-person-actions .lr-btn, .c3-identity-actions .lr-btn { --button-size: var(--control-compact-size); }
+  .c3-person-actions .lr-btn,
+  .c3-identity .c3-profile-pawn,
+  .c3-identity > .lr-comic-tip-wrap > .lr-btn { --button-size: var(--control-compact-size); }
   :is(.c3-people-panel, .c3-room-people) .c3-participant-status {
     min-width: var(--control-compact-size);
     min-height: var(--control-compact-size);
@@ -364,10 +365,6 @@
    layout's rule: a phone's bar decides for itself below. */
 [data-layout="living"]:not([data-sidebars="phone"]) .c3-personal .c3-identity { display: flex; }
 [data-layout="living"] .c3-personal .c3-voice-entry { flex: none; }
-/* A name gets the space before its edit action, and says so when it does not fit. */
-[data-layout="living"] .c3-identity-name { flex: 1; min-width: 0; }
-.c3-identity-copy > .lr-comic-tip-wrap { display: block; }
-[data-layout="living"] .c3-identity strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-layout="living"] .c3-room-tool-entry > small,
 [data-layout="living"] :is(.c3-chat-panel, .c3-workspace) .c3-chat-heading { display: none; }
 .c3-living-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
@@ -423,10 +420,8 @@
   width: 100%; border-radius: 0 0 12px 12px;
   border-inline-start-color: transparent; border-block-start-color: color-mix(in srgb, currentColor 44%, transparent);
 }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { flex-direction: column; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity-actions { flex-direction: column; gap: 4px; }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { flex-direction: column; gap: 4px; }
 [data-layout="living"][data-sidebars="rail"]:not([data-minimal]) .c3-voice-room-row[data-direct] { width: calc(var(--workspace-rail) - 9px); }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity > .c3-identity-copy { display: none; }
 [data-layout="living"] .c3-message { position: relative; width: auto; margin-top: 8px; padding-block: 4px; }
 [data-layout="living"] .c3-message.is-continuation { margin-top: 0; }
 [data-layout="living"] .c3-message-date + .c3-message { margin-top: 10px; }
@@ -667,11 +662,11 @@
 [data-minimal][data-sidebars="rail"]:not([data-room-list-open], [data-room-list-peek]) {
   & .c3-room-list-surface { translate: -100% 0; visibility: hidden; pointer-events: none; }
 }
-/* The bar has three places: who I am at its start, my controls at its centre, and an equal place at its end
-   that keeps them centred. They are tracks, so a narrow window moves the centre and overlaps nothing. */
+/* The bar spans the room list and stage. Keep identity at its start and center the activity controls
+   between flexible tracks when space allows. */
 .c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-personal {
   display: grid;
-  grid-template-columns: minmax(calc(8ch + 26px + 2 * 8px + 2 * var(--control-compact-size)), 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(calc(8ch + 26px + 2 * 8px + 20px + var(--control-compact-size)), 1fr) auto minmax(0, 1fr);
   align-content: center;
   align-items: end;
   column-gap: 12px;
@@ -680,21 +675,17 @@
   padding: 6px var(--room-inset);
   container: living-bar / inline-size;
 }
-.c3-shell[data-minimal][data-room-list-open]:not([data-sidebars="phone"]) .c3-personal {
-  padding-inline-start: calc(var(--room-list-edge) + var(--room-inset));
-}
 .c3-shell[data-minimal] .c3-personal[data-identity-only] {
   container: none;
   grid-template-columns: auto;
   justify-self: start;
-  padding-inline-start: var(--room-inset);
   min-height: 0;
   background: transparent;
   border: 0;
   overflow: visible;
 }
 .c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-identity { max-width: none; }
-.c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-identity-copy { flex: none; max-inline-size: 15ch; }
+.c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-profile-label strong { max-inline-size: 15ch; }
 .c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-living-actions { display: none; }
 .c3-shell[data-minimal][data-sidebars="phone"] .c3-personal[data-identity-only] .c3-identity { display: flex; }
 /* Words are the first thing a narrow bar gives up: the icons and their names for assistive technology stay. */
@@ -713,8 +704,6 @@
 /* A desktop's bar has one line: the room my voice is in, my other voice rooms, then the controls. */
 [data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] { display: flex; align-items: center; gap: 8px; }
 [data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] > .c3-voice-room-info { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; max-width: 12em; padding-inline: 0 4px; }
-[data-minimal] .c3-identity .c3-profile-editor { min-width: 0; flex: 0 1 auto; }
-[data-minimal] .c3-profile-editor > .lr-comic-tip-wrap { min-width: 0; max-width: 100%; }
 [data-minimal] .c3-site-overview:has(> .c3-living-tv) {
   flex: 1;
   display: flex;

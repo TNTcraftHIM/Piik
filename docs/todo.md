@@ -27,14 +27,6 @@ awaiting reproduction and planned features remain in Now or Next.
 
 ### Active work
 
-- [ ] **Frontend interaction and control review.** Integrate the public-address
-  controls with the App's existing site details and native frame. Keep personal
-  sound, joined voice and per-share settings visibly attached to their own
-  scope; make automatic forwarding and layout selection use shared controls.
-  Verify the Minimal identity anchor across sidebar states and draft attachment
-  removal at the trailing edge. Keep video popout available to sharer and viewer,
-  and distinguish automatic local-preview pause from a paused share or common
-  playback clock. Check focus, return and resource continuity on the real surfaces.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
@@ -48,11 +40,16 @@ awaiting reproduction and planned features remain in Now or Next.
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
   of a requested recovery frame and continued playback on other outputs.
+  Replay the existing large H264 samples through actual Native and Browser
+  receivers before changing encoded-unit admission; check NAL sizes and RTP
+  span against their reassembly limits.
 - [ ] **Additional codecs from actual demand.** Extend the demand-driven
   representation and per-output playback checks to H.265. Field-test Windows
   Auto AV1 on additional capture adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
+  Keep the new Browser AV1 sender trial separate until its simultaneous encoding
+  cost on a constrained uplink preserves the incumbent's presented picture.
   Compare hardware and software under matched contention before choosing an
   automatic execution policy. Settle H264 receive-level admission against the
   actual negotiated format and decoder evidence before changing the existing

@@ -70,10 +70,10 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
     return <div className="lr-launcher-address">
       <div className="lr-launcher-address-actions">
         <LoadingStatus label={address.lastFailure ? "invite.room.addressRetrying" : "client.launch.address.acquiring"} compact />
+        {address.lastFailure && <p>{explain(address.lastFailure)}</p>}
         <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
           busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />
       </div>
-      {address.lastFailure && <p>{explain(address.lastFailure)}</p>}
       {refusal}
     </div>;
   }
@@ -272,7 +272,8 @@ export function SiteStartControls({
           <span>{t("client.launch.sitePort")}</span>
           <span>{port.value}</span><Glyph name="chevron" size={15} /></summary>
         <NumberControl value={port.value} min={1} max={65535} step={1} unit="" showUnit={false}
-          name="site-port" label={t("client.launch.sitePort")} disabled={false} onChange={port.onChange} className="lr-client-port">
+          name="site-port" label={t("client.launch.sitePort")} invalidMessage={t("client.launch.sitePortInvalid")}
+          disabled={false} onChange={port.onChange} className="lr-client-port">
           {input => <label><span>{t("client.launch.sitePort")}</span>{input}</label>}
         </NumberControl>
         <p className="lr-client-access-hint">{t(mode === "link" && publicEntry?.existing ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>

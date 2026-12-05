@@ -40,8 +40,9 @@ function mount(fetcher: typeof fetch, search = "") {
 
 it("shows a loading state until the App reports the running site", async () => {
   let complete!: (response: Response) => void;
-  const fetcher = vi.fn(async () => new Promise<Response>(resolve => { complete = resolve; }));
-  const page = mount(fetcher, "?address=http%3A%2F%2F127.0.0.1%3A8787");
+  const fetcher = vi.fn(async (url: RequestInfo | URL) => url === "/api/client-launcher/bookmarks" ? Response.json({ bookmarks: [] })
+    : new Promise<Response>(resolve => { complete = resolve; }));
+  const page = mount(fetcher, "?bookmarks=1#address=http%3A%2F%2F127.0.0.1%3A8787");
   try {
     await page.render();
     expect(page.container.textContent).toContain(copy("common.loading"));
@@ -53,8 +54,9 @@ it("shows a loading state until the App reports the running site", async () => {
 });
 
 it("recovers a failed state read when the user returns after the App reconnects", async () => {
-  const fetcher = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error("App unavailable")).mockResolvedValueOnce(Response.json(running));
-  const page = mount(fetcher, "?address=http%3A%2F%2F127.0.0.1%3A8787");
+  const fetcher = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error("App unavailable")).mockResolvedValueOnce(Response.json(running))
+    .mockResolvedValueOnce(Response.json({ bookmarks: [] }));
+  const page = mount(fetcher, "?bookmarks=1#address=http%3A%2F%2F127.0.0.1%3A8787");
   try {
     await page.render();
     expect(page.container.textContent).toContain(copy("client.launch.loadFailed"));
@@ -63,7 +65,7 @@ it("recovers a failed state read when the user returns after the App reconnects"
     await page.focus();
     expect(page.container.textContent).toContain(copy("client.launch.publicAddress"));
     expect(page.container.textContent).not.toContain(copy("client.launch.loadFailed"));
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls.filter(([url]) => url === "/api/client-launcher")).toHaveLength(2);
   } finally { await page.close(); }
 });
 

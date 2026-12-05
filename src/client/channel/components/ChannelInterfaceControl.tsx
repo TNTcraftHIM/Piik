@@ -1,4 +1,4 @@
-import { Glyph } from "../../ui/icons";
+import { ChoiceMenu } from "../../components/living/ChoiceMenu";
 import { HintComic } from "../../components/living/hints";
 import { useCallback, useId, useRef, useState } from "react";
 import { Btn, Chip } from "../../components/living/primitives";
@@ -24,26 +24,40 @@ export function ChannelInterfaceMenu({ value, onChange, narrow, fallbackFocus }:
   const [open, setOpen] = useState(false);
   const returnFocus = useCallback(() => {
     const button = trigger.current?.querySelector("button");
-    return button?.checkVisibility() ? button : fallbackFocus();
+    return button?.checkVisibility({ visibilityProperty: true }) && !button.closest("[inert]") ? button : fallbackFocus();
   }, [fallbackFocus]);
   const panelRef = useAnchoredPopover(trigger, panel, { returnFocus });
+  const dismiss = () => {
+    panel.current?.hidePopover();
+    returnFocus()?.focus({ preventScroll: true });
+  };
   return <>
-    <span ref={trigger}>
+    <span ref={trigger} onKeyDown={event => {
+      if (event.key !== "ArrowDown") return;
+      event.preventDefault();
+      trigger.current?.querySelector("button")?.click();
+    }}>
       <Btn icon="window" title="channel.interfaceControl.interface" size={narrow ? "compact" : "dense"}
-        quiet textTooltip popoverTarget={id} controls={id} expanded={open} hasPopup="dialog" />
+        quiet textTooltip popoverTarget={id} controls={id} expanded={open} hasPopup="menu" />
     </span>
-    <div ref={panelRef} id={id} popover="auto" role="dialog" aria-label={t("channel.interfaceControl.interface")}
-      className="lr-anchored-card c3-interface-menu" onToggle={event => {
-        if (event.target === event.currentTarget) setOpen(event.newState === "open");
-      }}>
-      {interfaceOptions(t).map(option => <button key={option.value} type="button"
-        className={`lr-btn is-compact is-quiet${value === option.value ? " is-on" : ""}`}
-        aria-pressed={value === option.value} onClick={() => {
-          onChange(option.value);
-          panel.current?.hidePopover();
-          returnFocus()?.focus({ preventScroll: true });
-        }}>{option.label}{value === option.value && <Glyph name="check" size={16} />}</button>)}
-    </div>
+    <ChoiceMenu ref={panelRef} id={id} label={t("channel.interfaceControl.interface")}
+      className="lr-anchored-card c3-interface-menu" value={value} options={interfaceOptions(t)}
+      onToggle={event => setOpen(event.newState === "open")} onTab={dismiss}
+      onBlur={event => {
+        if (!trigger.current?.contains(event.relatedTarget) && !event.currentTarget.contains(event.relatedTarget)) {
+          event.currentTarget.hidePopover();
+        }
+      }}
+      onChoose={next => {
+        const original = returnFocus();
+        onChange(next);
+        dismiss();
+        // A layout change may remove the original sidebar trigger when React commits.
+        requestAnimationFrame(() => {
+          const target = returnFocus();
+          if (target !== original) target?.focus({ preventScroll: true });
+        });
+      }} />
   </>;
 }
 

@@ -336,7 +336,13 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       : watchMode !== "available" && user.id === (watchActivity.userId === "sample-ada" ? "sample-bo" : "sample-ada"))).slice(0, 5)
     .map(user => `${user.id}-session`) : [];
   const watchSessions = watchActivity ? [watchActivity.sessionId, ...watchViewerSessionIds] : [];
-  const state = { ...sample.channel.state!, channel: { ...sample.channel.state!.channel,
+  // The invitation of a site whose App can manage its address (`?invitation-address=published`), and of a site
+  // with no public address in each state it shows: `preparing`, `retrying`, `unavailable` (the App can manage
+  // the address) or `none` (it cannot).
+  const addressSample = query.get("invitation-address");
+  const state = { ...sample.channel.state!,
+    ...(addressSample === "preparing" || addressSample === "retrying" ? { invitationStatus: addressSample } : {}),
+    channel: { ...sample.channel.state!.channel,
     id: unnamedGuest ? "sample-unnamed-guest" : sample.channel.state!.channel.id,
     ownerId: guestPreview ? "sample-bo" : sample.channel.state!.channel.ownerId, roomCreationPolicy,
     hostingMode: query.has("hosted") || siteForwarding ? "hosted" as const : "lightweight" as const,
@@ -433,7 +439,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     if (stream && !previewStreams.has(id)) previewStreams.set(id, stream);
   });
   const channel = { ...sample.channel, state, self: profiles.get(users[0].id)!, profiles, streams: omitSamplePicture ? new Map([...[...streams].filter(([id]) => id !== samplePictureId),
-      ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : previewStreams, siteURL: "https://friends.example/",
+      ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : previewStreams, siteURL: addressSample && addressSample !== "published" ? null : "https://friends.example/",
+    ...(addressSample && addressSample !== "none" ? { canManageSiteAddress: true, appPort: 8787 } : {}),
     pending,
     shareTargets: roomId => [
       ...publications.filter(screen => screen.roomId === roomId && ownedScreens.has(screen.id)).map(screen => ({ kind: "screen" as const, id: screen.id })),

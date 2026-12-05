@@ -1,5 +1,50 @@
 use super::*;
 
+#[tokio::test]
+async fn ordinary_trickle_reaches_the_ice_agent_before_or_after_the_first_sdp() -> Result<()> {
+    use crate::peer::tests::driver;
+    use piik_channel_core::wire::{PairInfo, Signal};
+    let mut remote = Rtc::new(Instant::now());
+    let mut sdp = remote.sdp_api();
+    sdp.add_channel("piik-room".into());
+    let offer = sdp.apply().context("missing initial offer")?.0.to_sdp_string();
+    let description: Signal = serde_json::from_value(serde_json::json!({
+        "exchangeId": Uuid::new_v4(), "description": { "type": "offer", "sdp": offer },
+    }))?;
+    // Build the offer first so its SDP cannot supply any of the trickled candidates.
+    let mut sockets = Vec::new();
+    let mut batch = Vec::new();
+    for _ in 0..129 {
+        let socket = UdpSocket::bind("127.0.0.1:0").await?;
+        let host = Candidate::host(socket.local_addr()?, "udp")?;
+        let local = remote.add_local_candidate(host).context("duplicate local address")?.clone();
+        batch.push(crate::peer::signal_candidate(local, None));
+        sockets.push(socket);
+    }
+    for early in [false, true] {
+        let (mut driver, _events, _replies, _stop) = driver();
+        std::mem::replace(&mut driver.transport, Runtime::fixed_loopback()?.0).close().await;
+        let id = Uuid::new_v4();
+        driver.create_pair(&PairInfo { id, peer_id: Uuid::new_v4(), udp_preparation: None,
+            can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![] }).await?;
+        if !early { driver.signal(id, description.clone()).await?; }
+        for candidate in &batch {
+            let signal = Signal { candidate: Some(candidate.clone()), description: None, exchange_id: None,
+                tracks: None, resync: None, picture: None, udp: None };
+            ensure!(signal.valid());
+            driver.signal(id, signal).await?;
+        }
+        if early { driver.signal(id, description.clone()).await?; }
+        let offered = batch.iter().map(|c| Candidate::from_sdp_string(c.candidate.as_deref().unwrap()))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let admitted = driver.pairs[&id].pc.call(move |engine| Ok(offered.iter()
+            .filter(|candidate| engine.rtc.direct_api().invalidate_candidate(candidate)).count())).await?;
+        driver.close().await?;
+        ensure!(admitted == batch.len(), "early={early}: ICE agent received {admitted}/{} ordinary candidates", batch.len());
+    }
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn established_input_lane_reopens_after_peer_close_while_video_is_playing() -> Result<()> {
     use crate::peer::tests::support::{vp8, Fixture};

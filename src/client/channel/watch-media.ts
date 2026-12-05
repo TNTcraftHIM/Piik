@@ -463,6 +463,8 @@ async function requireNativeHlsVod(url: string, signal: AbortSignal, probe?: Wat
 export interface AppPagePort {
   readonly id?: string;
   readonly selectedCandidateId?: string;
+  readonly separateWindow?: boolean;
+  showInRoom?(): void;
   read(candidateId?: string, originalPage?: boolean): Promise<WatchMediaState>;
   patch(value: WatchMediaPatch | Partial<WatchListening>, candidateId?: string, originalPage?: boolean): Promise<void>;
   listen(changed: (event: WatchMediaEvent) => void, candidateId?: string): () => void;

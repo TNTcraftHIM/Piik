@@ -288,9 +288,9 @@ scrub with a pointer or keyboard. Followers see read-only progress. Live media
 shows the live state and uses the available replay window for the timeline when
 one exists. Mute is one tap away. A short listening-volume slider sits beside
 mute in the main picture and in playback settings for thumbnails. Fullscreen is
-directly available in the main picture when supported. Picture-in-picture and
-theater mode are on the bar when the picture is wide, and in playback settings
-when it is narrow. Speed belongs in the sharer's playback settings. Embedded
+directly available in the main picture when supported. Picture-in-picture stays
+on the playback bar, including on thumbnails. Theater mode moves into playback
+settings when the picture is narrow. Speed belongs in the sharer's playback settings. Embedded
 players retain their own transport controls.
 
 The source-information bar keeps publication, audience and leave actions

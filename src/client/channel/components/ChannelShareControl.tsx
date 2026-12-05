@@ -49,7 +49,7 @@ function ScreenDirectLimit({ sharing, channel, roomLimit, disabled }: {
   const value = sharing.directLimit ?? null;
   const change = (limit: number | null) => { void run(() => channel.setScreenDirectLimit(sharing.id, limit)); };
   return <div aria-busy={pending}>
-    <ForwardingLimit name="screen-direct-limit" label={label} value={value} min={1} resetLabel={roomDefault}
+    <ForwardingLimit name="screen-direct-limit" label={label} value={value} min={1} roomDefault={roomDefault}
       disabled={disabled || pending} onChange={change} />
     <p>{t("screen.directLimitHelp")}</p>
     {pending && <p role="status">{t("common.loading")}</p>}
@@ -742,9 +742,11 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
   };
   const pageSourcesHeading = useRef<HTMLHeadingElement>(null);
   const pageInstruction = useRef<HTMLParagraphElement>(null);
+  const addressInput = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     if (pageSources) pageSourcesHeading.current?.focus();
     else if (page) pageInstruction.current?.focus();
+    else addressInput.current?.focus({ preventScroll: true });
   }, [!!page, pageSources?.candidateId, !!preview]);
   const committing = !!sourceTarget && channel.sourceSelectionCommitting(roomId, sourceTarget);
   const busy = committing || channel.pending.has(sourceTarget ? sourceActionKey(roomId, sourceTarget) : `watch-video:${activityId}`);
@@ -881,7 +883,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
           void run(() => channel.chooseCurrentWatchPage(roomId, currentWatch.id));
         }} />}
       <label className="c3-external-input-field">{t("watch.url")}<span className="lr-input">
-        <input type="url" autoFocus required maxLength={MAX_WATCH_URL_BYTES} value={url} placeholder="https://example.com/video.mp4" disabled={busy}
+        <input ref={addressInput} type="url" required maxLength={MAX_WATCH_URL_BYTES} value={url} placeholder="https://example.com/video.mp4" disabled={busy}
           onChange={event => setURL(event.target.value)} autoComplete="off" />
       </span></label>
       {!channel.pagePlayer && !portableEmbed && !directFile && <p>{t(channel.appConnected ? "watch.pageUnsupported" : "watch.connectApp")}</p>}
