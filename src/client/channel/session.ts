@@ -3703,8 +3703,9 @@ export class ChannelSession {
     const candidate = share && app?.externalInput(share.id);
     if (!share || !app || !candidate || candidate.state === "live") return Promise.resolve();
     return this.action(`stop:${share.id}`, async () => {
-      delete share.armedTarget;
+      const armed = share.armedTarget;
       await app.cancelExternalInput(share.id);
+      if (share.armedTarget === armed) delete share.armedTarget;
       this.forgetInactiveScreen(share.id);
       this.patch({});
     });

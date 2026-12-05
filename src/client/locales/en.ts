@@ -1065,6 +1065,7 @@ export const en: Record<CopyKey, string> = {
   "client.sites.revoke": "Revoke App access",
   "client.sites.startup": "Start on App open",
   "client.sites.current": "Current site",
+  "client.sites.websitePermissionsReset": "Website permissions reset.",
   "client.sites.empty": "No sites yet.",
   "client.bookmarks.add": "Save a site",
   "client.bookmarks.open": "Open",

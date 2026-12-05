@@ -4,6 +4,7 @@ import { BrowserEncodingProducer } from "../src/client/media/browser-encoding-pr
 import type { BrowserEncodingOutput } from "../src/client/media/browser-encoding-output";
 import { negotiatedCodec, videoOutbound } from "../src/client/media/browser-encoding-stats";
 import { QUALITY_PROFILES } from "../src/client/media/quality";
+import { EMPTY_METRICS } from "../src/client/types";
 
 const codec = { mimeType: "video/VP8", clockRate: 90_000 };
 const profile = QUALITY_PROFILES["1080p30"];
@@ -89,6 +90,26 @@ afterEach(() => {
 });
 
 describe("Browser encoding pool ownership", () => {
+  it("hides startup clock picture metrics while preserving network, ordinary and paused sender metrics", async () => {
+    const fresh = member();
+    const metrics = { ...EMPTY_METRICS, frameWidth: 16, frameHeight: 16, resolution: "16x16",
+      framesPerSecond: 10, codec: "video/VP8", qualityLimitationReason: "none",
+      bitrateKbps: 143, availableOutgoingKbps: 250, rttMs: 12 };
+    expect(fresh.handle.metrics(metrics)).toMatchObject({ frameWidth: null, frameHeight: null, resolution: null,
+      framesPerSecond: null, codec: null, qualityLimitationReason: null,
+      bitrateKbps: 143, availableOutgoingKbps: 250, rttMs: 12 });
+
+    const existingOutput = { ...fresh.encoded, snapshot: () => ({ ...fresh.encoded.snapshot(), frames: 1 }) };
+    const ordinary = pool.create(source, fresh.sender, fresh.connection, profile, existingOutput as BrowserEncodingOutput,
+      async () => true, async () => undefined, vi.fn())!;
+    expect(ordinary.metrics(metrics)).toBe(metrics);
+
+    await sample(4);
+    expect(fresh.producerId()).not.toBeNull();
+    fresh.handle.setPaused(true);
+    expect(fresh.handle.metrics(metrics).codec).toBe("video/VP8");
+  });
+
   it("reads a paused sender's codec without borrowing inactive history or allocation", () => {
     const report = stats({ active: false, targetBitrate: 2_000_000 });
     expect(negotiatedCodec(report)).toEqual(codec);

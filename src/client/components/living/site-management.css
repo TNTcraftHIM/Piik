@@ -10,6 +10,7 @@
 .lr-site-statuses { flex-wrap: wrap; gap: 6px 14px; }
 .lr-site-status { gap: 5px; color: var(--muted); font-size: 11px; }
 .lr-site-status > svg { flex: none; }
+.lr-site-permissions-result { color: var(--live-ink); }
 .lr-site-back { position: sticky; top: 0; z-index: 1; background: var(--paper); border: 0; padding: 0 0 8px; margin: 0 0 6px; min-width: 0; }
 .lr-site-detail-heading { display: flex; align-items: center; gap: 12px; outline: none; overflow-wrap: anywhere; }
 .lr-site-detail-heading > svg { flex: none; }

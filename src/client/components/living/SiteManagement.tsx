@@ -9,6 +9,31 @@ import { SiteRow } from "./SiteRow";
 import "./site-management.css";
 
 type BookmarkDraft = { id?: string; name: string; origin: string };
+
+function WebsitePermissions({ busy, reset }: { busy: boolean; reset(): Promise<void> }) {
+  const { t } = useCopy();
+  const [result, setResult] = useState<"pending" | "reset">();
+  async function resetPermissions(): Promise<void> {
+    setResult("pending");
+    try {
+      await reset();
+      setResult("reset");
+    } catch {
+      setResult(undefined);
+    }
+  }
+  return <section className="lr-site-section">
+    <h4><Glyph name="microphone" size={18} /><span>{t("client.sites.websitePermissions")}</span></h4>
+    <p>{t("client.sites.websitePermissionsHint")}</p>
+    <div className="lr-site-consent">
+      <Btn icon="refresh" size="compact" title="client.sites.resetWebsitePermissions" cap="client.sites.resetWebsitePermissions"
+        busy={result === "pending"} disabled={busy || result === "pending"} onClick={() => void resetPermissions()} />
+      <p className="lr-site-status lr-site-permissions-result" role="status">{result === "reset" &&
+        <><Glyph name="check" size={16} /><span>{t("client.sites.websitePermissionsReset")}</span></>}</p>
+    </div>
+  </section>;
+}
+
 export interface SiteManagementProps {
   bookmarks: readonly SiteBookmark[];
   sites: readonly string[];
@@ -132,12 +157,8 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
         <div className="lr-site-consent"><span className="lr-site-status"><Glyph name={approved ? "check" : "lock"} size={16} /><span>{t(automatic ? "client.sites.automatic" : approved ? "client.sites.allowed" : "client.sites.notAllowed")}</span></span>
           {!automatic && <Btn icon={approved ? "linkOff" : "check"} quiet={approved} tone={approved ? "danger" : undefined} size="compact" title={approved ? "client.sites.revoke" : "client.sites.allow"} cap={approved ? "client.sites.revoke" : "client.sites.allow"} disabled={busy} onClick={() => accessAction(approved ? onRevoke(selected) : onApprove(selected))} />}</div>
       </section>}
-      {siteDetails && selected && onResetWebsitePermissions && <section className="lr-site-section">
-        <h4><Glyph name="microphone" size={18} /><span>{t("client.sites.websitePermissions")}</span></h4>
-        <p>{t("client.sites.websitePermissionsHint")}</p>
-        <Btn icon="refresh" size="compact" title="client.sites.resetWebsitePermissions" cap="client.sites.resetWebsitePermissions"
-          disabled={busy} onClick={() => accessAction(onResetWebsitePermissions(selected))} />
-      </section>}
+      {siteDetails && selected && onResetWebsitePermissions &&
+        <WebsitePermissions key={selected} busy={busy} reset={() => onResetWebsitePermissions(selected)} />}
       {siteDetails && approved && selected && <section className="lr-site-section">
         <h4><Glyph name="play" size={18} /><span>{t("client.sites.startup")}</span></h4>
         <label className="lr-client-approval-startup"><input type="checkbox" checked={opensOnStart(selected)} disabled={busy} onChange={() => accessAction(onStartup(selected, !opensOnStart(selected)))} /><Glyph name="play" size={18} /><span>{t("client.connect.openOnStart")}</span></label>
