@@ -557,7 +557,8 @@ impl Runtime {
                         Some(Command::Add(id,mut engine,connectivity,done))=> {
                             for socket in &engine.sockets {
                                 if !sockets.iter().any(|s|Arc::ptr_eq(&s.socket,socket)) {
-                                    let shared = engine.handle.shares(socket);
+                                    let shared = engine.handle.shares(socket)
+                                        || fixed_run.as_ref().is_some_and(|fixed| fixed.sockets.iter().any(|s| Arc::ptr_eq(s, socket)));
                                     let owner = (!shared).then_some((id, engine.handle.instance));
                                     add_reader(&mut readers, &mut sockets, socket.clone(), owner, network.clone());
                                 }
