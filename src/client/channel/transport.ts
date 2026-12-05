@@ -52,7 +52,7 @@ interface SenderBinding {
   startup?: { controller: AbortController; observing: boolean };
   /** A sender that began as a better picture has its own stream and transceiver, outside the flow's slots. */
   own?: { stream: MediaStream; transceiver: RTCRtpTransceiver };
-  /** The source whose better picture this floor's viewer refused, failed or left unanswered. It is not offered that one again. */
+  /** The source whose better picture this floor's viewer refused, failed or left unanswered. It is not offered that one again at these settings. */
   tried?: MediaStreamTrack;
 }
 
@@ -457,6 +457,8 @@ export class ChannelTransport {
         output.profile = profile;
         const owner = output;
         for (const sender of owner.senders) if (sender.source.kind === "video") {
+          // A changed setting is another picture for the viewer to judge.
+          sender.tried = undefined;
           sender.startup?.controller.abort();
           this.enqueue(() => this.applyVideoProfile(id, owner, sender, profile));
         }

@@ -140,9 +140,9 @@ function sharedScreen() {
   vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [vp8, h264, av1] }) });
   const source = new MediaStream([track("video"), track("audio")]);
   /** null: the viewer is not on the flow, or its sharer fixed the format. */
-  const publish = (av1: "offer" | "hold" | null = "offer", codec = automaticVideoCodecPreference("h264")) => transport.setOutgoing(new Map([["screen", {
+  const publish = (av1: "offer" | "hold" | null = "offer", codec = automaticVideoCodecPreference("h264"), maxFramerate = 30) => transport.setOutgoing(new Map([["screen", {
     kind: "screen" as const, stream: source, codec, av1: av1 ?? undefined,
-    profile: { resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 4_000_000, degradationPreference: "maintain-resolution" as const },
+    profile: { resolution: { width: 1920, height: 1080 }, maxFramerate, maxBitrate: 4_000_000, degradationPreference: "maintain-resolution" as const },
   }]]));
   /** The offer a Browser asks for once a sender is added or stopped. */
   const offer = async (): Promise<ChannelSignal> => {
@@ -247,11 +247,12 @@ test("a screen moved to AV1 and then set to a manual family returns to AV1 throu
 });
 
 // The candidate is withdrawn and the screen stays as it was. A source the viewer judged, or that ran out its wait,
-// is not offered again while the viewer goes on with the flow; one the sharer's side withdrew is.
+// is not offered again while the viewer goes on with the flow at the same settings; one the sharer's side withdrew is.
 test.each([
   ["an answer that does not accept it", "hold", false],
   ["the viewer's failure", "hold", false],
   ["the viewer's failure, after which the viewer leaves the flow and takes it up again", null, true],
+  ["the viewer's failure, after which its sharer changes the picture's settings", "settings", true],
   ["the end of its wait", "hold", false],
   ["another route the pair compares", "hold", true],
 ] as const)("a better picture ends with %s", async (ending, meanwhile, again) => {
@@ -264,7 +265,7 @@ test.each([
       await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
       if (ending.startsWith("the viewer's failure")) transport.signal({ picture: { ...picture, state: "failed" } });
       else if (ending === "the end of its wait") vi.advanceTimersByTime(SCREEN_PREPARE_MS);
-      else publish(meanwhile);
+      else publish(meanwhile as "hold");
     }
     await vi.waitFor(() => expect(candidate.stop).toHaveBeenCalledOnce());
     const withdrawn = await offer();
@@ -273,7 +274,8 @@ test.each([
 
     answer(withdrawn);
     // What happens to the flow before the viewer has proved it again.
-    publish(meanwhile);
+    if (meanwhile === "settings") publish("hold", undefined, 15);
+    else publish(meanwhile);
     publish();
     if (again) await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
     expect((await offer()).picture?.state).toBe(again ? "offered" : undefined);
