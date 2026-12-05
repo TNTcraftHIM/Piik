@@ -2983,11 +2983,12 @@ export class ChannelSession {
     await this.commitWatch(roomId, source, media, selection, byteSource, confirmPage);
   }
   focusWatch = async (id: string): Promise<void> => {
-    const media = this.watchPlayer(id)?.media;
-    await media?.page?.focus();
+    const player = this.watchPlayer(id), page = player?.media.page;
+    if (player?.presentation.kind === "external" && page instanceof AppPage) await page.showInWindow();
+    else await page?.focus();
   };
   focusWatchPage = async (roomId: string, target: SourceTarget | string): Promise<void> => {
-    if (typeof target === "string") await (this.pendingWatchPlayer(target)?.media.page?.focus() ?? this.focusWatch(target));
+    if (typeof target === "string") await (this.pendingWatchPlayer(target)?.media.page ?? this.watchPlayer(target)?.media.page)?.focus();
     else await this.stages.get(roomId)?.sourceSelection(target)?.page?.focus();
   };
   watchMediaChoices = (id: string, signal: AbortSignal, onChange?: (sources: WatchMediaSources) => void): Promise<WatchMediaSources> => this.action(`watch-source:${id}`, async () => {

@@ -8,7 +8,7 @@ import { Btn } from "../../components/living/primitives";
 import { BrandMark } from "../../components/living/BrandMark";
 import { Comic, type ComicKind } from "../../components/living/Comic";
 import { PlaybackControlsReveal } from "../../components/living/PlaybackControlsReveal";
-import { PlaybackWindowControls } from "../../components/living/PlaybackWindowControls";
+import { PlaybackPictureButton, PlaybackWindowControls } from "../../components/living/PlaybackWindowControls";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { PlaybackSettings, PlaybackSettingsHeading, type PlaybackSettingsProps } from "../../components/living/PlaybackSettings";
 import { RoomChatOverlay, RoomChatOverlaySettings, RoomChatToggle } from "../../components/living/RoomChatOverlay";
@@ -121,8 +121,9 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const snapshot = () => player.mediaState;
   const mediaState = useSyncExternalStore(player.subscribeMedia, snapshot, snapshot);
   const surface = player.presentation, embedded = surface.kind === "embed";
-  const pageId = surface.kind === "external" && nativeStage && presentation === "full" && !player.error &&
-    window.piikMountWatchPage && player.media.page?.selectedCandidateId ? player.media.page.id : undefined;
+  const nativePage = surface.kind === "external" && nativeStage && presentation === "full" && !player.error &&
+    window.piikMountWatchPage && player.media.page?.selectedCandidateId ? player.media.page : undefined;
+  const pageId = nativePage?.separateWindow ? undefined : nativePage?.id;
   const native = useWatchPageSlot(pageId);
   const audioTracks = player.media.audioTracks?.() ?? [];
   const audioOptions = audioTracks.map(track => ({ ...track, label: [mediaLanguageLabel(track.language, lang) || track.name,
@@ -167,7 +168,8 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const receivingSettings = receiving && (receiving.peerAvailable || receiving.mode === "peer" || surface.kind === "external" && receiving.browserSource) ? receiving : undefined;
   const openOriginal = !owned && website && originalPageAvailable ? onAppWatch : undefined;
   const settingsOriginal = !player.error && surface.kind !== "external" && openOriginal;
-  const localControls = !!listening || !!player.video || !!receivingSettings || !!settingsOriginal || owned && !embedded;
+  const showWindowAction = surface.kind === "external" && !!player.media.page && (thumbnail || native.mounted);
+  const localControls = !!listening || !!player.video || !!receivingSettings || !!settingsOriginal || showWindowAction || owned && !embedded;
   const hasControls = nativeWaiting || localControls || !embedded && !thumbnail && !!mediaState;
   const failure = channelErrorCopy(player.error,
     receiving?.mode === "peer" ? "watch.forward.failed" : website && player.video ? "watch.browserFailed" : "watch.failed");
@@ -256,6 +258,9 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   }, [player, localAudio]);
   const peerWaitGame = waiting && !showOutputRecovery && presentation === "full" && !owned && !paused && !player.buffering
     && receiving?.mode === "peer" && receiving.connecting && !receiving.failed;
+  const showWindowPanel = surface.kind === "external" && !thumbnail && !native.mounted;
+  const resumeAction = (player.blocked || resync) && <Btn icon={resync ? "refresh" : "play"} title={resumeLabel} cap={resumeLabel}
+    size={showWindowPanel ? "compact" : undefined} onClick={onResume} />;
   return <div ref={slot} className="c3-video c3-mini-player c3-watch-player" data-tooltip-player data-native-page={pageId ? true : undefined} data-native-mounted={native.mounted || undefined} data-external={surface.kind === "external" || undefined} data-embed={embedded || undefined} data-failed={!!player.error || undefined}
     data-diagnosis={showDiagnosis || showOutputRecovery && !thumbnail ? true : undefined}
     data-standalone={!embedded && (!player.video || !!player.error && player.error !== "watch_update_failed") || undefined} data-thumbnail={!embedded && presentation === "thumbnail" || undefined}
@@ -272,11 +277,13 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
       {waiting ? <><BrandMark size={24} motion="loop" /><span role="status">{waitCaption}</span></>
         : <><Glyph name="globe" size={24} /><span>{t("watch.originalPage")}</span></>}
     </div>}
-    {surface.kind === "external" && !thumbnail && !player.error && !player.blocked && !resync && !native.mounted &&
+    {showWindowPanel && !player.error &&
       <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">
-        {waiting && <BrandMark size={32} motion="loop" />}
-        <span role={waiting ? "status" : undefined}>{waiting ? waitCaption : t(owned ? "watch.inWindowSource" : "watch.inWindow")}</span>
-        <Btn icon="window" title="watch.focusWindow" cap="watch.focusWindow" onClick={onFocusWindow} />
+        {waiting && !nativePage?.separateWindow && <BrandMark size={32} motion="loop" />}
+        <span role="status">{waiting && !nativePage?.separateWindow ? waitCaption : t(owned ? "watch.inWindowSource" : "watch.inWindow")}</span>
+        {resumeAction}
+        {nativePage?.separateWindow && <Btn icon="tv" size="compact" title="watch.showInRoom" cap="watch.showInRoom" onClick={() => nativePage.showInRoom?.()} />}
+        <Btn icon="window" size="compact" title="watch.focusWindow" cap="watch.focusWindow" onClick={onFocusWindow} />
       </div></div>}
     {player.error ? <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">
       <span role="alert">{channelErrorPresentation(failure, t).message}</span>
@@ -300,7 +307,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
           details={owned && player.media.page && player.error === "watch_media_access_denied" ? ["diagnosis.sourcePageOpen"] : undefined} />}
       </>}
     </div></div>
-      : (player.blocked || resync) && <div className="c3-mini-message"><Btn icon={resync ? "refresh" : "play"} title={resumeLabel} cap={resumeLabel} onClick={onResume} /></div>}
+      : !showWindowPanel && resumeAction && <div className="c3-mini-message">{resumeAction}</div>}
     {(hasControls || actionFeedback) && <div ref={controls} className={`c3-mini-controls c3-watch-controls lr-media-toolbar lr-media-controls lr-media-overlay`} data-tooltip-controls="playback" role="group" aria-label={t("playback.controls")}>
       {actionFeedback}
       {showTimeline && <div className="c3-watch-timeline">
@@ -355,13 +362,15 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
                 {audioOptions.map(track => <option key={track.id} value={track.id}>{audioOptions.some(other => other.id !== track.id && other.label === track.label)
                   ? `${track.label} — ${track.name}` : track.label}</option>)}
               </select></label>}
-            {owned && player.media.page && <Btn icon="window" quiet title={player.video ? "watch.openedPage" : "watch.focusWindow"}
+            {owned && player.media.page && surface.kind !== "external" && <Btn icon="window" quiet title={player.video ? "watch.openedPage" : "watch.focusWindow"}
               cap={player.video ? "watch.openedPage" : "watch.focusWindow"} onClick={onFocusWindow} />}
             {windowControls && <div className="c3-watch-settings-window">
               <b>{t("playback.viewControls")}</b>
               <PlaybackWindowControls {...windowControls} group={thumbnail ? "all" : "display"} />
             </div>}
           </WatchPlaybackSettings>
+          {windowControls && <PlaybackPictureButton {...windowControls} />}
+          {showWindowAction && <Btn icon="window" quiet title="watch.focusWindow" onClick={onFocusWindow} />}
           {!thumbnail && windowControls && <span className="c3-watch-wide-windows">
             <PlaybackWindowControls {...windowControls} group="display" />
           </span>}
@@ -554,7 +563,8 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   const volumeTitle = !hasAudio ? "playback.noAudio" : audio.boostAvailable ? "playback.volume" : "playback.volumeBasic";
   const playbackRef = useMemo(() => ({ current: activeVideo }), [activeVideo]);
   const picture = usePictureInPicture(playbackRef);
-  const keepPreviewPaused = useHostPreviewPlayback(playbackRef, owned ? displayed?.stream ?? null : null, previewAutoPause, localSource);
+  const backgroundPaused = useHostPreviewPlayback(playbackRef, owned ? displayed?.stream ?? null : null, previewAutoPause, localSource);
+  const previewSuspended = backgroundPaused && !sourcePaused && !blocked && !failure;
   const picturePanelRef = useAnchoredPopover(pictureTrigger, picturePanel, { align: "center", maxHeight: 360, minVisibleHeight: 240 });
   const attachPicturePanel = useCallback((panel: HTMLDivElement | null) => {
     // Native popover focus runs before the settings content mounts.
@@ -643,7 +653,6 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       listening?.dispose();
       if (previous) previous.muted = true;
       const element = binding.element;
-      if (owned && keepPaused) keepPreviewPaused();
       if (keepPaused && !owned) element.pause();
       element.volume = Math.min(saved.level, 1); element.muted = true;
       const nextAudio = localSource ? null : new ViewerAudio(element, setAudio);
@@ -723,7 +732,9 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       interactive={interactive} label={label} fit={pictureFit} rotation={pictureRotation} register={register} frame={frame} issue={issue} playing={playing} fullscreen={fullscreenToggle} />)}
     <RoomChatOverlay session={interaction} visible={interactive && ready && !blocked && !paused && !sourcePaused} />
     {browserUpdateRequired ? <div className="c3-mini-message"><PictureFailure error="browser_update_required" /></div>
-      : (sourcePaused || !blocked && (waitingForFrame || failure)) && <div className="c3-mini-message" data-source-paused={sourcePaused || undefined}>
+      : previewSuspended ? <div className="c3-mini-message" data-preview-paused>
+        <span className="c3-frame-wait" role="status"><Glyph name="eyeOff" size={18} />{t("host.previewPausedInBackground")}</span>
+      </div> : (sourcePaused || !blocked && (waitingForFrame || failure)) && <div className="c3-mini-message" data-source-paused={sourcePaused || undefined}>
       {game && <WaitingGame canStart={screenStageHoldsGame(stage)}>{comic && <PictureComic kind={comic} />}</WaitingGame>}
       {(sourcePaused || waitingForFrame) && <span className="c3-frame-wait" role="status">
         {!game && <>{comic && <PictureComic kind={comic} />}{sourcePaused ? <Glyph name="pause" size={24} /> : <BrandMark size={32} motion="loop" />}</>}
@@ -734,8 +745,9 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
     {blocked && !sourcePaused && <div className="c3-mini-message"><Btn icon="play" title="playback.play" cap="playback.play"
       onClick={play} hint="hint-local-play" /></div>}
     <div id={controlsId} ref={controls} className="c3-mini-controls lr-media-toolbar lr-media-overlay lr-media-controls" data-tooltip-controls="playback" role="group" aria-label={t("playback.controls")}>
-      <Btn icon={paused ? "play" : "pause"} title={paused ? "playback.play" : "playback.pause"} quiet
-        hint={paused ? "hint-local-play" : "hint-local-pause"} onClick={() => { if (ref.current?.paused) play(); else ref.current?.pause(); }} />
+      <Btn icon={previewSuspended ? "eyeOff" : paused ? "play" : "pause"}
+        title={previewSuspended ? "host.previewPausedInBackground" : paused ? "playback.play" : "playback.pause"} quiet disabled={previewSuspended}
+        hint={previewSuspended ? undefined : paused ? "hint-local-play" : "hint-local-pause"} onClick={() => { if (ref.current?.paused) play(); else ref.current?.pause(); }} />
       {!localSource && <>
         <Btn icon={!hasAudio || silent ? "speakerOff" : "speaker"} quiet
           title={!hasAudio ? "playback.noAudio" : silent ? "playback.unmute" : "playback.mute"}
@@ -789,6 +801,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
             picturePanel.current?.hidePopover(); pictureTrigger.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); onRetryPicture();
           }} /> : null} />}
       </div>
+      <PlaybackPictureButton {...windowControls} />
       {!thumbnail && <span className="c3-watch-wide-windows">
         <PlaybackWindowControls {...windowControls} group="display" />
       </span>}

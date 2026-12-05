@@ -895,8 +895,7 @@ export class ChannelTransport {
         this.ownsSender(id, owner, binding) ? changeSenderCodec(binding.sender, family, binding.lifetime.signal) : "unavailable");
       if (!binding.pooled) return apply();
       try {
-        if (!binding.sender.getParameters().codecs.some(codec => matchesVideoCodec(codec, family))) return "not-negotiated";
-        return await binding.pooled.changeCodec(apply);
+        return await binding.pooled.changeCodec(apply, family);
       } catch {
         return "unavailable";
       }

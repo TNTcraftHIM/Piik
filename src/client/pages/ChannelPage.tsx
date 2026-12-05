@@ -702,17 +702,12 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const external = externalSource?.roomId === roomId ? channel.externalInput(roomId, externalSource.target) : undefined;
   const identity = self && <div className="c3-identity">
       {(bar || !roomListCompact) && <PawnSvg centered color={participantColor(self.id)} identity={self.id} avatar={self.avatar ?? undefined} />}
-      <div className="c3-identity-copy">
-        <Tooltip overflow={{ text: nameOfUser(self.id), selector: "strong" }}><strong>{nameOfUser(self.id)}</strong></Tooltip>
-        {!minimal && <small>{t("channel.previewPage.yourName")}</small>}
-      </div>
-      <span className="c3-identity-actions">
-        <ChannelProfileEditor triggerStyle={!bar && roomListCompact ? "pawn" : "pencil"} key={JSON.stringify([state?.channel.id, self.id])}
-          siteId={state?.channel.id} askUnnamedMemberName={state?.channel.askUnnamedMemberName ?? false}
-          userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} disabled={!connected} profileReady={channel.profiles.has(self.id)}
-          busy={busy("profile")} onSave={channel.updateProfile} />
-        <ChannelSoundSettings channel={channel} />
-      </span>
+      <ChannelProfileEditor triggerStyle={!bar && roomListCompact ? "pawn" : "name"} key={JSON.stringify([state?.channel.id, self.id])}
+        displayName={nameOfUser(self.id)} caption={minimal ? undefined : t("channel.previewPage.yourName")}
+        siteId={state?.channel.id} askUnnamedMemberName={state?.channel.askUnnamedMemberName ?? false}
+        userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} disabled={!connected} profileReady={channel.profiles.has(self.id)}
+        busy={busy("profile")} onSave={channel.updateProfile} />
+      <ChannelSoundSettings channel={channel} />
     </div>;
   const identityOnly = minimal && overview && !myVoice.length;
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>

@@ -12,8 +12,9 @@ import { useSettingsAction } from "../../ui/use-settings-action";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import "./channel-profile-editor.css";
 
-export function ChannelProfileEditor({ name, avatar, color, disabled, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle }: {
-  userId: string; siteId?: string; askUnnamedMemberName: boolean; triggerStyle: "pencil" | "pawn";
+export function ChannelProfileEditor({ name, displayName, caption, avatar, color, disabled, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle }: {
+  userId: string; siteId?: string; askUnnamedMemberName: boolean; triggerStyle: "name" | "pawn";
+  displayName: string; caption?: string;
   name: string; avatar: string | null; color: string; disabled: boolean; profileReady: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>;
 }) {
@@ -42,14 +43,19 @@ export function ChannelProfileEditor({ name, avatar, color, disabled, profileRea
     setOpen(null);
   };
   const editLabel = t("channel.profileEditor.editProfile");
+  const profileName = triggerStyle === "name" ? displayName : undefined;
   return <>
     <span className="c3-profile-editor">
-      <Tooltip kind="hint-rename" text={editLabel} disabled={!!open}>
+      <Tooltip kind="hint-rename" text={editLabel}
+        overflow={profileName ? { text: profileName, selector: "strong" } : undefined} disabled={!!open}>
         <button ref={trigger} type="button" className={"lr-btn is-dense is-quiet c3-profile-" + triggerStyle} disabled={disabled}
-          aria-label={editLabel} aria-haspopup="dialog" aria-expanded={!!open}
+          aria-label={profileName ? `${profileName} ${editLabel}` : editLabel} aria-haspopup="dialog" aria-expanded={!!open}
           onClick={() => setOpen("edit")}>
           {triggerStyle === "pawn"
-            ? <PawnSvg centered color={color} identity={userId} avatar={avatar ?? undefined} /> : <Glyph name="pencil" />}
+            ? <PawnSvg centered color={color} identity={userId} avatar={avatar ?? undefined} />
+            : <span className="c3-profile-label">
+              <strong>{profileName}</strong>{caption && <small>{caption}</small>}<Glyph name="pencil" size={14} />
+            </span>}
         </button>
       </Tooltip>
     </span>

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 
-export function NumberControl({ value, min, max, step, stepCount = 1, unit, showUnit = true, name, label, placeholder, invalidMessage, disabled, onChange, className, children }: {
+export function NumberControl({ value, min, max, step, stepCount = 1, unit, showUnit = true, name, label, placeholder, describedBy, invalidMessage, disabled, onChange, className, children }: {
   value: number | null;
   min: number;
   max: number;
@@ -13,20 +13,45 @@ export function NumberControl({ value, min, max, step, stepCount = 1, unit, show
   name: string;
   label: string;
   placeholder?: string;
+  describedBy?: string;
+  /** The default sentence gives the range and unit of a whole number: a field with another step or no unit gives its own. */
   invalidMessage?: string;
   disabled: boolean;
   onChange: (value: number) => void;
   className: string;
-  children: (input: ReactNode, select: (value: number) => void, reset: () => void) => ReactNode;
+  children: (input: ReactNode, select: (value: number) => void, reset: (focus?: boolean) => void) => ReactNode;
 }) {
   const { t } = useCopy();
   const [invalid, setInvalid] = useState(false);
   const errorId = useId();
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLInputElement>(null), error = useRef<HTMLElement>(null);
   const savedValue = value === null ? "" : String(value);
   useEffect(() => { input.current!.value = savedValue; }, [savedValue]);
   useEffect(() => setInvalid(false), [value, min, max, step]);
-  const reset = () => { input.current!.value = savedValue; setInvalid(false); };
+  useEffect(() => {
+    const message = invalid ? error.current : null;
+    if (!message) return;
+    // Reveal the error inside its panel without scrolling the page behind it.
+    const { body, defaultView } = message.ownerDocument;
+    if (!defaultView) return;
+    const { top, bottom } = message.getBoundingClientRect();
+    for (let panel = message.parentElement; panel && panel !== body; panel = panel.parentElement) {
+      const overflow = defaultView.getComputedStyle(panel).overflowY;
+      if (panel.scrollHeight <= panel.clientHeight || (overflow !== "auto" && overflow !== "scroll")) continue;
+      const visibleTop = panel.getBoundingClientRect().top + panel.clientTop;
+      const visibleBottom = visibleTop + panel.clientHeight;
+      const { scrollMarginTop, scrollMarginBottom } = defaultView.getComputedStyle(message);
+      if (bottom > visibleBottom) panel.scrollTop += Math.ceil(bottom - visibleBottom + parseFloat(scrollMarginBottom));
+      else if (top < visibleTop) panel.scrollTop -= Math.ceil(visibleTop - top + parseFloat(scrollMarginTop));
+      break;
+    }
+  }, [invalid]);
+  const reset = (focus = false) => {
+    const field = input.current!;
+    field.value = savedValue;
+    setInvalid(false);
+    if (focus) field.focus({ preventScroll: true });
+  };
   const select = (next: number) => {
     // A preset or slider replaces the draft, including a choice of the current value.
     reset();
@@ -45,7 +70,8 @@ export function NumberControl({ value, min, max, step, stepCount = 1, unit, show
     <input ref={input} type="number" inputMode={step < 1 ? "decimal" : "numeric"} name={name}
       defaultValue={savedValue} placeholder={placeholder} min={min} max={max} step={step} disabled={disabled}
       required={value !== null} aria-label={label}
-      aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
+      aria-invalid={invalid || undefined}
+      aria-describedby={[describedBy, invalid ? errorId : undefined].filter(Boolean).join(" ") || undefined}
       onInput={() => setInvalid(false)}
       onKeyDown={event => {
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -76,8 +102,8 @@ export function NumberControl({ value, min, max, step, stepCount = 1, unit, show
     const valid = field.validity.valid && Number.isFinite(field.valueAsNumber);
     if (valid) select(field.valueAsNumber); else setInvalid(true);
   }}>{children(number, select, reset)}
-    {invalid && <small id={errorId} className="lr-quality-validation" role="alert">{invalidMessage ?? t("host.quality.invalidNumber", {
-      min: String(min), max: String(max), step: String(step), unit,
+    {invalid && <small ref={error} id={errorId} className="lr-quality-validation" role="alert">{invalidMessage ?? t("host.quality.invalidNumber", {
+      min: String(min), max: String(max), unit,
     })}</small>}
   </div>;
 }

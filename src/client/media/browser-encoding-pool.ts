@@ -2,6 +2,7 @@ import { debugError, debugEvent, debugSample } from "../lib/debug";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
 import { captureMetrics, collectConnectionMetricsFromReport, createStatsAccumulator } from "../webrtc/stats";
 import type { SenderCodecOutcome } from "../webrtc/sender-codec";
+import { matchesVideoCodec, type BrowserVideoCodec } from "../webrtc/video-codec";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 import { BrowserEncodingProducer } from "./browser-encoding-producer";
 import { BROWSER_CARRIER_SIZE, type BrowserEncodingOutput } from "./browser-encoding-output";
@@ -10,7 +11,7 @@ import { codecIdentity, fits, nativeVideoBudget, negotiatedCodec, noRegression, 
 import { videoQualitySettingsEqual, type VideoSenderProfile } from "./quality";
 
 export interface BrowserPooledSender {
-  changeCodec(apply: () => Promise<SenderCodecOutcome>): Promise<SenderCodecOutcome>;
+  changeCodec(apply: () => Promise<SenderCodecOutcome>, family: BrowserVideoCodec): Promise<SenderCodecOutcome>;
   updateProfile(profile: VideoSenderProfile): Promise<void>;
   carrierScale(): number | undefined;
   setPaused(paused: boolean): void;
@@ -38,8 +39,8 @@ type Member = {
   profileChange?: { promise: Promise<void>; resolve(): void; reject(error: Error): void };
 };
 
-function selectedCodec(sender: RTCRtpSender): RTCRtpCodec | undefined {
-  return (sender.getParameters().encodings[0] as (RTCRtpEncodingParameters & { codec?: RTCRtpCodec }) | undefined)?.codec;
+function selectedCodec(parameters: RTCRtpSendParameters): RTCRtpCodec | undefined {
+  return (parameters.encodings[0] as (RTCRtpEncodingParameters & { codec?: RTCRtpCodec }) | undefined)?.codec;
 }
 
 // M152 exposes BWE through getStats, not a bandwidth callback. The paired
@@ -73,7 +74,7 @@ export class BrowserEncodingPool {
         const width = member.sender.track?.getSettings().width ?? member.profile.resolution.width;
         return Math.max(1, width / BROWSER_CARRIER_SIZE);
       },
-      changeCodec: apply => this.changeCodec(member, apply),
+      changeCodec: (apply, family) => this.changeCodec(member, apply, family),
       updateProfile: next => this.updateProfile(member, next),
       setPaused: (paused) => {
         if (member.disposed || member.paused === paused) return;
@@ -92,11 +93,16 @@ export class BrowserEncodingPool {
     this.prune();
   }
 
-  private async changeCodec(member: Member, apply: () => Promise<SenderCodecOutcome>): Promise<SenderCodecOutcome> {
+  private async changeCodec(member: Member, apply: () => Promise<SenderCodecOutcome>, family: BrowserVideoCodec): Promise<SenderCodecOutcome> {
     const signal = member.abort.signal;
     while (member.replacement) await waitForConnectionOperation(signal, () => member.replacement!);
     signal.throwIfAborted();
     if (member.profileChange) throw new Error("operation_pending");
+    const parameters = member.sender.getParameters();
+    const target = parameters.codecs.find(codec => matchesVideoCodec(codec, family));
+    if (!target) return "not-negotiated";
+    const previous = selectedCodec(parameters);
+    if (previous && codecIdentity(previous) === codecIdentity(target)) return "applied";
     if (member.pending && !member.encoded.cancelSelection(member.pending.group.producer.id)) {
       throw new Error("operation_pending");
     }
@@ -104,9 +110,8 @@ export class BrowserEncodingPool {
     this.prune();
     const change = async () => {
       if (member.disabled) {
-        const previous = selectedCodec(member.sender);
         const outcome = await apply();
-        const next = selectedCodec(member.sender);
+        const next = selectedCodec(member.sender.getParameters());
         if (outcome === "applied" && previous && next && codecIdentity(previous) !== codecIdentity(next) &&
           !member.disposed && member.source.readyState === "live") {
           member.disabled = false;
@@ -234,7 +239,7 @@ export class BrowserEncodingPool {
           const codec = negotiatedCodec(report);
           // A setter may already have accepted the new format while RTP stats
           // still describe the previous encoder. Keep that member on raw input.
-          const selected = selectedCodec(member.sender);
+          const selected = selectedCodec(member.sender.getParameters());
           if (selected && codec && codecIdentity(selected) !== codecIdentity(codec)) {
             member.budget = undefined;
             return;

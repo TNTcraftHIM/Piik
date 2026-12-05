@@ -195,10 +195,14 @@ export function VideoRateControls({ value, limits, disabled, onChange }: {
   const fpsMax = captureFramerateCeiling(value.resolution, limits);
   const controls = [
     { name: "maxFramerate", label: "host.advanced.framerate", icon: "frames", hint: "hint-metric-fps",
+      inputHint: "host.video.inputHint",
       value: value.maxFramerate, min: MIN_VIDEO_FRAMERATE, max: fpsMax, step: 1, unit: "fps",
       sliderMin: 15, sliderMax: 60, sliderStep: 5,
       change: (maxFramerate: number) => onChange({ maxFramerate }) },
+    // The rate is a whole number of bits a second. Its least value and its step are that unit seen in Mbps,
+    // so the field's sentences give the upper limit alone.
     { name: "maxBitrate", label: "host.advanced.bitrate", icon: "gauge", hint: "hint-metric-bitrate",
+      inputHint: "host.video.rateInputHint", invalid: "host.quality.invalidRate",
       value: value.maxBitrate / 1_000_000, min: MIN_VIDEO_BITRATE / 1_000_000,
       max: limits.maxVideoBitrate / 1_000_000, step: 0.000001, stepCount: 100_000, unit: "Mbps",
       sliderMin: 2, sliderMax: 12, sliderStep: 0.5,
@@ -212,15 +216,15 @@ export function VideoRateControls({ value, limits, disabled, onChange }: {
       const commonValue = Math.min(sliderMax, Math.max(control.sliderMin,
         Math.round(control.value / control.sliderStep) * control.sliderStep));
       const custom = !hasCommonRange || control.value !== commonValue;
+      const range = { min: String(control.min), max: String(control.max), unit: control.unit };
       return <NumberControl key={control.name} {...control}
         className="lr-quality-rate" label={t(control.label)}
+        invalidMessage={"invalid" in control ? t(control.invalid, range) : undefined}
         disabled={disabled || control.max < control.min} onChange={control.change}>
         {(input, select) => <>
           <div className="lr-quality-heading">
             <span className="lr-door-glyph"><Glyph name={control.icon} size={19} /><Cap k={control.label} /></span>
-            <Tooltip kind={control.hint} text={t("host.video.inputHint", {
-              min: String(control.min), max: String(control.max), unit: control.unit,
-            })}>
+            <Tooltip kind={control.hint} text={t(control.inputHint, range)}>
               {input}
             </Tooltip>
           </div>

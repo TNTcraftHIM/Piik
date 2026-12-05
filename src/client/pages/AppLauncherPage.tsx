@@ -15,6 +15,7 @@ import { chineseOrEnglish } from "../locales";
 import { Glyph } from "../ui/icons";
 import { currentThemePreference, subscribeTheme } from "../ui/theme";
 import { nativeBookmarkWindow } from "../ui/native-window";
+import { composeDocumentTitle, usePageTitle } from "../ui/document-title";
 import { clientLaunchURL, isStartupSite, type AppMode, type ClientLaunchPresentation } from "../lib/app-launch";
 import { useReleaseUpdate } from "../lib/use-release-update";
 import { AppSiteBookmarks } from "./AppSiteBookmarks";
@@ -92,11 +93,11 @@ export function AppLauncherPage() {
     return address.origin;
   })();
   const build = serverState;
-  const addressSite = new URLSearchParams(window.location.search).get("address");
-  const { update } = useReleaseUpdate(addressSite === null ? build : undefined);
   const version = build?.version === "development" && /^[a-f0-9]{40}$/i.test(build.revision)
     ? `${build.version} (${build.revision.slice(0, 7)})` : build?.version;
   const [bookmarksOnly] = useState(() => new URLSearchParams(location.search).has("bookmarks") || new URLSearchParams(location.hash.slice(1)).has("open"));
+  usePageTitle(composeDocumentTitle(bookmarksOnly ? t("client.sites.title") : null));
+  const { update } = useReleaseUpdate(bookmarksOnly ? undefined : build);
   const [siteBusy, setSiteBusy] = useState(false);
   const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean }>();
   const [panel, setPanel] = useState<"launch">();
@@ -351,7 +352,10 @@ export function AppLauncherPage() {
   async function manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", enabled = true): Promise<void> {
     if (!await changeSite(site, setting, false, enabled)) throw new Error("Could not save App settings");
   }
+  const temporaryAddress = serverState?.invitation && <LauncherTemporaryAddress address={serverState.invitation}
+    onCheck={() => askAddress("check")} onReplace={() => askAddress("replace")} onCancel={() => askAddress("cancel")} />;
   const siteManagement = {
+    temporaryAddress,
     sites, startupSite, ownedStartup: startupMode, ownedSites, localSite, busy: siteBusy,
     accessError: siteError && { site: siteError.site, message: t(siteError.key) },
     onApprove: (site: string) => manageSite(site, "site"),
@@ -359,11 +363,9 @@ export function AppLauncherPage() {
     onStartup: (site: string, enabled: boolean) => manageSite(site, "startup-site", enabled),
     onResetWebsitePermissions: serverState?.websitePermissionReset ? (site: string) => manageSite(site, "website-permissions") : undefined,
   };
-  const temporaryAddress = serverState?.invitation && <LauncherTemporaryAddress address={serverState.invitation}
-    onCheck={() => askAddress("check")} onReplace={() => askAddress("replace")} onCancel={() => askAddress("cancel")} />;
 
   const errorKey = `client.launch.failure.${error?.reason}`;
-  const home = !requestedSite && !bookmarksOnly && addressSite === null;
+  const home = !requestedSite && !bookmarksOnly;
   const homeReady = home && !loading && error?.kind !== "load";
   const roomError = error?.kind === "launch" ? <>
     <Pill icon="alert" tone="bad" label={t("client.launch.error")} alert comic="signal-failed" />
@@ -382,7 +384,7 @@ export function AppLauncherPage() {
   </>;
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
-      {!nativeBookmarkWindow && addressSite === null && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client"
+      {!nativeBookmarkWindow && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client"
         // The report is offered whether or not the launcher could read its state: that is when it is wanted.
         diagnosticControl={<DiagnosticsButton launcher size="compact" quiet />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>
@@ -405,15 +407,6 @@ export function AppLauncherPage() {
               onClick={() => window.location.reload()}
             />
           </div>
-        ) : addressSite !== null ? (
-          <section className="lr-client-approval" aria-labelledby="site-address-title">
-            <h1 id="site-address-title">{t("client.launch.publicAddress")}</h1>
-            {addressSite === localSite && temporaryAddress ? <>
-              {temporaryAddress}
-              <p>{t("client.launcher.thisDevice")} · <bdi dir="ltr">{localSite}</bdi></p>
-            </> : <p role="status">{t("client.launch.address.notHostedHere")}</p>}
-            <Btn icon="x" size="compact" quiet title="client.connect.close" cap="client.connect.close" onClick={() => window.close()} />
-          </section>
         ) : bookmarksOnly ? (
           <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen
             {...siteManagement} />
@@ -487,7 +480,7 @@ export function AppLauncherPage() {
             {update && <AppReleaseNotice update={update} />}
         </LauncherWorkspace>} />}
       </main>
-      {!homeReady && !nativeBookmarkWindow && addressSite === null && <footer className="lr-client-footer">{footer}</footer>}
+      {!homeReady && !nativeBookmarkWindow && <footer className="lr-client-footer">{footer}</footer>}
       {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
         onClose={() => { setPanel(undefined); if (serverState) openForm(serverState); }}>
         {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>

@@ -2,24 +2,27 @@ import { useCopy } from "../../ui/copy";
 import { Btn } from "./primitives";
 import type { usePictureInPicture } from "./use-picture-in-picture";
 
-export function PlaybackWindowControls({ picture, canPlay, theaterMode, onToggleTheater,
-  fullscreen, fullscreenFailed, toggleFullscreen, quiet = false, group = "all",
-}: {
+export function PlaybackPictureButton({ picture, canPlay, quiet }: {
   picture: Pick<ReturnType<typeof usePictureInPicture>, "active" | "supported" | "failed" | "toggle">;
-  canPlay: boolean; theaterMode: boolean; onToggleTheater(): void;
-  fullscreen: { supported: boolean; ready: boolean; active: boolean };
-  fullscreenFailed?: boolean; toggleFullscreen(): void; quiet?: boolean;
-  group?: "all" | "display" | "fullscreen";
+  canPlay: boolean; quiet?: boolean;
 }) {
-  const { t } = useCopy();
   const pipTitle = picture.failed ? "playback.pipFailed" : !picture.supported ? "playback.pipUnavailable"
     : picture.active ? "playback.exitPip" : !canPlay ? "playback.pipWaiting" : "playback.pip";
-  return <span className="lr-playback-window" role="group" aria-label={t("playback.windowControls")}>
-    {group !== "fullscreen" && <Btn icon={picture.active ? "pipExit" : "pip"} draw="playback-pip" title={pipTitle} quiet={quiet}
+  return <Btn icon={picture.active ? "pipExit" : "pip"} draw="playback-pip" title={pipTitle} quiet={quiet}
       hintTone={picture.failed ? "bad" : undefined}
       hint={!picture.supported || picture.failed || (!picture.active && !canPlay) ? "hint-pip-unavailable" : picture.active ? "hint-pip-exit" : "hint-pip"}
       pressed={picture.active} disabled={!picture.supported || (!picture.active && !canPlay)}
-      onClick={() => { void picture.toggle(); }} />}
+      onClick={() => { void picture.toggle(); }} />;
+}
+
+export function PlaybackWindowControls({ theaterMode, onToggleTheater, fullscreen, fullscreenFailed, toggleFullscreen, quiet, group }: {
+  theaterMode: boolean; onToggleTheater(): void;
+  fullscreen: { supported: boolean; ready: boolean; active: boolean };
+  fullscreenFailed?: boolean; toggleFullscreen(): void; quiet?: boolean;
+  group: "all" | "display" | "fullscreen";
+}) {
+  const { t } = useCopy();
+  return <span className="lr-playback-window" role="group" aria-label={t("playback.windowControls")}>
     {group !== "fullscreen" && !fullscreen.active && <Btn icon={theaterMode ? "theaterExit" : "theater"} draw="playback-theater" quiet={quiet}
       title={theaterMode ? "viewer.theater.exit" : "viewer.theater"}
       hint={theaterMode ? "hint-theater-exit" : "hint-theater"}

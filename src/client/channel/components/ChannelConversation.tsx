@@ -5,7 +5,7 @@ import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
 import { motionDuration } from "../../ui/animation";
-import { useCopy } from "../../ui/copy";
+import { joinItems, useCopy } from "../../ui/copy";
 import { BrowserUpdateRequired } from "../../lib/abort-signal";
 import type { CopyKey } from "../../locales";
 import type { ChannelMessage, ChannelUser, ChannelUserSummary } from "../protocol";
@@ -588,9 +588,14 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     </div>
     <div className="c3-chat-compose-layout">
     {!edit && files.length > 0 && <div className="c3-draft-files">{files.map(entry => <div key={entry.id}>
-      <Glyph name="save" size={15} /><span>{entry.file.name}</span><small>{fileSize(entry.file.size)}</small>
+      <Glyph name="save" size={15} />
+      <Tooltip overflow={{ text: entry.file.name, selector: ".c3-draft-file-name" }}>
+        <span className="c3-draft-file-name">{entry.file.name}</span>
+      </Tooltip>
+      <small>{fileSize(entry.file.size)}</small>
       <ChannelAction icon="x" iconOnly quiet label={t("conversation.removeFile")} hint="hint-close"
-        onClick={() => { void removeFile(entry); }} />
+        accessibleLabel={joinItems(lang, [t("conversation.removeFile"), entry.file.name])}
+        onClick={() => removeFile(entry)} />
     </div>)}</div>}
     {preparation && <div className="c3-file-preparation">
       <div className="c3-attachment-progress">

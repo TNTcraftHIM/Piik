@@ -75,18 +75,12 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   let manageAddress;
   if (channel.canManageSiteAddress && channel.appPort) {
     const url = new URL(`http://127.0.0.1:${channel.appPort}/client`);
-    url.searchParams.set("address", window.location.origin);
+    url.searchParams.set("bookmarks", "1");
+    url.hash = new URLSearchParams({ address: window.location.origin }).toString();
     const applying = channel.state?.invitationStatus === "preparing" || channel.state?.invitationStatus === "retrying";
     const addressLabel = roomURL ? "invite.room.manageSiteAddress" : applying ? "invite.room.viewAddressRequest" : "invite.room.openAddressRecovery";
     manageAddress = <a className="lr-btn is-compact is-quiet" target="_blank" rel="noopener noreferrer"
-      href={clientLaunchURL(url.href, { lang, theme: currentThemePreference() })}
-      onClick={event => {
-        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        const width = Math.min(520, window.screen.availWidth);
-        const height = Math.min(500, window.screen.availHeight);
-        window.open(event.currentTarget.href, "_blank", `popup,noopener,noreferrer,width=${width},height=${height}`);
-      }}>
+      href={clientLaunchURL(url.href, { lang, theme: currentThemePreference() })}>
       <Glyph name="globe" size={16} /><span className="lr-cap">{t(addressLabel)}</span>
     </a>;
   }

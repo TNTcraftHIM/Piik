@@ -1169,6 +1169,65 @@ async fn streamless_preparation_snapshot_follows_room_publication_and_binding() 
 }
 
 #[tokio::test]
+async fn resumed_pairs_replay_their_current_offline_candidates() -> Result<()> {
+    use piik_channel_core::wire::{PairInfo, Request};
+    let mut core = CoreBurst::new()?;
+    let mut welcome = core.recovery()?.into_iter()
+        .find(|event| matches!(event, Event::Welcome { .. })).context("missing welcome")?;
+    let Event::Welcome { state, .. } = &mut welcome else { unreachable!() };
+    let mut session = session(&mut core, state.clone());
+    let plans: Vec<_> = (0..5).map(|_| PairInfo {
+        id: Uuid::new_v4(), peer_id: Uuid::new_v4(), udp_preparation: None,
+        can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
+    }).collect();
+    // The fixed transport reports both the bound address and the configured mapping.
+    let bindings: Vec<_> = (0..16).map(|i| (
+        ([127, 0, 0, 1], 0).into(), Some(([127, 0, 0, 1], 31_000 + i).into())
+    )).collect();
+    let live = session.live.as_mut().unwrap();
+    live.peers.close().await?;
+    let (commands, events) = mpsc::channel(64);
+    live.peers = NativePeers::with_input(core.session, vec![], commands, live.room.snapshot.subscribe(),
+        None, Some(crate::peer::server_udp::ServerUdp::bind(&bindings)?));
+    live.commands = events;
+    live.pairs = plans.iter().map(|p| p.id).collect();
+    live.peers.update(plans.clone(), vec![], vec![], vec![]).await?;
+    let mut expected = Vec::new();
+    time::timeout(Duration::from_secs(5), async {
+        while expected.len() < plans.len() * bindings.len() * 2 {
+            let event = session.live.as_mut().unwrap().commands.recv().await.context("peer ended")?;
+            if let NativeEvent::Command(Command::Signal { pair_id, payload }) = &event {
+                if let Some(ice) = &payload.candidate {
+                    expected.push((*pair_id, ice.candidate.clone().unwrap()));
+                }
+            }
+            session.offline_peer(Some(event)).await?;
+        }
+        anyhow::Ok(())
+    }).await??;
+
+    let retired = expected[0].0;
+    state.pairs = plans.into_iter().filter(|p| p.id != retired).collect();
+    expected.retain(|(id, _)| *id != retired);
+    let mut sink = RecordedSink::default();
+    session.route_event(welcome, &mut sink).await?;
+    let live = session.live.as_mut().unwrap();
+    let written = sink.messages.iter().filter_map(|m| Request::parse(m.to_text().ok()?).ok())
+        .map(|r| r.command);
+    let queued = std::iter::from_fn(|| live.commands.try_recv().ok()).filter_map(|e| match e {
+        NativeEvent::Command(command) => Some(command), _ => None,
+    });
+    let replayed: Vec<_> = written.chain(queued).filter_map(|command| match command {
+        Command::Signal { pair_id, payload } => Some((pair_id, payload.candidate?.candidate?)),
+        _ => None,
+    }).collect();
+    ensure!(live.offline_candidates.is_empty());
+    live.peers.close().await?;
+    ensure!(replayed == expected, "replayed {} of {} current candidates", replayed.len(), expected.len());
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_resumed_session_ends_what_its_lost_connection_carried_before_applying_its_state() -> Result<()> {
     use piik_channel_core::wire::{PairInfo, Request, UdpPreparation, UdpSignal};
     let mut core = CoreBurst::new()?;

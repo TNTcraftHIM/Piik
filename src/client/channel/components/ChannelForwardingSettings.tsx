@@ -1,33 +1,38 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { U32_MAX } from "../../../shared/core-limits";
 import { NumberControl } from "../../components/living/NumberControl";
-import { Chip } from "../../components/living/primitives";
 import type { NativeRelayCapacity } from "../app-link";
 import type { ChannelController } from "../types";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import "./channel-interface-control.css";
 
-export function ForwardingLimit({ name, label, value, min = 0, resetLabel, disabled = false, onChange }: {
-  name: string; label: string; value: number | null; min?: number; resetLabel?: string; disabled?: boolean; onChange(value: number | null): void;
+export function ForwardingLimit({ name, label, value, min = 0, roomDefault, disabled = false, onChange }: {
+  name: string; label: string; value: number | null; min?: number; roomDefault?: string; disabled?: boolean; onChange(value: number | null): void;
 }) {
   const { t } = useCopy();
-  const auto = resetLabel ?? t("channel.forwarding.auto");
+  const statusId = useId();
+  const automatic = value === null;
+  const status = roomDefault ?? t("channel.forwarding.auto");
+  const followRoom = roomDefault ? t("screen.directLimitFollowRoom") : undefined;
   return <NumberControl name={name} label={label} value={value} min={min} max={U32_MAX} invalidMessage={t("room.relay.invalidCount")}
-    step={1} unit={t("room.relay.routes")} showUnit={false}
-    disabled={disabled} onChange={onChange} className="c3-forwarding-limit">
-    {(input, _, reset) => <div className="c3-interface-choice">
-      <span>{label}</span>
-      <div className="c3-forwarding-value">
+    step={1} unit={t("room.relay.routes")} showUnit={false} placeholder={automatic ? followRoom ?? status : undefined}
+    describedBy={automatic ? statusId : undefined} disabled={disabled} onChange={onChange} className="c3-forwarding-limit">
+    {(input, _, reset) => <>
+      <div className="c3-forwarding-row" data-room-default={!!roomDefault || undefined}>
+        <span className="c3-forwarding-label">
+          {label}
+          {automatic && <small id={statusId} className={roomDefault ? undefined : "visually-hidden"}>{status}</small>}
+        </span>
         {input}
-        <Chip selected={value === null} disabled={disabled} title={auto} onClick={() => {
-          reset();
-          if (value !== null) onChange(null);
-        }}>{auto}</Chip>
       </div>
-    </div>}
+      {!automatic && <button type="button" className="lr-btn is-dense is-quiet c3-forwarding-reset" disabled={disabled} onClick={() => {
+        reset(true);
+        onChange(null);
+      }}>{followRoom ?? t("channel.forwarding.restoreAuto")}</button>}
+    </>}
   </NumberControl>;
 }
 

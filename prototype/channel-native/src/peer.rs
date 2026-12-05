@@ -122,7 +122,7 @@ impl Drop for ExternalLease {
     }
 }
 
-pub(crate) const MAX_ICE_CANDIDATES: usize = 128;
+const MAX_ICE_CANDIDATES: usize = 128;
 
 /// Local H264 ingest requires the same received-video adaptation as room relays.
 pub fn supports_external_input() -> bool {
@@ -2725,7 +2725,7 @@ impl Driver {
                 let candidate = c.candidate.unwrap_or_default();
                 if p.pc.remote_description().await {
                     let _ = p.pc.add_candidate(candidate).await;
-                } else if p.candidates.len() < MAX_ICE_CANDIDATES {
+                } else {
                     p.candidates.push(candidate);
                 }
             }

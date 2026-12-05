@@ -72,6 +72,25 @@ async function openPage(app: ChannelApp, socket: Socket) {
   socket.reply({ pageId: socket.sent.at(-1)!.pageId });
   return opening;
 }
+
+test("picker focus preserves the playback placement and explicit window playback waits for Native", async () => {
+  const { app, socket } = await setup();
+  try {
+    const page = await openPage(app, socket);
+    const picker = page.focus();
+    socket.reply(null); await picker;
+    expect(page.separateWindow).toBe(false);
+    const opening = page.showInWindow();
+    expect(page.separateWindow).toBe(false);
+    socket.reply(null); await opening;
+    expect(page.separateWindow).toBe(true);
+    const refocus = page.focus();
+    socket.reply(null); await refocus;
+    expect(page.separateWindow).toBe(true);
+    page.showInRoom();
+    expect(page.separateWindow).toBe(false);
+  } finally { app.close(); }
+});
 const state = { position: 12, paused: false, rate: 1, duration: null, readyState: 4, ended: false, buffered: [[0, 60]] as [number, number][] };
 
 test("background voice shortcuts accept small clock differences and discard delayed or far-future events", async () => {

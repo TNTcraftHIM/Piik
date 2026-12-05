@@ -224,7 +224,7 @@ enum ServiceEvent {
     CaptionReady(WindowId),
     Tray(tray::Event),
     ShareWatchPage(WindowId),
-    OpenBookmarks(WindowId),
+    OpenBookmarks { window: WindowId, address: bool },
     PopupTitle(WindowId, String),
     Content(ContentMessage),
 }
@@ -804,6 +804,14 @@ impl MainWindow {
             })
             .with_new_window_req_handler(move |url, features| {
                 if !popup_origins.borrow().handles(&url, true) { return NewWindowResponse::Deny; }
+                if url::Url::parse(&url).is_ok_and(|page| {
+                    popup_origins.borrow().launcher.as_ref() == Some(&page.origin()) && page.path() == "/client"
+                        && page.query_pairs().any(|(key, _)| key == "bookmarks")
+                        && page.fragment().is_some_and(|hash| url::form_urlencoded::parse(hash.as_bytes()).any(|(key, _)| key == "address"))
+                }) {
+                    let _ = popup_events.send_event(ServiceEvent::OpenBookmarks { window: id, address: true });
+                    return NewWindowResponse::Deny;
+                }
                 let create = || -> Result<NewWindowResponse> {
                     let focused = activity::foreground(&popup_opener);
                     let window = Rc::new(popup::builder(window_builder()?, features.size, features.position, &popup_controls)
@@ -1365,23 +1373,27 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::OpenBookmarks(id)) => {
+            Event::UserEvent(ServiceEvent::OpenBookmarks { window: id, address }) => {
                 if let (Some(main), Some(launcher)) = (window.as_ref().filter(|main| main.window.id() == id), launcher_url.as_ref()) {
                     let result = (|| -> Result<()> {
                         let mut launcher = launcher.clone();
-                        if let Some(open) = popups.borrow().iter().find(|popup| Some(popup.window.id()) == bookmarks_window) {
-                            open.window.set_focus();
-                            return Ok(());
-                        }
                         launcher.query_pairs_mut().append_pair("bookmarks", "1");
                         let mut fragment = url::form_urlencoded::Serializer::new(String::new());
                         fragment.append_pair("piik-client", "1");
                         if let Some(site) = main.content.url().ok().and_then(|url| url::Url::parse(&url).ok())
                             .filter(|url| matches!(url.scheme(), "http" | "https") && url.origin() != launcher.origin())
                         {
-                            fragment.append_pair("site", &site.origin().ascii_serialization());
+                            fragment.append_pair(if address { "address" } else { "site" }, &site.origin().ascii_serialization());
                         }
                         launcher.set_fragment(Some(&fragment.finish()));
+                        if let Some(open) = popups.borrow().iter().find(|popup| Some(popup.window.id()) == bookmarks_window) {
+                            if address && open.content.url()? != launcher.as_str() {
+                                open.content.load_url(launcher.as_str())?;
+                            }
+                            open.window.set_minimized(false);
+                            open.window.set_focus();
+                            return Ok(());
+                        }
                         let window = Rc::new(popup::builder(window_builder()?, Some(LogicalSize::new(520.0, 400.0)), None, &controls)
                             .with_decorations(false).with_undecorated_shadow(true).build(target)?);
                         let popup = PopupWindow::new(window, None, true, main.content.environment(), page_events.clone(), pending.clone(), main.origins.clone(), &controls)?;

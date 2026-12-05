@@ -121,10 +121,11 @@ test.each([true, false])("the address window matches the requested site to the r
   const dom = mountReactDOM();
   const localSite = "http://127.0.0.1:8787";
   const page = new URL("http://127.0.0.1:39731/client");
-  page.searchParams.set("address", matches ? localSite : "https://friend.example");
+  page.searchParams.set("bookmarks", "1");
+  page.hash = new URLSearchParams({ address: matches ? localSite : "https://friend.example" }).toString();
   Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
   vi.stubGlobal("location", page);
-  const fetch = vi.fn(async () => Response.json({
+  const fetch = vi.fn(async (url: RequestInfo | URL) => Response.json(url === "/api/client-launcher/bookmarks" ? { bookmarks: [] } : {
     sites: ["https://friend.example"], startupSite: "", localSite, siteAddress: localSite,
     sitePort: 8787, revision: "test", invitation: { state: "published", origin, reachable: true },
   }));
@@ -143,7 +144,7 @@ test.each([true, false])("the address window matches the requested site to the r
       expect(content).not.toContain(origin);
       expect(content).not.toContain(t("en", "client.launch.address.replace"));
     }
-    expect(fetch.mock.calls).toHaveLength(1);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/client-launcher", "/api/client-launcher/bookmarks"]);
   } finally {
     await act(() => dom.root.unmount());
     vi.unstubAllGlobals();
@@ -156,15 +157,16 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
   const dom = mountReactDOM();
   const localSite = "http://127.0.0.1:8787";
   const page = new URL("http://127.0.0.1:39731/client");
-  page.searchParams.set("address", localSite);
+  page.searchParams.set("bookmarks", "1");
+  page.hash = new URLSearchParams({ address: localSite }).toString();
   Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
   vi.stubGlobal("location", page);
   const state = { sites: [], startupSite: "", localSite, siteAddress: localSite, sitePort: 8787, revision: "test" };
-  const fetch = vi.fn()
+  const readState = vi.fn()
     .mockResolvedValueOnce(Response.json({ ...state, invitation: initial === "acquiring" ? { state: initial } : { state: initial, origin, reachable: true } }))
     .mockRejectedValueOnce(new Error("Connection refused"))
     .mockResolvedValueOnce(Response.json({ ...state, invitation: { state: "published", origin, reachable: true } }));
-  vi.stubGlobal("fetch", fetch);
+  vi.stubGlobal("fetch", (url: string) => url === "/api/client-launcher/bookmarks" ? Promise.resolve(Response.json({ bookmarks: [] })) : readState());
   try {
     const { AppLauncherPage } = await import("../src/client/pages/AppLauncherPage");
     await act(async () => dom.root.render(createElement(AppLauncherPage)));
@@ -172,7 +174,7 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
     expect(dom.container.textContent).toContain(t("en", "client.launch.loadFailed"));
     await act(async () => { await vi.advanceTimersByTimeAsync(initial === "acquiring" ? 750 : 5000); });
     expect(dom.container.textContent).not.toContain(t("en", "client.launch.loadFailed"));
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(readState).toHaveBeenCalledTimes(3);
     expect(dom.container.textContent).toContain(origin);
   } finally {
     await act(() => dom.root.unmount());
