@@ -500,6 +500,9 @@ export class BrowserEncodingPool {
   }
 
   private metrics(member: Member, transport: ConnectionMetrics): ConnectionMetrics {
+    if (!member.disposed && member.carrier && !member.current) {
+      return projectEncodingMetrics({ ...transport, codec: null }, EMPTY_METRICS, undefined, undefined, false);
+    }
     if (member.disposed || (!member.current && !member.mixed)) return transport;
     const group = member.current, input = group?.producer.track, sample = member.output, previous = member.previousOutput;
     member.previousOutput = sample;

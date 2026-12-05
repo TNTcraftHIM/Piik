@@ -13,7 +13,10 @@
   },
   "permissionScope": {
     "en": "If you allow, Piik remembers this site's permission. To ask again, open My sites and choose Reset website permissions in the site’s details.",
-    "zh": "允许后，Piik 会为此站点记住这项权限。要再次询问，请打开「我的站点」，在站点详情中选择「重置网页权限」。"
+    "zh": "允许后，Piik 会为此站点记住这项权限。要再次询问，请打开「我的站点」，在站点详情中选择「重置网页权限」。",
+    "zh-Hant": "允許後，Piik 會為此站點記住這項權限。若要再次詢問，請開啟「我的站點」，在站點詳細資訊中選擇「重設網頁權限」。",
+    "ja": "許可すると、Piik はこのサイトの権限を記憶します。再び確認を表示するには、「マイサイト」を開き、サイトの詳細で「ウェブページの権限をリセット」を選んでください。",
+    "ko": "허용하면 Piik이 이 사이트에 대한 권한을 기억해요. 다시 묻게 하려면 ‘내 사이트 목록’을 열고 사이트 세부 정보에서 ‘웹페이지 권한 재설정’을 선택하세요."
   },
   "labels": {
     "en": {
@@ -77,7 +80,7 @@
       "quitPiik": "退出 Piik",
       "quit": "退出",
       "share": "分享…",
-      "bookmarks": "站點管理",
+      "bookmarks": "我的站點",
       "revealQuestion": "在檔案總管中顯示下載的檔案？",
       "reveal": "顯示檔案",
       "minimize": "最小化",
@@ -102,7 +105,7 @@
       "quitPiik": "Piik を終了",
       "quit": "終了",
       "share": "共有…",
-      "bookmarks": "サイトの管理",
+      "bookmarks": "マイサイト",
       "revealQuestion": "ダウンロードしたファイルをエクスプローラーに表示しますか？",
       "reveal": "ファイルを表示",
       "minimize": "最小化",
@@ -127,7 +130,7 @@
       "quitPiik": "Piik 종료",
       "quit": "종료",
       "share": "공유…",
-      "bookmarks": "사이트 관리",
+      "bookmarks": "내 사이트 목록",
       "revealQuestion": "다운로드한 파일을 파일 탐색기에 표시할까요?",
       "reveal": "파일 표시",
       "minimize": "최소화",

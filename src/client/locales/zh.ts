@@ -1063,6 +1063,7 @@ export const zh = {
   "client.sites.revoke": "撤销 App 权限",
   "client.sites.startup": "App 启动时打开",
   "client.sites.current": "当前站点",
+  "client.sites.websitePermissionsReset": "已重置网页权限。",
   "client.sites.empty": "暂无站点。",
   "client.bookmarks.add": "收藏站点",
   "client.bookmarks.open": "打开",

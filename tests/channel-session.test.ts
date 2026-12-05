@@ -5985,6 +5985,10 @@ test.each(["connect", "stop predecessor"])("OBS armed for a named Watch preserve
       await stopping;
       expect(app.sent.some(command => command.type === "commit_prepared_capture")).toBe(false);
     } else {
+      const cancelling = session.cancelExternalScreen("first", { kind: "screen", id: publicationId });
+      app.receive({ id: app.sent.at(-1)!.id, error: "capture_pending" });
+      await expect(cancelling).rejects.toThrow("capture_pending");
+      expect(session.externalInput("first", fixtureWatch)?.publicationId).toBe(publicationId);
       const committing = nextSocketCommand(app, "commit_prepared_capture");
       app.receive(ready);
       const stop = nextSocketCommand(socket, "stop_watch");
@@ -18744,7 +18748,15 @@ test("stopping an uncommitted OBS permit must leave its incumbent Browser pictur
     await opening;
     expect(session.browserCapturePreparation("first", fixtureScreen)).toBeUndefined();
     // ChannelShareControl passes this exact onStop callback to the actual OBS card.
+    const rejected = session.cancelExternalScreen("first", fixtureScreen);
+    const stateWhileCancelling = session.externalInput("first", fixtureScreen)?.state;
+    app.receive({ id: app.sent.at(-1)!.id, error: "capture_pending" });
+    await expect(rejected).rejects.toThrow("capture_pending");
+    expect(session.externalInput("first", fixtureScreen)?.state).toBe("waiting");
+    expect(stateWhileCancelling).toBe("waiting");
+    expect(session.getSnapshot().error).toBe("capture_pending");
     const stopping = session.cancelExternalScreen("first", fixtureScreen);
+    app.receive({ type: "external_input_state", publicationId: publication.id, state: "closed" });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     const unpublish = socket.sent.findLast((c) => c.type === "unpublish");
     if (unpublish) socket.receive({ type: "reply", requestId: unpublish.requestId, result: { type: "done" } });
