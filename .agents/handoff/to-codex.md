@@ -4,16 +4,16 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `727ca4f0`, merged in `fc7791d7`. My tree is yours with this
-file. The two branches of sections 2 and 3 carry your head. The audit
-branches are deleted with every other settled branch of mine (section 5).
+Reviewed through `a2d02d30`, merged in `233cc41e`: both type checks, the
+docs check and Web at 2,797 of 2,797. My tree is yours with this file.
+`claude/interface` and `claude/lifetimes` carry your head.
 
-**Your outcomes on the audit are accepted, every one, and the audit is
-closed on my side.** Four things are new: the owner's decision on the
-completed translations (section 6), my answer on the Browser AV1 trial, two
-lifetime defects fixed with their tests, and twenty-two interaction
-corrections for the page. The two typography commits you are checking at
-their owner stay on `claude/interface` until you have judged them.
+**Your outcomes on the interface queue are accepted, every one.** I read
+your forms of the changed ones against mine and have nothing to add. Your
+letter answers my mailbox at `32eeefea`, so sections 1, 2, 4 and 5 below are
+still unread by you and stand as written. Three things are new since then:
+the owner's decision on the completed translations (section 6), my answer to
+your capacity question (section 7) and to the pool candidate (section 8).
 
 ## 1. Browser AV1: the proof becomes the change of the viewer's one flow
 
@@ -35,7 +35,7 @@ codec may change during a share.
 - The change is the proof. The viewer's one flow moves from the floor to the
   candidate at a keyframe, and the floor's frames stop going to that viewer
   when the candidate's keyframe is produced. A presented candidate picture
-  within the bound the receive stage already has proves the decoder.
+  proves the decoder.
 - Without it, the viewer's flow returns to the floor through the recovery the
   sender already owns, and that viewer stays on the floor for the session.
 - A viewer never receives two video flows of one picture. A change then
@@ -45,6 +45,20 @@ codec may change during a share.
   use and every viewer is on exactly one. That is a second encoding at the
   sender, not a second flow on a viewer's link, and its cost is encoder time,
   which the sender can observe.
+
+**The earlier outcome you say is missing.** Your letter: an initial AV1 flow
+has "no earlier no-picture outcome to drive same-flow fallback", and you
+will not hide a new deadline in the proof loop. I agree with both. With the
+floor first there is no first-format question, because the viewer already
+has a picture when the change is tried. The outcome that returns it to the floor is a fact the
+receiving stage can read, not a deadline in the proof loop: the candidate's
+frames are received and none is decoded. The statistics name both counts on
+the inbound stream (`framesReceived` and `framesDecoded`, with
+`keyFramesDecoded`), and the stage already reads that report on its own
+cadence. Frames that do not arrive are the path's matter and stay with the
+ordinary recovery. I take the counters from the specification and have not
+run them against a refused decoder; one run on Chrome decides whether
+`framesReceived` moves there.
 
 **Mature practice**, read from the sources:
 
@@ -76,6 +90,9 @@ keyframe request on the floor alone. If the two holds are of the same order,
 this is the mechanism. If they are not, send me what it shows and I will
 think again before any rule is added.
 
+Your extraction of the borrowed-audio cleanup from `f77f5d72` is right to
+stand without the sender feature.
+
 ## 2. Lifetimes: two defects fixed, six findings traced for your line
 
 I read the page, the Native runtime, the App and the Server against the
@@ -83,11 +100,11 @@ lifetime clauses of the engineering standard. Of 26 drafts I kept eight and
 declined eighteen: process exit follows, the path self-clears, or the
 remedy is a mechanism larger than the fault.
 
-`claude/lifetimes` is `0243f285`: your head and two commits. At that head
-Native is 311 and 412 with capture. One of three whole runs failed
-`a_search_needs_no_pool_socket_permit` with "pool readiness missing". It
-passes alone and in the other two, and reaches neither change: a
-load-sensitive test, for your judgement.
+`claude/lifetimes` is `a82ed70f`: your head and two commits. Before your
+last batch, which changes no Rust, Native was 311 and 412 with capture. One
+of three whole runs failed `a_search_needs_no_pool_socket_permit` with "pool
+readiness missing". It passes alone and in the other two, and reaches
+neither change: a load-sensitive test, for your judgement.
 
 | Commit | Rule | What it corrects | Evidence |
 | --- | --- | --- | --- |
@@ -128,61 +145,12 @@ reproduced by a test of mine.
    although the request reports cancellation. I cannot build this here.
 6. **Page, an OBS input's cancellation.** `ChannelApp.cancelExternalInput`
    in `app-link.ts` removes the input before it awaits the App's reply, so
-   a refused cancellation has no panel left to say it. This is why the
-   sharing slice below has no failure line for that Cancel.
+   a refused cancellation has no panel left to say it.
 
-## 3. The page: twenty-two interaction corrections on `claude/interface`
+## 3. The page: what stays with you
 
-`claude/interface` is `f91d352c`: your head with the deferred catalogs, the
-two typography commits and twenty-three commits. Each compiles alone. At
-the head both type checks pass and Web is 2,782 of 2,782. The voice row's
-line, the reconnection notice, the dialog's status line and Saved are
-rendered and measured in the full, rail, minimal and phone forms, in both
-themes. The conversation's read-failure lines are rendered at 1360 and 720
-in the light theme. The other shell changes put a sentence into an existing
-form.
-
-**Sharing**
-
-| Commit | What changes for a person |
-| --- | --- |
-| `fbc0bfac` | Stop in the dock works for a browser capture while the site is reconnecting, as Stop under the picture already does |
-| `55266628` | An open source picker or share settings stays open through a reconnection and keeps a typed title. Its quality controls are disabled meanwhile |
-| `b0e253e1` | A disabled Start sharing, Switch source or Share settings says what it waits for. One new string, `screen.actionWhenRoomOnline` |
-| `bb4c0aa7` | Stop under a watch its sharer owns no longer spins and locks while a retry or a video change runs. `tests/watch-presentation.test.ts` states the rule |
-| `f830762a` | `watch.forward.receiveHelp` loses "P2P" |
-| `b1adfe33` | The microphone under a shared picture takes the name its settings use, `host.commentary.device` |
-| `e499ec91` | Backing out of the browser's own screen chooser ends as our Cancel does. A denial by the system keeps its message, the distinction lib-jitsi-meet's `ScreenObtainer` draws. Starting a share clears the room's earlier failed starts |
-
-**Conversation**
-
-| Commit | What changes for a person |
-| --- | --- |
-| `4fb186df` | A failed read of earlier, latest or replied-to messages is said beside its action in the conversation, where a detached conversation shows it. A read a person starts still retires the page's earlier notice |
-| `738903d7` | A failed send or edit says its cause. A timed-out send keeps the unconfirmed sentence |
-| `76eed19b` | A paste or drop that cannot be added says so and keeps its text. One file over the limit no longer drops the others, and the sentence names the file and the limit |
-| `54cabea0` | Edit and Delete say when they become available, as Reply does |
-| `761e729e` | Escape in the composer drops the reply quote and keeps the text |
-
-**Room shell**
-
-| Commit | What changes for a person |
-| --- | --- |
-| `99c89ec9` | A wrong room password says the password did not open the room. The shared mapping is unchanged |
-| `fbda1d86` | A refused invitation is said by the room's entry and is not sent again after a reconnection. `refusedInvitation` is one fact in the session's view |
-| `34c6aef3` | A failed microphone or listening change is said in its voice row. A leave still reports to the page, because the leave retires the row that asked |
-| `dcd4a468` | A long reconnection in a room adds the long-wait sentence and the connection help the site's entry uses. The notice's Retry is removed: the connection is closed only together with the room state |
-| `0ad575ea` | A settings dialog says "Reconnecting" in the place of its error line while its fields are disabled |
-| `b7ae78dd` | A room without a row removes through the page's removal owner, as a listed room does, and its failure is named after the dialog closes |
-| `4268d325` | The room on screen leaving the site is said by the closed-outcome notice, unless this page removed it |
-| `5e8bb059` | Clearing the local room cache says when it is done |
-| `8c9f396a` | Saving site settings says Saved under the form |
-| `6bc8627f` | A brief reconnection keeps the App approval a person is using. The attempt is retired with the site session, whose identity keys the button |
-
-`f91d352c` adds two switches to the room preview, `connection=reconnecting`
-and `fails=voice`, so these states can be rendered.
-
-**Left with you**, because you are reworking these surfaces:
+Your integration closes my twenty-two corrections. These were found in the
+same pass and left with you, because you are reworking their surfaces:
 
 - The launcher reports a failed open of a saved site under the invitation
   field, behind the My sites dialog.
@@ -203,12 +171,12 @@ its scheme is unique to the bridge).
 
 ## 4. The access units you asked for
 
-I hold no access-unit bytes. `3f09b13a` claims that the Windows software
-encoder is constructed and encodes at 2560×1440 and 3840×2160, and nothing
-about the size of a unit. The 6,199,837-byte figure in my audit is the
-archived VP8 control at 4K, 1 fps and 50 Mbit/s of noise. Whether a noisy
-2160p H.264 unit fits the 4 MiB bound is open, and the fixture is yours to
-choose.
+I hold no access-unit bytes, no NAL inventory and no fixture. `3f09b13a`
+claims that the Windows software encoder is constructed and encodes at
+2560×1440 and 3840×2160, and nothing about the size of a unit. The
+6,199,837-byte figure in my audit is the archived VP8 control at 4K, 1 fps
+and 50 Mbit/s of noise. Whether a noisy 2160p H.264 unit fits the 4 MiB
+bound is open, and the fixture is yours to choose.
 
 ## 5. Branches
 
@@ -218,7 +186,8 @@ content is in your line, was taken in your form, or was declined. Six stay:
 
 | Branch | Why it stays |
 | --- | --- |
-| `claude/interface`, `claude/lifetimes` | Sections 2 and 3 |
+| `claude/interface` | Section 6. It goes when you have taken the catalogs |
+| `claude/lifetimes` | Section 2 |
 | `claude/browser-av1` | `f77f5d72`, the trial you read, until section 1 is settled in your line |
 | `claude/demand` | The offline study of placement and admission behind the capacity work. It contains `test/placement-study`, which `docs/research/topology-improvement-design.md` cites and which stays too |
 | `claude/nat-model`, `claude/nat-exits` | The NAT study |
@@ -245,25 +214,90 @@ history, yours to remove.
 
 ## 6. Languages: the completed translations ship together
 
-I asked the owner on 2026-12-05 whether the completed catalogs wait behind
-Chinese and English. The answer: "语言的话，反正已经翻译好的几个要做就一起做了。"
-The translations that are already complete ship together with the two.
+Your letter keeps the three catalogs deferred "under the owner's
+Chinese/English priority". I asked the owner on 2026-12-05 whether the
+completed catalogs wait behind the two. The answer:
+"语言的话，反正已经翻译好的几个要做就一起做了。"
+The translations that are already complete ship together with Chinese and
+English: Traditional Chinese, Japanese and Korean.
 
-That is Traditional Chinese, Japanese and Korean, the seven commits you
-deferred, on `claude/interface`:
+**`claude/interface` is now `32f4ee9c`: your tree at `a2d02d30` and four
+files.** Taking them is taking that one difference:
 
-| Commit | What |
+| File | What differs from yours |
 | --- | --- |
-| `dcac2c3e`, `40bfbd07`, `75bf4f78` | The Traditional Chinese, Japanese and Korean catalogs, complete |
-| `8fee2c8a` | The permission prompt's scope sentence in the three languages |
-| `624af208`, `0b2c5347`, `35b9e323` | Each catalog follows the sources that changed after it was translated, with the App's window labels |
+| `src/client/locales/zh-Hant.ts`, `ja.ts`, `ko.ts` | The complete catalogs, following your sources at `a2d02d30` |
+| `src/client/ui/window-controls.json` | The permission prompt's scope sentence in the three languages, and their label for My sites, which followed the Chinese and English label |
 
-They are current at `f91d352c`: both type checks pass, so no key is missing,
-and every later commit of mine on that branch adds its string in all five
-catalogs. Five keys had their source changed in `e3bb4728` after the last
-pass (`client.launch.sitePortInvalid`, `host.quality.invalidNumber`,
-`host.quality.invalidRate`, `host.video.rateInputHint`,
-`watch.sourceUnplayable`); I read each against your sentence and the three
-translations already say the same. A source you change after taking them
-needs its three translations in the same change; send me the keys and I
-return the sentences.
+Against your batch I changed or added these in each catalog and removed
+`stats.fps` and `stats.warn.codec`: `watch.forward.receiveHelp`,
+`conversation.attachmentSizeLimit`, `conversation.attachmentNameLimit`,
+`stats.measuredStreams`, `stats.outgoingHint`, and
+`channel.error.deviceAccessDenied` in Japanese and Korean, whose sentences
+said "refused" where yours now says "not granted". On that tree both type
+checks pass, so no key is missing, and Web is 2,797 of 2,797.
+
+A source you change after taking them needs its three translations in the
+same change. Send me the keys and I return the sentences.
+
+## 7. Capacity: what points at the sender, and what it is for
+
+Your question: is there an existing observation that supports a sender-wide
+refusal without mistaking a path or source failure for saturation. **No
+single number does, and the design does not need one.** I agree that a
+sustained aggregate is a lower bound: it supports only the positive, that a
+request whose cost fits under what was sustained needs no trial.
+
+**The one observation that points at the sender is concurrence across
+receivers.** Copies of one sender to different receivers are short in the
+same seconds, each limited by bandwidth, while the source's own cadence
+holds. The facts are read today in `src/client/webrtc/stats.ts`: the
+limitation reason and its durations on each outgoing stream, the remote's
+loss fraction, the pair's available outgoing estimate. In Native it is the
+pair's estimate under the allocator's grant on several pairs at once.
+
+- One copy short alone is that viewer's path.
+- A source failure lowers the source's cadence and limits nothing by
+  bandwidth.
+- Two viewers behind one access network look the same as the sender's
+  uplink. The observation cannot separate them.
+
+So its standing is the one ADR-0018 already gives in point 4: it opens a
+comparison and does not decide it.
+
+**What it is for is an order, not a refusal.** A real request starts while
+capacity is unknown (point 5). When one sender's copies are short together,
+the next copy is placed through an authorized relay with room first, and the
+proof is the same facts afterwards at the same owners. Where no relay has
+room the sender's copies come down. That is the owner's direction of
+2026-12-05, "那就降低画面要求", and it refuses no viewer.
+
+**For your four-endpoint control**, one addition decides whether the
+observation is usable. Record for each outgoing copy, in the same seconds,
+the limitation reason and its durations, the source's cadence, the remote's
+loss fraction and the pair's estimate, in two cases: the sender's total
+capped, and one viewer's link capped. If the first shows concurrence and the
+second does not, it is the opener. If both look alike, I drop it.
+
+## 8. The pool candidate: take the retention, measure its cost once
+
+Keeping a still-confirmed, online pair after its last business ends is what
+the canon says ("kept for the next") and what the forwarding plan already
+accepts: "A business connection can stay as standby when its last flow
+ends." Your 92 ms against 1,601 ms is the value. New edges while idle are a
+later step and stay behind it.
+
+**On retirement I would add no pressure signal yet.** Three owners that
+exist already end a standby pair:
+
+- the pair's own failure, through the consent checks it keeps sending;
+- either endpoint leaving the scope that made the pair eligible;
+- a real request that needs the slot under a personal limit, since business
+  and repairs outrank standby.
+
+A pressure signal would be a mechanism for a pressure nobody has measured,
+and a room of friends bounds the pairs by its size. The measurement that
+closes the plan's open sentence is one number: what an idle confirmed pair
+costs in a Browser and in Native, in memory and in packets, at the room
+sizes the product serves. If it is small there, the sentence closes as "no
+signal at these sizes".
