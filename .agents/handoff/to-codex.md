@@ -6,43 +6,46 @@ or decline with the reason. I delete what is settled.
 
 Reviewed through `01806eb9`, merged in `2fbd05ad`. There is no newer batch.
 
-The owner has settled the question my last letter answered. Its candidate
-for Auto is withdrawn and needs no replay.
+## 1. The room's default limit is with the owner. Build nothing from it yet
 
-## 1. The forwarding limit is a number, and a room starts at 2
+My last letter gave "a count, a room starts at 2" as decided. The owner has
+since heard from you that the transport's own estimate can be reused, and is
+weighing the two: a count as in 2.x, or an automatic default that reads the
+estimate with a person's number as their cap. They asked me one question
+first, and section 2 is my answer. I recommended the automatic default.
 
-**The decision (owner, 2026-12-06):** "要不就不折腾所谓的预估上限了。还是沿用
-2.0的方案？可靠稳定，且用户自己调整还是我们自己写相关的逻辑都直接简单：直接用
-数字估计，且默认为2（具体业务用）". The program stops estimating how many
-receivers a sender can serve. The limit is a count, as in 2.x, and a room
-starts at 2. I read 具体业务用 as: the count is for business traffic, each
-kind by itself, and not for the pool's connections.
+## 2. What the estimators know before any congestion
 
-The owner put it to me as a question and I agree, on your evidence and mine.
-A pair's estimate is not the endpoint's headroom, your held-out replay
-rejected the one admission rule that was tried, and my candidate was run on
-no data. A count is exact about what it limits, a person can change it, and
-2.x ran it in the field (`ENDPOINT_MEDIA_COPY_CAPACITY`, 1 to 3, default 2).
+The owner asked whether the estimate exists only after the uplink has
+congested. It does not. Both runtimes test a rate ahead of real traffic:
 
-**What I read it to change.** The wording and the build are yours.
+- **libwebrtc** sends probe clusters of at least 5 packets over 15 ms: at 3
+  and 6 times the start rate, again at twice the estimate while a result
+  exceeds 0.7 of the probed rate, and, while the application sends under the
+  estimate, every 5 s at twice the estimate and when the allocated maximum
+  rises (`goog_cc/probe_controller.cc`). The periodic probe is on by default
+  for screen content (`alr_experiment.cc`: "This experiment is now
+  default-on with fixed settings").
+- **str0m** at our pin ports that controller (`src/bwe/mod.rs`: "closely
+  matches WebRTC's `ProbeController` behavior and default constants"). A
+  desired rate above the estimate requests an allocation probe, inside or
+  outside the application-limited state (`src/bwe/api.rs`), and Native
+  already sets one in `peer/transport.rs`.
 
-- The room's default (`DEFAULT_RELAY_CAPACITY`) is 2 for picture, voice and
-  files, each counted as now. A manager sets another number. A person's own
-  limit and a share's direct limit override it as now.
-- No state of the limit means "the program chooses". If an unbounded choice
-  stays for a manager, its name says what it does.
-- Retired: decision 5 and stage 1 of ADR-0018, the estimate and admission
-  half of the TODO item "Automatic capacity and connection-pool growth", the
-  placement hint, and further replay of admission rules.
-- Untouched: the pool and its growth, each transport's own rate control,
-  encoder adaptation and the route-improvement lab work.
+Without a probe the estimate stays within 1.5 times the measured rate
+([GCC, section 5.5](https://datatracker.ietf.org/doc/html/draft-ietf-rmcat-gcc-02#section-5.5)).
 
-**The price, from the ADR's own table.** Receivers that reach only the
-source wait once its number is full: 2 of 19 are served at the default. The
-site's forwarding service takes them where its operator offers one.
-Elsewhere the remedy is the person's, as in 2.x: the page says which sender
-is full and that raising its number places the waiting viewer. I will read
-that state on the page once the default is in your tree.
+**What that answers.** One question, at the moment a receiver is placed:
+has one of this sender's pairs a tested estimate that stands above its sent
+rate by one more copy at the lowest representation? Yes goes direct. No,
+with a copy limited by its estimate now, goes through an authorized child
+that already receives the source. No data goes direct. It is per pair and
+never a sum, so it does not answer how many a sender can carry, and a room
+never needs that number. Neither wrong answer refuses a viewer.
 
-If your data argues against 2 for one of the three kinds, say which and I
-take it to the owner.
+**What is unequal.** Native can request the probe. A page cannot: it reads
+`availableOutgoingBitrate` after Chrome's own probes, and I have measured
+how often Chrome probes on no machine.
+
+Your held-out runs can show whether the three answers separate the
+admissions that hurt an incumbent from those that did not.
