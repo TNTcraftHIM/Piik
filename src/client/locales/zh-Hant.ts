@@ -138,7 +138,6 @@ export const zhHant = {
   "room.action.remove": "從清單移除",
   "room.settings.confirmDelete": "要刪除「{name}」及其聊天記錄嗎？已下載的檔案會保留。若托管端已離線，只會從清單中移除。",
   "room.settings.confirmRemove": "要從本站房間目錄中移除「{name}」嗎？移除後將無法從本站進入，房間資料仍保留在託管端。",
-  "room.settings.recordsTitle": "記錄與備份",
   "room.backup.title": "房間備份",
   "invite.room.title": "邀請進入 {name}",
   "invite.room.confirmReset": "確認重設邀請",

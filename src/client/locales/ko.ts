@@ -139,7 +139,6 @@ export const ko = {
   "room.action.remove": "목록에서 제거",
   "room.settings.confirmDelete": "“{name}” 방과 채팅 기록을 삭제할까요? 다운로드한 파일은 유지돼요. 호스팅이 오프라인 상태라면 목록에서만 제거해요.",
   "room.settings.confirmRemove": "이 사이트의 방 목록에서 “{name}”을 제거할까요? 이 사이트를 통해 방에 들어갈 수 없게 됩니다. 호스트에 저장된 방 데이터는 유지됩니다.",
-  "room.settings.recordsTitle": "기록 및 백업",
   "room.backup.title": "방 백업",
   "invite.room.title": "{name}에 초대",
   "invite.room.confirmReset": "초대 링크 초기화 확인",
