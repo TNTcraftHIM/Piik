@@ -5,7 +5,7 @@ import type { NativePageCandidate, NativePageMpdCatalog, NativePageMpdSelection 
 import type { WatchMedia } from "./watch-media";
 import type { WatchPlayer } from "./watch-playback";
 import type { WatchPlayback, WatchMode } from "./protocol";
-import type { ChannelMessage, ChannelSnapshot, ChannelTopology, ChannelUser, DomainSettings, RoomCreationPolicy, RoomInvitationState, RoomSettings, PublicationReactionSnapshot, ChatOptions, ProfilePage, ProfileUpdate } from "./protocol";
+import type { ChannelMessage, ChannelSnapshot, ChannelTopology, ChannelUser, DomainSettings, RoomCreationPolicy, RoomInvitationState, RoomSettings, SourceReactionSnapshot, ChatOptions, ProfilePage, ProfileUpdate } from "./protocol";
 export type { ChatOptions } from "./protocol";
 import type { ChannelAttachments, DraftFile } from "./attachments";
 import type { FeedbackCue } from "./feedback-audio";
@@ -96,7 +96,7 @@ export interface ChannelView {
   videoCodecMode: BrowserVideoCodecMode;
   encodingExecution: EncodingExecution;
   interactionsByRoom: ReadonlyMap<string, RoomInteractionSession>;
-  publicationReactions: ReadonlyMap<string, PublicationReactionSnapshot>;
+  sourceReactions: ReadonlyMap<string, SourceReactionSnapshot>;
   voiceInput: RoomPreferences["voiceInput"];
   /** When the shared voice microphone transmits; mute overrides it. */
   voiceTransmission: RoomPreferences["voiceTransmission"];

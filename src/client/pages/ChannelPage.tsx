@@ -25,7 +25,7 @@ import { ChannelStage, type WaitingStageSource, type WatchStageSource } from "..
 import { useTheaterMode } from "../components/living/use-theater-mode";
 import { ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
 import { ChannelRemovableRoom } from "../channel/components/ChannelRemovableRoom";
-import { can, type ChannelPublication } from "../channel/protocol";
+import { can, viewSourceKey, type ChannelPublication } from "../channel/protocol";
 import { type ClosedFormOutcome, type ClosedFormSuccess, settingsActionFailure, useKeyedSettingsAction, useSettingsAction } from "../ui/use-settings-action";
 import { WatchEmbedPreview } from "../channel/components/WatchEmbedPreview";
 import { ChannelShareControl, ChannelShareListDisclosure, type PublicationActions, type ShareStartAction, WatchSourceDialog } from "../channel/components/ChannelShareControl";
@@ -620,6 +620,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         setAppWatchId(activity.id);
       } : undefined,
       roomName: nameOfRoom(activity.roomId), avatar: userProfile(state, channel.profiles, activity.userId)?.avatar ?? undefined,
+      interaction: channel.interactionsByRoom.get(activity.roomId) ?? null,
+      reactions: channel.sourceReactions.get(viewSourceKey(target)),
       owned, awaitingSource: channel.waitingWatchPages?.has(activity.id), subscribed: !!subscription || !!channel.waitingWatchPages?.has(activity.id), audience: state && confirmed ? watchAudience(state, confirmed, channel.profiles, channel) : [],
       receiving: !owned ? { peerAvailable: !!confirmed?.byteSource, peerUnavailable: peerWatchUnavailable(confirmed?.byteSource?.format),
         failed: !!player?.error, mode: player?.mode ?? subscription?.mode ?? "direct",
@@ -987,7 +989,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             available: rooms.find(value => value.id === publication.roomId)?.available ?? false,
             subscribed: state?.subscriptions.includes(publication.id) ?? false, stream: streams.get(publication.id), inputs: channel.screenInputs.get(publication.id),
             interaction: channel.interactionsByRoom.get(publication.roomId) ?? null,
-            reactions: channel.publicationReactions.get(publication.id),
+            reactions: channel.sourceReactions.get(viewSourceKey({ kind: "screen", id: publication.id })),
             input: channel.inputChannels.get(publication.id),
             sourceAudio: (() => {
               const sound = channel.sourceAudio(publication.id);

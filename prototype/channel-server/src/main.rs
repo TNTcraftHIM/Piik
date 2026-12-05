@@ -57,8 +57,18 @@ fn validate_server_startup(directory: &std::path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn main() -> anyhow::Result<std::process::ExitCode> {
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    if piik_channel_native::capture::worker_entry()? {
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    let _capture_runtime = piik_channel_native::capture::Runtime::new()?;
+    run_server()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<std::process::ExitCode> {
+async fn run_server() -> anyhow::Result<std::process::ExitCode> {
     let executable = std::env::current_exe().context("Locate the Server executable")?;
     let resources = executable.parent().context("Locate the Server directory")?;
     let directory = std::env::var_os("PIIK_CHANNEL_DATA_DIR")

@@ -47,6 +47,47 @@ async fn hosted_creation_reports_its_installed_file_after_registration_failure()
     Ok(())
 }
 
+#[tokio::test]
+async fn accepted_room_deletion_survives_rejected_startup_registration() -> Result<()> {
+    let (mut session, mut socket, _remote, state) = capture_projection_session().await;
+    let directory = tempfile::tempdir()?;
+    let creator = Uuid::new_v4();
+    let id = "retired";
+    let path = directory.path().join("retired.sqlite");
+    let policy = RoomState::new(id.into(), "Retired".into(), Default::default(), creator,
+        RoomAccess::Private, true, None).unwrap();
+    let host = HostedRoom::create(&path, policy)?;
+    let (_commands, received) = mpsc::channel(1);
+    session.hosting = Some(Hosting {
+        preparation: None,
+        directory: directory.path().into(),
+        identity: (state.channel.id, state.channel.owner_id.unwrap()),
+        commands: received,
+        ready: watch::channel(None).0,
+        desktop: None,
+    });
+    session.service_admission = Some(mpsc::channel(1).0);
+    let rooms = &mut session.live.as_mut().unwrap().room.rooms;
+    rooms.insert(id.into(), host);
+    // The actor waits for this preceding turn's completion before taking the deletion.
+    rooms.post(id, true, false, |_| Ok(Box::new(|_, _| Ok(vec![]))))?;
+    let preceding = rooms.finished.recv().await.unwrap();
+    let (result, response) = oneshot::channel();
+    session.delete_retired_room(id.into(), creator, result)?;
+    session.reply(
+        id.into(),
+        None,
+        ReplyResult::Error { code: "room_creation_restricted".into() },
+        &mut socket,
+    ).await?;
+    assert!(!session.live.as_ref().unwrap().room.rooms.contains_key(id));
+    session.finish_room(preceding, Some(&mut socket)).await?;
+    session.flush_tests(&mut socket).await?;
+    assert!(response.await?);
+    assert!(stored_room_policy(&path)?.is_none());
+    session.release().await
+}
+
 #[test]
 fn discovery_reclaims_only_abandoned_room_installations() -> Result<()> {
     let folder = tempfile::tempdir()?;

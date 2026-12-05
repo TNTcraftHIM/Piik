@@ -153,7 +153,7 @@ async function setup(window = 1000, read = true, hash = "room=first", readyInter
       const request = { ...command, requestId };
       interactions.push(request);
       if (readyInteractions && command.type === "interaction_ready") queueMicrotask(() => peer.reply(request,
-        { type: "interaction_ready", serverTime: Date.now(), reactionIds: ["wave", "heart", "future-decoration"], publicationReactions: [] }));
+        { type: "interaction_ready", serverTime: Date.now(), reactionIds: ["wave", "heart", "future-decoration"], sourceReactions: [] }));
       return;
     }
     const request = { ...command, requestId };
@@ -790,17 +790,18 @@ test("confirmed room events own personal feedback across text, attachments and t
     expect(play.mock.calls.length, "to-person").toBe(6);
     reaction("to-message", "friend-user-1234", { type: "message", messageSeq: 90, messageId: message(90).id }, "poop");
     expect(play.mock.calls.length, "to-message").toBe(7);
-    reaction("to-screen", "friend-user-1234", { type: "publication", publicationId: "own-screen" });
+    reaction("to-screen", "friend-user-1234", { type: "source", source: { kind: "screen", id: "own-screen" } });
     expect(play.mock.calls.length, "to-screen").toBe(8);
     reaction("self-message", "self-user-1234", { type: "message", messageSeq: 91, messageId: message(91).id });
     expect(play.mock.calls.length, "self-message").toBe(9);
-    reaction("self-screen", "self-user-1234", { type: "publication", publicationId: "own-screen" }, "poop");
+    reaction("self-screen", "self-user-1234", { type: "source", source: { kind: "screen", id: "own-screen" } }, "poop");
     expect(play.mock.calls.length, "self-screen").toBe(10);
     expect(play.mock.calls.map(([cue]) => cue)).toEqual(["message", "message", "message", "message", ...Array(6).fill("throw")]);
     reaction("emoji", "friend-user-1234", { type: "person", userId: "self-user-1234" }, "heart");
     reaction("bystander", "friend-user-1234", { type: "person", userId: "bystander" });
     reaction("other-message", "friend-user-1234", { type: "message", messageSeq: 91, messageId: message(91).id });
-    reaction("unknown-screen", "friend-user-1234", { type: "publication", publicationId: "other-screen" });
+    reaction("unknown-screen", "friend-user-1234", { type: "source", source: { kind: "screen", id: "other-screen" } });
+    reaction("unknown-watch", "friend-user-1234", { type: "source", source: { kind: "watch", id: "own-screen" } });
     document.hidden = true;
     reaction("hidden-throw", "friend-user-1234", { type: "person", userId: "self-user-1234" });
     expect(play).toHaveBeenCalledTimes(10);
@@ -1718,14 +1719,39 @@ test("interaction readiness follows Domain read admission without waiting for a 
     const request = peer.interactions[0];
     state.publications = [{ audience: [], id: "picture", roomId: "first", sessionId: "host", userId: "friend",
       kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }];
+    state.watchActivities = [{ id: "picture", roomId: "first", sessionId: "host", userId: "friend", viewers: [],
+      source: { kind: "media", url: "https://video.example/fixture.mp4" },
+      playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 0 } }];
     socket.receive({ type: "state", state });
-    const snapshot = { publicationId: "picture", revision: 1, counts: { wave: 1 } };
-    const ready = { type: "interaction_ready" as const, serverTime: Date.now(), reactionIds: ["wave", "future-decoration"], publicationReactions: [snapshot] };
+    const screenSource = { kind: "screen", id: "picture" } as const;
+    const watchSource = { kind: "watch", id: "picture" } as const;
+    const snapshot = { source: screenSource, revision: 1, counts: { wave: 1 } };
+    const watchSnapshot = { source: watchSource, revision: 2, counts: { wave: 2 } };
+    const ready = { type: "interaction_ready" as const, serverTime: Date.now(), reactionIds: ["wave", "future-decoration"],
+      sourceReactions: [snapshot, watchSnapshot] };
     peer.reply({ ...request, requestId: "other-ready" }, ready);
-    expect(session.getSnapshot().publicationReactions.size).toBe(0);
+    expect(session.getSnapshot().sourceReactions.size).toBe(0);
     peer.reply(request, ready);
     expect(pending.getSnapshot()).toMatchObject({ ready: true, reactionIds: ["wave"] });
-    expect(session.getSnapshot().publicationReactions.get("picture")).toEqual(snapshot);
+    expect(session.getSnapshot().sourceReactions.get("screen:picture")).toEqual(snapshot);
+    expect(session.getSnapshot().sourceReactions.get("watch:picture")).toEqual(watchSnapshot);
+    expect(pending.send({ kind: "reaction", reaction: "wave" }, { source: watchSource })).toBe(true);
+    const react = peer.interactions.at(-1)!;
+    const watchTarget = { type: "source", source: watchSource } as const;
+    expect(react).toMatchObject({ type: "react", roomId: "first", target: watchTarget });
+    const updated = { type: "source" as const, source: watchSource, revision: 3, counts: { wave: 3 } };
+    peer.reply(react, { type: "reaction", nonce: 1, snapshot: updated, event: {
+      id: "watch-reaction", occurredAt: Date.now(), senderUserId: "self", reaction: "wave", target: watchTarget,
+    } });
+    expect(pending.getSnapshot().reactions).toContainEqual(expect.objectContaining({ contentTarget: { source: watchSource } }));
+    expect(session.getSnapshot().sourceReactions.get("watch:picture")).toEqual(updated);
+    expect(session.getSnapshot().sourceReactions.get("screen:picture")).toEqual(snapshot);
+    state.watchActivities = [];
+    socket.receive({ type: "state", state });
+    expect(session.getSnapshot().sourceReactions.has("watch:picture")).toBe(false);
+    peer.reply(react, { type: "reaction", nonce: 1, event: null, snapshot: { ...updated, revision: 4 } });
+    expect(session.getSnapshot().sourceReactions.has("watch:picture")).toBe(false);
+    expect(session.getSnapshot().sourceReactions.get("screen:picture")).toEqual(snapshot);
     state.channel.rooms[0].available = false;
     socket.receive({ type: "state", state });
     expect(session.getSnapshot().interactionsByRoom.size).toBe(0);
@@ -1785,11 +1811,11 @@ test.each(["first", undefined])("a refused interaction subscription only settles
     expect(replacement).not.toBe(refused);
     refuse(first.requestId);
     peer.reply(first, { type: "error", code: "rate_limited" });
-    peer.reply(first, { type: "interaction_ready", serverTime: Date.now(), reactionIds: ["heart"], publicationReactions: [] });
+    peer.reply(first, { type: "interaction_ready", serverTime: Date.now(), reactionIds: ["heart"], sourceReactions: [] });
     expect(session.getSnapshot().interactionsByRoom.get("first")).toBe(replacement);
     expect(replacement.getSnapshot().ready).toBe(false);
-    peer.reply(peer.interactions[1], { type: "interaction_ready", serverTime: Date.now(), reactionIds: ["wave"], publicationReactions: [] });
-    peer.reply(peer.interactions[1], { type: "interaction_ready", serverTime: Date.now(), reactionIds: ["heart"], publicationReactions: [] });
+    peer.reply(peer.interactions[1], { type: "interaction_ready", serverTime: Date.now(), reactionIds: ["wave"], sourceReactions: [] });
+    peer.reply(peer.interactions[1], { type: "interaction_ready", serverTime: Date.now(), reactionIds: ["heart"], sourceReactions: [] });
     expect(replacement.getSnapshot()).toMatchObject({ ready: true, reactionIds: ["wave"] });
   } finally { session.close(); }
 });
@@ -1800,7 +1826,7 @@ test("a reconnect keeps the interaction and retires the previous socket's ready 
     const state = structuredClone(session.getSnapshot().state!);
     const interaction = session.getSnapshot().interactionsByRoom.get("first")!;
     const previous = peer.interactions[0];
-    const ready = { type: "interaction_ready" as const, serverTime: Date.now(), reactionIds: ["wave"], publicationReactions: [] };
+    const ready = { type: "interaction_ready" as const, serverTime: Date.now(), reactionIds: ["wave"], sourceReactions: [] };
 
     socket.close();
     peer.reply(previous, ready);
@@ -1894,9 +1920,9 @@ test("content reaction targets and delayed events stay with the current room bin
     peer.reply(old, record);
     expect(first.getSnapshot()).toMatchObject({ ready: false, reactions: [] });
     expect(second.getSnapshot().reactions).toEqual([]);
-    expect(second.send({ kind: "reaction", reaction: "wave" }, { publicationId: "second-screen" })).toBe(true);
+    expect(second.send({ kind: "reaction", reaction: "wave" }, { source: { kind: "screen", id: "second-screen" } })).toBe(true);
     expect(peer.interactions.at(-1)).toMatchObject({ type: "react", roomId: "second", nonce: 2,
-      target: { type: "publication", publicationId: "second-screen" } });
+      target: { type: "source", source: { kind: "screen", id: "second-screen" } } });
     peer.reply({ ...old, roomId: "second" }, record, "retired-binding");
     expect(second.getSnapshot().reactions).toEqual([]);
   } finally { session.close(); }
@@ -8038,7 +8064,7 @@ test.each(["same writer", "restarted writer", "replaced history"])("a deliberate
     const interaction = session.getSnapshot().interactionsByRoom.get("first")!;
     interaction.setOverlayEnabled(true);
     const releaseOverlay = interaction.showOverlay();
-    peer.reply(peer.interactions.at(-1)!, { type: "interaction_ready", serverTime: Date.now(), reactionIds: ["heart"], publicationReactions: [] }, binding);
+    peer.reply(peer.interactions.at(-1)!, { type: "interaction_ready", serverTime: Date.now(), reactionIds: ["heart"], sourceReactions: [] }, binding);
     expect(interaction.getSnapshot().ready).toBe(true);
     const retry = session.sendMessage("first", saved.text);
     const repeated = await peer.next();

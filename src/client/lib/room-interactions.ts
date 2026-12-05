@@ -5,9 +5,10 @@ import { createOpaqueId } from "./opaque-id";
 import { identityHash } from "./identity-hash";
 import { CHAT_OVERLAY_DEFAULTS, readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "./room-preferences";
 import { z } from "zod";
+import type { ViewSource } from "../channel/protocol";
 
 const contentReactionSchema = z.object({ kind: z.literal("reaction"), reaction: z.enum(REACTION_IDS) }).strict();
-export type ContentReactionTarget = { messageSeq: number; messageId: string } | { publicationId: string };
+export type ContentReactionTarget = { messageSeq: number; messageId: string } | { source: ViewSource };
 
 export interface RoomInteraction {
   type: "room-interaction";

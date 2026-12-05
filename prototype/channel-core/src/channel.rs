@@ -385,7 +385,6 @@ impl Channel {
                         .transports
                         .connected(session_id, connection, peer_connection, pair_id)
                     {
-                        broadcast = true;
                         confirmed_peer = Some(peer);
                     }
                 } else if matches!(state, LinkState::Failed) {
@@ -415,8 +414,15 @@ impl Channel {
             }
             _ => return Err("room_unavailable"),
         }
+        let mut changed_peers = BTreeSet::new();
         if broadcast {
             self.reconcile(now);
+        } else if confirmed_peer.is_some() {
+            // A fresh physical proof may change other leases, but grants and room
+            // views remain with the writer until its output arrives.
+            for (a, b) in self.reconcile_transports(&self.identity.endpoints(), now) {
+                changed_peers.extend([a, b]);
+            }
         }
         if let Some(peer) = confirmed_peer.or(observed_peer) {
             let rooms: Vec<_> = self
@@ -439,6 +445,12 @@ impl Channel {
                 .map(|(id, _)| id.clone())
                 .collect();
             events.extend(self.sync_rooms(rooms, now));
+        }
+        for id in changed_peers {
+            if self.identity.sessions.get(&id).is_some_and(|session|
+                session.connection.is_some() && matches!(session.snapshot_form, SnapshotForm::Full)) {
+                events.push((id, Event::State { state: self.snapshot(id) }));
+            }
         }
         Ok(Outcome {
             checkpoint,

@@ -190,7 +190,8 @@ impl TransportBook {
         required_retries: &BTreeSet<DiscoveryEdge>,
         recovering: &BTreeSet<(Uuid, Uuid)>,
         now: u64,
-    ) {
+    ) -> BTreeSet<PairKey> {
+        let mut changed = BTreeSet::new();
         let mut needed = BTreeMap::<_, Directions>::new();
         for flow in flows {
             let directions = needed.entry(pair(flow.sender, flow.receiver)).or_default();
@@ -227,12 +228,17 @@ impl TransportBook {
             .map(|(edge, &interest)| (edge.endpoints, (edge, interest)))
             .collect();
         self.pairs.retain(|key, pair| {
-            if let Some(flows) = needed.remove(key) {
+            let flows = needed.remove(key);
+            let active = flows.is_some();
+            let flows = flows.unwrap_or_default();
+            if pair.flows != flows {
                 pair.flows = flows;
+                changed.insert(*key);
+            }
+            if active {
                 pair.interest = Interest::Activity;
                 return true;
             }
-            pair.flows = Directions::default();
             if let Some(&(edge, interest)) = requests.get(key) {
                 if pair.confirmed_by == [Some(edge.sockets.0), Some(edge.sockets.1)]
                     || self
@@ -245,7 +251,11 @@ impl TransportBook {
                 }
             }
             pair.interest = Interest::Recovering;
-            recovering.contains(key)
+            if recovering.contains(key) {
+                return true;
+            }
+            changed.insert(*key);
+            false
         });
         self.discovery.retain(|key, pending| {
             self.pairs.contains_key(key)
@@ -255,6 +265,7 @@ impl TransportBook {
         });
         for (key, flows) in needed {
             self.insert_pair(key, Interest::Activity, flows);
+            changed.insert(key);
         }
         let mut prefixes = BTreeMap::<_, Vec<_>>::new();
         for (edge, prefix) in completions {
@@ -285,8 +296,10 @@ impl TransportBook {
             if !pending {
                 self.insert_pair(edge.endpoints, interest, Directions::default());
                 self.start_discovery(edge);
+                changed.insert(edge.endpoints);
             }
         }
+        changed
     }
 
     fn start_discovery(&mut self, edge: &DiscoveryEdge) {
@@ -307,6 +320,7 @@ impl TransportBook {
         edge: &DiscoveryEdge,
         prefix: &BTreeSet<PairKey>,
         now: u64,
+        changed: &mut BTreeSet<PairKey>,
     ) -> bool {
         if let Some(deadline) = self.retry_after(edge).filter(|&deadline| deadline > now) {
             self.next_required_retry = Some(
@@ -321,6 +335,7 @@ impl TransportBook {
             }
             self.insert_pair(edge.endpoints, Interest::Activity, Directions::default());
             self.start_discovery(edge);
+            changed.insert(edge.endpoints);
         }
         if let Some(pair) = self.pairs.get_mut(&edge.endpoints) {
             pair.interest = pair.interest.max(Interest::Activity);
@@ -337,7 +352,7 @@ impl TransportBook {
         }
     }
 
-    pub(crate) fn finish_completions(&mut self, temporary: &BTreeSet<PairKey>) {
+    pub(crate) fn finish_completions(&mut self, temporary: &BTreeSet<PairKey>, changed: &mut BTreeSet<PairKey>) {
         for &key in temporary {
             if self
                 .pairs
@@ -345,6 +360,7 @@ impl TransportBook {
                 .is_some_and(|p| p.interest == Interest::Recovering)
             {
                 self.release(key);
+                changed.insert(key);
             }
         }
     }
@@ -1070,7 +1086,7 @@ mod tests {
         let temporary = [prefix.endpoints, unused.endpoints].into();
         book.reconcile_with_standby([], [], &interests,
             &[(trial.clone(), [prefix.endpoints].into())], &Default::default(), &temporary, 1);
-        book.finish_completions(&temporary);
+        book.finish_completions(&temporary, &mut BTreeSet::new());
         assert!(book.pending(&trial));
         assert_eq!(book.pairs[&prefix.endpoints].id, prefix_id);
         assert!(!book.has_pair(unused.endpoints));

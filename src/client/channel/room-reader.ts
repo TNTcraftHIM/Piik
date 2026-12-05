@@ -3,7 +3,7 @@ import { beginHistoryPage, RoomHistory, type CompletedPage, type HistoryPage, ty
 import { memberName } from "./member-name";
 import { RoomInteractionSession, type Rejection, type RoomInteraction } from "../lib/room-interactions";
 import { MAX_CHAT_CODE_POINTS, type ReactionId } from "../../shared/room-interactions";
-import type { ChannelCommand, ChannelMessage, ConversationReply, PublicationReactionSnapshot } from "./protocol";
+import type { ChannelCommand, ChannelMessage, ConversationReply, SourceReactionSnapshot } from "./protocol";
 
 type InteractionCommand = Extract<ChannelCommand, { type: "interaction_ready" | "react" }>;
 type InteractionReply = Extract<ConversationReply["record"], { type: "interaction_ready" | "reaction" | "error" }>;
@@ -17,7 +17,7 @@ interface RoomReaderOptions {
   interactionChanged(): void;
   feedback(event: RoomInteraction): void;
   userName(userId: string): string | undefined;
-  publicationReactions(snapshot: PublicationReactionSnapshot): void;
+  sourceReactions(snapshot: SourceReactionSnapshot): void;
 }
 
 /** One reader per room binding, re-admitted on each connection. */
@@ -105,7 +105,7 @@ export class RoomReader {
       command = { type: "react", roomId, reaction: payload.reaction, nonce,
         target: target ? "messageSeq" in target
           ? { type: "message", messageSeq: target.messageSeq, messageId: target.messageId }
-          : { type: "publication", publicationId: target.publicationId }
+          : { type: "source", source: target.source }
           : { type: "person", userId: payload.targetPeerId ?? admission.userId },
       };
     }
@@ -129,11 +129,11 @@ export class RoomReader {
         delete admission.readyRequestId;
         interaction.setSupportedReactions(record.reactionIds);
         interaction.receive({ type: "room-interactions-ready", serverTime: record.serverTime });
-        for (const snapshot of record.publicationReactions) this.options.publicationReactions(snapshot);
+        for (const snapshot of record.sourceReactions) this.options.sourceReactions(snapshot);
         return true;
       }
       case "reaction": {
-        if (record.snapshot?.type === "publication") this.options.publicationReactions(record.snapshot);
+        if (record.snapshot?.type === "source") this.options.sourceReactions(record.snapshot);
         const event = record.event;
         if (!event) {
           if (requestId) interaction.confirm(requestId, record.nonce);
@@ -145,7 +145,7 @@ export class RoomReader {
           payload: { kind: "reaction", reaction: event.reaction as ReactionId,
             ...(target.type === "person" ? { targetPeerId: target.userId } : {}) },
           ...(target.type === "message" ? { contentTarget: { messageSeq: target.messageSeq, messageId: target.messageId } }
-            : target.type === "publication" ? { contentTarget: { publicationId: target.publicationId } } : {}) });
+            : target.type === "source" ? { contentTarget: { source: target.source } } : {}) });
         return true;
       }
       case "error":

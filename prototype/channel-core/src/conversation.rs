@@ -362,7 +362,7 @@ pub enum ConversationCommand {
 )]
 pub enum ReactionTarget {
     Message { message_seq: u64, message_id: Uuid },
-    Publication { publication_id: Uuid },
+    Source { source: crate::wire::ViewSource },
     Person { user_id: Uuid },
 }
 
@@ -378,8 +378,8 @@ pub struct ReactionEvent {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PublicationReactions {
-    pub publication_id: Uuid,
+pub struct SourceReactions {
+    pub source: crate::wire::ViewSource,
     #[serde(flatten)]
     pub reactions: MessageReactions,
 }
@@ -388,7 +388,7 @@ pub struct PublicationReactions {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ReactionSnapshot {
     Message(MessageReactionSnapshot),
-    Publication(PublicationReactions),
+    Source(SourceReactions),
 }
 #[derive(Clone, Deserialize, Serialize)]
 pub struct ConversationRequest {
@@ -421,7 +421,7 @@ pub enum ConversationRecord {
     InteractionReady {
         server_time: u64,
         reaction_ids: Vec<String>,
-        publication_reactions: Vec<PublicationReactions>,
+        source_reactions: Vec<SourceReactions>,
     },
     Confirmed {
         message: StoredMessage,

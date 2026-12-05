@@ -104,7 +104,7 @@ function WatchPlaybackSettings({ receiving, originalPage, playback, children, au
 const videoFullscreenEvents = ["loadedmetadata", "webkitbeginfullscreen", "webkitendfullscreen", "webkitpresentationmodechanged"] as const;
 
 /** The session owns loading and playback; presentation only mounts its existing element. */
-export function ChannelWatchVideo({ player, owned, paused, label, presentation, theaterMode, onToggleTheater, onPlayback, onResume, disabled, website, originalPageAvailable, originalPageUnavailable, onAppWatch, onFocusWindow, receiving, retryPending, automaticPlayback = true, nativeStage = false, actionFeedback }: {
+export function ChannelWatchVideo({ player, owned, paused, label, presentation, theaterMode, onToggleTheater, onPlayback, onResume, disabled, website, originalPageAvailable, originalPageUnavailable, onAppWatch, onFocusWindow, receiving, retryPending, automaticPlayback = true, nativeStage = false, actionFeedback, interaction = null }: {
   player: WatchPlayer; owned: boolean; paused: boolean; label: string; presentation: "full" | "thumbnail" | "background";
   theaterMode: boolean; onToggleTheater(): void; disabled: boolean;
   onPlayback(patch: Partial<Pick<WatchPlayback, "paused" | "position" | "rate">>): void; onResume(): void;
@@ -114,6 +114,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   automaticPlayback?: boolean;
   nativeStage?: boolean;
   actionFeedback?: ReactNode;
+  interaction?: RoomInteractionSession | null;
 }) {
   const { lang, t } = useCopy();
   const slot = useRef<HTMLDivElement>(null), controls = useRef<HTMLDivElement>(null);
@@ -121,6 +122,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const snapshot = () => player.mediaState;
   const mediaState = useSyncExternalStore(player.subscribeMedia, snapshot, snapshot);
   const surface = player.presentation, embedded = surface.kind === "embed";
+  const overlaySession = surface.kind === "external" ? null : interaction;
   const nativePage = surface.kind === "external" && nativeStage && presentation === "full" && !player.error &&
     window.piikMountWatchPage && player.media.page?.selectedCandidateId ? player.media.page : undefined;
   const pageId = nativePage?.separateWindow ? undefined : nativePage?.id;
@@ -169,7 +171,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
   const openOriginal = !owned && website && originalPageAvailable ? onAppWatch : undefined;
   const settingsOriginal = !player.error && surface.kind !== "external" && openOriginal;
   const showWindowAction = surface.kind === "external" && !!player.media.page && (thumbnail || native.mounted);
-  const localControls = !!listening || !!player.video || !!receivingSettings || !!settingsOriginal || showWindowAction || owned && !embedded;
+  const localControls = !!listening || !!player.video || !!receivingSettings || !!settingsOriginal || showWindowAction || owned && !embedded || !!overlaySession;
   const hasControls = nativeWaiting || localControls || !embedded && !thumbnail && !!mediaState;
   const failure = channelErrorCopy(player.error,
     receiving?.mode === "peer" ? "watch.forward.failed" : website && player.video ? "watch.browserFailed" : "watch.failed");
@@ -265,6 +267,8 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
     data-diagnosis={showDiagnosis || showOutputRecovery && !thumbnail ? true : undefined}
     data-standalone={!embedded && (!player.video || !!player.error && player.error !== "watch_update_failed") || undefined} data-thumbnail={!embedded && presentation === "thumbnail" || undefined}
     data-controls-hidden={!embedded && visibility.hidden} inert={presentation === "background"}>
+    <RoomChatOverlay session={overlaySession} visible={presentation === "full" && player.hasUsablePicture
+      && !player.blocked && !player.error && !showOutputRecovery} />
     {surface.kind !== "external" && (waiting || showOutputRecovery) && <div className="c3-mini-message">
       {peerWaitGame && <WaitingGame key={player.presentationKey} />}
       {showOutputRecovery ? <div className="c3-frame-wait c3-watch-result c3-watch-output">
@@ -348,6 +352,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
           {localVolume && !thumbnail && <span className="c3-watch-inline-volume">
             <AudioVolumeControl {...localVolume} compact />
           </span>}
+          {!thumbnail && <RoomChatToggle session={overlaySession} quiet />}
           <WatchPlaybackSettings originalPage={surface.kind === "external"} receiving={receivingSettings} audio={localVolume} audioAvailable={audioAvailable}
             timelineControls={showTimeline ? controls : undefined}
             playback={owned && !embedded ? { rate: media.rate, rates: player.media.playbackRates?.() ?? [0.5, 0.75, 1, 1.25, 1.5, 2], disabled,
@@ -364,6 +369,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
               </select></label>}
             {owned && player.media.page && surface.kind !== "external" && <Btn icon="window" quiet title={player.video ? "watch.openedPage" : "watch.focusWindow"}
               cap={player.video ? "watch.openedPage" : "watch.focusWindow"} onClick={onFocusWindow} />}
+            {overlaySession && <RoomChatOverlaySettings session={overlaySession} />}
             {windowControls && <div className="c3-watch-settings-window">
               <b>{t("playback.viewControls")}</b>
               <PlaybackWindowControls {...windowControls} group={thumbnail ? "all" : "display"} />

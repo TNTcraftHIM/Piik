@@ -191,6 +191,56 @@ fn an_unconfirmed_lobby_attempt_is_released_when_signaling_disconnects() {
 }
 
 #[test]
+fn confirming_an_unchanged_lobby_pair_keeps_both_snapshot_forms_quiet() {
+    let mut net = RoomNetwork::new();
+    let [a, b, observer] = [(); 3].map(|_| Uuid::new_v4());
+    join(&mut net, a, "First");
+    let peer = join(&mut net, b, "Second");
+    accepted(net.command(observer, json!({
+        "type": "join", "name": "Conversation", "snapshotForm": "conversation", "canUsePeerTransport": false
+    })));
+    let id = pair(&net, a, peer).unwrap().id;
+    for socket in [a, b] {
+        let effects = net.command(socket, json!({"type":"link_state","pairId":id,"state":"connected"}));
+        assert!(effects.events.iter().all(|(_, event)|
+            !matches!(event, Event::State { .. } | Event::ConversationState { .. })));
+        accepted(effects);
+    }
+    let leave = net.command(b, json!({"type":"leave"}));
+    assert!(leave.events.iter().any(|(socket, event)| *socket == observer
+        && matches!(event, Event::ConversationState { state } if state.sessions.iter().all(|session| session.id != peer))));
+    accepted(leave);
+    assert!(pair(&net, a, peer).is_none());
+}
+
+#[test]
+fn confirmation_notifies_the_endpoints_of_a_redundant_pending_pair() {
+    let mut net = RoomNetwork::new();
+    let mut peers = ["A", "B", "C", "D"].map(|name| {
+        let socket = Uuid::new_v4();
+        (socket, join(&mut net, socket, name))
+    });
+    peers.sort_by_key(|peer| peer.1);
+    let [a, b, c, d] = peers;
+    let failed = pair(&net, a.0, b.1).unwrap().id;
+    command(&mut net, a.0, json!({"type":"link_state","pairId":failed,"state":"failed"}));
+    for ends in [[a, c], [a, d], [b, c]] {
+        confirm(&mut net, ends);
+    }
+    assert!(pair(&net, c.0, d.1).is_some());
+    let id = pair(&net, b.0, d.1).unwrap().id;
+    let connected = json!({"type":"link_state","pairId":id,"state":"connected"});
+    command(&mut net, b.0, connected.clone());
+    let effects = net.command(d.0, connected);
+    let recipients: std::collections::BTreeSet<_> = effects.events.iter()
+        .filter_map(|(target, event)| matches!(event, Event::State { .. }).then_some(*target)).collect();
+    assert_eq!(recipients, [c.0, d.0].into());
+    accepted(effects);
+    assert!(pair(&net, c.0, d.1).is_none());
+    assert!(pair(&net, d.0, c.1).is_none());
+}
+
+#[test]
 fn lobby_probes_each_newcomer_at_once_without_business_grants() {
     let mut net = RoomNetwork::new();
     let [a, b, c] = [(); 3].map(|_| Uuid::new_v4());

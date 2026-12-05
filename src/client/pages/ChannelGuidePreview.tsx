@@ -12,7 +12,7 @@ import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitati
 import { ChannelShareControl, WatchSourceDialog } from "../channel/components/ChannelShareControl";
 import { useSettingsAction } from "../ui/use-settings-action";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
-import { snapshotSchema, type ChannelMessage, type ChannelSnapshot, type ChannelTopology, type ChannelUser, type DomainSettings, type ProfileUpdate, type RoomSettings } from "../channel/protocol";
+import { snapshotSchema, viewSourceKey, type ChannelMessage, type ChannelSnapshot, type ChannelTopology, type ChannelUser, type DomainSettings, type ProfileUpdate, type RoomSettings, type SourceReactionSnapshot } from "../channel/protocol";
 import { messageRemoved, type ChannelController } from "../channel/types";
 import { ChannelAttachments } from "../channel/attachments";
 import { readBackup } from "../channel/backup-archive";
@@ -130,16 +130,17 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     setMessagesByRoom(previous => ({ ...previous, [roomId]: [...(previous[roomId] ?? []), message] }));
   };
   const [messageReactions, setMessageReactions] = useState<Record<string, import("../channel/protocol").MessageReactions>>({});
-  const [publicationReactions, setPublicationReactions] = useState(new Map<string, import("../channel/protocol").PublicationReactionSnapshot>());
+  const [sourceReactions, setSourceReactions] = useState(new Map<string, SourceReactionSnapshot>());
   const interaction = usePreviewInteractions({ peerId: "sample-ada", displayName: "Ada" }, (reaction, target) => {
     if ("messageSeq" in target) setMessageReactions(previous => ({ ...previous, [target.messageId]: {
       revision: (previous[target.messageId]?.revision ?? 0) + 1,
       counts: { ...previous[target.messageId]?.counts, [reaction]: (previous[target.messageId]?.counts[reaction] ?? 0) + 1 },
     } }));
-    else setPublicationReactions(previous => new Map(previous).set(target.publicationId, {
-      publicationId: target.publicationId, revision: (previous.get(target.publicationId)?.revision ?? 0) + 1,
-      counts: { ...previous.get(target.publicationId)?.counts, [reaction]: (previous.get(target.publicationId)?.counts[reaction] ?? 0) + 1 },
-    }));
+    else setSourceReactions(previous => {
+      const key = viewSourceKey(target.source), snapshot = previous.get(key);
+      return new Map(previous).set(key, { source: target.source, revision: (snapshot?.revision ?? 0) + 1,
+        counts: { ...snapshot?.counts, [reaction]: (snapshot?.counts[reaction] ?? 0) + 1 } });
+    });
   });
   const [sampleEdits, setSampleEdits] = useState<Record<string, Pick<ChannelMessage, "text" | "mentions" | "editedAt">>>({});
   const editMessage: ChannelController["editMessage"] = async (_roomId, _seq, id, text, mentions) => {
@@ -234,7 +235,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     purgeRoomHistory: async roomId => {
       setHistoryChangesByRoom(previous => ({ ...previous, [roomId]: { clearedThrough: nextMessage.current - 1, deleted: new Set() } }));
     },
-    interactionsByRoom: new Map(interaction ? [["friday", interaction]] : []), publicationReactions, roomBackupAvailable, nativeRoomOpenFailure: async () => undefined,
+    interactionsByRoom: new Map(interaction ? [["friday", interaction]] : []), sourceReactions, roomBackupAvailable, nativeRoomOpenFailure: async () => undefined,
     getRoomInvite: async (roomId: string) => ({ state: "available" as const, url: invites[roomId] ?? `https://friends.example/#room=${roomId}&invite=sample` }),
     createRoomInvite: async (roomId: string) => {
       const next = `${invites[roomId] ?? `https://friends.example/#room=${roomId}&invite=sample`}-new`;

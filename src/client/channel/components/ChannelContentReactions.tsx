@@ -7,11 +7,16 @@ import { useAnchoredPopover } from "../../components/living/use-anchored-popover
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import type { ContentReactionTarget, RoomInteractionSession } from "../../lib/room-interactions";
-import type { MessageReactions } from "../protocol";
+import { viewSourceKey, type MessageReactions } from "../protocol";
 import "./channel-message-reactions.css";
 
 const noSubscription = () => () => {};
 const noSnapshot = () => null;
+
+function reactionKey(target: ContentReactionTarget): string {
+  if ("messageSeq" in target) return `message:${target.messageSeq}:${target.messageId}`;
+  return viewSourceKey(target.source);
+}
 
 /** Counts come from committed snapshots; live events alone play one shared effect. */
 export function ChannelContentReactions({ reactions, session, target, disabled = false, effectAnchor, effectsEnabled = true, actions }: {
@@ -22,15 +27,15 @@ export function ChannelContentReactions({ reactions, session, target, disabled =
 }) {
   const { t } = useCopy();
   const state = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.getReactionSnapshot ?? noSnapshot, noSnapshot);
-  const label = "messageSeq" in target ? t("channel.contentReactions.reactToThisMessage") : t("channel.contentReactions.reactToThisScreen");
+  const label = t("messageSeq" in target ? "channel.contentReactions.reactToThisMessage" : "channel.contentReactions.reactToThisPicture");
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null), id = useId();
   const [open, setOpen] = useState(false);
-  const targetId = "messageSeq" in target ? target.messageId : target.publicationId;
+  const targetKey = reactionKey(target);
   // Mounting history or returning to a view must not replay already received events.
-  const existingEvents = useMemo(() => new Set(state?.reactions.map(event => event.id)), [session, targetId, effectsEnabled]);
+  const existingEvents = useMemo(() => new Set(state?.reactions.map(event => event.id)), [session, targetKey, effectsEnabled]);
   useLayoutEffect(() => {
     if (menu.current?.matches(":popover-open")) menu.current.hidePopover();
-  }, [session, targetId]);
+  }, [session, targetKey]);
   const menuRef = useAnchoredPopover(trigger, menu, { side: "above", align: "center", enabled: open, closeWhenAnchorClipped: "messageSeq" in target });
   const canSend = !!state?.canSend && !disabled;
   const send = (reaction: typeof REACTION_IDS[number]) => { if (canSend) session?.send({ kind: "reaction", reaction }, target); };
@@ -41,9 +46,8 @@ export function ChannelContentReactions({ reactions, session, target, disabled =
       <ReactionIcon reaction={reaction} /><span>{count}</span>
     </button>;
   });
-  const effects = effectsEnabled && state?.reactions.filter(event => !existingEvents.has(event.id) && event.contentTarget && ("messageSeq" in target
-    ? "messageSeq" in event.contentTarget && event.contentTarget.messageSeq === target.messageSeq && event.contentTarget.messageId === target.messageId
-    : "publicationId" in event.contentTarget && event.contentTarget.publicationId === target.publicationId));
+  const effects = effectsEnabled && state?.reactions.filter(event => !existingEvents.has(event.id)
+    && event.contentTarget && reactionKey(event.contentTarget) === targetKey);
   return <div className="c3-message-reactions" data-has-counts={counts.length > 0 || undefined}>
     <span className="c3-message-reaction-counts lr-embedded-actions">{counts}</span>
     <span className="c3-content-actions lr-embedded-actions"><Tooltip kind="hint-reaction-picker" className="c3-message-action" disabled={open} text={label}>
