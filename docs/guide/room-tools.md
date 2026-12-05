@@ -153,8 +153,8 @@ Beside the viewer count on each picture, reactions use the same controls as
 messages. Click an existing reaction to add another, or use **React to this screen**
 to choose a different one. Counts last for that share; loading counts does not replay animations.
 
-**More options → Feedback sounds** turns on quiet message and throw sounds for
-this browser. Sounds start off. New messages alert you while the page is in the
+Open **Sound settings** next to your name to turn on **Feedback sounds**.
+Sounds start off. New messages alert you while the page is in the
 background; sending or receiving a tomato or poop plays a short cue in the foreground.
 Use the volume control and each sound's preview button to adjust it.
 
@@ -163,8 +163,8 @@ new messages over the picture. **Playback settings → On-screen chat** adjusts
 their appearance. Loading earlier history does not replay these effects.
 System video fullscreen and video picture in picture do not show chat overlays.
 
-For each sound, **Choose file** selects a local audio file up to 256 KiB and three
-seconds. Preview it or restore the built-in sound. Custom sounds stay in this
+For each cue, use **Choose file** to select a short local sound. Preview it
+or restore the built-in sound. Custom sounds stay in this
 browser's site storage and are not sent to the room.
 
 ## Room voice

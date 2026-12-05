@@ -117,12 +117,16 @@ Please review this boundary alongside the Browser sender's own retirement.
 
 ## Packaged installation refusal and current interface work
 
-Beta.107's normal launcher reopen was checked against an owned Domain that
-recognized another installation. The room stayed offline and settings showed
-the different-copy reason. Cancelling the separate backup restore confirmation
-left both accepted installation and Native room bytes unchanged. This does
-not cover a committed restore whose acceptance was not confirmed; the newer
-guidance and Hosted controls also postdate that package.
+The installation-feedback work is complete. In beta.107's real WebView, a
+conditioned Domain SQLite trigger refused only the test room's changed
+installation. Explicit restore returned HTTP 409 and showed that the data had
+been restored but hosting was not confirmed, with a reachable Close action.
+Native retained the restored history and new installation; Domain retained its
+previous installation, and the room stayed offline. The relevant restore code,
+HTTP mapping, result UI and message match the current line. The later creator
+guidance is covered by the existing current-component Browser restoration.
+Together with ordinary-reopen refusal and cancellation, this closes the TODO;
+it does not claim that beta.107 contains the newer guidance.
 
 The owner's sound-entry changes are now implemented: the identity row opens
 playback-device and feedback-sound preferences; joined voice retains microphone,
@@ -138,6 +142,15 @@ First-use guidance now points to Interface in the room list. Combined Browser
 checks cover the personal controls, detached-window return and focus, and the
 theater transition. These are source/preview changes, not a new package. Your
 quit prompt and invitation-state review remain independent.
+
+`58a1689eb` removes the unexplained 256-KiB and three-second notification-clip
+limits previously listed in the reduction sweep. A normal two-second stereo
+WAV was rejected before decoding. Actual Browser import, storage, reload and
+playback now accept it and a 3.1-second clip. Invalid audio and real storage
+quota failure retain the old choice. Browser decoding owns audio validity;
+there is no second check of its AudioBuffer duration. The guides also use the
+new Sound settings entry instead of More options. Existing cue selection and
+single-sound playback are unchanged.
 
 ## Popup sources: the actual child path now passes
 

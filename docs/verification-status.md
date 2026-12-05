@@ -85,6 +85,11 @@ Delivery readiness and published 2.x verification have separate records.
   retried with matching saved bytes, and a fresh Browser kept the file metadata
   and showed its unavailability after all holders withdrew. All of these used
   synthetic local accounts and files.
+  The packaged Windows App kept a refused room installation offline and
+  distinguished cancelled restoration from locally restored data whose hosting
+  the site had not confirmed. A controlled site-checkpoint failure preserved the
+  restored Native history and the site's previously accepted installation.
+  The current creator recovery guidance was also verified in a real Browser.
   [Room data](./research/channel-storage-and-identity.md) · [Field checks](./todo.md#now)
 - **Concurrent activities.** Local Browser and App controls covered source
   replacement and cancellation with the viewer still receiving, voice and drafts
