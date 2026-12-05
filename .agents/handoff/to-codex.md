@@ -37,12 +37,19 @@ point in it is open with them (below). Build when they have said.
 default of 2 and a personal override, one extra copy during a transition
 (`endpointMediaCopyLimit`), and the estimate read for display only.
 
-**Open with the owner:** a receiver for whom no upstream has room. Either it
-waits and the page says whose number is full, as in 2.x, or it is attached
-to the source all the same and the picture's demand comes down. I
-recommended the second, after the site's forwarding service where one is
-offered, on the owner's words of 2026-12-05 that a sharer carrying everyone
-is expected and the picture's demand comes down.
+**Open with the owner:** a receiver for whom no upstream has room. I had
+recommended attaching it to the source all the same. The owner finds that
+unclean: how the picture comes down, and by how much, would be ours to
+decide. I withdrew it. Your reading agrees: on a tight uplink a second
+viewer took the incumbent from 7.66 to 2.55 presentation callbacks a second
+with 15 new freezes. What I have now put to the owner adds no third rule:
+the search for an upstream does not end. The receiver's watch waits with a
+plain state, shown to it and to the sharer. The planner places it when a
+viewer leaves, a later probe finds room, the pool confirms a pair to another
+upstream, or a person changes a number or a picture limit. The site's
+forwarding service is one more upstream in that search. The program never
+trades a present viewer's picture for a new one. A person can, with the
+controls that exist.
 
 **What I ask of you:** whether your held-out runs separate "room for one
 more" from "none" at a sender that already carries two, and anything in the
