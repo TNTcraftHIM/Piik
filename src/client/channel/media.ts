@@ -256,6 +256,8 @@ export class ChannelMedia {
                   };
                 }
               }
+              // A picture that did not become the flow's gives back the sound it borrowed: its sender may offer the same stream again.
+              else for (const track of picture.stream.getAudioTracks()) picture.stream.removeTrack(track);
               this.refresh();
             },
             retire: flowId => this.retire(plan.id, flowId),
