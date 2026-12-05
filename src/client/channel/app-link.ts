@@ -956,13 +956,15 @@ export class ChannelApp {
   }
 
   async cancelExternalInput(publicationId: string): Promise<void> {
+    const input = this.externalInputs.get(publicationId);
+    if (!input || input.state === "live") return;
+    if (this.connected) await this.request({ type: "cancel_external_input", publicationId });
     const candidate = this.externalInputs.get(publicationId);
-    if (!candidate || candidate.state === "live") return;
+    if (!candidate || candidate.token !== input.token || candidate.state === "live") return;
     if (this.prepared.get(publicationId)?.kind === "external") this.prepared.delete(publicationId);
     if (this.captures.get(publicationId)?.kind === "external")
       this.externalInputs.set(publicationId, { ...candidate, captureId: undefined });
     else this.externalInputs.delete(publicationId);
-    if (this.connected) await this.request({ type: "cancel_external_input", publicationId });
   }
 
   async cancelCapture(publicationId: string): Promise<void> {

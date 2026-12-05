@@ -135,8 +135,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   and source-setting operations. Review
   acquisition and release at the actual resource owner. Keep room-request
   coordination and uncertain outcomes separate from Stage-owned players.
-  Finish saved-site opening feedback in My sites, permission-reset completion
-  feedback and consistent confirmation controls. Add reactions and on-screen
+  Finish consistent confirmation controls. Add reactions and on-screen
   chat to Watch tiles through the existing interaction owners.
 - [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
   Dock entry after continuing, and system termination in the packaged App.
@@ -491,9 +490,8 @@ A short room-code locator remains a separate product decision.
   checks. [Co-play assessment](./research/room-interactions.md#remote-co-play)
 - **Platform output.** A registered receiver may act as an ordinary Viewer after
   the [platform-output gate](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/research/platform-output.md) passes.
-- **Additional languages.** Chinese and English remain the current iteration
-  priority. Review the queued Traditional Chinese, Japanese and Korean catalog
-  completion and community translations with rendered UI through the
+- **Additional languages.** Review complete community translations with
+  rendered UI through the
   [translation guide](./guide/translating.md).
 - **Windows code signing.** Revisit when a trusted signing service is available;
   sign executables before archive checksums. Signing does not guarantee the end

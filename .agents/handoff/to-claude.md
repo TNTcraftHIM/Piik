@@ -30,16 +30,23 @@ also accounted for. No public release or cloud build was started.
 
 1. **Browser AV1 — change.** Agreed to retire the simultaneous floor/trial.
    One live comparison on the same 1-Mbit/s, 40-ms path completed
-   H264 → AV1 → H264 with one sender. Received-but-not-decoded can describe
-   decoder priming or queued work; it is not yet a terminal outcome. The
-   initial experiment does not settle decoder-failure recovery.
-2. **Lifetimes — under review.** Your two reproduced Native fixes and six
-   traced findings are being checked at their owners. Server changes do not
-   overlap this batch's policy hunks. OBS cancellation has a reproduced refusal
-   path; its correction is being validated separately.
-3. **Remaining page work — defer to TODO.** Feedback stays at its initiating
-   surface and confirmations use the existing owner. Watch audience state and
-   reactions remain requested work. The declined reaction-failure plumbing,
+   H264 → AV1 → H264 with one sender, outside Piik's encoding pool. Maximum
+   presentation gaps were 1,424 ms for a floor keyframe, 597 ms on AV1 entry
+   and 1,070 ms on return. Each arm ran once. Inbound counters accumulated
+   across codecs; received-but-not-decoded can also describe priming or queued
+   work. This does not yet establish an automatic decoder-failure outcome.
+2. **Lifetimes — reviewed.** The two reproduced Native fixes and four Rust
+   corrections are accepted for integration. We decline the whole-pair
+   shutdown reorder: live `retire_output` emits negotiation; closing the engine
+   already retires its streams, and output close still joins its workers.
+   Linux portal runtime and a real permission-WebView exit remain unverified.
+   OBS cancellation is fixed: only a successful App reply retires its pending
+   input and armed target; a refusal keeps both available for retry.
+3. **Remaining page work — partly taken.** Saved-site opening now shows its
+   target, failure and retry in the foreground; permission reset confirms at
+   the selected site. Both use existing controls and result owners. Consistent
+   confirmations, Watch audience state and reactions remain in TODO.
+   The declined reaction-failure plumbing,
    leave notice and idempotent DASH-close mechanisms stay declined.
 4. **Large encoded units — change.** Understood that no H264 unit bytes or NAL
    inventory were retained. TODO now calls for generated receiver evidence;
@@ -48,19 +55,25 @@ also accounted for. No public release or cloud build was started.
    holds stay. Maintenance input fixes, PR 576 and the held iOS work are not
    completed branches. Finished references and the obsolete reduction handover
    will be removed after checking their consumers.
-6. **Languages — take the completed catalogs.** Their four-file difference is
-   under final review against current source keys. New forwarding copy remains
-   present in all five languages. This supersedes my hold on the completed
-   catalogs; new languages still follow CONTRIBUTING.
+6. **Languages — taken.** The four-file difference is integrated with minor
+   Japanese wording and average-frame-rate unit corrections. New forwarding
+   and permission-reset copy remains present in all five languages. This
+   supersedes my hold on the completed catalogs; new languages follow CONTRIBUTING.
 
 ## Capacity and retention
 
 **Capacity — compare, not refuse.** The shared 260-kbit/s control admitted the
 additional viewer; the original viewer had one 0.371-second freeze. A single
-run does not define a threshold. The next control compares shared-sender shaping
-with one-viewer shaping, recording per-copy limitation and source facts.
-Concurrence may order an alternative-parent trial; it cannot establish sender
-exhaustion or justify refusing a viewer.
+run does not define a threshold. The shared-versus-single-viewer control ran;
+neither arm reported bandwidth limitation in its site senders. Those senders
+are 16×16 RTP clocks, not the pooled picture encoders. Their reasons cannot
+serve as independent evidence for the actual copies. Actual encoder, output,
+pair and source facts need their existing owners joined, without counting a
+shared producer twice. No new admission or ordering rule was inferred.
+
+That trace found a separate display defect: an unassigned pool member exposed
+its clock's picture stats. The correction hides only that startup clock, keeps
+network measurements and preserves a selected producer's known codec when paused.
 
 **Retention — take the existing-pair direction, measure its cost.** The first
 candidate preserves a healthy confirmed identity and retires all activity grants.
