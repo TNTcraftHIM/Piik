@@ -28,14 +28,16 @@ use webview2_com::{
         COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
     },
-    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    ContentLoadingEventHandler, ExecuteScriptCompletedHandler, NewWindowRequestedEventHandler,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler,
     WindowCloseRequestedEventHandler,
 };
-use windows_core::{Interface, PWSTR};
+use windows_core::{HSTRING, Interface, PWSTR};
 use wry::{WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 type Views = Rc<RefCell<BTreeMap<Uuid, PageView>>>;
 type Reply = oneshot::Sender<Result<Value, String>>;
+const PAGE_PLAYER: &str = include_str!("page-player.js");
 const MAX_PAGE_VIEWS: usize = 64;
 const MAX_PENDING_POPUPS: usize = 64;
 const MAX_CANDIDATE_RESOURCE_BYTES: usize = 4096;
@@ -531,7 +533,11 @@ impl Pages {
             );
             let key = Uuid::new_v4();
             let child = page_view(
-                WebViewBuilder::new().with_environment(popup.environment.clone()),
+                WebViewBuilder::new()
+                    .with_environment(popup.environment.clone())
+                    .with_initialization_script_for_main_only(
+                        format!("if (window !== top) {{ {PAGE_PLAYER} }}"), false,
+                    ),
                 key,
                 events,
                 target,
@@ -539,7 +545,23 @@ impl Pages {
             // SetNewWindow replaces the underlying web contents. Observe that final content
             // before completing the deferral and allowing its first navigation.
             unsafe {
-                popup.args.SetNewWindow(&child.view.webview())?;
+                let webview = child.view.webview();
+                popup.args.SetNewWindow(&webview)?;
+                // On WebView2 158, a same-origin popup can initialize only its temporary about:blank.
+                // Attach to the committed document before its child frames report their players.
+                let player = HSTRING::from(PAGE_PLAYER);
+                webview.add_ContentLoading(
+                    &ContentLoadingEventHandler::create(Box::new(move |sender, _| {
+                        if let Some(webview) = sender {
+                            webview.ExecuteScript(
+                                &player,
+                                &ExecuteScriptCompletedHandler::create(Box::new(|hr, _| hr)),
+                            )?;
+                        }
+                        Ok(())
+                    })),
+                    &mut 0,
+                )?;
             }
             media::observe(
                 &child.view,
@@ -825,7 +847,8 @@ impl Pages {
         let key = Uuid::new_v4();
         let views: Views = Rc::default();
         let view = page_view(
-            WebViewBuilder::new_with_web_context(&mut self.context).with_url("about:blank"),
+            WebViewBuilder::new_with_web_context(&mut self.context).with_url("about:blank")
+                .with_initialization_script_for_main_only(PAGE_PLAYER, false),
             key,
             events,
             target,
@@ -1242,7 +1265,6 @@ fn page_view(
     let navigating = events.clone();
     let media = Rc::new(RefCell::new(media::Media::default()));
     let view = builder
-        .with_initialization_script_for_main_only(include_str!("page-player.js"), false)
         .with_ipc_handler(move |request| {
             if request.body().len() <= 65536 {
                 let _ = messages.send_event(ServiceEvent::PageMessage(key, request.into_body()));
@@ -1503,9 +1525,20 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
     };
 
     let bundle = std::env::var_os("PIIK_NATIVE_STAGE_BUNDLE");
-    let mut router = Router::new().route("/", get(|| async {
-        Html(include_str!("test-original-page.html"))
-    }));
+    let frame_reported = Arc::new(tokio::sync::Notify::new());
+    let wait_for_frame = frame_reported.clone();
+    let mut router = Router::new()
+        .route("/", get(|| async { Html(include_str!("test-original-page.html")) }))
+        .route("/popup-frame", get(|| async { Html(r#"<video title="Early popup iframe"></video>"#) }))
+        .route("/frame-reported", get(move || async move { frame_reported.notify_one(); "ok" }))
+        .route("/wait-for-frame.js", get(move || async move {
+            wait_for_frame.notified().await;
+            ([(axum::http::header::CONTENT_TYPE, "text/javascript")], "")
+        }))
+        .route("/opener", get(|| async {
+            Html(r#"<video title="Opener"></video><iframe src="/frame"></iframe><script>window.open('/', '_blank')</script>"#)
+        }))
+        .route("/frame", get(|| async { Html(r#"<video title="Iframe"></video>"#) }));
     if let Some(path) = &bundle { router = router.merge(native_stage::routes(std::path::Path::new(path))); }
     let (fixture, fixture_url) = fixture_server(router);
 
@@ -1601,7 +1634,10 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event, ControlEvent::PageClosed { .. }))
     );
 
-    let mut retry = Box::pin(connection.request(prepare));
+    let mut retry = Box::pin(connection.request(Operation::PagePrepare {
+        page_id,
+        url: format!("{fixture_url}opener"),
+    }));
     assert!(futures_util::poll!(&mut retry).is_pending());
     pages.operation(commands.try_recv().unwrap(), &target, target.create_proxy());
     assert_eq!(retry.await.unwrap()["pageId"], json!(page_id));
@@ -1642,19 +1678,10 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
             .unwrap();
     }
 
-    let child = Uuid::new_v4();
-    let view = page_view(
-        WebViewBuilder::new().with_environment(environment.cast().unwrap()),
-        child,
-        target.create_proxy(),
-        &target,
-    )
-    .unwrap();
-    let child_window = view.window.id();
-    windows.insert(child_window);
-    view.window.set_visible(true);
-    reopened.views.borrow_mut().insert(child, view);
-    reopened.views.borrow()[&child].view.load_url(&fixture_url).unwrap();
+    let opener_id = reopened.root;
+    let is_child = |pages: &Pages, id| {
+        id != opener_id && pages.pages[&opener_id].views.borrow().contains_key(&id)
+    };
 
     // Dispatch the same WebView2 callbacks as the App while waiting for media
     // and command replies. Retain the destruction notifications for cleanup.
@@ -1665,21 +1692,29 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         let proxy = target.create_proxy();
         target.run_return(|event, target, flow| {
             match event {
+                Event::UserEvent(ServiceEvent::PopupClosed(id)) => {
+                    pages.close_window(id);
+                }
+                Event::UserEvent(ServiceEvent::PagePopup(id)) => {
+                    pages.popup(id, target, proxy.clone());
+                    let page = pages.pages.values().next().unwrap();
+                    windows.extend(page.views.borrow().values().map(|view| view.window.id()));
+                }
                 Event::UserEvent(ServiceEvent::PageMessage(id, body)) => {
                     pages.message(id, &body);
-                    if stage == "video discovery" && id == child && discovery.len() < 16 {
+                    if stage == "video discovery" && is_child(pages, id) && discovery.len() < 16 {
                         let packet: Value = serde_json::from_str(&body).unwrap_or_default();
                         let page = pages.pages.values().next().unwrap();
-                        let document = page.views.borrow()[&child].document;
+                        let document = page.views.borrow()[&id].document;
                         let same_document = document.is_some_and(|id| packet["document"] == json!(id));
-                        let candidates = page.candidates.values().filter(|c| c.view == child).count();
+                        let candidates = page.candidates.values().filter(|c| c.view == id).count();
                         discovery.push(format!(
                             "{} matched_document={same_document} candidates={candidates}", packet["kind"],
                         ));
                     }
                 }
                 Event::UserEvent(ServiceEvent::PageNavigate(id)) => {
-                    if stage == "video discovery" && id == child && discovery.len() < 16 {
+                    if stage == "video discovery" && is_child(pages, id) && discovery.len() < 16 {
                         discovery.push("navigate".into());
                     }
                     pages.navigate(id);
@@ -1711,13 +1746,39 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
         assert!(complete, "timed out during {stage}, child discovery events {discovery:?}");
     };
     let mut candidate = None;
-    pump(&mut pages, "video discovery", &mut |pages, _| {
-        candidate = pages.pages.values().next().and_then(|page| {
-            page.candidates.iter().find(|(_, candidate)| candidate.view == child).map(|(id, _)| *id)
-        });
+    pump(&mut pages, "video discovery", &mut |_, event| {
+        let Some(items) = event.and_then(|event| event["candidates"].as_array()) else { return false };
+        if !["Opener", "Iframe", "Early popup iframe"].iter().all(|label| items.iter().any(|item| item["title"] == *label)) {
+            return false;
+        }
+        candidate = items.iter().find(|item| item["pageURL"] == fixture_url && item["title"] == "Paused local video")
+            .and_then(|item| serde_json::from_value::<Uuid>(item["id"].clone()).ok());
         candidate.is_some()
     });
     let candidate = candidate.unwrap();
+    let page = &pages.pages[&opener_id];
+    let child = page.candidates[&candidate].view;
+    assert_ne!(child, opener_id);
+    page.views.borrow()[&opener_id].view.evaluate_script(r#"
+        window.blankFixture = window.open('about:blank');
+        blankFixture.document.write('<video title="Explicit blank"></video>');
+        blankFixture.document.close();
+    "#).unwrap();
+    pump(&mut pages, "explicit blank player", &mut |_, event| {
+        event.is_some_and(|e| e["candidates"].as_array().is_some_and(|items| {
+            items.iter().any(|c| c["title"] == "Explicit blank")
+        }))
+    });
+    pages.pages[&opener_id].views.borrow()[&opener_id].view.evaluate_script("blankFixture.close()").unwrap();
+    pages.pages[&opener_id].views.borrow()[&child].view.evaluate_script("document.querySelector('iframe').remove()").unwrap();
+    pages.pages[&opener_id].views.borrow()[&opener_id].view.evaluate_script(
+        "document.querySelectorAll('video, iframe').forEach(element => element.remove())",
+    ).unwrap();
+    pump(&mut pages, "popup retained after opener players are removed", &mut |_, event| {
+        event.is_some_and(|e| e["candidates"].as_array().is_some_and(|items| {
+            items.len() == 1 && items[0]["id"] == json!(candidate)
+        }))
+    });
     let script = |pages: &Pages, code: &str| {
         pages.pages.values().next().unwrap().views.borrow()[&child]
             .view.evaluate_script(code).unwrap();
