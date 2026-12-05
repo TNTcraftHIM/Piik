@@ -760,31 +760,39 @@ export class ChannelTransport {
     }
   }
 
-  /** Ends a trial its flow no longer allows, then offers one where a viewer shows a floor not yet judged. One trial a pair. */
+  /** Ends a trial its flow no longer allows, then offers one where a viewer has proved a floor not yet judged. One trial of its own a pair. */
   private reviewPicture(): void {
     if (this.closed) return;
-    const connected = this.pc.connectionState === "connected";
-    if (this.trial && !(connected && this.trial.owner.av1)) this.endTrial(this.trial, false);
-    if (this.trial || !connected || this.pendingOffer || this.pc.signalingState !== "stable" || this.options.canReceiveVideoLayers) return;
+    if (this.trial && !(this.pc.connectionState === "connected" && this.trial.owner.av1)) this.endTrial(this.trial, false);
+    if (!this.dueFloor()) return;
+    // Offered from the queue, where no offer of this side is being made: the next one carries the candidate whole.
+    this.enqueue(async () => {
+      const due = !this.pendingOffer && this.pc.signalingState === "stable" && this.dueFloor();
+      if (due) this.offerPicture(...due);
+    });
+  }
+
+  /** The first flow that may be offered a better picture now, with the formats its candidate would carry. */
+  private dueFloor(): [string, OutgoingBinding, SenderBinding, RTCRtpCodec[]] | undefined {
+    if (this.trial || this.pc.connectionState !== "connected" || this.options.canReceiveVideoLayers) return;
     for (const [id, owner] of this.sending) {
       const floor = owner.senders.find(binding => binding.source.kind === "video");
       if (!owner.av1 || owner.failed || owner.replacement || !owner.profile || !owner.codec || !floor || floor.own || !floor.codecSelection
         || floor.tried === floor.source || !this.stableSenders?.has(floor.sender)) continue;
       const codecs = av1CodecPreferences(owner.codec.primary);
-      if (codecs) this.offerPicture(id, owner, floor, codecs);
-      return;
+      return codecs ? [id, owner, floor, codecs] : undefined;
     }
   }
 
   private offerPicture(id: string, owner: OutgoingBinding, floor: SenderBinding, codecs: RTCRtpCodec[]): void {
     // One judgement a source: a refusal, a failure or the wait's end leaves this mark, and a trial the sender withdraws clears it.
     floor.tried = floor.source;
-    const encodings = screenShareEncodings(owner.profile!, floor.source.getSettings(), 1, 1);
-    delete encodings[0].rid;
-    Object.assign(encodings[0], { codec: codecs[0] });
-    const stream = new MediaStream();
     let transceiver: RTCRtpTransceiver | undefined;
     try {
+      const encodings = screenShareEncodings(owner.profile!, floor.source.getSettings(), 1, 1);
+      delete encodings[0].rid;
+      Object.assign(encodings[0], { codec: codecs[0] });
+      const stream = new MediaStream();
       // It carries no track, so sends nothing, until the viewer accepts it.
       transceiver = this.pc.addTransceiver("video", { direction: "sendonly", streams: [stream], sendEncodings: encodings });
       transceiver.setCodecPreferences(codecs);

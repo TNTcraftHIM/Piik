@@ -134,13 +134,13 @@ test("manual H264 with no local FMTP uses the existing single-family offer", asy
 const av1 = { mimeType: "video/AV1", clockRate: 90000 }, vp8 = { mimeType: "video/VP8", clockRate: 90000 };
 const h264 = { mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1" };
 
-/** A screen its viewer shows, up to the offer that carries a better picture beside it. */
-async function offeredPicture() {
-  const context = setup(true), { add, send, transport } = context;
+/** A screen with its sound, shared under the automatic choice, and what drives its pair. */
+function sharedScreen() {
+  const context = setup(true), { send, transport } = context;
   vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [vp8, h264, av1] }) });
   const source = new MediaStream([track("video"), track("audio")]);
-  const publish = (shown = true) => transport.setOutgoing(new Map([["screen", {
-    kind: "screen" as const, stream: source, codec: automaticVideoCodecPreference("h264"), av1: shown,
+  const publish = (proved = true) => transport.setOutgoing(new Map([["screen", {
+    kind: "screen" as const, stream: source, codec: automaticVideoCodecPreference("h264"), av1: proved,
     profile: { resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 4_000_000, degradationPreference: "maintain-resolution" as const },
   }]]));
   /** The offer a Browser asks for once a sender is added or stopped. */
@@ -152,13 +152,46 @@ async function offeredPicture() {
   };
   const answer = (to: ChannelSignal, picture?: Av1PictureSignal) =>
     transport.signal({ exchangeId: to.exchangeId, description: { type: "answer", sdp: "answer" }, ...(picture && { picture }) });
+  return { ...context, publish, offer, answer };
+}
+
+/** A screen its viewer has proved, up to the offer that carries a better picture beside it. */
+async function offeredPicture() {
+  const context = sharedScreen(), { add, publish, offer, answer } = context;
   publish();
   answer(await offer());
   await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
   const offered = await offer();
-  return { ...context, publish, offer, answer, offered, picture: offered.picture!, candidate: add.mock.results[2].value,
+  return { ...context, offered, picture: offered.picture!, candidate: add.mock.results[2].value,
     flow: { flowId: "screen", streamId: add.mock.calls[0][1].streams![0].id }, better: { flowId: "screen", streamId: add.mock.calls[2][1].streams![0].id } };
 }
+
+test("a better picture that falls due while this side makes an offer goes whole with the next one", async () => {
+  const { add, send, transport, publish, offer, answer } = sharedScreen();
+  const pc = transport.pc as unknown as { createOffer(): Promise<RTCSessionDescriptionInit> };
+  try {
+    publish(false);
+    answer(await offer());
+    const immediate = pc.createOffer;
+    let finish = () => {};
+    pc.createOffer = vi.fn(() => new Promise<RTCSessionDescriptionInit>(resolve => { finish = () => resolve({ type: "offer", sdp: "offer" }); }));
+    const sent = send.mock.calls.length;
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(pc.createOffer).toHaveBeenCalled());
+    publish();
+    pc.createOffer = immediate;
+    finish();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    const first: ChannelSignal = send.mock.lastCall![0];
+    expect(first.picture).toBeUndefined();
+
+    answer(first);
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    const offered = await offer();
+    answer(offered, { ...offered.picture!, state: "accepted" });
+    await vi.waitFor(() => expect(add.mock.results[2].value.sender.track).not.toBeNull());
+  } finally { transport.close(); }
+});
 
 test("a viewer that shows a screen is offered AV1 beside it, and the screen moves to it once the viewer shows that", async () => {
   const { add, send, transport, answer, offered, picture, candidate, flow, better } = await offeredPicture();
