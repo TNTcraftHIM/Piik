@@ -31,6 +31,8 @@ Linux 可运行 `uname -m` 查看架构：
 | Linux `aarch64`（ARM64） | `piik-<revision>-linux-arm64-runtime.tar.gz` |
 | Windows x64 | `piik-<revision>-windows-amd64-runtime.zip` |
 
+在 Debian 或 Ubuntu 上，可用 [systemd 安装脚本](./service-management.zh-CN.md#systemd)将 Piik 安装为服务，并设置开机启动。
+
 Linux 解压后，在该目录运行：
 
 ```sh

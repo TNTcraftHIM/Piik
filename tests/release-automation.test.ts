@@ -175,6 +175,8 @@ describe("release automation", () => {
       git("tag", "v1.0.0");
       // The tag might belong to an unfinished draft: publication can resume.
       expect(plan()).toMatchObject({ version: "v1.0.0", publish: true });
+      commit("feat(deploy): add the standalone Server installer", "deploy/systemd/install.sh");
+      expect(plan()).toMatchObject({ version: "development", publish: false });
       const goTest = "internal/media/inputroute/relay_test.go";
       commit("test: cover input replies", goTest);
       expect(plan()).toMatchObject({ version: "development", publish: false });
@@ -232,7 +234,7 @@ describe("release automation", () => {
         "cmd/piik-app/piik.ico", "native/capture/windows/build.ps1", "public/guide.md",
         "licenses/NOTICE.md", "LICENSE", "package-lock.json", "go.mod",
         "scripts/check-go.mjs", "scripts/app-package-targets.mjs", ".github/workflows/repository-hygiene.yml",
-        "new-product-input.json"];
+        "deploy/systemd/piik.service.example", "new-product-input.json"];
       for (const path of inputs) {
         mkdirSync(dirname(join(root, path)), { recursive: true });
         writeFileSync(join(root, path), "Changed product input");
