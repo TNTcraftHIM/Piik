@@ -8,9 +8,10 @@ import { collectTrackConnectionMetrics, decodedVideoFrameSamples, type StatsAccu
 import { debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
-import { applyVideoCodecPreference, matchesVideoCodec, switchableCodecPreferences, normalizeVideoOfferSdp, type BrowserVideoCodec, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { applyVideoCodecPreference, av1CodecPreferences, matchesVideoCodec, switchableCodecPreferences, normalizeVideoOfferSdp, type BrowserVideoCodec, type BrowserVideoCodecPreference, type SenderVideoCodec } from "../webrtc/video-codec";
 import type { ChannelPublication, Av1PictureSignal, ChannelSignal } from "./protocol";
-import { DEFAULT_ROOM_VOICE_BITRATE } from "../../shared/core-limits";
+import { samePictureAttempt } from "./av1-picture-proof";
+import { DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
 import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
 import { BrowserEncodingOutput, supportsBrowserEncoding } from "../media/browser-encoding-output";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../media/browser-encoding-pool";
@@ -32,6 +33,8 @@ export interface OutgoingMedia {
   voiceBitrate?: number;
   paused?: boolean;
   codec?: BrowserVideoCodecPreference;
+  /** The viewer shows this flow's picture and its sharer left the format to the page: the pair may offer AV1 beside it. */
+  av1?: boolean;
 }
 
 interface SenderBinding {
@@ -43,6 +46,10 @@ interface SenderBinding {
   encoded?: BrowserEncodingOutput;
   pooled?: BrowserPooledSender | null;
   startup?: { controller: AbortController; observing: boolean };
+  /** A better picture's sender has its own stream and transceiver, outside the flow's slots. */
+  own?: { stream: MediaStream; transceiver: RTCRtpTransceiver };
+  /** The source this floor's viewer judged a better picture of, since it last began to show the flow. */
+  tried?: MediaStreamTrack;
 }
 
 interface OutgoingBinding {
@@ -57,6 +64,8 @@ interface OutgoingBinding {
   replacement?: MediaStreamTrack[];
   metrics?: Map<string, StatsAccumulator>;
   slots?: MediaSlots;
+  codec?: BrowserVideoCodecPreference;
+  av1?: boolean;
 }
 
 interface MediaSlot {
@@ -70,6 +79,19 @@ interface MediaSlots {
   key: string;
   stream: MediaStream;
   senders: MediaSlot[];
+}
+
+/** A better picture on trial beside a flow's floor: the sending twin of the receiver's remotePicture. */
+interface PictureTrial {
+  flowId: string;
+  owner: OutgoingBinding;
+  floor: SenderBinding;
+  candidate: SenderBinding;
+  /** What the latest offer said of it. The viewer's receipts name the same exchange. */
+  offered?: Av1PictureSignal;
+  accepted: boolean;
+  started: boolean;
+  deadline: ReturnType<typeof setTimeout>;
 }
 
 interface TransportOptions {
@@ -117,6 +139,7 @@ export class ChannelTransport {
   private readonly lifetime = new AbortController();
   private get closed(): boolean { return this.lifetime.signal.aborted; }
   private remotePicture?: Av1PictureSignal;
+  private trial?: PictureTrial;
   private established = false;
   private releaseDebug: () => void;
   private rooms = new Set<string>();
@@ -185,6 +208,7 @@ export class ChannelTransport {
         options.disconnected?.();
       } else if (this.pc.connectionState === "closed") options.input?.(null);
       options.connectionStateChanged?.();
+      this.reviewPicture();
     };
     this.pc.ondatachannel = ({ channel }) => {
       if (this.pc.connectionState === "failed") { channel.close(); return; }
@@ -414,12 +438,16 @@ export class ChannelTransport {
       for (const track of previous.stream.getTracks()) previous.stream.removeTrack(track);
       this.sending.delete(id);
     }
-    for (const [id, { kind, stream, profile, audioBitrate, codec, voiceBitrate, paused = false }] of streams) {
+    for (const [id, { kind, stream, profile, audioBitrate, codec, voiceBitrate, paused = false, av1 = false }] of streams) {
       let output = this.sending.get(id);
       if (!output) {
         output = { kind, stream: new MediaStream(), senders: [], failed: false, paused };
         this.sending.set(id, output);
       }
+      output.codec = codec;
+      output.av1 = av1;
+      // A judgement lasts while the viewer goes on showing the flow: what it shows again is judged anew.
+      if (!av1) for (const sender of output.senders) sender.tried = undefined;
       if (output.failed) continue;
       if (profile && (!output.profile || !videoQualitySettingsEqual(output.profile, profile))) {
         output.profile = profile;
@@ -530,6 +558,7 @@ export class ChannelTransport {
         return false;
       });
     }
+    this.reviewPicture();
     return released;
   }
 
@@ -539,6 +568,8 @@ export class ChannelTransport {
 
   /** The connection refused these senders. Their flow goes on with the rest while its main kind is still live, and fails otherwise. */
   private rejectSenders(id: string, output: OutgoingBinding, rejected: SenderBinding[], attempted = output.stream.getTracks()): void {
+    // A candidate has no life without its floor.
+    if (this.trial && rejected.includes(this.trial.floor) && !rejected.includes(this.trial.candidate)) rejected = [...rejected, this.trial.candidate];
     output.rejectedTracks = [...attempted];
     const kept = output.senders.filter(binding => !rejected.includes(binding));
     const main = output.kind === "screen" ? "video" : "audio";
@@ -682,26 +713,15 @@ export class ChannelTransport {
         active.sender.setStreams(owner.stream);
         this.enqueue(async () => {
           if (!this.ownsSender(id, owner, active)) return;
-          const track = video ? this.cloneVideo(id, owner, source) : source;
           try {
-            await waitForConnectionOperation(active.lifetime.signal, () => active.sender.replaceTrack(track));
-            if (!this.ownsSender(id, owner, active)) return;
-            if (video && track.readyState === "ended") throw new Error("Replacement video track ended");
-            this.commitSenderTrack(active.sender);
-            this.attachPool(id, owner, active);
-            active.encoded?.setPaused(owner.paused);
-            if (video && profile) await this.applyVideoProfile(id, owner, active, profile);
-            await this.applyPaused(id, owner, active);
             // Lease replacement may restore the old direction before the
             // Browser raises negotiationneeded; its manifest still changed.
-            this.offer();
+            if (await this.startSender(id, owner, active)) this.offer();
           } catch (error) {
             if (this.ownsSender(id, owner, active)) {
               this.rejectSenders(id, owner, [active]);
               console.warn("Channel media slot could not be rebound", { flowId: id }, error);
             }
-          } finally {
-            if (video && !this.ownsSender(id, owner, active)) stopSenderVideoTrack(track);
           }
         });
       } else if (binding.encoded) {
@@ -719,6 +739,111 @@ export class ChannelTransport {
       else if (video && !reused) stopSenderVideoTrack(track);
       throw error;
     }
+  }
+
+  /** Gives a negotiated sender its track, then the pool and the flow's present settings. False when the sender was retired meanwhile. */
+  private async startSender(id: string, owner: OutgoingBinding, binding: SenderBinding): Promise<boolean> {
+    const video = owner.kind === "screen" && binding.source.kind === "video";
+    const track = video ? this.cloneVideo(id, owner, binding.source) : binding.source;
+    try {
+      await waitForConnectionOperation(binding.lifetime.signal, () => binding.sender.replaceTrack(track));
+      if (!this.ownsSender(id, owner, binding)) return false;
+      if (video && track.readyState === "ended") throw new Error("Replacement video track ended");
+      this.commitSenderTrack(binding.sender);
+      this.attachPool(id, owner, binding);
+      binding.encoded?.setPaused(owner.paused);
+      if (video && owner.profile) await this.applyVideoProfile(id, owner, binding, owner.profile);
+      await this.applyPaused(id, owner, binding);
+      return true;
+    } finally {
+      if (video && !this.ownsSender(id, owner, binding)) stopSenderVideoTrack(track);
+    }
+  }
+
+  /** Ends a trial its flow no longer allows, then offers one where a viewer shows a floor not yet judged. One trial a pair. */
+  private reviewPicture(): void {
+    if (this.closed) return;
+    const connected = this.pc.connectionState === "connected";
+    if (this.trial && !(connected && this.trial.owner.av1)) this.endTrial(this.trial, false);
+    if (this.trial || !connected || this.pendingOffer || this.pc.signalingState !== "stable" || this.options.canReceiveVideoLayers) return;
+    for (const [id, owner] of this.sending) {
+      const floor = owner.senders.find(binding => binding.source.kind === "video");
+      if (!owner.av1 || owner.failed || owner.replacement || !owner.profile || !owner.codec || !floor || floor.own || !floor.codecSelection
+        || floor.tried === floor.source || !this.stableSenders?.has(floor.sender)) continue;
+      const codecs = av1CodecPreferences(owner.codec.primary);
+      if (codecs) this.offerPicture(id, owner, floor, codecs);
+      return;
+    }
+  }
+
+  private offerPicture(id: string, owner: OutgoingBinding, floor: SenderBinding, codecs: RTCRtpCodec[]): void {
+    // One judgement a source: a refusal, a failure or the wait's end leaves this mark, and a trial the sender withdraws clears it.
+    floor.tried = floor.source;
+    const encodings = screenShareEncodings(owner.profile!, floor.source.getSettings(), 1, 1);
+    delete encodings[0].rid;
+    Object.assign(encodings[0], { codec: codecs[0] });
+    const stream = new MediaStream();
+    let transceiver: RTCRtpTransceiver | undefined;
+    try {
+      // It carries no track, so sends nothing, until the viewer accepts it.
+      transceiver = this.pc.addTransceiver("video", { direction: "sendonly", streams: [stream], sendEncodings: encodings });
+      transceiver.setCodecPreferences(codecs);
+      const sender = transceiver.sender;
+      const actual = sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }>;
+      if (actual.length !== 1 || !actual[0].codec || !matchesVideoCodec(actual[0].codec, "av1")) throw new Error("video_codec_unsupported");
+      const candidate: SenderBinding = { sender, source: floor.source, codecSelection: true, lifetime: new AbortController(), own: { stream, transceiver } };
+      if (this.options.videoPool && supportsBrowserEncoding()) candidate.encoded = new BrowserEncodingOutput(sender, () => {
+        if (this.trial?.candidate === candidate) this.endTrial(this.trial, true);
+        else if (this.ownsSender(id, owner, candidate)) this.failOutput(id, owner);
+      }, { flowId: id });
+      owner.senders.push(candidate);
+      this.trial = { flowId: id, owner, floor, candidate, accepted: false, started: false,
+        deadline: setTimeout(() => { if (this.trial?.candidate === candidate) this.endTrial(this.trial, true); }, SCREEN_PREPARE_MS) };
+    } catch (error) {
+      transceiver?.stop();
+      console.warn("Channel AV1 picture could not be offered", { flowId: id }, error);
+    }
+  }
+
+  /** The answer to the offer that carried the trial: the viewer took it, or the trial is over. */
+  private pictureAnswered(payload: ChannelSignal): void {
+    const trial = this.trial;
+    if (!trial?.offered || trial.offered.exchangeId !== payload.exchangeId) return;
+    const { flowId: id, owner, candidate } = trial, receipt = payload.picture;
+    if (receipt?.state !== "accepted" || !samePictureAttempt(trial.offered, receipt) || !this.stableSenders?.has(candidate.sender)
+      || !candidate.sender.getParameters().codecs.some(codec => matchesVideoCodec(codec, "av1"))) { this.endTrial(trial, true); return; }
+    trial.accepted = true;
+    if (trial.started) return;
+    trial.started = true;
+    this.enqueue(async () => {
+      if (this.trial !== trial) return;
+      try { await this.startSender(id, owner, candidate); }
+      catch (error) {
+        console.warn("Channel AV1 picture could not start", { flowId: id }, error);
+        this.endTrial(trial, true);
+      }
+    });
+  }
+
+  /** The viewer's word on the picture it accepted: shown, so it becomes the flow's video and the floor retires, or failed. */
+  private pictureReceipt(receipt: Av1PictureSignal): void {
+    const trial = this.trial;
+    if (!trial?.offered || !samePictureAttempt(trial.offered, receipt) || (receipt.state !== "presented" && receipt.state !== "failed")) return;
+    if (receipt.state === "failed" || !trial.accepted) { this.endTrial(trial, true); return; }
+    clearTimeout(trial.deadline);
+    this.trial = undefined;
+    // Sound stays on the flow's first stream, and the flow now names both.
+    trial.owner.senders = trial.owner.senders.filter(binding => binding !== trial.floor);
+    this.removeSender(trial.floor);
+    this.offer();
+  }
+
+  /** Withdraws the candidate. A trial the viewer judged or that ran out its wait is spent; one the sender withdraws may be offered again. */
+  private endTrial(trial: PictureTrial, spent: boolean): void {
+    if (this.trial !== trial) return;
+    if (!spent) trial.floor.tried = undefined;
+    trial.owner.senders = trial.owner.senders.filter(binding => binding !== trial.candidate);
+    this.removeSender(trial.candidate);
   }
 
   /** Pool handoffs use the same queue as SDP, without turning a failed handoff into a pair failure. */
@@ -886,16 +1011,18 @@ export class ChannelTransport {
     });
   }
 
-  configureVideoCodec(id: string, family: BrowserVideoCodec): Promise<SenderCodecOutcome[]> {
+  configureVideoCodec(id: string, family: BrowserVideoCodec, automatic = false): Promise<SenderCodecOutcome[]> {
     const owner = this.sending.get(id);
     if (!owner) return Promise.resolve([]);
     return Promise.all(owner.senders.filter(binding => binding.source.kind === "video").map(async (binding): Promise<SenderCodecOutcome> => {
       if (!binding.codecSelection) return "refused";
+      // An automatic choice returns to the better picture this viewer already proved.
+      const target: SenderVideoCodec = automatic && binding.own ? "av1" : family;
       const apply = () => this.senderOperation(async (): Promise<SenderCodecOutcome> =>
-        this.ownsSender(id, owner, binding) ? changeSenderCodec(binding.sender, family, binding.lifetime.signal) : "unavailable");
+        this.ownsSender(id, owner, binding) ? changeSenderCodec(binding.sender, target, binding.lifetime.signal) : "unavailable");
       if (!binding.pooled) return apply();
       try {
-        if (!binding.sender.getParameters().codecs.some(codec => matchesVideoCodec(codec, family))) return "not-negotiated";
+        if (!binding.sender.getParameters().codecs.some(codec => matchesVideoCodec(codec, target))) return "not-negotiated";
         return await binding.pooled.changeCodec(apply);
       } catch {
         return "unavailable";
@@ -916,7 +1043,12 @@ export class ChannelTransport {
   }
 
   private removeSender(binding: SenderBinding): void {
-    const { sender, encoded, pooled } = binding;
+    const { sender, encoded, pooled, own } = binding;
+    // A trial lives while both its senders do, and whoever retires its floor retires the candidate with it.
+    if (this.trial && (this.trial.floor === binding || this.trial.candidate === binding)) {
+      clearTimeout(this.trial.deadline);
+      this.trial = undefined;
+    }
     binding.startup?.controller.abort();
     binding.lifetime.abort();
     encoded?.setPaused(true);
@@ -926,7 +1058,11 @@ export class ChannelTransport {
     if (sender.track !== binding.source && sender.track !== encoded?.track) stopSenderVideoTrack(sender.track);
     this.stableSenders?.delete(sender);
     this.pendingOffer?.senders.delete(sender);
-    if (!this.closed && this.pc.getSenders().includes(sender)) this.pc.removeTrack(sender);
+    if (own) {
+      // Its encoded stream and its m-line are its own: stopping the transceiver frees the m-line for a later one.
+      encoded?.dispose();
+      if (!this.closed) own.transceiver.stop();
+    } else if (!this.closed && this.pc.getSenders().includes(sender)) this.pc.removeTrack(sender);
   }
 
   private retryOffer(): void {
@@ -1050,6 +1186,7 @@ export class ChannelTransport {
           if (sdp) this.replayCandidates?.(sdp, true);
         }
         if (description.type === "offer" || description.type === "answer") this.pendingOffer = null;
+        if (description.type === "answer") this.pictureAnswered(payload);
         if (oldPicture && (oldPicture.streamId !== picture?.streamId || oldPicture.exchangeId !== picture?.exchangeId)) {
           this.remotePicture = undefined;
           this.options.pictureRemoved?.(oldPicture, remoteIds.get(oldPicture.streamId) === oldPicture.flowId);
@@ -1081,7 +1218,12 @@ export class ChannelTransport {
           }
           if (!this.closed) { this.confirmSenders(senders); this.sendDescription(senders, tracks, payload.exchangeId!, accepted); }
           this.offerChangedTracks(tracks);
+          // The viewer drops a picture it prepared when an exchange of its own completes, so the trial is offered anew.
+          if (this.trial?.offered) this.offer();
         } else this.offerChangedTracks(offered!.payload.tracks!);
+        this.reviewPicture();
+      } else if (payload.picture) {
+        this.pictureReceipt(payload.picture);
       } else if (payload.candidate && !this.ignoreOffer) {
         if (this.pc.remoteDescription) await this.addCandidate(payload.candidate);
         else if (this.candidates.length < 128) this.candidates.push(payload.candidate);
@@ -1117,17 +1259,20 @@ export class ChannelTransport {
   }
 
   private replayDescription(payload: ChannelSignal, completed = false): void {
-    // SDP completes its original exchange; only current flow bindings may travel with it.
-    this.options.send({ ...payload, tracks: payload.tracks?.filter(track => {
-      const output = this.sending.get(track.flowId);
-      return output && !output.failed && output.stream.id === track.streamId;
-    }) });
+    // SDP completes its original exchange; only current flow bindings, and a trial still on, may travel with it.
+    const current = this.outgoingTracks(), { picture, ...exchange } = payload;
+    this.options.send({ ...exchange, ...(picture && (picture.state !== "offered" || picture === this.trial?.offered) && { picture }),
+      tracks: payload.tracks?.filter(track => current.some(value => value.flowId === track.flowId && value.streamId === track.streamId)) });
     if (payload.description?.sdp) this.replayCandidates?.(payload.description.sdp, completed);
   }
 
+  /** A flow names its stream, and a better picture's stream once that picture is its video. */
   private outgoingTracks(): NonNullable<ChannelSignal["tracks"]> {
-    return [...this.sending].filter(([, output]) => !output.failed)
-      .map(([flowId, { stream }]) => ({ flowId, streamId: stream.id }));
+    return [...this.sending].filter(([, output]) => !output.failed).flatMap(([flowId, output]) => {
+      const streams = new Set(output.senders.filter(binding => binding !== this.trial?.candidate).map(binding => binding.own?.stream ?? output.stream));
+      if (!streams.size) streams.add(output.stream);
+      return [...streams].map(stream => ({ flowId, streamId: stream.id }));
+    });
   }
 
   private offerChangedTracks(tracks: NonNullable<ChannelSignal["tracks"]>): void {
@@ -1139,6 +1284,12 @@ export class ChannelTransport {
   private sendDescription(senders: Map<RTCRtpSender, MediaStreamTrack | null>, tracks: NonNullable<ChannelSignal["tracks"]>, exchangeId: string = crypto.randomUUID(), picture?: Av1PictureSignal): void {
     const description = this.pc.localDescription;
     if (!description || (description.type !== "offer" && description.type !== "answer")) return;
+    const trial = description.type === "offer" ? this.trial : undefined;
+    // Each offer that carries the candidate opens a new exchange for it: the viewer keys its proof to that.
+    if (trial?.candidate.own!.transceiver.mid) {
+      trial.accepted = false;
+      picture = trial.offered = { flowId: trial.flowId, streamId: trial.candidate.own!.stream.id, exchangeId, state: "offered" };
+    }
     const payload = { exchangeId, ...(picture && {picture}), description: { type: description.type, sdp: description.sdp }, tracks };
     if (description.type === "offer") this.pendingOffer = { payload, senders };
     else if (description.type === "answer") this.answer = payload;

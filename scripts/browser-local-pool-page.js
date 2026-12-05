@@ -158,7 +158,7 @@ async function pair(role) {
 function screenMedia(profile) {
     return { kind: 'screen', stream: new MediaStream([rawSource, ...(audioTrack ? [audioTrack] : [])]),
         profile, audioBitrate: profile.maxAudioBitrate, paused: !rawSource.enabled,
-        codec: { primary: codec.toLowerCase(), vp8Fallback: false } };
+        codec: { primary: codec.toLowerCase(), vp8Fallback: false, automatic: false } };
 }
 
 async function connect(edge) {

@@ -10287,7 +10287,7 @@ test("a Browser codec edit reports a refused output without undoing a sibling's 
     media.setLocal("screen", remoteStream("source", [remoteTrack("video")]));
     media.update("a", state);
     await expect(media.configureLocalCodec("screen", codec)).rejects.toThrow("capture_codec_not_negotiated");
-    expect(apply.mock.calls).toEqual([["first-flow", "vp8"], ["other-flow", "vp8"]]);
+    expect(apply.mock.calls).toEqual([["first-flow", "vp8", false], ["other-flow", "vp8", false]]);
     expect(RoomPeerConnection.instances.every(pc => !pc.close.mock.calls.length)).toBe(true);
     expect(sent.some(command => command.type === "flow_state" && command.state === "failed")).toBe(false);
     apply.mockResolvedValue(["applied"]);

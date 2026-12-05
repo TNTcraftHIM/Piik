@@ -1,13 +1,17 @@
 import { afterEach, expect, test, vi } from "vitest";
+import type { Av1PictureSignal, ChannelSignal } from "../src/client/channel/protocol";
 import { ChannelTransport } from "../src/client/channel/transport";
+import { automaticVideoCodecPreference } from "../src/client/webrtc/video-codec";
+import { SCREEN_PREPARE_MS } from "../src/shared/core-limits";
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function track(kind: "audio" | "video"): MediaStreamTrack {
-  return { kind, readyState: "live", clone: () => track(kind), stop: vi.fn() } as unknown as MediaStreamTrack;
+  return { kind, readyState: "live", clone: () => track(kind), stop: vi.fn(), getSettings: () => ({}) } as unknown as MediaStreamTrack;
 }
 
-function setup() {
+/** A connection that negotiates what it is asked: a sender reads back its encodings and every codec the page knows. */
+function setup(offers = false) {
   vi.stubGlobal("MediaStream", class {
     readonly id = crypto.randomUUID();
     constructor(private tracks: MediaStreamTrack[] = []) {}
@@ -15,12 +19,20 @@ function setup() {
     addTrack(track: MediaStreamTrack) { this.tracks.push(track); }
     removeTrack(track: MediaStreamTrack) { this.tracks = this.tracks.filter(current => current !== track); }
   });
-  const add = vi.fn((track: MediaStreamTrack, init: RTCRtpTransceiverInit) => ({
-    sender: { track, setStreams() {}, async replaceTrack(next: MediaStreamTrack) { this.track = next; }, stream: init.streams![0], getParameters: () => ({ encodings: [] }) },
-    receiver: { track: { kind: track.kind } }, currentDirection: "sendrecv", setCodecPreferences: vi.fn(),
-  }));
+  const add = vi.fn((media: MediaStreamTrack | "video", init: RTCRtpTransceiverInit) => {
+    let encodings = init.sendEncodings ?? [];
+    const stop = vi.fn();
+    return {
+      sender: { track: typeof media === "string" ? null : media, setStreams() {}, async replaceTrack(next: MediaStreamTrack) { this.track = next; }, stream: init.streams![0],
+        getParameters: () => ({ encodings: encodings.map(encoding => ({ ...encoding })), codecs: globalThis.RTCRtpSender?.getCapabilities("video")?.codecs ?? [] }),
+        async setParameters(next: RTCRtpSendParameters) { encodings = next.encodings; } },
+      receiver: { track: { kind: typeof media === "string" ? media : media.kind } }, mid: null as string | null, setCodecPreferences: vi.fn(), stop,
+      get currentDirection() { return stop.mock.calls.length ? "stopped" : init.direction; },
+    };
+  });
   vi.stubGlobal("RTCPeerConnection", class extends EventTarget {
     signalingState = "stable";
+    connectionState = "connected";
     localDescription?: RTCSessionDescriptionInit;
     addTransceiver = add;
     getTransceivers() { return add.mock.results.map(result => result.value); }
@@ -29,8 +41,14 @@ function setup() {
     removeTrack(sender: { track: MediaStreamTrack | null }) { sender.track = null; }
     async setRemoteDescription() {}
     async createAnswer() { return { type: "answer", sdp: "answer" }; }
-    async setLocalDescription(value: RTCSessionDescriptionInit) { this.localDescription = value; }
-    async createOffer() { throw new DOMException("local offer refused", "OperationError"); }
+    async setLocalDescription(value: RTCSessionDescriptionInit) {
+      this.localDescription = value;
+      if (value.type === "offer") this.getTransceivers().forEach((transceiver, index) => { transceiver.mid ??= String(index); });
+    }
+    async createOffer() {
+      if (!offers) throw new DOMException("local offer refused", "OperationError");
+      return { type: "offer", sdp: "offer" };
+    }
     close() {}
   });
   const send = vi.fn(), failed = vi.fn(), outgoingFailed = vi.fn();
@@ -103,11 +121,94 @@ test("manual H264 with no local FMTP uses the existing single-family offer", asy
   vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [vp8, h264] }) });
   try {
     transport.setOutgoing(new Map([["screen", {
-      kind: "screen", stream: new MediaStream([track("video")]), codec: { primary: "h264", vp8Fallback: false },
+      kind: "screen", stream: new MediaStream([track("video")]), codec: { primary: "h264", vp8Fallback: false, automatic: false },
     }]]));
     expect(add).toHaveBeenCalledOnce();
     expect(add.mock.results[0].value.setCodecPreferences).toHaveBeenCalledWith([h264]);
     expect(outgoingFailed).not.toHaveBeenCalled();
     expect(await transport.configureVideoCodec("screen", "vp8")).toEqual(["refused"]);
+  } finally { transport.close(); }
+});
+
+const av1 = { mimeType: "video/AV1", clockRate: 90000 }, vp8 = { mimeType: "video/VP8", clockRate: 90000 };
+const h264 = { mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1" };
+
+/** A screen its viewer shows, up to the offer that carries a better picture beside it. */
+async function offeredPicture() {
+  const context = setup(true), { add, send, transport } = context;
+  vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [vp8, h264, av1] }) });
+  const source = new MediaStream([track("video"), track("audio")]);
+  const publish = (shown = true) => transport.setOutgoing(new Map([["screen", {
+    kind: "screen" as const, stream: source, codec: automaticVideoCodecPreference("h264"), av1: shown,
+    profile: { resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 4_000_000, degradationPreference: "maintain-resolution" as const },
+  }]]));
+  /** The offer a Browser asks for once a sender is added or stopped. */
+  const offer = async (): Promise<ChannelSignal> => {
+    const sent = send.mock.calls.length;
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    return send.mock.lastCall![0];
+  };
+  const answer = (to: ChannelSignal, picture?: Av1PictureSignal) =>
+    transport.signal({ exchangeId: to.exchangeId, description: { type: "answer", sdp: "answer" }, ...(picture && { picture }) });
+  publish();
+  answer(await offer());
+  await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+  const offered = await offer();
+  return { ...context, publish, offer, answer, offered, picture: offered.picture!, candidate: add.mock.results[2].value,
+    flow: { flowId: "screen", streamId: add.mock.calls[0][1].streams![0].id }, better: { flowId: "screen", streamId: add.mock.calls[2][1].streams![0].id } };
+}
+
+test("a viewer that shows a screen is offered AV1 beside it, and the screen moves to it once the viewer shows that", async () => {
+  const { add, send, transport, answer, offered, picture, candidate, flow, better } = await offeredPicture();
+  try {
+    expect(add.mock.calls[2]).toEqual(["video", expect.objectContaining({ direction: "sendonly", sendEncodings: [expect.objectContaining({ codec: av1 })] })]);
+    expect(candidate.setCodecPreferences).toHaveBeenCalledWith([av1, h264, vp8]);
+    expect(offered).toMatchObject({ picture: { ...better, exchangeId: offered.exchangeId, state: "offered" }, tracks: [flow] });
+    expect(candidate.sender.track).toBeNull();
+
+    answer(offered, { ...picture, state: "accepted" });
+    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    const sent = send.mock.calls.length;
+    transport.signal({ picture: { ...picture, state: "presented" } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+
+    // Sound stays where it was, so the screen now names both streams, and the first picture's sender is released.
+    const moved: ChannelSignal = send.mock.lastCall![0];
+    expect(moved.picture).toBeUndefined();
+    expect(moved.tracks).toHaveLength(2);
+    expect(moved.tracks).toEqual(expect.arrayContaining([flow, better]));
+    expect(add.mock.results[0].value.sender.track).toBeNull();
+    expect(candidate.stop).not.toHaveBeenCalled();
+  } finally { transport.close(); }
+});
+
+// The candidate is withdrawn and the screen stays as it was. A source the viewer judged, or that ran out its wait,
+// is not offered again; one the sharer's side withdrew is.
+test.each([
+  ["an answer that does not accept it", false],
+  ["the viewer's failure", false],
+  ["the end of its wait", false],
+  ["a viewer that no longer shows the screen", true],
+] as const)("a better picture ends with %s", async (ending, again) => {
+  vi.useFakeTimers();
+  const { transport, publish, offer, answer, offered, picture, candidate, flow } = await offeredPicture();
+  try {
+    if (ending === "an answer that does not accept it") answer(offered);
+    else {
+      answer(offered, { ...picture, state: "accepted" });
+      await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+      if (ending === "the viewer's failure") transport.signal({ picture: { ...picture, state: "failed" } });
+      else if (ending === "the end of its wait") vi.advanceTimersByTime(SCREEN_PREPARE_MS);
+      else publish(false);
+    }
+    await vi.waitFor(() => expect(candidate.stop).toHaveBeenCalledOnce());
+    const withdrawn = await offer();
+    expect(withdrawn).toMatchObject({ tracks: [flow] });
+    expect(withdrawn.picture).toBeUndefined();
+
+    answer(withdrawn);
+    publish();
+    expect((await offer()).picture?.state).toBe(again ? "offered" : undefined);
   } finally { transport.close(); }
 });

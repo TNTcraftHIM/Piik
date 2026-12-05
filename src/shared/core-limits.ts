@@ -23,6 +23,8 @@ export const MESSAGE_MENTION_LIMIT = 64;
 export const MAX_WATCH_URL_BYTES = 4096;
 export const MAX_WATCH_RATE = 16;
 export const INTERACTION_INTERVAL_MS = 800;
+/** How long a screen picture may take to be prepared and shown. */
+export const SCREEN_PREPARE_MS = 20_000;
 export const INPUT_FRAME_BYTES = 8192;
 export const REMOTE_INPUT_COMMAND_BYTES = 4096;
 export const REMOTE_TEXT_BYTES = 2048;
