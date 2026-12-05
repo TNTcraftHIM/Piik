@@ -1,5 +1,5 @@
 import { playbackOutput } from "../media/playback-output";
-import { checkFeedbackDuration, feedbackClipBytes, type FeedbackClip } from "./feedback-clip";
+import { feedbackClipBytes, type FeedbackClip } from "./feedback-clip";
 
 export type FeedbackCue = "message" | "throw";
 export type FeedbackClips = Partial<Record<FeedbackCue, FeedbackClip>>;
@@ -107,7 +107,6 @@ export class FeedbackAudio {
       entry.ready = (async () => {
         try {
           const buffer = await context.decodeAudioData(feedbackClipBytes(clip));
-          checkFeedbackDuration(buffer);
           if (this.context === context && this.decoded.get(cue) === entry) entry.buffer = buffer;
         } catch { /* Invalid or unsupported saved audio never queues a notification. */ }
       })();

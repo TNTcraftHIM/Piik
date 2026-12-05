@@ -151,9 +151,10 @@ If viewers hear their own voices, [check where the echo comes from](./troublesho
 
 ## Playback controls
 
-**More options → Playback device** selects where Piik plays videos, room voice
-and notification sounds on the current page. Embedded website players and
-separate webpage windows use the system playback device.
+Open **Sound settings** next to your name. **Playback device** selects where
+Piik plays videos, room voice and notification sounds on the current page.
+Embedded website players and separate webpage windows use the system playback
+device.
 If only the default device appears, allow microphone access for this page and
 refresh the device list. Browsers can restrict device discovery until permission
 is granted.
