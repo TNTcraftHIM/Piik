@@ -214,7 +214,12 @@ test.each([
   } finally { transport.close(); }
 });
 
-test("a viewer keeps the better picture it prepared across an exchange of its own", async () => {
+// The sender's answer to the viewer's own exchange says nothing of a picture still on trial. It ends one only by
+// naming the picture's stream as the flow's, which is how a move reaches a viewer whose offer came first.
+test.each([
+  ["the sender's next offer withdraws it", false],
+  ["the sender's answer names it the flow's", true],
+] as const)("a viewer keeps the better picture it prepared across an exchange of its own, until %s", async (_, moved) => {
   const pictureRemoved = vi.fn();
   const { add, send, transport } = setup(true, { picture: () => true, pictureRemoved });
   const stream = new MediaStream([track("video")]), flow = { flowId: "screen", streamId: "first" };
@@ -230,20 +235,27 @@ test("a viewer keeps the better picture it prepared across an exchange of its ow
     transport.resync();
     await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(sent));
   };
+  /** An exchange the viewer begins, answered with what the sender's flow names. */
+  const own = async (tracks: NonNullable<ChannelSignal["tracks"]>) => {
+    const sent = send.mock.calls.length;
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    transport.signal({ exchangeId: send.mock.lastCall![0].exchangeId, description: { type: "answer", sdp: "answer" }, tracks });
+    await settled();
+  };
   try {
     transport.signal({ exchangeId: "offered", description: { type: "offer", sdp: "offer" }, tracks: [flow], picture: offered });
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ picture: { ...offered, state: "accepted" } })));
 
     transport.setOutgoing(new Map([["voice", { kind: "voice", stream: new MediaStream([track("audio")]) }]]));
-    const sent = send.mock.calls.length;
-    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
-    transport.signal({ exchangeId: send.mock.lastCall![0].exchangeId, description: { type: "answer", sdp: "answer" }, tracks: [flow] });
-    await settled();
+    await own([flow]);
     expect(pictureRemoved).not.toHaveBeenCalled();
 
-    transport.signal({ exchangeId: "withdrawn", description: { type: "offer", sdp: "offer" }, tracks: [flow] });
-    await settled();
-    expect(pictureRemoved.mock.calls).toEqual([[offered, false]]);
+    if (moved) await own([flow, { flowId: "screen", streamId: stream.id }]);
+    else {
+      transport.signal({ exchangeId: "withdrawn", description: { type: "offer", sdp: "offer" }, tracks: [flow] });
+      await settled();
+    }
+    expect(pictureRemoved.mock.calls).toEqual([[offered, moved]]);
   } finally { transport.close(); }
 });

@@ -1187,10 +1187,12 @@ export class ChannelTransport {
         }
         if (description.type === "offer" || description.type === "answer") this.pendingOffer = null;
         if (description.type === "answer") this.pictureAnswered(payload);
-        // Only the sender's offers speak of its picture. An answer to this side's own exchange says nothing of it.
-        if (description.type === "offer" && oldPicture && (oldPicture.streamId !== picture?.streamId || oldPicture.exchangeId !== picture?.exchangeId)) {
+        // The sender's offers speak of its picture. Its answer to this side's own exchange can only say that the picture is now the flow's.
+        const promoted = !!oldPicture && remoteIds.get(oldPicture.streamId) === oldPicture.flowId;
+        if (oldPicture && (description.type === "answer" ? promoted
+          : oldPicture.streamId !== picture?.streamId || oldPicture.exchangeId !== picture?.exchangeId)) {
           this.remotePicture = undefined;
-          this.options.pictureRemoved?.(oldPicture, remoteIds.get(oldPicture.streamId) === oldPicture.flowId);
+          this.options.pictureRemoved?.(oldPicture, promoted);
         }
         for (const [streamId, stream] of this.receiving) {
           const flowId = this.remoteIds.get(streamId);
