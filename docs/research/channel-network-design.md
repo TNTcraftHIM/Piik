@@ -685,11 +685,14 @@ media input. Stream ownership includes the actual object as well as its signaled
 The combined physical graph may contain cycles while each forwarding plan
 remains acyclic and each publication has one committed input at a receiver.
 
-Reusable Browser media transceivers retain bidirectional intent, including outputs
-with encoding declarations. Removing an outgoing source must leave the carrier
-able to receive its replacement; the standard
-[track-removal semantics](https://www.w3.org/TR/webrtc/#dom-rtcpeerconnection-removetrack)
-preserve reception from `sendrecv`, while `sendonly` becomes `inactive`.
+Each Browser output binding owns a send-only transceiver. Ending the binding
+releases its encoding-pool reference and stops that media section through normal
+negotiation, while the physical connection, incoming media and sibling outputs
+remain. A replacement source within the same live binding keeps its sender.
+Old sender, stream and encoded-output objects are not pooled across leases.
+[Transceiver retirement](https://www.w3.org/TR/webrtc/#dom-rtcrtptransceiver-stop)
+Native separately removes an ended output's SSRC registration and can reuse its
+media section after the answer, retaining any independently admitted reception.
 
 Reuse is conditional on the same domain, compatible peer/session/authority
 identity and capacity, so unrelated domains never share a transport.

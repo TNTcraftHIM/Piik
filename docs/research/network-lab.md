@@ -426,8 +426,11 @@ C received 640×360 directly instead of the relay's 480×270 or 320×180. B kept
 its original flow and about 120 frames in both arms. These results held whether
 all of A's outgoing connections shared the 260-kbit/s queue or only A→B used it.
 The shortcut removed one re-encoding generation and changed the network path;
-the experiment does not separate their contributions. B recovered without a
-switch too, so it supplies no rule for rejecting C to protect B.
+the experiment does not separate their contributions. Later controls found
+missing congestion feedback on the reused Browser relay connection. These
+affected runs are not a calibration of healthy relay cost or Auto capacity.
+B recovered without a switch too, so they supply no rule for rejecting C to
+protect B.
 
 The switches committed after 6.222 and 6.301 seconds. C had decoded the new
 input after 211 and 289 ms, then waited another 6.006 and 6.007 seconds for the
@@ -444,6 +447,27 @@ qualify about four seconds earlier in one recorded control, but that does not
 establish readiness for its whole branch or the effect of releasing the old
 path earlier. These results justify retaining the current protection, not a
 claim that its duration is optimal.
+
+### Congestion feedback after media retirement
+
+Chrome 156.0.8078.80 reproduced the failure with two ordinary PeerConnections,
+without Piik, relaying or a traffic shaper. After removing VP8 and negotiating,
+the old media section retained its SSRCs while the receiver became inactive.
+New H264 RTP continued to arrive with transport sequence numbers, and RR/XR
+continued, but TWCC stopped. Stopping only the old transceiver and completing
+negotiation restored TWCC after 244 ms and the estimate rose from 98.7 kbit/s
+to 5.48 Mbit/s. The new media/RTX SSRCs, track, selected ICE path, DTLS and
+data channel did not change.
+
+The Browser correction gives each output its own send-only section and stops
+it when that binding ends. Production Chrome-to-Chrome and Chrome-to-Native
+controls retained simultaneous reverse media and SCTP, retired a separate
+sibling stream and decoded the new H264 picture at 640×360 with matching TWCC.
+A normal same-publication switch continued presenting its new input after the
+old relay output retired. Native-to-Chrome already removed the old SSRCs and
+reused its media section without losing feedback; its retirement was unchanged.
+These controls do not identify the separate field report of Native 16-kbit/s
+allocation or establish every browser engine's behavior.
 
 ### Native Desired Capacity
 

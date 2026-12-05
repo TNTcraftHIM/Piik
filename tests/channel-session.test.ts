@@ -7508,7 +7508,7 @@ test("authoritative sender pause retains tracks, layer choices and independent r
   } finally { transport.close(); }
 });
 
-test("screen audio waits for negotiated encodings and updates bitrate and pause when its sender is reused", async () => {
+test("screen audio waits for negotiated encodings and applies fresh bitrate and pause after retirement", async () => {
   RoomPeerConnection.instances = [];
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -7536,14 +7536,16 @@ test("screen audio waits for negotiated encodings and updates bitrate and pause 
     expect(sender.track).toBeNull();
     const replacement = remoteTrack("audio");
     transport.setOutgoing(new Map([["next-screen", { kind: "screen", stream: remoteStream("next", [replacement]), audioBitrate: 96_000 }]]));
+    const successor = pc.senders[0];
+    expect(successor).not.toBe(sender);
     await vi.waitFor(() => {
-      expect(sender.track).toBe(replacement);
-      expect(sender.getParameters().encodings[0]).toMatchObject({ maxBitrate: 96_000, active: true });
+      expect(successor.track).toBe(replacement);
+      expect(successor.getParameters().encodings[0].maxBitrate).toBe(96_000);
+      expect(successor.getParameters().encodings[0].active).not.toBe(false);
     });
-    expect(pc.getSenders()).toHaveLength(1);
-    expect(pc.getSenders()[0]).toBe(sender);
+    expect(pc.getTransceivers()[0].direction).toBe("stopped");
     expect(warning).not.toHaveBeenCalled();
-    expect(pc.senders).toEqual([sender]);
+    expect(pc.senders).toEqual([successor]);
   } finally { transport.close(); }
 });
 
@@ -8331,7 +8333,10 @@ class RoomPeerConnection extends EventTarget {
     const transceiver = { sender, receiver: { track: remoteTrack(track.kind as "audio" | "video"),
       getStats: async () => new Map() as RTCStatsReport } as RTCRtpReceiver, direction: "sendrecv" as RTCRtpTransceiverDirection,
       get currentDirection() { return this.direction; }, setCodecPreferences: vi.fn(),
-      stop() { this.direction = "stopped"; } };
+      stop: () => {
+        transceiver.direction = "stopped";
+        this.removeTrack(sender);
+      } };
     this.transceivers.push(transceiver);
     return sender;
   }
@@ -10020,14 +10025,14 @@ test("a relay updates senders when audio joins and leaves the same remote screen
     expect(binding.getTracks()).toEqual([]);
     await receiveScreen(fixture, stream);
     await vi.waitFor(() => expect(downstream.senders).toHaveLength(1));
-    expect(downstream.senders[0].stream).toBe(binding);
+    expect(downstream.senders[0]).not.toBe(videoSender);
     state.pairs[1].outgoing = [{ id: "renewed-screen-downstream", publicationId: "screen", selected: true, inputFlowId: "screen-flow" }];
     media.update("a", state);
     await vi.waitFor(() => expect(downstream.senders.map(sender => sender.track)).toEqual([lastClone(video)]));
-    expect(downstream.senders[0]).toBe(videoSender);
-    expect(downstream.senders[0].stream).toBe(binding);
-    expect(binding.getTracks()).toEqual([video]);
-    expect(downstream.getTransceivers()).toHaveLength(2); // Video plus the retired source-audio slot.
+    expect(downstream.senders[0]).not.toBe(videoSender);
+    expect(downstream.senders[0].stream.getTracks()).toEqual([video]);
+    expect(binding.getTracks()).toEqual([]);
+    expect(downstream.getTransceivers().filter(tx => tx.direction !== "stopped")).toHaveLength(1);
     expect(video.stop).not.toHaveBeenCalled(); expect(audio.stop).not.toHaveBeenCalled();
     expect(downstream.close).not.toHaveBeenCalled();
   } finally { media.reset(); session.close(); }
@@ -10268,7 +10273,7 @@ test("pooled carriers retain the logical source and pending offer across replace
     expect(sender.track).toBe(restored);
     expect(restored.stop).not.toHaveBeenCalled();
     expect(pool.members[2].handle.dispose).toHaveBeenCalledOnce();
-    expect(pool.carriers[1].stop).not.toHaveBeenCalled(); // Physical encoded pipe retires with the PC.
+    expect(pool.carriers[1].stop).toHaveBeenCalledOnce();
     expect(failed).not.toHaveBeenCalled();
     expect(warning).toHaveBeenCalled();
     expect(first.stop).not.toHaveBeenCalled(); expect(next.stop).not.toHaveBeenCalled(); expect(voice.stop).not.toHaveBeenCalled();
@@ -10276,7 +10281,7 @@ test("pooled carriers retain the logical source and pending offer across replace
   for (const track of [...pool.clones, ...pool.carriers]) expect(track.stop).toHaveBeenCalled();
 });
 
-test("a relay flow reacquires a live encoded output after its idle sender pipe fails", async () => {
+test("a relay flow retires its encoded output and reacquires a fresh one", async () => {
   RoomPeerConnection.instances = [];
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const pool = channelEncodingFixture(), videoPool = new BrowserEncodingPool(), source = pool.source();
@@ -10291,7 +10296,6 @@ test("a relay flow reacquires a live encoded output after its idle sender pipe f
     project(true);
     const [first, sibling] = pool.members;
     project(false);
-    pool.pipes[0].error(new Error("idle encoder pipe failed"));
     await vi.waitFor(() => expect(first.encoded.track.stop).toHaveBeenCalled());
     project(true);
     await vi.waitFor(() => expect(pool.members).toHaveLength(3));
@@ -10332,12 +10336,12 @@ test.each(["carrier", "source"])("retiring an in-flight %s releases its pending 
     outputs.set("first", output); // A new binding with the same public flow key.
     transport.setOutgoing(outputs);
     expect(retiring.handle.dispose).toHaveBeenCalledOnce();
-    expect(retiring.encoded.track.stop).not.toHaveBeenCalled();
+    expect(retiring.encoded.track.stop).toHaveBeenCalledOnce();
     await expect(pending).resolves.toBe(operation === "source");
     await vi.waitFor(() => expect(pc.senders).toHaveLength(2));
     const successor = pc.senders.find(value => value !== sibling)!;
-    expect(successor).toBe(sender);
-    expect(pool.members[2].encoded).toBe(retiring.encoded);
+    expect(successor).not.toBe(sender);
+    expect(pool.members[2].encoded).not.toBe(retiring.encoded);
     if (operation === "carrier") await expect(healthy.configure()).resolves.toBe(true);
     await retiring.requestKey(); retiring.fatal();
     expect(pc.senders).toEqual([sibling, successor]);
@@ -10388,12 +10392,14 @@ test("source tracks replace serially on the existing physical pair, senders and 
     media.update("a", state);
     state.pairs[0].outgoing = [{ id: "cancelled-rebind", publicationId: "screen", selected: true, inputFlowId: null }];
     media.update("a", state);
-    media.reset(); // A queued slot rebind cannot acquire a clone after immediate close.
-    expect(finalVideo.clone).toHaveBeenCalledTimes(clones);
+    const fresh = lastClone(finalVideo);
+    expect(finalVideo.clone).toHaveBeenCalledTimes(clones + 1);
+    media.reset();
+    expect(fresh.stop).toHaveBeenCalledOnce();
   } finally { media.reset(); session.close(); }
 });
 
-test.each(["replacement", "slot reuse"])("reports a video clone that ended before %s attached it", async mode => {
+test("reports a video clone that ended during source replacement", async () => {
   RoomPeerConnection.instances = [];
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const outgoingFailed = vi.fn();
@@ -10404,7 +10410,6 @@ test.each(["replacement", "slot reuse"])("reports a video clone that ended befor
   try {
     transport.setOutgoing(outputs(first));
     const sender = RoomPeerConnection.instances[0].senders[0], previous = sender.track;
-    if (mode === "slot reuse") transport.setOutgoing(new Map());
     vi.spyOn(sender, "replaceTrack").mockImplementationOnce(async track => {
       Object.assign(track!, { readyState: "ended" });
       sender.track = track;
@@ -10664,7 +10669,7 @@ test.each(["new", "source", "audio", "ended"])("sender rejection retires only it
     media.update("a", state);
     await vi.waitFor(() => expect(pc.senders.map(sender => sender.track)).toEqual(expect.arrayContaining([kept, following, lastClone(video), rejectedAudio])));
     expect(pc.senders).toHaveLength(4);
-    expect(pc.senders.find(sender => sender.track === lastClone(video))?.stream).toBe(failedBinding);
+    expect(pc.senders.find(sender => sender.track === lastClone(video))?.stream).not.toBe(failedBinding);
     expect(sent.some(command => command.type === "link_state" && command.state === "failed")).toBe(false);
     expect(pc.close).not.toHaveBeenCalled();
     for (const track of [oldVideo, video, rejectedAudio, kept, following]) expect(track.stop).not.toHaveBeenCalled();
@@ -11206,14 +11211,13 @@ test.each(["flow", "pair", "attach"])("cross-pair retirement permits one compani
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(install).toHaveBeenCalledOnce();
 
-    const companion = pc.getTransceivers().find(transceiver => transceiver.receiver.track.kind === "audio")!.sender;
-    const add = vi.spyOn(companion, "replaceTrack");
-    if (mode === "attach") add.mockRejectedValueOnce(new DOMException("audio still unavailable", "OperationError"));
+    const add = vi.spyOn(pc, "addTransceiver");
+    if (mode === "attach") add.mockImplementationOnce(() => { throw new DOMException("audio still unavailable", "OperationError"); });
     if (mode === "pair") state.pairs.pop(); else state.pairs[1].outgoing.shift();
     media.update("a", state);
     await exchange("pair", pc, false);
     expect(add).toHaveBeenCalledOnce();
-    expect(add).toHaveBeenLastCalledWith(audio);
+    expect(add).toHaveBeenLastCalledWith(audio, expect.objectContaining({ direction: "sendonly" }));
     expect(other.senders.some(sender => sender.track === voices[0]) && mode !== "pair").toBe(false);
     expect(other.close).toHaveBeenCalledTimes(mode === "pair" ? 1 : 0);
     if (mode === "attach") {
@@ -11524,7 +11528,7 @@ test.each(["offer", "answer"])("resync recovers a lost %s on the same transport 
     const offer = structuredClone(sent[0].shift()!);
     const track = remoteTrack("audio");
     const received = remoteStream(offer.tracks![0].streamId, [track]);
-    // The reused transceiver emits its track only when the original SDP first arrives.
+    // The original transceiver emits its track when that SDP first arrives.
     remoteB.mockImplementationOnce(async description => {
       await RoomPeerConnection.prototype.setRemoteDescription.call(pcB, description);
       pcB.receivers = [{ track } as RTCRtpReceiver];
@@ -11560,10 +11564,18 @@ test.each(["offer", "answer"])("resync recovers a lost %s on the same transport 
     a.signal(answer);
     await vi.waitFor(() => expect(sent[0].some(signal => signal.description?.type === "offer" && signal.exchangeId !== offer.exchangeId)).toBe(true));
     const replacement = sent[0].find(signal => signal.description?.type === "offer" && signal.exchangeId !== offer.exchangeId)!;
-    expect(replacement.tracks).toEqual([{ flowId: "replacement-flow", streamId: offer.tracks![0].streamId }]);
+    expect(replacement.tracks).toEqual([{ flowId: "replacement-flow", streamId: expect.any(String) }]);
+    expect(replacement.tracks![0].streamId).not.toBe(offer.tracks![0].streamId);
+    const nextTrack = remoteTrack("audio");
+    const next = remoteStream(replacement.tracks![0].streamId, [nextTrack]);
+    remoteB.mockImplementationOnce(async description => {
+      await RoomPeerConnection.prototype.setRemoteDescription.call(pcB, description);
+      pcB.receivers = [{ track: nextTrack } as RTCRtpReceiver];
+      pcB.ontrack?.({ streams: [next] });
+    });
     b.signal(replacement);
     await vi.waitFor(() => expect(sent[1].some(signal => signal.description?.type === "answer" && signal.exchangeId === replacement.exchangeId)).toBe(true));
-    expect(receive[1]).toHaveBeenLastCalledWith("replacement-flow", received);
+    expect(receive[1]).toHaveBeenLastCalledWith("replacement-flow", next);
     a.signal(sent[1].find(signal => signal.exchangeId === replacement.exchangeId)!);
     await vi.waitFor(() => expect(pcA.signalingState).toBe("stable"));
     a.signal(answer);
