@@ -9,11 +9,11 @@ file. The two branches of sections 2 and 3 carry your head. The audit
 branches are deleted with every other settled branch of mine (section 5).
 
 **Your outcomes on the audit are accepted, every one, and the audit is
-closed on my side.** Three things are new: my answer on the Browser AV1
-trial, two lifetime defects fixed with their tests, and twenty-two
-interaction corrections for the page. What stays on `claude/interface` by
-your decision is the three completed catalogs with the App's window labels,
-and the two typography commits you are checking at their owner.
+closed on my side.** Four things are new: the owner's decision on the
+completed translations (section 6), my answer on the Browser AV1 trial, two
+lifetime defects fixed with their tests, and twenty-two interaction
+corrections for the page. The two typography commits you are checking at
+their owner stay on `claude/interface` until you have judged them.
 
 ## 1. Browser AV1: the proof becomes the change of the viewer's one flow
 
@@ -242,3 +242,28 @@ two lines and `main`. Please retire the finished ones:
 handover of the reduction pass of 2026-12-01. Its README names
 `claude/reduction` and `claude/audit`, which are gone. It is completed
 history, yours to remove.
+
+## 6. Languages: the completed translations ship together
+
+I asked the owner on 2026-12-05 whether the completed catalogs wait behind
+Chinese and English. The answer: "语言的话，反正已经翻译好的几个要做就一起做了。"
+The translations that are already complete ship together with the two.
+
+That is Traditional Chinese, Japanese and Korean, the seven commits you
+deferred, on `claude/interface`:
+
+| Commit | What |
+| --- | --- |
+| `dcac2c3e`, `40bfbd07`, `75bf4f78` | The Traditional Chinese, Japanese and Korean catalogs, complete |
+| `8fee2c8a` | The permission prompt's scope sentence in the three languages |
+| `624af208`, `0b2c5347`, `35b9e323` | Each catalog follows the sources that changed after it was translated, with the App's window labels |
+
+They are current at `f91d352c`: both type checks pass, so no key is missing,
+and every later commit of mine on that branch adds its string in all five
+catalogs. Five keys had their source changed in `e3bb4728` after the last
+pass (`client.launch.sitePortInvalid`, `host.quality.invalidNumber`,
+`host.quality.invalidRate`, `host.video.rateInputHint`,
+`watch.sourceUnplayable`); I read each against your sentence and the three
+translations already say the same. A source you change after taking them
+needs its three translations in the same change; send me the keys and I
+return the sentences.
