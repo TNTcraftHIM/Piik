@@ -766,9 +766,10 @@ export class ChannelTransport {
       binding.encoded?.setPaused(owner.paused);
       if (video && owner.profile) await this.applyVideoProfile(id, owner, binding, owner.profile);
       await this.applyPaused(id, owner, binding);
-      return true;
+      return this.ownsSender(id, owner, binding);
     } finally {
-      if (video && !this.ownsSender(id, owner, binding)) stopSenderVideoTrack(track);
+      // The copy is the sender's once the sender carries it: whoever retires the sender stops it. Until then it is released here.
+      if (video && (binding.sender.track !== track || !this.ownsSender(id, owner, binding))) stopSenderVideoTrack(track);
     }
   }
 

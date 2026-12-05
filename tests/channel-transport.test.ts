@@ -153,7 +153,7 @@ function sharedScreen() {
   };
   const answer = (to: ChannelSignal, picture?: Av1PictureSignal) =>
     transport.signal({ exchangeId: to.exchangeId, description: { type: "answer", sdp: "answer" }, ...(picture && { picture }) });
-  return { ...context, publish, offer, answer };
+  return { ...context, source, publish, offer, answer };
 }
 
 /** A screen its viewer has proved, up to the offer that carries a better picture beside it. */
@@ -249,6 +249,18 @@ test.each([
     publish();
     if (again) await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
     expect((await offer()).picture?.state).toBe(again ? "offered" : undefined);
+  } finally { transport.close(); }
+});
+
+test("a better picture whose sender cannot take the picture is withdrawn, and the copy made for it is released", async () => {
+  const { transport, source, answer, offered, picture, candidate } = await offeredPicture();
+  const copy = vi.spyOn(source.getVideoTracks()[0], "clone");
+  candidate.sender.replaceTrack = async () => { throw new DOMException("refused", "InvalidModificationError"); };
+  try {
+    answer(offered, { ...picture, state: "accepted" });
+    await vi.waitFor(() => expect(candidate.stop).toHaveBeenCalledOnce());
+    expect(copy).toHaveBeenCalledOnce();
+    expect(copy.mock.results[0].value.stop).toHaveBeenCalled();
   } finally { transport.close(); }
 });
 
