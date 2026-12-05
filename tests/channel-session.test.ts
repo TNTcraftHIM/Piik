@@ -14,6 +14,7 @@ import { zh } from "../src/client/locales/zh";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { ChannelConversation } from "../src/client/channel/conversation";
 import { useChannel } from "../src/client/channel/use-channel";
+import { useClientNavigationTarget } from "../src/client/channel/client-navigation";
 import { ChannelSession } from "../src/client/channel/session";
 import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
 import { FeedbackAudio } from "../src/client/channel/feedback-audio";
@@ -1104,7 +1105,7 @@ test("opening the site creates identity before independently applying a room inv
     expect(entry).toMatchObject({ roomId: "first", inviteKey: "room-key" });
     socket.receive({ type: "reply", requestId: entry.requestId, result: { type: "error", code: "room_access_required" } });
     await vi.waitFor(() => expect(session.getSnapshot().pending.has("enter:first")).toBe(false));
-    expect(session.getSnapshot()).toMatchObject({ connection: "connected", sessionId: "endpoint", error: "room_access_required" });
+    expect(session.getSnapshot()).toMatchObject({ connection: "connected", sessionId: "endpoint", error: null });
     location.hash = "room=second&invite=good-key";
     const entering = session.acceptInvitation();
     const next = socket.sent.findLast(command => command.type === "enter_room")!;
@@ -1183,6 +1184,39 @@ test("password submission leaves admission feedback with the room form", async (
   } finally { session.close(); }
 });
 
+test.each(["refused", "refused-without-history", "busy"] as const)("only a retryable invitation is sent after Welcome (%s)", async outcome => {
+  const { session, socket } = await setup(1000, false, "");
+  const final = outcome !== "busy";
+  try {
+    if (outcome === "refused-without-history") vi.mocked(history.replaceState).mockImplementation(() => { throw new DOMException("History unavailable", "SecurityError"); });
+    location.hash = "room=first&invite=initial";
+    const code = final ? "room_access_required" : "room_busy";
+    const refused = expect(session.acceptInvitation()).rejects.toThrow(code);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "error", code } });
+    await refused;
+    expect(session.getSnapshot().refusedInvitation).toBe(final ? "first" : undefined);
+    expect(session.getSnapshot().error).toBe(final ? null : code);
+    expect(location.hash).toBe(outcome === "refused" ? "#room=first" : "#room=first&invite=initial");
+    const state = session.getSnapshot().state!;
+    socket.close();
+    session.reconnect();
+    const resumed = ChannelSocket.current;
+    await resumed.onopen?.();
+    resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    expect(resumed.sent.some(command => command.type === "enter_room")).toBe(!final);
+    if (final) {
+      location.hash = "room=first&invite=new";
+      const following = session.acceptInvitation();
+      void following.catch(() => {});
+      const command = resumed.sent.at(-1)!;
+      expect(command).toMatchObject({ type: "enter_room", roomId: "first", inviteKey: "new" });
+      expect(session.getSnapshot().refusedInvitation).toBeUndefined();
+      resumed.receive({ type: "reply", requestId: command.requestId, result: { type: "done" } });
+      await following;
+    }
+  } finally { session.close(); }
+});
+
 test("an old invitation rejection leaves the new room's admission feedback intact", async () => {
   const { session, socket } = await setup(1000, false, "");
   try {
@@ -1197,6 +1231,7 @@ test("an old invitation rejection leaves the new room's admission feedback intac
     socket.receive({ type: "reply", requestId: first.requestId, result: { type: "error", code: "room_access_required" } });
     await failure;
     expect(session.getSnapshot().error).toBeNull();
+    expect(session.getSnapshot().refusedInvitation).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -2245,6 +2280,46 @@ test.each(["friend", "self"])("Browser watching stays available while the connec
   } finally { session.close(); }
 });
 
+test.each(["resume", "replacement", "cancel"] as const)("a verified App approval during reconnect follows its site session (%s)", async mode => {
+  const { session, socket } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  const approval = { service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" };
+  const controller = new AbortController();
+  const settled = vi.fn();
+  try {
+    socket.close();
+    const connecting = session.activateApp(approval, controller.signal).then(() => settled("connected"), settled);
+    await Promise.resolve();
+    expect(settled).not.toHaveBeenCalled();
+    expect(ChannelSocket.current).toBe(socket);
+    if (mode === "cancel") {
+      controller.abort();
+      await connecting;
+      expect(settled).toHaveBeenCalledWith(expect.objectContaining({ name: "AbortError" }));
+      expect(ChannelSocket.current).toBe(socket);
+      return;
+    }
+    session.reconnect();
+    const resumed = ChannelSocket.current;
+    await resumed.onopen?.();
+    const sessionId = mode === "resume" ? "endpoint" : "replacement";
+    if (mode === "replacement") state.sessions = state.sessions.map(peer => peer.id === "endpoint" ? { ...peer, id: sessionId } : peer);
+    resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
+    if (mode === "resume") {
+      await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(resumed));
+      const app = ChannelSocket.current;
+      await app.onopen?.();
+      app.receive({ id: app.sent.at(-1)!.id, result: null });
+      await connecting;
+      expect(settled).toHaveBeenCalledExactlyOnceWith("connected");
+    } else {
+      await connecting;
+      expect(settled).toHaveBeenCalledWith(expect.objectContaining({ name: "AbortError" }));
+      expect(ChannelSocket.current).toBe(resumed);
+    }
+  } finally { controller.abort(); session.close(); }
+});
+
 test.each(["replacement", "resume"])("a retained watch re-associates an App endpoint after its current admission becomes ready (%s)", async mode => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const diagnostic = vi.spyOn(browserDiagnostics, "debugEvent");
@@ -2647,10 +2722,24 @@ test("voice microphone permission denial keeps listen-only available and reports
     expect(getUserMedia).toHaveBeenCalledOnce();
     expect(session.getSnapshot().error).toBeNull();
     await expect(session.setMuted("first", false)).rejects.toThrow("voice_microphone_permission_denied");
-    expect(session.getSnapshot().error).toBe("voice_microphone_permission_denied");
+    expect(session.getSnapshot().error).toBeNull();
     expect(session.getSnapshot().state?.voice[0]).toMatchObject({ muted: true, deafened: false });
     expect(contexts[1].close).toHaveBeenCalledOnce();
     expect(socket.sent.some(command => command.type === "publish")).toBe(false);
+  } finally { session.close(); }
+});
+
+test("a failed person-started voice unmute preserves the page error", async () => {
+  const { session, socket } = await setup(3, false);
+  microphoneMixer([]);
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn().mockRejectedValue(new DOMException("", "NotAllowedError")) } });
+  try {
+    const listening = session.joinVoice("first", true);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    await listening;
+    socket.receive({ type: "error", code: "storage_failed" });
+    await expect(session.setMuted("first", false)).rejects.toThrow("voice_microphone_permission_denied");
+    expect(session.getSnapshot().error).toBe("storage_failed");
   } finally { session.close(); }
 });
 
@@ -2784,7 +2873,7 @@ test("mute and leave supersede a pending unmute without activating a late microp
     expect(controls.microphoneDisabled).toBe(false);
     await session.setDeafened("first", true);
     expect(socket.sent.at(-1)).toMatchObject({ type: "voice", joined: true, muted: true, deafened: true });
-    expect(controls.toggle("microphone")).toBe(true);
+    await controls.toggle("microphone");
     expect(session.getSnapshot().state?.voice[0].muted).toBe(true);
     await session.leaveVoice("first");
     expect(session.getSnapshot().state?.voice).toEqual([]);
@@ -7428,6 +7517,16 @@ test("screen audio waits for negotiated encodings and updates bitrate and pause 
   } finally { transport.close(); }
 });
 
+test("a history read a person starts answers its failure to its caller, not to the page", async () => {
+  const { session, peer } = await setup();
+  try {
+    const rejected = expect(session.loadLatestHistory("first")).rejects.toThrow("request_timeout");
+    peer.reply(await peer.next(), { type: "error", code: "request_timeout" });
+    await rejected;
+    expect(session.getSnapshot().error).toBeNull();
+  } finally { session.close(); }
+});
+
 test("a failed peer history read preserves messages and permits a complete retry", async () => {
   const { session, peer } = await setup();
   try {
@@ -8873,7 +8972,8 @@ async function receiveScreen(fixture: Awaited<ReturnType<typeof screenFixture>>,
   fixture.pc.ontrack?.({ streams: [stream] });
 }
 
-test("an AV1 trial can start on a bound floor and retains its sound only while promoted", async () => {
+test.each(["promoted", "withdrawn", "failed-before-shown", "failed-after-shown"] as const)(
+  "a Native AV1 picture keeps the flow's source audio (%s)", async outcome => {
   const fixture = await screenFixture();
   const { media, session, state, pc, sent } = fixture;
   const format = { mimeType: "video/AV1", clockRate: 90000, payloadType: 45 };
@@ -8929,11 +9029,50 @@ test("an AV1 trial can start on a bound floor and retains its sound only while p
     expect(receipts()).toHaveLength(0);
     media.screenPresentation(binding.flowId, floor, "shown");
     expect(receipts()).toHaveLength(0);
+    if (outcome === "withdrawn" || outcome === "failed-before-shown") {
+      if (outcome === "failed-before-shown") {
+        media.screenPresentation(binding.flowId, trial, "failed");
+        expect(trial.getAudioTracks()).toEqual([]);
+        expect(sent).toContainEqual(expect.objectContaining({ type: "signal",
+          payload: { picture: { ...binding, state: "failed" } } }));
+      }
+      media.signal("pair", { exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "withdrawn" },
+        tracks: [{ flowId: binding.flowId, streamId: floor.id }] });
+      await vi.waitFor(() => expect(pc.remoteDescription?.sdp).toBe("withdrawn"));
+      expect(receipts()).toHaveLength(0);
+      expect(trial.getAudioTracks()).toEqual([]);
+      expect(inputs()?.find(input => input.selected)?.stream).toBe(floor);
+      expect(floor.getAudioTracks()).toEqual([sound]);
+      expect(sound.stop).not.toHaveBeenCalled();
+      release(decodedReport(1));
+      await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({
+        type: "flow_state", flowId: binding.flowId, state: "decoded",
+      })));
+      return;
+    }
     media.screenPresentation(binding.flowId, trial, "shown");
     expect(receipts()).toEqual([expect.objectContaining({ payload: { picture: { ...binding, state: "presented" } } })]);
 
+    if (outcome === "failed-after-shown") {
+      media.screenPresentation(binding.flowId, trial, "failed");
+      expect(inputs()?.find(input => input.selected)?.stream).toBe(floor);
+      expect(floor.getAudioTracks()).toEqual([sound]);
+      // An answer to the Browser's own offer can arrive before Native announces its promotion.
+      const start = sent.length;
+      pc.onnegotiationneeded?.();
+      const exchange = await vi.waitFor(() => {
+        const [id] = sent.slice(start).flatMap(cmd => cmd.type === "signal"
+          && cmd.payload.description?.type === "offer" ? [cmd.payload.exchangeId] : []);
+        expect(id).toBeDefined();
+        return id!;
+      });
+      media.signal("pair", { exchangeId: exchange, description: { type: "answer", sdp: "floor-still-mapped" },
+        tracks: [{ flowId: binding.flowId, streamId: floor.id }] });
+      await vi.waitFor(() => expect(pc.remoteDescription?.sdp).toBe("floor-still-mapped"));
+    }
+    // Native retains the audio output on its original stream when it commits the new video.
     media.signal("pair", { exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "promoted" },
-      tracks: [{ flowId: binding.flowId, streamId: trial.id }] });
+      tracks: [floor, trial].map(stream => ({ flowId: binding.flowId, streamId: stream.id })) });
     const replacement = remoteTrack("audio");
     const replaceAudio = (previous: MediaStreamTrack, next: MediaStreamTrack) => {
       floor.removeTrack(previous);
@@ -8941,6 +9080,8 @@ test("an AV1 trial can start on a bound floor and retains its sound only while p
       floor.dispatchEvent(new Event("addtrack"));
     };
     await vi.waitFor(() => expect(pc.remoteDescription?.sdp).toBe("promoted"));
+    expect(inputs()?.find(input => input.selected)?.stream).toBe(trial);
+    expect(trial.getAudioTracks()).toEqual([sound]);
     replaceAudio(sound, replacement);
     expect(trial.getAudioTracks()).toEqual([replacement]);
 
@@ -12840,14 +12981,14 @@ async function startBackupActivities({ session, socket, state }: Awaited<ReturnT
   return activities;
 }
 
-async function mountRestorePage(initial: ChannelSession) {
+async function mountRestorePage(initial: ChannelSession, usePage?: () => void) {
   const view = Object.assign(new EventTarget(), { HTMLIFrameElement: class {}, location, localStorage });
   const doc = Object.assign(new EventTarget(), { nodeType: 9, defaultView: view, activeElement: null });
   vi.stubGlobal("window", Object.assign(view, { document: doc }));
   vi.stubGlobal("document", doc);
   const root = createRoot(Object.assign(new EventTarget(), { nodeType: 1, tagName: "DIV", ownerDocument: doc }) as unknown as HTMLElement);
   let channel!: ChannelController;
-  function Page() { channel = useChannel(initial); return null; }
+  function Page() { usePage?.(); channel = useChannel(initial); return null; }
   await act(async () => { root.render(createElement(Page)); });
   return {
     get channel() { return channel; },
@@ -12857,6 +12998,51 @@ async function mountRestorePage(initial: ChannelSession) {
     close: () => act(async () => { root.unmount(); }),
   };
 }
+
+test.each(["admitted", "refused", "history-failed", "address-moved"] as const)("a persisted page retains only a usable App invitation after a session closes (%s)", async result => {
+  let retireInvitation: (room: string, key: string) => void;
+  class PageSession extends ChannelSession {
+    constructor() { super(undefined, (room, key) => retireInvitation(room, key)); }
+  }
+  const { session, socket } = await setup(1000, false, "", true, ["first", "second"], "saved", PageSession);
+  if (result === "history-failed") vi.mocked(history.replaceState).mockImplementation(() => { throw new DOMException("History unavailable", "SecurityError"); });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  location.hash = "room=first&invite=fixture";
+  let target = "";
+  const page = await mountRestorePage(session, () => {
+    const navigation = useClientNavigationTarget("first");
+    target = navigation.targetURL;
+    retireInvitation = navigation.retireInvitation;
+  });
+  try {
+    expect(new URLSearchParams(new URL(target).hash.slice(1)).get("invite")).toBe("fixture");
+    const state = session.getSnapshot().state!;
+    await act(async () => {
+      const entering = session.acceptInvitation();
+      if (result === "address-moved") history.replaceState(history.state, "", "/#room=second");
+      const completion = result === "admitted" ? expect(entering).resolves.toBe("first") : expect(entering).rejects.toThrow("room_access_required");
+      socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: result === "admitted"
+        ? { type: "done" } : { type: "error", code: "room_access_required" } });
+      await completion;
+    });
+    expect(location.hash).toBe(result === "history-failed" ? "#room=first&invite=fixture" : result === "address-moved" ? "#room=second" : "#room=first");
+    if (result === "address-moved") expect(session.getSnapshot().refusedInvitation).toBeUndefined();
+    const expected = result === "admitted" ? "fixture" : null;
+    expect(new URLSearchParams(new URL(target).hash.slice(1)).get("invite")).toBe(expected);
+    await act(async () => { page.hide(); });
+    expect(session.getSnapshot().connection).toBe("closed");
+    expect(session.getSnapshot().refusedInvitation).toBeUndefined();
+    await act(async () => {
+      page.show();
+      const resumed = ChannelSocket.current;
+      await resumed.onopen?.();
+      resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+      expect(resumed.sent.some(command => command.type === "enter_room")).toBe(false);
+    });
+    expect(session.getSnapshot().connection).toBe("connected");
+    expect(new URLSearchParams(new URL(target).hash.slice(1)).get("invite")).toBe(expected);
+  } finally { await page.close(); }
+});
 
 test("domain backup uses its actual service owner and validates kind before retiring the current session", async () => {
   const { session, socket } = await setup();
@@ -16640,7 +16826,11 @@ test.each(["source", "candidate", "ready", "cancel", "retired", "update"] as con
       player.activate(send);
       await expect(player.publish(true)).rejects.toThrow("offline");
       expect(player.error).toBe("watch_update_failed");
-      await session.resumeWatch("owned");
+      const retry = session.resumeWatch("owned");
+      expect(session.getSnapshot().pending.has("watch-retry:owned")).toBe(true);
+      expect(session.getSnapshot().pending.has("stop:owned")).toBe(false);
+      await retry;
+      expect(session.getSnapshot().pending.has("watch-retry:owned")).toBe(false);
       expect(send).toHaveBeenCalledTimes(2);
       expect(player.error).toBeNull();
       expect(incumbentVideo.src).toBe("https://fixture.test/local.mp4");

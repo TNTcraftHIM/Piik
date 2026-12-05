@@ -4,6 +4,8 @@ import { Tooltip } from "../../components/living/Tooltip";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { VoiceListeningButton, VoiceMicrophoneButton } from "../../room-voice/VoiceAudioButtons";
 import { useVoiceLevels } from "../../room-voice/use-voice-levels";
+import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
+import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useCopy } from "../../ui/copy";
 import type { ChannelSnapshot } from "../protocol";
 import type { ChannelController } from "../types";
@@ -99,6 +101,7 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
   toolsHome?: (element: HTMLElement | null) => void; others?: ReactNode;
 }) {
   const id = useId();
+  const { error, run } = useSettingsAction(true, JSON.stringify([channel.state?.channel.id, channel.sessionId, roomId]));
   return <div className="c3-voice-room-row" role="group" aria-labelledby={showRoomInfo ? id : undefined} aria-label={showRoomInfo ? undefined : name}
     data-current={current || undefined} data-direct={direct || undefined}>
     {showRoomInfo && <div className="c3-voice-room-info">
@@ -113,16 +116,18 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
     {others}
     <div className="c3-voice-room-actions">
       {(activity || toolsHome) && <div className="c3-voice-audio-controls lr-embedded-actions">
-        {activity && <VoiceRoomAudioControls channel={channel} activity={activity} visible={visible} labelled={labelled} shortcuts={shortcuts} />}
+        {activity && <VoiceRoomAudioControls run={run} channel={channel} activity={activity} visible={visible} labelled={labelled} shortcuts={shortcuts} />}
         {toolsHome && <span ref={toolsHome} className="c3-voice-tools-home" />}
       </div>}
       <Btn icon="door" cap={labelled ? "voice.leave.short" : undefined} title="voice.leave" hint="hint-voice-leave" size="compact" quiet
         onClick={() => { void channel.leaveVoice(roomId).catch(() => {}); }} />
     </div>
+    <ChannelSettingsError error={error} />
   </div>;
 }
 
-function VoiceRoomAudioControls({ channel, activity, visible, labelled, shortcuts }: {
+function VoiceRoomAudioControls({ channel, activity, visible, labelled, shortcuts, run }: {
+  run: SettingsAction;
   channel: ChannelController; activity: VoiceActivity; visible: boolean; labelled: boolean; shortcuts?: Shortcuts;
 }) {
   const { roomId, sessionId, muted, deafened } = activity;
@@ -134,8 +139,8 @@ function VoiceRoomAudioControls({ channel, activity, visible, labelled, shortcut
   return <>
       <VoiceMicrophoneButton cap={labelled ? "host.device.microphone" : undefined} active={!muted} level={level} disabled={microphoneDisabled} cancelPending={microphonePending} className="is-tonal c3-voice-mic"
         keyShortcuts={voiceShortcutAria(microphone ?? null)} shortcutLabel={microphone && shortcuts ? voiceShortcutLabel(microphone, shortcuts.mac) : undefined}
-        onClick={() => toggle("microphone")} />
+        onClick={() => { void run(() => toggle("microphone")); }} />
       <VoiceListeningButton cap={labelled ? "voice.listening.short" : undefined} deafened={deafened} className="is-tonal c3-voice-listening" keyShortcuts={voiceShortcutAria(listening ?? null)}
-        shortcutLabel={listening && shortcuts ? voiceShortcutLabel(listening, shortcuts.mac) : undefined} onClick={() => toggle("listening")} />
+        shortcutLabel={listening && shortcuts ? voiceShortcutLabel(listening, shortcuts.mac) : undefined} onClick={() => { void run(() => toggle("listening")); }} />
   </>;
 }

@@ -14,12 +14,10 @@ export function resolveVoiceDockControls(channel: Pick<ChannelController, "state
 export function resolveRoomVoiceControls(channel: RoomVoiceChannel, activity: ChannelSnapshot["voice"][number]) {
   const microphonePending = activity.muted && channel.voiceMicrophonePending(activity.roomId);
   const microphoneDisabled = activity.muted && !microphonePending && !channel.canUnmute(activity.roomId);
-  const toggle = (action: VoiceToggleAction): boolean => {
+  const toggle = (action: VoiceToggleAction) => {
     const { roomId, muted, deafened } = activity;
-    if (action === "microphone" && microphoneDisabled) return false;
-    const operation = action === "microphone" ? channel.setMuted(roomId, microphonePending || !muted) : channel.setDeafened(roomId, !deafened);
-    void operation.catch(() => {});
-    return true;
+    if (action === "microphone" && microphoneDisabled) return Promise.resolve();
+    return action === "microphone" ? channel.setMuted(roomId, microphonePending || !muted) : channel.setDeafened(roomId, !deafened);
   };
   return { microphoneDisabled, microphonePending, toggle };
 }

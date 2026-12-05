@@ -6,22 +6,24 @@ import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import { ChannelIdentityImageInput } from "./ChannelIdentity";
 import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
+import type { ChannelView } from "../types";
 import type { ProfileUpdate } from "../protocol";
 import { MAX_USER_NAME_UNITS } from "../../../shared/core-limits";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import "./channel-profile-editor.css";
 
-export function ChannelProfileEditor({ name, displayName, caption, avatar, color, disabled, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle }: {
+export function ChannelProfileEditor({ name, displayName, caption, avatar, color, connection, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle }: {
   userId: string; siteId?: string; askUnnamedMemberName: boolean; triggerStyle: "name" | "pawn";
   displayName: string; caption?: string;
-  name: string; avatar: string | null; color: string; disabled: boolean; profileReady: boolean; busy: boolean;
+  name: string; avatar: string | null; color: string; connection: ChannelView["connection"]; profileReady: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>;
 }) {
   const { t } = useCopy();
   const trigger = useRef<HTMLButtonElement>(null);
   const dismissed = useRef(false);
   const [open, setOpen] = useState<"edit" | "prompt" | null>(null);
+  const disabled = connection !== "connected";
   const editable = !disabled && profileReady && !busy;
   const identityKey = siteId ? JSON.stringify([siteId, userId]) : null;
   const canPrompt = askUnnamedMemberName && editable && !name;
@@ -59,14 +61,14 @@ export function ChannelProfileEditor({ name, displayName, caption, avatar, color
         </button>
       </Tooltip>
     </span>
-    {open && <ProfileDialog prompt={open === "prompt"} name={name} avatar={avatar} color={color} editable={editable}
+    {open && <ProfileDialog connection={connection} prompt={open === "prompt"} name={name} avatar={avatar} color={color} editable={editable}
       waiting={!disabled && !profileReady} busy={busy} onSave={onSave} onClose={close}
       onSaved={unnamed => { if (askUnnamedMemberName && unnamed) dismissPrompt(); setOpen(null); }} />}
   </>;
 }
 
-function ProfileDialog({ prompt, name, avatar, color, editable, waiting, busy, onSave, onSaved, onClose }: {
-  prompt: boolean; name: string; avatar: string | null; color: string; editable: boolean; waiting: boolean; busy: boolean;
+function ProfileDialog({ connection, prompt, name, avatar, color, editable, waiting, busy, onSave, onSaved, onClose }: {
+  connection: ChannelView["connection"]; prompt: boolean; name: string; avatar: string | null; color: string; editable: boolean; waiting: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>; onSaved(unnamed: boolean): void; onClose(): void;
 }) {
   const { t } = useCopy();
@@ -78,7 +80,7 @@ function ProfileDialog({ prompt, name, avatar, color, editable, waiting, busy, o
   const picture = pictureDraft === undefined ? avatar : pictureDraft;
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
   const dismissLabel = prompt ? { text: t("channel.profileEditor.skipNickname") } : "common.cancel" as const;
-  return <ChannelSettingsDialog compact error={error} onClose={onClose}
+  return <ChannelSettingsDialog connection={connection} compact error={error} onClose={onClose}
     title={t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}>
     <form className="c3-settings-panels c3-profile-form" onSubmit={event => {
       event.preventDefault();

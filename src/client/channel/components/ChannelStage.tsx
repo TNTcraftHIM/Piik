@@ -158,6 +158,8 @@ export interface WatchStageSource extends StagePictureSource {
   displayTitle?: ShareDisplayTitle;
   clearActionFailure?(): void;
   awaitingSource?: boolean;
+  retryPending?: boolean;
+  stopPending?: boolean;
   leaving?: boolean;
   kind: "watch";
   id: string; userId: string; name: string; title: string; roomName: string; avatar?: string;
@@ -489,7 +491,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           </div>;
           const publishingActions: PublicationActions = resultHost => !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} resultHost={resultHost} />}
-            {microphone && <VoiceMicrophoneButton draw="voice-microphone" active={microphone.enabled}
+            {microphone && <VoiceMicrophoneButton title="host.commentary.device" draw="voice-microphone" active={microphone.enabled}
               quiet busy={microphone.busy && !(microphone.enabled && microphone.canDisable)}
               disabled={(microphone.disabled || microphone.busy) && !(microphone.enabled && microphone.canDisable)}
               hint={microphone.enabled ? "hint-microphone-off" : "hint-microphone-on"}
@@ -603,7 +605,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
         {windowAction.error && <PictureFailure error={windowAction.error} onDismiss={windowAction.clearError} />}
       </> : undefined}
       website={source.website} originalPageAvailable={source.originalPageAvailable} originalPageUnavailable={source.originalPageUnavailable} onAppWatch={source.onAppWatch} onFocusWindow={() => { void windowAction.run(source.onFocusWindow); }}
-      receiving={source.receiving} retryPending={source.pending} automaticPlayback={automaticPlayback} nativeStage={focused || !focusable && !thumbnail}
+      receiving={source.receiving} retryPending={source.retryPending} automaticPlayback={automaticPlayback} nativeStage={focused || !focusable && !thumbnail}
       disabled={source.available === false} presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"}
       theaterMode={theaterMode} onToggleTheater={onToggleTheater}
       onPlayback={patch => { if (embedded && patch.paused === false) onFocus(source.id); void playbackAction.run(() => source.onPlayback(patch)); }}
@@ -636,7 +638,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
         {source.owned ? <div className="c3-monitor-publishing" role="group" aria-label={t("screen.sharingControls", { title: source.title })}>
           {!source.hidden && source.shareControls}
           <span className="c3-monitor-close"><Btn icon="stop" tone="danger" size="dense"
-            title={{ text: t("screen.stopSharing", { title: source.title }) }} busy={source.pending} disabled={source.pending} onClick={source.onStop} /></span>
+            title={{ text: t("screen.stopSharing", { title: source.title }) }} busy={source.stopPending} disabled={source.stopPending} onClick={source.onStop} /></span>
         </div> :
         <span className="c3-monitor-close"><Btn icon="x" quiet size="dense"
           title={source.subscribed ? "watch.leave" : "common.cancel"} busy={source.leaving} disabled={source.leaving}

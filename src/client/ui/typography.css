@@ -17,3 +17,9 @@
   --type-weight-regular: 400;
   --type-weight-strong: 600;
 }
+
+:root:is(:lang(zh-Hant), :lang(ja), :lang(ko)) {
+  --font: sans-serif;
+}
+
+:root:lang(ko) { word-break: keep-all; }

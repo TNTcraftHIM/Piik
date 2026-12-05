@@ -172,9 +172,11 @@ type RestoredRoom = { roomId: string; cached: boolean };
 export type RestoreAsCreator = (identity: ArchivedIdentity,
   install: (session: ChannelSession, committed: () => void) => Promise<RestoredRoom>) => Promise<RestoredRoom>;
 
+export type InvitationRefusal = (roomId: string, key: string) => void;
+
 /** The live browser endpoint owns captures and reconnects; browsing owns neither. */
 export class ChannelSession {
-  constructor(account?: ChannelAccount) {
+  constructor(account?: ChannelAccount, private readonly onInvitationRefused?: InvitationRefusal) {
     if (account) {
       this.credential = account.credential;
       this.ownerBootstrap = account.ownerBootstrap;
@@ -1299,8 +1301,15 @@ export class ChannelSession {
     return app;
   }
 
-  activateApp = (verifiedHealth?: unknown, signal?: AbortSignal): Promise<void> => {
-    if (this.closed || this.view.connection !== "connected") return Promise.reject(new Error("disconnected"));
+  activateApp = async (verifiedHealth?: unknown, signal?: AbortSignal): Promise<void> => {
+    const { sessionId, self, state, connection } = this.view;
+    if (!this.closed && verifiedHealth !== undefined && connection === "reconnecting" && sessionId && self && state) {
+      const retired = () => this.closed || this.view.sessionId !== sessionId || this.view.self?.id !== self.id
+        || this.view.state?.channel.id !== state.channel.id;
+      await this.waitForState(() => retired() || this.view.connection === "connected", signal);
+      if (retired()) throw new DOMException("Site session replaced", "AbortError");
+    }
+    if (this.closed || this.view.connection !== "connected") throw new Error("disconnected");
     return this.action("app", async () => { await this.connectApp(signal, verifiedHealth); }, false);
   };
 
@@ -1515,36 +1524,57 @@ export class ChannelSession {
     this.patch({ interactionsByRoom });
   }
 
+  // A definitive answer for the current link survives retirement of the site socket.
+  private refusedInvite?: { roomId: string; key: string };
+
   acceptInvitation = async (): Promise<string | null> => {
     const params = new URLSearchParams(location.hash.slice(1));
     const roomId = params.get("room"), key = params.get("invite");
-    if (!key) return roomId || null;
-    if (!roomId) return null;
-    if (this.view.connection === "connected") {
-      const currentInvitation = () => {
-        const current = new URLSearchParams(location.hash.slice(1));
-        return current.get("room") === roomId && current.get("invite") === key ? current : null;
-      };
-      const entry = `enter:${roomId}`;
-      if (this.pendingActions.has(entry)) {
-        const checkSession = this.sessionContext();
-        await this.waitForState(() => !this.pendingActions.has(entry));
-        checkSession();
-        if (!currentInvitation()) return null;
-      }
-      await this.action(entry, () => this.request({ type: "enter_room", roomId, inviteKey: key }), () => !!currentInvitation());
-      const current = currentInvitation();
-      if (current && this.credential && stored(credentialKey) === this.credential) {
-        current.delete("invite");
-        const hash = current.toString();
-        try {
-          history.replaceState(history.state, "", location.pathname + location.search + (hash ? `#${hash}` : ""));
-        } catch {
-          // Admission already succeeded; an unavailable history API must not
-          // turn that committed room entry into a failed operation.
-        }
-      }
+    if (!key || !roomId || this.view.connection !== "connected") return roomId || null;
+    const sessionId = this.view.sessionId;
+    const currentSession = () => !this.closed && this.view.sessionId === sessionId;
+    const currentInvitation = () => {
+      if (!currentSession()) return null;
+      const current = new URLSearchParams(location.hash.slice(1));
+      return current.get("room") === roomId && current.get("invite") === key ? current : null;
+    };
+    const wasRefused = () => this.refusedInvite?.roomId === roomId && this.refusedInvite.key === key;
+    const entry = `enter:${roomId}`;
+    if (this.pendingActions.has(entry)) {
+      const checkSession = this.sessionContext();
+      await this.waitForState(() => !this.pendingActions.has(entry));
+      checkSession();
     }
+    const current = currentInvitation();
+    if (!current) return null;
+    const leaveAddress = (current: URLSearchParams) => {
+      current.delete("invite");
+      const hash = current.toString();
+      try {
+        history.replaceState(history.state, "", location.pathname + location.search + (hash ? `#${hash}` : ""));
+      } catch { /* The site has answered even when the address cannot be changed. */ }
+    };
+    const retire = (address: URLSearchParams | null) => {
+      if (!currentSession()) return;
+      this.onInvitationRefused?.(roomId, key);
+      if (!address) return;
+      this.refusedInvite = { roomId, key };
+      leaveAddress(address);
+      if (this.view.refusedInvitation !== roomId) this.patch({ refusedInvitation: roomId });
+    };
+    if (wasRefused()) { retire(current); return roomId; }
+    this.refusedInvite = undefined;
+    if (this.view.refusedInvitation !== undefined) this.patch({ refusedInvitation: undefined });
+    await this.action(entry, async () => {
+      try { await this.request({ type: "enter_room", roomId, inviteKey: key }); }
+      catch (error) {
+        if (error instanceof ChannelCommandRejected && (error.message === "room_access_required" || error.message === "room_forbidden"))
+          retire(currentInvitation());
+        throw error;
+      }
+      const current = currentInvitation();
+      if (current && this.credential && stored(credentialKey) === this.credential) leaveAddress(current);
+    }, () => !!currentInvitation() && !wasRefused());
     return roomId;
   };
   discardMessageRetry = (roomId: string, bindingId?: string): void => {
@@ -1636,7 +1666,7 @@ export class ChannelSession {
 
   private async ensureMessage(roomId: string, seq: number, options: { signal?: AbortSignal; bindingId?: string } = {}): Promise<ChannelMessage> {
     if (!this.readers.get(roomId)?.history.messages?.some(message => message.seq === seq)) {
-      await this.requestHistory(roomId, seq + 1, true, { ...options, clearError: !options.signal });
+      await this.requestHistory(roomId, seq + 1, true, options);
     }
     options.signal?.throwIfAborted();
     const message = this.readers.get(roomId)?.history.messages?.find(message => message.seq === seq);
@@ -1696,11 +1726,13 @@ export class ChannelSession {
     const reading = this.readings.get(roomId);
     const pending = this.pendingActions.has(`history:${roomId}`);
     const loading = this.action(`history:${roomId}`, async () => {
+      // A manual retry retires the previous page notice. The new failure belongs to its conversation caller.
+      if (!options.signal) this.patch({ error: null });
       if (this.view.connection !== "connected") throw new Error("disconnected");
       const bindingId = options.bindingId ?? this.conversationBinding(roomId);
       if (!bindingId) throw new Error("room_unavailable");
       await this.roomReader(roomId, bindingId).readPage({ before, replace }, options.signal);
-    }, options.reportError ?? !options.signal, options);
+    }, options.reportError ?? false, options);
     if (reading && !pending) reading.history = loading;
     return loading;
   }
@@ -1987,14 +2019,22 @@ export class ChannelSession {
     } finally { lifetime.dispose(); await snapshot?.close(); }
   }
 
-  private waitForState(ready: () => boolean): Promise<void> {
+  private waitForState(ready: () => boolean, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (ready()) return Promise.resolve();
     return new Promise((resolve, reject) => {
-      const finish = (error?: Error) => { clearTimeout(timer); unsubscribe(); error ? reject(error) : resolve(); };
+      const abort = () => finish(signal?.reason);
+      const finish = (error?: unknown) => {
+        clearTimeout(timer);
+        unsubscribe();
+        signal?.removeEventListener("abort", abort);
+        if (error === undefined) resolve(); else reject(error);
+      };
       const unsubscribe = this.subscribe(() => {
         if (ready()) finish(); else if (this.closed) finish(new Error("disconnected"));
       });
       const timer = setTimeout(() => finish(new Error("request_timeout")), 10000);
+      signal?.addEventListener("abort", abort, { once: true });
     });
   }
 
@@ -3598,7 +3638,9 @@ export class ChannelSession {
         await this.request({ type: "update_watch", roomId: player.roomId, id, playback }, undefined, player.roomId);
     }, releaseRegistration);
   }
-  resumeWatch = async (id: string): Promise<void> => {
+  resumeWatch = (id: string): Promise<void> =>
+    this.action(`watch-retry:${id}`, () => this.resumeWatchPlayer(id), false);
+  private async resumeWatchPlayer(id: string): Promise<void> {
     const player = this.watchPlayer(id);
     if (!player) return;
     if (player.error === "watch_update_failed") return player.publish(true);
@@ -3629,7 +3671,7 @@ export class ChannelSession {
         throw error;
       }
     }, false);
-  };
+  }
   cameraPreviews = (signal: AbortSignal, publish: (sources: CameraPreview[]) => void): Promise<void> => {
     for (const stage of this.stages.values()) for (const { browser } of stage.screens.values()) {
       if (browser?.camera && browser.stream.getVideoTracks().some(track => track.readyState === "live"))
@@ -4115,6 +4157,6 @@ export class ChannelSession {
     this.releaseSessionResources();
     this.conversation.close();
     this.profileLoads.clear(); this.missingProfiles.clear();
-    this.patch({ connection: "closed", state: null, sessionId: null, self: null, profiles: new Map() });
+    this.patch({ connection: "closed", state: null, sessionId: null, self: null, profiles: new Map(), refusedInvitation: undefined });
   }
 }

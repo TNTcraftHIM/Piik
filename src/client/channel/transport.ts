@@ -81,7 +81,7 @@ interface TransportOptions {
   send(payload: ChannelSignal): void;
   receive(flowId: string, stream: MediaStream): void;
   picture?(binding: Av1PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, pt: number): boolean;
-  pictureRemoved?(binding: Av1PictureSignal, promoted: boolean): void;
+  pictureRemoved?(binding: Av1PictureSignal, promoted?: MediaStream): void;
   retire?(flowId: string): void;
   outgoingFailed?(flowId: string): void;
   connected(): void;
@@ -1049,9 +1049,12 @@ export class ChannelTransport {
           if (sdp) this.replayCandidates?.(sdp, true);
         }
         if (description.type === "offer" || description.type === "answer") this.pendingOffer = null;
-        if (oldPicture && (oldPicture.streamId !== picture?.streamId || oldPicture.exchangeId !== picture?.exchangeId)) {
+        const promoted = oldPicture && remoteIds.get(oldPicture.streamId) === oldPicture.flowId;
+        // Native announces withdrawal in its offers. Its answers can also confirm a committed stream.
+        if (oldPicture && (description.type === "answer" ? promoted
+          : oldPicture.streamId !== picture?.streamId || oldPicture.exchangeId !== picture?.exchangeId)) {
           this.remotePicture = undefined;
-          this.options.pictureRemoved?.(oldPicture, remoteIds.get(oldPicture.streamId) === oldPicture.flowId);
+          this.options.pictureRemoved?.(oldPicture, promoted ? this.receiving.get(oldPicture.streamId) : undefined);
         }
         for (const [streamId, stream] of this.receiving) {
           const flowId = this.remoteIds.get(streamId);

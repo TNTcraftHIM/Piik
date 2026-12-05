@@ -294,10 +294,10 @@ only; they do not install an update, replace files or interrupt a running share.
 
 ## Keep 2.x And 3.0 Installations Separate
 
-For a 2.x installation, keep using the [v2.8.1 release](https://github.com/TNTcraftHIM/Piik/releases/tag/v2.8.1)
-and its matching configuration. If an older Compose file or local override
-uses a floating image, set `PIIK_IMAGE=ghcr.io/tntcrafthim/piik:v2.8.1` in
-that installation before pulling again. Keep its existing project, volumes,
+For a 2.x installation, keep its currently deployed release and matching
+configuration. If its Compose file or local override uses a floating image,
+pin `PIIK_IMAGE` to that deployed 2.x version's exact image tag before pulling
+again. Keep its existing project, volumes,
 environment file, and data. Back up persistent state before switching the
 public address.
 

@@ -112,7 +112,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   channel: ChannelController; roomId: string; target?: SourceTarget; title?: string; displayTitle?: ShareDisplayTitle;
   row?: boolean; failed?: boolean;
   compact?: boolean; variant?: "split"; publicationActions?: PublicationActions; compactCaption?: boolean; disabled: boolean;
-  stopAction?: { run(): Promise<void>; busy: boolean; disabled: boolean };
+  stopAction?: { run(): Promise<void>; busy: boolean };
   openRequested?: boolean; pickerSource?: React.RefObject<HTMLButtonElement | null>; onPickerRequestHandled?(): void;
   onWatch(target: SourceTarget, onOtherSources?: () => void): void;
   onExternal?(target: SourceTarget): void;
@@ -152,6 +152,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const directWatch = !!watching && !row;
   const pageWatch = watching && !!channel.watchPlayers.get(watching.id)?.media.page;
   const room = channel.state?.channel.rooms.find(room => room.id === roomId);
+  const disabledReason = !disabled ? undefined : channel.connection === "connected" && !room?.available
+    ? "screen.actionWhenRoomOnline" : "screen.actionAfterReconnect";
   const roomName = room?.name;
   const settingsTitle = title ? t("screen.namedShareSettings", { title }) : sharing && roomName
     ? t("screen.shareSettingsInRoom", { room: roomName })
@@ -174,6 +176,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const shareSettings = useSettingsAction(settingsOpen, sharing?.id);
   const microphoneAction = useSettingsAction(settingsOpen, sharing?.id);
   const setQuality = (profile: QualityProfile) => {
+    if (disabled) return;
     if (sharing) void shareSettings.run(() => channel.setScreenQuality(sharing.id, profile));
     else channel.setQuality(profile);
   };
@@ -248,7 +251,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       });
     }
   }, [open, settingsNeedSources, appConnected, refresh]);
-  useLayoutEffect(() => { close(); chooser.current = null; }, [roomId, target?.kind, target?.id, disabled, close]);
+  useLayoutEffect(() => { close(); chooser.current = null; }, [roomId, target?.kind, target?.id, close]);
   useEffect(() => {
     if ((!openRequested && !otherSourcesRequested) || !panel.current) return;
     const stage = pickerSource?.current;
@@ -315,7 +318,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const tonal = split && !actionTone ? " is-tonal" : "";
   const commitLabel = actionTarget?.kind === "add" ? "screen.startingShare" : "screen.switchingSource";
   const cancelLabel = preparation ? "host.capture.cancelPreparation" : "common.cancel";
-  const sourcePickerButton = <Btn icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceTitle }} cap={compact || liveRow ? undefined : { text: label }}
+  const sourceButtonTitle = disabledReason ? t(disabledReason, { action: sourceTitle }) : sourceTitle;
+  const sourcePickerButton = <Btn icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceButtonTitle }} cap={compact || liveRow ? undefined : { text: label }}
       className={split ? "is-split-main" + tonal : undefined} size="compact" tone={actionTone} quiet={!split && compact}
       hint={switchSource ? "hint-switch-source" : "hint-share-start"}
       disabled={!canOpenSourcePicker} busy={sourcePending} expanded={directWatch ? undefined : open}
@@ -335,7 +339,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const stopButton = stopAction && <Btn icon="stop" size="compact" tone="danger"
     title={title ? { text: t("screen.stopSharing", { title }) } : "host.stop"} textTooltip
     cap={compact || liveRow ? undefined : "host.stop"} className={split && hasSettings ? "is-split-main" : undefined}
-    disabled={stopAction.disabled} busy={stopAction.busy} onClick={event => {
+    disabled={stopAction.busy} busy={stopAction.busy} onClick={event => {
       event?.preventDefault();
       const restoreFocus = focusAfterShareAction(event?.currentTarget);
       void stopAction.run().finally(restoreFocus);
@@ -355,8 +359,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   </span>;
   const panelHasActions = compactCaption && hasPublicationActions && !captureRequest && !cancellable;
   const settingsUnavailable = !!(disabled || busy || qualityPending);
+  const settingsButtonTitle = !panelHasActions && disabledReason ? t(disabledReason, { action: settingsTitle }) : settingsTitle;
   const settingsControl = hasSettings && (!row || switchSource) && <span ref={settingsTrigger} className="c3-share-control">
-    <Btn icon={split ? "chevron" : "sliders"} title={{ text: settingsTitle }} cap={compact || split || liveRow ? undefined : { text: settingsLabel }}
+    <Btn icon={split ? "chevron" : "sliders"} title={{ text: settingsButtonTitle }} cap={compact || split || liveRow ? undefined : { text: settingsLabel }}
       className={split ? "is-split-more" + tonal : undefined} hint="hint-quality" size="compact" quiet={!split} tone={split ? actionTone : undefined}
       disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog" popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen} />
   </span>;
@@ -402,14 +407,14 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         {directLimit && <details className="lr-sharing-connection"><summary>{t("host.settings.connection")}</summary>{directLimit}</details>}
       </div>
         : <SharingSettings id={`${id}-quality`} open={settingsOpen} busy={qualityPending || microphonePending} connection={directLimit}
-        presets={<QualityPresets selected={matchingQualityProfileId(quality)} disabled={busy} busy={qualityPending}
+        presets={<QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
           onSelect={preset => setQuality({ ...QUALITY_PROFILES[preset], maxAudioBitrate: quality.maxAudioBitrate })} />}
         pictureSummary={<PictureSettingsSummary value={screenQuality?.applied ?? quality} />}
-        picture={<>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={busy || qualityPending}
+        picture={<>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={disabled || busy || qualityPending}
           onChange={degradationPreference => setQuality({ ...quality, degradationPreference })} />}
-          <ResolutionControl value={quality.resolution} limits={VIDEO_CAPTURE_LIMITS} disabled={busy}
+          <ResolutionControl value={quality.resolution} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
           onChange={resolution => setQuality({ ...quality, resolution })} />
-          <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={busy}
+          <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
             onChange={next => setQuality({ ...quality, ...next })} />
           <VideoCodecControl value={codecMode} lockedReason={activeCodec?.editable ? undefined : encoderLocked}
             disabled={disabled || busy || !!captureRequest || encodingBusy}
@@ -444,7 +449,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
             onVoiceProcessing={voiceProcessing => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { voiceProcessing })); }} />}
           <ChannelSettingsError error={microphoneAction.error} />
           <AudioBitrateControl value={sourceAudio?.bitrate ?? screenAudioBitrate(quality.maxAudioBitrate)}
-          disabled={busy || qualityPending}
+          disabled={disabled || busy || qualityPending}
           onChange={bitrate => {
             if (sharing) void shareSettings.run(() => channel.setSourceAudio(sharing.id, { bitrate }));
             else setQuality({ ...quality, maxAudioBitrate: bitrate });

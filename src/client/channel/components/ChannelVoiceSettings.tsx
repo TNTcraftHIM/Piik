@@ -41,7 +41,7 @@ export function ChannelVoiceSettings({ attached, triggerDocument, renderTrigger,
   return <>
     {renderTrigger(trigger)}
     {openDocument && <SurfaceDocument.Provider value={openDocument}>
-      <ChannelSettingsDialog title={t("voice.settings")} error={error} compact dismissOnBackdrop onClose={() => {
+      <ChannelSettingsDialog connection={props.channel.connection} title={t("voice.settings")} error={error} compact dismissOnBackdrop onClose={() => {
         setOpenDocument(null);
         openDocument.defaultView?.requestAnimationFrame(() => {
           // A layout change can replace the button that the browser would restore.
