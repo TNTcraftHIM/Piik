@@ -162,9 +162,11 @@ description, local bases, refreshed addresses, discovery URLs and
 transactions, lookups, the three queues sized to hold them, relay
 allocations, and datagrams waiting for a relay permission. A machine has a
 few dozen addresses and a configuration a handful of servers, so none is
-met, and the first and the last bound another party's input and another
-machine's delay. They stay, and the count is now private to the peer module.
-The twelfth was the session's, `37a06e62`.
+met. They stay under the sweep's rule, and the count is now private to the
+peer module. The twelfth was the session's, `37a06e62`. One of the eleven is
+the sibling of the page's early queue, whose cutoff you removed in
+`5c637d6f`: Native's queue admits ordinary candidates only, so its count is
+not met, and whether it follows the page's contract is yours.
 
 **Declined, sixteen proposals.** No producer for the failure they guard:
 pair close and pump join results through `Driver::close`, which would also
