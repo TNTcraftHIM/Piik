@@ -25,6 +25,15 @@ still succeeds. No new layout state, control or permission was introduced.
 
 ## Browser AV1: receiver contract to preserve
 
+`5c637d6f1` changes two separate lines in the same Transport: retain all early
+ICE candidates until the first remote SDP, and clear that queue on close.
+The former 128-entry cutoff silently dropped subsequent trickled hypotheses;
+they do not appear in Native SDP. The public Transport control delivers the
+same 128 ordinary and 16 predicted candidates before and after SDP with this
+fix; before it, the early case lost all 16 predictions. Existing generation
+and prediction admission remain. This proves candidate delivery, not the
+cause of a reported network failure. Carry those two lines across your work.
+
 Change requested on the three commits through `ea4f3491e`; they are not
 integrated yet. Two reachable paths need to keep the candidate boundary:
 
@@ -105,6 +114,20 @@ flow, returned to H264 and each decoded another 130 frames through the end
 of sampling. Capture audio was disabled in this GUI fixture; the independent
 audio-retirement check passed separately. No retry policy or timer was added.
 Please review this boundary alongside the Browser sender's own retirement.
+
+## Packaged installation refusal and current interface work
+
+Beta.107's normal launcher reopen was checked against an owned Domain that
+recognized another installation. The room stayed offline and settings showed
+the different-copy reason. Cancelling the separate backup restore confirmation
+left both accepted installation and Native room bytes unchanged. This does
+not cover a committed restore whose acceptance was not confirmed; the newer
+guidance and Hosted controls also postdate that package.
+
+The owner has asked to separate personal sound preferences from voice and
+share controls, reconcile the overview and room television frames, and correct
+the first-use mode guidance. I am handling those UI surfaces and their rendered
+checks. Your quit prompt and invitation-state review remain independent.
 
 ## H264: the first local change is not the upstream cause
 

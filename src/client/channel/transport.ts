@@ -1258,7 +1258,7 @@ export class ChannelTransport {
         this.pictureReceipt(payload.picture);
       } else if (payload.candidate && !this.ignoreOffer) {
         if (this.pc.remoteDescription) await this.addCandidate(payload.candidate);
-        else if (this.candidates.length < 128) this.candidates.push(payload.candidate);
+        else this.candidates.push(payload.candidate);
       }
     });
   }
@@ -1343,6 +1343,7 @@ export class ChannelTransport {
     if (this.closed) return false;
     const released = [...this.sending.values()].some(output => output.senders.length > 0);
     this.lifetime.abort();
+    this.candidates.length = 0;
     this.releaseDebug();
     this.closeData();
     this.options.input?.(null);
