@@ -152,6 +152,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   }, [selectRoom]);
   useEffect(() => { preparingShare.current = null; }, [selected]);
   useEffect(() => { if (pickerRoom && pickerRoom !== selected) setPickerRoom(null); }, [selected, pickerRoom]);
+  useLayoutEffect(() => { setWatchSource(null); }, [channel.state?.channel.id, channel.self?.id]);
   useEffect(() => {
     if (watchRoomId && watchTarget && watchRoomId !== selected && !watchCommitting) {
       void channel.cancelScreenSelection(watchRoomId, watchTarget).catch(() => {});
@@ -727,9 +728,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   </div>;
   const closeExternalSource = () => setExternalSource(current => current === externalSource ? null : current);
   const external = externalSource?.roomId === roomId ? channel.externalInput(roomId, externalSource.target) : undefined;
-  const identity = self && <div className="c3-identity">
+  const identity = self && <div className="c3-identity" key={JSON.stringify([state?.channel.id, self.id])}>
       {(bar || !roomListCompact) && <PawnSvg centered color={participantColor(self.id)} identity={self.id} avatar={self.avatar ?? undefined} />}
-      <ChannelProfileEditor triggerStyle={!bar && roomListCompact ? "pawn" : "name"} key={JSON.stringify([state?.channel.id, self.id])}
+      <ChannelProfileEditor triggerStyle={!bar && roomListCompact ? "pawn" : "name"}
         displayName={nameOfUser(self.id)} caption={minimal ? undefined : t("channel.previewPage.yourName")}
         siteId={state?.channel.id} askUnnamedMemberName={state?.channel.askUnnamedMemberName ?? false}
         userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} connection={connection} profileReady={channel.profiles.has(self.id)}

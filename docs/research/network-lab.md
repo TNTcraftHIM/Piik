@@ -410,6 +410,41 @@ at the trigger, the switch still committed and reached 640 pixels after
 sample. These controls establish one explicit switch, not an automatic trigger,
 and do not support enabling automatic quality trials.
 
+### Direct shortcut with a cross-room relay
+
+A four-Browser control on the `dc57b4867` routing implementation kept A's own
+screen playing at B while A relayed D's separate room screen to C. D and C
+already had a confirmed physical connection. Raising D's direct limit from
+one to two invoked the ordinary planner, candidate playback and switch proof;
+neither readiness nor failure was injected. Each condition ran once with the
+relay retained and once with the shortcut, using the same synthetic content.
+
+After A's old output retired, both shortcut runs presented 120 frames at C in
+twelve seconds, against 86 and 87 through the retained relay. Each comparison
+matched 60 distinct content frames; the text-region PSNR gain was about 18.2 dB.
+C received 640×360 directly instead of the relay's 480×270 or 320×180. B kept
+its original flow and about 120 frames in both arms. These results held whether
+all of A's outgoing connections shared the 260-kbit/s queue or only A→B used it.
+The shortcut removed one re-encoding generation and changed the network path;
+the experiment does not separate their contributions. B recovered without a
+switch too, so it supplies no rule for rejecting C to protect B.
+
+The switches committed after 6.222 and 6.301 seconds. C had decoded the new
+input after 211 and 289 ms, then waited another 6.006 and 6.007 seconds for the
+existing three quality windows; the new selected state arrived 5 ms after each
+readiness report. Ordinary first playback in the four arms took 1.58–2.65 s and
+does not use that comparison gate. Decoded frames and dimensions come from
+the real receiving RTP tracks; the player separately proves a composed frame.
+
+An offline comparison retained the three-window rule. A single window accepts
+a half-rate low-frame-rate candidate within its one-frame boundary allowance.
+Even an early window with no deficit accepts an existing regression that is
+equal for two windows and falls behind in the third. A warm receiver could
+qualify about four seconds earlier in one recorded control, but that does not
+establish readiness for its whole branch or the effect of releasing the old
+path earlier. These results justify retaining the current protection, not a
+claim that its duration is optimal.
+
 ### Native Desired Capacity
 
 At `dc15472f`, measured original video and both audio flows contributed to

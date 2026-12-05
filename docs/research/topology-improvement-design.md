@@ -249,9 +249,14 @@ alongside the incumbent. Even the laboratory's known shared queue did not make
 fixed historical-rate subtraction a sufficient admission rule. Stable frame
 cadence does not establish equal image fidelity. Capacity can remain uncertain;
 ordinary demand still starts when the resource evidence cannot decide it.
-The next comparison needs an authorized alternative parent and matched source
-frames, to test whether moving the new copy improves the incumbent while
-continuing to serve both viewers.
+A subsequent four-Browser, two-room comparison used a real authorized switch
+from a relay to the original publisher. The moved viewer received more frames
+and clearer matching source content under both a shared sender limit and a
+limit affecting only the incumbent's path. The incumbent also recovered when
+the relay stayed. Removing a re-encoding generation and changing the path were
+combined, so this supports the existing direct shortcut without identifying an
+endpoint-wide capacity ceiling or justifying refusal of the new viewer.
+[Measured handoff](./network-lab.md#direct-shortcut-with-a-cross-room-relay)
 
 ### Native source with a stable incumbent
 

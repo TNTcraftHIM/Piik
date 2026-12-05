@@ -20,17 +20,20 @@ export function RoomRestoreResult({ message, unconfirmed = false, onClose }: {
 type RestoreResult = { roomId: string; cached: boolean };
 
 /** File selection and confirmation are shared by backup consumers; the caller owns storage. */
-export function BackupControls({ disabled, busy, onExport, onRestore, replacing = true, available = true, kind = "room", onClose, onRecovery, onRestored, onRestoreCommitted }: {
-  onRecovery?: (recovery: RoomRestoreRecovery) => void; onClose?: () => void; disabled?: boolean; busy: boolean; available?: boolean; onExport?: (signal: AbortSignal) => Promise<Blob>;
+export function BackupControls({ fileOwner, disabled, busy, onExport, onRestore, replacing = true, available = true, kind = "room", onClose, onRecovery, onRestored, onRestoreCommitted }: {
+  fileOwner?: string; onRecovery?: (recovery: RoomRestoreRecovery) => void; onClose?: () => void; disabled?: boolean; busy: boolean; available?: boolean; onExport?: (signal: AbortSignal) => Promise<Blob>;
   onRestore(file: File): Promise<RestoreResult | void>; onRestored?: (result: RestoreResult | void) => void; onRestoreCommitted?: () => void; replacing?: boolean; kind?: "room" | "domain";
 }) {
   const { t } = useCopy();
   const input = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [selection, setSelection] = useState<{ file: File; owner?: string } | null>(null);
   const [recovery, setRecovery] = useState<RoomRestoreRecovery | null>(null);
   const [message, setMessage] = useState<CopyKey>();
   const { error, run, clearError } = useSettingsAction();
   const [active, setActive] = useState<"export" | "restore" | null>(null);
+  // A submitted restore may itself replace the current identity.
+  if (selection && selection.owner !== fileOwner && active !== "restore") setSelection(null);
+  const file = selection?.file;
   const restoreAction = t(kind === "room" ? "channel.backupControls.restoreFullBackup" : "channel.backupControls.restoreBackup");
   const perform = <T,>(operation: "export" | "restore", work: (signal: AbortSignal) => Promise<T>, onSuccess?: (result: T) => void) => {
     setMessage(undefined); setActive(operation);
@@ -50,7 +53,7 @@ export function BackupControls({ disabled, busy, onExport, onRestore, replacing 
         else setRecovery(outcome.recovery);
       } else if (outcome.committedError) {
         onRestoreCommitted?.();
-        setFile(null);
+        setSelection(null);
         throw outcome.committedError;
       } else onSuccess?.(outcome.result);
     }).finally(() => setActive(null));
@@ -70,17 +73,18 @@ export function BackupControls({ disabled, busy, onExport, onRestore, replacing 
         disabled={disabled || busy || !!active} onClick={() => input.current?.click()} />
     </div>}
     <input ref={input} type="file" accept=".zip,application/zip" hidden onChange={event => {
-      setFile(event.target.files?.[0] ?? null); clearError(); setMessage(undefined); event.target.value = "";
+      const chosen = event.target.files?.[0];
+      setSelection(chosen ? { file: chosen, owner: fileOwner } : null); clearError(); setMessage(undefined); event.target.value = "";
     }} />
     {file && <div className="c3-backup-confirm"><p>{file.name}</p><p>{kind === "domain"
       ? t("channel.backupControls.confirmSiteRestore") : replacing
       ? t("channel.backupControls.confirmRoomReplace")
       : t("channel.backupControls.confirmRoomRestore")}</p>
-      <div className="c3-form-actions"><ChannelAction icon="x" quiet label={t("channel.backupControls.cancel")} disabled={busy || !!active} onClick={() => { setFile(null); clearError(); }} />
+      <div className="c3-form-actions"><ChannelAction icon="x" quiet label={t("channel.backupControls.cancel")} disabled={busy || !!active} onClick={() => { setSelection(null); clearError(); }} />
         <ChannelAction icon="refresh" danger label={restoreAction} disabled={disabled || busy || !!active} busy={active === "restore"} onClick={() => { perform("restore", () => onRestore(file), result => {
           onRestoreCommitted?.();
           onRestored?.(result);
-          setFile(null);
+          setSelection(null);
           setMessage(kind === "domain" ? "channel.backupControls.siteRestored" : result?.cached ? "channel.backupControls.roomRestored"
             : "channel.backupControls.roomRestoredWithoutFiles");
         }); }} /></div>
