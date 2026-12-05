@@ -596,10 +596,17 @@ export class ChannelTransport {
     this.options.outgoingFailed?.(id);
   }
 
+  /** A sender that cannot go on fails its flow. A better picture still on trial only ends its trial: the floor works. */
+  private failSender(id: string, owner: OutgoingBinding, binding: SenderBinding): void {
+    if (this.trial?.candidate === binding) this.endTrial(this.trial, true);
+    else this.failOutput(id, owner);
+  }
+
   private cloneVideo(id: string, owner: OutgoingBinding, source: MediaStreamTrack): MediaStreamTrack {
     const hint = screenContentHint(owner.profile?.degradationPreference, owner.profile?.displaySource);
     const track = cloneSenderVideoTrack(source, hint, ended => {
-      if (owner.senders.some(binding => binding.sender.track === ended)) this.failOutput(id, owner);
+      const binding = owner.senders.find(binding => binding.sender.track === ended);
+      if (binding) this.failSender(id, owner, binding);
     });
     track.enabled = !owner.paused;
     return track;
@@ -804,8 +811,7 @@ export class ChannelTransport {
       if (actual.length !== 1 || !actual[0].codec || !matchesVideoCodec(actual[0].codec, "av1")) throw new Error("video_codec_unsupported");
       const candidate: SenderBinding = { sender, source: floor.source, codecSelection: true, lifetime: new AbortController(), own: { stream, transceiver } };
       if (this.options.videoPool && supportsBrowserEncoding()) candidate.encoded = new BrowserEncodingOutput(sender, () => {
-        if (this.trial?.candidate === candidate) this.endTrial(this.trial, true);
-        else if (this.ownsSender(id, owner, candidate)) this.failOutput(id, owner);
+        if (this.ownsSender(id, owner, candidate)) this.failSender(id, owner, candidate);
       }, { flowId: id });
       owner.senders.push(candidate);
       this.trial = { flowId: id, owner, floor, candidate, accepted: false, started: false,
@@ -900,7 +906,7 @@ export class ChannelTransport {
         } catch (error) {
           if (owns() && sender.track !== previous) {
             try { await waitForConnectionOperation(binding.lifetime.signal, () => sender.replaceTrack(previous)); }
-            catch { if (owns()) this.failOutput(id, owner); }
+            catch { if (owns()) this.failSender(id, owner, binding); }
           }
           if (owns()) console.warn("Channel pooled carrier could not be applied", { flowId: id }, error);
           return false;
@@ -908,7 +914,7 @@ export class ChannelTransport {
           if (next !== encoded.track && next !== previous && (!owns() || sender.track !== next)) stopSenderVideoTrack(next);
           if (!owns() && previous !== encoded.track) stopSenderVideoTrack(previous);
         }
-      }), requestKey, () => { if (owns()) this.failOutput(id, owner); });
+      }), requestKey, () => { if (owns()) this.failSender(id, owner, binding); });
     binding.pooled = member;
     if (!member) encoded.passthrough(requestKey);
     member?.setPaused(owner.paused);
