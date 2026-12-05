@@ -90,6 +90,47 @@ test("a late first SDP flush admits one bounded linear batch and leaves ordinary
     expect(peer.close).not.toHaveBeenCalled();
   } finally {transport.close();}
 });
+
+test.each(["before", "after"])("a full trickle batch reaches WebRTC %s the first remote SDP", async (timing) => {
+  vi.stubGlobal("RTCPeerConnection", Peer);
+  const send = vi.fn();
+  const failed = vi.fn();
+  const transport = new ChannelTransport({ polite: true, iceServers: [], send, receive: vi.fn(),
+    connected: vi.fn(), roomData: vi.fn(), failed });
+  const peer = transport.pc as unknown as Peer;
+  const hosts = [...Array.from({ length: 124 }, (_, i) => `2001:db8::${(i + 1).toString(16)}`), "192.0.2.7"];
+  const ordinary = [
+    ...hosts.map(address => ({
+      candidate: `candidate:host 1 udp 2122260223 ${address} 50000 typ host`,
+      sdpMLineIndex: 0, usernameFragment: "current",
+    })),
+    ...[40000, 40001, 40002].map(port => ({ ...nativeCandidate(port), origin: undefined })),
+  ];
+  const predicted = [
+    ...Array.from({ length: 8 }, (_, i) => nativeCandidate(39999 - i)),
+    ...Array.from({ length: 8 }, (_, i) => nativeCandidate(40003 + i)),
+  ];
+  const candidates = [...ordinary, ...predicted];
+  const offer = {
+    exchangeId: crypto.randomUUID(),
+    description: { type: "offer" as const, sdp: nativeSdp() },
+  };
+  peer.addIceCandidate.mockImplementation(async () => {
+    expect(peer.remoteDescription).toEqual(offer.description);
+  });
+
+  try {
+    if (timing === "after") transport.signal(offer);
+    for (const candidate of candidates) transport.signal(signalSchema.parse({ candidate }));
+    if (timing === "before") transport.signal(offer);
+    // The duplicate offer replies only after the queued signals finish.
+    transport.signal(offer);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(failed).not.toHaveBeenCalled();
+    expect(peer.addIceCandidate.mock.calls.map(([ice]) => ice.candidate)).toEqual(candidates.map(ice => ice.candidate));
+  } finally { transport.close(); }
+});
+
 test("wire linear metadata requires a candidate and generation",()=>{
   expect(signalSchema.safeParse({candidate:candidate(40000)}).success).toBe(true);
   expect(signalSchema.safeParse({candidate:nativeCandidate(40000)}).success).toBe(true);
