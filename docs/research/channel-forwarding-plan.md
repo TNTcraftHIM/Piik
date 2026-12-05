@@ -91,6 +91,10 @@ new path is confirmed. The transport adapter owns the sockets used by Native
 preparation.
 
 The current implementation opens the pairs selected by room demand and sparse standby.
+When site policy permits participant paths for any kind, channel standby also
+keeps established pairs whose peer-capable endpoints are online and confirmed
+on their current signaling connections. Room grants and flows still follow
+their own lifetimes.
 Native UDP preparation requires support at both connected endpoints and the
 configured STUN servers. The adapter schedules preparation against its local
 resources. Each attempt keeps its current signaling sockets and recovery
@@ -188,6 +192,8 @@ one's own voice or original byte source.
 
 The accepted room default is Auto: use current eligible downstream demand.
 A manager may set a positive manual count. Zero remains invalid for the room.
+This default limits participant senders; the site's forwarding service does
+not inherit it. The service's resources belong to its operator.
 On a room settings update, an omitted limit keeps the current choice and
 an explicit null restores Auto. A live
 screen follows the room default until its publisher chooses a direct limit
@@ -366,8 +372,9 @@ connection before dialing. Within a room apply the same check
 to its authorized subgraph. After these needs are met, the pool is to fill
 remaining reachable pairs gradually while idle, keeping one physical link
 per pair across uses. A business connection can stay as standby when its
-last flow ends. Both endpoints must be able to sustain it. The resource
-signal for pausing growth or releasing standby remains to be established.
+last flow ends when policy allows peer standby and both endpoints can sustain it.
+A reported transport failure retires the affected pair. Additional idle growth
+and resource-driven retirement still need evidence from the affected runtime.
 A shortcut through a lobby-only peer can help
 coordinate a connection while room content still requires an in-room path.
 

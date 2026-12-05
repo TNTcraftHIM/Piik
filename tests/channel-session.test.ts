@@ -14863,7 +14863,7 @@ test.each(["known file", "opaque file", "known file initially unseekable"])('wat
     expect(inspectOrigin).toHaveBeenCalledTimes(opaque ? 1 : 0);
     expect(start).not.toHaveProperty('byteSource');
     socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [{
-      id: start.id, roomId: 'first', viewerSessionIds: [], sessionId: 'endpoint', userId: 'self', source: start.source, playback: start.playback,
+      id: start.id, roomId: 'first', viewers: [], sessionId: 'endpoint', userId: 'self', source: start.source, playback: start.playback,
     }] } });
     socket.receive({ type: 'reply', roomId: 'first', requestId: start.requestId, result: { type: 'watch_ready', serverTime: 100000 } });
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'update_watch')).toBe(true));
@@ -14906,7 +14906,7 @@ test("viewers join the exact confirmed screen and watch successor through normal
   const { session, socket } = await setup(1000, false);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
   const base = session.getSnapshot().state!;
-  const watch = { id: "watch-one", roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+  const watch = { id: "watch-one", roomId: "first", viewers: [], sessionId: "other", userId: "other",
     source: { kind: "media" as const, url: "https://media.test/one.mp4" },
     playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   const screen = { id: "screen-two", userId: "other", sessionId: "app", roomId: "first", kind: "screen", paused: false,
@@ -14979,7 +14979,7 @@ test("a peer-only HLS join shares the stage's pending capability check", async (
   vi.stubGlobal("isSecureContext", false);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
   vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://media.test/fixture.mp4", "file"));
-  const activity = { id: "peer-hls", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+  const activity = { id: "peer-hls", roomId: "first", sessionId: "publisher", userId: "other", viewers: [],
     source: { kind: "website", url: "https://fixture.test/page" }, byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" },
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   try {
@@ -15001,7 +15001,7 @@ test.each(["only grant", "left", "revoked", "App page", "direct failure"] as con
   const { session, socket } = await setup(1000, false);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
   const base = session.getSnapshot().state!;
-  const old = { id: "old", roomId: "first", sessionId: "other", userId: "other", viewerSessionIds: [],
+  const old = { id: "old", roomId: "first", sessionId: "other", userId: "other", viewers: [],
     source: { kind: "media", url: "https://media.test/old.mp4" }, playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   const next = { ...old, id: "new", predecessor: { kind: "watch", id: old.id }, source: { kind: "website", url: "https://www.example.test/page", ...(route === "direct failure" ? { mediaUrl: "https://media.test/failing.mp4" } : {}) } };
   const reply = () => confirmWatchJoinOrLeave(socket);
@@ -15013,7 +15013,7 @@ test.each(["only grant", "left", "revoked", "App page", "direct failure"] as con
     expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: next.id, mode: "direct" });
     if (route !== "direct failure") expect(session.getSnapshot().waitingWatchPages?.has(next.id)).toBe(true);
     reply();
-    const joined = { ...base, watchActivities: [{ ...next, viewerSessionIds: ["endpoint"] }], watchSubscriptions: [{ id: next.id, mode: "direct" }] };
+    const joined = { ...base, watchActivities: [{ ...next, viewers: [{ sessionId: "endpoint", state: "joined" as const }] }], watchSubscriptions: [{ id: next.id, mode: "direct" }] };
     socket.receive({ type: "state", state: joined });
     expect(session.getSnapshot().state!.watchSubscriptions).toEqual(joined.watchSubscriptions);
     if (route === "direct failure") {
@@ -15045,7 +15045,7 @@ test.each(["explicit", "automatic", "unsupported", "removed"] as const)("browser
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
   const base = session.getSnapshot().state!;
   const grant = () => ({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const });
-  const old = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+  const old = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewers: [],
     source: { kind: "website", url: "https://fixture.test/page" }, playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   const first = { ...old, id: "first-page", predecessor: { kind: "watch", id: old.id } };
   vi.spyOn(watchMedia, "canReceivePeerWatch").mockReturnValue(true);
@@ -15106,7 +15106,7 @@ test.each(["unavailable", "rejected", "cancelled", "confirmed"] as const)("a man
   vi.spyOn(watchMedia, "canReceivePeerWatch").mockReturnValue(true);
   vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://fixture.test/bytes.mp4"));
   const base = session.getSnapshot().state!;
-  const old = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+  const old = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewers: [],
     source: outcome === "unavailable" ? { kind: "website" as const, url: "https://fixture.test/page" } : { kind: "media" as const, url: "https://fixture.test/watch.mp4" },
     byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const },
     playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
@@ -15160,7 +15160,7 @@ test("two waiting successors retain a viewer's peer choice when the App can open
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
   const base = session.getSnapshot().state!;
   const grant = () => ({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const });
-  const old = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+  const old = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewers: [],
     source: { kind: "website", url: "https://fixture.test/page" }, playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   const first = { ...old, id: "first-page", predecessor: { kind: "watch", id: old.id } };
   const second = { ...old, id: "second-page", predecessor: { kind: "watch", id: first.id } };
@@ -15200,7 +15200,7 @@ test.each([
   const { session, socket } = await setup(1000, false);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
   const base = session.getSnapshot().state!;
-  const original = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+  const original = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewers: [],
     source: { kind: "media" as const, url: "https://fixture.test/old.mp4" },
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   const middle = { ...original, id: "middle", predecessor: { kind: "watch", id: original.id } };
@@ -15274,7 +15274,7 @@ test.each(["watch_unavailable", "room_busy"] as const)("a successor the room nam
   const { session, socket } = await setup(1000, false);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
   const base = session.getSnapshot().state!;
-  const original = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+  const original = { id: "old", roomId: "first", sessionId: "publisher", userId: "other", viewers: [],
     source: { kind: "media" as const, url: "https://fixture.test/old.mp4" },
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   const middle = { ...original, id: "middle", predecessor: { kind: "watch", id: original.id } };
@@ -15313,7 +15313,7 @@ test.each(["watching", "left", "revoked", "unknown predecessor"] as const)("watc
   const { session, socket } = await setup(1000, false);
   const first = new WatchTestVideo(), next = new WatchTestVideo();
   vi.stubGlobal("document", { createElement: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(next) });
-  const activity = { id: "watch-one", roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+  const activity = { id: "watch-one", roomId: "first", viewers: [], sessionId: "other", userId: "other",
     source: { kind: "media" as const, url: "https://media.test/one.mp4" },
     playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   const reply = () => confirmWatchJoinOrLeave(socket);
@@ -15351,7 +15351,7 @@ test('watch candidate cancellation preserves an existing activity and creates no
   const { session, socket } = await setup(1000, false);
   const first = new WatchTestVideo(), candidate = new WatchTestVideo(); candidate.readyState = 0;
   vi.stubGlobal('document', { createElement: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(candidate) });
-  const activity = { id: 'watch-one', roomId: 'first', viewerSessionIds: [], sessionId: 'other', userId: 'other', source: { kind: 'media' as const, url: 'https://media.test/one.mp4' },
+  const activity = { id: 'watch-one', roomId: 'first', viewers: [], sessionId: 'other', userId: 'other', source: { kind: 'media' as const, url: 'https://media.test/one.mp4' },
     playback: { timeline: "media" as const, position: 10, paused: true, rate: 1, anchorTime: 1000 } };
   try {
     socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
@@ -15373,7 +15373,7 @@ test('watch candidate cancellation preserves an existing activity and creates no
 test('program-time activity refuses an original-page App viewer before acquiring that page', async () => {
   const { session, socket } = await setup(1000, false);
   const connect = vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, 'connectApp');
-  const activity = { id: 'watch-live', roomId: 'first', viewerSessionIds: [], sessionId: 'other', userId: 'other',
+  const activity = { id: 'watch-live', roomId: 'first', viewers: [], sessionId: 'other', userId: 'other',
     source: { kind: 'website' as const, url: 'https://video.test/live', mediaUrl: 'https://media.test/live.m3u8' },
     playback: { timeline: 'program' as const, position: 1794744006, paused: false, rate: 1, anchorTime: 1000 } };
   try {
@@ -15389,7 +15389,7 @@ test('watch short recovery keeps its player, samples domain time again, and resp
   const { session, socket } = await setup(1000, false);
   const video = new WatchTestVideo();
   vi.stubGlobal('document', { createElement: () => video });
-  const activity = { id: 'watch-one', roomId: 'first', viewerSessionIds: [], sessionId: 'other', userId: 'other', source: { kind: 'media' as const, url: 'https://media.test/one.mp4' },
+  const activity = { id: 'watch-one', roomId: 'first', viewers: [], sessionId: 'other', userId: 'other', source: { kind: 'media' as const, url: 'https://media.test/one.mp4' },
     playback: { timeline: "media" as const, position: 10, paused: true, rate: 1, anchorTime: 1000 } };
   let state = { ...session.getSnapshot().state!, watchActivities: [activity], watchSubscriptions: [{ id: activity.id, mode: 'direct' as const }] };
   try {
@@ -15398,6 +15398,12 @@ test('watch short recovery keeps its player, samples domain time again, and resp
     const join = socket.sent.findLast(command => command.type === 'join_watch')!;
     socket.receive({ type: 'reply', roomId: 'first', requestId: join.requestId, result: { type: 'watch_ready', serverTime: 1000 } });
     await joining;
+    const player = session.getSnapshot().watchPlayers.get(activity.id)!;
+    const reports = (connection: ChannelSocket) => connection.sent.filter(command => command.type === "report_watch_viewing").map(command => command.state);
+    expect(reports(socket)).not.toContain("active");
+    player.presentFrame();
+    video.dispatchEvent(new Event("loadeddata"));
+    expect(reports(socket).filter(state => state === "active")).toEqual(["active"]);
     session.reconnect();
     const resumed = ChannelSocket.current; await resumed.onopen?.();
     state = { ...state, watchActivities: [{ ...activity, playback: { ...activity.playback, position: 24 } }] };
@@ -15407,6 +15413,7 @@ test('watch short recovery keeps its player, samples domain time again, and resp
     resumed.receive({ type: 'reply', roomId: 'first', requestId: rejoin.requestId, result: { type: 'watch_ready', serverTime: 2000 } });
     expect(session.getSnapshot().watchPlayers.get(activity.id)?.video).toBe(video);
     await vi.waitFor(() => expect(video.currentTime).toBe(24));
+    expect(reports(resumed)).toContain("active");
     resumed.close();
     await session.leaveWatch(activity.id);
     session.reconnect();
@@ -15473,7 +15480,7 @@ test.each(["channel", "writer"])("local video leave clears its audience membersh
     { id: "other-endpoint", userId: "other-viewer", online: true, ...PRODUCT_VERSION });
   state.channel.rooms[0].participantSessionIds = ["endpoint", "owner-endpoint", "other-endpoint"];
   const activity = { id: "owned-watch", roomId: "first", sessionId: "owner-endpoint", userId: "owner",
-    viewerSessionIds: ["endpoint", "other-endpoint"], source: { kind: "media" as const, url: "https://media.test/owned.mp4" },
+    viewers: [{ sessionId: "endpoint", state: "joined" as const }, { sessionId: "other-endpoint", state: "joined" as const }], source: { kind: "media" as const, url: "https://media.test/owned.mp4" },
     playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   state.watchActivities = [activity];
   try {
@@ -15497,10 +15504,10 @@ test.each(["channel", "writer"])("local video leave clears its audience membersh
     }
     const stopped = session.getSnapshot().state!;
     expect(stopped.watchSubscriptions).toEqual([]); expect(session.getSnapshot().watchPlayers.size).toBe(0);
-    expect(stopped.watchActivities[0].viewerSessionIds).toEqual(["other-endpoint"]);
+    expect(stopped.watchActivities[0].viewers.map(viewer => viewer.sessionId)).toEqual(["other-endpoint"]);
     expect(roomActivityPeople(stopped, "first").find(person => person.id === "self")?.viewing).toBeUndefined();
     expect(watchAudience(stopped, stopped.watchActivities[0]).map(person => [person.userId, person.state])).toEqual([["other-viewer", "joined"], ["self", "notWatching"]]);
-    expect(activity.viewerSessionIds).toEqual(["endpoint", "other-endpoint"]);
+    expect(activity.viewers.map(viewer => viewer.sessionId)).toEqual(["endpoint", "other-endpoint"]);
     let resumed = socket;
     if (recovery === "writer") {
       socket.receive({ type: "state", state });
@@ -15509,7 +15516,7 @@ test.each(["channel", "writer"])("local video leave clears its audience membersh
       session.reconnect(); resumed = ChannelSocket.current; await resumed.onopen?.();
       resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
     }
-    expect(session.getSnapshot().state!.watchActivities[0].viewerSessionIds).toEqual(["other-endpoint"]);
+    expect(session.getSnapshot().state!.watchActivities[0].viewers.map(viewer => viewer.sessionId)).toEqual(["other-endpoint"]);
     expect(resumed.sent.filter(command => command.type === "join_watch" && !command.requestId)).toEqual([{ type: "join_watch", roomId: "first", id: activity.id, mode: null }]);
   } finally { session.close(); }
 });
@@ -15518,7 +15525,7 @@ test.each(["room", "leave", "leave denied after navigation"])("watch retirement 
   const { session, socket } = await setup(1000, false);
   const video = new WatchTestVideo();
   vi.stubGlobal("document", { createElement: () => video });
-  const activity = { id: "watch-retired", roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+  const activity = { id: "watch-retired", roomId: "first", viewers: [], sessionId: "other", userId: "other",
     source: { kind: "media" as const, url: "https://media.test/one.mp4" },
     playback: { timeline: "media" as const, position: 10, paused: true, rate: 1, anchorTime: 1000 } };
   try {
@@ -15554,7 +15561,7 @@ test.each(['activity', 'subscription'] as const)('watch authority %s removal ret
   const { session, socket } = await setup(1000, false);
   const video = new WatchTestVideo(), candidate = new WatchTestVideo(); candidate.readyState = 0;
   vi.stubGlobal('document', { createElement: vi.fn().mockReturnValueOnce(video).mockReturnValueOnce(candidate) });
-  const activity = { id: 'watch-one', roomId: 'first', viewerSessionIds: [], sessionId: 'other', userId: 'other', source: { kind: 'media' as const, url: 'https://media.test/one.mp4' },
+  const activity = { id: 'watch-one', roomId: 'first', viewers: [], sessionId: 'other', userId: 'other', source: { kind: 'media' as const, url: 'https://media.test/one.mp4' },
     playback: { timeline: "media" as const, position: 10, paused: true, rate: 1, anchorTime: 1000 } };
   try {
     socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
@@ -15579,7 +15586,7 @@ test.each(['none', 'direct'] as const)('a viewer who named %s route moves to the
   vi.stubGlobal('document', { documentElement: {}, createElement: vi.fn().mockReturnValueOnce(site).mockReturnValue(received) });
   vi.stubGlobal('MediaSource', { isTypeSupported: () => true });
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'file' as const };
-  const activity = { id: 'watch-routes', roomId: 'first', viewerSessionIds: [], sessionId: source.sessionId, userId: 'other',
+  const activity = { id: 'watch-routes', roomId: 'first', viewers: [], sessionId: source.sessionId, userId: 'other',
     source: { kind: 'media' as const, url: 'https://media.test/owned.mp4' }, byteSource: source,
     playback: { timeline: 'media' as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   // A read the engine never answers: it waits until its player retires it.
@@ -15619,7 +15626,7 @@ test.each(['withdrawn', 'replaced', 'activity', 'direct viewer'] as const)('watc
   vi.stubGlobal('document', { createElement: () => video });
   vi.stubGlobal('MediaSource', { isTypeSupported: () => true });
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'file' as const };
-  const activity = { id: 'watch-pending-source', roomId: 'first', viewerSessionIds: ['endpoint'], sessionId: source.sessionId, userId: 'other',
+  const activity = { id: 'watch-pending-source', roomId: 'first', viewers: [{ sessionId: 'endpoint', state: "joined" as const }], sessionId: source.sessionId, userId: 'other',
     source: { kind: 'media' as const, url: 'https://media.test/owned.mp4' }, byteSource: source,
     playback: { timeline: 'media' as const, position: 0, paused: false, rate: 1, anchorTime: 1000 } };
   const delivery = (session as unknown as { delivery: ByteDelivery }).delivery;
@@ -15650,13 +15657,14 @@ test.each(['withdrawn', 'replaced', 'activity', 'direct viewer'] as const)('watc
       return;
     }
     expect(session.getSnapshot().state!.watchSubscriptions).toEqual(state.watchSubscriptions);
-    expect(session.getSnapshot().state!.watchActivities[0].viewerSessionIds).toContain('endpoint');
+    expect(session.getSnapshot().state!.watchActivities[0].viewers.map(viewer => viewer.sessionId)).toContain('endpoint');
     if (mode === 'direct') {
       expect(session.getSnapshot().watchPlayers.get(activity.id)).toBe(player);
       expect(player.signal.aborted).toBe(false);
       expect(read).not.toHaveBeenCalled();
       return;
     }
+    expect(socket.sent.findLast(command => command.type === "report_watch_viewing")).toMatchObject({ mode: "peer", state: "failed" });
     await new Promise(resolve => setTimeout(resolve, 0)); // The retired reader's ready() rejects after the snapshot.
     expect(session.getSnapshot().watchPlayers.get(activity.id)?.error).toBe(removal === 'replaced' ? 'watch_source_changed' : 'watch_source_unavailable');
     if (removal === 'withdrawn') {
@@ -15666,7 +15674,7 @@ test.each(['withdrawn', 'replaced', 'activity', 'direct viewer'] as const)('watc
       socket.receive({ type: 'reply', roomId: 'first', requestId: leave.requestId, result: { type: 'done' } });
       await leaving;
       expect(session.getSnapshot().state!.watchSubscriptions).toEqual([]);
-      expect(session.getSnapshot().state!.watchActivities[0].viewerSessionIds).not.toContain('endpoint');
+      expect(session.getSnapshot().state!.watchActivities[0].viewers.map(viewer => viewer.sessionId)).not.toContain('endpoint');
     } else {
       const switching = session.joinWatch(activity.id, 'direct');
       const direct = socket.sent.findLast(command => command.type === 'join_watch')!;
@@ -15687,7 +15695,7 @@ test.each(['cancel', 'stop'] as const)('watch replacement commit ignores %s canc
   const acknowledge = (command: Record<string, unknown>, result = { type: 'done' } as Record<string, unknown>) =>
     socket.receive({ type: 'reply', roomId: 'first', requestId: command.requestId, result });
   const authority = (command: Record<string, unknown>) => socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [{
-    id: command.id, roomId: 'first', viewerSessionIds: [], sessionId: 'endpoint', userId: 'self', source: command.source, playback: command.playback,
+    id: command.id, roomId: 'first', viewers: [], sessionId: 'endpoint', userId: 'self', source: command.source, playback: command.playback,
   }] } });
   try {
     const initial = session.startWatch('first', fixtureAdd, 'https://media.test/first.mp4');
@@ -15731,7 +15739,7 @@ test('App viewer preparation has an independent lifetime from the same room shar
   const { session, socket } = await setup(1000, false);
   const video = new WatchTestVideo(); video.readyState = 0;
   vi.stubGlobal('document', { createElement: () => video });
-  const activity = { id: 'website-one', roomId: 'first', viewerSessionIds: [], sessionId: 'other', userId: 'other',
+  const activity = { id: 'website-one', roomId: 'first', viewers: [], sessionId: 'other', userId: 'other',
     source: { kind: 'website' as const, url: 'https://website.test/episode' },
     playback: { timeline: "media" as const, position: 12, paused: false, rate: 1, anchorTime: 1000 } };
   let connected!: (value: appLink.ChannelApp) => void;
@@ -15975,16 +15983,16 @@ test('MPD whole-track selection stays private until explicit confirmation and us
     const native = { ...state.sessions[0], id: source.sessionId, online: true };
     state.sessions.push(native);
     state.watchActivities = [{ id: String(start.id), roomId: 'first', sessionId: 'endpoint', userId: 'self',
-      viewerSessionIds: [], source: { kind: 'website', url: page.url }, playback: { timeline: 'media', position: 0, rate: 1, paused: true, anchorTime: 1000 } }];
+      viewers: [], source: { kind: 'website', url: page.url }, playback: { timeline: 'media', position: 0, rate: 1, paused: true, anchorTime: 1000 } }];
     const activity = state.watchActivities[0];
     activity.byteSource = source;
     const viewer = { ...native, id: crypto.randomUUID(), userId: 'remote-viewer' };
     state.sessions.push(viewer);
     const ownerPlayer = session.getSnapshot().watchPlayers.get(activity.id);
     for (const audience of [[], [viewer.id], []]) {
-      activity.viewerSessionIds = audience;
+      activity.viewers = audience.map(sessionId => ({ sessionId, state: "joined" }));
       socket.receive({ type: 'state', state: structuredClone(state) });
-      expect(session.getSnapshot().state?.watchActivities[0]?.viewerSessionIds).toEqual(audience);
+      expect(session.getSnapshot().state?.watchActivities[0]?.viewers.map(viewer => viewer.sessionId)).toEqual(audience);
       expect(session.getSnapshot().watchPlayers.get(activity.id)).toBe(ownerPlayer);
       expect(usage.mock.calls).toEqual([[true]]);
       expect(dispose).not.toHaveBeenCalled();
@@ -16342,7 +16350,7 @@ test('active original-page settings reuse discovery and retire it without closin
     expect(session.getSnapshot().watchPlayers.get(id)?.media.page).toBe(page);
     const state = session.getSnapshot().state!;
     socket.receive({ type: 'state', state: { ...state, watchActivities: [{ id, roomId: 'first',
-      viewerSessionIds: [], sessionId: 'endpoint', userId: 'self', source: start.source, playback: start.playback }] } });
+      viewers: [], sessionId: 'endpoint', userId: 'self', source: start.source, playback: start.playback }] } });
     vi.stubGlobal('window', new EventTarget());
     page.receive({ type: 'page_share_requested', pageId: page.id });
     const otherId = crypto.randomUUID();
@@ -16653,7 +16661,7 @@ test.each(["preparation", "withdrawal"] as const)("a retired forwarding %s canno
       sessions: [...state.sessions.filter(value => value.id !== replacementGrant.sessionId),
         { ...state.sessions[0], id: replacementGrant.sessionId }],
       watchActivities: [{ id: start.id, roomId: "first", sessionId: "endpoint", userId: "self",
-        viewerSessionIds: [], source: start.source, playback: start.playback, byteSource: start.byteSource }],
+        viewers: [], source: start.source, playback: start.playback, byteSource: start.byteSource }],
     } });
   }
   try {
@@ -16739,7 +16747,7 @@ test.each(["before activation", "before publication", "after publication"])("a n
   installWatchPlayer(session, "owned", player);
   const state = session.getSnapshot().state!;
   const activity = {
-    id: "owned", roomId: "first", viewerSessionIds: [], sessionId: "endpoint", userId: "self",
+    id: "owned", roomId: "first", viewers: [], sessionId: "endpoint", userId: "self",
     source: { kind: "website", url: page.url }, playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 },
     byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" },
   };
@@ -16772,7 +16780,7 @@ test("foreground recovery cannot withdraw a replacement watch byte source", asyn
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
   const state = session.getSnapshot().state!;
   const project = (byteSource: typeof source | null) => socket.receive({ type: "state", state: { ...state, watchActivities: [{
-    id: "owned", roomId: "first", viewerSessionIds: [], sessionId: "endpoint", userId: "self", source: { kind: "website", url: page.url }, ...(byteSource && { byteSource }),
+    id: "owned", roomId: "first", viewers: [], sessionId: "endpoint", userId: "self", source: { kind: "website", url: page.url }, ...(byteSource && { byteSource }),
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 },
   }] } });
   const acknowledge = (command: Record<string, unknown>, result: object = { type: "done" }) =>
@@ -16817,7 +16825,7 @@ test.each(["source", "candidate", "ready", "cancel", "retired", "update"] as con
   else if (fault !== "update") player.error = "watch_media_failed";
   installWatchPlayer(session, "owned", player);
   const state = session.getSnapshot().state!;
-  state.watchActivities = fault === "source" ? [] : [{ id: "owned", roomId: "first", sessionId: "endpoint", userId: "self", viewerSessionIds: [],
+  state.watchActivities = fault === "source" ? [] : [{ id: "owned", roomId: "first", sessionId: "endpoint", userId: "self", viewers: [],
     source: { kind: "website", url: page.url }, playback: { timeline: "media", position: 12, paused: true, rate: 1, anchorTime: 1000 } }];
   const failure = fault === "cancel" ? new DOMException("Cancelled", "AbortError")
     : new Error(fault === "source" ? "watch_unavailable" : fault === "candidate" ? "watch_source_unavailable" : "watch_media_access_denied");
@@ -17042,7 +17050,7 @@ test.each([true, false])("App to browser embed handoff with moveBefore support %
   const page = new appLink.AppPage(crypto.randomUUID(), url, async () => sample, vi.fn(), () => {});
   vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, "connectApp")
     .mockResolvedValue({ preparePage: async () => page } as unknown as appLink.ChannelApp);
-  const activity = { id, roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+  const activity = { id, roomId: "first", viewers: [], sessionId: "other", userId: "other",
     source: { kind: "website", url }, playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   const state = { ...session.getSnapshot().state!, watchActivities: [activity], watchSubscriptions: [{ id, mode: "direct" }] };
   try {
@@ -17108,7 +17116,7 @@ test("missing signal composition rejects browser Watch before acquiring media or
   const page = new appLink.AppPage(crypto.randomUUID(), url, command, dispose, () => {});
   const connect = vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, "connectApp")
     .mockResolvedValue({ preparePage: async () => page } as unknown as appLink.ChannelApp);
-  const watch = { id, roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+  const watch = { id, roomId: "first", viewers: [], sessionId: "other", userId: "other",
     source: { kind: "website" as const, url, mediaUrl: url + ".mp4" },
     byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const },
     playback: { timeline: "media" as const, position: 0, paused: false, rate: 1, anchorTime: 1000 } };
@@ -17126,6 +17134,7 @@ test("missing signal composition rejects browser Watch before acquiring media or
     const incumbent = session.getSnapshot().watchPlayers.get(id)!;
     expect(incumbent.media).toBeInstanceOf(AppPageMedia);
     expect(incumbent.media.page).toBe(page);
+    await vi.waitFor(() => expect(socket.sent).toContainEqual({ type: "report_watch_viewing", roomId: "first", id, mode: "direct", state: "active" }));
     const start = socket.sent.length, pageCommands = command.mock.calls.length;
     await expect(session.joinWatch(id)).rejects.toBeInstanceOf(BrowserUpdateRequired);
     expect(createElement).not.toHaveBeenCalled();
@@ -17159,7 +17168,7 @@ test.each(["cancel", "select", "stopped"])("opening an original webpage preserve
     .mockResolvedValue({ preparePage: async () => page } as unknown as appLink.ChannelApp);
   try {
     const state = { ...session.getSnapshot().state!, watchActivities: [{
-      id, roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+      id, roomId: "first", viewers: [], sessionId: "other", userId: "other",
       source: { kind: "website", url, mediaUrl: url + ".mp4" },
       byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" },
       playback: { timeline: "media", position: 7, paused: true, rate: 1, anchorTime: 1000 },
@@ -17225,7 +17234,7 @@ test.each(['select', 'select-ack-first', 'first-ack-before-state', 'cancel'] as 
   vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, 'connectApp')
     .mockResolvedValue({ preparePage: async () => page } as unknown as appLink.ChannelApp);
   const state = { ...session.getSnapshot().state!, watchActivities: [{
-    id, roomId: 'first', viewerSessionIds: [], sessionId: 'other', userId: 'other', source: { kind: 'website', url },
+    id, roomId: 'first', viewers: [], sessionId: 'other', userId: 'other', source: { kind: 'website', url },
     playback: { timeline: 'media', position: 0, paused: true, rate: 1, anchorTime: 1000 },
   }] };
   try {
@@ -17285,7 +17294,7 @@ test.each(['creator', 'viewer'] as const)('the %s focuses and retires its acquir
       } as unknown as appLink.ChannelApp);
       dispose.mockClear();
       socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [{
-        id: activityId, roomId: 'first', viewerSessionIds: [], sessionId: 'other', userId: 'other', source: { kind: 'website', url: page.url },
+        id: activityId, roomId: 'first', viewers: [], sessionId: 'other', userId: 'other', source: { kind: 'website', url: page.url },
         playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 1000 },
       }] } });
       await session.prepareWatchPage('first', activityId ?? fixtureAdd, page.url);
@@ -17331,7 +17340,7 @@ test('committing a portable webpage source retires its original page only after 
     expect(preview).toBeInstanceOf(HTMLVideoMedia);
     expect(request.mock.calls.some(([c]) => c.type === 'page_share_usage')).toBe(false);
     socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [{
-      id: start.id, roomId: 'first', sessionId: 'endpoint', userId: 'self', viewerSessionIds: [], source: start.source, playback: start.playback,
+      id: start.id, roomId: 'first', sessionId: 'endpoint', userId: 'self', viewers: [], source: start.source, playback: start.playback,
     }] } });
     const reopened = new appLink.AppPage(crypto.randomUUID(), page.url, request, vi.fn(), () => {});
     const preparePage = vi.mocked(session["app"]!.preparePage).mockResolvedValueOnce(reopened);
@@ -17415,7 +17424,7 @@ test('an initiating watch survives snapshots before publication and retires when
     socket.receive({ type: 'state', state: empty });
     expect(session.getSnapshot().watchPlayers.get(id)).toBe(player);
     socket.receive({ type: 'state', state: { ...empty, watchActivities: [{
-      id, roomId: 'first', viewerSessionIds: [], sessionId: 'endpoint', userId: 'self', source: start.source, playback: start.playback,
+      id, roomId: 'first', viewers: [], sessionId: 'endpoint', userId: 'self', source: start.source, playback: start.playback,
     }] } });
     expect(session.getSnapshot().watchPlayers.get(id)).toBe(player);
     socket.receive({ type: 'state', state: empty });
@@ -17442,7 +17451,7 @@ test.each(["Welcome", "the following room state"])("an interrupted Add retires i
     session.reconnect();
     const resumed = ChannelSocket.current;
     await resumed.onopen?.();
-    const projected = { ...state, watchActivities: [{ id: start.id, roomId: 'first', viewerSessionIds: [], sessionId: 'endpoint',
+    const projected = { ...state, watchActivities: [{ id: start.id, roomId: 'first', viewers: [], sessionId: 'endpoint',
       userId: 'self', source: start.source, playback: start.playback }] };
     resumed.receive({ type: 'welcome', ...PRODUCT_VERSION, credential: 'credential', sessionId: 'endpoint',
       state: arrival === "Welcome" ? projected : state });
@@ -17644,7 +17653,7 @@ test.each([false, true])('cancelled source discovery cannot restore the candidat
   let answer!: (value: unknown) => void;
   const { session, page, socket, candidateId, commit, dispose } = await websiteSourceSelection(() => new Promise(resolve => { answer = resolve; }));
   vi.stubGlobal('document', { createElement: () => new WatchTestVideo() });
-  const activity = { id: 'existing-watch', roomId: 'first', viewerSessionIds: [], sessionId: 'other', userId: 'other', source: { kind: 'media' as const, url: 'https://media.test/existing.mp4' },
+  const activity = { id: 'existing-watch', roomId: 'first', viewers: [], sessionId: 'other', userId: 'other', source: { kind: 'media' as const, url: 'https://media.test/existing.mp4' },
     playback: { timeline: "media" as const, position: 10, paused: true, rate: 1, anchorTime: 1000 } };
   try {
     socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
@@ -17698,7 +17707,7 @@ test('an explicit same-mode retry replaces a failed watch player without changin
   const { session, socket } = await setup(1000, false);
   const first = new WatchTestVideo(), replacement = new WatchTestVideo();
   vi.stubGlobal('document', { createElement: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(replacement) });
-  const activity = { id: 'watch-retry', roomId: 'first', viewerSessionIds: [], sessionId: 'other', userId: 'other', source: { kind: 'media' as const, url: 'https://media.test/video.mp4' },
+  const activity = { id: 'watch-retry', roomId: 'first', viewers: [], sessionId: 'other', userId: 'other', source: { kind: 'media' as const, url: 'https://media.test/video.mp4' },
     playback: { timeline: "media" as const, position: 10, paused: true, rate: 1, anchorTime: 1000 } };
   try {
     socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
@@ -17710,6 +17719,8 @@ test('an explicit same-mode retry replaces a failed watch player without changin
     Object.assign(first, { error: { code: 3 } });
     first.dispatchEvent(new Event('error'));
     await vi.waitFor(() => expect(failed.error).toBe('watch_media_decode_failed'));
+    const reports = () => socket.sent.filter(command => command.type === "report_watch_viewing");
+    expect(reports().at(-1)).toMatchObject({ mode: "direct", state: "failed" });
     const retry = session.joinWatch(activity.id);
     join = socket.sent.findLast(command => command.type === 'join_watch')!;
     expect(socket.sent.filter(command => command.type === 'join_watch')).toHaveLength(2);
@@ -17718,8 +17729,12 @@ test('an explicit same-mode retry replaces a failed watch player without changin
     const active = session.getSnapshot().watchPlayers.get(activity.id)!;
     expect(active.video).toBe(replacement);
     expect(failed.signal.aborted).toBe(true);
+    active.presentFrame();
+    const observed = reports();
+    expect(observed.at(-1)).toMatchObject({ mode: "direct", state: "active" });
     first.dispatchEvent(new Event('error'));
     await active.serialize(async () => {});
+    expect(reports()).toEqual(observed);
     expect(active.error).toBeNull();
     expect(replacement.currentTime).toBe(activity.playback.position);
     expect(first.src).toBe('');
@@ -18283,7 +18298,7 @@ test.each(["sources", "share-page", "watch-page", "external", "capture"] as cons
   const approved = { service: "piik-channel-app", ...PRODUCT_VERSION, token: "owned", port: 8793, pagePlayer: true, externalScreenInputAvailable: true } as const;
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue(approved);
   const reader = new AbortController();
-  const activity = { id: "website-one", roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+  const activity = { id: "website-one", roomId: "first", viewers: [], sessionId: "other", userId: "other",
     source: { kind: "website" as const, url: "https://website.test/episode" },
     playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
@@ -19356,7 +19371,7 @@ test.each([{ volume: 0.35, muted: true }, { volume: 0.35, muted: false }, { volu
       return video;
     } });
     vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://media.test/peer.mp4"));
-    const activity = { id: "audio-watch", roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+    const activity = { id: "audio-watch", roomId: "first", viewers: [], sessionId: "other", userId: "other",
       source: { kind: "media" as const, url: "https://media.test/direct.mp4" },
       byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "dash" as const },
       playback: { timeline: "media" as const, position: 0, paused: false, rate: 1, anchorTime: 1000 } };
@@ -19758,7 +19773,7 @@ test.each(["peer", "direct"] as const)("exports the %s watch and its first ready
       return new media.HTMLVideoMedia("https://fixture.test/video.mp4", "file");
     });
   }
-  const activity = { id: crypto.randomUUID(), roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other", byteSource,
+  const activity = { id: crypto.randomUUID(), roomId: "first", viewers: [], sessionId: "other", userId: "other", byteSource,
     source: { kind: "website", url: "https://private-site.test/secret-page", mediaUrl: "https://private-site.test/private-movie.mp4?query=secret" },
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   try {
@@ -19977,7 +19992,7 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
     const old = await confirm(1);
     await initial;
     socket.receive({ type: "state", state: { ...session.getSnapshot().state!, sessions: [...session.getSnapshot().state!.sessions, { ...session.getSnapshot().state!.sessions[0], id: bytes.sessionId }], watchActivities: [{
-      id: old.id, roomId: "first", sessionId: "endpoint", userId: "self", viewerSessionIds: [],
+      id: old.id, roomId: "first", sessionId: "endpoint", userId: "self", viewers: [],
       source: old.source, playback: old.playback, ...(old.byteSource ? { byteSource: old.byteSource } : {}),
     }] } });
     vi.stubGlobal("window", new EventTarget());
@@ -20048,7 +20063,7 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
       ...(mode === "forward" ? { resourceId: bytes.resourceId } : { originalPage: true }) }), expect.any(AbortSignal));
     expect(page.selectedCandidateId).toBe(otherId);
     socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [{
-      id: start.id, roomId: "first", sessionId: "endpoint", userId: "self", viewerSessionIds: [],
+      id: start.id, roomId: "first", sessionId: "endpoint", userId: "self", viewers: [],
       source: start.source, playback: start.playback, ...(start.byteSource ? { byteSource: start.byteSource } : {}),
     }] } });
     next.receive({ type: "page_share_requested", pageId: next.id });
@@ -20077,7 +20092,7 @@ test("stopping a borrowed-page replacement before confirmation keeps it retired"
     socket.receive({ type: "reply", roomId: "first", requestId: update.requestId, result: { type: "done" } });
     await initial;
     socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [{
-      id: old.id, roomId: "first", sessionId: "endpoint", userId: "self", viewerSessionIds: [],
+      id: old.id, roomId: "first", sessionId: "endpoint", userId: "self", viewers: [],
       source: old.source, playback: old.playback,
     }] } });
     vi.stubGlobal("window", new EventTarget());
@@ -20136,7 +20151,7 @@ test.each(["catalog", "app-reply", "page-closed", "host-signaling-loss"] as cons
     const state = session.getSnapshot().state!;
     const rooms = state.channel.rooms.map(room => room.id === roomId ? { ...room, available } : room);
     socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, rooms }, watchActivities: [{
-      id: start.id, roomId, sessionId: "endpoint", userId: "self", viewerSessionIds: [],
+      id: start.id, roomId, sessionId: "endpoint", userId: "self", viewers: [],
       source: start.source, playback: start.playback,
     }] } });
   };
@@ -20347,7 +20362,7 @@ test("a bare acknowledgement cannot confirm a Watch join without its room clock"
   const { session, socket } = await setup(1000, false);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
   try {
-    const watch = { id: "film", roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+    const watch = { id: "film", roomId: "first", viewers: [], sessionId: "other", userId: "other",
       source: { kind: "media", url: "https://media.test/film.mp4" },
       playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
     socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [watch] } });
@@ -20439,7 +20454,7 @@ test('original-page navigation keeps the page and publishes its popup candidate 
     const old = await confirm(1); await starting;
     const base = structuredClone(session.getSnapshot().state!);
     base.sessions.push({ ...base.sessions[0], id: source.sessionId });
-    const activity = { id: old.id, roomId: 'first', sessionId: 'endpoint', userId: 'self', viewerSessionIds: ['viewer'], source: old.source, playback: old.playback, byteSource: source };
+    const activity = { id: old.id, roomId: 'first', sessionId: 'endpoint', userId: 'self', viewers: [{ sessionId: 'viewer', state: "joined" as const }], source: old.source, playback: old.playback, byteSource: source };
     socket.receive({ type: 'state', state: { ...base, watchActivities: [activity] } });
     const player = session.getSnapshot().watchPlayers.get(String(old.id))!;
     const before = socket.sent.length;
@@ -20565,7 +20580,7 @@ test('an App viewer follows a locator-free successor through its byte grant and 
   Object.assign(session, { app });
   const connect = vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, 'connectApp');
   const base = session.getSnapshot().state!;
-  const old = { id: 'old-addressed-video', roomId: 'first', sessionId: 'publisher', userId: 'other', viewerSessionIds: [],
+  const old = { id: 'old-addressed-video', roomId: 'first', sessionId: 'publisher', userId: 'other', viewers: [],
     source: { kind: 'media' as const, url: 'https://media.test/old.mp4' },
     playback: { timeline: 'media' as const, position: 12, paused: true, rate: 1, anchorTime: 1000 } };
   const next = { ...old, id: 'opaque-video', predecessor: { kind: 'watch' as const, id: old.id }, source: { kind: 'website' as const } };
@@ -20633,7 +20648,7 @@ test.each(['while disconnected', 'before withdrawal confirmation'] as const)('or
     ack(socket, initial); await starting;
     const base = structuredClone(session.getSnapshot().state!);
     base.sessions.push({ ...base.sessions[0], id: source.sessionId });
-    const activity = { id: String(start.id), roomId: 'first', sessionId: 'endpoint', userId: 'self', viewerSessionIds: ['viewer'], source: start.source, playback: initial.playback };
+    const activity = { id: String(start.id), roomId: 'first', sessionId: 'endpoint', userId: 'self', viewers: [{ sessionId: 'viewer', state: "joined" as const }], source: start.source, playback: initial.playback };
     socket.receive({ type: 'state', state: { ...base, watchActivities: [activity] } });
     const enabling = session.setWatchByteSource(activity.id, crypto.randomUUID());
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'set_watch_byte_source')).toBe(true));
@@ -20763,7 +20778,7 @@ test("a viewer explicitly switching automatic playback to the original App page 
   vi.stubGlobal("document", { documentElement: {}, createElement: () => site });
   vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
   const bytes = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
-  const activity = { id: "app-choice", roomId: "first", viewerSessionIds: [], sessionId: bytes.sessionId, userId: "other",
+  const activity = { id: "app-choice", roomId: "first", viewers: [], sessionId: bytes.sessionId, userId: "other",
     source: { kind: "website" as const, url: page.url, mediaUrl: "https://fixture.test/film.mp4" }, byteSource: bytes,
     playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   const joins = () => socket.sent.filter(command => command.type === "join_watch");
@@ -20859,7 +20874,7 @@ test.each(["cancel", "refusal"] as const)("a private borrowed-page preview prese
     await vi.waitFor(() => expect(starts()).toHaveLength(1));
     const old = starts()[0];
     const state = session.getSnapshot().state!;
-    socket.receive({ type: "state", state: { ...state, watchActivities: [{ id: old.id, roomId: "first", sessionId: "endpoint", userId: "self", viewerSessionIds: [], source: old.source, playback: old.playback }] } });
+    socket.receive({ type: "state", state: { ...state, watchActivities: [{ id: old.id, roomId: "first", sessionId: "endpoint", userId: "self", viewers: [], source: old.source, playback: old.playback }] } });
     reply(old, { type: "watch_ready", serverTime: 1000 });
     await vi.waitFor(() => expect(socket.sent.some(c => c.type === "update_watch")).toBe(true));
     reply(socket.sent.findLast(c => c.type === "update_watch")!, { type: "done" });
@@ -20898,7 +20913,7 @@ test("a replacement inherits the confirmed peer while direct media is pending af
   vi.spyOn(watchMedia, "canReceivePeerWatch").mockReturnValue(true);
   vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://media.test/peer.mp4"));
   const base = session.getSnapshot().state!;
-  const source = { id: "before", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+  const source = { id: "before", roomId: "first", sessionId: "publisher", userId: "other", viewers: [],
     source: { kind: "media", url: "https://media.test/direct.mp4" },
     byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" },
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
@@ -21084,7 +21099,7 @@ test("missing frame cancellation rejects browser Watch before attaching output o
   Object.assign(video, { cancelVideoFrameCallback: undefined, setSinkId, sinkId: "old-device" });
   vi.stubGlobal("document", { createElement: () => video });
   const state = structuredClone(session.getSnapshot().state!);
-  state.watchActivities = [{ id, roomId: "first", viewerSessionIds: [], sessionId: "other", userId: "other",
+  state.watchActivities = [{ id, roomId: "first", viewers: [], sessionId: "other", userId: "other",
     source: { kind: "media", url }, playback: { timeline: "media", position: 0, paused: false, rate: 1, anchorTime: 1000 } }];
   try {
     socket.receive({ type: "state", state });
@@ -21384,7 +21399,7 @@ test.each(["ready", "stop", "deny"] as const)("owned Watch can %s with the same 
     const first = socket.sent.findLast(command => command.type === "start_watch")!;
     const id = first.id as string;
     const player = session.getSnapshot().watchPlayers.get(id)!;
-    const activity = { id, roomId: "first", userId: "self", sessionId: "endpoint", viewerSessionIds: [],
+    const activity = { id, roomId: "first", userId: "self", sessionId: "endpoint", viewers: [],
       source: first.source, playback: first.playback };
     socket.receive({ type: "state", state: { ...base, watchActivities: [activity] } });
     reply(first, { type: "watch_ready", serverTime: 1000 });
@@ -21440,7 +21455,7 @@ test("Leave cancels a peer-only Watch while route probing has no player", async 
   vi.spyOn(watchMedia, "needsPeerWatchProbe").mockReturnValue(true);
   const probe = vi.spyOn(watchMedia, "probeWatchHls").mockReturnValue(blocked);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
-  const activity = { id: "probing-watch", roomId: "first", sessionId: "publisher", userId: "other", viewerSessionIds: [],
+  const activity = { id: "probing-watch", roomId: "first", sessionId: "publisher", userId: "other", viewers: [],
     source: { kind: "website", url: "https://fixture.test/page" }, byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" },
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   try {
@@ -21466,7 +21481,7 @@ test("a player installed after automatic fallback keeps its own route provenance
   vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://media.test/peer.mp4", "file"));
   vi.spyOn(watchMedia, "canReceivePeerWatch").mockReturnValue(true);
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const };
-  const activity = { id: "fallback-provenance", roomId: "first", userId: "other", sessionId: source.sessionId, viewerSessionIds: [],
+  const activity = { id: "fallback-provenance", roomId: "first", userId: "other", sessionId: source.sessionId, viewers: [],
     source: { kind: "media", url: "https://media.test/direct.mp4" }, byteSource: source,
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   try {

@@ -665,12 +665,17 @@ impl Channel {
             confirmed: self.transports.confirmed_pairs(&self.identity).collect(),
         };
         let mut plan = DiscoveryPlan::default();
-        let online = endpoints
+        let online: BTreeSet<_> = endpoints
             .iter()
             .filter_map(|(&id, endpoint)| endpoint.online_peer().then_some(id))
             .collect();
         let peer_standby = self.transit_policy != TransitPolicy::uniform(TransitMode::Required);
         if peer_standby {
+            for &(a, b) in &discovery.confirmed {
+                if online.contains(&a) && online.contains(&b) {
+                    plan.keep(discovery.proposal((a, b)), Interest::Channel);
+                }
+            }
             discovery.standby(&online, &discovery.confirmed, Interest::Channel, &mut plan);
         }
         for room in self

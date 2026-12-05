@@ -48,7 +48,7 @@ test('Node text conversation ignores unrelated media descriptions and retains de
           ...room, delivery: { ...room.delivery, futureTransport: 'extra' },
         })) }, watchActivities: [{ id: randomUUID(), roomId: 'room', userId: user,
           sessionId: host, source: { kind: 'media', url: 'https://example.invalid/owned.mp4' },
-          playback: { timeline: 'future-timeline', position: 0, paused: true, rate: 1, anchorTime: 0 }, viewerSessionIds: [] }] };
+          playback: { timeline: 'future-timeline', position: 0, paused: true, rate: 1, anchorTime: 0 }, viewers: [] }] };
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, minor: PRODUCT_VERSION.minor + 1, credential: 'fixture-credential',
           sessionId: local, selfProfile: { ...state.users[0], avatar: null }, state: textState }));
         socket.send(JSON.stringify({ type: 'state', state: textState }));

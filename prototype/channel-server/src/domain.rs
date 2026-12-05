@@ -370,33 +370,39 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
     })();
     let Some((room, session, password, picture, allow_service_relay)) = start else { initial_delivery.wait().await; return };
     let id = room.id.clone();
-    let result = async {
-        let slot = slot.ok_or_else(|| "hosting_unavailable".to_owned())?;
+    let response = slot.map(|slot| {
         let creator_id = room.creator_id;
         let room = piik_channel_core::host::NewRoom::from_summary(&room, password, picture, allow_service_relay);
-        session::request(Ok(slot), |result| HostCommand::Open(OpenRoom { room, creator_id, result }))
-            .await
-            .map_err(|_| "room_creation_unconfirmed")?
-            .map_err(|error| error.to_string())
-    }
-    .await;
-    let delivery = {
-        let mut hub = state.hub.lock().unwrap();
-        let mut effects = Effects::default();
-        let result = match result {
-            Ok(room) => ReplyResult::RoomCreated { room },
-            Err(code) => {
-                if !matches!(code.as_str(), "room_creation_unconfirmed" | "room_created_connection_failed") {
-                    hub.authority.cancel_reservation(session, &id, &mut effects);
-                }
-                ReplyResult::Error { code }
-            }
+        session::request(Ok(slot), move |result| HostCommand::Open(OpenRoom { room, creator_id, result }))
+    });
+    let state = state.clone();
+    // The writer settles the reservation even if the requesting socket closes.
+    tokio::spawn(async move {
+        let result = match response {
+            Some(response) => match response.await {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(_) => Err("room_creation_unconfirmed".into()),
+            },
+            None => Err("hosting_unavailable".into()),
         };
-        effects.events.push((connection, Event::completion(request_id, None, result)));
-        hub.apply_for(effects, Some(connection))
-    };
-    initial_delivery.wait().await;
-    delivery.wait().await;
+        let delivery = {
+            let mut hub = state.hub.lock().unwrap();
+            let mut effects = Effects::default();
+            let result = match result {
+                Ok(room) => ReplyResult::RoomCreated { room },
+                Err(code) => {
+                    if !matches!(code.as_str(), "room_creation_unconfirmed" | "room_created_connection_failed") {
+                        hub.authority.cancel_reservation(session, &id, &mut effects);
+                    }
+                    ReplyResult::Error { code }
+                }
+            };
+            effects.events.push((connection, Event::completion(request_id, None, result)));
+            hub.apply_for(effects, Some(connection))
+        };
+        initial_delivery.wait().await;
+        delivery.wait().await;
+    }).await.expect("hosted creation settlement");
 }
 
 async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: String) {
@@ -412,34 +418,38 @@ async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: Str
         (matches!(reply, Some(ReplyResult::Deleted { .. })).then(|| (creator, hub.room_commands.clone())), delivery)
     })();
     let Some((creator, commands)) = start else { initial_delivery.wait().await; return };
-    let removed = if let Some(commands) = commands {
-        session::request(commands.reserve().await, |result| {
-            HostCommand::DeleteRetired { id: id.clone(), creator, result }
-        })
-        .await
-        .unwrap_or(false)
-    } else {
-        false
-    };
-    let delivery = (|| {
-        let mut hub = state.hub.lock().unwrap();
-        if removed {
-            let before = hub.authority.clone();
-            let mut effects = hub.authority.finish_hosted_deletion(&id);
-            let saved = hub.storage.save_header(&hub.authority).is_ok();
-            if saved {
-                effects.events.push((connection, Event::completion(request_id, Some(id), ReplyResult::Deleted { data_removed: true })));
-                return hub.apply_for(effects, Some(connection));
+    let state = state.clone();
+    // The directory removal has committed. Finish deleting its data if the socket closes.
+    tokio::spawn(async move {
+        let removed = if let Some(commands) = commands {
+            session::request(commands.reserve().await, |result| {
+                HostCommand::DeleteRetired { id: id.clone(), creator, result }
+            })
+            .await
+            .unwrap_or(false)
+        } else {
+            false
+        };
+        let delivery = (|| {
+            let mut hub = state.hub.lock().unwrap();
+            if removed {
+                let before = hub.authority.clone();
+                let mut effects = hub.authority.finish_hosted_deletion(&id);
+                let saved = hub.storage.save_header(&hub.authority).is_ok();
+                if saved {
+                    effects.events.push((connection, Event::completion(request_id, Some(id), ReplyResult::Deleted { data_removed: true })));
+                    return hub.apply_for(effects, Some(connection));
+                }
+                hub.authority = before;
             }
-            hub.authority = before;
-        }
-        hub.send(
-            connection,
-            Event::completion(request_id, Some(id), ReplyResult::Error { code: "storage_failed".into() }),
-        )
-    })();
-    initial_delivery.wait().await;
-    delivery.wait().await;
+            hub.send(
+                connection,
+                Event::completion(request_id, Some(id), ReplyResult::Error { code: "storage_failed".into() }),
+            )
+        })();
+        initial_delivery.wait().await;
+        delivery.wait().await;
+    }).await.expect("hosted deletion settlement");
 }
 
 async fn dispatch_request(state: &Domain, connection: Uuid, request: Request) {

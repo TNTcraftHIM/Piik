@@ -985,7 +985,7 @@ export class Stage {
         const nextSource = activity.byteSource;
         if (player.mode === "peer" && previousSource && !sameWatchByteSource(previousSource, nextSource)) {
           // Participation remains while this byte source and its reader retire.
-          player.error = nextSource ? "watch_source_changed" : "watch_source_unavailable";
+          player.failMedia(new Error(nextSource ? "watch_source_changed" : "watch_source_unavailable"));
           player.close();
         } else player.update(activity.playback);
       }

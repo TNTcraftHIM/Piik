@@ -28,7 +28,7 @@ import { selectedRoom } from "./navigation";
 import { RoomReadMarkers } from "./read-markers";
 import { historyProfileIds } from "./message-history";
 import { RoomHistory, type CompletedPage, type HistoryRefresh } from "./room-history";
-import { userProfile } from "./presentation";
+import { playerViewing, userProfile, type ParticipantViewing } from "./presentation";
 import { HISTORY_INLINE_IMAGES, ChannelEventDecoder, encodeChannelCommand, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
 import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import { ChannelAttachments, type DraftFile, type PreparedFile } from "./attachments";
@@ -2706,6 +2706,16 @@ export class ChannelSession {
     }
   }, false);
   private retireWatchPlayer(id: string, reason?: string): void { this.watchStage(id)?.retireWatch(id, reason); }
+  private readonly lastWatchViewing = new WeakMap<WatchPlayer, ParticipantViewing | null>();
+  private reportWatchViewing(id: string, player: WatchPlayer): void {
+    if (player.owner || !player.mode || player.signal.aborted || !this.lastWatchViewing.has(player)
+      || this.watchPlayer(id) !== player || this.view.connection !== "connected"
+      || this.stages.get(player.roomId)?.hasJoiningCandidate(id)) return;
+    const state = playerViewing(player);
+    if (state === this.lastWatchViewing.get(player)) return;
+    this.write({ type: "report_watch_viewing", roomId: player.roomId, id, mode: player.mode, state });
+    this.lastWatchViewing.set(player, state);
+  }
   private async joinWatchAndSyncClock(id: string, player: WatchPlayer, mode: WatchMode): Promise<void> {
     player.mode = mode;
     this.following.unleave(id);
@@ -2714,6 +2724,8 @@ export class ChannelSession {
       if (!player.signal.aborted && event.type === "watch_ready") player.calibrate(event.serverTime, start);
     }, player.roomId, { signal: player.signal });
     player.signal.throwIfAborted();
+    this.lastWatchViewing.set(player, null);
+    this.reportWatchViewing(id, player);
   }
   resumeWatches = async (): Promise<void> => {
     if (this.view.connection !== "connected") return;
@@ -2732,7 +2744,7 @@ export class ChannelSession {
   };
   private makeWatchPlayer(id: string, roomId: string, owner: boolean, media: WatchMedia,
     sourceKind: WatchSource["kind"], mode: WatchMode): WatchPlayer {
-    const player = new WatchPlayer(roomId, owner, media, () => { this.patch({}); void this.followWatchFailure(id, player); }, () => {
+    const player = new WatchPlayer(roomId, owner, media, () => { this.patch({}); this.reportWatchViewing(id, player); void this.followWatchFailure(id, player); }, () => {
       const current = owner ? this.stages.get(roomId)?.watchId(player) : id;
       if (current && this.watchPlayer(current) === player)
         void (owner ? this.stopWatchResource(current, "media-closed") : this.leaveWatchResource(current)).catch(() => {});
@@ -3094,8 +3106,14 @@ export class ChannelSession {
     if (this.watchPlayer(id) === this.pendingWatchPlayer(id)) return;
     const candidate = this.retirePendingWatchPlayer(id);
     if (!candidate?.mode || this.view.connection !== "connected") return;
-    const mode = this.watchPlayer(id)?.mode ?? null;
-    void this.request({ type: "join_watch", roomId: candidate.roomId, id, mode }).catch(() => {});
+    const current = this.watchPlayer(id);
+    const mode = current?.mode ?? null;
+    void this.request({ type: "join_watch", roomId: candidate.roomId, id, mode }).then(() => {
+      if (current && this.watchPlayer(id) === current) {
+        this.lastWatchViewing.set(current, null);
+        this.reportWatchViewing(id, current);
+      }
+    }).catch(() => {});
   };
   watchEmbedPreparation = (id: string): WatchMedia | undefined => {
     const candidate = this.pendingWatchPlayer(id);
@@ -3143,6 +3161,7 @@ export class ChannelSession {
         const waiting = this.following.waitingFor(id);
         if (waiting) this.following.stopWaiting(id, waiting);
         this.stage(player.roomId).confirmWatch(id, player);
+        this.reportWatchViewing(id, player);
         player.update(activity.playback);
         const state = this.view.state;
         this.patch(state && this.roomSnapshot
@@ -3370,6 +3389,8 @@ export class ChannelSession {
         player.mode = mode;
         if (previous.mode === mode) player.inheritClock(previous);
         stage.useWatch(id, player);
+        this.lastWatchViewing.set(player, null);
+        this.reportWatchViewing(id, player);
         if (manual) this.following.preferRoute(id, mode, player.roomId);
         player.update(current.playback);
         this.patch({});
@@ -3390,9 +3411,7 @@ export class ChannelSession {
     const ready = player.ready();
     void ready.catch(error => {
       if (!player.signal.aborted && this.watchPlayer(id) === player) {
-        player.error = error instanceof Error ? error.message : "watch_media_failed";
-        this.patch({});
-        void this.followWatchFailure(id, player);
+        player.failMedia(error);
       }
     });
     try {
@@ -4124,8 +4143,8 @@ export class ChannelSession {
     });
     return {
       watchActivities: state.watchActivities.filter(activity => activity.sessionId !== sessionId || this.watchPlayer(activity.id))
-        .map(activity => ({ ...activity, viewerSessionIds: activity.viewerSessionIds.filter(id =>
-          id !== sessionId || watchSubscriptions.some(sub => sub.id === activity.id)) })),
+        .map(activity => ({ ...activity, viewers: activity.viewers.filter(viewer =>
+          viewer.sessionId !== sessionId || watchSubscriptions.some(sub => sub.id === activity.id)) })),
       watchSubscriptions,
     };
   }

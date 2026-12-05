@@ -215,6 +215,12 @@ pub enum Command {
         id: Uuid,
         byte_source: Option<WatchByteSource>,
     },
+    ReportWatchViewing {
+        room_id: String,
+        id: Uuid,
+        mode: WatchMode,
+        state: WatchViewing,
+    },
     JoinWatch {
         room_id: String,
         id: Uuid,
@@ -1705,10 +1711,18 @@ pub struct WatchActivity {
     pub session_id: Uuid,
     pub source: WatchSource,
     pub playback: WatchPlayback,
-    /// Joined viewing intent across delivery modes, not decoded/playback readiness.
-    pub viewer_session_ids: Vec<Uuid>,
+    pub viewers: Vec<WatchViewer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub byte_source: Option<WatchByteSource>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WatchViewing { Joined, Preparing, Active, Failed }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchViewer {
+    pub session_id: Uuid,
+    pub state: WatchViewing,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]

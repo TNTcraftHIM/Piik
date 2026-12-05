@@ -64,7 +64,13 @@ impl RelayLimits {
     }
 
     pub fn relay_limit(&self, endpoint: Uuid) -> Option<usize> {
-        self.overrides.get(&endpoint).copied().or(self.default)
+        let service = match self.activity_path {
+            ActivityPath::ViaService(service) => service,
+            ActivityPath::PeerFirst => self.fallback,
+        };
+        self.overrides.get(&endpoint).copied().or_else(|| {
+            if service == Some(endpoint) { None } else { self.default }
+        })
     }
 }
 
@@ -1626,6 +1632,19 @@ mod tests {
             |_| true,
         );
         assert_eq!(parent, Some(id(5)));
+    }
+
+    #[test]
+    fn one_source_output_can_supply_three_receivers_through_the_service() {
+        use crate::host::TransitMode;
+        let (source, service) = (id(1), id(9));
+        let neighbors = confirmed_neighbors(&[(1, 9), (9, 2), (9, 3), (9, 4)]);
+        let limits = RelayLimits { fallback: Some(service), default: Some(1), ..Default::default() };
+        for mode in [TransitMode::Required, TransitMode::Auto] {
+            let parents = activity_parents(source, &set(&[2, 3, 4]), &BTreeMap::new(), &neighbors,
+                &[service].into(), &limits.for_kind(mode), &BTreeSet::new());
+            assert_eq!(parents, [(9, 1), (2, 9), (3, 9), (4, 9)].map(|(c, p)| (id(c), id(p))).into());
+        }
     }
 
     #[test]

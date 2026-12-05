@@ -167,6 +167,42 @@ expect(publicRow).not.toContain(say("client.sites.automatic"));
 expect(publicRow).not.toContain(say("client.sites.allowed"));
 });
 
+it("shows the App access consequences before revoking the selected site", async () => {
+  const origin = "https://weekend.example";
+  const fetcher = vi.fn<typeof fetch>(async (url, request) => {
+    if (url === "/api/client-launcher") return Response.json({ ...saved, sites: [origin], startupSite: origin, websitePermissionReset: true });
+    if (url === "/api/client-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "saved", name: "Weekend", origin }] });
+    if (url === "/api/client-launcher/site") {
+      expect(JSON.parse(String(request?.body))).toEqual({ site: origin, allowed: false });
+      return Response.json(saved);
+    }
+    throw new Error("Unexpected request: " + url);
+  });
+  const page = mount(fetcher, "?bookmarks=1");
+  Object.assign(document, { dispatchEvent() {} });
+  const create = vi.mocked(document.createElement).getMockImplementation()!;
+  vi.spyOn(document, "createElement").mockImplementation(name => Object.assign(create(name), { scrollIntoView() {}, focus() {} }));
+  const revocations = () => fetcher.mock.calls.filter(([url]) => url === "/api/client-launcher/site");
+  const clickRevoke = () => act(() => page.dispatch("click", page.button("client.sites.revoke")));
+  try {
+    await page.render();
+    const manage = Array.from(page.container.getElementsByTagName("button")).find(button =>
+      button.getAttribute("aria-label") === `${copy("client.sites.manage")} Weekend`);
+    await act(() => page.dispatch("click", manage));
+    await clickRevoke();
+    expect(page.container.textContent).toContain(copy("client.sites.revokeNote"));
+    expect(revocations()).toHaveLength(0);
+    await act(() => page.dispatch("click", page.button("room.action.cancel")));
+    expect(page.container.textContent).not.toContain(copy("client.sites.revokeNote"));
+    expect(revocations()).toHaveLength(0);
+    await clickRevoke();
+    await clickRevoke();
+    expect(revocations()).toHaveLength(1);
+    expect(page.container.textContent).toContain(copy("client.sites.notAllowed"));
+    expect(Array.from(page.container.getElementsByTagName("h4")).filter(heading => heading.textContent === copy("client.sites.appAccess"))).toHaveLength(1);
+  } finally { await page.close(); }
+});
+
 it.each(["local", "link"] as const)("names the owned startup site and saved %s mode", mode => {
 const html = renderToStaticMarkup(createElement(SiteManagement, {
   bookmarks: [], sites: saved.sites, startupSite: "", ownedStartup: mode, ownedSites: [], busy: false,

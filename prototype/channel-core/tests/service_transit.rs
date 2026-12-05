@@ -409,6 +409,7 @@ fn required_service_media_waits_for_room_consent_and_the_current_service() {
     accepted(net.deliver(effects));
     assert!(!relay_status(&net).available);
     no_screen(&net);
+    assert!(net.state(service).pairs.is_empty(), "all-required releases the former service's confirmed idle pairs");
 }
 
 #[test]

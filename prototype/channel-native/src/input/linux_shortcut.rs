@@ -200,17 +200,19 @@ async fn run(
             Some((cancel, reply, result)) = pending.next(), if !pending.is_empty() => {
                 pending_cancel = None;
                 let result = match result {
-                    Ok(next) if !cancel.is_aborted() => {
-                        let session = Proxy::new_owned(connection.clone(), "org.freedesktop.portal.Desktop", next.path.clone(), "org.freedesktop.portal.Session").await?;
-                        closed = Some(session.receive_signal("Closed").await?);
-                        if let Some(old) = bound.replace(next) { old.session.close().await?; }
-                        let current = bound.as_ref().unwrap();
-                        publish(state, owner, View { available: true, key: Some(current.key), label: Some(current.label.clone()) }, false);
-                        Ok(())
-                    }
                     Ok(next) => {
-                        next.session.close().await?;
-                        Err(anyhow!("input_authorization_cancelled"))
+                        let session = Proxy::new_owned(connection.clone(), "org.freedesktop.portal.Desktop", next.path.clone(), "org.freedesktop.portal.Session").await?;
+                        let next_closed = session.receive_signal("Closed").await?;
+                        if cancel.is_aborted() {
+                            next.session.close().await?;
+                            Err(anyhow!("input_authorization_cancelled"))
+                        } else {
+                            closed = Some(next_closed);
+                            if let Some(old) = bound.replace(next) { old.session.close().await?; }
+                            let current = bound.as_ref().unwrap();
+                            publish(state, owner, View { available: true, key: Some(current.key), label: Some(current.label.clone()) }, false);
+                            Ok(())
+                        }
                     }
                     Err(error) => Err(error),
                 };

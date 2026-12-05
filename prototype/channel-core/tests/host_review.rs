@@ -1383,7 +1383,7 @@ fn host_projection_keeps_shadow_lineage_owned_and_promotes_the_same_leases() {
                 "id":watch,"roomId":room_id,"userId":source_user,"sessionId":source,
                 "source":{"kind":"media","url":"https://example.com/clip.mp4"},
                 "playback":{"timeline":"media","position":0.0,"paused":false,"rate":1.0,"anchorTime":1},
-                "viewerSessionIds":[viewer,transit],"byteSource":byte_source
+                "viewers":[{"sessionId":viewer,"state":"joined"},{"sessionId":transit,"state":"joined"}],"byteSource":byte_source
             }])).unwrap();
             published.projection.participant_session_ids = sessions.to_vec();
             let attachment = serde_json::json!({"id":Uuid::new_v4(),"name":"fixture.bin","size":3,
@@ -1681,7 +1681,7 @@ fn host_projection_accepts_multiple_watch_activities_from_one_session() {
             "id": id, "roomId": room, "userId": user, "sessionId": author,
             "source": {"kind": "media", "url": format!("https://example.com/{id}.mp4")},
             "playback": {"timeline": "media", "position": 0.0, "paused": false, "rate": 1.0, "anchorTime": 1},
-            "viewerSessionIds": [viewer],
+            "viewers": [{"sessionId":viewer,"state":"joined"}],
             "byteSource": {"sessionId": author, "resourceId": Uuid::new_v4(), "format": "file"}
         }))
         .unwrap();
@@ -1719,7 +1719,7 @@ fn host_projection_accepts_multiple_watch_activities_from_one_session() {
     let same = duplicate.projection.watch_activities[0].clone();
     duplicate.projection.watch_activities.push(same);
     let mut wrong_viewers = output.clone();
-    wrong_viewers.projection.watch_activities[0].viewer_session_ids.clear();
+    wrong_viewers.projection.watch_activities[0].viewers.clear();
     let mut wrong_bytes = output.clone();
     wrong_bytes.projection.views.get_mut(&viewer).unwrap().watch_bytes[0]
         .source

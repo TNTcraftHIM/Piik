@@ -184,6 +184,13 @@ struct Registry {
     local: Option<LocalSite>,
 }
 impl Registry {
+    fn stop_matching_hosts(&self, matches: impl Fn(&HostKey) -> bool) -> Vec<(HostKey, HostTask)> {
+        self.hosts.iter().filter(|(key, _)| matches(key)).map(|(key, host)| {
+            host.stop.send_replace(true);
+            (key.clone(), host.task.clone())
+        }).collect()
+    }
+
     fn take_domain_hosts<'a>(
         &'a mut self,
         domain: &'a crate::domain::Domain,
@@ -1355,13 +1362,7 @@ async fn approve(State(app): State<Arc<App>>, Json(change): Json<Approval>) -> A
         if let Some(permission) = registry.approvals.remove(&site) {
             permission.revoked.send_replace(true);
         }
-        let stopping: Vec<_> = registry.hosts.iter()
-            .filter(|((origin, ..), _)| origin == &site)
-            .map(|(key, host)| {
-                host.stop.send_replace(true);
-                (key.clone(), host.task.clone())
-            })
-            .collect();
+        let stopping = registry.stop_matching_hosts(|(origin, ..)| origin == &site);
         drop(registry);
         for (key, task) in stopping {
             app.join_host(&key, task).await;

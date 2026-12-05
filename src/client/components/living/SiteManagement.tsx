@@ -6,6 +6,7 @@ import { isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/si
 import { isStartupSite, type AppMode } from "../../lib/app-launch";
 import type { SiteBookmark } from "../../lib/site-address";
 import { SiteRow } from "./SiteRow";
+import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
 import "./site-management.css";
 
 type BookmarkDraft = { id?: string; name: string; origin: string };
@@ -61,6 +62,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
   const { t } = useCopy();
   const id = useId();
   const panel = useRef<HTMLElement>(null);
+  const accessStatus = useRef<HTMLSpanElement>(null);
   const origins = [...new Set([...bookmarks.map(site => site.origin), ...sites, ...(localSite ? [localSite] : [])])];
   const focusReturn = useRef<{ origin?: string; index: number } | null>(initialOrigin
     ? { origin: initialOrigin, index: origins.indexOf(initialOrigin) } : null);
@@ -151,11 +153,16 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
         {bookmarkError && <Pill icon="alert" tone="bad" comic="signal-failed" alert label={t(bookmarkError)} />}
         <div className="lr-site-form-actions">{detail.draft.id && <Btn icon="linkOff" quiet tone="danger" size="compact" title="client.bookmarks.remove" cap="client.bookmarks.remove" disabled={busy} busy={pending === "remove"} onClick={() => void save(true)} />}{canSaveBookmark && <Btn icon="check" type="submit" tone="primary" size="compact" title="client.bookmarks.save" cap="client.bookmarks.save" disabled={busy} busy={pending === "save"} />}</div>
       </form>}
-      {siteDetails && selected && <section className="lr-site-section">
+      {siteDetails && selected && <section key={`access:${selected}`} className="lr-site-section">
         <h4><Glyph name="lock" size={18} /><span>{t("client.sites.appAccess")}</span></h4>
         <p>{t(automatic ? "client.sites.automaticHint" : "client.sites.appHint")}</p>
-        <div className="lr-site-consent"><span className="lr-site-status"><Glyph name={approved ? "check" : "lock"} size={16} /><span>{t(automatic ? "client.sites.automatic" : approved ? "client.sites.allowed" : "client.sites.notAllowed")}</span></span>
-          {!automatic && <Btn icon={approved ? "linkOff" : "check"} quiet={approved} tone={approved ? "danger" : undefined} size="compact" title={approved ? "client.sites.revoke" : "client.sites.allow"} cap={approved ? "client.sites.revoke" : "client.sites.allow"} disabled={busy} onClick={() => accessAction(approved ? onRevoke(selected) : onApprove(selected))} />}</div>
+        <div className="lr-site-consent"><span ref={accessStatus} tabIndex={-1} className="lr-site-status" role="status"><Glyph name={approved ? "check" : "lock"} size={16} /><span>{t(automatic ? "client.sites.automatic" : approved ? "client.sites.allowed" : "client.sites.notAllowed")}</span></span>
+          {!automatic && (approved ? <ChannelInlineConfirm label={t("client.sites.revoke")} question={t("client.sites.revokeNote")} disabled={busy}
+            onConfirm={() => {
+              const status = accessStatus.current;
+              void onRevoke(selected).then(() => status?.focus(), () => {});
+            }} /> : <Btn icon="check" size="compact" title="client.sites.allow" cap="client.sites.allow"
+            disabled={busy} onClick={() => accessAction(onApprove(selected))} />)}</div>
       </section>}
       {siteDetails && selected && onResetWebsitePermissions &&
         <WebsitePermissions key={selected} busy={busy} reset={() => onResetWebsitePermissions(selected)} />}

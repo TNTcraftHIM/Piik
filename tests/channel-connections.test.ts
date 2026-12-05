@@ -414,7 +414,7 @@ describe("Watch connection scope", () => {
     const { state, roomId, sessionId } = channelConnectionPreview("room");
     const source = { sessionId: origin ? sessionId : "host", resourceId: "resource", format: "file" as const };
     const watch = { id: "watch", roomId, userId: origin ? "self-user" : "host-user", sessionId: source.sessionId,
-      source: { kind: "media" as const, url: "https://example.test/video.mp4" }, byteSource: source, viewerSessionIds: [],
+      source: { kind: "media" as const, url: "https://example.test/video.mp4" }, byteSource: source, viewers: [],
       playback: { timeline: "media" as const, position: 0, paused: false, rate: 1, anchorTime: 0 } };
     state.watchBytes = [{ roomId, activityId: watch.id, source, upstream: origin ? null : "host", downstream: recipients, receiving: false }];
     state.watchSubscriptions = origin ? [{ id: watch.id, mode: "direct" }] : [];

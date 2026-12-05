@@ -113,8 +113,9 @@ test("a submitted room backup keeps its result through creator admission", async
     const archive = new File(["fixture"], "portable.zip");
     Object.assign(input, { type: "file", files: [archive] });
     await act(() => dispatch("change", input));
-    const confirm = Array.from(section.getElementsByTagName("button")).find(button => button.textContent === say("channel.backupControls.confirm"));
+    const confirm = Array.from(section.getElementsByTagName("button")).find(button => button.textContent === say("channel.backupControls.restoreFullBackup"));
     expect(confirm).toBeDefined();
+    expect(confirm?.getAttribute("class")).toContain("is-danger");
     await act(() => dispatch("click", confirm));
     expect(restoreRoomBackup).toHaveBeenCalledExactlyOnceWith(archive);
 
@@ -173,7 +174,7 @@ test("restoring into a dismissed form reports its archive result without selecti
     const input = section.getElementsByTagName("input")[0]!;
     Object.assign(input, { type: "file", files: [file] });
     await act(() => dispatch("change", input));
-    await act(() => dispatch("click", Array.from(section.getElementsByTagName("button")).find(x => x.textContent === say("channel.backupControls.confirm"))));
+    await act(() => dispatch("click", Array.from(section.getElementsByTagName("button")).find(x => x.textContent === say("channel.backupControls.restoreFullBackup"))));
     await act(() => dispatch("click", Array.from(container.getElementsByTagName("form")[0]!.getElementsByTagName("button")).find(x => x.textContent === say("room.action.close"))));
     await act(async () => finish({ roomId: "garden", cached: false }));
     expect(onClosedOutcome).toHaveBeenCalledExactlyOnceWith("Garden.zip", undefined, "channel.backupControls.roomRestoredWithoutFiles");
@@ -191,7 +192,7 @@ test("the backup result's Close dismisses an unconfirmed restore without submitt
     Object.assign(input, { type: "file", files: [new File(["fixture"], "Garden.zip")] });
     await act(() => dispatch("change", input));
     const button = (label: string) => Array.from(container.getElementsByTagName("button")).find(x => x.textContent === label);
-    await act(() => dispatch("click", button(say("channel.backupControls.confirm"))));
+    await act(() => dispatch("click", button(say("channel.backupControls.restoreFullBackup"))));
     expect(onClose).not.toHaveBeenCalled();
     await act(() => dispatch("click", button(say("room.action.close"))));
     expect(onClose).toHaveBeenCalledOnce();
@@ -209,7 +210,7 @@ test("a displayed restore result follows the selected language", async () => {
     const input = container.getElementsByTagName("input")[0]!;
     Object.assign(input, { type: "file", files: [new File(["fixture"], "Garden.zip")] });
     await act(() => dispatch("change", input));
-    const confirm = Array.from(container.getElementsByTagName("button")).find(button => button.textContent === say("channel.backupControls.confirm"));
+    const confirm = Array.from(container.getElementsByTagName("button")).find(button => button.textContent === say("channel.backupControls.restoreFullBackup"));
     await act(() => dispatch("click", confirm));
     const status = () => Array.from(container.getElementsByTagName("p")).find(p => p.getAttribute("role") === "status")?.textContent;
     expect(status()).toBe(say("channel.backupControls.roomRestored"));

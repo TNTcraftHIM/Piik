@@ -31,6 +31,7 @@ export function BackupControls({ disabled, busy, onExport, onRestore, replacing 
   const [message, setMessage] = useState<CopyKey>();
   const { error, run, clearError } = useSettingsAction();
   const [active, setActive] = useState<"export" | "restore" | null>(null);
+  const restoreAction = t(kind === "room" ? "channel.backupControls.restoreFullBackup" : "channel.backupControls.restoreBackup");
   const perform = <T,>(operation: "export" | "restore", work: (signal: AbortSignal) => Promise<T>, onSuccess?: (result: T) => void) => {
     setMessage(undefined); setActive(operation);
     void run(async signal => {
@@ -65,7 +66,7 @@ export function BackupControls({ disabled, busy, onExport, onRestore, replacing 
         onClick={() => { perform("export", onExport, blob => {
           downloadBlob(blob, `piik-${kind === "domain" ? "site" : "room"}-backup.zip`);
         }); }} />}
-      <ChannelAction icon="refresh" quiet label={kind === "room" ? t("channel.backupControls.restoreFullBackup") : t("channel.backupControls.restoreBackup")}
+      <ChannelAction icon="refresh" quiet label={restoreAction}
         disabled={disabled || busy || !!active} onClick={() => input.current?.click()} />
     </div>}
     <input ref={input} type="file" accept=".zip,application/zip" hidden onChange={event => {
@@ -76,7 +77,7 @@ export function BackupControls({ disabled, busy, onExport, onRestore, replacing 
       ? t("channel.backupControls.confirmRoomReplace")
       : t("channel.backupControls.confirmRoomRestore")}</p>
       <div className="c3-form-actions"><ChannelAction icon="x" quiet label={t("channel.backupControls.cancel")} disabled={busy || !!active} onClick={() => { setFile(null); clearError(); }} />
-        <ChannelAction icon="check" primary label={t("channel.backupControls.confirm")} disabled={disabled || busy || !!active} busy={active === "restore"} onClick={() => { perform("restore", () => onRestore(file), result => {
+        <ChannelAction icon="refresh" danger label={restoreAction} disabled={disabled || busy || !!active} busy={active === "restore"} onClick={() => { perform("restore", () => onRestore(file), result => {
           onRestoreCommitted?.();
           onRestored?.(result);
           setFile(null);

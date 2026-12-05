@@ -411,7 +411,8 @@ impl RemoteRoom {
             .watch_activities
             .retain(|a| readable_sessions.contains(&a.session_id));
         for activity in &mut projection.watch_activities {
-            activity.viewer_session_ids.retain(|session| {
+            activity.viewers.retain(|viewer| {
+                let session = &viewer.session_id;
                 readable_sessions.contains(session)
                     && projection.views[session]
                         .watch_subscriptions

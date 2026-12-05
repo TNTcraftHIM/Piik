@@ -24,7 +24,7 @@ it("numbers equal share titles by room and person across both kinds of share", (
     title: "video.test/watch", source: { kind: "window", name: "Window" }, paused: false };
   const watch = watchActivitySchema.parse({ id: "watch", roomId: "room", sessionId: "watch-endpoint", userId: "owner",
     source: { kind: "website", url: "https://video.test/watch?details=private" },
-    playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 0 }, viewerSessionIds: [] });
+    playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 0 }, viewers: [] });
   const titles = shareTitles({ publications: [screen, { ...screen, id: "other-room", roomId: "different-room" },
     { ...screen, id: "other-person", userId: "someone-else" }], watchActivities: [watch] }, (key, vars) => t("en", key, vars));
   expect(titles.get("screen:screen")).toEqual({ text: "video.test/watch (1)", base: "video.test/watch", suffix: "(1)" });
@@ -47,7 +47,7 @@ it("projects joined watch people independently of transport and deduplicates the
   const sessions = [["owner-page", "owner"], ["owner-app", "owner"], ["viewer-web", "viewer"], ["viewer-app", "viewer"], ["direct-web", "direct"], ["relay-endpoint", "relay"]];
   const activity = watchActivitySchema.parse({ id: "watch", roomId: "room", sessionId: "owner-page", userId: "owner",
     source: { kind: "website", url: "https://video.test/watch" }, playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 0 },
-    viewerSessionIds: ["owner-app", "viewer-web", "viewer-app", "direct-web", "retired"] });
+    viewers: ["owner-app", "viewer-web", "viewer-app", "direct-web", "retired"].map(sessionId => ({ sessionId, state: "joined" })) });
   const state = snapshotSchema.parse({ channel: { id: "site", name: "Site", icon: "couch", ownerId: "owner", roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", historyWindow: 1000, userCount: 4, rooms: [{
     id: "room", name: "Room", icon: "couch", creatorId: "owner", access: "public", hidden: false, hasPassword: false, voiceBitrate: 64000, relayCapacity: 2,
     can: ["read", "manage", "moderate", "remove"], available: true, reading: true, participantSessionIds: sessions.map(([id]) => id),
@@ -66,9 +66,16 @@ it("projects joined watch people independently of transport and deduplicates the
     { id: "direct", sharing: false, viewing: "joined" },
   ]);
   expect(roomPeople(state, "room")).toHaveLength(4);
-  const { viewerSessionIds: _viewers, ...oldActivity } = activity;
+  const remote = state.watchActivities[0].viewers.find(viewer => viewer.sessionId === "viewer-web")!;
+  for (const observed of ["preparing", "active", "failed"] as const) {
+    remote.state = observed;
+    expect(roomActivityPeople(state, "room").find(person => person.id === "viewer")?.viewing).toBe(observed);
+    expect(watchAudience(state, state.watchActivities[0]).find(person => person.userId === "viewer")?.state).toBe(observed);
+  }
+  remote.state = "joined";
+  const { viewers: _viewers, ...oldActivity } = activity;
   expect(watchActivitySchema.safeParse(oldActivity).success).toBe(false);
-  expect(watchAudience(state, { ...activity, viewerSessionIds: [] })).toEqual(
+  expect(watchAudience(state, { ...activity, viewers: [] })).toEqual(
     ["viewer", "direct", "relay"].map(userId => ({ userId, name: userId, avatar: undefined, state: "notWatching" })));
   const observedVideo = { readyState: 4, videoWidth: 640 };
   const video = observedVideo as HTMLVideoElement;
@@ -102,10 +109,10 @@ it("projects joined watch people independently of transport and deduplicates the
     observedVideo.readyState = 4;
     expect(localViewing()).toBe("active");
     expect(viewing("direct")).toBe("joined");
-    state.watchActivities[0].viewerSessionIds = ["viewer-app"];
+    state.watchActivities[0].viewers = [{ sessionId: "viewer-app", state: "joined" as const }];
     expect(viewing("viewer")).toBe("joined"); // Same identity, different endpoint.
     expect(localViewing()).toBeUndefined();
-    state.watchActivities[0].viewerSessionIds = ["viewer-web"];
+    state.watchActivities[0].viewers = [{ sessionId: "viewer-web", state: "joined" as const }];
     player.blockedReason = "autoplay";
     player.error = "watch_media_failed";
     expect(viewing("viewer")).toBe("failed");
@@ -119,7 +126,7 @@ it("projects joined watch people independently of transport and deduplicates the
     patch: async () => {}, listen: () => () => {}, focus: async () => {}, close() {} });
   const originalPlayer = new WatchPlayer("room", false, page, () => {});
   local.watchPlayers.set("watch", originalPlayer);
-  state.watchActivities[0].viewerSessionIds = ["viewer-web", "direct-web"];
+  state.watchActivities[0].viewers = [{ sessionId: "viewer-web", state: "joined" as const }, { sessionId: "direct-web", state: "joined" as const }];
   try {
     originalPlayer.calibrate(0, performance.now());
     originalPlayer.update(activity.playback);
@@ -286,7 +293,7 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   const voiceJoined = say("channel.joinVoice.voiceJoined");
   expect(navigationDescriptions()).toEqual([`${voiceJoined}、${say("screen.shares", { count: "1" })}`]);
   state.watchActivities.push(watchActivitySchema.parse({ id: "watch", roomId: "room", sessionId: "route-peer", userId: "route",
-    source: { kind: "website", url: "https://video.test/movie" }, viewerSessionIds: [],
+    source: { kind: "website", url: "https://video.test/movie" }, viewers: [],
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 0 } }));
   expect(navigationDescriptions()).toEqual([`${voiceJoined}、${say("screen.shares", { count: "2" })}`]);
   state.watchActivities.pop();

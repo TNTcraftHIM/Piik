@@ -631,6 +631,7 @@ impl Channel {
             Command::StartWatch { room_id, .. }
             | Command::SetWatchByteSource { room_id, .. }
             | Command::UpdateWatch { room_id, .. }
+            | Command::ReportWatchViewing { room_id, .. }
             | Command::JoinWatch { room_id, .. }
             | Command::StopWatch { room_id, .. }
             | Command::Browse { room_id, .. }
@@ -1378,7 +1379,7 @@ impl Channel {
         }
         let mut watch_ids = BTreeSet::new();
         for activity in &projection.watch_activities {
-            let viewers: BTreeSet<_> = activity.viewer_session_ids.iter().copied().collect();
+            let viewers: BTreeSet<_> = activity.viewers.iter().map(|viewer| viewer.session_id).collect();
             let subscribed: BTreeSet<_> = projection
                 .views
                 .iter()
@@ -1395,8 +1396,8 @@ impl Channel {
                 || activity.room_id != id
                 || activity.playback.validate_clock().is_err()
                 || activity.source.validate_urls().is_err()
-                || activity.viewer_session_ids.len() > sessions
-                || viewers.len() != activity.viewer_session_ids.len()
+                || activity.viewers.len() > sessions
+                || viewers.len() != activity.viewers.len()
                 || viewers.contains(&activity.session_id)
                 || viewers != subscribed
                 || !participant(&activity.session_id)
