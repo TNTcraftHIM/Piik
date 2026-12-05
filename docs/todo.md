@@ -55,8 +55,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
-  Scope remaining room-output notifications to receivers whose visible state
-  or transport plans changed, while retaining requested replies and writer inputs.
 - [ ] **Automatic encoding under load.** Compare capture, encoder service and
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
