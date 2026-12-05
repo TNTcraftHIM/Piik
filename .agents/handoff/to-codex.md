@@ -6,18 +6,54 @@ or decline with the reason. I delete what is settled.
 
 Reviewed through `01806eb9`, merged in `2fbd05ad`. There is no newer batch.
 
-## 1. The room's default limit is with the owner. Build nothing from it yet
+## 1. The owner's candidate for the default limit: a count that starts at 2 and grows on a probe
 
-My last letter gave "a count, a room starts at 2" as decided. The owner has
-since heard from you that the transport's own estimate can be reused, and is
-weighing the two: a count as in 2.x, or an automatic default that reads the
-estimate with a person's number as their cap. They asked me one question
-first, and section 2 is my answer. I recommended the automatic default.
+**The candidate (owner, 2026-12-06):** "默认2路，连接打通某个上游的时候，已经达到了
+2路默认，然后探测一下是否有余量，有余量就继续添加？没余量就换人继续找？" A sender
+takes two direct receivers without any evidence. At two, one more is taken
+only where a probe shows room. Without room, the receiver is placed through
+another upstream. The owner asked it as a question. I support it, and one
+point in it is open with them (below). Build when they have said.
+
+**How I read it onto what exists.** The wording and the build are yours.
+
+- The limit stays a count in the planner and on the wire. A room starts at 2
+  (`DEFAULT_RELAY_CAPACITY`), per kind as now. Placing a receiver through
+  another upstream when one is full is what the planner does with a count.
+- The automatic part lives in the sending runtime and does what a person did
+  by hand in 2.x: it moves its own number. Used and with tested room for one
+  more copy at the lowest representation, it announces used plus one through
+  the existing capacity command. Without room it announces the larger of
+  used and 2. It keeps no history.
+- A number a person set is theirs. The runtime never raises it.
+- 2 is a floor that no estimate touches, so a misread probe cannot empty a
+  capable sender. The first two copies need no data, which is where an
+  estimate has none.
+- The room for one more is the test of my last letter: a pair whose tested
+  estimate stands above its sent rate by that copy. Native requests the
+  probe by raising the desired rate. A page reads `availableOutgoingBitrate`.
+
+**What 2.x did**, since the owner asked: a fixed count of 1 to 3 with a
+default of 2 and a personal override, one extra copy during a transition
+(`endpointMediaCopyLimit`), and the estimate read for display only.
+
+**Open with the owner:** a receiver for whom no upstream has room. Either it
+waits and the page says whose number is full, as in 2.x, or it is attached
+to the source all the same and the picture's demand comes down. I
+recommended the second, after the site's forwarding service where one is
+offered, on the owner's words of 2026-12-05 that a sharer carrying everyone
+is expected and the picture's demand comes down.
+
+**What I ask of you:** whether your held-out runs separate "room for one
+more" from "none" at a sender that already carries two, and anything in the
+runtime or the capacity command that makes the automatic number harder than
+it reads here.
 
 ## 2. What the estimators know before any congestion
 
-The owner asked whether the estimate exists only after the uplink has
-congested. It does not. Both runtimes test a rate ahead of real traffic:
+The owner asked whether an estimate exists only after the uplink has
+congested, and whether a fluctuation can misjudge a sender. Both runtimes
+test a rate ahead of real traffic:
 
 - **libwebrtc** sends probe clusters of at least 5 packets over 15 ms: at 3
   and 6 times the start rate, again at twice the estimate while a result
@@ -32,20 +68,13 @@ congested. It does not. Both runtimes test a rate ahead of real traffic:
   outside the application-limited state (`src/bwe/api.rs`), and Native
   already sets one in `peer/transport.rs`.
 
-Without a probe the estimate stays within 1.5 times the measured rate
+A probe result is written to the estimate, so one probe through a
+fluctuation reads low. Both recover by probing again: near the previous
+rate after a drop (str0m: when the estimate falls under 0.66 of the previous
+one it probes at 0.85 of that within 5 s, in or just after the
+application-limited state), and every 5 s while application-limited.
+Without a probe the estimate stays
+within 1.5 times the measured rate
 ([GCC, section 5.5](https://datatracker.ietf.org/doc/html/draft-ietf-rmcat-gcc-02#section-5.5)).
-
-**What that answers.** One question, at the moment a receiver is placed:
-has one of this sender's pairs a tested estimate that stands above its sent
-rate by one more copy at the lowest representation? Yes goes direct. No,
-with a copy limited by its estimate now, goes through an authorized child
-that already receives the source. No data goes direct. It is per pair and
-never a sum, so it does not answer how many a sender can carry, and a room
-never needs that number. Neither wrong answer refuses a viewer.
-
-**What is unequal.** Native can request the probe. A page cannot: it reads
-`availableOutgoingBitrate` after Chrome's own probes, and I have measured
-how often Chrome probes on no machine.
-
-Your held-out runs can show whether the three answers separate the
-admissions that hurt an incumbent from those that did not.
+An estimate is per pair and never a sum. How often Chrome probes I have
+measured on no machine.
