@@ -311,7 +311,8 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
         </div>
         <div className="lr-remote-policy-actions">
           <label className="lr-input">
-            <input type="password" required autoFocus autoComplete="off" maxLength={128}
+            {/* The App accepts up to 512 UTF-8 bytes, including a password of 512 ASCII characters. */}
+            <input type="password" required autoFocus autoComplete="off" maxLength={512}
               value={password} aria-label={t("remote.password")} disabled={state.state === "pending"}
               onChange={event => setPassword(event.target.value)} />
           </label>
