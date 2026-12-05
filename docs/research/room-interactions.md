@@ -150,10 +150,9 @@ time; disabling feedback or zero volume releases it. Cues play to the local
 output, separate from voice and share mixers, so OS or tab capture can still
 include them.
 
-The message and throw slots can each use a local clip of at most 256 KiB and
-3 seconds, validated by native browser decoding and stored in the existing
-origin-local preference store; two short clips need no separate file database
-or pack registry. A failed decode or save keeps the previous choice.
+Choose a short local audio file for either the message or throw cue. The
+browser decodes the file to validate it and saves it in the origin's
+preferences. A failed decode or save keeps the previous choice.
 
 ### Extension Boundaries
 

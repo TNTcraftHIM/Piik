@@ -27,10 +27,6 @@ awaiting reproduction and planned features remain in Now or Next.
 
 ### Active work
 
-- [ ] **Room installation failure feedback.** Verify the displayed outcome of a
-  committed but unconfirmed installation in the packaged App, and the latest
-  recovery guidance. Keep ordinary reopen distinct from an explicit
-  creator-authorized restore.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file

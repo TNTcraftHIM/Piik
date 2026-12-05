@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { readRoomPreferences, saveRoomPreferences } from "../src/client/lib/room-preferences";
 import { RoomInteractionSession } from "../src/client/lib/room-interactions";
-import { FEEDBACK_CLIP_MAX_BYTES } from "../src/client/channel/feedback-clip";
+import { validateCustomFeedbackClip } from "../src/client/channel/feedback-clip";
 import { voiceShortcutsWithDefaults } from "../src/client/channel/voice-shortcut-binding";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -146,15 +146,16 @@ it("keeps room tools working when Browser storage is unavailable", () => {
   session.close();
 });
 
-it("keeps bounded custom sounds with their preferences and reports a failed persistent write", () => {
+it("stores a decoded custom sound and keeps it when a persistent write fails", async () => {
   storage();
-  const clip = { name: "short.wav", data: Buffer.alloc(FEEDBACK_CLIP_MAX_BYTES).toString("base64") };
+  vi.stubGlobal("OfflineAudioContext", class {
+    async decodeAudioData() { return { duration: 3.1 }; }
+  });
+  const file = new File([new Uint8Array(384_044)], "chime.wav", { type: "audio/wav" });
+  const clip = await validateCustomFeedbackClip(file);
   expect(saveRoomPreferences({ feedbackSound: { enabled: true, volume: .6, clips: { message: clip } } })).toBe(true);
   saveRoomPreferences({ pictureFit: "cover" });
   expect(readRoomPreferences().feedbackSound).toEqual({ enabled: true, volume: .6, clips: { message: clip } });
-  expect(saveRoomPreferences({ feedbackSound: { enabled: true, volume: .6,
-    clips: { message: { ...clip, data: Buffer.alloc(FEEDBACK_CLIP_MAX_BYTES + 1).toString("base64") } } } })).toBe(false);
-  expect(readRoomPreferences().feedbackSound.clips?.message).toEqual(clip);
   vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("quota full"); });
   expect(saveRoomPreferences({ feedbackSound: { enabled: true, volume: .6, clips: {} } })).toBe(false);
   expect(readRoomPreferences().feedbackSound.clips?.message).toEqual(clip);

@@ -4,7 +4,6 @@ import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import type { FeedbackCue } from "../feedback-audio";
-import { FEEDBACK_CLIP_MAX_BYTES, FEEDBACK_CLIP_MAX_DURATION } from "../feedback-clip";
 import "./channel-feedback-sounds.css";
 
 /** Personal playback preferences; event selection and audio lifetime belong to Session. */
@@ -14,7 +13,6 @@ export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelContro
   const label = t("interaction.feedbackSounds");
   const volumeLabel = t("interaction.feedbackVolume");
   const percent = Math.round(volume * 100);
-  const clipLimits = { size: String(FEEDBACK_CLIP_MAX_BYTES / 1024), seconds: String(FEEDBACK_CLIP_MAX_DURATION) };
   const chooser = useRef<HTMLInputElement>(null), selection = useRef<FeedbackCue>("message");
   const [busy, setBusy] = useState<FeedbackCue | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -59,9 +57,10 @@ export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelContro
         const file = event.currentTarget.files?.[0]; event.currentTarget.value = "";
         if (file) void replace(selection.current, file);
       }} />
-      <p>{t("interaction.feedbackLocalClips", clipLimits)}</p>
-      {error !== null && <p className="c3-feedback-error" role="status">{t(error === "feedback_clip_too_large" ? "interaction.feedbackClipTooLarge"
-        : error === "feedback_clip_too_long" ? "interaction.feedbackClipTooLong" : error === "feedback_clip_invalid" ? "interaction.feedbackClipInvalid" : "interaction.feedbackClipSaveFailed", clipLimits)}</p>}
+      <p>{t("interaction.feedbackLocalClips")}</p>
+      {error !== null && <p className="c3-feedback-error" role="status">
+        {t(error === "feedback_clip_invalid" ? "interaction.feedbackClipInvalid" : "interaction.feedbackClipSaveFailed")}
+      </p>}
     </>}
   </section>;
 }
