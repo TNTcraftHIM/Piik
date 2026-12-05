@@ -47,6 +47,7 @@ type Capabilities struct {
 	PlatformBuild         string    `json:"platformBuild"`
 	VideoCapture          bool      `json:"videoCapture"`
 	RemoteInput           bool      `json:"remoteInput,omitempty"`
+	CaptureCursorControl  bool      `json:"captureCursorControl,omitempty"`
 	CaptureBorderControl  bool      `json:"captureBorderControl,omitempty"`
 	Microphone            bool      `json:"microphone,omitempty"`
 	ProcessAudio          bool      `json:"processAudio"`
@@ -58,6 +59,7 @@ type Capabilities struct {
 
 type Summary struct {
 	Video                 bool
+	CaptureCursorControl  bool
 	CaptureBorderControl  bool
 	Microphone            bool
 	ProcessAudio          bool
@@ -70,6 +72,7 @@ type Summary struct {
 func (capabilities Capabilities) Summary() Summary {
 	summary := Summary{
 		Video:                 capabilities.VideoCapture,
+		CaptureCursorControl:  capabilities.VideoCapture && capabilities.CaptureCursorControl,
 		CaptureBorderControl:  capabilities.VideoCapture && capabilities.CaptureBorderControl,
 		Microphone:            capabilities.Microphone,
 		ProcessAudio:          capabilities.ProcessAudio,
@@ -103,19 +106,18 @@ func Discover(parent context.Context, executable string) (Capabilities, error) {
 		}
 		return Capabilities{}, fmt.Errorf("inspect native capture process: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(parent, probeTimeout)
-	defer cancel()
 	stdout := &boundedBuffer{limit: maxProbeOutputBytes}
 	stderr := diagnostics.Writer("native-capture-probe")
 	defer stderr.Close()
-	command := exec.CommandContext(ctx, executable, "--probe")
+	command := exec.CommandContext(parent, executable, "--probe")
+	command.WaitDelay = probeTimeout
 	command.Stdout = stdout
 	command.Stderr = stderr
 	hideWindow(command)
 	if err := command.Run(); err != nil {
-		slog.DebugContext(ctx, "piik-client", "event", "capture-probe-failed", diagnostics.Error(err), "canceled", ctx.Err() != nil)
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return Capabilities{}, errors.New("native capture probe timed out")
+		slog.DebugContext(parent, "piik-client", "event", "capture-probe-failed", diagnostics.Error(err), "canceled", parent.Err() != nil)
+		if parent.Err() != nil {
+			return Capabilities{}, parent.Err()
 		}
 		return Capabilities{}, fmt.Errorf("native capture probe failed: %w", err)
 	}

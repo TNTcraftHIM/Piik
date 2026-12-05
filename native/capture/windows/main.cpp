@@ -1000,6 +1000,7 @@ struct ProductArguments final {
   VideoProfile profile;
   std::vector<VideoProfile> outputs;
   bool show_capture_border = false;
+  bool hide_capture_cursor = false;
   bool exclude_audio = false;
 };
 
@@ -1049,6 +1050,11 @@ ProductArguments ParseProductArguments(int count, wchar_t** values) {
   if (count > 2 && std::wstring(values[1]) == L"--capture-video" &&
       std::wstring(values[count - 1]) == L"--show-capture-border") {
     arguments.show_capture_border = true;
+    --count;
+  }
+  if (count > 2 && std::wstring(values[1]) == L"--capture-video" &&
+      std::wstring(values[count - 1]) == L"--hide-capture-cursor") {
+    arguments.hide_capture_cursor = true;
     --count;
   }
   if (count == 2 && std::wstring(values[1]) == L"--list") return arguments;
@@ -1294,6 +1300,9 @@ void WriteCapabilityProbe(AudioCapabilityProbe audio = AudioCapabilityProbe()) {
   output << "{\"protocol\":7,\"platform\":\"windows\",\"platformBuild\":"
          << JSONString(std::to_string(build))
          << ",\"videoCapture\":" << (window_capture ? "true" : "false")
+         << ",\"captureCursorControl\":"
+         << (window_capture && winrt::Windows::Foundation::Metadata::ApiInformation::IsPropertyPresent(
+             L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IsCursorCaptureEnabled") ? "true" : "false")
          << ",\"captureBorderControl\":"
          << (window_capture && piik::capture::CaptureBorder::Supported() ? "true" : "false")
          << ",\"microphone\":true,\"softwareVP8\":true"
@@ -2136,6 +2145,7 @@ void RunVideoCapture(ProductArguments arguments) {
         refresh_requested.store(true);
         SetEvent(frame_ready->get());
       });
+    if (arguments.hide_capture_cursor) capture_session.IsCursorCaptureEnabled(false);
     if (!arguments.show_capture_border) border.Start(capture_session);
     capture_session.StartCapture();
 

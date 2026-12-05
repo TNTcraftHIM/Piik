@@ -539,7 +539,8 @@ func (session *Session) ReplaceSource(
 	audioOnly := options.Target.Kind != "picker" &&
 		options.Target.Kind == currentTarget.Kind && options.Target.SourceID == currentTarget.SourceID &&
 		options.Target.PID == currentTarget.PID && options.Target.CreationTime == currentTarget.CreationTime &&
-		options.ShowCaptureBorder == session.videoOptions.ShowCaptureBorder
+		options.ShowCaptureBorder == session.videoOptions.ShowCaptureBorder &&
+		options.HideCursor == session.videoOptions.HideCursor
 	session.mu.Unlock()
 	if session.mixer == nil && audioEnabled != hasAudio {
 		return errors.New("native source audio availability cannot change while sharing")

@@ -50,6 +50,7 @@ type startShareRequest struct {
 	MicrophoneMixing         bool                         `json:"microphoneMixing,omitempty"`
 	RemoteInput              bool                         `json:"remoteInput,omitempty"`
 	ExcludeAudio             *nativecapture.CaptureTarget `json:"excludeAudio,omitempty"`
+	ShowCursor               *bool                        `json:"showCursor,omitempty"`
 	ShowCaptureBorder        bool                         `json:"showCaptureBorder,omitempty"`
 	AdapterIndex             uint32                       `json:"adapterIndex"`
 	EncoderIndex             uint32                       `json:"encoderIndex"`
@@ -139,6 +140,7 @@ type replaceShareSourceRequest struct {
 	Source                   nativecapture.CaptureTarget  `json:"source"`
 	Audio                    bool                         `json:"audio"`
 	ExcludeAudio             *nativecapture.CaptureTarget `json:"excludeAudio,omitempty"`
+	ShowCursor               *bool                        `json:"showCursor,omitempty"`
 	ShowCaptureBorder        bool                         `json:"showCaptureBorder,omitempty"`
 	AdapterIndex             uint32                       `json:"adapterIndex"`
 	EncoderIndex             uint32                       `json:"encoderIndex"`

@@ -392,6 +392,7 @@ func (session *Session) Handle(ctx context.Context, payload []byte) (result any,
 			err := host.ReplaceSource(nativecapture.VideoOptions{
 				Target:            request.Source,
 				ShowCaptureBorder: request.ShowCaptureBorder && session.capabilities.CaptureBorderControl,
+				HideCursor:        session.capabilities.CaptureCursorControl && request.ShowCursor != nil && !*request.ShowCursor,
 				AdapterIndex:      request.AdapterIndex,
 				EncoderIndex:      request.EncoderIndex,
 			}, audio, request.ExcludeAudio)
@@ -723,6 +724,7 @@ func (session *Session) startShare(
 		Video: nativecapture.VideoOptions{
 			Target:            request.Source,
 			ShowCaptureBorder: request.ShowCaptureBorder && session.capabilities.CaptureBorderControl,
+			HideCursor:        session.capabilities.CaptureCursorControl && request.ShowCursor != nil && !*request.ShowCursor,
 			Codec:             request.Codec,
 			AdapterIndex:      request.AdapterIndex,
 			EncoderIndex:      request.EncoderIndex,

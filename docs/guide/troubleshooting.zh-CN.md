@@ -75,7 +75,7 @@ outline: 2
 ### 公网邀请创建失败或出现 1033
 
 1. 请房主唤醒电脑，保持 App 运行，重新发送当前邀请。App 重启后临时地址可能改变。[错误 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/) 表示公网邀请的隧道已断开。
-2. 房主确认 App 已完整解压，再用 **诊断启动** 重试。看到 `exit status 1` 或 `public invitation service exited before connecting` 时，保留退出码后面的具体错误。
+2. 房主确认 App 已完整解压，再用 **诊断启动** 重试。看到 `exit status 1` 或 `public invitation service exited before connecting` 时，保留错误提示；如果下方还有具体原因，也一并保留。
 3. 用手机热点再试。如果热点可用，请网络管理员按下表检查原网络的代理、DNS 和防火墙。
 
 <details>
