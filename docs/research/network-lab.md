@@ -366,7 +366,10 @@ lobby, confirming the ring's 32 pairs previously emitted 1,024 unchanged
 snapshots totalling 9,720,832 UTF-8 bytes. Reporting only actual peer-plan
 changes reduced that step to zero snapshots. Real SQLite room writers still
 received their inputs and advanced media plans. Their later room outputs can
-still notify an unchanged outside receiver; that separate cost remains open.
+still notify an unchanged outside receiver. That broader notification remains:
+room output can also prune other rooms' delivery plans or remove a reader's
+access. Tracking all affected projections would add ownership and copying cost
+that the measured duplicate has not justified.
 This measured encoded control messages with simulated pair confirmations,
 not network throughput or device-side handshake cost.
 
