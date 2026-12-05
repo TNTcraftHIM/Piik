@@ -17,7 +17,8 @@ function setup() {
   });
   const add = vi.fn((track: MediaStreamTrack, init: RTCRtpTransceiverInit) => ({
     sender: { track, setStreams() {}, async replaceTrack(next: MediaStreamTrack) { this.track = next; }, stream: init.streams![0], getParameters: () => ({ encodings: [] }) },
-    receiver: { track: { kind: track.kind } }, currentDirection: "sendrecv", setCodecPreferences: vi.fn(),
+    receiver: { track: { kind: track.kind } }, currentDirection: init.direction, setCodecPreferences: vi.fn(),
+    stop() { this.currentDirection = "stopped"; this.sender.track = null!; },
   }));
   vi.stubGlobal("RTCPeerConnection", class extends EventTarget {
     signalingState = "stable";
@@ -68,31 +69,42 @@ test.each([["no picture", false], ["a live picture and its sound", true]] as con
   } finally { transport.close(); }
 });
 
-test.each(["attach", "rebind"] as const)("a refused companion %s preserves the picture and other sound", async failure => {
+test("a refused companion attach preserves the picture", async () => {
   const { add, transport, outgoingFailed } = setup();
-  const picture = track("video"), rejected = track("audio"), sibling = track("audio");
+  const picture = track("video"), rejected = track("audio");
   const source = new MediaStream([picture]);
-  const publish = (id: string) => transport.setOutgoing(new Map([[id, { kind: "screen", stream: source }]]));
+  const outputs = new Map([["screen", { kind: "screen" as const, stream: source }]]);
   try {
-    if (failure === "rebind") {
-      source.removeTrack(picture);
-      source.addTrack(rejected);
-      source.addTrack(sibling);
-      publish("old");
-      transport.setOutgoing(new Map());
-      vi.spyOn(add.mock.results[0].value.sender, "replaceTrack").mockRejectedValueOnce(new Error("slot refused"));
-      source.addTrack(picture);
-      publish("screen");
-    } else {
-      publish("screen");
-      source.addTrack(rejected);
-      add.mockImplementationOnce(() => { throw new Error("attach refused"); });
-      publish("screen");
-    }
+    transport.setOutgoing(outputs);
+    source.addTrack(rejected);
+    add.mockImplementationOnce(() => { throw new Error("attach refused"); });
+    transport.setOutgoing(outputs);
     const wrapper = add.mock.calls[0][1].streams![0];
-    await vi.waitFor(() => expect(wrapper.getTracks()).toEqual(failure === "rebind" ? [sibling, picture] : [picture]));
-    if (failure === "rebind") expect(add.mock.results[1].value.sender.track).toBe(sibling);
+    expect(wrapper.getTracks()).toEqual([picture]);
     expect(outgoingFailed).not.toHaveBeenCalled();
+  } finally { transport.close(); }
+});
+
+test("retiring one output stops only its send-only sections and a new output gets a fresh sender", () => {
+  const { add, transport } = setup();
+  const video = track("video"), audio = track("audio"), sibling = track("video");
+  const output = { kind: "screen" as const, stream: new MediaStream([video, audio]) };
+  const outputs = new Map([["old", output], ["sibling", { kind: "screen" as const, stream: new MediaStream([sibling]) }]]);
+  try {
+    transport.setOutgoing(outputs);
+    const [oldVideo, oldAudio, live] = add.mock.results.map(result => result.value);
+    expect(add.mock.calls.map(([, init]) => init.direction)).toEqual(["sendonly", "sendonly", "sendonly"]);
+    outputs.delete("old");
+    expect(transport.setOutgoing(outputs)).toBe(true);
+    expect([oldVideo.currentDirection, oldAudio.currentDirection, live.currentDirection]).toEqual(["stopped", "stopped", "sendonly"]);
+    outputs.set("new", output);
+    transport.setOutgoing(outputs);
+    const [newVideo, newAudio] = add.mock.results.slice(3).map(result => result.value);
+    expect(newVideo.sender).not.toBe(oldVideo.sender);
+    expect(newAudio.sender).not.toBe(oldAudio.sender);
+    expect(live.sender.track).not.toBeNull();
+    expect(video.stop).not.toHaveBeenCalled();
+    expect(audio.stop).not.toHaveBeenCalled();
   } finally { transport.close(); }
 });
 

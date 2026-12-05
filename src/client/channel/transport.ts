@@ -36,6 +36,7 @@ export interface OutgoingMedia {
 
 interface SenderBinding {
   sender: RTCRtpSender;
+  transceiver: RTCRtpTransceiver;
   source: MediaStreamTrack;
   initialCodec?: BrowserVideoCodecPreference;
   codecSelection?: boolean;
@@ -56,20 +57,6 @@ interface OutgoingBinding {
   rejectedTracks?: MediaStreamTrack[];
   replacement?: MediaStreamTrack[];
   metrics?: Map<string, StatsAccumulator>;
-  slots?: MediaSlots;
-}
-
-interface MediaSlot {
-  codecSelection?: boolean;
-  sender: RTCRtpSender;
-  transceiver: RTCRtpTransceiver;
-  encoded?: BrowserEncodingOutput | null;
-}
-
-interface MediaSlots {
-  key: string;
-  stream: MediaStream;
-  senders: MediaSlot[];
 }
 
 interface TransportOptions {
@@ -94,11 +81,10 @@ interface TransportOptions {
   input?(channel: RTCDataChannel | null): void;
 }
 
-/** One physical pair and its media slots. Flows lease senders, never source tracks. */
+/** One physical pair with independent outgoing media and incoming receivers. */
 export class ChannelTransport {
   readonly pc: RTCPeerConnection;
   private sending = new Map<string, OutgoingBinding>();
-  private mediaSlots = new Set<MediaSlots>();
   private pausedEncodings = new WeakMap<RTCRtpSender, boolean[]>();
   private stableSenders: Map<RTCRtpSender, MediaStreamTrack | null> | null = null;
   private remoteIds = new Map<string, string>();
@@ -611,24 +597,6 @@ export class ChannelTransport {
   }
 
   private addSender(id: string, owner: OutgoingBinding, source: MediaStreamTrack, codec?: BrowserVideoCodecPreference, allowPool = true): SenderBinding {
-    const key = JSON.stringify([owner.kind, codec?.primary ?? null, codec?.vp8Fallback ?? false, allowPool,
-      owner.kind === "screen" ? this.options.canReceiveVideoLayers ? ["q", "h"] : [null] : []]);
-    if (!owner.slots || !owner.senders.length && owner.slots.key !== key) {
-      const slots = [...this.mediaSlots].find(slots => slots.key === key
-        && ![...this.sending.values()].some(output => output.slots === slots))
-        ?? { key, stream: new MediaStream(), senders: [] };
-      this.mediaSlots.add(slots);
-      const tracks = owner.stream.getTracks();
-      for (const track of tracks) owner.stream.removeTrack(track);
-      owner.slots = slots;
-      owner.stream = slots.stream;
-      for (const track of tracks) owner.stream.addTrack(track);
-    }
-    const slots = owner.slots;
-    let slot = slots.senders.find(slot => slot.transceiver.receiver.track.kind === source.kind
-      && slot.transceiver.direction !== "stopped" && !slot.sender.track
-      && ![...this.sending.values()].some(output => output.senders.some(binding => binding.sender === slot.sender)));
-    const reused = !!slot;
     const video = owner.kind === "screen" && source.kind === "video";
     const profile = owner.profile;
     const layered = this.options.canReceiveVideoLayers, count = layered ? 2 : 1;
@@ -639,76 +607,35 @@ export class ChannelTransport {
     const switchable = video && codec
       ? switchableCodecPreferences(codec.primary) : undefined;
     if (switchable) for (const encoding of encodings) Object.assign(encoding, { codec: switchable[0] });
-    const track = video && !reused ? this.cloneVideo(id, owner, source) : source;
+    const track = video ? this.cloneVideo(id, owner, source) : source;
     let binding: SenderBinding | undefined;
     try {
-      const transceiver = slot?.transceiver ?? this.pc.addTransceiver(track, { direction: "sendrecv", streams: [owner.stream],
+      const transceiver = this.pc.addTransceiver(track, { direction: "sendonly", streams: [owner.stream],
         ...(video ? { sendEncodings: encodings } : {}) });
-      if (!slot) { slot = { sender: transceiver.sender, transceiver }; slots.senders.push(slot); }
-      if (switchable && codec && slot.codecSelection === undefined) {
-        const actual = slot.sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }>;
-        slot.codecSelection = actual.length === encodings.length && actual.every(e => e.codec && matchesVideoCodec(e.codec, codec.primary));
-      }
-      binding = { sender: transceiver.sender, source, codecSelection: slot.codecSelection,
-        initialCodec: slot.codecSelection ? codec : undefined, lifetime: new AbortController() };
-      if (switchable && slot.codecSelection) transceiver.setCodecPreferences(switchable);
+      const sender = transceiver.sender;
+      const actual = switchable && sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }> | undefined;
+      const codecSelection = !!(actual && codec && actual.length === encodings.length && actual.every(e => e.codec && matchesVideoCodec(e.codec, codec.primary)));
+      binding = { sender, transceiver, source, codecSelection,
+        initialCodec: codecSelection ? codec : undefined, lifetime: new AbortController() };
+      if (switchable && codecSelection) transceiver.setCodecPreferences(switchable);
       else if (video && codec && !applyVideoCodecPreference(transceiver, codec)) throw new Error("video_codec_unsupported");
-      if (pooled && slot.encoded === undefined) {
-        // Attach synchronously while this sender's encoded stream is still claimable.
-        // The physical PC also carries ordinary audio, receive tracks and Native flows.
+      if (pooled) {
+        // Attach synchronously while the encoded stream is still claimable.
+        const active = binding;
         try {
-          const sender = binding.sender;
-          const current = () => [...this.sending].find(([, output]) => output.senders.some(binding => binding.sender === sender));
-          slot.encoded = new BrowserEncodingOutput(sender, () => {
-            slots.senders = slots.senders.filter(candidate => candidate.sender !== sender);
-            const flow = current();
-            if (flow) this.failOutput(flow[0], flow[1]);
-          }, { get flowId() { return current()?.[0]; } });
+          binding.encoded = new BrowserEncodingOutput(sender, () => {
+            if (this.ownsSender(id, owner, active)) this.failOutput(id, owner);
+          }, { flowId: id });
         } catch (error) {
-          // A refused claim may already have intercepted this sender. Recreate
-          // only this optional optimization's new sender with ordinary media.
           this.removeSender(binding);
           binding = undefined;
-          slots.senders.splice(slots.senders.indexOf(slot), 1);
-          if (!reused) transceiver.stop();
           console.warn("Channel encoding pool unavailable for sender", { flowId: id }, error);
           return this.addSender(id, owner, source, codec, false);
         }
-      } else if (!allowPool && slot.encoded === undefined) slot.encoded = null;
-      binding.encoded = slot.encoded ?? undefined;
-      if (reused) {
-        const active = binding;
-        transceiver.direction = "sendrecv";
-        active.sender.setStreams(owner.stream);
-        this.enqueue(async () => {
-          if (!this.ownsSender(id, owner, active)) return;
-          const track = video ? this.cloneVideo(id, owner, source) : source;
-          try {
-            await waitForConnectionOperation(active.lifetime.signal, () => active.sender.replaceTrack(track));
-            if (!this.ownsSender(id, owner, active)) return;
-            if (video && track.readyState === "ended") throw new Error("Replacement video track ended");
-            this.commitSenderTrack(active.sender);
-            this.attachPool(id, owner, active);
-            active.encoded?.setPaused(owner.paused);
-            if (video && profile) await this.applyVideoProfile(id, owner, active, profile);
-            await this.applyPaused(id, owner, active);
-            // Lease replacement may restore the old direction before the
-            // Browser raises negotiationneeded; its manifest still changed.
-            this.offer();
-          } catch (error) {
-            if (this.ownsSender(id, owner, active)) {
-              this.rejectSenders(id, owner, [active]);
-              console.warn("Channel media slot could not be rebound", { flowId: id }, error);
-            }
-          } finally {
-            if (video && !this.ownsSender(id, owner, active)) stopSenderVideoTrack(track);
-          }
-        });
-      } else if (binding.encoded) {
         binding.encoded.setPaused(owner.paused);
         this.attachPool(id, owner, binding);
       }
-      if (!reused && video && profile && !owner.paused && !binding.encoded && needsStartupVideoProfile(profile)) {
+      if (video && profile && !owner.paused && !binding.encoded && needsStartupVideoProfile(profile)) {
         const cold = binding;
         cold.startup = { controller: new AbortController(), observing: false };
         this.enqueue(() => this.applyVideoProfile(id, owner, cold, profile));
@@ -716,7 +643,7 @@ export class ChannelTransport {
       return binding;
     } catch (error) {
       if (binding) this.removeSender(binding);
-      else if (video && !reused) stopSenderVideoTrack(track);
+      else if (video) stopSenderVideoTrack(track);
       throw error;
     }
   }
@@ -915,17 +842,19 @@ export class ChannelTransport {
   }
 
   private removeSender(binding: SenderBinding): void {
-    const { sender, encoded, pooled } = binding;
+    const { sender, transceiver, encoded, pooled } = binding;
     binding.startup?.controller.abort();
     binding.lifetime.abort();
     encoded?.setPaused(true);
     binding.pooled = undefined;
     pooled?.dispose();
-    encoded?.passthrough(async () => {});
     if (sender.track !== binding.source && sender.track !== encoded?.track) stopSenderVideoTrack(sender.track);
+    encoded?.dispose();
     this.stableSenders?.delete(sender);
     this.pendingOffer?.senders.delete(sender);
-    if (!this.closed && this.pc.getSenders().includes(sender)) this.pc.removeTrack(sender);
+    // A local output owns its send-only m-section, not the physical pair.
+    // Stopping removes the old SSRCs from the next offer.
+    if (!this.closed) transceiver.stop();
   }
 
   private retryOffer(): void {
@@ -972,10 +901,10 @@ export class ChannelTransport {
         && senders.has(transceiver.sender) && senders.get(transceiver.sender) === transceiver.sender.track)
       .map(transceiver => [transceiver.sender, transceiver.sender.track]));
     // An answer can stop and remove a rejected transceiver from getTransceivers().
-    // Its leased slot still identifies the exact sender included in this exchange.
+    // The binding still identifies the exact sender included in this exchange.
     for (const [id, owner] of this.sending) {
-      const rejected = owner.senders.filter(({ sender }) => senders.has(sender) && senders.get(sender) === sender.track
-        && owner.slots?.senders.some(slot => slot.sender === sender && slot.transceiver.currentDirection === "stopped"));
+      const rejected = owner.senders.filter(({ sender, transceiver }) => senders.has(sender) && senders.get(sender) === sender.track
+        && transceiver.currentDirection === "stopped");
       if (rejected.length) this.rejectSenders(id, owner, rejected);
     }
     for (const [id, owner] of this.sending) for (const sender of owner.senders) if (this.stableSenders.has(sender.sender)) {
@@ -1174,8 +1103,6 @@ export class ChannelTransport {
     this.pc.ondatachannel = null;
     this.input?.close();
     for (const owner of this.sending.values()) for (const binding of owner.senders) this.removeSender(binding);
-    for (const slots of this.mediaSlots) for (const slot of slots.senders) slot.encoded?.dispose();
-    this.mediaSlots.clear();
     // Closing ends received tracks, and a video still showing an ended track paints a black frame.
     // Emptied streams leave their consumers on the last frame, as a withdrawn remote track does.
     for (const stream of this.receiving.values()) for (const track of stream.getTracks()) stream.removeTrack(track);

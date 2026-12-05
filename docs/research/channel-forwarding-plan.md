@@ -239,14 +239,19 @@ uses a file slot. Both channel modes use the same holder-to-reader path.
 The thumbnail follows its message through the room history.
 [Attachment availability](./server-hosting-plan.md#what-an-attachment-card-promises)
 
-The design for automatic admission uses the sending runtime's concurrent
-outgoing rate and the highest aggregate rate it has sustained. Count each
-actual outgoing copy once, including the sender's own traffic. Two rooms
-can request the same remaining capacity, so the sender admits their grants
-together. A real request can start while capacity is unknown. An observed
-rate describes the load carried under those conditions. A single pair's
-estimate describes that path. A report field is added with the placement
-or admission decision that consumes it.
+Auto reuses the bandwidth estimates already produced by Browser WebRTC and
+Native RTC, together with concurrent load and actual outgoing-copy cost.
+An active path's estimate is a practical uplink reference; proving an exact
+device-wide ceiling is not a prerequisite. Its value can change with the
+remote receiver, route and real demand. Use that feedback to correct the
+estimate rather than adding a separate speed test or congestion controller.
+Count each physical transport and outgoing copy at its own level once,
+including the sender's own traffic. Different rooms share the runtime's
+accounting; their estimates are not separate pots of free capacity.
+A real request starts normally when evidence is unknown. An estimate alone
+does not retire healthy playback. Explicit user limits retain their immediate
+effect. Past transmitted rate describes work carried, not an upper limit.
+A report field is added with the placement or admission decision that consumes it.
 [WebRTC path estimates](https://www.w3.org/TR/webrtc-stats/#dom-rtcicecandidatepairstats-availableoutgoingbitrate)
 
 The room prefers placements that protect live media when assigning file
@@ -261,7 +266,7 @@ associated outgoing delivery and prompts the room to find another parent for
 affected viewers. The withdrawal holds for the running activity. Voice and
 file uses have independent lifetimes. The physical pair can remain for another
 use or for standby. Effective capacity limits apply on the next room plan.
-It keeps eligible incumbent paths in demand order within those limits and
+It keeps eligible incumbent paths in demand order within explicit limits and
 places remaining demand where capacity allows. Screen preparation and switching
 fit within the limit alongside selected outputs. Pausing retains subscriptions
 and does not defer a capacity change.

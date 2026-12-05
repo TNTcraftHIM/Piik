@@ -47,8 +47,10 @@ yet.
    They say whether a trial is worth its cost. The trial decides.
 5. **Auto estimates how many downstream peers the sender can serve.** The
    room places real demand. The sending runtime admits it across its rooms,
-   using concurrent load, the rate it has sustained and the cost of the
-   requested outgoing copies. Each transport controls its sending rate.
+   reusing mature RTC bandwidth estimates, concurrent load and the cost of the
+   requested outgoing copies. An active path's estimate is a usable approximate
+   uplink reference; an exact device-wide prediction is not required. Each
+   transport keeps control of its sending rate.
    When capacity is unknown, a real request can start under its ordinary
    grants, including the first request on a Browser. Nobody is added to
    measure capacity. The [contribution budget](../research/channel-forwarding-plan.md#contribution-budget)
@@ -56,9 +58,10 @@ yet.
    records the effects of admission on existing viewers.
 6. **Placement uses negotiated facts.** The generations a path costs depend on
    the formats and the implementation negotiated for that flow, not on a
-   platform label. An unknown cost is not zero, and a pair's estimate is not
-   an endpoint's headroom. Any new order is compared with the present hop
-   order before it replaces it, including a transitive order when facts are unknown.
+   platform label. An unknown cost stays unknown; path estimates remain
+   correctable observations rather than fixed physical limits. Any new order is
+   compared with the present hop order before it replaces it, including a
+   transitive order when facts are unknown.
 7. **The pool grows on demand, then while idle.** Its target is one shared
    connection per reachable pair while both endpoints can sustain it.
    Activities use directed trees over the authorized connections.
