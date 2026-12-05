@@ -13,7 +13,8 @@ import type { ChannelController } from "../src/client/channel/types";
 
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/channel/components/ChannelSettingsDialog")>();
-  return { ...actual, ChannelSettingsDialog: ({ children }: { children: ReactNode }) => children };
+  return { ...actual, ChannelSettingsDialog: ({ children, onClose }: { children: ReactNode; onClose(): void }) =>
+    createElement("div", null, children, createElement("button", { type: "button", onClick: onClose }, "Dismiss settings fixture")) };
 });
 
 const submitButton = (markup: string) => markup.match(/<button\b[^>]*\btype="submit"[^>]*>/g);
@@ -215,4 +216,37 @@ test("a displayed restore result follows the selected language", async () => {
     await act(() => setCopy({ lang: "zh" }));
     expect(status()).toBe(say("channel.backupControls.roomRestored"));
   } finally { await act(() => root.unmount()); setCopy({ lang: "en" }); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test.each(["open", "dismissed"] as const)("local cache completion goes to its current settings surface (%s)", async result => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const onClosedOutcome = vi.fn();
+  let complete!: () => void;
+  const clearLocalRoomCache = vi.fn(() => new Promise<void>(done => { complete = done; }));
+  const room = { id: "garden", name: "Garden", icon: "couch", creatorId: "elsewhere", can: ["read"], available: true } as ChannelRoom;
+  const channel = { connection: "connected", pending: new Set(), roomOpenFailures: new Map(), messagesByRoom: {}, profiles: new Map(),
+    state: null, clearLocalRoomCache } as unknown as ChannelController;
+  Object.assign(document, { dispatchEvent() {} });
+  const create = vi.mocked(document.createElement).getMockImplementation()!;
+  vi.spyOn(document, "createElement").mockImplementation(name => Object.assign(create(name), { scrollIntoView() {}, focus() {} }));
+  const click = (name: string) => act(() => dispatch("click", Array.from(container.getElementsByTagName("button")).find(button => button.textContent === name)));
+  try {
+    await act(() => root.render(createElement(ChannelRoomSettingsDialog, { channel, room,
+      onClose: () => root.render(null), onDelete: async () => {}, onClosedOutcome,
+    })));
+    await click(say("room.settings.clearLocalCache"));
+    await click(say("room.settings.clearLocalCache"));
+    expect(clearLocalRoomCache).toHaveBeenCalledExactlyOnceWith("garden");
+    expect(container.textContent).not.toContain(say("room.cache.cleared"));
+    if (result === "dismissed") await click("Dismiss settings fixture");
+    await act(async () => complete());
+    if (result === "dismissed") {
+      expect(onClosedOutcome).toHaveBeenCalledExactlyOnceWith("Garden", undefined, "room.cache.cleared");
+      expect(container.textContent).not.toContain(say("room.cache.cleared"));
+    } else {
+      expect(onClosedOutcome).not.toHaveBeenCalled();
+      expect(container.textContent).toContain(say("room.cache.cleared"));
+    }
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });

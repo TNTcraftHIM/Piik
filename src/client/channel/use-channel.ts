@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ChannelSession, type ChannelAccount, type RestoreAsCreator } from "./session";
+import { ChannelSession, type ChannelAccount, type InvitationRefusal, type RestoreAsCreator } from "./session";
 import type { ChannelController } from "./types";
 
 declare global {
@@ -41,8 +41,8 @@ interface RestoreOperation {
   key: "room-backup" | "domain-backup";
 }
 
-export function useChannel(initialSession?: ChannelSession): ChannelController {
-  const [session, setSession] = useState(() => initialSession ?? new ChannelSession());
+export function useChannel(initialSession?: ChannelSession, onInvitationRefused?: InvitationRefusal): ChannelController {
+  const [session, setSession] = useState(() => initialSession ?? new ChannelSession(undefined, onInvitationRefused));
   const active = useRef<ChannelSession | null>(session);
   const present = useRef(true);
   const resume = useRef<{ account: ChannelAccount; manualError?: string } | null>(null);
@@ -59,7 +59,7 @@ export function useChannel(initialSession?: ChannelSession): ChannelController {
   }
 
   function install(account: ChannelAccount) {
-    const child = new ChannelSession(account);
+    const child = new ChannelSession(account, onInvitationRefused);
     active.current = child;
     setSession(child);
     return child;

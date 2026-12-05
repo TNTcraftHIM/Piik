@@ -1,14 +1,24 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 /** Admission removes invite from the address bar; only this page's memory retains it. */
-export function useClientNavigationTarget(roomId: string): string {
+export function useClientNavigationTarget(roomId: string) {
   const [enteredURL, setEnteredURL] = useState(() => incomingClientURL(location.href).href);
   useEffect(() => {
     const changed = () => setEnteredURL(incomingClientURL(location.href).href);
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
-  return clientNavigationTarget(enteredURL, roomId);
+  const retireInvitation = useCallback((room: string, key: string) => {
+    setEnteredURL(previous => {
+      const url = new URL(previous);
+      const params = new URLSearchParams(url.hash.slice(1));
+      if (params.get("room") !== room || params.get("invite") !== key) return previous;
+      params.delete("invite");
+      url.hash = params.toString();
+      return url.href;
+    });
+  }, []);
+  return { targetURL: clientNavigationTarget(enteredURL, roomId), retireInvitation };
 }
 
 export function clientNavigationTarget(enteredURL: string, roomId: string): string {

@@ -18,7 +18,8 @@ export function summarizeConnectionMetrics(samples: readonly ConnectionMetricSam
     if (sample.metrics.rttMs !== null && !rtts.has(sample.connectionId)) rtts.set(sample.connectionId, sample.metrics.rttMs);
   }
   const packetSamples = metrics.filter(metric => metric.intervalPacketsReceived !== null && metric.intervalPacketsLost !== null);
-  const resolutions = [...new Set(metrics.map(metric => metric.resolution).filter((value): value is string => value !== null))]
+  const measuredResolutions = metrics.map(metric => metric.resolution).filter((value): value is string => value !== null);
+  const resolutions = [...new Set(measuredResolutions)]
     .sort((a, b) => a.split("x").reduce((area, value) => area * Number(value), 1) - b.split("x").reduce((area, value) => area * Number(value), 1));
   const bitrates = numbers(metrics.map(metric => metric.bitrateKbps));
   const frames = numbers(metrics.map(metric => metric.framesPerSecond));
@@ -31,7 +32,9 @@ export function summarizeConnectionMetrics(samples: readonly ConnectionMetricSam
       : packetSamples.length !== metrics.length ? null
       : packetLossPercentFromDeltas(sum(packetSamples.map(metric => metric.intervalPacketsReceived!)), sum(packetSamples.map(metric => metric.intervalPacketsLost!))),
     resolution: resolutions.length ? [resolutions[0]!, resolutions.at(-1)!] as const : null,
+    resolutionCount: measuredResolutions.length,
     framesPerSecond: frames.length ? [Math.min(...frames), Math.max(...frames)] as const : null,
+    fpsCount: frames.length,
   };
 }
 

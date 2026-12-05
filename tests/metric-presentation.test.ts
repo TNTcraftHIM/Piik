@@ -26,7 +26,7 @@ describe("observed metric presentation", () => {
       const missing = renderToStaticMarkup(createElement(MetricCells, {
         direction, metrics: EMPTY_METRICS, expanded: false,
       }));
-      expect(missing).not.toContain(label);
+      expect(missing).toContain(`aria-label="${label} · Unknown"`);
       expect(missing).not.toMatch(/\d fps/);
     }
   });

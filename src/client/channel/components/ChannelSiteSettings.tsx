@@ -27,7 +27,9 @@ export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: Cha
   const [task, setTask] = useState<"site" | "rooms" | "backup">("site");
   const [submittedForm, setSubmittedForm] = useState<"site" | "rooms">();
   const [policyDraft, setPolicyDraft] = useState<RoomCreationPolicy | null>(null);
+  const [siteSaved, setSiteSaved] = useState(false);
   const { error: siteError, run: runSiteSave } = useSettingsAction(open);
+  const [roomsSaved, setRoomsSaved] = useState(false);
   const { error: roomsError, run: runRoomsSave } = useSettingsAction(open);
   const busy = channel.pending.has("domain"), backupBusy = channel.pending.has("domain-backup");
   const unavailable = !manages || channel.connection !== "connected";
@@ -38,6 +40,8 @@ export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: Cha
     setAskName(undefined);
   };
   const resetDraft = () => {
+    setSiteSaved(false);
+    setRoomsSaved(false);
     resetSiteDraft();
     setPolicyDraft(null);
   };
@@ -66,7 +70,7 @@ export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: Cha
         iconOverlay={<ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} />}
         onClick={() => { resetDraft(); setTask("site"); setOpen(true); }} />
     </Tooltip> : <Tooltip overflow={{ text: current?.name ?? "Piik", selector: "strong" }}><span className="c3-site-name-readonly"><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{current?.name ?? "Piik"}</strong></span></Tooltip>}
-    {open && (manages || restoring) && <ChannelSettingsDialog title={current?.name ?? title} caption={current ? title : undefined} error={task === "site" ? siteError : task === "rooms" ? roomsError : null} onClose={formResult.close}>
+    {open && (manages || restoring) && <ChannelSettingsDialog connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={task === "site" ? siteError : task === "rooms" ? roomsError : null} onClose={formResult.close}>
       <div className="c3-settings-body">
         {manages && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}
         <div className="c3-settings-panels">
@@ -76,30 +80,33 @@ export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: Cha
             }} onSubmit={event => {
               event.preventDefault();
               setSubmittedForm("site");
-              void runSiteSave(() => formResult.submit(current?.name ?? title, () => channel.updateDomain({ name: changedName, icon: changedIcon, askUnnamedMemberName: changedAskName })), resetSiteDraft);
+              void runSiteSave(() => formResult.submit(current?.name ?? title, () => channel.updateDomain({ name: changedName, icon: changedIcon, askUnnamedMemberName: changedAskName }),
+                () => "common.saved"), () => { resetSiteDraft(); setSiteSaved(true); });
             }}>
               <ChannelIdentityFields name={name} icon={icon} label={t("channel.siteSettings.siteName")} disabled={disabled}
-                onName={setName} onIcon={setIcon} imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
+                onName={value => { setSiteSaved(false); setName(value); }} onIcon={value => { setSiteSaved(false); setIcon(value); }} imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
               <div><label className="c3-check">
-                <input type="checkbox" checked={askName} onChange={event => setAskName(event.target.checked)} disabled={disabled} />
+                <input type="checkbox" checked={askName} onChange={event => { setSiteSaved(false); setAskName(event.target.checked); }} disabled={disabled} />
                 {t("channel.siteSettings.askUnnamedMemberName")}
               </label></div>
               <div className="c3-form-actions">
                 <ChannelAction icon="x" quiet label={t(busy && submittedForm ? "room.action.close" : "channel.siteSettings.cancel")} onClick={formResult.close} />
                 <ChannelAction icon="check" primary type="submit" label={t("channel.siteSettings.save")} busy={busy && submittedForm === "site"} disabled={!canSaveSite} />
               </div>
+              {siteSaved && <p role="status">{t("common.saved")}</p>}
             </form>
           </section>}
           {manages && <section id={`${id}-rooms`} role="tabpanel" aria-labelledby={`${id}-rooms-tab`} hidden={task !== "rooms"}>
             <form className="c3-room-form" onSubmit={event => {
               event.preventDefault();
               setSubmittedForm("rooms");
-              void runRoomsSave(() => formResult.submit(current?.name ?? title, () => channel.setRoomCreationPolicy(policy)), () => setPolicyDraft(null));
+              void runRoomsSave(() => formResult.submit(current?.name ?? title, () => channel.setRoomCreationPolicy(policy),
+                () => "common.saved"), () => { setPolicyDraft(null); setRoomsSaved(true); });
             }}>
               <fieldset className="c3-site-creation-options" disabled={disabled}>
                 <legend>{t("channel.siteSettings.guestCreation")}</legend>
                 {roomCreationPolicySchema.options.map(option => <label className="c3-check" key={option}>
-                  <input type="radio" name="roomCreation" checked={policy === option} onChange={() => setPolicyDraft(option)} />
+                  <input type="radio" name="roomCreation" checked={policy === option} onChange={() => { setRoomsSaved(false); setPolicyDraft(option); }} />
                   {t(`channel.siteSettings.creation.${option}`)}
                 </label>)}
               </fieldset>
@@ -109,6 +116,7 @@ export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: Cha
                 <ChannelAction icon="check" primary type="submit" label={t("channel.siteSettings.save")} busy={busy && submittedForm === "rooms"}
                   disabled={!canSaveRooms} />
               </div>
+              {roomsSaved && <p role="status">{t("common.saved")}</p>}
             </form>
           </section>}
           <section id={`${id}-backup`} role={manages ? "tabpanel" : undefined} aria-labelledby={manages ? `${id}-backup-tab` : undefined} hidden={task !== "backup"}>

@@ -13,12 +13,13 @@ vi.mock("react", async original => ({ ...await original<typeof import("react")>(
   useState: (initial: unknown) => {
     const index = hooks.index++;
     if (!(index in hooks.values)) hooks.values[index] = typeof initial === "function" ? initial() : initial;
-    return [hooks.values[index], (value: unknown) => { hooks.values[index] = value; }];
+    return [hooks.values[index], (value: unknown) => { hooks.values[index] = typeof value === "function" ? value(hooks.values[index]) : value; }];
   },
   useRef: (value: unknown) => {
     const index = hooks.index++;
     return hooks.values[index] ??= { current: value };
   },
+  useCallback: (callback: unknown) => callback,
   useEffect: (effect: () => (() => void) | void) => { const cleanup = effect(); if (cleanup) hooks.cleanups.push(cleanup); },
 }));
 vi.mock("../src/client/ui/copy", () => ({ useCopy: () => ({ t: (key: string) => key }) }));
@@ -123,15 +124,15 @@ test("closing the reserved tab cancels its pending discovery and releases the na
 test("page memory survives admission cleanup, and another room receives no private invitation", () => {
   vi.stubGlobal("location", new URL(invitation));
   vi.stubGlobal("window", new EventTarget());
-  expect(useClientNavigationTarget("private")).toBe(invitation);
+  expect(useClientNavigationTarget("private").targetURL).toBe(invitation);
   location.hash = "room=private"; // replaceState admission cleanup emits no hashchange.
   hooks.index = 0;
-  expect(useClientNavigationTarget("private")).toBe(invitation);
+  expect(useClientNavigationTarget("private").targetURL).toBe(invitation);
   expect(clientNavigationTarget(invitation, "another")).toBe(`${site}#room=another`);
   expect(clientNavigationTarget(`${invitation}&owner=owner-secret&credential=session-secret`, "private")).toBe(invitation);
   location.hash = "room=second&invite=new-key";
   window.dispatchEvent(new Event("hashchange")); hooks.index = 0;
-  expect(useClientNavigationTarget("second")).toBe(`${site}#room=second&invite=new-key`);
+  expect(useClientNavigationTarget("second").targetURL).toBe(`${site}#room=second&invite=new-key`);
 });
 
 test.each([true, false])("navigation discovers verified capability without health or site approval (window: %s)", async windowNavigation => {
@@ -144,4 +145,15 @@ test.each([true, false])("navigation discovers verified capability without healt
   vi.stubGlobal("fetch", fetcher);
   await expect(channelAppDiscovery.navigation!()).resolves.toEqual({ url: local, windowNavigation });
   expect(fetcher.mock.calls.every(([url]) => url.endsWith("/connect-discovery"))).toBe(true);
+});
+
+test("retiring a captured invitation leaves a newer link in the same room", () => {
+  vi.stubGlobal("location", new URL(invitation));
+  vi.stubGlobal("window", new EventTarget());
+  const { retireInvitation } = useClientNavigationTarget("private");
+  location.hash = "room=private&invite=replacement";
+  window.dispatchEvent(new Event("hashchange"));
+  retireInvitation("private", "original-secret");
+  hooks.index = 0;
+  expect(useClientNavigationTarget("private").targetURL).toBe(site + "#room=private&invite=replacement");
 });

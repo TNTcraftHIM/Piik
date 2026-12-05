@@ -4,9 +4,9 @@ import { MicrophoneLevel } from "./MicrophoneLevel";
 
 type ButtonState = Pick<ComponentProps<typeof Btn>, "cap" | "disabled" | "busy" | "quiet" | "className" | "draw" | "hint" | "hintText" | "keyShortcuts" | "shortcutLabel" | "onClick">;
 
-export function VoiceMicrophoneButton({ active, level, cancelPending, ...button }: ButtonState & { active: boolean; level?: number; cancelPending?: boolean }) {
+export function VoiceMicrophoneButton({ active, level, cancelPending, title = "host.device.microphone", ...button }: ButtonState & { title?: ComponentProps<typeof Btn>["title"]; active: boolean; level?: number; cancelPending?: boolean }) {
   return <Btn {...button} icon={active ? "microphone" : "microphoneOff"}
-    title={cancelPending ? "voice.cancelMicrophoneRequest" : "host.device.microphone"} textTooltip={cancelPending !== undefined}
+    title={cancelPending ? "voice.cancelMicrophoneRequest" : title} textTooltip={cancelPending !== undefined}
     busy={cancelPending || button.busy} size="compact" pressed={cancelPending ? undefined : active}
     iconOverlay={active && !button.busy && level !== undefined && <MicrophoneLevel level={level} />} />;
 }

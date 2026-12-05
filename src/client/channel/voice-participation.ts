@@ -143,7 +143,8 @@ export class VoiceParticipation {
     this.forgetRoom(roomId);
     if (id) this.session.retire(id);
     this.refresh();
-    return this.sync(roomId);
+    // The row that asked is retired by the leave itself, so its failure is the page's.
+    return this.sync(roomId, true);
   };
 
   microphonePending = (roomId?: string): boolean => {
@@ -176,14 +177,14 @@ export class VoiceParticipation {
       // Apply the entire press before projecting which rooms are still on.
       for (const roomId of closing) this.setLocalControl(this.rooms.get(roomId)!, action, true);
       this.refresh();
-      for (const roomId of closing) void this.sync(roomId).catch(() => {});
+      for (const roomId of closing) void this.sync(roomId, true).catch(() => {});
       return true;
     }
     const joined = [...this.rooms.keys()].filter(roomId => members.some(member => member.roomId === roomId));
     const remembered = joined.filter(roomId => this.lastOn[action].has(roomId));
     const targets = (remembered.length ? remembered : joined.slice(-1))
       .filter(roomId => action === "listening" || this.canUnmute(roomId));
-    for (const roomId of targets) void set(roomId, false).catch(() => {});
+    for (const roomId of targets) void set(roomId, false, true).catch(() => {});
     return targets.length > 0;
   };
 
@@ -228,7 +229,7 @@ export class VoiceParticipation {
     return stream;
   }
 
-  setMuted = (roomId: string, muted: boolean): Promise<void> => {
+  setMuted = (roomId: string, muted: boolean, reportError = false): Promise<void> => {
     const intent = this.rooms.get(roomId);
     if (!intent) return Promise.resolve();
     if (!muted && !this.canUnmute(roomId)) return Promise.reject(new Error("capture_unavailable"));
@@ -254,16 +255,16 @@ export class VoiceParticipation {
         if (left) throw new DOMException("Voice left", "AbortError");
         throw error;
       }
-    });
-    return this.sync(roomId);
+    }, reportError);
+    return this.sync(roomId, reportError);
   };
 
-  setDeafened = (roomId: string, deafened: boolean): Promise<void> => {
+  setDeafened = (roomId: string, deafened: boolean, reportError = false): Promise<void> => {
     const intent = this.rooms.get(roomId);
     if (!intent) return Promise.resolve();
     this.setLocalControl(intent, "listening", deafened);
     this.refresh();
-    return this.sync(roomId);
+    return this.sync(roomId, reportError);
   };
 
   setInputVolume = (volume: number): void => {
@@ -469,7 +470,7 @@ export class VoiceParticipation {
     this.release();
   }
 
-  private sync(roomId: string): Promise<void> {
+  private sync(roomId: string, reportError: boolean): Promise<void> {
     const intent = this.rooms.get(roomId);
     const { sessionId, connection } = this.session.view();
     // Listening can change while an unmute is still waiting for capture or publication.
@@ -487,7 +488,7 @@ export class VoiceParticipation {
     return this.session.action(roomKey(roomId), async () => {
       try { await this.session.request(command, intent?.lifetime.signal); }
       catch (error) { if (!(error instanceof Error) || error.message !== "disconnected") throw error; }
-    });
+    }, reportError);
   }
 
   private refresh(): void {

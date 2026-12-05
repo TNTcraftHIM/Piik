@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { activateClient, clientLaunchURL, isClientActivated, watchClientActivation } from "../../lib/app-launch";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -65,14 +65,11 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     setBuild(health?.version && health.revision
       ? { version: health.version, revision: health.revision, packageTarget: health.packageTarget } : undefined);
   }
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     pending.current?.controller.abort(); pending.current?.popup?.close(); pending.current = null;
   }, []);
   useEffect(() => {
-    if (!available) {
-      pending.current?.controller.abort(); pending.current?.popup?.close(); pending.current = null;
-      setState("idle");
-    } else if (!connected && !automaticSuppressed.current) void connect(false, true);
+    if (available && !connected && !pending.current && !automaticSuppressed.current) void connect(false, true);
   }, [available, connected]);
   useEffect(() => {
     if (connected === false) rememberBuild(null);

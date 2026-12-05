@@ -11,22 +11,44 @@ maintenance line.
 
 ## First public 3.0 release
 
-The release waits for the public contract, the major-version cutover and any
-confirmed blocking defect a maintainer can reproduce. Field checks, reports
-awaiting reproduction and planned features remain in Now or Next.
+The release waits for the public contract, the major-version cutover, the
+accepted first-release work in [ADR-0018](./adr/0018-quiet-topology-improvement.md)
+and any confirmed blocking defect a maintainer can reproduce. Other planned
+features and reports awaiting field reproduction remain in Now or Next.
 
 - [ ] **Cut over to 3.0.** Maintainers prepare a separate 3.0 deployment,
   refuse recognized incompatible configuration at startup and keep historical
   2.x references attached to a published 2.x revision.
-  Connect the Rust release jobs and align the homepage, help, downloads and
+  Exercise the Rust release jobs and align the homepage, help, downloads and
   Demo with the published packages. Build a matching App/Server/Web candidate
   for the owner's review of the first share. Ending 2.x maintenance or adding
   upgrade guidance is not decided.
+
+- [ ] **Automatic capacity and connection-pool growth.** Implement the accepted
+  sender-load estimate, real-demand admission while capacity is unknown and
+  cross-room ownership. Keep personal per-kind
+  forwarding limits distinct from rate estimates. Make eligible spare pairs
+  grow gradually and retain their existing connection identity; actual business
+  demand and repairs take priority. Verify resource cost and retirement rather
+  than treating a slower build rate as a steady-state resource bound.
+  Validate the proposed incumbent-quality observations against delivered media;
+  correlated trouble is not proof of sender exhaustion. Account for local UDP
+  and TURN discards before attributing receiver-reported loss to the network.
 
 ## Now
 
 ### Active work
 
+- [ ] **Required server forwarding.** Restore the server operator's SFU-only
+  choice through the existing service policy and route planner. Keep room
+  authorization, local App display paths and ordinary P2P defaults intact;
+  required traffic must not silently fall back to peer forwarding. The scope
+  beyond screen/source audio and room voice awaits the owner's choice.
+- [ ] **Green edge in local preview.** Trace the reported beta.108 AV1 preview
+  at 1920×1082 through capture, its selected representation and WebView2
+  D3D11 playback. Only the local preview is reported affected. Generated
+  same-size controls have not reproduced the edge; compare decoded top rows
+  with their composed display before changing cropping or encoding.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
@@ -51,16 +73,6 @@ awaiting reproduction and planned features remain in Now or Next.
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
   [Codec design](./research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
-- [ ] **Automatic capacity and connection-pool growth.** Implement the accepted
-  sender-load estimate, real-demand admission while capacity is unknown and
-  cross-room ownership. Keep personal per-kind
-  forwarding limits distinct from rate estimates. Make eligible spare pairs
-  grow gradually and retain their existing connection identity; actual business
-  demand and repairs take priority. Verify resource cost and retirement rather
-  than treating a slower build rate as a steady-state resource bound.
-  Validate the proposed incumbent-quality observations against delivered media;
-  correlated trouble is not proof of sender exhaustion. Account for local UDP
-  and TURN discards before attributing receiver-reported loss to the network.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate

@@ -46,6 +46,14 @@ afterEach(() => {
 });
 
 describe("realtime quality controls", () => {
+  it("treats a display picker Cancel as cancellation and keeps other access denials", async () => {
+    const denied = new DOMException("Permission denied", "NotAllowedError");
+    const getDisplayMedia = vi.fn().mockRejectedValueOnce(new DOMException("Permission denied by user", "NotAllowedError"))
+      .mockRejectedValueOnce(denied);
+    vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
+    await expect(captureDisplay(QUALITY_PROFILES["1080p30"])).rejects.toMatchObject({ name: "AbortError" });
+    await expect(captureDisplay(QUALITY_PROFILES["1080p30"])).rejects.toBe(denied);
+  });
   it("validates resolution separately from the requested frame rate", () => {
     for (const size of [QUALITY_RESOLUTIONS["2160p"], { width: 2160, height: 3840 },
       { width: 5120, height: 1440 }, { width: 7680, height: 4320 }, { width: 8194, height: 100 },

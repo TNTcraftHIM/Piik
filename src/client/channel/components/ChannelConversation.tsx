@@ -5,17 +5,19 @@ import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
 import { motionDuration } from "../../ui/animation";
+import { settingsActionFailure, useKeyedSettingsAction } from "../../ui/use-settings-action";
+import { channelErrorPresentation } from "../../ui/error-presentation";
 import { joinItems, useCopy } from "../../ui/copy";
 import { BrowserUpdateRequired } from "../../lib/abort-signal";
 import type { CopyKey } from "../../locales";
 import type { ChannelMessage, ChannelUser, ChannelUserSummary } from "../protocol";
-import { MAX_MESSAGE_CODE_POINTS, MESSAGE_MENTION_LIMIT } from "../../../shared/core-limits";
+import { MAX_ATTACHMENT_NAME_CODE_POINTS, MAX_MESSAGE_CODE_POINTS, MESSAGE_MENTION_LIMIT } from "../../../shared/core-limits";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelConfirmDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { firstUnreadMessageId, messageAuthorName, messageDateFormats, profileAvatar, sameCalendarDay } from "../presentation";
 import { ChannelAttachment } from "./ChannelAttachment";
 import { ChannelMessageContent } from "./ChannelMessageContent";
-import { type AttachmentLimits, type DraftFile, type ChannelAttachments, fileSize } from "../attachments";
+import { type AttachmentLimits, type DraftFile, type ChannelAttachments, draftAttachmentIssue, fileSize } from "../attachments";
 import { ChannelRoomStart, type ChannelEntry } from "./ChannelRoomStart";
 import { ChannelContentReactions } from "./ChannelContentReactions";
 import { BackButton } from "../../components/living/primitives";
@@ -29,7 +31,9 @@ import "./channel-conversation.css";
 
 type Draft = { text: string; files: DraftFile[]; mentions: NonNullable<ChatOptions["mentions"]>; reply?: { seq: number; messageId: string; notify: boolean; name: string; text: string } };
 const emptyDraft: Draft = { text: "", mentions: [], files: [] };
-type FailedSend = { bindingId?: string; draft: Draft; message: CopyKey };
+type FailedSend = { bindingId?: string; draft: Draft; message: CopyKey; code?: string | null };
+type AttachmentAddError = "conversation.filesUnavailable" | "conversation.filesNotAdded"
+  | { oversized: string[]; longNames: string[]; maxFileBytes: number };
 
 /** Browsing owns the conversation; drafts and reading position belong to this pane. */
 export function ChannelConversation({ domainId, roomId, bindingId, roomName, roomIcon, roomPicture, entry, messages, users, profiles, queryProfiles, selfUserId, authorized, canSend, sending, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, onEditMessage, canModerate, pending, historyChanges }: {
@@ -95,7 +99,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   const mentionId = useId();
   const [jump, setJump] = useState<{ scope: string; bindingId?: string; seq: number; id?: string } | null>(null);
   const jumpRequest = useRef<object | null>(null);
-  const [jumpFailed, setJumpFailed] = useState(false);
+  const { errors: readErrors, run: readHistory, clearError: clearReadError } = useKeyedSettingsAction(JSON.stringify([conversationScope, bindingId]));
+  const jumpError = readErrors.get("reply")?.code;
   const unreadLookup = useRef<AbortController | null>(null);
   const [unreadLookupBusy, setUnreadLookupBusy] = useState(false);
   const [unreadLookupError, setUnreadLookupError] = useState<string | null>(null);
@@ -117,7 +122,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   const [failedByRoom, setFailedByRoom] = useState<Partial<Record<string, FailedSend>>>({});
   const [limits, setLimits] = useState<AttachmentLimits | null>();
   const [limitsRetry, setLimitsRetry] = useState(0);
-  const [draftErrors, setDraftErrors] = useState<Record<string, boolean>>({});
+  const [draftErrors, setDraftErrors] = useState<Record<string, AttachmentAddError | undefined>>({});
   const [preparations, setPreparations] = useState<Record<string, { percent: number; cancel: () => void }>>({});
   const preparationProgressId = useId();
   const percentFormat = useMemo(() => new Intl.NumberFormat(lang, { style: "percent" }), [lang]);
@@ -170,7 +175,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       }
     }
   }, [messages, conversationScope, hidden, loadingHistory, history?.atLatest]);
-  const [edit, setEdit] = useState<{ message: ChannelMessage; draft: Draft; saving?: boolean; failed?: boolean } | null>(null);
+  const [edit, setEdit] = useState<{ message: ChannelMessage; draft: Draft; saving?: boolean; error?: string } | null>(null);
   useLayoutEffect(() => { setEdit(null); }, [conversationScope, bindingId, !!onEditMessage]);
   useEffect(() => {
     setEdit(current => current && messageRemoved(historyChanges, current.message.seq) ? null : current);
@@ -226,7 +231,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   const textErrorId = useId();
   const files = draft.files;
   const fileError = draftErrors[conversationScope];
-  const setFileError = (error: boolean) => setDraftErrors(previous => ({ ...previous, [conversationScope]: error }));
+  const setFileError = (error?: typeof fileError) => setDraftErrors(previous => ({ ...previous, [conversationScope]: error }));
   const preparation = preparations[conversationScope];
   const working = sending || !!preparation;
   const failedSend = failedByRoom[conversationScope];
@@ -299,7 +304,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     }
   }, [jump, conversationScope, bindingId, hidden, loadingHistory, messages, setFollowing]);
   useLayoutEffect(() => { setSelection(null); composing.current = false; }, [conversationScope]);
-  useLayoutEffect(() => { setJump(null); jumpRequest.current = null; setJumpFailed(false); }, [conversationScope, bindingId]);
+  useLayoutEffect(() => { setJump(null); jumpRequest.current = null; }, [conversationScope, bindingId]);
   const cancelUnreadLookup = useCallback(() => {
     unreadLookup.current?.abort();
     unreadLookup.current = null;
@@ -312,21 +317,26 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   useLayoutEffect(() => { committedMessages.current = messages; }, [messages]);
   const showMessage = useCallback(async (seq: number) => {
     cancelUnreadLookup();
-    setJumpFailed(false); readingAnchor.current = null; setFollowing(false);
+    readingAnchor.current = null; setFollowing(false);
     const request = { scope: conversationScope, bindingId, seq };
     jumpRequest.current = request; setJump(request);
-    try {
-      if (onMessage) await onMessage(roomId, seq);
-      else if (!committedMessages.current.some(message => message.seq === seq)) throw new Error("unavailable");
-    }
-    catch { if (jumpRequest.current === request) { setJump(null); setJumpFailed(true); } }
-  }, [cancelUnreadLookup, conversationScope, bindingId, onMessage, roomId, setFollowing]);
+    await readHistory("reply", async () => {
+      try {
+        if (onMessage) await onMessage(roomId, seq);
+        else if (!committedMessages.current.some(message => message.seq === seq)) throw new Error("message_unavailable");
+      } catch (error) {
+        if (jumpRequest.current !== request) return;
+        setJump(null);
+        throw error;
+      }
+    });
+  }, [cancelUnreadLookup, conversationScope, bindingId, onMessage, roomId, setFollowing, readHistory]);
   async function jumpToUnread() {
     const target = messages.find(message => message.id === unreadMessage);
     if (target) { await showMessage(target.seq); return; }
     if (!findUnreadMessage || after === undefined || hidden || !available) return;
     cancelUnreadLookup();
-    setJump(null); jumpRequest.current = null; setJumpFailed(false);
+    setJump(null); jumpRequest.current = null; clearReadError("reply");
     const controller = unreadLookup.current = new AbortController();
     setUnreadLookupBusy(true);
     try {
@@ -412,19 +422,29 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     return () => { observer.disconnect(); };
   }, [conversationScope, hidden, floating, surfaceDocument]);
   function addFiles(incoming: File[]) {
-    if (!attachmentsAvailable || !limits || !canSend) return;
-    if (incoming.some(file => file.size > limits.maxFileBytes)) {
-      setFileError(true);
+    if (!incoming.length) return;
+    if (edit || !attachmentsAvailable || !limits || !canSend) {
+      setFileError(!attachmentsAvailable || limits === null ? "conversation.filesUnavailable" : "conversation.filesNotAdded");
       return;
     }
-    setFileError(false);
-    const selected = incoming.map(file => ({ id: crypto.randomUUID(), file }));
-    updateDraft(value => ({ ...value, files: [...value.files, ...selected] }));
+    const oversized: string[] = [], longNames: string[] = [], selected: DraftFile[] = [];
+    for (const file of incoming) {
+      const issue = draftAttachmentIssue(file, limits.maxFileBytes);
+      if (issue === "size") oversized.push(file.name);
+      else if (issue === "name") longNames.push(file.name);
+      else selected.push({ id: crypto.randomUUID(), file });
+    }
+    setFileError(oversized.length || longNames.length ? { oversized, longNames, maxFileBytes: limits.maxFileBytes } : undefined);
+    if (selected.length) updateDraft(value => ({ ...value, files: [...value.files, ...selected] }));
   }
   function beginEdit(message: ChannelMessage) {
     if (edit?.saving || composing.current) return;
     setEdit({ message, draft: { ...emptyDraft, text: message.text, mentions: message.mentions ?? [] } });
     setSelection(null);
+    input.current?.focus({ preventScroll: true });
+  }
+  function cancelReply() {
+    updateDraft(value => ({ ...value, reply: undefined }));
     input.current?.focus({ preventScroll: true });
   }
   function cancelEdit() {
@@ -436,14 +456,15 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
   async function saveEdit() {
     if (!edit || edit.saving || !onEditMessage || !available || textTooLong || (!hasText && !edit.message.attachments.length) || composing.current) return;
     input.current?.focus({ preventScroll: true });
-    const saving = { ...edit, saving: true, failed: false };
+    const saving = { ...edit, saving: true, error: undefined };
     setEdit(saving);
     setSelection(null);
     try {
       await onEditMessage(roomId, edit.message, edit.draft.text, edit.draft.mentions);
       setEdit(current => current === saving ? null : current);
-    } catch {
-      setEdit(current => current === saving ? { ...saving, saving: false, failed: true } : current);
+    } catch (error) {
+      const code = settingsActionFailure(error) ?? "operation_failed";
+      setEdit(current => current === saving ? { ...saving, saving: false, error: code } : current);
     }
   }
   function send(event: FormEvent) {
@@ -453,7 +474,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     input.current?.focus({ preventScroll: true });
     updateDraft(() => emptyDraft);
     setSelection(null);
-    setFileError(false);
+    setFileError();
     void submitDraft(draftReply ? draft : { ...draft, reply: undefined });
   }
   async function submitDraft(submitted: Draft) {
@@ -489,16 +510,17 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         onDiscardSend?.(roomId, bindingId);
         setFailedSend({ bindingId, draft: { ...submitted, reply: undefined }, message: "conversation.replyTargetGone" });
       } else {
-        setFailedSend({ bindingId, draft: submitted, message: error instanceof BrowserUpdateRequired
-          ? "channel.error.browserUpdateRequired" : error instanceof Error && error.message === "control_frame_too_large"
-            ? "conversation.messageTooLarge" : "conversation.sendFailed" });
+        const code = settingsActionFailure(error);
+        const message = error instanceof BrowserUpdateRequired ? "channel.error.browserUpdateRequired"
+          : code === "control_frame_too_large" ? "conversation.messageTooLarge" : "conversation.sendFailed";
+        setFailedSend({ bindingId, draft: submitted, message, code: message === "conversation.sendFailed" ? code : null });
       }
     } finally {
       if (controller) progress(null);
     }
   }
   function removeFile(entry: DraftFile) {
-    setFileError(false);
+    setFileError();
     updateDraft(value => ({ ...value, files: value.files.filter(file => file.id !== entry.id) }));
   }
   const canMention = available && belowMentionLimit;
@@ -523,7 +545,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     onDrop={event => {
       if (!event.dataTransfer.types.includes("Files")) return;
       event.preventDefault();
-      if (!edit) addFiles([...event.dataTransfer.files]);
+      addFiles([...event.dataTransfer.files]);
     }}>
     <div className="c3-chat-history-layout">
     <div className="c3-chat-heading">{onBack ? <BackButton onClick={onBack} /> : <><Glyph name="chat" size={18} /><strong>{t("conversation.chat")}</strong></>}
@@ -551,10 +573,13 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
             if (log.current) rememberReadingAnchor(log.current);
             const anchor = readingAnchor.current;
             setFollowing(false);
-            void onHistory(roomId).catch(() => {
+            void readHistory("earlier", () => onHistory(roomId).catch(error => {
               if (readingAnchor.current === anchor) readingAnchor.current = null;
-            });
-          }} /></div>}
+              throw error;
+            }));
+          }} />
+          <ChannelSettingsError error={readErrors.get("earlier")?.code ?? null} />
+        </div>}
         {roomId && loadingHistory && !messages.length && <div className="c3-conversation-loading" role="status">
           <Glyph name="loader" className="lr-spin" size={18} /><span>{t("conversation.loading")}</span>
         </div>}
@@ -570,7 +595,9 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       icon="x" label={t("conversation.deleteMessage")} danger
       disabled={!available || !canModerate && deleteTarget.message.userId !== selfUserId}
       onClose={closeDeleteDialog} onConfirm={() => onDeleteMessage(roomId, deleteTarget.message.seq, deleteTarget.message.id)} />}
-    {jumpFailed && <p className="c3-file-error" role="status">{t("conversation.originalUnavailable")}</p>}
+    <ChannelSettingsError error={jumpError === "message_unavailable"
+      ? { code: jumpError, message: "conversation.originalUnavailable", diagnosis: null, connectionHelp: false }
+      : jumpError ?? null} />
     {roomId && (history ? !history.atLatest || !followingLatest : !loadingHistory || messages.length > 0) && <div className="c3-history-more" ref={latestAction}><ChannelAction icon={history ? "arrowDown" : "refresh"} quiet
       label={history ? t("conversation.latest") : t("conversation.load")} busy={loadingHistory} disabled={!history?.atLatest && !available} onClick={() => {
         cancelUnreadLookup();
@@ -578,13 +605,15 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         const node = log.current;
         if (node && latestAction.current?.contains(node.ownerDocument.activeElement)) node.focus({ preventScroll: true });
         if (!history?.atLatest) {
-          void onLatest(roomId).catch(() => {});
+          void readHistory("latest", () => onLatest(roomId));
         } else if (node) {
+          clearReadError("latest");
           node.scrollTop = node.scrollHeight;
           reading.current.position = node.scrollTop;
+          setFollowing(true);
         }
-        setFollowing(true);
       }} /></div>}
+    <ChannelSettingsError error={readErrors.get("latest")?.code ?? null} />
     </div>
     <div className="c3-chat-compose-layout">
     {!edit && files.length > 0 && <div className="c3-draft-files">{files.map(entry => <div key={entry.id}>
@@ -607,7 +636,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       <ChannelAction icon="x" quiet label={t("conversation.cancelAttachmentPreparation")} onClick={preparation.cancel} />
     </div>}
     {failedSend && <div>
-      <p className="c3-file-error" role="status">{t(failedSend.message)}</p>
+      <p className="c3-file-error" role="status">{failedSend.code
+        ? channelErrorPresentation(failedSend.code, t, failedSend.message).message : t(failedSend.message)}</p>
       <div className="c3-file-retry">
         <span className="c3-failed-summary">{failedSend.draft.text.trim() || failedSend.draft.files[0]?.file.name}</span>
         <ChannelAction icon="refresh" quiet label={t("conversation.retryPrevious")} disabled={!canSend || working}
@@ -618,7 +648,13 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         }} />
       </div>
     </div>}
-    {fileError && <p className="c3-file-error" role="status">{t("conversation.attachmentSizeLimit")}</p>}
+    {typeof fileError === "string" && !fileLimitsFailed && <p className="c3-file-error" role="status">{t(fileError)}</p>}
+    {fileError && typeof fileError !== "string" && <>
+      {fileError.oversized.length > 0 && <AttachmentLimitFeedback names={joinItems(lang, fileError.oversized)}
+        reason={t("conversation.attachmentSizeLimit", { limit: fileSize(fileError.maxFileBytes) })} />}
+      {fileError.longNames.length > 0 && <AttachmentLimitFeedback names={joinItems(lang, fileError.longNames)}
+        reason={t("conversation.attachmentNameLimit", { limit: String(MAX_ATTACHMENT_NAME_CODE_POINTS) })} />}
+    </>}
     {textTooLong && <p id={textErrorId} className="c3-file-error" role="status">{t("conversation.textTooLong", { max: String(MAX_MESSAGE_CODE_POINTS), count: String(textLength) })}</p>}
     {hasRoom && fileLimitsFailed && <div className="c3-file-retry">
       <div role="status">
@@ -630,16 +666,14 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         <span><strong>{t("conversation.editingMessage")}</strong></span>
         <ChannelAction icon="x" quiet iconOnly textTooltip label={t("common.cancel")} disabled={edit.saving} onClick={cancelEdit} />
       </div>}
-      {edit?.failed && <p className="c3-file-error" role="status">{t("conversation.editFailed")}</p>}
+      {edit?.error && <p className="c3-file-error" role="status">{channelErrorPresentation(edit.error, t, "conversation.editFailed").message}</p>}
       {!edit && draftReply && <div className="c3-compose-reply"><span><strong>{t("conversation.replyingTo", { name: draftReply.name })}</strong><small>{draftReply.text}</small></span>
         <Tooltip text={draftReply.notify ? t("conversation.replyNotifyOn")
           : t("conversation.replyNotifyOff")}>
           <button type="button" className={`lr-btn is-compact is-quiet c3-reply-notify${draftReply.notify ? " is-on" : ""}`} aria-pressed={draftReply.notify}
             aria-label={t("conversation.replyNotify")} onClick={() => updateDraft(value => ({ ...value, reply: value.reply && { ...value.reply, notify: !value.reply.notify } }))}>@</button>
         </Tooltip>
-        <ChannelAction icon="x" quiet iconOnly textTooltip label={t("conversation.cancelReply")} onClick={() => {
-          updateDraft(value => ({ ...value, reply: undefined })); input.current?.focus({ preventScroll: true });
-        }} />
+        <ChannelAction icon="x" quiet iconOnly textTooltip label={t("conversation.cancelReply")} onClick={cancelReply} />
       </div>}
       {query && <ChannelMentionSuggestions id={mentionId} anchor={composer} users={candidates} activeIndex={activeMention} onActiveIndex={setMentionIndex} onSelect={user => selectMention(user, query)}
         loading={mentionPage.loading} error={mentionPage.failed} hasMore={!!mentionPage.next} onMore={() => {
@@ -655,7 +689,11 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         aria-activedescendant={query && candidates[activeMention] ? `${mentionId}-${candidates[activeMention].id}` : undefined}
         aria-invalid={textTooLong || undefined} aria-describedby={textTooLong ? textErrorId : undefined}
         placeholder={t("conversation.placeholder")} disabled={!roomId}
-        onPaste={event => { if (!edit && attachmentsAvailable && event.clipboardData.files.length) { event.preventDefault(); addFiles([...event.clipboardData.files]); } }}
+        onPaste={event => {
+          if (!event.clipboardData.files.length) return;
+          addFiles([...event.clipboardData.files]);
+          if (!event.clipboardData.types.includes("text/plain")) event.preventDefault();
+        }}
         onChange={event => { const next = event.target.value; updateComposer(previous => ({ ...previous, text: next, mentions: editMentions(previous.text, next, previous.mentions) })); setMentionIndex(0); setSelection({ start: event.target.selectionStart, end: event.target.selectionEnd }); }}
         onSelect={event => { if (event.currentTarget.ownerDocument.activeElement === event.currentTarget) setSelection({ start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd }); }}
         onBlur={() => {
@@ -673,6 +711,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
           if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (query && event.key === "Escape") { event.preventDefault(); if (!event.repeat) setSelection(null); return; }
           if (edit && event.key === "Escape") { event.preventDefault(); if (!event.repeat) cancelEdit(); return; }
+          if (draftReply && event.key === "Escape") { event.preventDefault(); if (!event.repeat) cancelReply(); return; }
           if (query && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
             if (event.key === "ArrowDown" && activeMention === candidates.length - 1 && (mentionPage.next || mentionPage.failed) && !mentionPage.loading) {
@@ -695,6 +734,15 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     </form>}
     </div>
   </section>;
+}
+
+function AttachmentLimitFeedback({ reason, names }: { reason: string; names: string }) {
+  return <div className="c3-file-error c3-file-limit-error">
+    <span role="status">{reason}</span>
+    <Tooltip overflow={{ text: names, selector: ".c3-draft-file-name" }}>
+      <span className="c3-draft-file-name">{names}</span>
+    </Tooltip>
+  </div>;
 }
 
 const MessageHistory = memo(function MessageHistory({ roomId, messages, users, profiles, selfUserId,
@@ -795,9 +843,9 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
       disabled={!available || !onReply} onClick={() => onReply?.({
         seq: message.seq, messageId: message.id, notify: true, name, text: message.text || t("conversation.attachment"),
       })} />
-      {onEdit && <ChannelAction icon="pencil" iconOnly quiet textTooltip label={t("conversation.editMessage")}
+      {onEdit && <ChannelAction icon="pencil" iconOnly quiet textTooltip label={t(available ? "conversation.editMessage" : "conversation.editUnavailable")}
         disabled={!available} onClick={() => onEdit(message)} />}
-      {onDelete && <ChannelAction icon="x" iconOnly quiet danger textTooltip label={t("conversation.deleteMessage")}
+      {onDelete && <ChannelAction icon="x" iconOnly quiet danger textTooltip label={t(available ? "conversation.deleteMessage" : "conversation.deleteUnavailable")}
         disabled={!available} busy={deleting} hasPopup="dialog" onClick={event => {
           if (!event) return;
           event.currentTarget.focus({ preventScroll: true });
