@@ -2,6 +2,43 @@ use crate::identity::PeerCapabilities;
 use super::*;
 
 #[test]
+fn malformed_confirmation_replies_to_the_readers_request() {
+    use serde_json::json;
+    let mut authority = crate::Authority::new("owner".into(), vec![]).unwrap();
+    let writer = Uuid::new_v4();
+    let reader = Uuid::new_v4();
+    let [writer_session, reader_session] = [writer, reader].map(|connection| {
+        let request = json!({"type":"join", "name":"Friend", "major":crate::PRODUCT_VERSION.major,
+            "minor":crate::PRODUCT_VERSION.minor, "canUsePeerTransport":true});
+        authority.handle(connection, Request::parse(&request.to_string()).unwrap(), 0);
+        authority.channel.identity.session_for_connection(connection).unwrap()
+    });
+    let room = authority.channel.create_room(writer_session, serde_json::from_value(json!({
+        "name":"Chat", "icon":"couch", "access":"public", "hidden":false
+    })).unwrap(), false).unwrap();
+    let mut host = crate::host::RoomHost::new(room.new_policy(None, None, None).unwrap());
+    let (events, _) = authority.channel.register_host(
+        writer_session, writer, room.clone(), host.installation(), None, 0,
+    ).unwrap();
+    let input = events.into_iter().find_map(|(_, event)| match event {
+        Event::HostInput { input, .. } => Some(input),
+        _ => None,
+    }).unwrap();
+    let binding = input.binding_id;
+    host.dispatch(input).unwrap();
+    authority.channel.accept_host(&room.id, writer_session, writer, host.finish(None).unwrap(), 0).unwrap();
+
+    let request = json!({"type":"conversation", "packet":{
+        "sender":writer_session, "recipient":reader_session, "roomId":room.id,
+        "bindingId":binding, "requestId":"reader-send", "record":{"type":"confirmed"}
+    }});
+    let effects = authority.handle(writer, Request::parse(&request.to_string()).unwrap(), 0);
+    assert!(matches!(effects.events.as_slice(), [(connection, Event::Reply {
+        room_id: Some(id), request_id, result: ReplyResult::Error { code },
+    })] if *connection == reader && id == &room.id && request_id == "reader-send" && code == "invalid_conversation"));
+}
+
+#[test]
 fn pair_repair_uses_only_an_acknowledged_room_scope() {
     for invalidate_scope in [false, true] {
         let mut binding = crate::remote::Binding::for_test(
