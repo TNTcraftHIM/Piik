@@ -31,14 +31,6 @@ awaiting reproduction and planned features remain in Now or Next.
   committed but unconfirmed installation in the packaged App, and the latest
   recovery guidance. Keep ordinary reopen distinct from an explicit
   creator-authorized restore.
-- [ ] **Personal sound controls.** Put playback devices and feedback sounds in
-  the personal area. Keep microphone and voice controls with joined calls,
-  and source sound with its share. Verify the same controls in Full, Minimal,
-  collapsed navigation and detached tools without changing activity lifetimes.
-- [ ] **Television surfaces and first-use guidance.** Compare the overview,
-  empty room and playing room at matching sizes; align their frame treatment
-  through existing shared styling. Point first-use mode guidance to the
-  current interface switch in the room list.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file

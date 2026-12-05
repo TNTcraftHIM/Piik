@@ -13,8 +13,6 @@ import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import { voiceShortcutLabel, type VoiceShortcutBinding } from "../voice-shortcut-binding";
 import { ChannelVoiceShortcutSettings } from "./ChannelVoiceShortcutSettings";
 import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
-import { ChannelFeedbackSounds } from "./ChannelFeedbackSounds";
-import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import "./channel-voice-settings.css";
 
@@ -22,8 +20,8 @@ type VoiceSettingsProps = {
   channel: ChannelController; available: boolean; shortcuts: ReturnType<typeof useVoiceShortcuts>;
 };
 
-export function ChannelVoiceSettings({ joined, triggerDocument, renderTrigger, ...props }: VoiceSettingsProps & {
-  joined: boolean; triggerDocument?: Document; renderTrigger?: (trigger: ReactNode) => ReactNode;
+export function ChannelVoiceSettings({ triggerDocument, renderTrigger, ...props }: VoiceSettingsProps & {
+  triggerDocument?: Document; renderTrigger: (trigger: ReactNode) => ReactNode;
 }) {
   const { t } = useCopy();
   const triggerId = useId();
@@ -36,10 +34,10 @@ export function ChannelVoiceSettings({ joined, triggerDocument, renderTrigger, .
     view?.addEventListener("pagehide", close);
     return () => view?.removeEventListener("pagehide", close);
   }, [openDocument]);
-  const trigger = <Btn id={triggerId} icon="sliders" title="voice.settings" hint="hint-advanced" quiet size="compact"
+  const trigger = <Btn id={triggerId} icon="sliders" title="voice.settings" textTooltip quiet size="compact"
     hasPopup="dialog" expanded={!!openDocument} onClick={() => setOpenDocument(triggerDocument ?? surface)} />;
   return <>
-    {renderTrigger ? renderTrigger(trigger) : trigger}
+    {renderTrigger(trigger)}
     {openDocument && <SurfaceDocument.Provider value={openDocument}>
       <ChannelSettingsDialog title={t("voice.settings")} error={error} compact dismissOnBackdrop onClose={() => {
         setOpenDocument(null);
@@ -50,10 +48,8 @@ export function ChannelVoiceSettings({ joined, triggerDocument, renderTrigger, .
           if (currentTrigger?.getClientRects().length) currentTrigger.focus({ preventScroll: true });
         });
       }}>
-        <div className="c3-settings-panels c3-voice-settings">
-          <section className="lr-audio-settings" aria-label={t("voice.output.device")}><PlaybackDeviceSelect /></section>
-          <ChannelFeedbackSounds channel={props.channel} />
-          {joined && <ChannelVoiceSettingsForm {...props} run={run} />}
+        <div className="c3-settings-panels c3-audio-settings">
+          <ChannelVoiceSettingsForm {...props} run={run} />
         </div>
       </ChannelSettingsDialog>
     </SurfaceDocument.Provider>}

@@ -44,6 +44,21 @@
 .c3-monitor-grid[data-fitted].is-focused { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; overflow: visible; scrollbar-gutter: auto; }
 /* Fitted pictures use the full card width, so their radius matches the borderless tile. */
 .c3-monitor-grid[data-fitted] > .c3-monitor-tile { --stage-picture-radius: var(--c3-surface-radius); place-self: center; width: var(--stage-picture-width); border: 0; box-shadow: 0 0 0 1px var(--line); }
+/* Keep the television rim inside the fitted tile when the picture fills the grid. */
+.c3-monitor:not(.is-theater) .c3-monitor-grid[data-fitted]:not(.is-grid) > .c3-monitor-tile {
+  --stage-picture-radius: var(--tv-frame-radius);
+  border-radius: var(--tv-frame-radius);
+  box-shadow: var(--tv-frame-shadow);
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border: var(--tv-frame-border) solid var(--frame);
+    border-radius: inherit;
+    pointer-events: none;
+  }
+}
 /* Publishing settings take the adjustments on small cards. */
 .c3-monitor-grid[data-fitted] .c3-monitor-tile-actions { flex: none; }
 .c3-monitor-grid[data-fitted] .c3-monitor-source-info { min-width: min-content; }
