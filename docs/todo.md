@@ -143,8 +143,6 @@ awaiting reproduction and planned features remain in Now or Next.
 - [ ] **Webpage source selection and watching continuity.** Complete
   matching-package GUI checks for document navigation, popup selection,
   consecutive source replacements and a viewer reselecting its local video.
-  Repair the reproduced `window.open` case where the child sends video
-  observations but its candidates do not reach the App's source list.
   Verify retained viewing, retired media grants and window-group closure through
   the actual Native windows. After an explicit stop, verify the waiting tile,
   viewer dismissal and a separately started share that requires a new Watch

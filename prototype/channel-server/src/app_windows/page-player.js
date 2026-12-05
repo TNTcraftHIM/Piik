@@ -1,5 +1,8 @@
 // This bridge observes and controls media only. Website data never carries App authority.
 (() => {
+  const installed = Symbol.for('piik-page-player');
+  if (document[installed]) return;
+  Object.defineProperty(document, installed, { value: true });
   const uuid = () => {
     const bytes = crypto.getRandomValues(new Uint8Array(16)); bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
     const hex = [...bytes].map(value => value.toString(16).padStart(2, '0')).join('');
@@ -154,7 +157,8 @@
     report();
   };
   new MutationObserver(discover).observe(document, { childList: true, subtree: true, attributeFilter: ['title', 'aria-label'] });
-  addEventListener('DOMContentLoaded', discover, { once: true });
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', discover, { once: true });
+  else discover();
   addEventListener('pagehide', () => {
     clearTimeout(timer);
     timer = undefined;
