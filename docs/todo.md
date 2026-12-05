@@ -35,9 +35,6 @@ awaiting reproduction and planned features remain in Now or Next.
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
-- [ ] **2.x Windows cursor visibility (#565).** Integrate the verified backport
-  and include it in a maintenance release. Preserve the published
-  App control handshake and interoperate with Apps that do not advertise it.
 - [ ] **Automatic encoding under load.** Compare capture, encoder service and
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
@@ -269,19 +266,6 @@ awaiting reproduction and planned features remain in Now or Next.
   [#499](https://github.com/TNTcraftHIM/Piik/issues/499) on niri/Wayland with
   GStreamer NVENC. The Browser report records capture ending before connection
   cleanup; obtain the native capture failure to distinguish the encoder and Portal.
-- [ ] **Mouse input stops when Host Chrome is minimized (#502).** The v2.5.2
-  diagnostics in [#502](https://github.com/TNTcraftHIM/Piik/issues/502) show
-  the grant held and authorized mouse events arriving while Windows
-  `SendInput` rejects a button event and the releases after it. On v2.8.0 the
-  reporter still sees control stop after returning to the desktop, and states
-  that physical mouse input still works and that restoring Host Chrome before
-  disconnection restores control without a new grant. A local controlled
-  Chrome trial did not reproduce the failure. Obtain a matching v2.8.0
-  diagnostic on the reporter's machine, compare the input stage counters
-  across the minimize/restore interval and distinguish mouse from keyboard
-  input. Locate the OS rejection trigger before adding a desktop recovery; any
-  such recovery restores the calling thread's desktop context and releases the
-  handles it owns.
 - [ ] **2.x: return LiveKit to an upstream pin.** Follow
   [upstream #5016](https://github.com/livekit/livekit/pull/5016). Once upstream
   supplies the allocator input Piik needs, verify recovery and remove the
