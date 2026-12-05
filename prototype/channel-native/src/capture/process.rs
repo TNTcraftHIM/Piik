@@ -610,6 +610,11 @@ mod tests {
             error_reported: false,
         }
     }
+    impl EncodingControl {
+        pub(crate) fn test_output(&self, qpc: i64, frame: EncodedFrame) {
+            self.0.output(qpc, frame);
+        }
+    }
     impl Encoding {
         pub(crate) fn with_test_frame(frame: EncodedFrame) -> Self {
             let mut encoding = proxy();
