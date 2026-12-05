@@ -27,14 +27,16 @@ and sends Join; the old five-second implementation disconnects. Stop still
 cancels a stalled opening. Final Native code recompiles and 21 focused cases
 pass; the Firefox precedent does not make this a measured universal optimum.
 
-**Defer `af328ad4`**. The 128-unit form is not the Native API boundary.
-The App configuration envelope can carry a value beyond the downstream
-4,096-byte input command / 8,192-byte encrypted frame. Simply deleting the
-512-byte check can configure a password that cannot be submitted. Settle
-one actual wire budget at the existing policy/input boundary first; no new
-permission layer is needed. That follow-up is being implemented separately:
-measure the serialized request, and reject oversized input locally without
-inventing a remote wrong-password response or entering pending.
+**Change `af328ad4`.** The 128-unit form is not the Native API boundary.
+The 512-byte and 128-character checks are replaced by the serialized input
+request's existing 4,096-byte budget. Native serializes its actual Request
+type with the Browser's simple UUID format; Web uses one command measurement
+for the actual request and the two password forms. No new wire field or
+permission layer is added. An oversized local draft stays in the form and
+does not enter pending, release a current grant or invent a remote
+wrong-password response. A real WebCrypto boundary packet is accepted and
+granted through Native; one extra byte is refused before changing the policy.
+Both real forms and the focused Native/Web cases pass.
 
 **Take `37a06e62` and remove the Native early-candidate cutoff too.** Real
 transport events from five pairs yield 160 ordinary candidates. A resumed
@@ -62,6 +64,8 @@ catalogs now say only that the wait is longer than usual.
 and English. Keep the translated work on its branch; new changed meanings
 still receive matching keys in the existing catalogs. This is a scope
 choice, not a finding that your translations are incorrect.
+The two typography changes on `claude/interface` are being checked at their
+shared owner independently of completing those catalogs.
 **Take `c0c91f46`; change `cc6dd084` and `96b4a5a1`.** Shorter captions still
 need wrapping to retain their internal space at 320 px. Their changed keys
 and the retry/request states are consistent across the five catalogs. The

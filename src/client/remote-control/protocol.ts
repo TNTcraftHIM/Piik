@@ -3,6 +3,21 @@ import { isComposingOrAltGraph } from "../ui/shortcut-key";
 import { INPUT_FRAME_BYTES, REMOTE_INPUT_COMMAND_BYTES, REMOTE_TEXT_BYTES } from "../../shared/core-limits";
 
 const encoder = new TextEncoder();
+const exampleIntent = "0".repeat(32);
+
+function inputCommandFits(command: object): boolean {
+  return encoder.encode(JSON.stringify(command)).byteLength <= REMOTE_INPUT_COMMAND_BYTES;
+}
+
+export function controlRequest(intent: string, password?: string) {
+  const command = { type: "request", intent, password };
+  return inputCommandFits(command) ? command : null;
+}
+
+export function controlPasswordFits(password: string): boolean {
+  return controlRequest(exampleIntent, password) !== null;
+}
+
 export function inputFrameFits(frame: string): boolean {
   return frame.length <= INPUT_FRAME_BYTES && encoder.encode(frame).byteLength <= INPUT_FRAME_BYTES;
 }
@@ -11,7 +26,7 @@ export function inputFrameFits(frame: string): boolean {
 const exampleGrant = "0".repeat(64);
 export function remoteTextFits(text: string): boolean {
   return text.length <= REMOTE_TEXT_BYTES && encoder.encode(text).byteLength <= REMOTE_TEXT_BYTES
-    && encoder.encode(JSON.stringify({ type: "text", text, grant: exampleGrant })).byteLength <= REMOTE_INPUT_COMMAND_BYTES;
+    && inputCommandFits({ type: "text", text, grant: exampleGrant });
 }
 
 // F12 is reserved by Windows debuggers, including for global modified chords.

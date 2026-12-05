@@ -1048,6 +1048,25 @@ fn simultaneous_holds_are_per_grant_text_is_single_controller_and_drop_cleans_up
     );
 }
 
+#[tokio::test]
+async fn control_password_fits_the_encrypted_request() -> Result<()> {
+    let (desktop, _) = desktop();
+    let (source, mut replies, _) = source(&desktop);
+    let mut client = Client::new(&source);
+    let intent = Uuid::new_v4().simple().to_string();
+    let request = |password: &str| json!({"type":"request", "intent":intent, "password":password});
+    let mut password = "編😀\"\\".repeat(200);
+    let remaining = piik_channel_core::input::INPUT_COMMAND_BYTES - serde_json::to_vec(&request(&password))?.len();
+    password.push_str(&"a".repeat(remaining));
+    source.configure(Mode::Password, Some(password.clone()), None, |_| async { Ok(()) })?.await?;
+    let error = source.configure(Mode::Password, Some(format!("{password}a")), None, |_| async { Ok(()) })
+        .err().expect("oversized request accepted");
+    assert_eq!(error.to_string(), "invalid_input_policy");
+    client.send(&source, request(&password));
+    assert_eq!(client.state(&mut replies)["state"], "active");
+    Ok(())
+}
+
 #[test]
 fn room_password_and_exclusive_source_ownership_share_the_same_grant_path() {
     let (d, _) = desktop();

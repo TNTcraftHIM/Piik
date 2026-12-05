@@ -811,6 +811,7 @@ export const en: Record<CopyKey, string> = {
   "remote.help.password": "Viewers can control this computer after entering the control password.",
   "remote.policyLifetime": "Applies to this shared source only. Changing sources or stopping turns remote control off.",
   "remote.password": "Control password",
+  "remote.passwordTooLong": "Use a shorter control password.",
   "remote.apply": "Apply",
   "remote.enable": "Enable",
   "remote.enableRoom": "Allow Viewers",

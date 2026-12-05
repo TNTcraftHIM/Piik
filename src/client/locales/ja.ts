@@ -660,6 +660,7 @@ export const ja = {
   "remote.help.password": "視聴者は操作用パスワードを入力すると、このパソコンを操作できます。",
   "remote.policyLifetime": "この共有ソースだけに適用します。ソースの変更や共有の停止でリモート操作はオフになります。",
   "remote.password": "操作用パスワード",
+  "remote.passwordTooLong": "操作用パスワードを短くしてください。",
   "remote.apply": "適用",
   "remote.enable": "有効にする",
   "remote.enableRoom": "視聴者に許可",

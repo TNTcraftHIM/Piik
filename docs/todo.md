@@ -32,10 +32,6 @@ awaiting reproduction and planned features remain in Now or Next.
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
-- [ ] **Remote-input password admission.** Reconcile the Native policy input
-  with the downstream control-command envelope before removing its local length
-  check. Every accepted password must be usable through the same input protocol;
-  a form's limit does not validate direct App API requests.
 - [ ] **Automatic encoding under load.** Compare capture, encoder service and
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
