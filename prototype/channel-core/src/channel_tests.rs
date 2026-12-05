@@ -173,6 +173,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
         hosting_mode: Default::default(),
         channel_owner_id: Uuid::nil(),
         service_endpoint: None,
+        transit_policy: Default::default(),
         now: 0,
         binding_id: Uuid::new_v4(),
         host_session_id: sessions[0],

@@ -31,7 +31,7 @@ fn server(data: &Path, frontend: &Path) -> Command {
         .env("PIIK_CHANNEL_UDP_BIND_ADDRESS", "127.0.0.1")
         .env("PIIK_CHANNEL_ICE_SERVERS", "[]")
         .env("PIIK_CHANNEL_OWNER_KEY", OWNER_KEY)
-        .env("PIIK_CHANNEL_SERVICE_TRANSIT", "false")
+        .env("PIIK_CHANNEL_SERVICE_TRANSIT", "off")
         .env("PIIK_CHANNEL_DATA_DIR", data)
         .env("PIIK_CHANNEL_WEB_DIR", frontend)
         .env_remove("PIIK_CHANNEL_UDP_PUBLIC_ADDRESS")
@@ -150,6 +150,7 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
     for (key, value) in [
         (POLICY_ENV, "public"),
         (MODE_ENV, "public"),
+        ("SFU_ONLY", "true"),
         ("PIIK_CHANNEL_SERVICE_TRANSIT", "public"),
         ("PIIK_CHANNEL_SERVICE_TRANSIT_SCREEN", "public"),
         ("PIIK_CHANNEL_ICE_SERVERS", "[false]"),
@@ -234,7 +235,8 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
 
     let hosted_data = temp.path().join("hosted");
     let mut command = server(&hosted_data, &frontend);
-    command.env(MODE_ENV, "hosted");
+    command.env(MODE_ENV, "hosted").env("PIIK_CHANNEL_SERVICE_TRANSIT", "required")
+        .env("PIIK_CHANNEL_SERVICE_TRANSIT_VOICE", "auto");
     let (mut process, origin) = launch(command).await;
     let (_, welcome) = join(&origin, false).await;
     assert_eq!(welcome["state"]["channel"]["hostingMode"], "hosted");
@@ -265,6 +267,7 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
             .is_some_and(|rooms| {
                 rooms.iter().any(|room| {
                     room["id"] == id && room["reading"] == true && room["picture"] == picture
+                        && room["serviceRelay"]["policy"] == json!({"screen":"required","voice":"auto","files":"required"}) && room["serviceRelay"]["available"] == true
                 })
             })
     })

@@ -54,7 +54,7 @@ import { isSpeakerOverlay } from "../channel/components/voice-overlay";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, compareShareKeys, shareTitle, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
+import { requiredForwarding, roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, compareShareKeys, shareTitle, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
 import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-playback";
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
@@ -286,6 +286,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     if (moved && name) setOrderAnnouncement(t("room.order.moved", { name, position: String(moved.position), total: String(moved.total) }));
   };
   const room = rooms.find(value => value.id === selected);
+  const requiredKinds = requiredForwarding(room, lang, t);
   const siteName = state?.channel.name;
   usePageTitle(composeDocumentTitle(room?.name, siteName === "Piik" ? null : siteName));
   const roomId = room?.id ?? "";
@@ -884,6 +885,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             : <span className="c3-notice-message">{connectionLabel}</span>}
           {slowReconnect && <SiteConnectionHelp checkSite />}
         </div>}
+        {requiredKinds && room?.serviceRelay && (!room.serviceRelay.enabled || !room.serviceRelay.available) && <div className="c3-notice" role="status">
+          <Glyph name="signal" size={20} /><span className="c3-notice-message">{t(room.serviceRelay.enabled ? "room.transit.offline" : "room.transit.declined", { kinds: requiredKinds })}</span></div>}
         {room && !room.available && roomOpenFailure ? <div className="c3-notice is-error" role="status"><Glyph name="couch" size={20} />
           <span className="c3-notice-message">{t(roomOpenFailure.message)} {roomOpenFailure.next && t(roomOpenFailure.next)} {can(room, "read") && <RoomHostingNote channel={channel} room={room} />}</span><ChannelDiagnosisHelp diagnosis={roomOpenFailure} /></div>
           : room && can(room, "read") && !room.available && <div className="c3-notice" role="status"><Glyph name="couch" size={20} />

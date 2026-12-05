@@ -669,6 +669,10 @@ impl Domain {
         })
     }
 
+    pub(crate) fn set_transit_policy(&self, policy: piik_channel_core::host::TransitPolicy) {
+        self.hub.lock().unwrap().authority.set_transit_policy(policy);
+    }
+
     pub(crate) fn has_online_rooms(&self) -> bool {
         self.hub.lock().unwrap().authority.has_online_rooms()
     }
@@ -681,7 +685,6 @@ impl Domain {
     pub(crate) async fn register_service(
         &self,
         endpoint: piik_channel_core::host::ServiceEndpoint,
-        transit: Option<piik_channel_core::host::TransitKinds>,
         seeds: &[(&str, &str)],
     ) -> bool {
         let delivery = {
@@ -689,11 +692,8 @@ impl Domain {
             if hub.authority.set_room_writer(endpoint).is_err() || hub.authority.reserve_bootstrap_rooms(endpoint, seeds).is_err() {
                 return false;
             }
-            if let Some(kinds) = transit {
-                let service = piik_channel_core::host::ServiceTransit { endpoint, kinds };
-                let effects = hub.authority.set_service_endpoint(Some(service), now());
-                hub.apply(effects)
-            } else { Delivery::default() }
+            let effects = hub.authority.set_service_endpoint(Some(endpoint), now());
+            hub.apply(effects)
         };
         delivery.wait().await;
         true
@@ -730,7 +730,7 @@ impl Domain {
         metadata: DomainMetadata,
         credential: &str,
     ) -> anyhow::Result<Uuid> {
-        let authority = metadata
+        let mut authority = metadata
             .clone()
             .into_authority(self.ice_servers.clone())
             .map_err(anyhow::Error::msg)?;
@@ -739,6 +739,7 @@ impl Domain {
         hub.storage
             .replace(metadata)
             .map_err(anyhow::Error::from_boxed)?;
+        authority.set_transit_policy(hub.authority.transit_policy());
         hub.authority = authority;
         hub.launch_tickets.clear();
         for client in std::mem::take(&mut hub.clients).into_values() {

@@ -63,8 +63,9 @@ that design can be replaced by a better one that serves the same statement.
 
 ## Media And Network
 
-- **P2P first.** Media travels between participants, directly or through
-  other participants. Forwarding by a server is the fallback.
+- **P2P first by default.** Media travels between participants, directly or through
+  other participants. A site can offer server forwarding as fallback or require it
+  for participant-to-participant delivery. Rooms decide whether to allow forwarding.
   [Forwarding](./research/channel-forwarding-plan.md)
 - **Load is shared.** No single machine should have to carry a room's media.
   Whoever is able carries a part.

@@ -568,25 +568,26 @@ and uses the existing candidate-failure memory, rather than a second retry loop.
 
 ### Site Forwarding Assistance
 
-A Server operator may offer its existing Native endpoint for forwarding; the
-capability is disabled by default. One switch offers screen, voice and files
-together, and the operator can turn each kind off. A room uses the offer unless
-its owner declines it through the saved room setting `allowServiceRelay`, using
+A Server's existing Native endpoint can forward eligible activity under the
+site's [per-kind forwarding policy](./channel-forwarding-plan.md#server-transit-by-payload).
+The operator can disable forwarding, offer it as fallback or require it for
+screen, voice and byte delivery. A room uses the service unless its owner
+declines it through the saved room setting `allowServiceRelay`, using
 the ordinary policy update and commit boundary. New rooms, including copies,
 start with it allowed; whole-room backups retain the saved choice.
 
-The forwarding model owns [how the service ranks](./channel-forwarding-plan.md#server-transit-by-payload)
-against participant paths. The domain rejects a projection that gives the
+The domain rejects a projection that gives the
 service a kind its operator has not offered. The domain registers only its own
 Native's current authenticated session and connection; room plans bind service work to that exact live connection. Reconnection retires
 old leases and derives fresh ones from the saved choice and current availability.
 Disabling the service withdraws its work without clearing room preferences;
-disabling a room's preference withdraws only that room's optional service work.
+disabling a room's preference withdraws that room's service work.
 
 Forwarding grants only the assigned media and byte routes, not room management,
 conversation subscriptions or history access. Public-room Read alone does not
 make the service an ordinary relay candidate when assistance is disabled. An
 actual room host or explicitly active participant retains its normal duties.
+Required inter-participant delivery always needs the service's current registration.
 Pure service forwarding is shown as a site node in connection details, not as
 another person in the room. Current availability, saved permission and assigned
 leases remain distinct facts; none proves that a viewer can reach the UDP listener.

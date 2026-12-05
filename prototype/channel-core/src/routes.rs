@@ -2,8 +2,42 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
 
+/// The endpoints a room can use for inter-participant delivery under site policy.
+/// A required service can be absent or declined while local presentation continues.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ActivityPath {
+    #[default]
+    PeerFirst,
+    ViaService(Option<Uuid>),
+}
+
+impl ActivityPath {
+    pub(crate) fn request(self, source: Uuid, receiver: Uuid, waiting: bool,
+        mut request: impl FnMut(Uuid, Uuid, crate::host::PairDemand)) {
+        use crate::host::PairDemand;
+        if source == receiver { return; }
+        match self {
+            Self::PeerFirst => request(source, receiver, PairDemand::routed(waiting)),
+            Self::ViaService(Some(service)) => {
+                request(source, service, PairDemand::direct(waiting));
+                request(service, receiver, PairDemand::direct(waiting));
+            }
+            Self::ViaService(None) => {}
+        }
+    }
+
+    pub fn permits(self, source: Uuid, sender: Uuid, receiver: Uuid, helper: Option<Uuid>) -> bool {
+        match self {
+            Self::PeerFirst => true,
+            Self::ViaService(service) => helper == Some(sender)
+                || service.is_some_and(|id| sender == id || sender == source && receiver == id),
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct RelayLimits {
+    pub activity_path: ActivityPath,
     /// A relay that a new assignment gives only receivers no participant path reaches,
     /// taking a scarce output from a participant path only when that serves more
     /// receivers. A complete incumbent path through it is kept like any other.
@@ -14,6 +48,14 @@ pub(crate) struct RelayLimits {
     pub overrides: BTreeMap<Uuid, usize>,
 }
 impl RelayLimits {
+    pub fn for_kind(&self, mode: crate::host::TransitMode) -> Self {
+        Self {
+            activity_path: mode.path(self.fallback),
+            fallback: self.fallback.filter(|_| mode == crate::host::TransitMode::Auto),
+            ..self.clone()
+        }
+    }
+
     pub fn get(&self, endpoint: Uuid, source: Uuid) -> Option<usize> {
         if endpoint == source {
             return self.source_direct_limit.or(self.default);
@@ -152,6 +194,7 @@ impl ByteTree {
         limits: &RelayLimits,
         frontiers: &mut Vec<crate::host::DeliveryFrontier>,
     ) {
+        if limits.activity_path != ActivityPath::PeerFirst { return; }
         if let Some(source) = self.source {
             Plan::byte_frontiers(source, receivers, &self.parents, &self.refused, unavailable,
                 neighbors, relays, limits, frontiers);
@@ -395,7 +438,8 @@ impl Plan {
             let mut remaining = limit.map_or(waiting.len(), |max| max.saturating_sub(shared.map_or(0, BTreeSet::len)));
             let mut viewers = Vec::new();
             for &viewer in &waiting {
-                if !peers.contains(&viewer)
+                if !limits.activity_path.permits(self.source, *relay, viewer, helpers.get(&viewer).copied())
+                    || !peers.contains(&viewer)
                     || self
                         .failed_parents
                         .get(&viewer)
@@ -752,6 +796,9 @@ impl Plan {
         helpers: &BTreeMap<Uuid, Uuid>,
         limits: &RelayLimits,
     ) -> bool {
+        if !limits.activity_path.permits(self.source, parent, child, helpers.get(&child).copied()) {
+            return false;
+        }
         if helpers.get(&child) == Some(&parent) {
             return true;
         }
@@ -828,6 +875,7 @@ impl Plan {
             }
         }
         if candidate.parents == self.parents
+            || candidate.parents.iter().any(|(&child, &parent)| !limits.activity_path.permits(self.source, parent, child, helpers.get(&child).copied()))
             || candidate.parents.values().any(|parent| {
                 candidate.is_display(*parent, helpers)
                     || limits.get(*parent, self.source).is_some_and(|limit|
@@ -930,6 +978,7 @@ impl Plan {
             .is_some_and(|parent| *parent != self.source)
             && self.ready.contains_key(&child)
             && !self.is_display(child, helpers)
+            && limits.activity_path.permits(self.source, self.source, child, helpers.get(&child).copied())
             && limits.get(self.source, self.source).is_none_or(|limit| self.wan_outputs(self.source, None, helpers) < limit)
             && !self
                 .failed_parents
@@ -1484,6 +1533,7 @@ mod tests {
     fn personal_limits_apply_only_to_relays() {
         let id = Uuid::from_u128;
         let mut limits = RelayLimits {
+            activity_path: Default::default(),
             fallback: None,
             shared: Default::default(),
             source_direct_limit: None,

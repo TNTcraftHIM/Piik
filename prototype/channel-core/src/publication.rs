@@ -192,8 +192,9 @@ impl Publication {
         }
         legs.values().all(|leg| {
             let Flow { sender, receiver, .. } = leg.flow;
-            helpers.get(&receiver) == Some(&sender)
-                || limits.get(sender, self.plan.source).is_none_or(|limit| outputs[&sender].len() <= limit)
+            limits.activity_path.permits(self.plan.source, sender, receiver, helpers.get(&receiver).copied())
+                && (helpers.get(&receiver) == Some(&sender)
+                    || limits.get(sender, self.plan.source).is_none_or(|limit| outputs[&sender].len() <= limit))
         })
     }
 
