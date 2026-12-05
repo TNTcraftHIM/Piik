@@ -485,6 +485,7 @@ export const ja: Partial<Record<CopyKey, string>> = {
   "host.sourcePicker.excludeAudioChoose": "除外するアプリのウィンドウを選択してください。見つからない場合はウィンドウを開いて一覧を更新してください。",
   "host.sourcePicker.excludeAudioLifetime": "アプリが終了するとソース音声を停止します。一覧を更新し、選び直してください。",
   "host.sourcePicker.excludeAudioHint": "選択したプロセスとその子プロセスを除き、すべての出力デバイスの音声を共有します。終了した場合、選び直すまでソース音声を停止します。",
+  "host.sourcePicker.showCursor": "マウスポインターを表示",
   "host.sourcePicker.showCaptureBorder": "キャプチャの枠を表示",
   "host.sourcePicker.showCaptureBorderHint": "オフにすると Windows が許可する場合に枠を非表示にします。他のキャプチャによって表示され続ける場合があります。",
   "host.sourcePicker.empty": "利用可能なソースがありません。一覧を更新してください",

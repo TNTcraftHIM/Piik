@@ -485,6 +485,7 @@ export const zhHant: Partial<Record<CopyKey, string>> = {
   "host.sourcePicker.excludeAudioChoose": "選擇要排除聲音的應用程式視窗；若應用程式未列出，請先開啟它的視窗，再重新整理。",
   "host.sourcePicker.excludeAudioLifetime": "應用程式結束後來源聲音會停止，請重新整理並重新選擇。",
   "host.sourcePicker.excludeAudioHint": "分享所有輸出裝置的聲音，但不包含所選處理程序及其子處理程序。應用程式結束後，來源聲音會停止，需要重新選擇。",
+  "host.sourcePicker.showCursor": "顯示滑鼠指標",
   "host.sourcePicker.showCaptureBorder": "顯示擷取邊框",
   "host.sourcePicker.showCaptureBorderHint": "關閉後嘗試隱藏黃框；Windows 或其他擷取程式可能仍要求顯示。",
   "host.sourcePicker.empty": "暫無可用來源，請重新整理清單",

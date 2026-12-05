@@ -83,7 +83,7 @@ function mount(activated = false, state: "idle" | "ready" = "idle", android = fa
   const activateClient = vi.fn();
   const onConnected = vi.fn();
   const operation = runInNewContext(executable, {
-    automatic, automaticFailed: { current: false }, window, document, pending, healthCheck, help, showHelp, setState, setAutomaticHint: vi.fn(), setBuild, activateClient, onConnected, AbortController, URL,
+    automatic, automaticSuppressed: { current: false }, window, document, pending, healthCheck, help, showHelp, setState, setAutomaticHint: vi.fn(), setBuild, activateClient, onConnected, AbortController, URL,
     wakeURL: android ? "intent://app#Intent;scheme=piik;package=tv.piik.android;end" : null,
     state, isClientActivated: () => activated,
     watchClientActivation: (changed: () => void) => {
@@ -106,6 +106,20 @@ function mount(activated = false, state: "idle" | "ready" = "idle", android = fa
 }
 
 describe("App connection approval", () => {
+  it("rechecks remembered App health on focus after transient discovery failure", async () => {
+    const page = mount(true);
+    try {
+      page.native.discoverNativeConnect.mockResolvedValueOnce(null);
+      await page.connect();
+      page.native.discoverNativeHealth.mockClear().mockResolvedValue({ port: controlPort });
+      page.window.dispatchEvent(new Event("focus"));
+      await settle();
+      expect(page.native.discoverNativeHealth).toHaveBeenCalledOnce();
+      expect(page.native.discoverNativeHealth.mock.calls[0]?.[0]?.waitForPermission).toBe(false);
+      expect(page.setState).toHaveBeenLastCalledWith("ready");
+      expect(page.window.open).not.toHaveBeenCalled();
+    } finally { page.cleanup(); }
+  });
   it("uses the approved App's build and drops credentials from the update input", async () => {
     const page = mount(true);
     const build = { version: "v2.5.1", revision: "a".repeat(40), packageTarget: "android-universal" };
@@ -509,7 +523,7 @@ describe("initial App discovery", () => {
     page.cleanup();
   });
 
-  it("does not repeat failed discovery on focus and aborts a manual retry on unmount", async () => {
+  it("uses a passive health check on return after failed remembered discovery and aborts a manual retry on unmount", async () => {
     const page = mount(true, "idle", false, true);
     page.native.discoverNativeConnect.mockResolvedValue(null);
     await settle();
@@ -518,7 +532,8 @@ describe("initial App discovery", () => {
     page.activateElsewhere();
     await settle();
     expect(page.native.discoverNativeConnect).toHaveBeenCalledOnce();
-    expect(page.native.discoverNativeHealth).not.toHaveBeenCalled();
+    expect(page.native.discoverNativeHealth).toHaveBeenCalledOnce();
+    expect(page.native.discoverNativeHealth.mock.calls[0]?.[0]?.waitForPermission).toBe(false);
     let signal: AbortSignal | undefined;
     page.native.discoverNativeConnect.mockImplementationOnce(value => {
       signal = value.signal;

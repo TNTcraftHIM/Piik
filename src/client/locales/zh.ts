@@ -542,6 +542,7 @@ export const zh = {
   "host.sourcePicker.excludeAudioChoose": "要让房间语音留在通话里，请选择播放语音的应用窗口。找不到时，先打开该窗口，再刷新列表。",
   "host.sourcePicker.excludeAudioLifetime": "应用退出后来源声音会停止，请刷新并重新选择。",
   "host.sourcePicker.excludeAudioHint": "分享所有输出设备的声音，但不包含所选进程及其子进程。应用退出后来源声音会停止，需重新选择。",
+  "host.sourcePicker.showCursor": "显示鼠标指针",
   "host.sourcePicker.showCaptureBorder": "显示采集边框",
   "host.sourcePicker.showCaptureBorderHint": "关闭后尝试隐藏黄框；Windows 或其他采集程序可能仍要求显示。",
   "host.sourcePicker.empty": "暂无可用来源，请刷新列表",
