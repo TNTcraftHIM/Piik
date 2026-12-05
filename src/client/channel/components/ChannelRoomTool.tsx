@@ -22,8 +22,8 @@ function move(node: HTMLElement, parent: HTMLElement | null) {
 }
 
 /** Three page slots share one room tool without remounting their content. */
-export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHome, surface, onSurfaceChange, couch, conversation, voice }: {
-  title: string; voiceRoomName?: string; home: Slots; surface: RoomToolSurface; onSurfaceChange: (surface: RoomToolSurface) => void;
+export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home, triggerHome, surface, onSurfaceChange, couch, conversation, voice }: {
+  sessionId: string | null; title: string; voiceRoomName?: string; home: Slots; surface: RoomToolSurface; onSurfaceChange: (surface: RoomToolSurface) => void;
   caption?: string;
   triggerHome?: HTMLElement | null;
   couch: ReactNode; conversation: ReactNode; voice: ReactNode;
@@ -39,6 +39,7 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
   const setMode = (next: OverlayMode) => onSurfaceChange({ ...surface, mode: next });
   const [overlayTarget, setOverlayTarget] = useState<HTMLDivElement | null>(null);
   const [readyDocument, setReadyDocument] = useState<Document | null>(null);
+  useLayoutEffect(() => { setReadyDocument(null); }, [sessionId]);
   const detached = Boolean(surface.document && surface.document !== document);
   const windowAvailable = panelWindowAPI(typeof window === "undefined" ? null : window);
   const inline = (surface.open && !detached) || !windowAvailable;
@@ -81,7 +82,7 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
   </div>;
   return <>
     {triggerHome ? createPortal(entry, triggerHome) : entry}
-    <FloatingPanel onDetachedTrigger={overlay || panelPinned ? () => presentation("panel") : undefined} onNativeReady={setReadyDocument} closeOnReturn={overlay}
+    <FloatingPanel key={sessionId} onDetachedTrigger={overlay || panelPinned ? () => presentation("panel") : undefined} onNativeReady={setReadyDocument} closeOnReturn={overlay}
       windowControl={panel} id={id} trigger={trigger} title={overlay ? voiceRoomName ?? title : title}
       directWindow className={`c3-room-tool${overlay ? " is-voice-overlay" : panelPinned ? " is-room-pinned" : ""}`}
       onOpenChange={(open, owner) => {
@@ -101,13 +102,13 @@ export function ChannelRoomTool({ title, voiceRoomName, caption, home, triggerHo
       <div ref={setOverlayTarget} className="c3-room-slot" />
     </FloatingPanel>
     <SurfaceDocument.Provider value={panelOpen ? surface.document : null}>
-      {createPortal(couch, targets.couch)}
+      {createPortal(couch, targets.couch, sessionId)}
     </SurfaceDocument.Provider>
     <SurfaceDocument.Provider value={panelOpen ? surface.document : null}>
       {createPortal(conversation, targets.conversation)}
       <VoiceOverlay.Provider value={overlay && detached && overlayTarget ? { mode, target: overlayTarget,
         edit: () => presentation(mode === "editing" ? "pinned" : "editing"), close: () => panel.current?.close() } : null}>
-        {createPortal(voice, targets.voice)}
+        {createPortal(voice, targets.voice, sessionId)}
       </VoiceOverlay.Provider>
     </SurfaceDocument.Provider>
   </>;

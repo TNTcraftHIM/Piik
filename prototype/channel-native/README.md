@@ -235,7 +235,7 @@ interface notification and lease fixes. Regenerate the Native, Server and Androi
 locks and verify IPv6 trickle, mapping lifecycle and package notices.
 
 Native, Server and Android use str0m 0.26.0 with the `rust-crypto` provider
-from [revision `2dfeee3f`](https://github.com/TNTcraftHIM/str0m/commit/2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68),
+from [revision `a26f9c02`](https://github.com/TNTcraftHIM/str0m/commit/a26f9c0205a9a6a437d4503874a141abdb4f826e),
 based on official [release commit `6b996d99`](https://github.com/algesten/str0m/commit/6b996d994df0f333c943e77fba2cc35ee484cabe).
 The temporary SDK repair separates send-consent expiry from candidate
 connectivity, retains authorized playback during ICE restart, and permits
@@ -249,6 +249,9 @@ Periodic bandwidth estimates respect their own update deadline, including
 Nominating an already checked pair clears its cached keepalive deadline,
 so the nomination can be sent on the next RTC processing tick
 ([upstream #1192](https://github.com/algesten/str0m/pull/1192)).
+Inline SDP ICE candidates use the same extension parser as trickle candidates,
+so valid extension order does not drop the candidate.
+[Upstream parser change](https://github.com/algesten/str0m/commit/481357da9c53a86b995b9e0a202a2fca47da350e).
 SDP records the DTLS role without consuming handshake retries before ICE has a
 usable path. The client starts on send consent; the passive provider starts its
 clock at the first admitted DTLS packet. Applications using only the Direct API

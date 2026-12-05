@@ -919,7 +919,7 @@ export const en: Record<CopyKey, string> = {
   "playback.fit.contain": "Fit",
   "playback.fit.cover": "Fill",
   "playback.fit.fill": "Stretch",
-  "playback.play": "Play",
+  "playback.play": "Play on this device",
   "playback.pause": "Pause on this device",
   "playback.mute": "Mute",
   "playback.unmute": "Unmute",

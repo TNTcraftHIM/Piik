@@ -359,6 +359,17 @@ respectively; working-set drift prevents treating either as a fixed per-pair
 memory cost. These small-room controls support retaining established pairs,
 without setting an automatic growth or pressure threshold.
 
+An owned sequential-NAT control at `dc57b4867` added a Native pair while the
+same runtime kept sending an existing Opus flow. Enhanced preparation completed
+in about 61 ms and both endpoints confirmed the pair after 1.266 s. Over ten
+seconds, the new path used 150 UDP datagrams (14,181 payload bytes) and 16
+Native signaling commands (5,126 bytes, excluding the site envelope). Each
+endpoint held at most 13 additional UDP sockets; three remained at the window's
+end and all were released on shutdown. Both stay and add controls received 500
+consecutive RTP packets; arrival-spacing p95 was 20.780 and 20.803 ms. This
+measures one sequential-mapping handshake and packet delivery, not decoded
+playback, random-mapping Pool/Search or full-graph steady-state cost.
+
 ### Physical confirmation notifications
 
 In a separate Core notification control with 32 Full sessions in a roomless

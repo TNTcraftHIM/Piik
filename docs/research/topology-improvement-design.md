@@ -241,6 +241,18 @@ picture. A per-flow comparison therefore keeps the selected representation,
 source supply, encoding, transport and presentation measurements distinct, and
 packet loss cannot be subtracted from a frame count.
 
+A held-out replay estimated one outgoing copy's marginal cost from an earlier
+two-room control, then subtracted current traffic from a measured busy queue's
+service rate. Two shared-uplink controls gave opposite errors: an admitted copy
+coincided with a new incumbent freeze, while a refused copy subsequently played
+alongside the incumbent. Even the laboratory's known shared queue did not make
+fixed historical-rate subtraction a sufficient admission rule. Stable frame
+cadence does not establish equal image fidelity. Capacity can remain uncertain;
+ordinary demand still starts when the resource evidence cannot decide it.
+The next comparison needs an authorized alternative parent and matched source
+frames, to test whether moving the new copy improves the incumbent while
+continuing to serve both viewers.
+
 ### Native source with a stable incumbent
 
 A Windows Native VP8 encoder sent 640x360 at 30 fps to two Chrome 156

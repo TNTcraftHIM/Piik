@@ -917,7 +917,7 @@ export const zh = {
   "playback.fit.contain": "完整显示",
   "playback.fit.cover": "等比铺满",
   "playback.fit.fill": "拉伸铺满",
-  "playback.play": "播放",
+  "playback.play": "在本机播放",
   "playback.pause": "暂停本机播放",
   "playback.mute": "静音",
   "playback.unmute": "取消静音",

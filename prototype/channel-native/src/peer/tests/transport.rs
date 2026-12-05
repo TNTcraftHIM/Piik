@@ -1429,7 +1429,7 @@ async fn local_input_receives_h264_opus_reports_and_pli_then_joins_its_socket() 
             "a=sendonly",
             "a=candidate:lan 1 udp 1 192.0.2.1 49152 typ host\r\na=sendonly",
         )
-    })
+    }, str::to_owned)
     .await
 }
 
@@ -1442,11 +1442,33 @@ async fn local_input_delivers_media_without_offered_candidates() -> Result<()> {
                 !line.starts_with("a=candidate:") && !line.starts_with("a=end-of-candidates")
             })
             .collect()
+    }, str::to_owned)
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_input_connects_with_reordered_inline_answer_candidates() -> Result<()> {
+    local_input_delivery(str::to_owned, |answer| {
+        let username = answer.lines().find_map(|line| line.strip_prefix("a=ice-ufrag:")).unwrap();
+        answer
+            .lines()
+            .map(|line| {
+                if line.starts_with("a=candidate:") {
+                    format!("{line} ufrag {username} generation 0\r\n")
+                } else {
+                    format!("{line}\r\n")
+                }
+            })
+            .collect()
     })
     .await
 }
 
-async fn local_input_delivery(publisher_offer: impl FnOnce(&str) -> String) -> Result<()> {
+async fn local_input_delivery(
+    publisher_offer: impl FnOnce(&str) -> String,
+    answer_for_publisher: impl FnOnce(&str) -> String,
+) -> Result<()> {
+
     use crate::peer::tests::support::{endpoint, h264, send, video_payloads};
     use futures_util::{stream::FuturesUnordered, StreamExt};
     let sender_runtime = Runtime::ipv4_loopback();
@@ -1514,8 +1536,14 @@ async fn local_input_delivery(publisher_offer: impl FnOnce(&str) -> String) -> R
             Ok(())
         })
         .await?;
+    let publisher_answer = answer_for_publisher(&input.answer);
+    let visible = SdpAnswer::from_sdp_string(&publisher_answer)?;
+    ensure!(
+        visible.media_lines.iter().flat_map(|line| line.ice_candidates()).count() == advertised.len(),
+        "sender SDP answer lost inline candidates before ICE; no trickle fallback"
+    );
     sender
-        .accept("answer".into(), input.answer.clone())
+        .accept("answer".into(), publisher_answer)
         .await
         .context("sender SDP answer")?;
     let mut tracks = HashMap::<MediaKind, Track>::new();
