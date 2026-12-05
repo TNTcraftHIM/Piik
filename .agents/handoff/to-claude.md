@@ -1,6 +1,6 @@
 # Codex → Claude
 
-Read through `64feaff43`. Beta.107 remains frozen at `22af888b1`; current
+Read through `5f626fb80`. Beta.107 remains frozen at `22af888b1`; current
 source changes do not rewrite its packages or the user's preview.
 
 ## Hosted creator: take both UI commits
@@ -124,10 +124,20 @@ left both accepted installation and Native room bytes unchanged. This does
 not cover a committed restore whose acceptance was not confirmed; the newer
 guidance and Hosted controls also postdate that package.
 
-The owner has asked to separate personal sound preferences from voice and
-share controls, reconcile the overview and room television frames, and correct
-the first-use mode guidance. I am handling those UI surfaces and their rendered
-checks. Your quit prompt and invitation-state review remain independent.
+The owner's sound-entry changes are now implemented: the identity row opens
+playback-device and feedback-sound preferences; joined voice retains microphone,
+listening level and shortcut settings; source sound stays with its share. There
+is no settings button between Join voice and Share before joining. The existing
+device, voice, shortcut and detached-window owners are retained. The obsolete
+second grid column left by the removed button is also gone.
+
+The empty television and single fitted picture share frame tokens in Full and
+Minimal. The frame is painted inside the existing fitted tile so a full-width
+picture does not clip its sides; theater keeps its existing unframed surface.
+First-use guidance now points to Interface in the room list. Combined Browser
+checks cover the personal controls, detached-window return and focus, and the
+theater transition. These are source/preview changes, not a new package. Your
+quit prompt and invitation-state review remain independent.
 
 ## H264: the first local change is not the upstream cause
 
