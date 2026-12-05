@@ -4,6 +4,12 @@ import { basename, join, resolve } from "node:path";
 import { appArtifactName, APP_PACKAGE_TARGETS, ANDROID_APP_PACKAGE_TARGET } from "./app-package-targets.mjs";
 import { SERVER_PACKAGE_TARGETS, serverReleaseNames } from "./server-package-targets.mjs";
 
+export function releaseTargetIds(version) {
+  const targets = [...SERVER_PACKAGE_TARGETS, ...APP_PACKAGE_TARGETS, ANDROID_APP_PACKAGE_TARGET].map(target => target.id);
+  if (Number(version.slice(1).split(".")[0]) >= 3) targets.push("text-participant");
+  return targets;
+}
+
 export function readReleaseArtifacts(directory, version, revision) {
   if (!directory || !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version ?? "") ||
       !/^[0-9a-f]{40}$/.test(revision ?? "")) {
@@ -55,8 +61,7 @@ export function readReleaseArtifacts(directory, version, revision) {
       throw new Error(`Package checksum file mismatch: ${target}`);
     }
   }
-  const expected = [...SERVER_PACKAGE_TARGETS, ...APP_PACKAGE_TARGETS, ANDROID_APP_PACKAGE_TARGET].map(target => target.id);
-  if (Number(version.slice(1).split(".")[0]) >= 3) expected.push("text-participant");
+  const expected = releaseTargetIds(version);
   if (targets.size !== expected.length || expected.some((target) => !targets.has(target))) {
     throw new Error("Publication requires every registered release target");
   }

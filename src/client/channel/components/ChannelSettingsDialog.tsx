@@ -8,6 +8,7 @@ import { Glyph, type GlyphName } from "../../ui/icons";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { surfaceViewport } from "../../ui/window-appearance";
 import { navigateTabs } from "../../ui/tab-navigation";
+import type { ChannelView } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
 import { useLayerHistory } from "../../ui/layer-history";
@@ -16,8 +17,8 @@ import { reloadFromRoomLayer } from "../use-room-pane";
 import "./channel-settings-dialog.css";
 
 /** Task contents keep their own state; the native modal owns focus and dismissal. */
-export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, onClose, children }: {
-  title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
+export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, onClose, children }: {
+  connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
 }) {
   const ownerDocument = useSurfaceDocument();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -68,6 +69,9 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
         onClick={() => dialog.current?.close()} />
     </header>
     <div className="c3-settings-content">{children}</div>
+    {connection && connection !== "connected" && <p className="c3-settings-status" role="status">
+      {t(connection === "reconnecting" ? "channel.previewPage.reconnecting" : connection === "closed" ? "channel.previewPage.disconnected" : "channel.previewPage.connecting")}
+    </p>}
     <ChannelSettingsError error={error} />
   </dialog>, ownerDocument.body);
 }

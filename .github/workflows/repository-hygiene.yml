@@ -474,11 +474,6 @@ jobs:
         run: |
           rustup toolchain install 1.91.0 --profile minimal
           cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
-      - name: Install WebAssembly tools for the Text SDK
-        if: matrix.os == 'linux' && matrix.arch == 'amd64' && needs.validate.outputs.publish == 'true'
-        run: |
-          rustup target add --toolchain 1.91.0 wasm32-unknown-unknown
-          cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
       - name: Install static Server toolchain
         if: matrix.os == 'linux'
         run: |
@@ -515,8 +510,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Package the Node text participant SDK once
-        if: matrix.os == 'linux' && matrix.arch == 'amd64' && needs.validate.outputs.publish == 'true'
-        run: npm run package:text-participant -- "$RUNNER_TEMP/server-release"
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: |
+          include_sdk="$(node --input-type=module -e '
+            import { releaseTargetIds } from "./scripts/release-artifacts.mjs";
+            console.log(releaseTargetIds(process.env.PIIK_BUILD_VERSION).includes("text-participant"));
+          ')"
+          if [[ "$include_sdk" == true ]]; then
+            rustup target add --toolchain 1.91.0 wasm32-unknown-unknown
+            cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
+            npm run package:text-participant -- "$RUNNER_TEMP/server-release"
+          fi
       - name: Upload Server release
         uses: actions/upload-artifact@v7
         with:

@@ -10,7 +10,6 @@ const outputFps = { icon: "frames", hint: "hint-metric-fps", description: "stats
 export const METRIC_PRESENTATION = {
   "stats.resolution": { icon: "expand", hint: "hint-metric-resolution" },
   "stats.resolutionRange": { icon: "expand", hint: "hint-metric-resolution" },
-  "stats.fps": { icon: "frames", hint: "hint-metric-fps" },
   "stats.decodeFps": decodedFps,
   "stats.decodeFpsRange": decodedFps,
   "stats.outputFps": outputFps,
@@ -49,9 +48,8 @@ export const METRIC_PRESENTATION = {
 
 export type MetricLabel = keyof typeof METRIC_PRESENTATION;
 
-export function metricHintText(label: MetricLabel, t: (key: CopyKey) => string, value?: string, description?: CopyKey): string {
+export function metricHintText(label: MetricLabel, t: (key: CopyKey) => string, value?: string, note?: string): string {
   const presentation = METRIC_PRESENTATION[label];
   const heading = value === undefined ? t(label) : `${t(label)} · ${value}`;
-  const detail = description ?? ("description" in presentation ? presentation.description : undefined);
-  return detail ? `${heading}\n${t(detail)}` : heading;
+  return [heading, "description" in presentation && t(presentation.description), note].filter(Boolean).join("\n");
 }

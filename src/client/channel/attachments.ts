@@ -13,6 +13,11 @@ import { openTransferStorage, type TransferStorage } from "./transfer-storage";
 
 export const attachmentLimitsSchema = z.object({ maxFileBytes: z.number().positive(), maxRetainedBytes: z.number().positive(), maxRetainedFiles: z.number().positive(), maxInlineImageBytes: z.number().int().positive(), maxInlineImageEdge: z.number().int().positive() });
 export type AttachmentLimits = z.infer<typeof attachmentLimitsSchema>;
+
+export function draftAttachmentIssue(file: File, maxFileBytes: number): "size" | "name" | undefined {
+  if (file.size > maxFileBytes) return "size";
+  if (Array.from(file.name).length > MAX_ATTACHMENT_NAME_CODE_POINTS) return "name";
+}
 export interface DraftFile { id: string; file: File }
 export interface PreparedFile extends DraftFile { attachment: ChannelAttachment; inlineImage?: ImageRendition }
 type Hosting = Awaited<ReturnType<typeof loadRoomHosting>>;
@@ -457,8 +462,7 @@ export class ChannelAttachments implements FileOwner {
     const module = await this.module(), limits = attachmentLimitsSchema.parse(JSON.parse(module.attachment_limits()));
     preparation.throwIfAborted();
     // Validate upload metadata before reading and hashing the files.
-    if (files.some(entry => entry.file.size > limits.maxFileBytes
-      || Array.from(entry.file.name).length > MAX_ATTACHMENT_NAME_CODE_POINTS)) throw new Error("invalid_attachments");
+    if (files.some(entry => draftAttachmentIssue(entry.file, limits.maxFileBytes))) throw new Error("invalid_attachments");
     const prepared: PreparedFile[] = [];
     let inlineBytes = 0;
     const totalBytes = files.reduce((total, entry) => total + entry.file.size, 0);

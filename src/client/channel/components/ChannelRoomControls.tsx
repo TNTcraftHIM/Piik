@@ -174,7 +174,7 @@ export function ChannelRoomCreateDialog({ channel, initialName = "", initialInte
     room.id === interruptedRoomId && can(room, "read") && room.available);
   const disabled = !connected || busy || inspecting || (copy !== null && backupBusy);
   const change = (fields: Partial<RoomDraft>) => setDraft(previous => ({ ...previous, ...fields }));
-  return <ChannelSettingsDialog title={title} compact error={error} onClose={formResult.close}>
+  return <ChannelSettingsDialog connection={channel.connection} title={title} compact error={error} onClose={formResult.close}>
       <div className="c3-settings-panels">
         {interrupted ? <div className="c3-backup-confirm">
           <p role="status">{recovered ? t("room.create.recovered") : channelErrorPresentation(interrupted.message, t).message}</p>
@@ -334,6 +334,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
   const id = useId();
   const { error, run } = useSettingsAction();
   const formResult = useSubmittedForm(true, onClose, onClosedOutcome);
+  const [cacheCleared, setCacheCleared] = useState(false);
   const cacheAction = useSettingsAction();
   const historyAction = useSettingsAction();
   const [draft, setDraft] = useState<Partial<RoomDraft>>({});
@@ -401,7 +402,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
   const selected = tasks.some(value => value.value === task) ? task : tasks[0]?.value;
   // One task is not a choice: its panel stands alone, without a tab strip.
   const panel = (value: RoomSettingsTask) => tasks.length > 1 ? { role: "tabpanel", "aria-labelledby": `${id}-${value}-tab` } : {};
-  return <ChannelSettingsDialog title={room.name} caption={t("room.settings.title")} error={error} onClose={formResult.close}>
+  return <ChannelSettingsDialog connection={!room.available && (can(room, "read") || can(room, "manage")) ? undefined : channel.connection} title={room.name} caption={t("room.settings.title")} error={error} onClose={formResult.close}>
     <div className="c3-settings-body">
       {tasks.length > 1 && <ChannelSettingsTabs<RoomSettingsTask> id={id} label={t("room.settings.title")} tasks={tasks} selected={selected ?? "room"} onSelect={setTask} />}
       <div className="c3-settings-panels">
@@ -467,7 +468,12 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
             {selected === "data" && <ChannelInlineConfirm label={t("room.settings.clearLocalCache")} danger={false}
               question={t("room.settings.confirmClearLocalCache", { name: room.name })}
               busy={clearingCache} disabled={working || purging}
-              onConfirm={() => { void cacheAction.run(() => channel.clearLocalRoomCache(room.id)); }} />}
+              onConfirm={() => {
+                setCacheCleared(false);
+                void cacheAction.run(() => formResult.submit(room.name, () => channel.clearLocalRoomCache(room.id), () => "room.cache.cleared"),
+                  () => setCacheCleared(true));
+              }} />}
+            {cacheCleared && <p role="status">{t("room.cache.cleared")}</p>}
             <ChannelSettingsError error={cacheAction.error} />
           </section>}
           {canPurge && <div>

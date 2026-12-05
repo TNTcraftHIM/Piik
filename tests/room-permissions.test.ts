@@ -50,7 +50,9 @@ test("what the site lets a viewer remove without a row is a name where it has on
   const [named, identified] = site.parse([{ id: "den", name: "Den", icon: "star", creatorId: "friend" }, { id: "a20d8954" }]);
   expect(named).toEqual({ id: "den", name: "Den", icon: "star" });
   expect(identified).toEqual({ id: "a20d8954" });
-  const row = (room: typeof named, compact = false) => renderToStaticMarkup(createElement(ChannelRemovableRoom, { channel: controller(listed, "lightweight"), room, compact }));
+  const row = (room: typeof named, compact = false) => renderToStaticMarkup(createElement(ChannelRemovableRoom, {
+    channel: controller(listed, "lightweight"), room, compact, open: false, onOpen() {}, onClose() {}, deleting: false, error: null, onDelete: async () => {},
+  }));
   expect(row(named)).toContain('aria-label="Den"');
   expect(row(named)).toContain("<strong>Den</strong>");
   const label = t("en", "channel.siteSettings.roomId", { id: "a20d8954" });

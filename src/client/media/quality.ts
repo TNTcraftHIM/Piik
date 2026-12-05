@@ -242,6 +242,11 @@ export async function captureDisplay(profile: QualityProfile, signal?: AbortSign
       ...captureConstraints(profile),
     }, excludeSystemAudio ? "exclude" : "include")), signal);
   } catch (error) {
+    // Chromium's display picker distinguishes the person's Cancel from other access denials.
+    if (error instanceof DOMException && error.name === "NotAllowedError" && error.message === "Permission denied by user") {
+      complete("cancelled", {}, error);
+      throw new DOMException("Capture cancelled", "AbortError");
+    }
     complete(signal?.aborted ? "cancelled" : "failed", {}, error);
     throw error;
   }

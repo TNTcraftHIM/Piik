@@ -60,6 +60,7 @@
   color: var(--live-ink); font-size: var(--type-caption-size); line-height: var(--type-caption-line);
 }
 .c3-voice-room-row small[data-status="joining"] { color: var(--busy); }
+.c3-voice-room-row > .c3-settings-error { grid-column: 1 / -1; margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); overflow-wrap: anywhere; }
 .c3-voice-room-actions, .c3-voice-audio-controls, .c3-voice-shared-tools {
   display: flex;
   align-items: center;

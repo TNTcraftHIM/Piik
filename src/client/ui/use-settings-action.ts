@@ -78,7 +78,7 @@ export function useKeyedSettingsAction(owner: string, rows?: readonly { id: stri
 }
 
 /** Dismissing a submitted form hands its result to the surrounding page. */
-export type ClosedFormSuccess = "room.create.createdUncached" | "channel.backupControls.siteRestored" | "channel.backupControls.roomRestored" | "channel.backupControls.roomRestoredWithoutFiles";
+export type ClosedFormSuccess = "common.saved" | "room.cache.cleared" | "room.create.createdUncached" | "channel.backupControls.siteRestored" | "channel.backupControls.roomRestored" | "channel.backupControls.roomRestoredWithoutFiles";
 export type ClosedFormOutcome = (target: string, error: unknown, success?: ClosedFormSuccess) => void;
 export function useSubmittedForm(open: boolean, onClose: () => void, report?: ClosedFormOutcome) {
   const view = useRef({ dismissed: false });

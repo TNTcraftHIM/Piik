@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
+import { channelErrorCopy } from "../../ui/error-presentation";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import type { ChannelRoom } from "../protocol";
@@ -28,7 +29,8 @@ function RoomPasswordForm({ channel, roomId, available, hidden = false }: {
     aria-label={t("room.entry.password")} disabled={!available || pending} onChange={event => setPassword(event.target.value)} />
     <ChannelAction icon="door" type="submit" primary label={t("room.entry.enter")}
       busy={pending} disabled={!canEnter} />
-    <ChannelSettingsError error={error} />
+    <ChannelSettingsError error={error === "room_access_required"
+      ? { ...channelErrorCopy(error)!, message: "room.entry.passwordRejected" } : error} />
   </form>;
 }
 
@@ -36,7 +38,7 @@ export function ChannelRoomEntry({ channel, room }: { channel: ChannelController
   const { t } = useCopy();
   return <section className="c3-locked-room"><Glyph name="lock" size={46} />
     <h3>{t("room.entry.privateTitle")}</h3>
-    <p>{!room.available ? t("room.offline.access") : room.hasPassword ? t("room.entry.passwordNote")
+    <p>{!room.available ? t("room.offline.access") : channel.refusedInvitation === room.id ? t("room.entry.invitationRejected") : room.hasPassword ? t("room.entry.passwordNote")
       : t("room.entry.invitationNote")}</p>
     {room.hasPassword && <RoomPasswordForm channel={channel} roomId={room.id} available={channel.connection === "connected" && room.available}
       hidden={!room.available} />}
@@ -52,7 +54,7 @@ export function ChannelUnlistedRoomEntry({ channel, roomId, onBack }: {
   return <section className="c3-locked-room"><Glyph name="lock" size={46} />
     <h3>{t("room.entry.open")}</h3>
     {pending ? <p role="status">{t("room.entry.opening")}</p>
-      : <p>{t("room.entry.unlistedNote")}</p>}
+      : <p>{t(channel.refusedInvitation === roomId ? "room.entry.invitationRejected" : "room.entry.unlistedNote")}</p>}
     <RoomPasswordForm channel={channel} roomId={roomId} available={channel.connection === "connected"} hidden={pending} />
     <ChannelAction icon="arrowLeft" quiet label={t("room.entry.back")} onClick={onBack} />
   </section>;

@@ -611,9 +611,9 @@ describe("Webpage watch presentation", () => {
         .match(new RegExp('<button[^>]*aria-label="' + label + '"[^>]*>'))?.[0];
       expect(action({})).toBeDefined();
       expect(action({})).not.toContain("disabled");
-      // A viewer can leave while playback loads: only the leave itself disables its control.
-      expect(action(owned ? { pending: true } : { leaving: true })).toContain("disabled");
-      if (!owned) expect(action({ pending: true })).not.toContain("disabled");
+      // A person can stop or leave while playback loads: only the stop or the leave itself disables its control.
+      expect(action(owned ? { stopPending: true } : { leaving: true })).toContain("disabled");
+      expect(action({ pending: true })).not.toContain("disabled");
     }
     const program = render({ ...source, onAppWatch: undefined, originalPageAvailable: false });
     expect(program).not.toContain("Connect Piik App");

@@ -60,6 +60,11 @@ describe("App connection entry", () => {
       await page.click(approve);
       expect(page.open).toHaveBeenCalledWith(url, "_blank");
       expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.approving"));
+      await page.render(props);
+      expect(page.popup.closed).toBe(false);
+      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.approving"));
+      await page.render({ ...props, available: true });
+      expect(discovery.connect).toHaveBeenCalledOnce();
       const message = (origin: string, source: unknown) => window.dispatchEvent(Object.assign(new Event("message"), {
         origin, source, data: { type: "piik-app-approved", site },
       }));

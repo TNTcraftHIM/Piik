@@ -12,7 +12,7 @@ import { WaitingGame } from "./WaitingGame";
 import "./channel-room-controls.css";
 import "../../components/channel-diagnosis-help.css";
 
-function SiteConnectionHelp({ checkSite }: { checkSite: boolean }) {
+export function SiteConnectionHelp({ checkSite }: { checkSite: boolean }) {
   const { lang, t } = useCopy();
   const [responded, setResponded] = useState<boolean | null>(null);
   const check = useRef<AbortController | null>(null);
