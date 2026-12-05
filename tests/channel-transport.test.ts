@@ -11,11 +11,12 @@ function track(kind: "audio" | "video"): MediaStreamTrack {
 }
 
 /** A connection that negotiates what it is asked: a sender reads back its encodings and every codec the page knows. */
-function setup(offers = false) {
+function setup(offers = false, viewer: Partial<ConstructorParameters<typeof ChannelTransport>[0]> = {}) {
   vi.stubGlobal("MediaStream", class {
     readonly id = crypto.randomUUID();
     constructor(private tracks: MediaStreamTrack[] = []) {}
     getTracks() { return [...this.tracks]; }
+    getVideoTracks() { return this.tracks.filter(track => track.kind === "video"); }
     addTrack(track: MediaStreamTrack) { this.tracks.push(track); }
     removeTrack(track: MediaStreamTrack) { this.tracks = this.tracks.filter(current => current !== track); }
   });
@@ -53,7 +54,7 @@ function setup(offers = false) {
   });
   const send = vi.fn(), failed = vi.fn(), outgoingFailed = vi.fn();
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-  const transport = new ChannelTransport({ polite: true, iceServers: [], send, receive() {}, connected() {}, roomData() {}, failed, outgoingFailed });
+  const transport = new ChannelTransport({ polite: true, iceServers: [], send, receive() {}, connected() {}, roomData() {}, failed, outgoingFailed, ...viewer });
   return { add, send, failed, outgoingFailed, warning, transport };
 }
 
@@ -210,5 +211,39 @@ test.each([
     answer(withdrawn);
     publish();
     expect((await offer()).picture?.state).toBe(again ? "offered" : undefined);
+  } finally { transport.close(); }
+});
+
+test("a viewer keeps the better picture it prepared across an exchange of its own", async () => {
+  const pictureRemoved = vi.fn();
+  const { add, send, transport } = setup(true, { picture: () => true, pictureRemoved });
+  const stream = new MediaStream([track("video")]), flow = { flowId: "screen", streamId: "first" };
+  const incoming = { mid: "9", currentDirection: "recvonly", sender: { track: null },
+    receiver: { track: stream.getVideoTracks()[0], getParameters: () => ({ codecs: [{ mimeType: "video/AV1", payloadType: 45 }] }) } };
+  const pc = transport.pc as unknown as { getTransceivers(): unknown[]; setRemoteDescription(): Promise<void> };
+  pc.getTransceivers = () => [...add.mock.results.map(result => result.value), incoming];
+  pc.setRemoteDescription = async () => { transport.pc.ontrack?.({ streams: [stream] } as unknown as RTCTrackEvent); };
+  const offered: Av1PictureSignal = { flowId: "screen", streamId: stream.id, exchangeId: "offered", state: "offered" };
+  /** Whatever was signalled before has been handled once this side's next message is out. */
+  const settled = async () => {
+    const sent = send.mock.calls.length;
+    transport.resync();
+    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(sent));
+  };
+  try {
+    transport.signal({ exchangeId: "offered", description: { type: "offer", sdp: "offer" }, tracks: [flow], picture: offered });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ picture: { ...offered, state: "accepted" } })));
+
+    transport.setOutgoing(new Map([["voice", { kind: "voice", stream: new MediaStream([track("audio")]) }]]));
+    const sent = send.mock.calls.length;
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    transport.signal({ exchangeId: send.mock.lastCall![0].exchangeId, description: { type: "answer", sdp: "answer" }, tracks: [flow] });
+    await settled();
+    expect(pictureRemoved).not.toHaveBeenCalled();
+
+    transport.signal({ exchangeId: "withdrawn", description: { type: "offer", sdp: "offer" }, tracks: [flow] });
+    await settled();
+    expect(pictureRemoved.mock.calls).toEqual([[offered, false]]);
   } finally { transport.close(); }
 });

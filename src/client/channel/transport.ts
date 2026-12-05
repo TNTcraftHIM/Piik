@@ -1187,7 +1187,8 @@ export class ChannelTransport {
         }
         if (description.type === "offer" || description.type === "answer") this.pendingOffer = null;
         if (description.type === "answer") this.pictureAnswered(payload);
-        if (oldPicture && (oldPicture.streamId !== picture?.streamId || oldPicture.exchangeId !== picture?.exchangeId)) {
+        // Only the sender's offers speak of its picture. An answer to this side's own exchange says nothing of it.
+        if (description.type === "offer" && oldPicture && (oldPicture.streamId !== picture?.streamId || oldPicture.exchangeId !== picture?.exchangeId)) {
           this.remotePicture = undefined;
           this.options.pictureRemoved?.(oldPicture, remoteIds.get(oldPicture.streamId) === oldPicture.flowId);
         }
@@ -1218,8 +1219,6 @@ export class ChannelTransport {
           }
           if (!this.closed) { this.confirmSenders(senders); this.sendDescription(senders, tracks, payload.exchangeId!, accepted); }
           this.offerChangedTracks(tracks);
-          // The viewer drops a picture it prepared when an exchange of its own completes, so the trial is offered anew.
-          if (this.trial?.offered) this.offer();
         } else this.offerChangedTracks(offered!.payload.tracks!);
         this.reviewPicture();
       } else if (payload.picture) {
