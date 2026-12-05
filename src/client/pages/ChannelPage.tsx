@@ -33,6 +33,7 @@ import { ChannelExternalInput } from "../channel/components/ChannelExternalInput
 import { ChannelConversation } from "../channel/components/ChannelConversation";
 import { ChannelJoinVoice } from "../channel/components/ChannelJoinVoice";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
+import { ChannelSoundSettings } from "../channel/components/ChannelSoundSettings";
 import { ChannelPeople } from "../channel/components/ChannelPeople";
 import { ChannelProfileEditor } from "../channel/components/ChannelProfileEditor";
 import { ChannelForwardingSettings } from "../channel/components/ChannelForwardingSettings";
@@ -705,10 +706,13 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         <Tooltip overflow={{ text: nameOfUser(self.id), selector: "strong" }}><strong>{nameOfUser(self.id)}</strong></Tooltip>
         {!minimal && <small>{t("channel.previewPage.yourName")}</small>}
       </div>
-      <ChannelProfileEditor triggerStyle={!bar && roomListCompact ? "pawn" : "pencil"} key={JSON.stringify([state?.channel.id, self.id])}
-        siteId={state?.channel.id} askUnnamedMemberName={state?.channel.askUnnamedMemberName ?? false}
-        userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} disabled={!connected} profileReady={channel.profiles.has(self.id)}
-        busy={busy("profile")} onSave={channel.updateProfile} />
+      <span className="c3-identity-actions">
+        <ChannelProfileEditor triggerStyle={!bar && roomListCompact ? "pawn" : "pencil"} key={JSON.stringify([state?.channel.id, self.id])}
+          siteId={state?.channel.id} askUnnamedMemberName={state?.channel.askUnnamedMemberName ?? false}
+          userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} disabled={!connected} profileReady={channel.profiles.has(self.id)}
+          busy={busy("profile")} onSave={channel.updateProfile} />
+        <ChannelSoundSettings channel={channel} />
+      </span>
     </div>;
   const identityOnly = minimal && overview && !myVoice.length;
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>
