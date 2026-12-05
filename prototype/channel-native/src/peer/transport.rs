@@ -801,10 +801,6 @@ impl Runtime {
         .await
     }
     pub async fn accept_local_input(&self, offer: &str) -> Result<AcceptedInput> {
-        ensure!(
-            offer.len() <= 150_000,
-            "local input SDP exceeds media limit"
-        );
         let parsed = SdpOffer::from_sdp_string(offer)?;
         validate_local_offer(&parsed)?;
         let (tracks, received) = mpsc::channel(2);

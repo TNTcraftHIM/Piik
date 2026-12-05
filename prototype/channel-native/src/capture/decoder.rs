@@ -140,7 +140,7 @@ impl H264 {
     }
     fn select_output(&mut self) -> Result<()> {
         unsafe {
-            for index in 0..64 {
+            for index in 0.. {
                 let media = match self.transform.GetOutputAvailableType(0, index) {
                     Ok(m) => m,
                     Err(e) if e.code() == MF_E_NO_MORE_TYPES => break,

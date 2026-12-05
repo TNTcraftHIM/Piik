@@ -49,8 +49,9 @@ type Writer<'a> = dyn futures_util::Sink<Message, Error = tokio_tungstenite::tun
     + Unpin
     + 'a;
 
-// Session-wide across reconnects. Raw frames and admitted room turns retain the same byte budget.
-const SIGNALING_QUEUE_BYTES: usize = 4 * 1024 * 1024;
+// Session-wide across reconnects. Raw frames and admitted room turns retain the same byte budget, which
+// holds one message of the Domain's published size.
+const SIGNALING_QUEUE_BYTES: usize = piik_channel_core::wire::CHANNEL_MESSAGE_BYTES;
 
 struct Incoming {
     text: tokio_tungstenite::tungstenite::Utf8Bytes,
@@ -104,6 +105,8 @@ async fn read_budgeted(
     }
 }
 
+// Firefox allows 20 seconds to open a WebSocket (network.websocket.timeout.open).
+const SIGNALING_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const SIGNALING_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[cfg(test)]
@@ -1129,7 +1132,7 @@ impl Session {
                 .max_message_size(Some(piik_channel_core::wire::CHANNEL_MESSAGE_BYTES))
                 .max_frame_size(Some(piik_channel_core::wire::CHANNEL_MESSAGE_BYTES));
             let connecting = time::timeout(
-                Duration::from_secs(5),
+                SIGNALING_CONNECT_TIMEOUT,
                 signaling.connect(request, limits),
             );
             let Some(connection) = self.wait_unadmitted(Box::pin(connecting), stop).await? else { return Ok(()) };

@@ -13,8 +13,6 @@ use windows::{
     },
 };
 
-use crate::media::MAX_AU;
-
 pub(super) struct AccessUnit {
     pub bytes: Vec<u8>,
     pub pts: i64,
@@ -115,10 +113,6 @@ impl Encoder {
             input.SetUINT32(&MF_MT_DEFAULT_STRIDE, settings.width)?;
             transform.SetInputType(0, &input, 0)?;
             let info = transform.GetOutputStreamInfo(0)?;
-            ensure!(
-                info.cbSize as usize <= MAX_AU,
-                "software H264 output allocation exceeds bound"
-            );
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             Ok(Self {
@@ -244,10 +238,6 @@ impl Encoder {
                     self.info =
                         super::mf_common::renegotiate_output(&self.transform, self.settings, super::VideoCodec::H264)?;
                     super::mf_common::verify_h264_bitrate(&self.api, self.settings.bitrate)?;
-                    ensure!(
-                        self.info.cbSize as usize <= MAX_AU,
-                        "software H264 output allocation exceeds bound"
-                    );
                     changed = true;
                     continue;
                 }
