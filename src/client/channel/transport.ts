@@ -107,7 +107,8 @@ interface TransportOptions {
   send(payload: ChannelSignal): void;
   receive(flowId: string, stream: MediaStream): void;
   picture?(binding: Av1PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, pt: number): boolean;
-  pictureRemoved?(binding: Av1PictureSignal, promoted: boolean): void;
+  /** A picture this side was offered is over. `promoted` is its stream when the sender made it the flow's. */
+  pictureRemoved?(binding: Av1PictureSignal, promoted?: MediaStream): void;
   retire?(flowId: string): void;
   outgoingFailed?(flowId: string): void;
   connected(): void;
@@ -1223,7 +1224,7 @@ export class ChannelTransport {
         if (oldPicture && (description.type === "answer" ? promoted
           : oldPicture.streamId !== picture?.streamId || oldPicture.exchangeId !== picture?.exchangeId)) {
           this.remotePicture = undefined;
-          this.options.pictureRemoved?.(oldPicture, promoted);
+          this.options.pictureRemoved?.(oldPicture, promoted ? this.receiving.get(oldPicture.streamId) : undefined);
         }
         for (const [streamId, stream] of this.receiving) {
           const flowId = this.remoteIds.get(streamId);

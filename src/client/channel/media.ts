@@ -230,34 +230,13 @@ export class ChannelMedia {
             picture: (binding, stream, receiver, mid, pt) => this.preparePicture(plan.id, binding, stream, receiver, mid, pt),
             pictureRemoved: (binding, promoted) => {
               const peer = this.peers.get(plan.id);
-              if (!peer?.picture || !samePictureAttempt(peer.picture.binding,binding)) return;
-              const picture = peer.picture;
-              picture.proof.stop();
-              peer.picture = undefined;
-              if (promoted && picture.foreground) {
-                this.prove(peer, binding.flowId, picture.stream);
-                const current=peer.inputs.get(binding.flowId);
-                if(current?.stream===picture.stream) {
-                  const original=picture.floor.audioSource ?? picture.floor.stream;
-                  const sync=()=> {
-                    const live=original.getAudioTracks().filter(t=>t.readyState==="live");
-                    for (const track of picture.stream.getAudioTracks()) if(!live.includes(track)) picture.stream.removeTrack(track);
-                    for (const track of live) if(!picture.stream.getAudioTracks().includes(track)) picture.stream.addTrack(track);
-                  };
-                  current.audioSource=original;
-                  sync();
-                  original.addEventListener("addtrack",sync);
-                  original.addEventListener("removetrack",sync);
-                  const release=current.release;
-                  current.release=()=> {
-                    original.removeEventListener("addtrack",sync);
-                    original.removeEventListener("removetrack",sync);
-                    release?.();
-                  };
-                }
-              }
-              // A picture that did not become the flow's gives back the sound it borrowed: its sender may offer the same stream again.
-              else for (const track of picture.stream.getAudioTracks()) picture.stream.removeTrack(track);
+              if (!peer) return;
+              const held = !!peer.picture && samePictureAttempt(peer.picture.binding,binding);
+              if (promoted) {
+                if (held) { peer.picture!.proof.stop(); peer.picture = undefined; }
+                this.promotePicture(peer, binding.flowId, promoted);
+              } else if (held) this.dropPicture(peer);
+              else return;
               this.refresh();
             },
             retire: flowId => this.retire(plan.id, flowId),
@@ -326,8 +305,7 @@ export class ChannelMedia {
         if (!flow || !this.subscriptions.includes(flow.publicationId) || this.publications.find(p=>p.id===flow.publicationId)?.paused
           || plan.incoming.some(f=>f.publicationId===flow.publicationId && !f.selected)
           || [...this.peerRuntimes()].some(p=>p.plan.outgoing.some(f=>f.inputFlowId===flow.id))) {
-          attempt.proof.stop(); peer.picture=undefined;
-          if (flow) this.send({type:"signal",pairId:plan.id,payload:{picture:{...attempt.binding,state:"failed"}}});
+          this.dropPicture(peer, !!flow);
         }
       }
       for (const [flowId, input] of peer.inputs) {
@@ -423,7 +401,7 @@ export class ChannelMedia {
       || !this.ownsInput(peer,flow.id,floor) || stream.id !== binding.streamId || floor.stream === stream || stream.getVideoTracks().length !== 1
       || stream.getVideoTracks()[0] !== receiver.track || stream.getAudioTracks().length) return false;
     if (peer.picture && samePictureAttempt(peer.picture.binding,binding)) return true;
-    peer.picture?.proof.stop();
+    this.dropPicture(peer);
     const owns = () => this.peers.get(pairId) === peer && peer.inputs.get(flow.id) === floor
       && peer.picture?.stream === stream && samePictureAttempt(peer.picture.binding,binding)
       && peer.plan.incoming.some(f=>f.id===flow.id && f.selected) && this.subscriptions.includes(flow.publicationId)
@@ -441,10 +419,47 @@ export class ChannelMedia {
     return true;
   }
 
+  /** Ends a prepared picture that did not become its flow's. It is judged no longer and gives back the sound it
+   *  borrowed, which is the floor's: the same stream may be offered again as a picture alone. `report` tells the
+   *  sender that this side ended it. */
+  private dropPicture(peer: Peer, report = false): void {
+    const picture = peer.picture;
+    if (!picture) return;
+    picture.proof.stop();
+    peer.picture = undefined;
+    for (const track of picture.stream.getAudioTracks()) picture.stream.removeTrack(track);
+    if (report) this.send({ type: "signal", pairId: peer.plan.id, payload: { picture: { ...picture.binding, state: "failed" } } });
+  }
+
+  /** The sender made a picture its flow's stream, whether or not this side still held it. The flow's sound keeps
+   *  arriving on the stream it replaces, so the new stream mirrors that sound for as long as it is the flow's. */
+  private promotePicture(peer: Peer, flowId: string, stream: MediaStream): void {
+    const floor = peer.inputs.get(flowId);
+    this.prove(peer, flowId, stream);
+    const current = peer.inputs.get(flowId);
+    if (!floor || current === floor || current?.stream !== stream) return;
+    const original = floor.audioSource ?? floor.stream;
+    const sync = () => {
+      const live = original.getAudioTracks().filter(track => track.readyState === "live");
+      for (const track of stream.getAudioTracks()) if (!live.includes(track)) stream.removeTrack(track);
+      for (const track of live) if (!stream.getAudioTracks().includes(track)) stream.addTrack(track);
+    };
+    current.audioSource = original;
+    sync();
+    original.addEventListener("addtrack", sync);
+    original.addEventListener("removetrack", sync);
+    const release = current.release;
+    current.release = () => {
+      original.removeEventListener("addtrack", sync);
+      original.removeEventListener("removetrack", sync);
+      release?.();
+    };
+  }
+
   private retire(pairId: string, id: string): void {
     const peer = this.peers.get(pairId), input = peer?.inputs.get(id);
     if (!peer || !input) return;
-    if (peer.picture?.binding.flowId === id) {peer.picture.proof.stop();peer.picture=undefined;}
+    if (peer.picture?.binding.flowId === id) this.dropPicture(peer);
     input.release?.();
     peer.inputs.delete(id);
     // SDP withdrawal retires this media input, not the authority-owned flow.
@@ -466,11 +481,7 @@ export class ChannelMedia {
       ? previous : { stream, video, audio, receiver, ready: false };
     if (input !== previous) {
       previous?.release?.();
-      if (peer.picture?.binding.flowId === id && peer.picture.floor !== input) {
-        const attempt=peer.picture;
-        attempt.proof.stop(); peer.picture=undefined;
-        this.send({type:"signal",pairId:peer.plan.id,payload:{picture:{...attempt.binding,state:"failed"}}});
-      }
+      if (peer.picture?.binding.flowId === id && peer.picture.floor !== input) this.dropPicture(peer, true);
       peer.inputs.set(id, input);
       const changed = () => {
         if (this.peers.get(peer.plan.id) !== peer || peer.inputs.get(id) !== input) return;
@@ -609,8 +620,7 @@ export class ChannelMedia {
           this.send({type:"signal",pairId:peer.plan.id,payload:{picture:{...picture.binding,state:"presented"}}});
         }
         if (state === "failed") {
-          picture.proof.stop(); peer.picture = undefined;
-          this.send({type:"signal",pairId:peer.plan.id,payload:{picture:{...picture.binding,state:"failed"}}});
+          this.dropPicture(peer, true);
           this.refresh();
         }
         return;
@@ -902,7 +912,7 @@ export class ChannelMedia {
   }
 
   private closePeer(peer: Peer): boolean {
-    peer.picture?.proof.stop(); peer.picture = undefined;
+    this.dropPicture(peer);
     for (const input of peer.inputs.values()) input.release?.();
     peer.inputs.clear();
     return peer.transport.close();

@@ -350,6 +350,6 @@ test.each([
       transport.signal({ exchangeId: "withdrawn", description: { type: "offer", sdp: "offer" }, tracks: [flow] });
       await settled();
     }
-    expect(pictureRemoved.mock.calls).toEqual([[offered, moved]]);
+    expect(pictureRemoved.mock.calls).toEqual([[offered, moved ? stream : undefined]]);
   } finally { transport.close(); }
 });

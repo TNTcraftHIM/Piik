@@ -8948,9 +8948,33 @@ test("an AV1 trial can start on a bound floor, is taken again when its sender na
     frames++;
     await vi.waitFor(() => expect(inputs()?.find(input => input.selected)?.stream).toBe(trial));
     expect(trial.getAudioTracks()).toEqual([sound]);
+
+    // A picture that fails here before it is shown gives the sound back at once: the sender's next offer finds
+    // nothing left of it and can name the stream again.
+    const failures = () => sent.filter(cmd => cmd.type === "signal" && cmd.payload.picture?.state === "failed");
+    media.screenPresentation(binding.flowId, trial, "failed");
+    expect(trial.getAudioTracks()).toEqual([]);
+    expect(failures()).toEqual([expect.objectContaining({ payload: { picture: { ...again, state: "failed" } } })]);
+    expect(inputs()?.find(input => input.selected)?.stream).toBe(floor);
+    const third = { ...binding, exchangeId: crypto.randomUUID() };
+    media.signal("pair", { exchangeId: third.exchangeId, description: { type: "offer", sdp: "third" },
+      tracks: [{ flowId: binding.flowId, streamId: floor.id }], picture: { ...third, state: "offered" } });
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({
+      type: "signal", payload: expect.objectContaining({ picture: { ...third, state: "accepted" } }),
+    })));
+    observeChannelInputFrame(element as unknown as HTMLVideoElement, trial, binding.flowId,
+      () => media.screenPresentation(binding.flowId, trial, "prepared"));
+    requestFrame.mock.lastCall![0]();
+    frames++;
+    await vi.waitFor(() => expect(inputs()?.find(input => input.selected)?.stream).toBe(trial));
     media.screenPresentation(binding.flowId, trial, "shown");
     expect(receipts()).toHaveLength(2);
 
+    // A failure here after that report cannot take it back. The sender moves the flow to the stream all the same,
+    // and the stream then carries the flow's sound whether or not this side still held the picture.
+    media.screenPresentation(binding.flowId, trial, "failed");
+    expect(trial.getAudioTracks()).toEqual([]);
+    expect(failures()).toHaveLength(2);
     media.signal("pair", { exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "promoted" },
       tracks: [{ flowId: binding.flowId, streamId: trial.id }] });
     const replacement = remoteTrack("audio");
@@ -8959,7 +8983,7 @@ test("an AV1 trial can start on a bound floor, is taken again when its sender na
       floor.addTrack(next);
       floor.dispatchEvent(new Event("addtrack"));
     };
-    await vi.waitFor(() => expect(pc.remoteDescription?.sdp).toBe("promoted"));
+    await vi.waitFor(() => expect(trial.getAudioTracks()).toEqual([sound]));
     replaceAudio(sound, replacement);
     expect(trial.getAudioTracks()).toEqual([replacement]);
 
