@@ -904,7 +904,7 @@ export const zhHant = {
   "playback.fit.contain": "完整顯示",
   "playback.fit.cover": "依比例填滿",
   "playback.fit.fill": "延展填滿",
-  "playback.play": "播放",
+  "playback.play": "在本機播放",
   "playback.pause": "暫停本機播放",
   "playback.mute": "靜音",
   "playback.unmute": "取消靜音",

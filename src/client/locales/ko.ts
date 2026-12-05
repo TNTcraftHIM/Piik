@@ -904,7 +904,7 @@ export const ko = {
   "playback.fit.contain": "맞추기",
   "playback.fit.cover": "채우기",
   "playback.fit.fill": "늘리기",
-  "playback.play": "재생",
+  "playback.play": "이 기기에서 재생",
   "playback.pause": "이 기기에서 일시 정지",
   "playback.mute": "음소거",
   "playback.unmute": "음소거 해제",

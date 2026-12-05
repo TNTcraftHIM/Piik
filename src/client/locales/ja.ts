@@ -904,7 +904,7 @@ export const ja = {
   "playback.fit.contain": "全体を表示",
   "playback.fit.cover": "枠に合わせる",
   "playback.fit.fill": "引き伸ばす",
-  "playback.play": "再生",
+  "playback.play": "このデバイスで再生",
   "playback.pause": "このデバイスで一時停止",
   "playback.mute": "ミュート",
   "playback.unmute": "ミュート解除",

@@ -83,9 +83,10 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, run }:
         label={t("voice.noise.enhanced")} hint="hint-voice-microphone-processing" note={t("voice.noise.enhancedHint")} />
       {!supportsEnhanced && <p role="status">{t("voice.noise.unsupported")}</p>}
     </section>
-    <div className="lr-door-group lr-audio-settings">
+    <section className="lr-audio-settings" aria-labelledby={`${id}-listening`}>
+      <h3 id={`${id}-listening`}>{t("voice.listening")}</h3>
       <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
-    </div>
+    </section>
     <ChannelVoiceShortcutSettings pushToTalk={channel.voiceTransmission.mode === "push"} {...shortcuts} />
   </>;
 }

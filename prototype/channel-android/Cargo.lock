@@ -2665,7 +2665,7 @@ dependencies = [
 [[package]]
 name = "is"
 version = "0.12.1"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68#2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=a26f9c0205a9a6a437d4503874a141abdb4f826e#a26f9c0205a9a6a437d4503874a141abdb4f826e"
 dependencies = [
  "crc",
  "serde",
@@ -5351,7 +5351,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "str0m"
 version = "0.26.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68#2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=a26f9c0205a9a6a437d4503874a141abdb4f826e#a26f9c0205a9a6a437d4503874a141abdb4f826e"
 dependencies = [
  "arrayvec",
  "base64ct",
@@ -5371,7 +5371,7 @@ dependencies = [
 [[package]]
 name = "str0m-proto"
 version = "0.8.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68#2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=a26f9c0205a9a6a437d4503874a141abdb4f826e#a26f9c0205a9a6a437d4503874a141abdb4f826e"
 dependencies = [
  "base64ct",
  "dimpl",
@@ -5384,7 +5384,7 @@ dependencies = [
 [[package]]
 name = "str0m-rust-crypto"
 version = "0.7.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68#2dfeee3f9d34e02a827755b91c76f7a1ff0c1e68"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=a26f9c0205a9a6a437d4503874a141abdb4f826e#a26f9c0205a9a6a437d4503874a141abdb4f826e"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm 0.11.1",
