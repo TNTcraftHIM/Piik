@@ -1,5 +1,5 @@
 import { isDocumentActive } from "../../ui/document-active";
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { isPictureInPicture } from "./use-picture-in-picture";
 
 export function shouldPauseLocalPreview(
@@ -19,6 +19,7 @@ export function useHostPreviewPlayback(
   localSource = stream !== null,
 ) {
   const pausedByUser = useRef(false);
+  const [backgroundPaused, setBackgroundPaused] = useState(false);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -35,6 +36,7 @@ export function useHostPreviewPlayback(
     const video = videoRef.current;
     if (!video || !stream) {
       pausedByUser.current = false;
+      setBackgroundPaused(false);
       return;
     }
     const ownerDocument = video.ownerDocument;
@@ -43,6 +45,7 @@ export function useHostPreviewPlayback(
     let policyPause = false;
     const syncPlayback = () => {
       const shouldPause = shouldPauseLocalPreview(ownerDocument.visibilityState, isDocumentActive(ownerDocument), isPictureInPicture(video), autoPause);
+      setBackgroundPaused(shouldPause && !pausedByUser.current);
       if (shouldPause || pausedByUser.current) {
         if (!video.paused) {
           policyPause = shouldPause;
@@ -81,5 +84,5 @@ export function useHostPreviewPlayback(
     };
   }, [videoRef, stream, autoPause]);
 
-  return () => { pausedByUser.current = true; };
+  return backgroundPaused;
 }

@@ -1,7 +1,7 @@
 //! Optional gamepad devices. Grants stay with the input executor; all driver
 //! calls and device destruction run outside its lock on the owning worker.
 use anyhow::{ensure, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, Mutex},
     thread::JoinHandle,
@@ -14,7 +14,7 @@ use tokio::{
 const MAX_PADS: usize = 4;
 
 /// The existing Browser standard-gamepad report, independent of the OS backend.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub buttons: u32,

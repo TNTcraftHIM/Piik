@@ -7,7 +7,7 @@ import { ChannelStage, SourceAudience, type WatchStageSource } from "../src/clie
 import type { AudiencePerson } from "../src/client/channel/presentation";
 import { Glyph } from "../src/client/ui/icons";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
-import type { WatchMediaPatch } from "../src/client/channel/watch-media";
+import { AppPageMedia, type WatchMediaEvent, type WatchMediaPatch } from "../src/client/channel/watch-media";
 import { setCopy, t, type Lang } from "../src/client/ui/copy";
 import { ChannelSettingsError } from "../src/client/channel/components/ChannelSettingsDialog";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
@@ -34,10 +34,7 @@ const watchButtonClicks = vi.hoisted(() => new Map<string, () => void>());
 vi.mock("../src/client/components/living/primitives", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/components/living/primitives")>();
   return { ...actual, Btn: (props: Parameters<typeof actual.Btn>[0]) => {
-    if ((props.title === "watch.play" || props.title === "watch.pause" || props.title === "watch.resync" || props.title === "watch.forward.direct" || props.title === "playback.mute") && props.onClick) {
-      const click = props.onClick;
-      watchButtonClicks.set(props.title, click);
-    }
+    if (typeof props.title === "string" && props.onClick) watchButtonClicks.set(props.title, props.onClick);
     return createElement(actual.Btn, props);
   } };
 });
@@ -125,8 +122,8 @@ describe("Webpage watch presentation", () => {
     } finally { player.close(); vi.useRealTimers(); }
   });
   it("reserves a native slot only for a full stage with a local page and shell bridge", () => {
-    const render = (pageId?: string, nativeStage = true, selected = true) => renderToStaticMarkup(createElement(ChannelWatchVideo, {
-      player: { video: null, media: { page: { id: pageId, selectedCandidateId: selected ? "selected" : undefined } }, presentation: { kind: "external" } } as unknown as WatchPlayer,
+    const render = (pageId?: string, nativeStage = true, selected = true, separateWindow = false) => renderToStaticMarkup(createElement(ChannelWatchVideo, {
+      player: { video: null, media: { page: { id: pageId, separateWindow, selectedCandidateId: selected ? "selected" : undefined } }, presentation: { kind: "external" } } as unknown as WatchPlayer,
       owned: false, paused: true, label: "Original page", presentation: "full", disabled: false,
       website: true, originalPageAvailable: true, theaterMode: false, onToggleTheater: vi.fn(),
       nativeStage, onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
@@ -139,8 +136,41 @@ describe("Webpage watch presentation", () => {
       expect(render()).not.toContain("c3-watch-native-slot");
       expect(render("local", false)).not.toContain("c3-watch-native-slot");
       expect(render("local", true, false)).not.toContain("c3-watch-native-slot");
+      const external = render("local", true, true, true);
+      expect(external).not.toContain("c3-watch-native-slot");
+      expect(external).toContain("Show video in room");
       return "";
     });
+  });
+  it("can return a detached original webpage to the room while autoplay is blocked", async () => {
+    let notify!: (event: WatchMediaEvent) => void;
+    const showInRoom = vi.fn(), onResume = vi.fn();
+    const media = new AppPageMedia({ id: "page", selectedCandidateId: "video", separateWindow: true, showInRoom,
+      read: async () => ({ position: 0, paused: false, rate: 1, duration: 50, readyState: 4, ended: false, buffered: [[0, 50]] }),
+      patch: async () => {}, listen: changed => { notify = changed; return () => {}; }, focus: async () => {}, close() {},
+    });
+    const player = new WatchPlayer("room", false, media, () => {});
+    try {
+      await media.opening;
+      notify("blocked");
+      expect(player.blockedReason).toBe("autoplay");
+      setCopy({ lang: "en" });
+      const html = withWatchDocument(() => {
+        vi.stubGlobal("window", { piikMountWatchPage() {} });
+        return renderToStaticMarkup(createElement(ChannelWatchVideo, {
+          player, owned: false, paused: false, label: "Original page", presentation: "full", disabled: false,
+          website: true, originalPageAvailable: true, nativeStage: true, theaterMode: false,
+          onToggleTheater: vi.fn(), onPlayback: vi.fn(), onFocusWindow: vi.fn(), onResume,
+        }));
+      });
+      expect(html.match(/class="c3-mini-message"/g)).toHaveLength(1);
+      for (const title of ["Start local playback", "Show video in room", "Return to playback window"])
+        expect(html).toContain(`aria-label="${title}"`);
+      watchButtonClicks.get("watch.showInRoom")!();
+      expect(showInRoom).toHaveBeenCalledOnce();
+      expect(onResume).not.toHaveBeenCalled();
+      expect(player.blockedReason).toBe("autoplay");
+    } finally { player.close(); }
   });
   it("switches an original webpage to its direct URL without a peer offer", () => {
     setCopy({ lang: "en" });

@@ -36,7 +36,7 @@ function member(budget = 2_000_000, configureCarrier = async () => true, sharedC
     snapshot: () => ({ frames: producerId ? 30 : 0, width: 1920, height: 1080, timestamp: Date.now(), lastProducerId: producerId }),
   } as unknown as BrowserEncodingOutput;
   const getStats = vi.fn(async () => stats({ active: demand.active, targetBitrate: demand.budget, frameWidth: 1920, frameHeight: 1080, framesPerSecond: 30 }, demand.codec));
-  const sender = { getStats, getParameters: () => ({ encodings: [{}] }) } as unknown as RTCRtpSender;
+  const sender = { getStats, getParameters: () => ({ encodings: [{}], codecs: RTCRtpSender.getCapabilities("video")!.codecs }) } as unknown as RTCRtpSender;
   const connection = sharedConnection ?? { connectionState: "connected", getStats } as unknown as RTCPeerConnection;
   const fatal = vi.fn();
   const handle = pool.create(source, sender, connection, profile,
@@ -305,23 +305,46 @@ describe("Browser encoding pool ownership", () => {
     const h264 = { mimeType: "video/H264", clockRate: 90_000, sdpFmtpLine: "packetization-mode=1;profile-level-id=42e01f" };
     let selected: RTCRtpCodec = codec;
     vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [codec, h264] }) });
-    vi.spyOn(moving.sender, "getParameters").mockImplementation(() => ({ encodings: [{ codec: selected }] }) as unknown as RTCRtpSendParameters);
+    vi.spyOn(moving.sender, "getParameters").mockImplementation(() => ({ codecs: [codec, h264], encodings: [{ codec: selected }] }) as unknown as RTCRtpSendParameters);
     vi.spyOn(moving.encoded, "snapshot").mockImplementation(() => ({ frames: 30, width: 1920, height: 1080, timestamp: Date.now(), lastProducerId: moving.producerId() }));
     await sample(4);
     moving.demand.codec = { ...codec, sdpFmtpLine: "unavailable" };
     await sample(3);
     expect(moving.encoded.passthrough).toHaveBeenCalledOnce();
     moving.demand.codec = codec;
-    expect(await moving.handle.changeCodec(async () => "refused")).toBe("refused");
-    expect(await moving.handle.changeCodec(async () => "applied")).toBe("applied");
+    expect(await moving.handle.changeCodec(async () => "refused", "h264")).toBe("refused");
+    expect(await moving.handle.changeCodec(async () => "applied", "h264")).toBe("applied");
     await sample(4);
     expect(moving.producerId()).toBeNull();
     expect(await moving.handle.changeCodec(async () => {
       moving.demand.codec = selected = h264;
       return "applied";
-    })).toBe("applied");
+    }, "h264")).toBe("applied");
     await sample(4);
     expect(moving.producerId()).toBeTruthy();
+  });
+
+  it("keeps the producer for the selected negotiated format and changes a different H264 profile", async () => {
+    const baseline = { mimeType: "video/H264", clockRate: 90_000, sdpFmtpLine: "packetization-mode=1;profile-level-id=42e01f" };
+    const high = { ...baseline, sdpFmtpLine: "packetization-mode=1;profile-level-id=64001f" };
+    const selected = { ...baseline, sdpFmtpLine: "profile-level-id=42e01f; packetization-mode=1" };
+    let negotiated = [baseline, high];
+    vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [baseline, high] }) });
+    const viewer = member();
+    viewer.demand.codec = baseline;
+    vi.spyOn(viewer.sender, "getParameters").mockImplementation(() =>
+      ({ codecs: negotiated, encodings: [{ codec: selected }] }) as unknown as RTCRtpSendParameters);
+    await sample(4);
+    const producer = viewer.producerId();
+    expect(producer).toBeTruthy();
+    const apply = vi.fn(async (): Promise<"applied"> => "applied");
+    expect(await viewer.handle.changeCodec(apply, "h264")).toBe("applied");
+    expect(viewer.producerId()).toBe(producer);
+    expect(apply).not.toHaveBeenCalled();
+    negotiated = [high, baseline];
+    expect(await viewer.handle.changeCodec(apply, "h264")).toBe("applied");
+    expect(apply).toHaveBeenCalledOnce();
+    expect(viewer.producerId()).toBeNull();
   });
 
   it("waits for RTP to match the accepted codec before selecting a producer", async () => {
@@ -334,7 +357,7 @@ describe("Browser encoding pool ownership", () => {
     const result = await moving.handle.changeCodec(async () => {
       vi.spyOn(moving.sender, "getParameters").mockReturnValue({ encodings: [{ codec: h264 }] } as unknown as RTCRtpSendParameters);
       return "applied";
-    });
+    }, "h264");
     expect(result).toBe("applied");
     await sample(3);
     expect(moving.producerId()).toBeNull();
@@ -350,7 +373,7 @@ describe("Browser encoding pool ownership", () => {
     await sample(4);
     const shared = sibling.producerId();
     const apply = vi.fn(() => new Promise<never>(() => {}));
-    const result = moving.handle.changeCodec(apply);
+    const result = moving.handle.changeCodec(apply, "vp8");
     await sample(2);
     expect(apply).toHaveBeenCalledOnce();
     expect(moving.producerId()).toBeNull();

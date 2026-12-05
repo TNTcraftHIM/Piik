@@ -16,7 +16,7 @@ export function ChannelInlineConfirm({ label, accessibleLabel = label, question,
     returnFocus.current = true;
     setOpen(false);
   };
-  useLayer(open, cancel);
+  useLayer(open, cancel, true);
   useLayoutEffect(() => {
     if (open) {
       container.current?.scrollIntoView({ block: "nearest" });

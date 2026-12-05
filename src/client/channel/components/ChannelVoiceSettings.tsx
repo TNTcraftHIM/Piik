@@ -20,7 +20,8 @@ type VoiceSettingsProps = {
   channel: ChannelController; available: boolean; shortcuts: ReturnType<typeof useVoiceShortcuts>;
 };
 
-export function ChannelVoiceSettings({ triggerDocument, renderTrigger, ...props }: VoiceSettingsProps & {
+export function ChannelVoiceSettings({ attached, triggerDocument, renderTrigger, ...props }: VoiceSettingsProps & {
+  attached: boolean;
   triggerDocument?: Document; renderTrigger: (trigger: ReactNode) => ReactNode;
 }) {
   const { t } = useCopy();
@@ -34,7 +35,8 @@ export function ChannelVoiceSettings({ triggerDocument, renderTrigger, ...props 
     view?.addEventListener("pagehide", close);
     return () => view?.removeEventListener("pagehide", close);
   }, [openDocument]);
-  const trigger = <Btn id={triggerId} icon="sliders" title="voice.settings" textTooltip quiet size="compact"
+  const trigger = <Btn id={triggerId} icon="chevron" title="voice.settings" textTooltip quiet={!attached}
+    size={attached ? "compact" : "dense"} className={attached ? "is-tonal c3-voice-options" : undefined}
     hasPopup="dialog" expanded={!!openDocument} onClick={() => setOpenDocument(triggerDocument ?? surface)} />;
   return <>
     {renderTrigger(trigger)}

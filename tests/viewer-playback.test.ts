@@ -146,6 +146,7 @@ describe("Local source playback", () => {
       view.piikNativeActive = false;
       view.dispatchEvent(new Event("piik-window-activity"));
       expect(video.pause).toHaveBeenCalledTimes(owned ? 1 : 0);
+      if (owned) expect(previewHooks.setState).toHaveBeenLastCalledWith(true);
       view.piikNativeActive = true;
       view.dispatchEvent(new Event("piik-window-activity"));
       expect(video.play).toHaveBeenCalledTimes(owned ? 1 : 0);
@@ -160,6 +161,17 @@ describe("Local source playback", () => {
       view.dispatchEvent(new Event("piik-window-activity"));
       expect(video.play).toHaveBeenCalledTimes(owned ? 2 : 0);
       expect(video.paused).toBe(false);
+      if (owned) {
+        expect(previewHooks.setState).toHaveBeenLastCalledWith(false);
+        video.pause();
+        owner.pictureInPictureElement = null;
+        video.dispatchEvent(new Event("leavepictureinpicture"));
+        view.piikNativeActive = true;
+        owner.visibilityState = "visible";
+        owner.dispatchEvent(new Event("visibilitychange"));
+        expect(video.paused).toBe(true);
+        expect(previewHooks.setState).toHaveBeenLastCalledWith(false);
+      }
       video.muted = false;
       video.dispatchEvent(new Event("volumechange"));
       expect(video.muted).toBe(localSource);

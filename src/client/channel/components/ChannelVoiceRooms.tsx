@@ -30,8 +30,7 @@ export function ChannelVoiceRooms({ channel, state, joined, pending = [], browsi
   browsingRoomId: string; onBrowse: (roomId: string) => void;
   renderingBySpeaker: ReadonlyMap<string, VoiceRendering>;
   shortcuts: Shortcuts; shortcutRoomId?: string; density?: VoiceRoomDensity; directRoomId?: string;
-  /** Where the tools that adjust all of my voice are placed: at the heading's end, or in a bar after the controls they
-   * adjust. A rail holds what acts and nothing that adjusts; opening the list brings the heading back. */
+  /** This endpoint's shared voice settings follow the heading in rows and the audio controls in the bar and rail. */
   toolsHome?: (element: HTMLElement | null) => void;
 }) {
   const { t } = useCopy();
@@ -113,10 +112,11 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
     </div>}
     {others}
     <div className="c3-voice-room-actions">
-      {activity && <VoiceRoomAudioControls channel={channel} activity={activity} visible={visible} labelled={labelled} shortcuts={shortcuts} />}
-      {/* Act, adjust, and leaving last: what adjusts my voice follows the two controls it adjusts. */}
-      {toolsHome && <span ref={toolsHome} className="c3-voice-tools-home" />}
-      <Btn icon="door" cap={labelled ? "voice.leave.short" : undefined} title="voice.leave" hint="hint-voice-leave" size="compact" className="is-tonal"
+      {(activity || toolsHome) && <div className="c3-voice-audio-controls lr-embedded-actions">
+        {activity && <VoiceRoomAudioControls channel={channel} activity={activity} visible={visible} labelled={labelled} shortcuts={shortcuts} />}
+        {toolsHome && <span ref={toolsHome} className="c3-voice-tools-home" />}
+      </div>}
+      <Btn icon="door" cap={labelled ? "voice.leave.short" : undefined} title="voice.leave" hint="hint-voice-leave" size="compact" quiet
         onClick={() => { void channel.leaveVoice(roomId).catch(() => {}); }} />
     </div>
   </div>;
@@ -132,10 +132,10 @@ function VoiceRoomAudioControls({ channel, activity, visible, labelled, shortcut
   const microphone = microphoneDisabled ? undefined : shortcuts?.bindings.microphone;
   const listening = shortcuts?.bindings.listening;
   return <>
-      <VoiceMicrophoneButton cap={labelled ? "host.device.microphone" : undefined} active={!muted} level={level} disabled={microphoneDisabled} cancelPending={microphonePending} className="is-tonal"
+      <VoiceMicrophoneButton cap={labelled ? "host.device.microphone" : undefined} active={!muted} level={level} disabled={microphoneDisabled} cancelPending={microphonePending} className="is-tonal c3-voice-mic"
         keyShortcuts={voiceShortcutAria(microphone ?? null)} shortcutLabel={microphone && shortcuts ? voiceShortcutLabel(microphone, shortcuts.mac) : undefined}
         onClick={() => toggle("microphone")} />
-      <VoiceListeningButton cap={labelled ? "voice.listening.short" : undefined} deafened={deafened} className="is-tonal" keyShortcuts={voiceShortcutAria(listening ?? null)}
+      <VoiceListeningButton cap={labelled ? "voice.listening.short" : undefined} deafened={deafened} className="is-tonal c3-voice-listening" keyShortcuts={voiceShortcutAria(listening ?? null)}
         shortcutLabel={listening && shortcuts ? voiceShortcutLabel(listening, shortcuts.mac) : undefined} onClick={() => toggle("listening")} />
   </>;
 }

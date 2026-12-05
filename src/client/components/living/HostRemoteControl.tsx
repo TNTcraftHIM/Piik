@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ComponentProps, type CSSProper
 import { createPortal } from "react-dom";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import type { RemoteControlRequest, RemoteStopShortcut } from "../../native/wire";
-import type { RemoteControlMode, RemoteInputPlatform } from "../../remote-control/protocol";
+import { controlPasswordFits, type RemoteControlMode, type RemoteInputPlatform } from "../../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -124,7 +124,7 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
           disabled={mode === "off" && (busy || disabled || shortcutUnavailable)}
           onChange={enabled => {
             // A remembered automatic grant is not consent for this audience.
-            if (enabled && (draft === "room" || draft === "password" && !password)) setPreparing(true);
+            if (enabled && (draft === "room" || draft === "password" && (!password || !controlPasswordFits(password)))) setPreparing(true);
             else void applyPolicy(enabled ? draft : "off", enabled && draft === "password" ? password : undefined);
           }} />
         {mode !== "off" && onSimultaneous && simultaneous !== undefined && <>
@@ -177,7 +177,8 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
           <p className="lr-remote-note">{t(`remote.help.${draft}`)}</p>
           {draft === "password" && <label className="lr-input">
             <Glyph name="key" size={18} />
-            <input type="password" autoComplete="new-password" required maxLength={128} value={password} autoFocus={preparing}
+            <input type="password" autoComplete="new-password" required value={password} autoFocus={preparing}
+              ref={input => input?.setCustomValidity(controlPasswordFits(password) ? "" : t("remote.passwordTooLong"))}
               aria-label={t("remote.password")} placeholder={t("remote.password")}
               disabled={busy || disabled} onChange={event => setPassword(event.target.value)} />
           </label>}

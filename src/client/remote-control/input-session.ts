@@ -1,6 +1,6 @@
 import type { InputTransport } from "./input-route";
 import { debugError, debugEvent } from "../lib/debug";
-import { remoteInputStateSchema, remoteTextAvailable, remoteGamepadAvailable, type RemoteInputState, type RemoteGamepadReport } from "./protocol";
+import { controlRequest, remoteInputStateSchema, remoteTextAvailable, remoteGamepadAvailable, type RemoteInputState, type RemoteGamepadReport } from "./protocol";
 export type { RemoteInputState } from "./protocol";
 const MAX_QUEUED_PLAINTEXT_BYTES = 8192;
 
@@ -123,13 +123,17 @@ export class RemoteInputSession {
     }
   }
 
-  request(password?: string): void {
+  request(password?: string): boolean {
+    const intent = crypto.randomUUID().replaceAll("-", "");
+    const command = controlRequest(intent, password);
+    if (!command) return false;
     if (this.intent !== null) this.release();
     const state = this.state;
-    if (!state) return;
-    this.intent = crypto.randomUUID().replaceAll("-", "");
-    if (this.send({ type: "request", intent: this.intent, ...(password !== undefined ? { password } : {}) }))
-      this.set({ ...state, state: "pending", grant: undefined, reason: undefined, inputFailed: undefined, intent: this.intent });
+    if (!state) return false;
+    this.intent = intent;
+    if (!this.send(command)) return false;
+    this.set({ ...state, state: "pending", grant: undefined, reason: undefined, inputFailed: undefined, intent });
+    return true;
   }
 
   release(): void {

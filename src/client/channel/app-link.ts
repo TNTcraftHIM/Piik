@@ -199,7 +199,19 @@ export class AppPage implements AppPagePort {
     if (!candidateId) throw new Error("page_candidate_unavailable");
     await this.command("page_patch_candidate", { candidateId, originalPage, patch });
   }
+  separateWindow = false;
   async focus(): Promise<void> { await this.command("page_focus"); }
+  async showInWindow(): Promise<void> {
+    await this.focus();
+    if (!this.separateWindow) {
+      this.separateWindow = true;
+      this.changed();
+    }
+  }
+  showInRoom(): void {
+    this.separateWindow = false;
+    this.changed();
+  }
   async hide(): Promise<void> { await this.command("page_hide"); }
   async mediaSources(candidateId?: string, signal?: AbortSignal): Promise<{ currentChoiceId?: string | null; currentURL?: string | null; choices: NativePageMediaChoice[]; indexedCandidates: NativePageIndexedCandidate[]; mpdCandidates: NativePageMpdCandidate[]; byteSource: WatchByteSource | null }> {
     return z.object({ currentChoiceId: z.uuid().nullish(), currentURL: nativePageMediaChoiceSchema.shape.displayURL.nullish(), choices: pageMediaChoicesSchema, indexedCandidates: z.array(nativePageIndexedCandidateSchema),

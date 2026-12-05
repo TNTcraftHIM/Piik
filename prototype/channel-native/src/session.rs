@@ -3803,7 +3803,7 @@ async fn collect_offline_peer_event(
     candidates: &mut Vec<(Uuid, piik_channel_core::wire::Signal)>,
 ) -> Result<()> {
     if let NativeEvent::Command(Command::Signal { pair_id, payload }) = event {
-        if payload.candidate.is_some() && pairs.contains(&pair_id) && candidates.len() < crate::peer::MAX_ICE_CANDIDATES {
+        if payload.candidate.is_some() && pairs.contains(&pair_id) {
             candidates.push((pair_id, payload));
         }
     } else {

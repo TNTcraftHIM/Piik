@@ -103,9 +103,8 @@
 .c3-composer:focus-within { border-color: var(--action); }
 .c3-history-more { display: flex; justify-content: center; margin-bottom: 14px; }
 .c3-draft-files { display: grid; gap: 6px; max-height: 150px; overflow-y: auto; }
-.c3-draft-files > div { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; background: var(--wall); border-radius: var(--c3-inset-radius); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-draft-files > div > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.c3-draft-files > div > svg { flex: none; }
+.c3-draft-files > div { display: grid; grid-template-columns: auto minmax(0, 1fr) max-content max-content; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; background: var(--wall); border-radius: var(--c3-inset-radius); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-draft-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-draft-files small { color: var(--muted); white-space: nowrap; }
 .c3-draft-files .lr-btn { width: var(--control-compact-size); padding-inline: 0; }
 .c3-failed-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -11,7 +11,7 @@ import { RemoteTouchpad } from "../../remote-control/touchpad";
 import { RemoteViewport } from "../../remote-control/viewport";
 import { RemoteGamepad } from "../../remote-control/gamepad";
 import { StickMouse } from "../../remote-control/stick-mouse";
-import { matchesRemoteShortcut, remoteTextAvailable, remoteGamepadAvailable } from "../../remote-control/protocol";
+import { controlPasswordFits, matchesRemoteShortcut, remoteTextAvailable, remoteGamepadAvailable } from "../../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "../../lib/room-preferences";
 import { RemoteKeyboard } from "./RemoteKeyboard";
 import { RemoteMouse, placeRemotePointer, remotePointerRoom } from "./RemoteMouse";
@@ -308,7 +308,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     </span>
     {parent && (controlled || state.state === "pending" || state.state === "failed" || state.reason || passwordOpen) && createPortal(<>
       {passwordOpen && <form ref={passwordForm} className="lr-remote-password" onSubmit={event => {
-        event.preventDefault(); session.current?.request(password); setPassword("");
+        event.preventDefault(); if (session.current?.request(password)) setPassword("");
       }} onKeyDown={event => {
         event.stopPropagation();
         if (isDismissKey(event.nativeEvent)) {
@@ -324,7 +324,8 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
         </div>
         <div className="lr-remote-policy-actions">
           <label className="lr-input">
-            <input type="password" required autoFocus autoComplete="off" maxLength={128}
+            <input type="password" required autoFocus autoComplete="off"
+              ref={input => input?.setCustomValidity(controlPasswordFits(password) ? "" : t("remote.passwordTooLong"))}
               value={password} aria-label={t("remote.password")} disabled={state.state === "pending"}
               onChange={event => setPassword(event.target.value)} />
           </label>

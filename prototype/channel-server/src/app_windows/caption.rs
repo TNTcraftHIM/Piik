@@ -75,7 +75,7 @@ impl Caption {
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_ipc_handler(move |request| {
                 let event = match request.body().as_str() {
-                    "bookmarks" => ServiceEvent::OpenBookmarks(id),
+                    "bookmarks" => ServiceEvent::OpenBookmarks { window: id, address: false },
                     "share" => ServiceEvent::ShareWatchPage(id),
                     "ready" => ServiceEvent::CaptionReady(id),
                     "minimize" => ServiceEvent::Caption(id, WindowAction::Minimize),

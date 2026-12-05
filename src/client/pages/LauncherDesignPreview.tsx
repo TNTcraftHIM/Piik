@@ -40,6 +40,7 @@ export function LauncherDesignPreview() {
   // A running site's temporary address in each of its states: `?state=ready&address=...`.
   const addressSamples: Record<string, TemporaryAddress> = {
     acquiring: { state: "acquiring" },
+    retrying: { state: "acquiring", lastFailure: { reason: "tunnel-exited", status: 1 } },
     published: { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: true },
     silent: { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: false },
     unavailable: { state: "unavailable", reason: "tunnel-exited", status: 1 },

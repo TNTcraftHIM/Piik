@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
 import { SiteManagement, type SiteManagementProps } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
@@ -12,6 +12,12 @@ import "../components/living/site-bookmarks.css";
 
 const bookmarksSchema = z.object({ bookmarks: z.array(z.object({ id: z.string(), origin: z.string().url(), name: z.string() })) });
 
+function watchEntry(changed: () => void) {
+  window.addEventListener("hashchange", changed);
+  return () => window.removeEventListener("hashchange", changed);
+}
+const readAddressEntry = () => new URLSearchParams(location.hash.slice(1)).get("address");
+
 type BookmarkView = {
   bookmarks?: SiteBookmark[]; loadError: boolean; retry(): void;
   open(site: SiteBookmark): void; manage(origin?: string): void; invitationForm: ReactNode;
@@ -22,6 +28,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   windowNavigation: boolean; entryURL(target: string): string; closeOnOpen?: boolean; render?: (view: BookmarkView) => ReactNode;
 } & Omit<SiteManagementProps, "bookmarks" | "currentOrigin" | "onSave" | "onRemove" | "onOpen">) {
   const { t } = useCopy();
+  const addressOrigin = useSyncExternalStore(watchEntry, readAddressEntry, () => null);
   const [entry] = useState(() => {
     const hash = new URLSearchParams(location.hash.slice(1));
     const startup = render && !access.ownedStartup && new URLSearchParams(location.search).get("start") === "1"
@@ -136,6 +143,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const editor = <>
     {loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}
     {bookmarks ? <SiteManagement {...access} busy={busy} bookmarks={bookmarks} initialOrigin={management?.origin}
+      addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; } } : undefined}
       currentOrigin={entry.site ? siteEntryURL(entry.site)?.origin : undefined}
       onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={choose} />
       : !loadError && <p role="status">{t("common.loading")}</p>}
@@ -157,7 +165,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       : <section className="c3-settings-dialog lr-site-bookmark-manager" data-app-shell aria-labelledby="site-bookmarks-title">
         <header className="c3-settings-dialog-heading"><h2 id="site-bookmarks-title">{t("client.sites.title")}</h2></header>
         <div className="lr-site-bookmark-body">
-          {editor}<div className="c3-settings-panels lr-site-bookmark-entry">{invitationForm}</div>
+          {editor}{!addressOrigin && <div className="c3-settings-panels lr-site-bookmark-entry">{invitationForm}</div>}
         </div>
       </section>}
     {render && management && <ChannelSettingsDialog title={t("client.sites.title")} closeDisabled={busy} onClose={() => setManagement(undefined)}>{editor}</ChannelSettingsDialog>}

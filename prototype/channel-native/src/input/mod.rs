@@ -874,9 +874,16 @@ impl SourceState {
 
 fn policy_password(mode: Mode, password: &str) -> Result<[u8; 32]> {
     ensure!(
-        password.len() <= 512 && (mode == Mode::Password) == !password.is_empty(),
+        (mode == Mode::Password) == !password.is_empty(),
         "invalid_input_policy"
     );
+    if mode == Mode::Password {
+        let request = Command::Request { intent: Uuid::nil(), password: Some(password.to_owned()) };
+        ensure!(
+            serde_json::to_vec(&request)?.len() <= piik_channel_core::input::INPUT_COMMAND_BYTES,
+            "invalid_input_policy"
+        );
+    }
     Ok(Sha256::digest(password.as_bytes()).into())
 }
 struct Controller {
@@ -1395,11 +1402,12 @@ impl Executor {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Command {
     Sync,
     Request {
+        #[serde(serialize_with = "uuid::serde::simple::serialize")]
         intent: Uuid,
         password: Option<String>,
     },
@@ -1414,7 +1422,7 @@ enum Command {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum InputEvent {
     Move {

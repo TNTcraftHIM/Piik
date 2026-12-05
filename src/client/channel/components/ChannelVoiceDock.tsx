@@ -35,6 +35,7 @@ type VoiceDockProps = {
 /** One persistent control surface for this endpoint's independently joined rooms. */
 export function ChannelVoiceDock(props: VoiceDockProps) {
   const { channel, renderingBySpeaker, onBrowse } = props;
+  const density = props.density ?? "rows";
   const { t } = useCopy();
   const state = channel.state;
   const { joined, activity } = resolveVoiceDockControls(channel, props.directRoomId ?? "");
@@ -96,17 +97,17 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
     && joined.some(value => value.roomId === room.id));
   // The rows, the rail and the bar each give the tools a place, and can replace it while settings are open.
   const renderTools = (settings: ReactNode) => toolsHome && createPortal(
-    <SurfaceDocument.Provider value={toolsHome.ownerDocument}><div className="c3-voice-shared-tools">{settings}{overlayTools}</div></SurfaceDocument.Provider>, toolsHome);
+    <SurfaceDocument.Provider value={toolsHome.ownerDocument}><span className="c3-voice-shared-tools">{settings}{overlayTools}</span></SurfaceDocument.Provider>, toolsHome);
   return <>
     {!pending.includes(props.browsingRoomId) && props.joinRoom && <section className="c3-voice-entry" aria-label={t("channel.previewPage.voiceInThisRoom")}>
       {props.joinRoom}
     </section>}
     {joined.length > 0 && <ChannelVoiceSettings channel={channel} available={inputAvailable} shortcuts={shortcuts}
-      triggerDocument={toolsHome?.ownerDocument} renderTrigger={renderTools} />}
+      attached={density !== "rows"} triggerDocument={toolsHome?.ownerDocument} renderTrigger={renderTools} />}
     {hasRooms && <div ref={controls} className="c3-voice-dock-rooms">
-      <ChannelVoiceRooms key={props.density} channel={channel} state={state} joined={joined} pending={pending} browsingRoomId={props.browsingRoomId}
+      <ChannelVoiceRooms key={density} channel={channel} state={state} joined={joined} pending={pending} browsingRoomId={props.browsingRoomId}
         onBrowse={onBrowse} renderingBySpeaker={renderingBySpeaker} shortcuts={shortcuts}
-        shortcutRoomId={joined.length === 1 ? activity?.roomId : undefined} density={props.density}
+        shortcutRoomId={joined.length === 1 ? activity?.roomId : undefined} density={density}
         directRoomId={props.directRoomId} toolsHome={setToolsHome} />
       {mutedNotice}
     </div>}
