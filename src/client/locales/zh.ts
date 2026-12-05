@@ -809,6 +809,7 @@ export const zh = {
   "remote.help.password": "观众输入控制密码后，可操作这台电脑。",
   "remote.policyLifetime": "仅当前分享来源有效；换源或停播后关闭远控。",
   "remote.password": "控制密码",
+  "remote.passwordTooLong": "请使用更短的控制密码。",
   "remote.apply": "应用",
   "remote.enable": "开启远控",
   "remote.enableRoom": "允许观众控制",

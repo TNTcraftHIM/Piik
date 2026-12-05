@@ -660,6 +660,7 @@ export const zhHant = {
   "remote.help.password": "觀眾輸入控制密碼後，可操作這台電腦。",
   "remote.policyLifetime": "只對目前分享來源有效；切換來源或停止分享後，遠端控制會關閉。",
   "remote.password": "控制密碼",
+  "remote.passwordTooLong": "請使用較短的控制密碼。",
   "remote.apply": "套用",
   "remote.enable": "開啟遠端控制",
   "remote.enableRoom": "允許觀眾控制",

@@ -2,7 +2,7 @@ import fixture from "./fixtures/input-cipher.json";
 import { expect, it, vi } from "vitest";
 import { RemoteInputSession } from "../src/client/remote-control/input-session";
 import { picturePoint, rotatePicturePoint, rotatePictureDelta, type VideoRotation } from "../src/client/media/video-geometry";
-import { INPUT_FRAME_BYTES } from "../src/shared/core-limits";
+import { INPUT_FRAME_BYTES, REMOTE_INPUT_COMMAND_BYTES } from "../src/shared/core-limits";
 import { remoteTextAvailable, remoteGamepadAvailable, inputFrameFits, matchesRemoteShortcut, remoteInputStateSchema, remoteTextFits } from "../src/client/remote-control/protocol";
 import { RemoteGamepad } from "../src/client/remote-control/gamepad";
 import { EncryptedInput } from "../src/client/remote-control/input-route";
@@ -49,6 +49,23 @@ class Channel extends EventTarget {
   close() { this.readyState = "closed"; this.dispatchEvent(new Event("close")); }
   receive(value: object) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) })); }
 }
+
+it("submits a password that fits the request and keeps an oversized draft local", () => {
+  const channel = new Channel();
+  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
+  channel.receive({ platform: "windows", mode: "password", state: "ready" });
+  const prefix = '編😀"\\'.repeat(200);
+  const sample = JSON.stringify({ type: "request", intent: "0".repeat(32), password: prefix });
+  const password = prefix + "a".repeat(REMOTE_INPUT_COMMAND_BYTES - new TextEncoder().encode(sample).length);
+  expect(session.request(password + "a")).toBe(false);
+  expect(channel.sent).toEqual([{ type: "sync" }]);
+  expect(session.state).toMatchObject({ state: "ready" });
+  expect(session.state?.reason).toBeUndefined();
+  expect(session.request(password)).toBe(true);
+  expect(session.state?.state).toBe("pending");
+  expect(new TextEncoder().encode(JSON.stringify(channel.sent.at(-1))).byteLength).toBe(REMOTE_INPUT_COMMAND_BYTES);
+  session.dispose();
+});
 
 it("receives capabilities on sync and retains the same grant after a rejected input", () => {
   const channel = new Channel();

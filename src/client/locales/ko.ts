@@ -661,6 +661,7 @@ export const ko = {
   "remote.help.password": "시청자가 제어 비밀번호를 입력하면 이 컴퓨터를 제어할 수 있어요.",
   "remote.policyLifetime": "현재 공유 소스에만 적용돼요. 소스를 바꾸거나 공유를 중지하면 원격 제어가 꺼져요.",
   "remote.password": "제어 비밀번호",
+  "remote.passwordTooLong": "더 짧은 제어 비밀번호를 입력하세요.",
   "remote.apply": "적용",
   "remote.enable": "사용",
   "remote.enableRoom": "시청자 허용",
