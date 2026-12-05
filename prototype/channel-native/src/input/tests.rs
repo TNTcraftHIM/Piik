@@ -919,7 +919,7 @@ async fn gamepads_follow_grants_without_blocking_or_revoking_keyboard_input() {
     until(|| {
         d.tick();
         let executor = d.0.lock().unwrap();
-        executor.sources[&s.video()].controllers[&a.id].pad_failed
+        executor.sources.values().next().unwrap().controllers[&a.id].pad_failed
     })
     .await;
     a.send(&s, json!({"type":"sync"}));
@@ -1122,6 +1122,30 @@ fn registered_route_replacement_and_cipher_replay_cannot_reuse_a_grant() {
     );
     assert_eq!(r.lock().unwrap().events.len(), 2);
     assert_eq!(c.state(&mut replies)["state"], "ready");
+}
+
+#[test]
+fn a_retired_handle_leaves_the_registration_that_reuses_its_video() {
+    let (desktop, _) = desktop();
+    let video = Uuid::new_v4();
+    let target = || Target {
+        kind: crate::capture::TargetKind::Display,
+        source_id: "1".into(),
+        title: "fixture".into(),
+        pid: 0,
+        creation_time: None,
+    };
+    // The page keeps the handle its session published while that session's Driver closes its input.
+    let (old, _, _) = desktop.source(Uuid::new_v4(), video, target()).unwrap();
+    let page = old.clone();
+    old.close();
+    drop(old);
+    // A retained picture is registered again under its video by the session that replaces the first.
+    let (current, _replies, _) = desktop.source(Uuid::new_v4(), video, target()).unwrap();
+    // The page takes the new handle, and the old one goes.
+    assert_eq!(page.set_mode(Mode::Ask).unwrap_err().to_string(), "input_source_retired");
+    drop(page);
+    current.set_mode(Mode::Ask).unwrap();
 }
 
 #[test]
