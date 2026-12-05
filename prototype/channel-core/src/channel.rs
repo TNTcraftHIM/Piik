@@ -979,10 +979,24 @@ impl Channel {
         use crate::conversation::{ConversationRecord, ConversationRole, ConversationBody};
         let body = ConversationBody::read(&packet, &address, binding.session())?;
         let authorized = room.online_read_access(member, participant).ok_or("room_access_required")?;
+        let mut changed = false;
         let denial = if !authorized {
             Some("room_access_required")
         } else if !binding.read_policy_current() {
             Some("room_busy")
+        } else if body.role == ConversationRole::Record && body.kind == "confirmed" {
+            // The reader waits for this record: a confirmation the Domain cannot take is refused to it.
+            match serde::Deserialize::deserialize(body.raw) {
+                Ok(ConversationRecord::Confirmed { message, .. })
+                    if (1..=crate::history::MAX_HISTORY_SEQ).contains(&message.message.seq) =>
+                {
+                    changed = self.remote.get_mut(&address.room_id)
+                        .is_some_and(|room| room.advance_history(message.message.seq));
+                    None
+                }
+                Ok(ConversationRecord::Confirmed { .. }) => Some("invalid_message"),
+                _ => Some("invalid_conversation"),
+            }
         } else {
             None
         };
@@ -1003,19 +1017,6 @@ impl Channel {
                 return Ok(None);
             }
             return Err(code);
-        }
-        let mut changed = false;
-        if body.role == ConversationRole::Record && body.kind == "confirmed" {
-            if let Ok(ConversationRecord::Confirmed { message, .. }) =
-                serde::Deserialize::deserialize(body.raw)
-            {
-                let seq = message.message.seq;
-                if seq == 0 || seq > crate::history::MAX_HISTORY_SEQ {
-                    return Err("invalid_message");
-                }
-                changed = self.remote.get_mut(&address.room_id)
-                    .is_some_and(|room| room.advance_history(seq));
-            }
         }
         let delivery = if changed {
             ConversationDelivery::AdvancedHistory

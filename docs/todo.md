@@ -27,11 +27,23 @@ awaiting reproduction and planned features remain in Now or Next.
 
 ### Active work
 
+- [ ] **Frontend interaction and control review.** Integrate the public-address
+  controls with the App's existing site details and native frame. Keep personal
+  sound, joined voice and per-share settings visibly attached to their own
+  scope; make automatic forwarding and layout selection use shared controls.
+  Verify the Minimal identity anchor across sidebar states and draft attachment
+  removal at the trailing edge. Keep video popout available to sharer and viewer,
+  and distinguish automatic local-preview pause from a paused share or common
+  playback clock. Check focus, return and resource continuity on the real surfaces.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
+- [ ] **Remote-input password admission.** Reconcile the Native policy input
+  with the downstream control-command envelope before removing its local length
+  check. Every accepted password must be usable through the same input protocol;
+  a form's limit does not validate direct App API requests.
 - [ ] **Automatic encoding under load.** Compare capture, encoder service and
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
@@ -469,8 +481,10 @@ A short room-code locator remains a separate product decision.
   checks. [Co-play assessment](./research/room-interactions.md#remote-co-play)
 - **Platform output.** A registered receiver may act as an ordinary Viewer after
   the [platform-output gate](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/research/platform-output.md) passes.
-- **Additional languages.** Review community catalogs and rendered UI through
-  the [translation guide](./guide/translating.md).
+- **Additional languages.** Chinese and English remain the current iteration
+  priority. Review the queued Traditional Chinese, Japanese and Korean catalog
+  completion and community translations with rendered UI through the
+  [translation guide](./guide/translating.md).
 - **Windows code signing.** Revisit when a trusted signing service is available;
   sign executables before archive checksums. Signing does not guarantee the end
   of antivirus cloud scanning.

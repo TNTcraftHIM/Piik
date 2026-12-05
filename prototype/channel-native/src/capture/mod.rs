@@ -468,7 +468,7 @@ impl AudioScope {
             return Ok(Self::ExcludeProcessTree(window));
         }
         if let Some(id) = endpoint {
-            anyhow::ensure!(explicit && !id.is_empty() && id.len() <= 1024, "render endpoint unavailable");
+            anyhow::ensure!(explicit && !id.is_empty(), "render endpoint unavailable");
             return Ok(Self::RenderEndpoint(id));
         }
         Ok(if enabled { Self::Source } else { Self::Off })

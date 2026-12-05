@@ -89,6 +89,12 @@ impl Signaling {
             .path_and_query("/")
             .build()?;
         let proxy = matcher.and_then(|matcher| matcher.intercept(&destination));
+        if let Some(proxy) = &proxy {
+            ensure!(
+                matches!(proxy.uri().scheme_str(), Some("http" | "https")),
+                "unsupported signaling proxy scheme"
+            );
+        }
         Ok(Self {
             destination,
             proxy,
@@ -105,10 +111,6 @@ impl Signaling {
         let stream = match &self.proxy {
             Some(proxy) => {
                 let scheme = proxy.uri().scheme_str();
-                ensure!(
-                    matches!(scheme, Some("http" | "https")),
-                    "unsupported signaling proxy scheme"
-                );
                 let mut tcp = HttpConnector::new();
                 tcp.set_nodelay(true);
                 tcp.enforce_http(scheme == Some("http"));
@@ -298,6 +300,15 @@ mod tests {
             tokio::try_join!(client, target_task, proxy_task)
         })
         .await??;
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_proxy_scheme_reaches_the_signaling_owner() -> Result<()> {
+        let matcher = Matcher::builder().https("socks5://localhost:1080").build();
+        let url = url::Url::parse("wss://signal.invalid/channel")?;
+        let result = Signaling::with_matcher(&url, Some(&matcher), None);
+        assert_eq!(result.err().unwrap().to_string(), "unsupported signaling proxy scheme");
         Ok(())
     }
 

@@ -199,7 +199,8 @@ fn window_targets() -> Result<Vec<Target>> {
 fn display_targets() -> Result<Vec<Target>> {
     let mut targets = Vec::new();
     for monitor in Monitor::enumerate()? {
-        let Some(title) = monitor
+        // A monitor that reports no name is still a display to share: the catalog titles it.
+        let title = monitor
             .name()
             .ok()
             .filter(|name| !name.trim().is_empty())
@@ -209,9 +210,7 @@ fn display_targets() -> Result<Vec<Target>> {
                     .ok()
                     .filter(|name| !name.trim().is_empty())
             })
-        else {
-            continue;
-        };
+            .unwrap_or_default();
         targets.push(Target {
             kind: TargetKind::Display,
             source_id: (monitor.as_raw_hmonitor() as usize).to_string(),

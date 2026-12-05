@@ -93,7 +93,8 @@ impl Control {
         anyhow::ensure!(!self.is_stopped(), "capture_unavailable");
         let (result, applied) = oneshot::channel();
         self.video_requests
-            .try_send(VideoSettingsRequest { change, result })
+            .send(VideoSettingsRequest { change, result })
+            .await
             .map_err(|_| anyhow!("capture_unavailable"))?;
         applied.await.map_err(|_| anyhow!("capture_unavailable"))?
     }
@@ -516,6 +517,11 @@ pub(crate) mod tests {
             let control = Control { video: frames.control(), encoding: watch::channel(None).0,
                 video_settings, video_requests };
 
+            // A codec edit and a quality edit can arrive before the actor takes the first.
+            let codec = control.configure_encoding(VideoCodecMode::Auto, EncodingExecution::Auto);
+            tokio::pin!(codec);
+            assert!(futures_util::poll!(&mut codec).is_pending());
+
             // The existing encoder acknowledgement is separate from room authority.
             let (accepted, reply) = oneshot::channel();
             let (publishing, mut started) = oneshot::channel();
@@ -524,6 +530,11 @@ pub(crate) mod tests {
                 reply.await?
             });
             tokio::pin!(update);
+            assert!(futures_util::poll!(&mut update).is_pending());
+            let encoding = requests.recv().await.unwrap();
+            assert!(matches!(encoding.change, VideoChange::Encoding(..)));
+            encoding.result.send(Ok(VideoCodec::Vp8)).unwrap();
+            assert_eq!(codec.await?, VideoCodec::Vp8);
             let request = tokio::select! {
                 request = requests.recv() => request.unwrap(),
                 result = &mut update => panic!("configuration completed before encoder: {result:?}"),
@@ -570,11 +581,23 @@ pub(crate) mod tests {
             let VideoChange::Quality(value) = request.change else { panic!("expected quality request") };
             control.video_settings.send_replace(value);
             request.result.send(Ok(VideoCodec::Vp8)).unwrap();
+            let queued = control.configure_encoding(VideoCodecMode::Auto, EncodingExecution::Auto);
+            let waiting = control.configure_video(next);
+            tokio::pin!(queued, waiting);
+            assert!(futures_util::poll!(&mut queued).is_pending());
+            assert!(futures_util::poll!(&mut waiting).is_pending());
             control.stop(); // Stop and replacement retire this exact Control.
             assert!(!audio.is_stopped(), "picture retirement must retain the share mixer");
             accepted.send(Ok(())).unwrap();
             assert_eq!(retired.await.unwrap_err().to_string(), "capture_unavailable");
+            let queued_request = requests.try_recv().unwrap();
+            assert!(matches!(queued_request.change, VideoChange::Encoding(..)));
             assert!(matches!(requests.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+            // Once the actor exits, both callers settle, including the one waiting for a slot.
+            drop(queued_request);
+            drop(requests);
+            assert_eq!(queued.await.unwrap_err().to_string(), "capture_unavailable");
+            assert_eq!(waiting.await.unwrap_err().to_string(), "capture_unavailable");
             audio.stop();
             audio_task.await?;
             Ok::<_, anyhow::Error>(())

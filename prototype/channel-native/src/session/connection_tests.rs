@@ -223,6 +223,28 @@ fn connection_session(url: String) -> Session {
 }
 
 #[tokio::test]
+async fn slow_websocket_upgrade_reaches_join_on_the_first_connection() -> Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let mut session = connection_session(format!("ws://{}", listener.local_addr()?));
+    let mut stopped = std::pin::pin!(std::future::pending());
+    let server = async {
+        let (tcp, _) = listener.accept().await?;
+        time::pause();
+        time::advance(Duration::from_secs(6)).await;
+        time::resume();
+        let mut socket = tokio_tungstenite::accept_async(tcp).await?;
+        let packet = socket.next().await.ok_or_else(|| anyhow!("missing Join"))??;
+        let request = piik_channel_core::wire::Request::parse(packet.to_text()?).unwrap();
+        assert!(matches!(request.command, Command::Join { .. }));
+        Ok(())
+    };
+    tokio::select! {
+        result = time::timeout(Duration::from_secs(12), server) => result?,
+        result = session.drive(&mut stopped, Routing::OwnedListener) => panic!("session ended before Join: {result:?}"),
+    }
+}
+
+#[tokio::test]
 async fn stalled_handshake_can_be_stopped() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut session = connection_session(format!("ws://{}", listener.local_addr().unwrap()));
