@@ -37,6 +37,7 @@ const permissionsSchema = z.array(shortWireKey).default([]);
 export function can(subject: { can: readonly string[] } | null | undefined, permission: Permission): boolean {
   return !!subject?.can.includes(permission);
 }
+const transitMode = z.enum(["off", "auto", "required"]);
 export const roomSchema = z.object({
   id, name: z.string(), icon: roomIconSchema, picture: identityImageSchema.optional(), creatorId: id, access: z.enum(["public", "private"]),
   hidden: z.boolean(), hasPassword: z.boolean(), can: permissionsSchema,
@@ -49,7 +50,7 @@ export const roomSchema = z.object({
   available: z.boolean(), reading: z.boolean(),
   historyLineage: z.uuid().optional(),
   lastMessageSeq: z.number().int().nonnegative(),
-  serviceRelay: z.object({ enabled: z.boolean(), available: z.boolean() }).optional(),
+  serviceRelay: z.object({ enabled: z.boolean(), available: z.boolean(), policy: z.object({ screen: transitMode, voice: transitMode, files: transitMode }) }).optional(),
   capabilities: z.object({
     attachments: z.boolean(),
   }),

@@ -205,30 +205,46 @@ pub struct ServiceEndpoint {
     pub connection_id: Uuid,
 }
 
-/// The kinds of traffic the site's operator lets its service forward.
-/// Files include the original video forwarded for watching together.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
-pub struct TransitKinds {
-    pub screen: bool,
-    pub voice: bool,
-    pub files: bool,
+/// The site operator's startup forwarding policy for one class of payload.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TransitMode {
+    #[default]
+    Off,
+    Auto,
+    Required,
 }
 
-impl TransitKinds {
-    pub fn media(self, kind: crate::wire::Kind) -> bool {
+impl TransitMode {
+    pub(crate) fn path(self, service: Option<Uuid>) -> crate::routes::ActivityPath {
+        match self {
+            Self::Required => crate::routes::ActivityPath::ViaService(service),
+            Self::Auto | Self::Off => crate::routes::ActivityPath::PeerFirst,
+        }
+    }
+}
+
+/// Files include attachment payloads and original video bytes for watching together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct TransitPolicy {
+    pub screen: TransitMode,
+    pub voice: TransitMode,
+    pub files: TransitMode,
+}
+
+impl TransitPolicy {
+    pub const fn uniform(mode: TransitMode) -> Self { Self { screen: mode, voice: mode, files: mode } }
+
+    pub(crate) fn media(self, kind: crate::wire::Kind) -> TransitMode {
         match kind {
             crate::wire::Kind::Screen => self.screen,
             crate::wire::Kind::Voice => self.voice,
         }
     }
-}
 
-/// The service's live socket together with what its operator offers.
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-pub struct ServiceTransit {
-    #[serde(flatten)]
-    pub endpoint: ServiceEndpoint,
-    pub kinds: TransitKinds,
+    pub(crate) fn has_required(self) -> bool {
+        [self.screen, self.voice, self.files].contains(&TransitMode::Required)
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -248,7 +264,9 @@ pub struct HostInput {
     pub disconnected_pairs: BTreeSet<(Uuid, Uuid)>,
     pub endpoints: BTreeMap<Uuid, Endpoint>,
     #[serde(default)]
-    pub service_endpoint: Option<ServiceTransit>,
+    pub service_endpoint: Option<ServiceEndpoint>,
+    #[serde(default)]
+    pub transit_policy: TransitPolicy,
     pub action: HostAction,
 }
 
@@ -544,7 +562,7 @@ impl PairDemand {
         Self { waiting_route: waiting, ..Self::default() }
     }
 
-    fn direct(waiting: bool) -> Self {
+    pub(crate) fn direct(waiting: bool) -> Self {
         Self { waiting_direct: waiting, ..Self::default() }
     }
 
@@ -564,11 +582,11 @@ impl RoomProjection {
 
     /// Every delivery frontier is well formed for a channel of `sessions` sessions
     /// whose relays beyond the nominated ones may come only from `relay_scope`.
-    pub(crate) fn frontiers_valid(&self, sessions: usize, relay_scope: &BTreeSet<Uuid>) -> bool {
+    pub(crate) fn frontiers_valid(&self, sessions: usize, relay_scope: &BTreeSet<Uuid>, policy: TransitPolicy, service: Option<Uuid>) -> bool {
         if self.delivery_frontiers.is_empty() {
             return true;
         }
-        let waiting = self.requested_pairs();
+        let waiting = self.requested_pairs(policy, service);
         !self.delivery_frontiers.iter().any(|f| {
             let ordinary = |id: &Uuid| self.relay_session_ids.contains(id);
             f.before.get(&f.source) != Some(&f.source) || f.before.len()+f.after.len() > sessions
@@ -585,7 +603,7 @@ impl RoomProjection {
     }
 
     /// Each physical pair has one demand entry. A waiting delivery can use a repair trial.
-    pub(crate) fn requested_pairs(&self) -> BTreeMap<(Uuid, Uuid), PairDemand> {
+    pub(crate) fn requested_pairs(&self, policy: TransitPolicy, service: Option<Uuid>) -> BTreeMap<(Uuid, Uuid), PairDemand> {
         let publishers: BTreeMap<_, _> = self
             .publications
             .iter()
@@ -612,11 +630,8 @@ impl RoomProjection {
                     continue;
                 };
                 let upstream_receiver = view.screen_helpers.get(id).copied().unwrap_or(receiver);
-                request(
-                    publication.session_id,
-                    upstream_receiver,
-                    PairDemand::routed(!selected.contains(&(*id, upstream_receiver))),
-                );
+                policy.media(publication.kind).path(service).request(publication.session_id, upstream_receiver,
+                    !selected.contains(&(*id, upstream_receiver)), &mut request);
                 // A paired display consumes its helper's local connection directly.
                 request(upstream_receiver, receiver, PairDemand::direct(!selected.contains(&(*id, receiver))));
             }
@@ -631,7 +646,7 @@ impl RoomProjection {
                 .filter(|plan| plan.receiving)
                 .map(|plan| (plan.source.session_id, plan.upstream.is_none()));
             for (source, waiting) in files.chain(watch_sources) {
-                request(source, receiver, PairDemand::routed(waiting));
+                policy.files.path(service).request(source, receiver, waiting, &mut request);
             }
         }
         pairs
@@ -1127,6 +1142,7 @@ mod tests {
                 hosting_mode: crate::wire::HostingMode::Hosted,
                 channel_owner_id: writer,
                 service_endpoint: None,
+                transit_policy: Default::default(),
                 now: 0,
                 binding_id: id(4),
                 host_session_id: writer,
@@ -1180,7 +1196,7 @@ mod tests {
             input.revision += 1;
             host.dispatch(input.clone()).unwrap();
             let waiting = host.finish(None).unwrap().projection;
-            assert!(waiting.requested_pairs()[&(source, receiver)].waiting_route);
+            assert!(waiting.requested_pairs(Default::default(), None)[&(source, receiver)].waiting_route);
             assert!(waiting.flows.is_empty());
             if !voice {
                 assert_eq!(waiting.views[&receiver].files[0].upstream, None);
@@ -1261,6 +1277,7 @@ mod tests {
             hosting_mode: Default::default(),
             channel_owner_id: Uuid::nil(),
             service_endpoint: None,
+            transit_policy: Default::default(),
             now: 0,
             binding_id: binding,
             host_session_id: local,
@@ -1500,6 +1517,7 @@ mod tests {
                 hosting_mode: Default::default(),
                 channel_owner_id: Uuid::nil(),
                 service_endpoint: None,
+                transit_policy: Default::default(),
                 now: 0,
                 binding_id: binding,
                 host_session_id: host_session,
@@ -1576,6 +1594,7 @@ mod tests {
                 hosting_mode: Default::default(),
                 channel_owner_id: Uuid::nil(),
                 service_endpoint: None,
+                transit_policy: Default::default(),
                 now: 0,
                 binding_id: Uuid::new_v4(),
                 host_session_id: session,
@@ -2025,6 +2044,7 @@ impl RoomHost {
         self.room
             .disconnected_pairs
             .clone_from(&input.disconnected_pairs);
+        self.room.transit_policy = input.transit_policy;
         self.room.service_endpoint(
             input.service_endpoint,
             &input.endpoints,

@@ -5,6 +5,15 @@ import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, 
 import type { WatchPlayer } from "./watch-playback";
 import { can } from "./protocol";
 
+/** The payloads this room can deliver only through the site's service. */
+export function requiredForwarding(room: ChannelRoom | undefined, lang: string, t: Copy["t"]): string {
+  const policy = room?.serviceRelay?.policy;
+  if (!policy) return "";
+  const required = (["screen", "voice", "files"] as const)
+    .filter(kind => policy[kind] === "required").map(kind => t(`room.transit.${kind}`));
+  return required.length ? new Intl.ListFormat(lang).format(required) : "";
+}
+
 export type StagePeer = "site" | { name: string; sharer: boolean };
 
 export function stagePeer(state: ChannelSnapshot, publication: Pick<ChannelPublication, "roomId" | "sessionId" | "userId">, peerId: string): StagePeer | undefined {

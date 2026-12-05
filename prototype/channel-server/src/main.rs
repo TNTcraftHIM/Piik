@@ -1,6 +1,6 @@
 use anyhow::{ensure, Context};
 use piik_channel_core::{
-    host::TransitKinds,
+    host::{TransitMode, TransitPolicy},
     wire::{HostingMode, RoomCreationPolicy},
 };
 use piik_channel_native::peer::server_udp::ServerUdp;
@@ -22,16 +22,7 @@ fn setting(key: &str) -> anyhow::Result<Option<String>> {
     }
 }
 
-fn switch(key: &str, default: bool) -> anyhow::Result<bool> {
-    match std::env::var(key) {
-        Ok(value) if value == "true" => Ok(true),
-        Ok(value) if value == "false" => Ok(false),
-        Err(std::env::VarError::NotPresent) => Ok(default),
-        _ => anyhow::bail!("{key} must be true or false"),
-    }
-}
-
-fn first_start_setting<T: DeserializeOwned>(key: &str, default: T) -> anyhow::Result<T> {
+fn enum_setting<T: DeserializeOwned>(key: &str, default: T) -> anyhow::Result<T> {
     match std::env::var(key) {
         Ok(value) => T::deserialize(StrDeserializer::<serde::de::value::Error>::new(&value))
             .with_context(|| format!("Invalid {key}")),
@@ -43,6 +34,7 @@ fn first_start_setting<T: DeserializeOwned>(key: &str, default: T) -> anyhow::Re
 fn validate_server_startup(directory: &std::path::Path) -> anyhow::Result<()> {
     let legacy: Vec<_> = [
         "PIIK_ENV",
+        "SFU_ONLY",
         "SITE_ACCESS_PASSWORD",
         "ROOM_DATABASE_PATH",
         "PUBLIC_BASE_URL",
@@ -84,18 +76,17 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
     validate_server_startup(&directory)?;
     #[cfg(unix)]
     piik_channel_native::raise_open_file_limit();
-    let room_creation_policy = first_start_setting(
+    let room_creation_policy = enum_setting(
         "PIIK_CHANNEL_ROOM_CREATION_POLICY",
         RoomCreationPolicy::Ordinary,
     )?;
-    let hosting_mode = first_start_setting("PIIK_CHANNEL_HOSTING_MODE", HostingMode::Lightweight)?;
-    // The master switch offers every kind; the operator can turn one kind off.
-    let kinds = TransitKinds {
-        screen: switch("PIIK_CHANNEL_SERVICE_TRANSIT_SCREEN", true)?,
-        voice: switch("PIIK_CHANNEL_SERVICE_TRANSIT_VOICE", true)?,
-        files: switch("PIIK_CHANNEL_SERVICE_TRANSIT_FILES", true)?,
+    let hosting_mode = enum_setting("PIIK_CHANNEL_HOSTING_MODE", HostingMode::Lightweight)?;
+    let mode = enum_setting("PIIK_CHANNEL_SERVICE_TRANSIT", TransitMode::Off)?;
+    let transit = TransitPolicy {
+        screen: enum_setting("PIIK_CHANNEL_SERVICE_TRANSIT_SCREEN", mode)?,
+        voice: enum_setting("PIIK_CHANNEL_SERVICE_TRANSIT_VOICE", mode)?,
+        files: enum_setting("PIIK_CHANNEL_SERVICE_TRANSIT_FILES", mode)?,
     };
-    let transit = switch("PIIK_CHANNEL_SERVICE_TRANSIT", false)?.then_some(kinds);
     let stop = piik_channel_native::shutdown_signal()?;
     let port = setting("PIIK_CHANNEL_PORT")?
         .as_deref()

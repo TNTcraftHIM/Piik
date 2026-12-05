@@ -331,7 +331,7 @@ The [site forwarding settings](../../prototype/channel-server/README.md#site-for
 determine which traffic the operator offers.
 A room uses the offer unless its manager declines it. Eligibility is the
 intersection of the offered kinds, the service's actual capabilities and the
-room's grant. The service ranks after every participant path when a route is
+room's grant. In auto mode, the service ranks after every participant path when a route is
 assigned: a receiver is given a path through it only when no participant path
 can serve that receiver then. When the service needs a scarce output that a
 participant path would use, it takes the output only if that serves more
@@ -339,7 +339,12 @@ receivers in total. The planner keeps complete incumbent paths first, so a
 receiver already served through the service keeps that route until it fails or
 demand ends, even if a participant path appears later. A screen viewer can
 still take the direct path from its source that any relayed viewer can take.
-This is one routing policy. Channel hosting mode continues to determine
+For each kind set to required, the same planner restricts its inter-participant
+branches and connection requests to the registered service. This includes
+screen, room voice, attachment bytes and forwarded video bytes. The paired App's
+presentation edge remains eligible. A missing service or withheld room grant leaves
+that kind undelivered. Direct-from-origin playback uses the original provider.
+Channel hosting mode determines
 where history and thumbnails are stored.
 [Operator switches](../../prototype/channel-server/src/main.rs) · [Service transit tests](../../prototype/channel-core/tests/service_transit.rs)
 

@@ -313,14 +313,22 @@ impl Authority {
         self.channel.identity()
     }
 
+    pub fn set_transit_policy(&mut self, policy: host::TransitPolicy) {
+        self.channel.transit_policy = policy;
+    }
+
+    pub fn transit_policy(&self) -> host::TransitPolicy {
+        self.channel.transit_policy
+    }
+
     /// The embedding Server passes its Native's actual Welcome, never a later socket lookup,
-    /// with the kinds of traffic its operator offers.
+    /// after installing the operator's forwarding policy.
     pub fn set_service_endpoint(
         &mut self,
-        service: Option<host::ServiceTransit>,
+        service: Option<host::ServiceEndpoint>,
         now: u64,
     ) -> Effects {
-        self.channel.service_transit = service.filter(|offer| offer.kinds != host::TransitKinds::default());
+        self.channel.service_transit = service.filter(|_| self.channel.transit_policy != host::TransitPolicy::default());
         self.channel.reconcile(now);
         let mut effects = Effects::default();
         self.sync_hosts(&mut effects, true, now);

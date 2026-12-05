@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { RoomLayout } from "../lib/room-preferences";
 import { ChannelRoomPage } from "./ChannelPage";
-import { queryPreviewProfiles, sampleRoomTopology, useChannelGuideSample } from "./ChannelGuidePreview";
+import { previewForwardingOff, queryPreviewProfiles, sampleRoomTopology, useChannelGuideSample } from "./ChannelGuidePreview";
 import { Btn, Chip } from "../components/living/primitives";
 import { participantColor } from "../components/living/participant-color";
 import { Glyph } from "../ui/icons";
@@ -163,7 +163,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const rooms = [...sample.channel.state!.channel.rooms.slice(0, roomCount),
     ...createdRooms.map(room => {
       const settings = sample.settingsByRoom[room.id];
-      return { ...room, ...settings, serviceRelay: { enabled: settings?.allowServiceRelay ?? room.serviceRelay?.enabled ?? true, available: false }, picture: settings?.picture === undefined ? room.picture : settings.picture ?? undefined };
+      return { ...room, ...settings, serviceRelay: room.serviceRelay && { ...room.serviceRelay, enabled: settings?.allowServiceRelay ?? room.serviceRelay.enabled }, picture: settings?.picture === undefined ? room.picture : settings.picture ?? undefined };
     })].filter(room => !removedRooms.has(room.id));
   const roomIds = new Set(rooms.map(room => room.id));
   // What the site's owner may remove and has no row for: another member's hidden room by name, a room
@@ -350,7 +350,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     removableRooms,
     rooms: [...rooms.map(room => ({ ...room, ...(hostOffline && room.id === "friday" ? { available: false, delivery: undefined, serviceRelay: undefined, picture: undefined,
       ...(query.has("offline-locked") ? { can: lockedCan } : {}) } : {}),
-      ...(siteForwarding && room.id === "friday" && !hostOffline ? { serviceRelay: { enabled: true, available: true } } : {}),
+      ...(query.has("required-forwarding") && room.id === "friday" && !hostOffline ? { serviceRelay: {
+        policy: { screen: "required", voice: query.has("mixed-forwarding") ? "auto" : "required", files: "required" } as const,
+        enabled: sample.settingsByRoom[room.id]?.allowServiceRelay ?? query.get("required-forwarding") !== "declined",
+        available: query.get("required-forwarding") !== "offline",
+      } } : siteForwarding && room.id === "friday" && !hostOffline ? { serviceRelay: { enabled: true, available: true, policy: { screen: "auto", voice: "auto", files: "auto" } as const } } : {}),
       ...(rosterSample === "unadmitted" && room.id === "studio" ? { can: lockedCan, reading: false } : {}),
       name: longNames && room.id === "friday" ? zh ? "周五一起看电影与交流的朋友们" : "Friday with friends: a shared evening together" : room.name,
       fileActivity: fileSample && room.id === "friday" && !hostOffline ? [
@@ -672,7 +676,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     createRoom: async settings => {
       const id = `sample-room-${crypto.randomUUID()}`;
       setCreatedRooms(previous => [...previous, { ...sample.channel.state!.channel.rooms[0], ...settings,
-        serviceRelay: { enabled: settings.allowServiceRelay ?? true, available: false },
+        serviceRelay: { enabled: settings.allowServiceRelay ?? true, available: false, policy: previewForwardingOff },
         id, name: settings.name, picture: settings.picture ?? undefined, participantSessionIds: [sample.channel.sessionId!],
         delivery: { hostSessionId: sample.channel.sessionId!, bindingId: `sample-binding-${id}` } }]);
       return id;

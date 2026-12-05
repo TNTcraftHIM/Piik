@@ -1056,6 +1056,7 @@ pub struct RemovableRoom {
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 pub struct ServiceRelay {
+    pub policy: crate::host::TransitPolicy,
     pub enabled: bool,
     pub available: bool,
 }

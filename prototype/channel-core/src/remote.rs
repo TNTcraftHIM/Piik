@@ -368,6 +368,7 @@ impl RemoteRoom {
         &mut self,
         endpoints: &BTreeMap<Uuid, Endpoint>,
         service_endpoint: Option<ServiceEndpoint>,
+        policy: TransitPolicy,
         has_pair: impl Fn((Uuid, Uuid)) -> bool,
     ) {
         let host = self.binding().map(Binding::session);
@@ -394,6 +395,9 @@ impl RemoteRoom {
                 routable_sessions.insert(*session);
             }
         }
+        let service_current = projection.allow_service_relay && service_endpoint.is_some_and(|endpoint| {
+            projection.views.get(&endpoint.session_id).is_some_and(|view| view.transit_endpoint == Some(endpoint))
+        });
         projection.relay_session_ids.retain(|id| routable_sessions.contains(id));
         let readable_sessions: BTreeSet<_> = projection
             .views
@@ -435,7 +439,8 @@ impl RemoteRoom {
             .retain(|session| readable_sessions.contains(session));
         for (session, view) in &mut projection.views {
             let current_byte_peer = |peer: &Uuid| {
-                routable_sessions.contains(peer)
+                (policy.files != TransitMode::Required || service_current)
+                    && routable_sessions.contains(peer)
                     && has_pair(pair(*session, *peer))
             };
             view.watch_bytes.retain_mut(|plan| {
@@ -507,10 +512,11 @@ impl RemoteRoom {
             [flow.sender, flow.receiver]
                 .into_iter()
                 .all(|s| routable_sessions.contains(&s))
-                && projection
-                    .publications
-                    .iter()
-                    .any(|p| p.id == flow.publication_id)
+                && projection.publications.iter().find(|p| p.id == flow.publication_id).is_some_and(|p| {
+                    // Only the source's own display can survive withdrawal of its required transit.
+                    policy.media(p.kind) != TransitMode::Required || service_current
+                        || flow.presentation && flow.input_flow_id.is_none() && flow.sender == p.session_id
+                })
         });
     }
 
@@ -830,7 +836,8 @@ impl RemoteRoom {
         hosting_mode: crate::wire::HostingMode,
         channel_owner_id: Uuid,
         endpoints: BTreeMap<Uuid, Endpoint>,
-        service_endpoint: Option<ServiceTransit>,
+        service_endpoint: Option<ServiceEndpoint>,
+        transit_policy: TransitPolicy,
         pairs: impl Iterator<Item = (Uuid, Uuid)>,
         observations: impl Iterator<Item = (Uuid, Uuid)>,
         action: HostAction,
@@ -842,8 +849,7 @@ impl RemoteRoom {
         };
         let sessions = match self.binding.as_ref().zip(self.projection.as_ref()) {
             Some((binding, projection)) if binding.scope_current() => {
-                let service = service_endpoint.map(|service| service.endpoint);
-                Self::projected_sessions(binding, projection, service, actor)
+                Self::projected_sessions(binding, projection, service_endpoint, actor)
             }
             _ => BTreeSet::new(),
         };
@@ -919,6 +925,7 @@ impl RemoteRoom {
                     .collect(),
                 endpoints,
                 service_endpoint,
+                transit_policy,
                 action,
             },
         ))

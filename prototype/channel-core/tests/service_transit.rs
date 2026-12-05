@@ -4,7 +4,7 @@ mod support;
 use piik_channel_core::wire::ReplyResult;
 use piik_channel_core::{
     conversation::ConversationCommand,
-    host::{ServiceEndpoint, ServiceTransit, TransitKinds},
+    host::{ServiceEndpoint, TransitMode, TransitPolicy},
     wire::{AudienceState, Event, PairInfo, RoomAccess},
     Effects,
 };
@@ -42,7 +42,7 @@ fn join(net: &mut RoomNetwork, connection: Uuid, operator: bool) -> Uuid {
     .unwrap()
 }
 
-const ALL_KINDS: TransitKinds = TransitKinds { screen: true, voice: true, files: true };
+const ALL_KINDS: TransitPolicy = TransitPolicy::uniform(TransitMode::Auto);
 
 fn register_service(net: &mut RoomNetwork, session: Option<Uuid>) -> Result<Effects, &'static str> {
     register_service_kinds(net, session, ALL_KINDS)
@@ -51,19 +51,17 @@ fn register_service(net: &mut RoomNetwork, session: Option<Uuid>) -> Result<Effe
 fn register_service_kinds(
     net: &mut RoomNetwork,
     session: Option<Uuid>,
-    kinds: TransitKinds,
+    kinds: TransitPolicy,
 ) -> Result<Effects, &'static str> {
     let endpoint = session
         .map(|session_id| {
             net.authority
                 .current_connection(session_id)
-                .map(|connection_id| ServiceTransit {
-                    endpoint: ServiceEndpoint { session_id, connection_id },
-                    kinds,
-                })
+                .map(|connection_id| ServiceEndpoint { session_id, connection_id })
                 .ok_or("service_unavailable")
         })
         .transpose()?;
+    net.authority.set_transit_policy(kinds);
     // The turn time RoomNetwork::command uses.
     Ok(net.authority.set_service_endpoint(endpoint, 100))
 }
@@ -184,6 +182,44 @@ fn screen(net: &mut RoomNetwork, host: Uuid, viewer: Uuid, room: &str) -> Uuid {
     id
 }
 
+fn request_attachment(net: &mut RoomNetwork, host: Uuid, viewer: Uuid, room: &str) -> piik_channel_core::AttachmentDescriptor {
+    let attachment = piik_channel_core::AttachmentDescriptor {
+        id: Uuid::new_v4(),
+        name: "shared.bin".into(),
+        size: 3,
+        media_type: "application/octet-stream".into(),
+        sha256: piik_channel_core::attachment::sha256_hex(b"abc"),
+    };
+    assert!(net
+        .peer_request(
+            host,
+            room,
+            ConversationCommand::Chat {
+                mentions: vec![],
+                reply: None,
+                inline_images: Default::default(),
+                text: "Private history".into(),
+                nonce: "attachment".into(),
+                attachments: vec![attachment.clone()],
+            }
+        )
+        .result
+        .is_ok());
+    command(
+        net,
+        host,
+        json!({"type":"file_offer","roomId":room,"messageSeq":1,
+        "attachmentId":attachment.id,"sha256":attachment.sha256,"available":true}),
+    );
+    command(
+        net,
+        viewer,
+        json!({"type":"file_receive","roomId":room,"messageSeq":1,
+        "attachmentId":attachment.id,"enabled":true}),
+    );
+    attachment
+}
+
 fn start_peer_watch(
     net: &mut RoomNetwork,
     host: Uuid,
@@ -302,6 +338,80 @@ fn prove_service_screen(
 }
 
 #[test]
+fn required_bytes_use_the_service_while_the_same_viewers_screen_stays_direct() {
+    let mut net = RoomNetwork::new();
+    let policy = TransitPolicy { screen: TransitMode::Off, voice: TransitMode::Auto, files: TransitMode::Required };
+    net.authority.set_transit_policy(policy);
+    let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
+    let source = join(&mut net, host, false);
+    let receiver = join(&mut net, viewer, false);
+    assert!(net.state(viewer).pairs.iter().any(|p| p.peer_id == source), "permitted screen and voice retain ordinary standby");
+    let relay = join(&mut net, service, true);
+    let room = private_room(&mut net, host, viewer);
+    let picture = screen(&mut net, host, viewer, &room);
+    let direct = pair(&net, viewer, source).id;
+    confirm_hop(&mut net, [host, viewer], direct);
+    let _file = request_attachment(&mut net, host, viewer, &room);
+    let watch = start_peer_watch(&mut net, host, viewer, &room, source);
+    let upstreams = |net: &RoomNetwork| {
+        let state = net.state(viewer);
+        (state.files[0].upstream, state.watch_bytes.iter().find(|p| p.activity_id == watch).unwrap().upstream)
+    };
+    assert_eq!(upstreams(&net), (None, None));
+    let effects = register_service_kinds(&mut net, Some(relay), policy).unwrap();
+    accepted(net.deliver(effects));
+    confirm_service_path(&mut net, service, host, viewer);
+    for (socket, id) in [(host, source), (viewer, receiver)] {
+        let link = pair(&net, service, id).id;
+        acknowledge_hop(&mut net, [service, socket], link, &room);
+    }
+    assert_eq!(upstreams(&net), (Some(relay), Some(relay)));
+    assert!(pair(&net, viewer, source).incoming.iter().any(|f| f.publication_id == picture));
+    assert!(pair(&net, viewer, source).rooms.is_empty(), "the direct screen pair carries no file or watch grants");
+    set_preference(&mut net, host, &room, false);
+    assert_eq!(upstreams(&net), (None, None));
+    assert!(pair(&net, viewer, source).incoming.iter().any(|f| f.publication_id == picture));
+}
+
+#[test]
+fn required_service_media_waits_for_room_consent_and_the_current_service() {
+    let mut net = RoomNetwork::new();
+    let required = TransitPolicy::uniform(TransitMode::Required);
+    net.authority.set_transit_policy(required);
+    let [host, viewer, service, operator_page] = std::array::from_fn(|_| Uuid::new_v4());
+    let source = join(&mut net, host, false);
+    join(&mut net, viewer, false);
+    assert!(net.state(host).pairs.is_empty(), "participants need no idle peer pair");
+    let room = private_room(&mut net, host, viewer);
+    let picture = screen(&mut net, host, viewer, &room);
+    let no_screen = |net: &RoomNetwork| assert!(net.state(viewer).pairs.iter().all(|pair|
+        pair.incoming.iter().all(|flow| flow.publication_id != picture)));
+    no_screen(&net);
+    let relay_status = |net: &RoomNetwork| net.state(viewer).channel.rooms.iter()
+        .find(|r| r.id == room).unwrap().service_relay.unwrap();
+    assert!(relay_status(&net).policy == required && !relay_status(&net).available);
+    let relay = join(&mut net, service, true);
+    join(&mut net, operator_page, true);
+    set_preference(&mut net, host, &room, false);
+    let effects = register_service_kinds(&mut net, Some(relay), required).unwrap();
+    accepted(net.deliver(effects));
+    assert!(relay_status(&net).available && !relay_status(&net).enabled);
+    no_screen(&net);
+    set_preference(&mut net, host, &room, true);
+    confirm_service_path(&mut net, service, host, viewer);
+    prove_service_screen(&mut net, viewer, service, source, relay, picture);
+    assert!(net.state(operator_page).channel.rooms.iter().all(|r| r.id != room));
+    assert_no_payload(&net, operator_page);
+    set_preference(&mut net, host, &room, false);
+    no_screen(&net);
+    set_preference(&mut net, host, &room, true);
+    let effects = register_service_kinds(&mut net, None, required).unwrap();
+    accepted(net.deliver(effects));
+    assert!(!relay_status(&net).available);
+    no_screen(&net);
+}
+
+#[test]
 fn exact_service_lease_carries_assigned_media_and_bytes_without_room_read() {
     let mut net = RoomNetwork::new();
     let [host, viewer, service, operator_page] = std::array::from_fn(|_| Uuid::new_v4());
@@ -372,40 +482,7 @@ fn exact_service_lease_carries_assigned_media_and_bytes_without_room_read() {
         .any(|flow| flow.publication_id == voice));
     assert!(net.state(service).voice.is_empty());
 
-    let attachment = piik_channel_core::AttachmentDescriptor {
-        id: Uuid::new_v4(),
-        name: "shared.bin".into(),
-        size: 3,
-        media_type: "application/octet-stream".into(),
-        sha256: piik_channel_core::attachment::sha256_hex(b"abc"),
-    };
-    assert!(net
-        .peer_request(
-            host,
-            &room,
-            ConversationCommand::Chat {
-                mentions: vec![],
-                reply: None,
-                inline_images: Default::default(),
-                text: "Private history".into(),
-                nonce: "attachment".into(),
-                attachments: vec![attachment.clone()],
-            }
-        )
-        .result
-        .is_ok());
-    command(
-        &mut net,
-        host,
-        json!({"type":"file_offer","roomId":room,"messageSeq":1,
-        "attachmentId":attachment.id,"sha256":attachment.sha256,"available":true}),
-    );
-    command(
-        &mut net,
-        viewer,
-        json!({"type":"file_receive","roomId":room,"messageSeq":1,
-        "attachmentId":attachment.id,"enabled":true}),
-    );
+    let attachment = request_attachment(&mut net, host, viewer, &room);
     let up = pair(&net, service, source).id;
     let down = pair(&net, service, destination).id;
     acknowledge_hop(&mut net, [host, service], up, &room);
@@ -832,13 +909,13 @@ fn channel_rejects_service_work_of_a_kind_its_operator_turned_off() {
     let effects = register_service(&mut net, Some(relay)).unwrap();
     accepted(net.deliver(effects));
     bridge(&mut net, host, viewer, service, source, relay, &room, true);
-    let screen_off = TransitKinds { screen: false, ..ALL_KINDS };
+    let screen_off = TransitPolicy { screen: TransitMode::Off, ..ALL_KINDS };
     let effects = register_service_kinds(&mut net, Some(relay), screen_off).unwrap();
     let mut rejected = false;
     for (connection, event) in effects.events {
         if let Event::HostInput { room_id, mut input } = event {
             // A host that ignores the operator keeps the service on the screen path.
-            input.service_endpoint.as_mut().unwrap().kinds = ALL_KINDS;
+            input.transit_policy = ALL_KINDS;
             let output = net.host_turn(&room_id, input);
             let request = json!({"type":"host_output","roomId":room_id,"output":output});
             let request = piik_channel_core::wire::Request::parse(&request.to_string()).unwrap();
@@ -868,9 +945,9 @@ fn a_service_that_offers_no_kind_reads_as_unavailable() {
         projected
     };
     // The master switch is on, and the operator turned every kind off.
-    let none = TransitKinds { screen: false, voice: false, files: false };
+    let none = TransitPolicy::default();
     assert_eq!(offer(&mut net, none), Some(false));
-    let voice = TransitKinds { voice: true, ..none };
+    let voice = TransitPolicy { voice: TransitMode::Auto, ..none };
     assert_eq!(offer(&mut net, voice), Some(true));
 }
 
@@ -1142,30 +1219,14 @@ fn service_socket_reconnect_cannot_revive_a_lease_even_when_host_missed_disconne
     }
 }
 
-#[test]
-fn hosted_writer_projects_the_confirmed_pair_and_voice_flow_between_participants() {
-    use piik_channel_core::{
-        host::{RoomSummary, ServiceEndpoint},
-        wire::HostingMode,
-        RoomState,
-    };
-    let mut net = RoomNetwork::new();
-    net.authority.set_hosting_mode(HostingMode::Hosted);
-    let (writer, a, b) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-    let writer_session = join(&mut net, writer, false);
-    let source = join(&mut net, a, true);
-    let receiver = join(&mut net, b, false);
-    net.authority
-        .set_room_writer(ServiceEndpoint {
-            session_id: writer_session,
-            connection_id: writer,
-        })
-        .unwrap();
+fn open_public_hosted_room(net: &mut RoomNetwork, writer: ServiceEndpoint, creator_socket: Uuid, creator_session: Uuid) -> String {
+    use piik_channel_core::{host::RoomSummary, RoomState};
+    net.authority.set_room_writer(writer).unwrap();
     let owner = net
-        .state(a)
+        .state(creator_socket)
         .sessions
         .iter()
-        .find(|s| s.id == source)
+        .find(|s| s.id == creator_session)
         .unwrap()
         .user_id;
     let mut policy = RoomState::new(
@@ -1180,11 +1241,54 @@ fn hosted_writer_projects_the_confirmed_pair_and_voice_flow_between_participants
     .unwrap();
     let creation = net
         .authority
-        .prepare_hosted_creation(source, a, RoomSummary::from_policy(&policy).creation_settings(), false)
+        .prepare_hosted_creation(creator_session, creator_socket, RoomSummary::from_policy(&policy).creation_settings(), false)
         .unwrap();
     net.authority.reserve_hosted_creation(&creation).unwrap();
     policy.id = creation.summary().id.clone();
-    let room = net.open_room(writer, policy);
+    net.open_room(writer.connection_id, policy)
+}
+
+#[test]
+fn disconnected_public_room_writer_withdraws_its_required_service_grants() {
+    let mut net = RoomNetwork::new();
+    net.authority.set_hosting_mode(piik_channel_core::wire::HostingMode::Hosted);
+    let required = TransitPolicy::uniform(TransitMode::Required);
+    net.authority.set_transit_policy(required);
+    let [writer, publisher, viewer] = std::array::from_fn(|_| Uuid::new_v4());
+    let relay = join(&mut net, writer, true);
+    let source = join(&mut net, publisher, false);
+    let destination = join(&mut net, viewer, false);
+    let room = open_public_hosted_room(&mut net, ServiceEndpoint { session_id: relay, connection_id: writer }, publisher, source);
+    let effects = register_service_kinds(&mut net, Some(relay), required).unwrap();
+    accepted(net.deliver(effects));
+    let picture = screen(&mut net, publisher, viewer, &room);
+    confirm_service_path(&mut net, writer, publisher, viewer);
+    prove_service_screen(&mut net, viewer, writer, source, relay, picture);
+    request_attachment(&mut net, publisher, viewer, &room);
+    start_peer_watch(&mut net, publisher, viewer, &room, source);
+    for (socket, session) in [(publisher, source), (viewer, destination)] {
+        let hop = pair(&net, writer, session).id;
+        acknowledge_hop(&mut net, [writer, socket], hop, &room);
+    }
+    assert_eq!(net.state(viewer).files[0].upstream, Some(relay));
+    assert_eq!(net.state(viewer).watch_bytes[0].upstream, Some(relay));
+    let effects = net.authority.disconnect(writer, 101);
+    assert!(!effects.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+    accepted(net.deliver(effects));
+    assert_no_payload(&net, publisher);
+    assert_no_payload(&net, viewer);
+}
+
+#[test]
+fn hosted_writer_projects_the_confirmed_pair_and_voice_flow_between_participants() {
+    use piik_channel_core::wire::HostingMode;
+    let mut net = RoomNetwork::new();
+    net.authority.set_hosting_mode(HostingMode::Hosted);
+    let (writer, a, b) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let writer_session = join(&mut net, writer, false);
+    let source = join(&mut net, a, true);
+    let receiver = join(&mut net, b, false);
+    let room = open_public_hosted_room(&mut net, ServiceEndpoint { session_id: writer_session, connection_id: writer }, a, source);
     for peer in [a, b] {
         command(
             &mut net,
@@ -1215,6 +1319,10 @@ fn hosted_writer_projects_the_confirmed_pair_and_voice_flow_between_participants
             .host_session_id,
         writer_session
     );
+    let effects = net.authority.disconnect(writer, 101);
+    accepted(net.deliver(effects));
+    assert!(pair(&net, b, source).incoming.iter().any(|flow| flow.publication_id == voice),
+        "ordinary participant delivery survives the writer's signaling loss");
 }
 
 #[test]
