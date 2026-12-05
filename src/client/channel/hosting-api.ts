@@ -43,8 +43,10 @@ export class NativeRoomHosting {
     return mediaClearResult.parse(value);
   }
 
-  async describe(signal?: AbortSignal): Promise<NativeHostingDescription> {
-    return descriptionSchema.parse(await (await hostingRequest(this.descriptionURL, this.authorization, undefined, signal)).json());
+  /** With a room, the description is that room's alone, and the site also answers the room's creator where it hosts the room. */
+  async describe(signal?: AbortSignal, roomId?: string): Promise<NativeHostingDescription> {
+    const url = roomId === undefined ? this.descriptionURL : `${this.descriptionURL}?room=${encodeURIComponent(roomId)}`;
+    return descriptionSchema.parse(await (await hostingRequest(url, this.authorization, undefined, signal)).json());
   }
 
   async snapshot(roomId: string, signal?: AbortSignal): Promise<Blob> {

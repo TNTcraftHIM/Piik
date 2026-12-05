@@ -174,7 +174,6 @@ export const en: Record<CopyKey, string> = {
   "room.action.remove": "Remove from list",
   "room.settings.confirmDelete": "Delete “{name}” and its chat history? Downloaded files are kept. If hosting has gone offline, only its list entry will be removed.",
   "room.settings.confirmRemove": "Remove “{name}” from this site’s room directory? This ends access through this site. The host keeps the room’s stored data.",
-  "room.settings.recordsTitle": "Records and backups",
   "room.settings.browserStoragePersistent": "Your browser protects these room records from automatic cleanup when storage is low.",
   "room.settings.browserStorageBestEffort": "Your browser may remove these room records when storage is low.",
   "room.settings.browserStorageUnknown": "This browser’s protection against automatic cleanup could not be checked.",

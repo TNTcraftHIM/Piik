@@ -1837,21 +1837,25 @@ export class ChannelSession {
     return metrics;
   };
 
-  private async backupOwner(roomId: string) {
+  /** Who holds a room's backup. The site keeps a Hosted room's data whether or not the room is live and holds a
+   *  restore to the room's creator, so a restore reaches a Hosted room that is not live; a snapshot needs the live room. */
+  private async backupOwner(roomId: string, restoring = false) {
     const check = this.sessionContext(), state = this.view.state!, self = this.view.self!;
     const room = state.channel.rooms.find(room => room.id === roomId), delivery = room?.delivery;
-    if (!room?.available || !delivery) throw new Error("room_unavailable");
+    const hosted = state.channel.hostingMode === "hosted";
+    if (!room || !(room.available && delivery) && !(hosted && restoring)) throw new Error("room_unavailable");
     if (room.creatorId !== self.id) throw new Error("room_host_unavailable");
     const current = () => {
       check();
       const next = this.view.state?.channel.rooms.find(room => room.id === roomId)?.delivery;
-      if (next?.bindingId !== delivery.bindingId || next.hostSessionId !== delivery.hostSessionId) throw new Error("room_host_conflict");
+      if (next?.bindingId !== delivery?.bindingId || next?.hostSessionId !== delivery?.hostSessionId) throw new Error("room_host_conflict");
     };
-    if (state.channel.hostingMode === "hosted") {
+    if (hosted) {
       if (!this.credential) throw new Error("room_host_unavailable");
       const native = new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${this.credential}` });
       return { current, native: { snapshot: (signal?: AbortSignal) => native.snapshot(roomId, signal), restore: (blob: Blob) => native.restore(blob, roomId) } };
     }
+    if (!delivery) throw new Error("room_unavailable");
     const host = this.hosting.host(roomId, delivery.bindingId);
     if (host && delivery.hostSessionId === this.view.sessionId) return { current, snapshot: (signal?: AbortSignal) => host.snapshot(signal) };
     const app = this.app?.connected ? this.app : undefined;
@@ -1875,24 +1879,29 @@ export class ChannelSession {
   nativeRoomOpenFailure: ChannelActions["nativeRoomOpenFailure"] = async (roomId, operator, signal) => {
     const current = this.sessionContext();
     const { self, state } = this.view;
-    const eligible = () => this.view.state?.channel.rooms.some(room =>
-      room.id === roomId && can(room, "read") && !room.available && (operator === "domain" || room.creatorId === self?.id));
+    // The site answers its operator, and the creator of a room it hosts.
+    const eligible = () => {
+      const channel = this.view.state?.channel;
+      return channel?.rooms.some(room => room.id === roomId && can(room, "read") && !room.available
+        && (operator === "app" ? room.creatorId === self?.id
+          : can(channel, "manage_site") || channel.hostingMode === "hosted" && room.creatorId === self?.id));
+    };
     if (!eligible() || (operator === "app" && state?.channel.hostingMode === "hosted")) return;
     const app = this.app;
     const credential = this.credential;
-    const native = operator === "domain" && can(state?.channel, "manage_site") && credential
+    const native = operator === "domain" && credential
       ? new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${credential}` }, "/prototype/channel/hosting")
       : undefined;
     const description = operator === "app" && app?.connected ? await app.describeHosting(signal)
-      : await native?.describe(signal);
+      : await native?.describe(signal, roomId);
     current();
     if (signal.aborted || !eligible() || (operator === "app" && (app !== this.app || !app?.connected))
-      || (operator === "domain" && (credential !== this.credential || !can(this.view.state?.channel, "manage_site")))) return;
+      || (operator === "domain" && credential !== this.credential)) return;
     return description?.unavailable?.find(entry => entry.roomId === roomId)?.reason;
   };
 
   roomBackupAvailable = async (roomId: string): Promise<boolean> => {
-    try { await this.backupOwner(roomId); return true; } catch { return false; }
+    try { await this.backupOwner(roomId, true); return true; } catch { return false; }
   };
 
   private async writeRoomSnapshot(snapshot: BrowserRoomSnapshot, metadata: Exclude<BackupMetadata, { kind: "domain" }>, retained: RetainedFile[], check: () => void, signal: AbortSignal): Promise<Blob> {
@@ -2184,7 +2193,7 @@ export class ChannelSession {
     this.roomArchiveAction(roomId, () => this.restoreRoomArchive(archive, roomId, restoreAsCreator));
 
   private async restoreRoomArchive(archive: Blob, roomId: string | undefined, restoreAsCreator: RestoreAsCreator): Promise<RestoredRoom> {
-    const initial = this.sessionContext(), owner = roomId ? await this.backupOwner(roomId) : undefined;
+    const initial = this.sessionContext(), owner = roomId ? await this.backupOwner(roomId, true) : undefined;
     initial();
     if (this.view.state!.channel.hostingMode === "hosted" && !owner?.native) throw new Error("room_host_unavailable");
     if (roomId && owner?.native) {
@@ -2233,9 +2242,10 @@ export class ChannelSession {
       const check = this.sessionContext();
       const app = this.app?.connected ? this.app : undefined;
       const native = owner?.native ?? (!owner && app ? { restore: (blob: Blob) => app.restoreRoom(blob) } : undefined);
-      const previousDelivery = this.view.state?.channel.rooms.find(room => room.id === target)?.delivery;
-      const oldBinding = previousDelivery?.bindingId;
-      let expectedHost = owner?.native ? previousDelivery?.hostSessionId : this.view.sessionId;
+      const previous = this.view.state?.channel.rooms.find(room => room.id === target);
+      const oldBinding = previous?.delivery?.bindingId;
+      // A Hosted room that was not live has no host to hold the new binding to: the site is its only writer.
+      let expectedHost = owner?.native ? previous?.available ? previous.delivery?.hostSessionId : undefined : this.view.sessionId;
       check(); owner?.current();
       if (native) {
         // A portable import can acquire its App writer after switching to the archived identity.
@@ -2286,7 +2296,7 @@ export class ChannelSession {
       }
       await this.waitForState(() => {
         const room = this.view.state?.channel.rooms.find(room => room.id === target);
-        return !!room?.available && !!room.delivery && room.delivery.hostSessionId === expectedHost && room.delivery.bindingId !== oldBinding;
+        return !!room?.available && !!room.delivery && (!expectedHost || room.delivery.hostSessionId === expectedHost) && room.delivery.bindingId !== oldBinding;
       });
       check();
       this.browse(target);

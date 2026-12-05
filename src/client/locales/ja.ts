@@ -138,7 +138,6 @@ export const ja = {
   "room.action.remove": "一覧から削除",
   "room.settings.confirmDelete": "「{name}」とチャット履歴を削除しますか？ダウンロード済みファイルは保持されます。ホストがオフラインの場合は、一覧の項目だけを削除します。",
   "room.settings.confirmRemove": "「{name}」をこのサイトの部屋一覧から削除しますか？このサイトから部屋に入れなくなります。ホストが保存した部屋のデータは保持されます。",
-  "room.settings.recordsTitle": "記録とバックアップ",
   "room.backup.title": "ルームのバックアップ",
   "invite.room.title": "{name}に招待",
   "invite.room.confirmReset": "招待のリセットを確認",

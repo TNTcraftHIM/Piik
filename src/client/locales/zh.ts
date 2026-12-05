@@ -172,7 +172,6 @@ export const zh = {
   "room.action.remove": "从列表移除",
   "room.settings.confirmDelete": "删除“{name}”及其聊天记录？已下载的文件保留。若托管端已离线，则仅从列表中移除。",
   "room.settings.confirmRemove": "从本站房间目录中移除“{name}”？移除后无法从本站进入，房间数据仍保留在托管端。",
-  "room.settings.recordsTitle": "记录与备份",
   "room.settings.browserStoragePersistent": "浏览器已保护此房间的记录，存储空间不足时不会自动清理。",
   "room.settings.browserStorageBestEffort": "存储空间不足时，浏览器可能会清理此房间的记录。",
   "room.settings.browserStorageUnknown": "无法确认浏览器是否会在存储空间不足时保留此房间的记录。",
