@@ -61,6 +61,8 @@ export const roomSummarySchema = roomSchema.pick({ id: true, name: true, icon: t
 export const screenSourceSchema = z.object({ kind: shortWireKey, name: z.string().nullable() });
 export type ScreenSource = z.infer<typeof screenSourceSchema>;
 const viewSourceSchema = z.object({ kind: z.enum(["screen", "watch"]), id });
+export type ViewSource = z.infer<typeof viewSourceSchema>;
+export const viewSourceKey = ({ kind, id }: ViewSource) => `${kind}:${id}`;
 function readPredecessor(value: unknown) {
   if (!record(value) || !record(value.predecessor)) return value;
   const kind = value.predecessor.kind;
@@ -258,10 +260,11 @@ export type ChannelSnapshot = z.infer<typeof snapshotSchema>;
 export type ChannelPublication = z.infer<typeof publicationSchema>;
 export interface MessageReactions { revision: number; counts: Record<string, number> }
 export interface MessageReactionSnapshot extends MessageReactions { messageId: string; messageSeq: number }
-export interface PublicationReactionSnapshot extends MessageReactions { publicationId: string }
-export type ReactionTarget = { type: "message"; messageSeq: number; messageId: string } | { type: "publication"; publicationId: string } | { type: "person"; userId: string };
+export interface SourceReactionSnapshot extends MessageReactions { source: ViewSource }
+export type ReactionTarget = { type: "message"; messageSeq: number; messageId: string } | { type: "source"; source: ViewSource }
+  | { type: "person"; userId: string };
 export interface ReactionEvent { id: string; occurredAt: number; senderUserId: string; target: ReactionTarget; reaction: string }
-export type ReactionSnapshot = ({ type: "message" } & MessageReactionSnapshot) | ({ type: "publication" } & PublicationReactionSnapshot);
+export type ReactionSnapshot = ({ type: "message" } & MessageReactionSnapshot) | ({ type: "source" } & SourceReactionSnapshot);
 export type ChannelMessage = z.infer<typeof messageSchema> & { reactions?: MessageReactions };
 export type StoredMessage = ChannelMessage & { reactions: MessageReactions };
 export interface ChatOptions { mentions?: z.infer<typeof mentionSchema>[]; reply?: { seq: number; messageId: string; notify: boolean } }
@@ -358,7 +361,7 @@ export interface MessageEdit { messageSeq: number; messageId: string; text: stri
 export interface ConversationAddress { roomId: string; bindingId: string; sender: string; recipient: string; requestId: string }
 export type ConversationReply = ConversationAddress & { record:
   | { type: "reaction"; nonce: number; event: ReactionEvent | null; snapshot: ReactionSnapshot | null }
-  | { type: "interaction_ready"; serverTime: number; reactionIds: string[]; publicationReactions: PublicationReactionSnapshot[] }
+  | { type: "interaction_ready"; serverTime: number; reactionIds: string[]; sourceReactions: SourceReactionSnapshot[] }
   | { type: "confirmed"; message: StoredMessage; inserted: boolean }
   | { type: "live_message"; message: ChannelMessage }
   | ({ type: "message_edited" } & MessageEdit)

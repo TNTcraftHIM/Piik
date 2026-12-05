@@ -359,6 +359,17 @@ respectively; working-set drift prevents treating either as a fixed per-pair
 memory cost. These small-room controls support retaining established pairs,
 without setting an automatic growth or pressure threshold.
 
+### Physical confirmation notifications
+
+In a separate Core notification control with 32 Full sessions in a roomless
+lobby, confirming the ring's 32 pairs previously emitted 1,024 unchanged
+snapshots totalling 9,720,832 UTF-8 bytes. Reporting only actual peer-plan
+changes reduced that step to zero snapshots. Real SQLite room writers still
+received their inputs and advanced media plans. Their later room outputs can
+still notify an unchanged outside receiver; that separate cost remains open.
+This measured encoded control messages with simulated pair confirmations,
+not network throughput or device-side handshake cost.
+
 ### First frame on a cold and reused connection
 
 At `f28d8205`, a confirmed idle pair cut first picture from 1,235 to 1,048 ms

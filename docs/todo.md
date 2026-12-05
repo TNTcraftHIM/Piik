@@ -55,6 +55,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
+  Scope remaining room-output notifications to receivers whose visible state
+  or transport plans changed, while retaining requested replies and writer inputs.
 - [ ] **Automatic encoding under load.** Compare capture, encoder service and
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
@@ -135,8 +137,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   and source-setting operations. Review
   acquisition and release at the actual resource owner. Keep room-request
   coordination and uncertain outcomes separate from Stage-owned players.
-  Add reactions and on-screen chat to Watch tiles through the existing
-  interaction owners.
 - [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
   Dock entry after continuing, and system termination in the packaged App.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents

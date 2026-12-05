@@ -17,7 +17,7 @@ import { WatchPlayer } from "./watch-playback";
 import { canFollowInRoom, SourceFollowing } from "./source-following";
 import { Stage, captureSource, releasePreparedWatch, type BrowserPublication, type SourceSelection, type ScreenShare } from "./stage";
 import { HTMLVideoMedia, AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, needsPeerWatchProbe, probeWatchHls, waitForWatchMedia, type WatchMedia } from "./watch-media";
-import { can, watchMediaSource, type WatchActivity, type WatchPlayback, type WatchSource, type WatchMode, type WatchByteSource, type WatchFormat } from "./protocol";
+import { can, viewSourceKey, watchMediaSource, type ViewSource, type WatchActivity, type WatchPlayback, type WatchSource, type WatchMode, type WatchByteSource, type WatchFormat } from "./protocol";
 import { PRODUCT_VERSION } from "./product-version";
 import { candidateGeneration } from "../webrtc/linear-ice-candidate";
 import type { ReplayCandidates } from "./transport";
@@ -201,7 +201,7 @@ export class ChannelSession {
     videoCodecMode: "auto",
     encodingExecution: "auto",
     interactionsByRoom: new Map(),
-    publicationReactions: new Map(),
+    sourceReactions: new Map(),
     ...this.voicePreferences,
     voicePlaybackByUser: new Map(),
     listeningVolume: readRoomPreferences("voiceListeningVolume"),
@@ -521,7 +521,7 @@ export class ChannelSession {
     const target = event.contentTarget;
     const recipient = target ? "messageSeq" in target
       ? this.readers.get(roomId)?.history.messages?.find(message => message.seq === target.messageSeq && message.id === target.messageId)?.userId
-      : this.view.state?.publications.find(source => source.id === target.publicationId)?.userId
+      : this.reactionSource(target.source, roomId)?.userId
       : event.payload.targetPeerId ?? event.sender.peerId;
     if (event.sender.peerId === self || recipient === self) this.feedbackAudio.play("throw");
   }
@@ -664,7 +664,7 @@ export class ChannelSession {
         this.clearReadings();
         const removed = [...this.readers.keys()];
         this.readers.clear();
-        this.patch({ ...this.historyView(removed), readByRoom: {}, voicePlaybackByUser: new Map(), publicationReactions: new Map() });
+        this.patch({ ...this.historyView(removed), readByRoom: {}, voicePlaybackByUser: new Map(), sourceReactions: new Map() });
       }
       this.historyOwner = identityKey;
       this.patch({ sessionId: event.sessionId, self: event.selfProfile, profiles: new Map([[event.selfProfile.id, event.selfProfile]]), connection: "connected", error: null, siteURL: this.siteURL(event.state), forwardingLimit });
@@ -836,8 +836,10 @@ export class ChannelSession {
       siteURL: this.siteURL(state),
       voicePlaybackByUser: sameChannel ? new Map([...this.view.voicePlaybackByUser].filter(([id]) => state.users.some(user => user.id === id))) : new Map(),
       ...this.historyView(dropped),
-      publicationReactions: new Map([...this.view.publicationReactions].filter(([id]) => state.publications.some(publication => publication.id === id
-        && canRead(publication.roomId) && !freshBindings.has(publication.roomId)))),
+      sourceReactions: new Map([...this.view.sourceReactions].filter(([, { source }]) => {
+        const live = this.reactionSource(source, undefined, state);
+        return live && canRead(live.roomId) && !freshBindings.has(live.roomId);
+      })),
     });
     for (const [id, waiting] of this.following.waitingSources()) {
       const next = state.watchActivities.find(activity => activity.id === id);
@@ -1143,11 +1145,18 @@ export class ChannelSession {
     if (history.messages !== messages) this.patch(this.historyView([roomId]));
   }
 
-  private applyPublicationReactionSnapshot(roomId: string, snapshot: import("./protocol").PublicationReactionSnapshot): void {
-    if (!this.view.state?.publications.some(publication => publication.id === snapshot.publicationId && publication.roomId === roomId)) return;
-    const previous = this.view.publicationReactions.get(snapshot.publicationId);
+  private reactionSource(source: ViewSource, roomId?: string, state = this.view.state) {
+    const matches = (value: { id: string; roomId: string }) => value.id === source.id && (roomId === undefined || value.roomId === roomId);
+    return source.kind === "watch" ? state?.watchActivities.find(matches)
+      : state?.publications.find(publication => publication.kind === "screen" && matches(publication));
+  }
+
+  private applySourceReactionSnapshot(roomId: string, snapshot: import("./protocol").SourceReactionSnapshot): void {
+    if (!this.reactionSource(snapshot.source, roomId)) return;
+    const key = viewSourceKey(snapshot.source);
+    const previous = this.view.sourceReactions.get(key);
     if (previous && previous.revision >= snapshot.revision) return;
-    this.patch({ publicationReactions: new Map(this.view.publicationReactions).set(snapshot.publicationId, snapshot) });
+    this.patch({ sourceReactions: new Map(this.view.sourceReactions).set(key, snapshot) });
   }
 
   private applyHistory(roomId: string, history: RoomHistory, page: CompletedPage): void {
@@ -1187,7 +1196,7 @@ export class ChannelSession {
       interactionChanged: () => this.publishInteractions(),
       feedback: event => this.playFeedback(id, event),
       userName: userId => this.view.state?.users.find(user => user.id === userId)?.name ?? this.view.profiles.get(userId)?.name,
-      publicationReactions: snapshot => this.applyPublicationReactionSnapshot(id, snapshot),
+      sourceReactions: snapshot => this.applySourceReactionSnapshot(id, snapshot),
     });
     this.readers.set(id, reader);
     return reader;

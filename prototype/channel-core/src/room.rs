@@ -82,6 +82,7 @@ struct Watch {
     // The requested provider; `bytes` holds the root its branches grew from.
     // Changing this clears those branches or routes again in the same reconcile.
     byte_source: Option<crate::wire::WatchByteSource>,
+    reactions: crate::history::MessageReactions,
 }
 
 /// One room owns its policy, activities and logical flows. It neither owns
@@ -713,8 +714,8 @@ impl RoomRuntime {
             return Err("rate_limited");
         }
         match &target {
-            ReactionTarget::Publication { publication_id } => {
-                self.reaction_screen(*publication_id)?;
+            ReactionTarget::Source { source } => {
+                self.source_reaction_counts(*source)?;
             }
             ReactionTarget::Person { user_id }
                 if !endpoints.values().any(|endpoint| {
@@ -736,28 +737,32 @@ impl RoomRuntime {
         })
     }
 
-    fn reaction_screen(&self, id: Uuid) -> Result<&Publication, &'static str> {
-        self.publications
-            .get(&id)
-            .filter(|publication| publication.info.kind == Kind::Screen)
-            .ok_or("publication_unavailable")
+    fn source_reaction_counts(&self, source: ViewSource) -> Result<&crate::history::MessageReactions, &'static str> {
+        match source {
+            ViewSource::Screen(id) => self.publications.get(&id)
+                .filter(|publication| publication.info.kind == Kind::Screen)
+                .map(|publication| &publication.reactions)
+                .ok_or("publication_unavailable"),
+            ViewSource::Watch(id) => self.watch_activities.get(&id)
+                .map(|watch| &watch.reactions)
+                .ok_or("target_unavailable"),
+        }
     }
 
-    pub(crate) fn publication_reaction(
-        &self,
-        id: Uuid,
-    ) -> Result<crate::conversation::PublicationReactions, &'static str> {
-        let publication = self.reaction_screen(id)?;
-        Ok(crate::conversation::PublicationReactions {
-            publication_id: id,
-            reactions: publication.reactions.clone(),
+    pub(crate) fn source_reaction(&self, source: ViewSource) -> Result<crate::conversation::SourceReactions, &'static str> {
+        Ok(crate::conversation::SourceReactions {
+            source,
+            reactions: self.source_reaction_counts(source)?.clone(),
         })
     }
 
-    pub(crate) fn publication_reactions(&self) -> Vec<crate::conversation::PublicationReactions> {
+    pub(crate) fn source_reactions(&self) -> Vec<crate::conversation::SourceReactions> {
         self.publications
             .keys()
-            .filter_map(|id| self.publication_reaction(*id).ok())
+            .copied()
+            .map(ViewSource::Screen)
+            .chain(self.watch_activities.keys().copied().map(ViewSource::Watch))
+            .filter_map(|source| self.source_reaction(source).ok())
             .collect()
     }
 
@@ -766,16 +771,19 @@ impl RoomRuntime {
         session: Uuid,
         event: &crate::conversation::ReactionEvent,
     ) -> Result<Option<crate::conversation::ReactionSnapshot>, &'static str> {
-        use crate::conversation::{ReactionSnapshot, ReactionTarget, INTERACTION_INTERVAL_MS};
-        let snapshot = if let ReactionTarget::Publication { publication_id } = event.target {
-            let publication = self
-                .publications
-                .get_mut(&publication_id)
-                .ok_or("publication_unavailable")?;
-            publication.reactions.add(&event.reaction)?;
-            Some(ReactionSnapshot::Publication(
-                self.publication_reaction(publication_id)?,
-            ))
+        use crate::conversation::{ReactionSnapshot, ReactionTarget, SourceReactions, INTERACTION_INTERVAL_MS};
+        let snapshot = if let ReactionTarget::Source { source } = event.target {
+            let reactions = match source {
+                ViewSource::Screen(id) => self.publications.get_mut(&id)
+                    .filter(|publication| publication.info.kind == Kind::Screen)
+                    .map(|publication| &mut publication.reactions)
+                    .ok_or("publication_unavailable")?,
+                ViewSource::Watch(id) => self.watch_activities.get_mut(&id)
+                    .map(|watch| &mut watch.reactions)
+                    .ok_or("target_unavailable")?,
+            };
+            reactions.add(&event.reaction)?;
+            Some(ReactionSnapshot::Source(SourceReactions { source, reactions: reactions.clone() }))
         } else {
             None
         };
@@ -946,6 +954,7 @@ impl RoomRuntime {
                 source,
                 playback,
                 byte_source,
+                reactions: Default::default(),
             },
         );
         Ok(())

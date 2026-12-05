@@ -114,6 +114,7 @@ impl DiscoveryPlan {
         identity: &Identity,
         repairs: &mut Repairs,
         now: u64,
+        changed: &mut BTreeSet<Pair>,
         room: impl Fn(&str) -> Option<(&'a RoomProjection, BTreeSet<Uuid>)>,
     ) {
         for key @ (room_id, direct) in &self.advised {
@@ -169,7 +170,7 @@ impl DiscoveryPlan {
             choices.sort_by_key(|entry| entry.0);
             for (_, edge, index, prefix, to) in choices {
                 let prefix = path_segments(&prefix, to, &tails[index]);
-                if book.try_completion(&edge, &prefix, now) {
+                if book.try_completion(&edge, &prefix, now, changed) {
                     repair.trial = Some(edge);
                     repair.segments = prefix
                         .into_iter()
@@ -179,7 +180,7 @@ impl DiscoveryPlan {
                 }
             }
         }
-        book.finish_completions(&self.temporary);
+        book.finish_completions(&self.temporary, changed);
     }
 
     fn retain_direct(&mut self, discovery: &Discovery<'_>, pair: Pair, waiting: bool) {
@@ -657,7 +658,7 @@ impl Discovery<'_> {
     }
 }
 impl Channel {
-    pub(super) fn reconcile_transports(&mut self, endpoints: &BTreeMap<Uuid, Endpoint>, now: u64) {
+    pub(super) fn reconcile_transports(&mut self, endpoints: &BTreeMap<Uuid, Endpoint>, now: u64) -> BTreeSet<Pair> {
         let service = self.service_transit;
         let discovery = Discovery {
             identity: &self.identity,
@@ -757,7 +758,7 @@ impl Channel {
             .values()
             .filter(|room| room.is_bound())
             .filter_map(|room| room.projection());
-        self.transports.reconcile_with_standby(
+        let mut changed = self.transports.reconcile_with_standby(
             bound_projections
                 .clone()
                 .flat_map(|projection| projection.flows.iter().cloned()),
@@ -768,7 +769,7 @@ impl Channel {
             &self.transports.recovering_pairs(&self.identity),
             now,
         );
-        plan.finish_repairs(&mut self.transports, &self.identity, &mut self.repairs, now, |id| {
+        plan.finish_repairs(&mut self.transports, &self.identity, &mut self.repairs, now, &mut changed, |id| {
             let room = self.remote.get(id)?;
             Some((
                 room.projection()?,
@@ -779,10 +780,11 @@ impl Channel {
             if self.transports.pending(&direct) && !self.transports.has_pair(missing.endpoints) {
                 let confirmed = self.transports.confirmed_pairs(&self.identity).collect();
                 if segments.is_subset(&confirmed) {
-                    self.transports.try_completion(&missing, &segments, now);
+                    self.transports.try_completion(&missing, &segments, now, &mut changed);
                 }
             }
         }
+        changed
     }
 }
 

@@ -1132,7 +1132,7 @@ async function countedRoomReactions(roomId) {
     await until("source reaction uses the same available cooldown", () => evaluate(1,
       `${hook}.snapshot().interactionsByRoom.get(${JSON.stringify(roomId)})?.getSnapshot().coolingDown === false`), Boolean);
     await browser(1, "click", '.c3-message-reaction-menu:popover-open button[aria-label="Toss poop"]');
-    const sourceCount = index => evaluate(index, `${hook}.snapshot().publicationReactions.get(${JSON.stringify(publication)})?.counts.poop ?? 0`);
+    const sourceCount = index => evaluate(index, `${hook}.snapshot().sourceReactions.get(${JSON.stringify(`screen:${publication}`)})?.counts.poop ?? 0`);
     await until("owner and Viewer receive the same confirmed publication count", () => Promise.all([0, 1].map(sourceCount)),
       values => values.every(value => value === 1));
     await browser(1, "reload");

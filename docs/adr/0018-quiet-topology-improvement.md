@@ -23,8 +23,8 @@ yet.
 
 1. **Stage 0 is offline.** Use the local diagnostics a person exports by
    choice, and replay the planner's decisions on those traces. A live report
-   every second is not a free prerequisite: today every reported state change
-   sends a full snapshot to every session, a report would give the room
+   every second is not a free prerequisite: room state updates can send full
+   snapshots across the site, a report would give the room
    authority private path facts, and Native lacks several of the counters. A
    live fact is added only when a concrete decision needs it.
 2. **A move is decided by comparison, not by a threshold.** A candidate is

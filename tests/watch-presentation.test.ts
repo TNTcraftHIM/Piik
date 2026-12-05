@@ -606,7 +606,7 @@ describe("Webpage watch presentation", () => {
     const offline = { ...source, browserSource: true, available: false };
     expect(render(offline)).toMatch(/<button[^>]*aria-label="Watch"[^>]*disabled/);
     for (const owned of [true, false]) {
-      const label = owned ? t("en", "screen.stopSharing", { title: source.title }) : "Leave watch together";
+      const label = t("en", owned ? "screen.stopSharing" : "screen.stopWatching", { title: source.title });
       const action = (state: Partial<WatchStageSource>) => render({ ...offline, owned, subscribed: !owned, ...state })
         .match(new RegExp('<button[^>]*aria-label="' + label + '"[^>]*>'))?.[0];
       expect(action({})).toBeDefined();
@@ -615,6 +615,8 @@ describe("Webpage watch presentation", () => {
       expect(action(owned ? { stopPending: true } : { leaving: true })).toContain("disabled");
       expect(action({ pending: true })).not.toContain("disabled");
     }
+    expect(render({ ...source, subscribed: true, reactions: { revision: 1, counts: { heart: 2 } } }))
+      .toContain('aria-label="React to this picture"');
     const program = render({ ...source, onAppWatch: undefined, originalPageAvailable: false });
     expect(program).not.toContain("Connect Piik App");
     expect(program).not.toContain('aria-label="Open webpage and select video"');

@@ -1230,7 +1230,8 @@ mod tests {
     }
 
     #[test]
-    fn counted_reactions_commit_after_storage_and_follow_each_publication_lifetime() {
+    fn counted_reactions_commit_once_and_follow_each_live_source_lifetime() {
+        use crate::wire::ViewSource;
         use crate::conversation::{
             ConversationAddress, ConversationCommand, ConversationRecord, ConversationRequest,
             ConversationResult, ConversationWork, ReactionSnapshot, ReactionTarget, ConversationPacket,
@@ -1348,14 +1349,14 @@ mod tests {
                 .content()
                 .clone()
         };
-        let target = ReactionTarget::Publication { publication_id: a };
+        let target = ReactionTarget::Source { source: ViewSource::Screen(a) };
         assert!(matches!(
             send(&mut host, 1, target.clone(), "poop", 1000, true),
             ConversationRecord::Error { .. }
         ));
         assert!(host
             .room
-            .publication_reaction(a)
+            .source_reaction(ViewSource::Screen(a))
             .unwrap()
             .reactions
             .counts
@@ -1371,13 +1372,13 @@ mod tests {
         let other = send(
             &mut host,
             2,
-            ReactionTarget::Publication { publication_id: b },
+            ReactionTarget::Source { source: ViewSource::Screen(b) },
             "poop",
             1800,
             false,
         );
         assert!(
-            matches!(other, ConversationRecord::Reaction { snapshot: Some(ReactionSnapshot::Publication(ref value)), .. } if value.publication_id==b&&value.reactions.counts["poop"]==1)
+            matches!(other, ConversationRecord::Reaction { snapshot: Some(ReactionSnapshot::Source(ref value)), .. } if value.source == ViewSource::Screen(b)&&value.reactions.counts["poop"]==1)
         );
         for (index, reaction) in INTERACTION_REACTIONS.iter().enumerate() {
             let nonce = index as u64 + 3;
@@ -1394,7 +1395,7 @@ mod tests {
         }
         assert_eq!(
             host.room
-                .publication_reaction(a)
+                .source_reaction(ViewSource::Screen(a))
                 .unwrap()
                 .reactions
                 .counts
@@ -1402,7 +1403,7 @@ mod tests {
             16
         );
         assert_eq!(
-            host.room.publication_reaction(a).unwrap().reactions.counts["poop"],
+            host.room.source_reaction(ViewSource::Screen(a)).unwrap().reactions.counts["poop"],
             2
         );
         host.room.set_paused(first, a, true).unwrap();
@@ -1419,7 +1420,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             host.room
-                .publication_reaction(a)
+                .source_reaction(ViewSource::Screen(a))
                 .unwrap()
                 .reactions
                 .revision,
@@ -1445,7 +1446,7 @@ mod tests {
         ));
         assert_eq!(
             host.room
-                .publication_reaction(b)
+                .source_reaction(ViewSource::Screen(b))
                 .unwrap()
                 .reactions
                 .revision,
@@ -1455,7 +1456,7 @@ mod tests {
         assert!(
             matches!(send(&mut host, 20, target, "poop", 16800, false), ConversationRecord::Error { ref code } if code=="publication_unavailable")
         );
-        assert_eq!(host.room.publication_reactions().len(), 1);
+        assert_eq!(host.room.source_reactions().len(), 1);
         let fresh = Uuid::new_v4();
         host.room
             .publish(
@@ -1470,11 +1471,47 @@ mod tests {
             .unwrap();
         assert!(host
             .room
-            .publication_reaction(fresh)
+            .source_reaction(ViewSource::Screen(fresh))
             .unwrap()
             .reactions
             .counts
             .is_empty());
+
+        // A synchronized Watch and a screen can use the same opaque ID.
+        let watch = ReactionTarget::Source { source: ViewSource::Watch(b) };
+        assert!(matches!(send(&mut host, 21, watch.clone(), "heart", 17600, false),
+            ConversationRecord::Error { ref code } if code == "target_unavailable"));
+        host.room.start_watch(sharer, second, b, None,
+            crate::wire::WatchSource::Media { url: "https://video.example/fixture.mp4".into() },
+            crate::wire::WatchPlayback { timeline: crate::wire::WatchTimeline::Media,
+                position: 0.0, paused: true, rate: 1.0, anchor_time: 0 },
+            None, &BTreeMap::new(), None).unwrap();
+        let accepted = send(&mut host, 21, watch.clone(), "heart", 17600, false);
+        assert!(matches!(accepted, ConversationRecord::Reaction {
+            snapshot: Some(ReactionSnapshot::Source(ref value)), ..
+        } if value.source == ViewSource::Watch(b) && value.reactions.counts["heart"] == 1));
+        assert!(accepted.broadcast().is_some());
+        let retried = send(&mut host, 21, watch.clone(), "heart", 17601, false);
+        assert!(matches!(retried, ConversationRecord::Reaction {
+            event: None, snapshot: Some(ReactionSnapshot::Source(ref value)), ..
+        } if value.reactions.revision == 1));
+        assert!(retried.broadcast().is_none());
+        let ready = ConversationRequest {
+            address: ConversationAddress {
+                room_id: "room".into(), binding_id: binding, sender: local, recipient: local,
+                request_id: "ready".into(),
+            },
+            command: ConversationCommand::InteractionReady,
+        };
+        let ready = host.prepare_peer(&ConversationPacket::from_message(&ready).unwrap(), 17602).unwrap();
+        assert!(matches!(ready.work,
+            Ok(ConversationWork::Immediate(ConversationRecord::InteractionReady { ref source_reactions, .. }))
+            if source_reactions.iter().any(|value| value.source == ViewSource::Watch(b) && value.reactions.counts["heart"] == 1)));
+        assert_eq!(host.room.source_reaction(ViewSource::Screen(b)).unwrap().reactions.revision, 1);
+        host.room.stop_watch(sharer, second, b).unwrap();
+        assert!(host.room.source_reaction(ViewSource::Watch(b)).is_err());
+        assert!(matches!(send(&mut host, 22, watch, "heart", 18400, false),
+            ConversationRecord::Error { ref code } if code == "target_unavailable"));
     }
 
     #[test]
@@ -1809,7 +1846,7 @@ impl RoomHost {
                             .iter()
                             .map(|id| (*id).into())
                             .collect(),
-                        publication_reactions: self.room.publication_reactions(),
+                        source_reactions: self.room.source_reactions(),
                     })
                 }),
             ConversationCommand::React {
@@ -1854,8 +1891,8 @@ impl RoomHost {
                     }));
                 }
                 let snapshot = match target {
-                    ReactionTarget::Publication { publication_id } if repeated => Some(
-                        ReactionSnapshot::Publication(self.room.publication_reaction(publication_id)?),
+                    ReactionTarget::Source { source } if repeated => Some(
+                        ReactionSnapshot::Source(self.room.source_reaction(source)?),
                     ),
                     _ => None,
                 };

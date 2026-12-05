@@ -18,6 +18,12 @@ optional danmaku overlay. Media generations, pause, source replacement and
 route changes do not reset it. Confirmed chat comes from the room's
 [confirmed history](./channel-storage-and-identity.md#confirmed-history).
 
+Screens and synchronized watches share the same live-source reaction contract
+and controls. Each source owns its counts until it ends. Their browser picture
+surfaces use the room's existing chat overlay; pausing a watch leaves newly
+received room messages visible, while hiding or retiring the surface releases
+its overlay presentation.
+
 - Reaction names are registered identifiers. A page ignores an unsupported
   effect after validation rather than failing the signaling session, following
   the command/response distinction in

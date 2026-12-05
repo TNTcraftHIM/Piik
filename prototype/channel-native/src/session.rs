@@ -2693,7 +2693,8 @@ impl Session {
         let result = LocalAnswer::new(result, false);
         live.room.rooms.reserve(&id, creator);
         let target = id.clone();
-        live.room.rooms.post(&id, true, false, move |host| {
+        // The directory already committed removal. A rejected startup registration may retire this slot.
+        live.room.rooms.post(&id, true, true, move |host| {
             let removed = (|| -> Result<()> {
                 if let Some(room) = host {
                     if room.creator_id() != creator {

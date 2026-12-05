@@ -24,7 +24,7 @@ test("the Browser room host fans out Core-selected reactions and suppresses an a
   const sent: ConversationPacket[] = [];
   const event = { id: "event", occurredAt: 1000, senderUserId: "user", reaction: "heart", target: { type: "message" as const, messageSeq: 1, messageId: "message" } };
   const snapshot = { type: "message" as const, messageId: "message", messageSeq: 1, revision: 1, counts: { heart: 1 } };
-  let record: ConversationReply["record"] = { type: "interaction_ready", serverTime: 1000, reactionIds: ["heart"], publicationReactions: [] };
+  let record: ConversationReply["record"] = { type: "interaction_ready", serverTime: 1000, reactionIds: ["heart"], sourceReactions: [] };
   let broadcast: ConversationReply["record"] | null = null;
   const host = { broadcastRecipients: vi.fn(async () => ["second", "third"]),
     dispatchPeer: vi.fn(async (packet: ConversationPacket) => {
