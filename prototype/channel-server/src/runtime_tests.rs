@@ -67,6 +67,15 @@ impl Endpoint {
         }).collect()
     }
 
+    async fn until_request(&mut self, request: &str) -> Vec<Value> {
+        let mut events = Vec::new();
+        while !events.iter().any(|event: &Value| event["requestId"] == request) {
+            let batch = tokio::time::timeout(Duration::from_secs(5), self.events.recv()).await.unwrap().unwrap();
+            events.extend(batch.decode(&mut self.images).into_iter().map(|event| serde_json::to_value(event).unwrap()));
+        }
+        events
+    }
+
     fn drain(&mut self) -> Vec<Value> {
         self.take_events().into_iter()
             .map(|event| serde_json::to_value(event).unwrap())
@@ -1134,7 +1143,7 @@ async fn start_server(
         folder,
         Router::new(),
         udp,
-        None,
+        Default::default(),
         async {
             let _ = stopped.await;
         },
@@ -1180,7 +1189,7 @@ async fn wildcard_listeners_host_native_rooms_and_retire_on_stop() {
             folder.path().to_owned(),
             Router::new(),
             udp,
-            None,
+            Default::default(),
             async {
                 let _ = stopped.await;
             },
@@ -3853,10 +3862,11 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
         let HostCommand::Open(open) = commands.try_recv().expect("handed off before delivery") else {
             panic!("expected room open");
         };
-        let path = folder.path().join(format!("{}.sqlite", open.room.id));
-        let room = HostedRoom::create(&path, open.room.into_policy(open.creator_id).unwrap()).unwrap();
-        assert!(open.result.send(Ok(room.summary())).is_err());
-        owner.drain();
+        let id = open.room.id;
+        assert!(open.result.send(Err("room_busy".into())).is_ok());
+        let events = owner.until_request("create").await;
+        assert!(events.iter().any(|event| event["type"] == "state"
+            && !event["state"]["channel"]["managedRoomIds"].as_array().is_some_and(|ids| ids.contains(&json!(id)))));
     }
     {
         let room_id = "offline-delete";
@@ -3870,11 +3880,15 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
         let mut deleting = Box::pin(delete_room(&domain, owner.id, request, room_id.into()));
         assert!(deleting.as_mut().now_or_never().is_none());
         drop(deleting);
-        let HostCommand::DeleteRetired { id, creator, .. } = commands.try_recv().expect("deletion handed off before delivery") else {
+        let HostCommand::DeleteRetired { id, creator, result } = commands.recv().await.expect("deletion handed off before delivery") else {
             panic!("expected data retirement");
         };
         assert_eq!((id.as_str(), creator), (room_id, owner.user));
-        owner.drain();
+        result.send(true).unwrap();
+        let events = owner.until_request("delete").await;
+        assert!(events.iter().any(|event| event["result"] == json!({"type":"deleted", "dataRemoved":true})));
+        let saved = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
+        assert!(serde_json::to_value(saved).unwrap()["state"].get("pendingRoomDeletions").is_none());
     }
     for (outcome, correlated) in [
         ("room_busy", true), ("room_created_connection_failed", true), ("room_creation_unconfirmed", true), ("success", true),

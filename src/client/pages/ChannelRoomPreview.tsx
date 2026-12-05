@@ -47,7 +47,7 @@ function sampleWatch(mode: string): WatchActivity | null {
   if (mode === "off") return null;
   const live = mode.startsWith("live-"), owner = mode.includes("owner") || mode === "live-ended";
   const native = mode.startsWith("native-"), website = native || mode === "website-failed";
-  return { id: "sample-watch", roomId: "friday", viewerSessionIds: [],
+  return { id: "sample-watch", roomId: "friday", viewers: [],
     userId: owner ? "sample-ada" : "sample-bo", sessionId: owner ? "sample-ada-session" : "sample-bo-session",
     source: website ? { kind: "website", url: "https://video.example/watch/evening?private=not-in-title" }
       : { kind: "media", url: live ? "https://media.example/live.m3u8?private=not-in-title" : "https://media.example/evening.mp4?private=not-in-title" },
@@ -378,7 +378,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     pairs: omitSamplePicture && sampleStage.peerId ? [{ id: "sample-pair", peerId: sampleStage.peerId, canReceiveVideoLayers: false, rooms: ["friday"],
       outgoing: [], incoming: [{ id: selectedSample?.flowId ?? "sample-flow", publicationId: samplePictureId, selected: true,
         inputFlowId: query.has("udp-preparing") || hasSamplePeer && picturePeer !== "sharer" ? "forwarded-input" : null }] }] : sample.channel.state!.pairs,
-    watchActivities: watchActivity ? [{ ...watchActivity, viewerSessionIds: watchViewerSessionIds, ...(forwarding ? { byteSource: { sessionId: "sample-ada-session", resourceId: "sample-resource", format: "file" as const } } : {}) }] : [],
+    watchActivities: watchActivity ? [{ ...watchActivity, viewers: watchViewerSessionIds.map(sessionId => ({ sessionId, state: "joined" as const })), ...(forwarding ? { byteSource: { sessionId: "sample-ada-session", resourceId: "sample-resource", format: "file" as const } } : {}) }] : [],
     watchSubscriptions: watchActivity && watchMode !== "available" ? [{ id: watchActivity.id, mode: receiveMode }] : [],
     watchBytes: peerWait && watchActivity ? [{ roomId: watchActivity.roomId, activityId: watchActivity.id, upstream: null, downstream: [], receiving: true,
       source: { sessionId: "sample-ada-session", resourceId: "sample-resource", format: "file" as const } }] : [],
@@ -422,7 +422,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     : [{ id: "sample-video", pageURL: url, title: "An evening with friends", url: null, duration: 6127 },
       ...(query.has("many-videos") ? [{ id: "sample-trailer", pageURL: url, title: "Coming next week", url: null, duration: 32 }] : [])];
   const commitPageSelection = (roomId: string, activityId?: string, mediaUrl?: string) => {
-    if (!activityId) setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewerSessionIds: [], source: { kind: "website", url: pageSample!.url, ...(mediaUrl ? { mediaUrl } : {}) },
+    if (!activityId) setWatchActivity({ id: `sample-watch-${crypto.randomUUID()}`, roomId, viewers: [], source: { kind: "website", url: pageSample!.url, ...(mediaUrl ? { mediaUrl } : {}) },
       userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 42, paused: true, rate: 1, anchorTime: 0 } });
     setWatchMode(activityId ? "native-viewer" : "native-owner"); setPageSample(undefined);
   };
@@ -473,7 +473,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       publishedPreview.current = { activityId: id, media: pending.media };
       samplePreview.current = undefined;
       setWatchMode("owner");
-      setWatchActivity({ id, roomId, viewerSessionIds: [], source: { kind: "website", url: pageSample.url, mediaUrl: pending.mediaUrl },
+      setWatchActivity({ id, roomId, viewers: [], source: { kind: "website", url: pageSample.url, mediaUrl: pending.mediaUrl },
         userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media", position: media.presentation?.kind === "video" ? media.presentation.element.currentTime : 0, paused: true, rate: 1, anchorTime: 0 } });
       setPageSample(undefined);
     },
@@ -570,7 +570,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       }
       if (target.kind === "screen") setStopped(previous => new Set(previous).add(target.id));
       const id = target.kind === "add" ? target.id : `sample-watch-${crypto.randomUUID()}`;
-      setWatchMode("owner"); setWatchActivity({ id, roomId, viewerSessionIds: [], source: { kind: "media", url },
+      setWatchMode("owner"); setWatchActivity({ id, roomId, viewers: [], source: { kind: "media", url },
         userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 0 } });
       return "started";
     },

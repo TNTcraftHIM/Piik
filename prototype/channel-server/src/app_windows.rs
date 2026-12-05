@@ -37,7 +37,11 @@ use tao::{
 };
 use tokio::sync::oneshot;
 use webview2_com::{
-    ContainsFullScreenElementChangedEventHandler, WindowCloseRequestedEventHandler,
+    Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    },
+    ContainsFullScreenElementChangedEventHandler, ProcessFailedEventHandler, WindowCloseRequestedEventHandler,
 };
 use wry::{
     NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
@@ -181,6 +185,50 @@ fn disable_drag_regions(view: &WebView) {
         }
     }
 }
+
+fn process_ended_view(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> bool {
+    matches!(
+        kind,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+            | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+    )
+}
+
+fn on_process_exit(view: &WebView, ended: impl Fn() + 'static) -> Result<()> {
+    unsafe {
+        view.webview().add_ProcessFailed(
+            &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                    args.ProcessFailedKind(&mut kind)?;
+                    if process_ended_view(kind) {
+                        ended();
+                    }
+                }
+                Ok(())
+            })),
+            &mut Default::default(),
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn whole_webview_process_exits_retire_the_view() {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    assert!(process_ended_view(COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED));
+    assert!(process_ended_view(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED));
+    for kind in [
+        COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
+    ] {
+        assert!(!process_ended_view(kind));
+    }
+}
+
 #[derive(Clone)]
 enum ServiceEvent {
     #[cfg(test)]

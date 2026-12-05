@@ -142,6 +142,7 @@ fn domain_reads_each_known_command_kind() {
         Command::SetWatchByteSource { .. } => json!({
             "type":"set_watch_byte_source","roomId":room,"id":resource,"byteSource":byte_source,
         }),
+        Command::ReportWatchViewing { .. } => json!({"type":"report_watch_viewing","roomId":room,"id":resource,"mode":"direct","state":"preparing"}),
         Command::JoinWatch { .. } => json!({"type":"join_watch","roomId":room,"id":resource,"mode":"direct"}),
         Command::StopWatch { .. } => json!({"type":"stop_watch","roomId":room,"id":resource}),
         Command::Publish { .. } => json!({

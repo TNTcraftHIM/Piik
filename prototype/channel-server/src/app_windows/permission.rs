@@ -332,6 +332,7 @@ impl Prompt {
             "language": language.code(),
         });
         let quitting = matches!(&request, Action::Quit(_));
+        let failures = events.clone();
         let webview = WebViewBuilder::new_with_web_context(context)
             .with_focused(false)
             .with_browser_accelerator_keys(false)
@@ -358,6 +359,9 @@ impl Prompt {
                 let _ = events.send_event(event);
             })
             .build(&window)?;
+        super::on_process_exit(&webview, move || {
+            let _ = failures.send_event(ServiceEvent::PermissionDecision(id, Decision::Deny));
+        })?;
         super::disable_drag_regions(&webview);
         webview.load_html(
             &DOCUMENT

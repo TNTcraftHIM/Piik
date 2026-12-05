@@ -98,12 +98,14 @@ pub struct Desktop(
 pub struct Source(Arc<SourceHandle>);
 struct SourceHandle {
     desktop: Desktop,
+    /// This registration alone. A retained picture is registered again under the same video.
+    key: Uuid,
     video: Uuid,
     publication: Uuid,
 }
 impl Drop for SourceHandle {
     fn drop(&mut self) {
-        self.desktop.0.lock().unwrap().close(self.video);
+        self.desktop.0.lock().unwrap().close(self.key);
     }
 }
 
@@ -221,7 +223,7 @@ impl Desktop {
         #[cfg(all(feature = "capture", target_os = "linux"))]
         let shortcut = self.1.view();
         ensure!(
-            !executor.sources.contains_key(&video),
+            !executor.sources.values().any(|source| source.video == video),
             "input_source_already_active"
         );
         let controllers = if let Some(previous) = previous {
@@ -257,9 +259,11 @@ impl Desktop {
             view.stop_shortcut = shortcut.key;
             view.stop_shortcut_label = Some(shortcut.label);
         });
+        let key = Uuid::new_v4();
         executor.sources.insert(
-            video,
+            key,
             SourceState {
+                video,
                 publication,
                 target,
                 endpoint: Endpoint::default(),
@@ -278,6 +282,7 @@ impl Desktop {
         Ok((
             Source(Arc::new(SourceHandle {
                 desktop: self.clone(),
+                key,
                 video,
                 publication,
             })),
@@ -332,14 +337,14 @@ impl Desktop {
         }
         let mut executor = self.0.lock().unwrap();
         executor.retry_releases();
-        if let Some(video) = executor.owner {
-            let _ = executor.with_source(video, None, |e, source| {
+        if let Some(key) = executor.owner {
+            let _ = executor.with_source(key, None, |e, source| {
                 for c in source.controllers.values_mut() {
                     if c.pad.as_mut().is_some_and(|pad| pad.error().is_some()) {
                         c.fail_pad();
                     }
                 }
-                e.observe(video, source);
+                e.observe(key, source);
                 Ok(())
             });
         }
@@ -423,27 +428,27 @@ impl Source {
             .0
             .lock()
             .unwrap()
-            .with_source(self.0.video, None, action)
+            .with_source(self.0.key, None, action)
     }
     pub(crate) fn reply_dequeued(&self) {
         let mut executor = self.0.desktop.0.lock().unwrap();
-        let video = self.0.video;
-        if executor.sources.get(&video).is_some_and(|source| {
+        let key = self.0.key;
+        if executor.sources.get(&key).is_some_and(|source| {
             source.controllers.values().any(|controller| controller.reply_pending)
         }) {
-            let _ = executor.with_source(video, None, |_, _| Ok(()));
+            let _ = executor.with_source(key, None, |_, _| Ok(()));
         }
     }
 
     pub fn close(&self) {
-        self.0.desktop.0.lock().unwrap().close(self.0.video);
+        self.0.desktop.0.lock().unwrap().close(self.0.key);
     }
 
     /// Capture ended; its authenticated registration may still serve a replacement.
     pub fn retire_capture(&self) {
-        let video = self.0.video;
+        let key = self.0.key;
         let _ = self.run(|executor, source| {
-            executor.retire_capture(video, source);
+            executor.retire_capture(key, source);
             Ok(())
         });
     }
@@ -455,13 +460,13 @@ impl Source {
             Availability::Active
         };
         let mut executor = self.0.desktop.0.lock().unwrap();
-        let Some(current) = executor.sources.get(&self.0.video) else {
+        let Some(current) = executor.sources.get(&self.0.key) else {
             return;
         };
         if current.availability == next || current.availability == Availability::Retired {
             return;
         }
-        let _ = executor.with_source(self.0.video, None, |executor, source| {
+        let _ = executor.with_source(self.0.key, None, |executor, source| {
             source.availability = next;
             if paused {
                 source.cancel_permission();
@@ -479,7 +484,7 @@ impl Source {
     ) -> Result<(Source, mpsc::Receiver<Reply>, watch::Receiver<SourceView>)> {
         self.0
             .desktop
-            .source_replacing(self.0.publication, video, target, Some(self.0.video))
+            .source_replacing(self.0.publication, video, target, Some(self.0.key))
     }
 
     #[cfg(test)]
@@ -562,7 +567,7 @@ impl Source {
             .lock()
             .unwrap()
             .sources
-            .get(&self.0.video)
+            .get(&self.0.key)
             .is_some_and(|source| matches!(source.endpoint, Endpoint::Portal(_)))
     }
 
@@ -660,7 +665,7 @@ impl Source {
     }
 
     pub fn decide(&self, controller: Uuid, intent: Uuid, allow: bool) -> Result<()> {
-        let video = self.0.video;
+        let key = self.0.key;
         self.run(|e, source| {
             ensure!(
                 source
@@ -675,7 +680,7 @@ impl Source {
                 if !source.simultaneous {
                     e.revoke_all(source);
                 }
-                e.grant(video, source, &mut c)
+                e.grant(key, source, &mut c)
             } else {
                 if !allow {
                     e.release(source, &mut c);
@@ -688,12 +693,12 @@ impl Source {
     }
 
     pub fn receive(&self, controller: Uuid, flow: Uuid, data: &str) -> Result<()> {
-        let video = self.0.video;
+        let key = self.0.key;
         let mut executor = self.0.desktop.0.lock().unwrap();
         let command = {
             let source = executor
                 .sources
-                .get_mut(&video)
+                .get_mut(&key)
                 .ok_or_else(|| anyhow!("input_source_retired"))?;
             let Some(c) = source
                 .controllers
@@ -716,9 +721,9 @@ impl Source {
             Command::Sync => Some((controller, None)),
             _ => None,
         };
-        executor.with_source(video, response, |e, source| {
+        executor.with_source(key, response, |e, source| {
             let mut c = source.controllers.remove(&controller).unwrap();
-            let result = e.command(video, source, &mut c, command);
+            let result = e.command(key, source, &mut c, command);
             source.controllers.insert(controller, c);
             result
         })
@@ -845,6 +850,7 @@ enum Availability {
 }
 
 struct SourceState {
+    video: Uuid,
     publication: Uuid,
     target: Target,
     endpoint: Endpoint,
@@ -971,42 +977,42 @@ impl Executor {
     }
     fn with_source(
         &mut self,
-        video: Uuid,
+        key: Uuid,
         response: Option<(Uuid, Option<Uuid>)>,
         action: impl FnOnce(&mut Self, &mut SourceState) -> Result<()>,
     ) -> Result<()> {
         let mut source = self
             .sources
-            .remove(&video)
+            .remove(&key)
             .ok_or_else(|| anyhow!("input_source_retired"))?;
         let result = action(self, &mut source);
         self.emit(&mut source, response);
-        if self.owner == Some(video) && !source.controllers.values().any(|c| c.grant.is_some()) {
+        if self.owner == Some(key) && !source.controllers.values().any(|c| c.grant.is_some()) {
             self.owner = None;
         }
-        self.sources.insert(video, source);
+        self.sources.insert(key, source);
         result
     }
 
-    fn close(&mut self, video: Uuid) {
-        if self.retire_source(video).is_some() {
+    fn close(&mut self, key: Uuid) {
+        if self.retire_source(key).is_some() {
             self.tick_wake.notify_one();
         }
     }
 
-    fn retire_source(&mut self, video: Uuid) -> Option<SourceState> {
-        let mut source = self.sources.remove(&video)?;
-        self.retire_capture(video, &mut source);
+    fn retire_source(&mut self, key: Uuid) -> Option<SourceState> {
+        let mut source = self.sources.remove(&key)?;
+        self.retire_capture(key, &mut source);
         self.emit(&mut source, None);
         Some(source)
     }
 
-    fn retire_capture(&mut self, video: Uuid, source: &mut SourceState) {
+    fn retire_capture(&mut self, key: Uuid, source: &mut SourceState) {
         source.cancel_permission();
         source.availability = Availability::Retired;
         self.revoke_all(source);
         source.endpoint = Endpoint::default();
-        if self.owner == Some(video) {
+        if self.owner == Some(key) {
             self.owner = None;
         }
     }
@@ -1058,7 +1064,7 @@ impl Executor {
         }
     }
 
-    fn observe(&mut self, video: Uuid, source: &mut SourceState) {
+    fn observe(&mut self, key: Uuid, source: &mut SourceState) {
         match source.endpoint.observe(self.sink.as_mut(), &source.target) {
             TargetState::Ready(_) => {
                 for c in source.controllers.values_mut() {
@@ -1079,16 +1085,16 @@ impl Executor {
                     source.controllers.insert(id, c);
                 }
             }
-            TargetState::Lost => self.retire_capture(video, source),
+            TargetState::Lost => self.retire_capture(key, source),
         }
     }
 
-    fn grant(&mut self, video: Uuid, source: &mut SourceState, c: &mut Controller) -> Result<()> {
+    fn grant(&mut self, key: Uuid, source: &mut SourceState, c: &mut Controller) -> Result<()> {
         ensure!(
             source.availability == Availability::Active && source.mode != Mode::Off,
             "input_source_unavailable"
         );
-        if self.owner.is_some_and(|owner| owner != video)
+        if self.owner.is_some_and(|owner| owner != key)
             || (!source.simultaneous
                 && source
                     .controllers
@@ -1103,13 +1109,13 @@ impl Executor {
         getrandom::fill(&mut token).map_err(|_| anyhow!("input_random_unavailable"))?;
         c.grant = Some(token.iter().map(|byte| format!("{byte:02x}")).collect());
         c.reason = None;
-        self.owner = Some(video);
+        self.owner = Some(key);
         match source.endpoint.observe(self.sink.as_mut(), &source.target) {
             TargetState::Ready(_) => c.suspended = false,
             TargetState::Suspended => c.suspended = true,
             TargetState::Lost => {
                 self.release(source, c);
-                self.retire_capture(video, source);
+                self.retire_capture(key, source);
             }
         }
         Ok(())
@@ -1117,7 +1123,7 @@ impl Executor {
 
     fn command(
         &mut self,
-        video: Uuid,
+        key: Uuid,
         source: &mut SourceState,
         c: &mut Controller,
         command: Command,
@@ -1140,7 +1146,7 @@ impl Executor {
                 c.intent = Some(intent);
                 match source.mode {
                     Mode::Ask => {}
-                    Mode::Room => self.grant(video, source, c)?,
+                    Mode::Room => self.grant(key, source, c)?,
                     Mode::Password => {
                         let now = Instant::now();
                         let digest: [u8; 32] =
@@ -1154,7 +1160,7 @@ impl Executor {
                         if c.reason.is_some() {
                             c.intent = None;
                         } else {
-                            self.grant(video, source, c)?;
+                            self.grant(key, source, c)?;
                         }
                     }
                     Mode::Off => {}
@@ -1198,7 +1204,7 @@ impl Executor {
                     }
                     TargetState::Lost => {
                         self.release(source, c);
-                        self.retire_capture(video, source);
+                        self.retire_capture(key, source);
                         return Ok(());
                     }
                 };

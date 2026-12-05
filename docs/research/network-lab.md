@@ -351,6 +351,14 @@ and about 15,100 UDP payload bytes/s. These used local signaling, no business
 payload and same-host ICE; mobile cost and public NAT success need those
 networks.
 
+In a separate four-endpoint ring, one extra confirmed idle pair exchanged
+50 UDP packets and 3,924 payload bytes in 30 seconds with Chrome 156, and
+24 packets and 2,136 bytes with Native. Counts include both directions.
+Removing that pair reduced process-tree private commit by 676 KiB and 152 KiB
+respectively; working-set drift prevents treating either as a fixed per-pair
+memory cost. These small-room controls support retaining established pairs,
+without setting an automatic growth or pressure threshold.
+
 ### First frame on a cold and reused connection
 
 At `f28d8205`, a confirmed idle pair cut first picture from 1,235 to 1,048 ms

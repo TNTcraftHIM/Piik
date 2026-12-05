@@ -960,6 +960,7 @@ impl RoomRuntime {
             Command::SetWatchByteSource {
                 id, byte_source, ..
             } => self.set_watch_byte_source(member, session, id, byte_source, endpoints)?,
+            Command::ReportWatchViewing { id, mode, state, .. } => self.report_watch_viewing(member, session, id, mode, state)?,
             Command::JoinWatch { id, mode, .. } => self.join_watch(member, session, id, mode)?,
             Command::StopWatch { id, successor_screen_id, .. } => {
                 if let Some(next) = successor_screen_id {

@@ -481,3 +481,48 @@ fn text_participant_can_read_without_spending_a_peer_slot() {
     let after_direct_failure = net.state(text).pairs.len();
     assert_eq!([lobby, browsing, during_screen, after_direct_failure], [0; 4]);
 }
+
+#[test]
+fn confirmed_business_chord_reuses_only_its_transport_after_last_use() {
+    use piik_channel_core::host::{TransitMode, TransitPolicy};
+    let mut net = RoomNetwork::new();
+    net.authority.set_transit_policy(TransitPolicy {
+        screen: TransitMode::Off, voice: TransitMode::Auto, files: TransitMode::Required,
+    });
+    let mut endpoints = ["one", "two", "three", "four"].map(|name| {
+        let socket = Uuid::new_v4();
+        let session = join(&mut net, socket, name);
+        (socket, session)
+    });
+    endpoints.sort_by_key(|entry| entry.1);
+    for i in 0..endpoints.len() {
+        confirm(&mut net, [endpoints[i], endpoints[(i + 1) % endpoints.len()]]);
+    }
+    let [(owner, source), (viewer, recipient)] = [endpoints[1], endpoints[3]];
+    assert!(pair(&net, owner, recipient).is_none(), "a lobby chord must not be dialed");
+    let room = net.create(owner, RoomAccess::Public, false);
+    read_room(&mut net, viewer, &room, true);
+    let first = screen(&mut net, owner, &room);
+    subscribe(&mut net, viewer, first, true);
+    let physical = confirm(&mut net, [(owner, source), (viewer, recipient)]);
+    let (first_pair, first_flow) = screen_input(&net, viewer, source, first).unwrap();
+    assert_eq!(first_pair, physical);
+    command(&mut net, viewer, json!({"type":"flow_state","pairId":physical,"flowId":first_flow.id,"state":"decoded"}));
+    command(&mut net, owner, json!({"type":"unpublish","publicationId":first}));
+    read_room(&mut net, viewer, &room, false);
+    for (socket, peer) in [(owner, recipient), (viewer, source)] {
+        let retained = pair(&net, socket, peer).expect("the confirmed redundant chord survives the last business grant");
+        assert_eq!(retained.id, physical);
+        assert!(retained.rooms.is_empty() && retained.incoming.is_empty() && retained.outgoing.is_empty());
+    }
+    assert!(pair(&net, endpoints[0].0, endpoints[2].1).is_none(), "retention must not dial a missing peer");
+    read_room(&mut net, viewer, &room, true);
+    let second = screen(&mut net, owner, &room);
+    subscribe(&mut net, viewer, second, true);
+    let (second_pair, second_flow) = screen_input(&net, viewer, source, second).unwrap();
+    assert_eq!(second_pair, physical);
+    assert_ne!(first_flow.id, second_flow.id);
+    command(&mut net, viewer, json!({"type":"flow_state","pairId":physical,"flowId":second_flow.id,"state":"decoded"}));
+    command(&mut net, viewer, json!({"type":"leave"}));
+    assert!(pair(&net, owner, recipient).is_none());
+}

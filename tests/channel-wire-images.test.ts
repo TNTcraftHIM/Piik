@@ -136,7 +136,7 @@ it("ignores extra members in watch state while validating known values", () => {
     predecessor: { kind: "screen", id: "screen" },
     source: { kind: "media", url: "https://video.test/watch" },
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 0 },
-    viewerSessionIds: [], byteSource: source,
+    viewers: [], byteSource: source,
   };
   const subscription = { id: activity.id, mode: "peer" };
   const plan = { roomId: "room", activityId: crypto.randomUUID(), source, upstream: null, downstream: [], receiving: false };

@@ -147,7 +147,7 @@ export interface AudiencePerson {
   avatar?: string;
   state: ParticipantViewing | "notWatching";
 }
-export type ParticipantViewing = "preparing" | "active" | "failed" | "joined";
+export type ParticipantViewing = WatchActivity["viewers"][number]["state"];
 export interface ParticipantActivity {
   sharing: boolean;
   viewing?: ParticipantViewing;
@@ -174,12 +174,18 @@ function screenAudienceViewing(state: string): ParticipantViewing {
   return Object.hasOwn(viewingAppearance, state) ? state as ParticipantViewing : "joined";
 }
 
-function watchViewerState(watch: WatchActivity, sessionId: string, local?: LocalWatchPresentation): ParticipantViewing {
-  const player = sessionId === local?.sessionId ? local.watchPlayers.get(watch.id) : undefined;
-  if (player?.error) return "failed";
-  if (player?.blocked) return "joined";
-  if (player?.waitingForPicture) return "preparing";
-  return player?.hasUsablePicture ? "active" : "joined";
+export function playerViewing(player: Pick<WatchPlayer, "blocked" | "waitingForPicture" | "hasUsablePicture" | "error">): ParticipantViewing {
+  if (player.error) return "failed";
+  if (player.blocked) return "joined";
+  if (player.waitingForPicture) return "preparing";
+  return player.hasUsablePicture ? "active" : "joined";
+}
+
+function watchViewers(watch: WatchActivity, local?: LocalWatchPresentation) {
+  return watch.viewers.map(viewer => {
+    const player = viewer.sessionId === local?.sessionId ? local.watchPlayers.get(watch.id) : undefined;
+    return player ? { ...viewer, state: playerViewing(player) } : viewer;
+  });
 }
 
 function takesViewingPriority(next: ParticipantViewing, current?: ParticipantViewing): boolean {
@@ -205,8 +211,10 @@ export function roomSessionViewing(screens: readonly ChannelPublication[], watch
     if (takesViewingPriority(viewing, result)) result = viewing;
   }
   for (const watch of watches) {
-    if (watch.sessionId === sessionId || !watch.viewerSessionIds.includes(sessionId)) continue;
-    const status = watchViewerState(watch, sessionId, local);
+    if (watch.sessionId === sessionId) continue;
+    const viewer = watchViewers(watch, local).find(value => value.sessionId === sessionId);
+    if (!viewer) continue;
+    const status = viewer.state;
     if (takesViewingPriority(status, result)) result = status;
   }
   return result;
@@ -267,7 +275,7 @@ function roomActivities(state: ChannelSnapshot, roomId: string, local?: LocalWat
   for (const watch of state.watchActivities) {
     if (watch.roomId !== roomId) continue;
     person(watch.userId).sharing = true;
-    view(watch, watch.viewerSessionIds.map(sessionId => ({ sessionId, state: watchViewerState(watch, sessionId, local) })));
+    view(watch, watchViewers(watch, local));
   }
   for (const file of state.channel.rooms.find(room => room.id === roomId)?.fileActivity ?? []) {
     if (!file.sending && !file.receiving) continue;
@@ -305,9 +313,8 @@ function sourceAudience(state: ChannelSnapshot, source: { roomId: string; userId
   return people;
 }
 
-/** Only the local endpoint can add playback evidence to the room's watch membership. */
 export function watchAudience(state: ChannelSnapshot, activity: WatchActivity, profiles: ReadonlyMap<string, ChannelUser> = new Map(), local?: LocalWatchPresentation) {
-  return sourceAudience(state, activity, activity.viewerSessionIds.map(sessionId => ({ sessionId, state: watchViewerState(activity, sessionId, local) })), profiles);
+  return sourceAudience(state, activity, watchViewers(activity, local), profiles);
 }
 
 export function screenAudience(state: ChannelSnapshot, publication: ChannelPublication, profiles: ReadonlyMap<string, ChannelUser> = new Map(),

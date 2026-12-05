@@ -328,14 +328,12 @@ async fn publish(
     };
     if previous.as_deref() != address.origin() {
         if let Some(retired) = &previous {
-            let hosts: Vec<_> = {
-                let mut registry = app.registry.lock().await;
-                let keys: Vec<_> = registry.hosts.keys()
-                    .filter(|(site, id, _)| site == retired && *id == domain.identity().0)
-                    .cloned().collect();
-                keys.into_iter().map(|key| registry.hosts.remove(&key).unwrap()).collect()
-            };
-            stop_hosts(hosts).await;
+            let channel = domain.identity().0;
+            let hosts = app.registry.lock().await
+                .stop_matching_hosts(|(site, id, _)| site == retired && *id == channel);
+            for (key, task) in hosts {
+                app.join_host(&key, task).await;
+            }
         }
     }
     // A check that finds the same address answering or not changes no line in the terminal.

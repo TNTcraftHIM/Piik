@@ -793,7 +793,14 @@ async fn stopped_udp_reader_fails_its_pairs_and_a_successor_receives() -> Result
         let (peer, mut peer_events) = endpoint(&remote, Uuid::new_v4()).await?;
         let (send, receive) = open(&successor, &peer, &mut peer_events).await?;
         exchange(&receive, &send, "successor receives through replacement reader").await?;
+        // The replacement reads the service's socket for every pair, as the first reader did.
+        let (later, _events) = endpoint(&runtime, Uuid::new_v4()).await?;
         successor.close().await?;
+        peer.close().await?;
+        let (peer, mut peer_events) = endpoint(&remote, Uuid::new_v4()).await?;
+        let (send, receive) = open(&later, &peer, &mut peer_events).await?;
+        exchange(&receive, &send, "a later pair receives after the successor closed").await?;
+        later.close().await?;
         peer.close().await?;
         runtime.close().await;
         remote.close().await;

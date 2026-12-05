@@ -119,7 +119,7 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
     let url = format!("https://example.test/{}", "x".repeat(piik_channel_core::wire::WATCH_URL_BYTES));
     projection["watchActivities"] = json!([{
         "id":Uuid::new_v4(),"roomId":room_id,"userId":advertised.creator_id,"sessionId":session,
-        "source":{"kind":"media","url":url},"viewerSessionIds":[],
+        "source":{"kind":"media","url":url},"viewers":[],
         "playback":{"timeline":"media","position":0,"paused":false,"rate":17,"anchorTime":100}
     }]);
     site.command(connection, json!({"type":"host_output","roomId":room_id,"output":output}));

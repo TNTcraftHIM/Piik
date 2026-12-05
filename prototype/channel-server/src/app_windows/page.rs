@@ -24,12 +24,10 @@ use webview2_com::{
     Microsoft::Web::WebView2::Win32::{
         ICoreWebView2Deferral, ICoreWebView2Environment, ICoreWebView2NewWindowRequestedEventArgs,
         ICoreWebView2PermissionRequestedEventArgs3, ICoreWebView2_2,
-        COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PROCESS_FAILED_KIND,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PERMISSION_STATE_DENY,
     },
     ContentLoadingEventHandler, ExecuteScriptCompletedHandler, NewWindowRequestedEventHandler,
-    PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    PermissionRequestedEventHandler,
     WindowCloseRequestedEventHandler,
 };
 use windows_core::{HSTRING, Interface, PWSTR};
@@ -1237,14 +1235,6 @@ fn allows_page_navigation(url: &str) -> bool {
     url == "about:blank" || page::valid_url(url)
 }
 
-fn process_ended_view(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> bool {
-    matches!(
-        kind,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
-            | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
-    )
-}
-
 fn page_view(
     builder: WebViewBuilder<'_>,
     key: Uuid,
@@ -1326,20 +1316,10 @@ fn page_view(
             })),
             &mut Default::default(),
         )?;
-        view.webview().add_ProcessFailed(
-            &ProcessFailedEventHandler::create(Box::new(move |_, args| {
-                if let Some(args) = args {
-                    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-                    args.ProcessFailedKind(&mut kind)?;
-                    if process_ended_view(kind) {
-                        let _ = failures.send_event(ServiceEvent::PageProcessExited(key));
-                    }
-                }
-                Ok(())
-            })),
-            &mut Default::default(),
-        )?;
     }
+    super::on_process_exit(&view, move || {
+        let _ = failures.send_event(ServiceEvent::PageProcessExited(key));
+    })?;
     Ok(PageView {
         popups,
         caption,
@@ -1374,22 +1354,6 @@ fn login_popup_can_start_blank_and_navigate_to_https() {
     assert!(allows_page_navigation("https://login.example/"));
     assert!(!allows_page_navigation("about:settings"));
     assert!(!page::valid_url("about:blank"));
-}
-
-#[cfg(test)]
-#[test]
-fn whole_webview_process_exits_retire_the_view() {
-    use webview2_com::Microsoft::Web::WebView2::Win32::*;
-    assert!(process_ended_view(COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED));
-    assert!(process_ended_view(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED));
-    for kind in [
-        COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
-    ] {
-        assert!(!process_ended_view(kind));
-    }
 }
 
 #[cfg(test)]

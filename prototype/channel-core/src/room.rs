@@ -39,7 +39,7 @@ struct Activity {
     handoffs: Vec<SourceHandoff>,
     reading: bool,
     file_observation: Option<FileObservation>,
-    watch_subscriptions: BTreeMap<Uuid, crate::wire::WatchMode>,
+    watch_subscriptions: BTreeMap<Uuid, (crate::wire::WatchMode, crate::wire::WatchViewing)>,
     watching: BTreeMap<Uuid, Option<Uuid>>,
     voice: Option<VoiceInfo>,
     relay_capacity: Option<u32>,
@@ -337,7 +337,7 @@ impl RoomRuntime {
                 .map(|a| {
                     a.watch_subscriptions
                         .iter()
-                        .map(|(id, mode)| crate::wire::WatchSubscription {
+                        .map(|(id, (mode, _))| crate::wire::WatchSubscription {
                             id: *id,
                             mode: *mode,
                         })
@@ -392,15 +392,12 @@ impl RoomRuntime {
                     source: activity.source.clone(),
                     playback: activity.playback.clone(),
                     byte_source: activity.byte_source.clone(),
-                    viewer_session_ids: views
+                    viewers: views
                         .iter()
-                        .filter_map(|(session, view)| {
-                            (view.reads()
-                                && view
-                                    .watch_subscriptions
-                                    .iter()
-                                    .any(|subscription| subscription.id == *id))
-                            .then_some(*session)
+                        .filter(|(_, view)| view.reads())
+                        .filter_map(|(session, _)| {
+                            let (_, state) = self.activity.get(session)?.watch_subscriptions.get(id)?;
+                            Some(crate::wire::WatchViewer { session_id: *session, state: *state })
                         })
                         .collect(),
                 })
@@ -1042,7 +1039,7 @@ impl RoomRuntime {
     }
     fn watch_receivers(activities: &BTreeMap<Uuid, Activity>, id: Uuid) -> impl Iterator<Item = Uuid> + '_ {
         activities.iter().filter_map(move |(session, activity)| {
-            (activity.watch_subscriptions.get(&id) == Some(&crate::wire::WatchMode::Peer))
+            activity.watch_subscriptions.get(&id).is_some_and(|(mode, _)| *mode == crate::wire::WatchMode::Peer)
                 .then_some(*session)
         })
     }
@@ -1074,6 +1071,16 @@ impl RoomRuntime {
             })
             .collect()
     }
+    pub(crate) fn report_watch_viewing(&mut self, member: Member, session: Uuid, id: Uuid,
+        mode: crate::wire::WatchMode, state: crate::wire::WatchViewing) -> Result<(), &'static str> {
+        self.authorize(member, RoomPermission::Read)?;
+        let (_, observed) = self.activity.get_mut(&session)
+            .and_then(|activity| activity.watch_subscriptions.get_mut(&id))
+            .filter(|(current, _)| *current == mode)
+            .ok_or("watch_unavailable")?;
+        *observed = state;
+        Ok(())
+    }
     pub(crate) fn join_watch(
         &mut self,
         member: Member,
@@ -1089,7 +1096,11 @@ impl RoomRuntime {
                     .entry(session)
                     .or_default()
                     .watch_subscriptions
-                    .insert(id, mode);
+                    .entry(id)
+                    .and_modify(|subscription| {
+                        if subscription.0 != mode { *subscription = (mode, crate::wire::WatchViewing::Joined); }
+                    })
+                    .or_insert((mode, crate::wire::WatchViewing::Joined));
             }
         } else if let Some(activity) = self.activity.get_mut(&session) {
             activity.watch_subscriptions.remove(&id);
@@ -1495,7 +1506,7 @@ impl RoomRuntime {
             if !peers.contains(session) {
                 activity.voice = None;
                 activity.watching.clear();
-                activity.watch_subscriptions.retain(|_, mode| *mode != crate::wire::WatchMode::Peer);
+                activity.watch_subscriptions.retain(|_, (mode, _)| *mode != crate::wire::WatchMode::Peer);
             }
             if !endpoints
                 .get(session)
@@ -1946,11 +1957,11 @@ mod tests {
         room.reconcile_with_pairs(&endpoints, 3, &pairs);
         assert!(room.watch_byte_plans(id(3)).is_empty());
         assert_eq!(
-            room.activity[&id(2)].watch_subscriptions[&id(10)],
+            room.activity[&id(2)].watch_subscriptions[&id(10)].0,
             WatchMode::Direct
         );
         assert_eq!(
-            room.activity[&id(3)].watch_subscriptions[&id(10)],
+            room.activity[&id(3)].watch_subscriptions[&id(10)].0,
             WatchMode::Peer
         );
         room.set_watch_byte_source(
@@ -2745,7 +2756,7 @@ mod tests {
         assert_eq!(room.watch_owner(id(40)), Some(id(3)));
         let snapshot = room.snapshot(viewer, id(4)).unwrap();
         assert_eq!(snapshot.watch_activities.iter().find(|w| w.id == id(41)).unwrap().predecessor, Some(ViewSource::Watch(id(40))));
-        assert!(snapshot.watch_activities.iter().find(|w| w.id == id(41)).unwrap().viewer_session_ids.is_empty());
+        assert!(snapshot.watch_activities.iter().find(|w| w.id == id(41)).unwrap().viewers.is_empty());
         assert!(start(&mut room, id(2), id(42), Some(id(41)), Some(id(40))).is_err());
         room.handoff(ViewSource::Watch(id(40)), ViewSource::Screen(id(20)));
         let snapshot = room.snapshot(viewer, id(4)).unwrap();

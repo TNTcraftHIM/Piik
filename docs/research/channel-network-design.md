@@ -216,8 +216,9 @@ Only the sharer changes common play, pause, position and speed. Viewers own thei
 local sound and viewing participation. Room access and session retirement govern
 the activity, and room history does not persist live playback.
 The room derives the audience from joined watch subscriptions across all delivery
-modes. Participant lists and audience counts express that intent, independently
-of peer paths or decoded-frame readiness; multiple endpoints display one person.
+modes. The audience count shows how many people joined. Each subscribed endpoint
+reports the observed player state to the room. The participant list, couch and
+source audience show the best observed state across each person's endpoints.
 
 The sharer's anchor records position $p_0$ in seconds, domain time $t_0$ in
 milliseconds, playback rate $v$ and whether playback is advancing ($b=1$)

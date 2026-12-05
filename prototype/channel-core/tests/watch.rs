@@ -138,10 +138,10 @@ fn watch_confirmations_late_join_and_owner_control_do_not_create_media() {
             && pair.incoming.is_empty()
             && pair.outgoing.is_empty()));
         assert!(state.publications.is_empty());
-        assert_eq!(state.watch_activities[0].viewer_session_ids.len(), 1);
+        assert_eq!(state.watch_activities[0].viewers.len(), 1);
         assert!(!state.watch_activities[0]
-            .viewer_session_ids
-            .contains(&state.watch_activities[0].session_id));
+            .viewers
+            .iter().any(|viewer| viewer.session_id == state.watch_activities[0].session_id));
         assert_eq!(state.channel.rooms[0].participant_session_ids.len(), 2);
     }
     net.command(
@@ -150,7 +150,7 @@ fn watch_confirmations_late_join_and_owner_control_do_not_create_media() {
     );
     assert!(net.state(owner).watch_subscriptions.is_empty());
     assert!(net.state(owner).watch_activities[0]
-        .viewer_session_ids
+        .viewers
         .is_empty());
     assert_eq!(
         net.state(owner).channel.rooms[0]
@@ -405,7 +405,7 @@ fn initial_watch_bytes_validate_before_replacing_the_activity_and_subscriptions(
     net.deliver(effects);
     let before = net.state(viewer);
     let owner_session = before.watch_activities[0].session_id;
-    let foreign_session = before.watch_activities[0].viewer_session_ids[0];
+    let foreign_session = before.watch_activities[0].viewers[0].session_id;
     let activities = serde_json::to_value(&before.watch_activities).unwrap();
     let subscriptions = before.watch_subscriptions.clone();
     let mut replacement = start(&room, next);
@@ -437,7 +437,7 @@ fn initial_watch_bytes_validate_before_replacing_the_activity_and_subscriptions(
             initial_bytes
         );
         assert!(state.watch_subscriptions.is_empty());
-        assert!(state.watch_activities[0].viewer_session_ids.is_empty());
+        assert!(state.watch_activities[0].viewers.is_empty());
     }
 }
 
@@ -566,7 +566,7 @@ fn watch_byte_source_and_mode_cross_the_real_room_projection() {
     );
     // A signaling interruption keeps the admitted source and existing range lease.
     let before = net.state(viewer).clone();
-    let viewer_session = before.watch_activities[0].viewer_session_ids[0];
+    let viewer_session = before.watch_activities[0].viewers[0].session_id;
     let source = before.watch_activities[0].byte_source.clone();
     let peers = |state: &piik_channel_core::wire::Snapshot| {
         state
@@ -827,12 +827,23 @@ fn watch_audience_projects_all_modes_and_sessions_without_peer_demand() {
             json!({"type":"join_watch","roomId":room,"id":activity,"mode":mode}),
         );
     }
+    use piik_channel_core::wire::WatchViewing;
+    let report = |mode: &str, state: &str| json!({"type":"report_watch_viewing","roomId":room,"id":activity,"mode":mode,"state":state});
+    let observed = |net: &RoomNetwork| net.state(owner).watch_activities[0].viewers.iter()
+        .find(|viewer| viewer.session_id == other_session).unwrap().state;
+    assert_eq!(observed(&net), WatchViewing::Joined);
+    net.command(other, report("direct", "active"));
+    assert_eq!(observed(&net), WatchViewing::Joined);
+    for (state, expected) in [("preparing", WatchViewing::Preparing), ("active", WatchViewing::Active), ("failed", WatchViewing::Failed)] {
+        net.command(other, report("peer", state));
+        assert_eq!(observed(&net), expected);
+    }
     for connection in [owner, viewer, other, other_page] {
         let state = net.state(connection);
-        let audience = &state.watch_activities[0].viewer_session_ids;
+        let audience = &state.watch_activities[0].viewers;
         assert_eq!(audience.len(), 3);
         assert!(
-            audience.contains(&other_session) && audience.contains(&other_page_session),
+            audience.iter().any(|viewer| viewer.session_id == other_session) && audience.iter().any(|viewer| viewer.session_id == other_page_session),
             "same user's endpoints remain separate wire facts"
         );
         assert_eq!(state.channel.rooms[0].participant_session_ids.len(), 4);
@@ -850,7 +861,7 @@ fn watch_audience_projects_all_modes_and_sessions_without_peer_demand() {
     );
     assert_eq!(
         net.state(owner).watch_activities[0]
-            .viewer_session_ids
+            .viewers
             .len(),
         3,
         "mode changes do not duplicate participation"
@@ -859,25 +870,25 @@ fn watch_audience_projects_all_modes_and_sessions_without_peer_demand() {
     net.deliver(effects);
     assert!(
         net.state(owner).watch_activities[0]
-            .viewer_session_ids
-            .contains(&other_session),
+            .viewers
+            .iter().any(|viewer| viewer.session_id == other_session),
         "temporary signaling loss keeps existing participation"
     );
     let effects = net.authority.expire(30_000);
     net.deliver(effects);
     assert!(!net.state(owner).watch_activities[0]
-        .viewer_session_ids
-        .contains(&other_session));
+        .viewers
+        .iter().any(|viewer| viewer.session_id == other_session));
     assert!(net.state(owner).watch_activities[0]
-        .viewer_session_ids
-        .contains(&other_page_session));
+        .viewers
+        .iter().any(|viewer| viewer.session_id == other_page_session));
     net.command(
         other_page,
         json!({"type":"join_watch","roomId":room,"id":activity,"mode":null}),
     );
     assert_eq!(
         net.state(owner).watch_activities[0]
-            .viewer_session_ids
+            .viewers
             .len(),
         1
     );
@@ -908,7 +919,7 @@ fn watch_audience_is_room_private_and_revoke_removes_viewer_only() {
         viewer,
         json!({"type":"join_watch","roomId":private,"id":activity,"mode":"direct"}),
     );
-    let viewer_session = net.state(owner).watch_activities[0].viewer_session_ids[0];
+    let viewer_session = net.state(owner).watch_activities[0].viewers[0].session_id;
     let viewer_user = net
         .state(owner)
         .sessions
@@ -922,7 +933,7 @@ fn watch_audience_is_room_private_and_revoke_removes_viewer_only() {
     );
     assert!(net.state(viewer).watch_activities.is_empty());
     assert!(net.state(owner).watch_activities[0]
-        .viewer_session_ids
+        .viewers
         .is_empty());
     assert_eq!(net.state(owner).watch_activities[0].id, activity);
     assert_eq!(
@@ -1042,7 +1053,7 @@ fn resumed_viewer_follows_retired_source() {
     let screen = Uuid::new_v4();
     net.command(owner, start(&room, old));
     net.command(viewer, json!({"type":"join_watch","roomId":room,"id":old,"mode":"direct"}));
-    let session = net.state(owner).watch_activities[0].viewer_session_ids[0];
+    let session = net.state(owner).watch_activities[0].viewers[0].session_id;
     let effects = net.authority.disconnect(viewer, 1000);
     net.deliver(effects);
     net.command(owner,json!({"type":"publish","publication":{"id":screen,"roomId":room,"kind":"screen","source":{"kind":"screen","name":"Desktop"}}}));

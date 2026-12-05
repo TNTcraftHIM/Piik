@@ -27,9 +27,9 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Automatic capacity and connection-pool growth.** Implement the accepted
   sender-load estimate, real-demand admission while capacity is unknown and
   cross-room ownership. Keep personal per-kind
-  forwarding limits distinct from rate estimates. Make eligible spare pairs
-  grow gradually and retain their existing connection identity; actual business
-  demand and repairs take priority. Verify resource cost and retirement rather
+  forwarding limits distinct from rate estimates. Extend confirmed-pair reuse
+  with gradual idle growth; actual business demand and repairs take priority.
+  Verify resource cost and retirement rather
   than treating a slower build rate as a steady-state resource bound.
   Validate the proposed incumbent-quality observations against delivered media;
   correlated trouble is not proof of sender exhaustion. Account for local UDP
@@ -135,8 +135,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   and source-setting operations. Review
   acquisition and release at the actual resource owner. Keep room-request
   coordination and uncertain outcomes separate from Stage-owned players.
-  Finish consistent confirmation controls. Add reactions and on-screen
-  chat to Watch tiles through the existing interaction owners.
+  Add reactions and on-screen chat to Watch tiles through the existing
+  interaction owners.
 - [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
   Dock entry after continuing, and system termination in the packaged App.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
