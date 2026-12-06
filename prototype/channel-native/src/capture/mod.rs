@@ -281,11 +281,65 @@ pub enum VideoCodec {
     Vp8,
     #[cfg(all(windows, feature = "capture"))]
     Av1,
+    #[cfg(all(windows, feature = "capture"))]
+    Hevc { main_tier_ceiling: u8 },
 }
+#[cfg(all(windows, feature = "capture"))]
+// ITU-T H.265 Annex A, Tables A.8 and A.9: Main tier, Main profile.
+// (level_idc, MaxLumaPs, MaxLumaSr, MaxBR in kbit/s).
+const HEVC_LEVEL_LIMITS: &[(u8, u64, u64, u32)] = &[
+    (30, 36_864, 552_960, 128), (60, 122_880, 3_686_400, 1_500),
+    (63, 245_760, 7_372_800, 3_000), (90, 552_960, 16_588_800, 6_000),
+    (93, 983_040, 33_177_600, 10_000), (120, 2_228_224, 66_846_720, 12_000),
+    (123, 2_228_224, 133_693_440, 20_000), (150, 8_912_896, 267_386_880, 25_000),
+    (153, 8_912_896, 534_773_760, 40_000), (156, 8_912_896, 1_069_547_520, 60_000),
+    (180, 35_651_584, 1_069_547_520, 60_000), (183, 35_651_584, 2_139_095_040, 120_000),
+    (186, 35_651_584, 4_278_190_080, 240_000),
+];
+#[cfg(all(windows, feature = "capture"))]
+fn hevc_max_bitrate(level: u8) -> Option<u32> {
+    HEVC_LEVEL_LIMITS.iter().find(|row| row.0 == level).map(|row| row.3 * 1000)
+}
+#[cfg(all(windows, feature = "capture"))]
+fn hevc_level(settings: Settings, ceiling: u8) -> Option<u8> {
+    let area = u64::from(settings.width) * u64::from(settings.height);
+    let edge = u64::from(settings.width.max(settings.height));
+    HEVC_LEVEL_LIMITS.iter().find_map(|&(id, picture, rate, kbps)| {
+        (id <= ceiling && area <= picture && edge * edge <= 8 * picture
+            && area * u64::from(settings.fps) <= rate && settings.bitrate <= kbps * 1000)
+            .then_some(id)
+    })
+}
+
+#[cfg(all(windows, feature = "capture"))]
+pub(crate) fn hevc_worker_codec(codec: VideoCodec, source: Settings) -> VideoCodec {
+    match codec {
+        VideoCodec::Hevc { main_tier_ceiling } => VideoCodec::Hevc {
+            main_tier_ceiling: hevc_level(source, main_tier_ceiling).unwrap_or(main_tier_ceiling),
+        },
+        other => other,
+    }
+}
+
+#[cfg(all(test, windows, feature = "capture"))]
+#[test]
+fn hevc_worker_level_covers_later_source_grants() {
+    let source = Settings {
+        width: 1920, height: 1080, fps: 30, bitrate: 15_000_000,
+        degradation_preference: DegradationPreference::Balanced,
+    };
+    let codec = hevc_worker_codec(VideoCodec::Hevc { main_tier_ceiling: 123 }, source);
+    let VideoCodec::Hevc { main_tier_ceiling } = codec else { unreachable!() };
+    assert_eq!(main_tier_ceiling, 123);
+    assert_eq!(hevc_level(Settings { bitrate: 5_000_000, ..source }, main_tier_ceiling), Some(120));
+    assert_eq!(hevc_level(source, main_tier_ceiling), Some(123));
+    assert_eq!(hevc_level(Settings { bitrate: 21_000_000, ..source }, main_tier_ceiling), None);
+}
+
 impl VideoCodec {
     pub const fn supported(self) -> bool {
         #[cfg(all(windows, feature = "capture"))]
-        if matches!(self, Self::Av1) {return false;} // Only an adapter-bound enumeration may nominate AV1.
+        if matches!(self, Self::Av1 | Self::Hevc { .. }) {return false;} // Hardware-only codecs require adapter-bound enumeration.
         cfg!(feature = "capture")
             && (matches!(self, Self::H264)
                 || cfg!(any(target_os = "windows", target_os = "android")))

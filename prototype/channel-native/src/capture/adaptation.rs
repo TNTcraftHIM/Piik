@@ -337,7 +337,7 @@ impl QualityPolicy {
         if let (Some(high), Some(low)) = (self.qp_high.average(), self.qp_low.average()) {
             let (low_threshold, high_threshold) = match self.codec {
                 #[cfg(all(windows, feature = "capture"))]
-                Codec::Av1 => return QpUsage::InsufficientSamples,
+                Codec::Av1 | Codec::Hevc { .. } => return QpUsage::InsufficientSamples,
                 Codec::Vp8 => (29, 95),
                 Codec::H264 => (24, 37),
             };

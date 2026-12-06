@@ -17,8 +17,13 @@ fn source_candidates(capture: &Capture, mode: VideoCodecMode, baseline: VideoCod
     #[cfg(target_os = "windows")]
     let candidates = {
         let mut candidates = candidates;
-        if mode == VideoCodecMode::Auto && execution == EncodingExecution::Auto && capture.has_av1_encoder() {
+        if mode == VideoCodecMode::Auto && execution == EncodingExecution::Auto && capture.has_encoder(VideoCodec::Av1) {
             candidates.push(VideoCodec::Av1);
+        }
+        // Minimum nomination is used only for family matching. demands() binds the real receiver ceiling.
+        let hevc = VideoCodec::Hevc { main_tier_ceiling: 30 };
+        if mode == VideoCodecMode::Auto && execution == EncodingExecution::Auto && capture.has_encoder(hevc) {
+            candidates.push(hevc);
         }
         candidates
     };
@@ -63,6 +68,13 @@ fn encode(capture: &Capture, settings: Settings, codec: VideoCodec, execution: E
         execution.validate()?;
         capture.encode(settings, codec)
     }
+}
+
+fn encode_granted(capture: &Capture, source: Settings, bitrate: u32, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
+    // The output type stays stable through grant changes and fitted-size changes.
+    #[cfg(target_os = "windows")]
+    let codec = crate::capture::hevc_worker_codec(codec, source);
+    encode(capture, Settings { bitrate, ..source }, codec, execution)
 }
 
 async fn initial(
@@ -346,7 +358,7 @@ pub(super) async fn run(
                     }
                     let next = current_demands(published_source.borrow().as_ref().unwrap(), &demands.borrow(), std::time::Instant::now());
                     let failed = encodings.reconcile(&next, None, |target, bitrate| {
-                        encode(&capture, Settings { bitrate, ..settings }, target, execution)
+                        encode_granted(&capture, settings, bitrate, target, execution)
                     }).await;
                     if let Some(first) = lower_first { low.write(first); }
                     frames.write(prepared.first);
@@ -362,7 +374,7 @@ pub(super) async fn run(
                     if update.is_err() { return Ok(()); }
                     let next = current_demands(published_source.borrow().as_ref().unwrap(), &demands.borrow_and_update(), std::time::Instant::now());
                     let failed = encodings.reconcile(&next, None, |target, bitrate| {
-                        encode(&capture, Settings { bitrate, ..settings }, target, execution)
+                        encode_granted(&capture, settings, bitrate, target, execution)
                     }).await;
                     for (video, result) in failed {
                         ended = result;

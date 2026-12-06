@@ -62,6 +62,17 @@ pub(super) fn h264_output(settings: Settings) -> Result<IMFMediaType> {
 }
 
 pub(super) fn encoder_output(settings:Settings, codec:VideoCodec)->Result<IMFMediaType> {
+    if let VideoCodec::Hevc { main_tier_ceiling } = codec {
+        super::hevc_level(settings, main_tier_ceiling)
+            .ok_or_else(|| anyhow::anyhow!("HEVC encoder settings exceed the negotiated Main tier"))?;
+        unsafe {
+            let output = media_type(&MFVideoFormat_HEVC, settings)?;
+            output.SetUINT32(&MF_MT_AVG_BITRATE, settings.bitrate)?;
+            output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8.0 as u32)?;
+            output.SetUINT32(&MF_MT_MPEG2_LEVEL, u32::from(main_tier_ceiling))?;
+            return Ok(output);
+        }
+    }
     if codec != VideoCodec::Av1 { return h264_output(settings); }
     unsafe {
         let output = media_type(&MFVideoFormat_AV1, settings)?;

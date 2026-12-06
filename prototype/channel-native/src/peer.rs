@@ -3694,9 +3694,10 @@ impl Driver {
                                 input.video().request_keyframe();
                                 layer.input = Some((input, requests));
                             }
-                            let (input, _) = layer.input.as_mut().unwrap();
+                            let (input, requests) = layer.input.as_mut().unwrap();
                             input.push(sequence, media_time, packet);
                             loop {
+                                let previous = input.video().clone();
                                 match input.pop() {
                                     Ok(Some(frame)) => {
                                         if frame.keyframe {
@@ -3707,7 +3708,9 @@ impl Driver {
                                                 );
                                             }
                                         }
-                                        if first {
+                                        let replaced = !previous.same(input.video());
+                                        if replaced { *requests = input.video().requests(); }
+                                        if first || replaced {
                                             first = false;
                                             source.feed = SourceFeed::Video(input.video().clone());
                                             if ready_sources
@@ -3898,7 +3901,7 @@ impl Driver {
                     }
                     _ => None,
                 });
-                if let Some((old, old_reader)) = old {
+                if let Some((old, old_reader)) = old.filter(|(id, _)| *id != source.id) {
                     self.sources.remove(&old);
                     self.relay.remove(old);
                     if old_reader != *reader {
@@ -3964,7 +3967,7 @@ impl Driver {
                 );
             }
         }
-        self.sources.insert(source.id, source.clone());
+        let replaced = self.sources.insert(source.id, source.clone()).is_some();
         self.refresh_outputs().await;
         match media {
             InitialMedia::AttachedVideo => {
@@ -3976,6 +3979,7 @@ impl Driver {
                 }
             }
             InitialMedia::Video(frame) => {
+                if replaced { self.reconcile_encodings().await; }
                 if let SourceFeed::Video(video) = &source.feed {
                     video.write(frame);
                 }

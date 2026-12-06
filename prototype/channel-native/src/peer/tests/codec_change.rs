@@ -373,3 +373,62 @@ async fn empty_vp8(f: &Fixture, rid: &'static str) -> Result<u32> {
         })
         .await
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "reads generated HEVC 720p and 1080p access units"]
+async fn relay_hevc_resize_keeps_video_mid_audio_and_feedback() -> Result<()> {
+    use rtc_rtp::packetizer::Payloader;
+    let dir = std::path::PathBuf::from(std::env::var("PIIK_HEVC_INPUT")?);
+    let codec = RtpCodec {
+        mime_type: "video/H265".into(),
+        clock_rate: 90_000,
+        sdp_fmtp_line: "profile-id=1;tier-flag=0;level-id=180".into(),
+        ..Default::default()
+    };
+    let mut f = Fixture::new(codec.clone()).await?;
+    for parent in &mut f.parents {
+        parent.video_enabled = false;
+    }
+    let result=async {
+        let parent=f.parents[0].pair;
+        let input=f.plans[0].incoming[0].id;
+        let flow=f.plans.last().unwrap().outgoing[0].id;
+        f.until(|f|f.driver.pairs[&parent].connected() && f.frame>60).await?;
+        let mut identity=None;
+        let mut prior_offers = None;
+        for level in [93,120,93] {
+            let bytes=std::fs::read(dir.join(format!("level-{level}.hevc")))?;
+            let mut payload=rtc_rtp::codec::h265::HevcPayloader;
+            let parts=payload.payload(1200,&bytes.into())?;
+            let prior_timestamp=f.driver.pairs[&f.sink].outputs.get(&(flow,MediaKind::Video)).and_then(|o|f.observed(&o.stream,MediaKind::Video)).map(|v|v.2);
+            let mut seen=false;
+            for _ in 0..12 {
+                let frame=f.frame;
+                let packets=parts.iter().enumerate().map(|(i,bytes)| rtp::Packet {
+                    header:rtp::header::Header{version:2,marker:i+1==parts.len(),timestamp:f.parents[0].base.wrapping_add(frame*1800),..Default::default()},
+                    payload:bytes.clone(),
+                }).collect();
+                send_rid(&f.remote[&parent],f.parents[0].video,"".into(),packets,
+                    f.epoch+Duration::from_millis(u64::from(frame.saturating_sub(1))*20),&f.writable[&f.parents[0].video]).await?;
+                f.until(|f|f.frame>=frame+10).await?;
+                let has=source(&f,input).is_some_and(|s|s.codec().sdp_fmtp_line.contains(&format!("level-id={level};")));
+                if has && f.driver.pairs[&f.sink].outputs.get(&(flow,MediaKind::Video)).is_some_and(|o|f.observed(&o.stream,MediaKind::Video).is_some_and(|v|Some(v.2)!=prior_timestamp)) {seen=true;break;}
+            }
+            ensure!(seen,"missing actual HEVC level {level}");
+            let audio=f.output(flow,MediaKind::Audio);
+            let video=f.output(flow,MediaKind::Video);
+            let (track_id,ssrc,_)=f.observed(&video.1,MediaKind::Video).context("missing downstream packets")?;
+            let track=f.tracks[&track_id].clone();
+            let now=(source(&f,input).unwrap().id,audio,video,track.mid,ssrc);
+            if let Some(previous)=&identity { ensure!(&now==previous,"resize changed a bound source, Output, MID or SSRC"); }else{identity=Some(now);}
+            let offers = f.reported.iter().filter(|cmd| matches!(cmd, piik_channel_core::wire::Command::Signal{pair_id,payload} if *pair_id==f.sink && payload.description.as_ref().is_some_and(|d|d.kind=="offer"))).count();
+            if let Some(n)=prior_offers { ensure!(n==offers,"level switch created a new SDP offer"); } else { prior_offers=Some(offers); }
+            let before=f.plis.get(&parent).copied().unwrap_or(0);
+            track.request_keyframe(ssrc).await?;
+            f.until(|f|f.plis.get(&parent).copied().unwrap_or(0)>before).await?;
+        }
+        Ok(())
+    }.await;
+    f.close().await;
+    result
+}

@@ -60,6 +60,7 @@ pub(super) struct Encoder {
     callback: IMFAsyncCallback,
     api: ICodecAPI,
     info: MFT_OUTPUT_STREAM_INFO,
+    hevc_max_bitrate: Option<u32>,
     qp: qp::H264,
     _manager: IMFDXGIDeviceManager,
     _com: Com,
@@ -72,7 +73,7 @@ impl Drop for Encoder {
     }
 }
 fn output_subtype(codec: VideoCodec) -> windows::core::GUID {
-    match codec { VideoCodec::Av1 => MFVideoFormat_AV1, VideoCodec::H264 => MFVideoFormat_H264,
+    match codec { VideoCodec::Hevc { .. } => MFVideoFormat_HEVC, VideoCodec::Av1 => MFVideoFormat_AV1, VideoCodec::H264 => MFVideoFormat_H264,
         VideoCodec::Vp8 => unreachable!("VP8 uses libvpx") }
 }
 
@@ -122,9 +123,9 @@ fn activation(device: &ID3D11Device, subtype: windows::core::GUID) -> Result<Opt
     }
 }
 
-pub(super) fn has_av1(device: &ID3D11Device) -> Result<bool> {
+pub(super) fn has_encoder(device: &ID3D11Device, codec: VideoCodec) -> Result<bool> {
     let _com = Com::start()?;
-    Ok(activation(device, MFVideoFormat_AV1)?.is_some())
+    Ok(activation(device, output_subtype(codec))?.is_some())
 }
 
 fn set_format(transform: &IMFTransform, settings: Settings, codec: VideoCodec) -> Result<MFT_OUTPUT_STREAM_INFO> {
@@ -172,7 +173,7 @@ impl Encoder {
                     &CODECAPI_AVEncMPVGOPSize,
                     &VARIANT::from(super::KEYFRAME_INTERVAL_FRAMES),
                 );
-                if codec == VideoCodec::Av1 { api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true))?; }
+                if matches!(codec, VideoCodec::Av1 | VideoCodec::Hevc { .. }) { api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true))?; }
                 let info = set_format(&transform, settings, codec)?;
                 let events = transform.cast::<IMFMediaEventGenerator>()?;
                 let callback: IMFAsyncCallback = Events {
@@ -189,6 +190,10 @@ impl Encoder {
                 Ok((api, manager, info, events, callback)) => Ok(Self {
                     sequence: Default::default(), codec, activate,
                     transform,
+                    hevc_max_bitrate: match codec {
+                        VideoCodec::Hevc { main_tier_ceiling } => super::hevc_max_bitrate(main_tier_ceiling),
+                        _ => None,
+                    },
                     api,
                     info,
                     events,
@@ -208,8 +213,10 @@ impl Encoder {
     // bitrate in both directions instead of restarting for cadence changes:
     // https://chromium.googlesource.com/chromium/src/+/6ffa76bb4156526eb14d582183f2bd725e3cd262/media/gpu/windows/media_foundation_video_encode_accelerator_win.cc#119
     fn bitrate(&self, bitrate: u32, configured_fps: u32, input_fps: u32) -> Result<u32> {
+        let max = self.hevc_max_bitrate.unwrap_or(u32::MAX);
+        ensure!(bitrate <= max, "HEVC bitrate exceeds active level");
         let adjusted = (u64::from(bitrate) * u64::from(configured_fps) / u64::from(input_fps))
-            .clamp(1, u64::from(u32::MAX)) as u32;
+            .clamp(1, u64::from(max)) as u32;
         unsafe {
             self.api
                 .SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(adjusted))
@@ -325,7 +332,7 @@ impl Encoder {
                 "hardware encoder did not emit Annex B"
             );
             normalize_level_1b(&mut bytes);
-            } else { keyframe = self.sequence.prepare(&mut bytes, keyframe)?; }
+            } else if self.codec == VideoCodec::Av1 { keyframe = self.sequence.prepare(&mut bytes, keyframe)?; }
             Ok(Some((bytes, pts, keyframe)))
         }
     }

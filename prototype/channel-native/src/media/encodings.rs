@@ -76,6 +76,13 @@ pub(crate) fn demands(
         (!directed || codec.mime_type.eq_ignore_ascii_case("video/AV1")) && codecs.iter().any(|negotiated| super::compatible(codec, &negotiated.rtp_codec))
     };
     let target = source.encoder_target(accepts);
+    #[cfg(all(windows, feature = "capture"))]
+    let target = target.and_then(|codec| match codec {
+        VideoCodec::Hevc { .. } => codecs.iter()
+            .filter_map(|p| super::hevc::main_tier_level(&p.rtp_codec))
+            .max().map(|main_tier_ceiling| VideoCodec::Hevc { main_tier_ceiling }),
+        other => Some(other),
+    });
     let can_encode = target.is_some();
     let (supply, _) = source.encoding_supply(accepts, can_encode);
     let feeds: Vec<_> = supply
@@ -477,6 +484,12 @@ pub(super) fn first_codec(codec: VideoCodec, frame: &crate::EncodedFrame) -> Res
     );
     match codec {
         #[cfg(all(windows, feature = "capture"))]
+        VideoCodec::Hevc { .. } => {
+            let actual = super::hevc::independent_format(&frame.bytes)?;
+            anyhow::ensure!(codec.accepts_actual(&actual), "actual HEVC format exceeds negotiated receiver limits");
+            Ok(actual)
+        }
+        #[cfg(all(windows, feature = "capture"))]
         VideoCodec::Av1 => Ok(super::av1::independent_format(&frame.bytes)?.rtp()),
         VideoCodec::H264 => H264Sps::initial_codec(&frame.bytes),
         VideoCodec::Vp8 => {
@@ -508,9 +521,9 @@ fn pump(
                                 anyhow::ensure!(codec.accepts_actual(&actual),
                                     "encoder produced a different format than requested");
                                 video.set_codec(actual)?;
-                            } else if frame.keyframe && video.codec().is_some_and(|c| c.mime_type.eq_ignore_ascii_case("video/AV1")) {
+                            } else if frame.keyframe && video.codec().is_some_and(|c| c.mime_type.eq_ignore_ascii_case("video/AV1") || c.mime_type.eq_ignore_ascii_case("video/H265")) {
                                 let actual = first_codec(codec, &frame)?;
-                                anyhow::ensure!(video.codec() == Some(&actual), "AV1 format changed on the existing representation");
+                                anyhow::ensure!(video.codec() == Some(&actual), "encoder format changed on the existing representation");
                             } else if codec == VideoCodec::H264 {
                                 sps.access_unit(&frame.bytes)?;
                                 if let Some(actual) = sps.codec() { video.set_codec(actual)?; }
