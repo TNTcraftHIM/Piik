@@ -162,9 +162,16 @@ impl Publication {
         self.failed_receivers.contains(&receiver)
     }
 
+    pub fn has_decoded_lease(&self, receiver: Uuid) -> bool {
+        self.leases.contains_key(&receiver) && self.plan.readiness(receiver) == Some(Readiness::Decoded)
+    }
+
     fn fail_delivery(&mut self, receiver: Uuid) {
         if self.info.kind == Kind::Screen {
-            self.failed_receivers.extend(self.plan.subtree(receiver));
+            for viewer in self.plan.subtree(receiver) {
+                self.capacity_waiters.remove(&viewer);
+                self.failed_receivers.insert(viewer);
+            }
         }
     }
 
@@ -577,6 +584,7 @@ impl Publication {
             leg.flow.selected = true;
             self.leases.insert(receiver, leg.flow);
             self.failed_receivers.remove(&receiver);
+            self.capacity_waiters.remove(&receiver);
         }
     }
 
@@ -846,7 +854,6 @@ impl Publication {
                 true
             }
             FlowState::Failed => {
-                self.capacity_waiters.remove(&receiver);
                 self.fail_delivery(receiver);
                 self.plan.failed(sender, receiver);
                 true
