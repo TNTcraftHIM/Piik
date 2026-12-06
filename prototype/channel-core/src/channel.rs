@@ -33,6 +33,7 @@ pub struct Channel {
     transports: TransportBook,
     repairs: Repairs,
     input_registrations: BTreeMap<Uuid, Vec<crate::input::InputRegistration>>,
+    input_presence: BTreeMap<Uuid, Vec<crate::input::InputParticipant>>,
     ice_servers: Vec<Value>,
     pub(crate) transit_policy: crate::host::TransitPolicy,
     pub(crate) service_transit: Option<crate::host::ServiceEndpoint>,
@@ -197,6 +198,7 @@ impl Channel {
             transports: TransportBook::default(),
             repairs: BTreeMap::new(),
             input_registrations: BTreeMap::new(),
+            input_presence: BTreeMap::new(),
             ice_servers,
             transit_policy: Default::default(),
             service_transit: None,
@@ -380,6 +382,26 @@ impl Channel {
                     secret,
                 });
                 events.extend(self.input_states());
+            }
+            Command::InputPresence { publication_id, mut controllers } => {
+                let publication = self.remote.values().filter_map(|room| room.projection())
+                    .flat_map(|projection| &projection.publications)
+                    .find(|publication| publication.id == publication_id && publication.kind == Kind::Screen)
+                    .ok_or("publication_unavailable")?;
+                if publication.session_id != session_id { return Err("forbidden"); }
+                if publication.paused { controllers.clear(); }
+                controllers.retain(|controller| self.input_registrations.get(&session_id).is_some_and(|registrations| {
+                    registrations.iter().any(|registration| registration.publication_id == publication_id
+                        && registration.controller_session_id == controller.controller_session_id
+                        && registration.flow_id == controller.flow_id)
+                }));
+                controllers.sort_by_key(|controller| (controller.controller_session_id, controller.flow_id));
+                controllers.dedup();
+                if self.input_presence.get(&publication_id).map_or(!controllers.is_empty(), |previous| *previous != controllers) {
+                    if controllers.is_empty() { self.input_presence.remove(&publication_id); }
+                    else { self.input_presence.insert(publication_id, controllers); }
+                    broadcast = true;
+                }
             }
             Command::LinkState { pair_id, state } => {
                 let peer = self.peer(session_id, pair_id).unwrap();
@@ -607,6 +629,18 @@ impl Channel {
                 self.input_registrations.insert(source, registrations);
             }
         }
+        let paused: BTreeSet<_> = self.remote.values().filter_map(|room| room.projection())
+            .flat_map(|projection| &projection.publications).filter(|publication| publication.paused)
+            .map(|publication| publication.id).collect();
+        self.input_presence.retain(|publication, controllers| {
+            if paused.contains(publication) { return false; }
+            controllers.retain(|controller| self.input_registrations.values().flatten().any(|registration| {
+                registration.publication_id == *publication
+                    && registration.controller_session_id == controller.controller_session_id
+                    && registration.flow_id == controller.flow_id
+            }));
+            !controllers.is_empty()
+        });
         events
     }
 
@@ -654,6 +688,7 @@ impl Channel {
             .collect();
         self.transports = TransportBook::default();
         self.input_registrations.clear();
+        self.input_presence.clear();
         Ok(())
     }
 
@@ -1205,6 +1240,7 @@ impl Channel {
 
     pub(crate) fn current_report(&self, session: Uuid, command: &Command) -> bool {
         match command {
+            Command::InputPresence { publication_id, .. } => self.publication_room_id(*publication_id).is_some(),
             Command::RoomDataState {
                 room_id, pair_id, ..
             } => {
@@ -1677,7 +1713,7 @@ impl Channel {
                     .len()
                     != publication.audience.len()
                 || publication.audience.iter().any(|viewer| {
-                    viewer.session_id == publication.session_id
+                    viewer.controlling || viewer.session_id == publication.session_id
                         || !projection
                             .views
                             .get(&viewer.session_id)
@@ -2033,6 +2069,14 @@ impl Channel {
                     files.extend(snapshot.files);
                     subscriptions.extend(snapshot.subscriptions);
                 }
+            }
+        }
+        for publication in &mut publications {
+            for person in &mut publication.audience {
+                person.controlling = !publication.paused && self.input_presence.get(&publication.id).is_some_and(|controllers| {
+                    controllers.iter().any(|controller| controller.controller_session_id == person.session_id
+                        && self.input_source(controller.controller_session_id, publication.id, controller.flow_id) == Some(publication.session_id))
+                });
             }
         }
         let user_ids: BTreeSet<_> = self

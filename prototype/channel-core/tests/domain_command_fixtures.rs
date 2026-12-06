@@ -158,6 +158,7 @@ fn domain_reads_each_known_command_kind() {
         Command::InputRegister { .. } => json!({
             "type":"input_register","publicationId":resource,"flowId":binding,"secret":input_secret,
         }),
+        Command::InputPresence { .. } => json!({"type":"input_presence","publicationId":resource,"controllers":[]}),
         Command::Voice { .. } => json!({
             "type":"voice","roomId":room,"joined":true,"muted":false,"deafened":false,
         }),

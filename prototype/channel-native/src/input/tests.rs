@@ -4,6 +4,7 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
+use futures_util::StreamExt;
 use serde_json::{json, Value};
 
 #[derive(Default)]
@@ -261,6 +262,46 @@ struct Client {
     flow: Uuid,
     sequence: u64,
     key: [u8; 32],
+}
+
+#[test]
+fn participant_projection_follows_device_consent_not_encrypted_registration() {
+    let (desktop, _) = desktop();
+    let (source, mut replies, _) = source(&desktop);
+    source.set_mode(Mode::Ask).unwrap();
+    let mut client = Client::new(&source);
+    assert!(source.participants().is_empty());
+    let intent = Uuid::new_v4();
+    client.send(&source, json!({"type":"request","intent":intent.simple().to_string()}));
+    assert!(source.participants().is_empty(), "asking is not approval");
+    source.decide(client.id, intent, true).unwrap();
+    client.state(&mut replies);
+    assert_eq!(source.participants(), vec![piik_channel_core::input::InputParticipant {
+        controller_session_id: client.id, flow_id: client.flow,
+    }]);
+    let visible = serde_json::to_value(source.participants()).unwrap();
+    assert_eq!(visible[0].as_object().unwrap().len(), 2, "no grant, secret, password or request payload");
+    client.send(&source, json!({"type":"release","intent":intent.simple().to_string()}));
+    assert!(source.participants().is_empty());
+    client.approve(&source, &mut replies);
+    source.set_share_paused(true);
+    assert!(source.participants().is_empty(), "pausing sharing releases consent");
+}
+
+#[tokio::test]
+async fn source_notifications_feed_only_the_current_host_participation() {
+    let (desktop, _) = desktop();
+    let (source, mut replies, changes) = source(&desktop);
+    source.set_mode(Mode::Ask).unwrap();
+    let mut client = Client::new(&source);
+    let mut reported = crate::peer::presence_fixture(&source, changes);
+    assert!(matches!(reported.next().await, Some(piik_channel_core::wire::Command::InputPresence { controllers, .. }) if controllers.is_empty()));
+    client.approve(&source, &mut replies);
+    let next = reported.next().await.unwrap();
+    assert!(matches!(next, piik_channel_core::wire::Command::InputPresence { publication_id, ref controllers }
+        if publication_id == source.publication() && controllers.len() == 1 && controllers[0].controller_session_id == client.id));
+    source.set_share_paused(true);
+    assert!(matches!(reported.next().await, Some(piik_channel_core::wire::Command::InputPresence { controllers, .. }) if controllers.is_empty()));
 }
 impl Client {
     fn new(s: &Source) -> Self {
@@ -525,6 +566,8 @@ fn focus_suspend_releases_and_resume_retains_grant_but_target_loss_retires() {
     s.set_mode(Mode::Ask).unwrap();
     let mut c = Client::new(&s);
     let grant = c.approve(&s, &mut replies);
+    let participants = vec![piik_channel_core::input::InputParticipant { controller_session_id: c.id, flow_id: c.flow }];
+    assert_eq!(s.participants(), participants);
     c.send(
         &s,
         json!({"type":"key","code":"ShiftLeft","down":true,"grant":grant}),
@@ -534,15 +577,18 @@ fn focus_suspend_releases_and_resume_retains_grant_but_target_loss_retires() {
     let state = c.state(&mut replies);
     assert_eq!(state["state"], "suspended");
     assert_eq!(state["grant"], grant);
+    assert_eq!(s.participants(), participants, "suspension keeps consent, not active injection");
     assert_eq!(r.lock().unwrap().events.len(), 2);
     r.lock().unwrap().suspended = false;
     d.tick();
     assert_eq!(c.state(&mut replies)["state"], "active");
+    assert_eq!(s.participants(), participants);
     r.lock().unwrap().lost = true;
     d.tick();
     let state = c.state(&mut replies);
     assert_eq!(state["state"], "unavailable");
     assert!(state.get("grant").is_none());
+    assert!(s.participants().is_empty());
 }
 
 #[test]

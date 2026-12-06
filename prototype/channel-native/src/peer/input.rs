@@ -16,6 +16,7 @@ pub(super) struct Inputs {
     registrations: Vec<InputRegistration>,
     sources: HashMap<Uuid, InputSource>,
     pub replies: SelectAll<std::pin::Pin<Box<dyn Stream<Item = (Uuid, Reply)> + Send + Sync>>>,
+    pub presence: SelectAll<std::pin::Pin<Box<dyn Stream<Item = Uuid> + Send + Sync>>>,
 }
 
 pub(super) struct Outgoing {
@@ -47,6 +48,7 @@ impl Inputs {
             registrations: vec![],
             sources: HashMap::new(),
             replies: SelectAll::new(),
+            presence: SelectAll::new(),
         }
     }
 
@@ -89,8 +91,19 @@ impl Inputs {
                 replies.recv().await.map(|reply| ((video, reply), replies))
             },
         )));
+        self.observe_presence(publication, state.clone());
         self.sources.insert(publication, source.clone());
         Ok(Some((source, state)))
+    }
+
+    fn observe_presence(&mut self, publication: Uuid, state: watch::Receiver<crate::input::SourceView>) {
+        self.presence.push(Box::pin(futures_util::stream::unfold(
+            (state, true), move |(mut state, first)| async move {
+                if !first && state.changed().await.is_err() { return None; }
+                state.borrow_and_update();
+                Some((publication, (state, false)))
+            },
+        )));
     }
 
     pub fn registrations(&mut self, registrations: Vec<InputRegistration>) -> Vec<Outgoing> {
@@ -230,6 +243,15 @@ impl Inputs {
         self.sources.clear();
         self.bindings.clear();
         self.registrations.clear();
+        self.presence = SelectAll::new();
+    }
+
+    pub fn presence(&self, publication_id: Uuid) -> Option<Command> {
+        Some(Command::InputPresence { publication_id, controllers: self.sources.get(&publication_id)?.participants() })
+    }
+
+    pub fn current_presence(&self) -> Vec<Command> {
+        self.sources.keys().filter_map(|id| self.presence(*id)).collect()
     }
 
     pub fn receive(&mut self, peer: Uuid, mut frame: InputFrame) -> Option<Outgoing> {
@@ -355,6 +377,19 @@ struct Packet {
 pub(super) mod tests {
     use super::*;
     use piik_channel_core::wire::*;
+
+    pub(crate) fn presence_fixture(source: &InputSource, changed: watch::Receiver<crate::input::SourceView>)
+        -> impl Stream<Item = Command> + Unpin {
+        let (snapshot, current) = watch::channel(None);
+        let mut inputs = Inputs::new(Uuid::nil(), current, None);
+        inputs.sources.insert(source.publication(), source.clone());
+        inputs.observe_presence(source.publication(), changed);
+        Box::pin(futures_util::stream::unfold((inputs, snapshot), |(mut inputs, snapshot)| async move {
+            let publication = inputs.presence.next().await?;
+            let command = inputs.presence(publication)?;
+            Some((command, (inputs, snapshot)))
+        }))
+    }
 
     fn id(value: u128) -> Uuid {
         Uuid::from_u128(value)

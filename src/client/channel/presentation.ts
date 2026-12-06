@@ -152,6 +152,7 @@ export interface AudiencePerson {
 export type ParticipantViewing = WatchActivity["viewers"][number]["state"];
 export interface ParticipantActivity {
   sharing: boolean;
+  controlling?: boolean;
   viewing?: ParticipantViewing;
   failedPictures?: { name: string; title: string }[];
   sendingFiles: boolean;
@@ -274,6 +275,10 @@ function roomActivities(state: ChannelSnapshot, roomId: string, local?: LocalWat
     if (publication.roomId !== roomId || publication.kind !== "screen") continue;
     person(publication.userId).sharing = true;
     view(publication, publication.audience);
+    for (const viewer of publication.audience) {
+      const row = viewer.controlling && endpoint(viewer.sessionId);
+      if (row) row.controlling = true;
+    }
   }
   for (const watch of state.watchActivities) {
     if (watch.roomId !== roomId) continue;

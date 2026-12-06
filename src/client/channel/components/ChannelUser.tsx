@@ -34,13 +34,14 @@ interface ActivityBadge {
 }
 
 /** Room activity in display order. The couch wears the first badge after the headset. */
-export function personActivityBadges({ voice, sharing, viewing, failedPictures, sendingFiles, receivingFiles }: PersonActivity, copy: Copy) {
+export function personActivityBadges({ voice, controlling, sharing, viewing, failedPictures, sendingFiles, receivingFiles }: PersonActivity, copy: Copy) {
   const { t } = copy;
   const badges: ActivityBadge[] = [];
   if (voice) badges.push({
     icon: voice.deafened ? "headphonesOff" : voice.microphone ? "microphone" : "microphoneOff",
     label: personVoiceLabel(voice, copy),
   });
+  if (controlling) badges.push({ icon: "mouse", label: t("remote.participant.control") });
   if (sharing) badges.push({ icon: "cast", label: t("channel.roomParticipants.sharing") });
   const file = sendingFiles && receivingFiles ? fileBadges.both : sendingFiles ? fileBadges.sending : receivingFiles ? fileBadges.receiving : undefined;
   if (file) badges.push({ icon: file.icon, label: t(file.label) });
@@ -80,9 +81,9 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
   </Tooltip>;
 }
 
-export function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, collaboration, description, voicePlayback, onPreviewAvatar }: {
+export function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, description, voicePlayback, onPreviewAvatar }: {
   id: string; name: string; self: boolean; owner: boolean; online: boolean;
-  roomActivity?: PersonActivity; collaboration?: boolean; description?: string;
+  roomActivity?: PersonActivity; description?: string;
   avatar?: string; voicePlayback?: VoicePlaybackControls; onPreviewAvatar?: () => void;
 }) {
   const { t } = useCopy();
@@ -91,7 +92,7 @@ export function ChannelUser({ id, name, avatar, self, owner, online, roomActivit
   const previewLabel = t("channel.user.viewAvatar", { name });
   const listen = self ? undefined : voicePlayback;
   const { volume, muted } = listen?.voicePlaybackByUser.get(id) ?? { volume: 1, muted: false };
-  const pawn = <PawnSvg centered color={participantColor(id)} identity={id} avatar={avatar} host={owner} voice={roomActivity?.voice} collaboration={collaboration} />;
+  const pawn = <PawnSvg centered color={participantColor(id)} identity={id} avatar={avatar} host={owner} voice={roomActivity?.voice} collaboration={roomActivity?.controlling} />;
   return <div className={`c3-user${online ? "" : " is-offline"}`} data-user-id={id}>
     <div className="c3-person">
       <div className="c3-person-identity">

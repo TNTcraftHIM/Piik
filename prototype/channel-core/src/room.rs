@@ -446,6 +446,7 @@ impl RoomRuntime {
                                     Some((session, helper))
                             })
                             .map(|(session, helper_session_id)| PublicationAudience {
+                                controlling: false,
                                 waiting_reason: publication.waiting_for_capacity(*session).then_some(crate::wire::WaitingReason::Capacity),
                                 session_id: *session,
                                 helper_session_id,
@@ -3849,6 +3850,7 @@ mod tests {
         // Screens whose delivery failed, as the receiver's own audience entry in its own snapshot.
         let failures = |room: &RoomRuntime, receiver| {
             let own = PublicationAudience {
+                controlling: false,
                 waiting_reason: None,
                 session_id: receiver,
                 helper_session_id: None,
@@ -5274,6 +5276,7 @@ mod tests {
                 .audience
         };
         let preparing = vec![PublicationAudience {
+            controlling: false,
             waiting_reason: None,
             session_id: id(4),
             helper_session_id: None,
@@ -5304,6 +5307,7 @@ mod tests {
         )
         .unwrap();
         let active = vec![PublicationAudience {
+            controlling: false,
             waiting_reason: None,
             session_id: id(4),
             helper_session_id: None,
@@ -5325,6 +5329,7 @@ mod tests {
         assert_eq!(audience(&room, id(3))[0].state, AudienceState::Failed);
         // The viewer reads its own delivery failure from its own entry, by session.
         assert!(audience(&room, id(4)).contains(&PublicationAudience {
+            controlling: false,
             waiting_reason: None,
             session_id: id(4),
             helper_session_id: None,
@@ -5335,12 +5340,14 @@ mod tests {
         let viewer = endpoints[&id(4)].member;
         let expected = vec![
             PublicationAudience {
+                controlling: false,
                 waiting_reason: None,
                 session_id: id(1),
                 helper_session_id: None,
                 state: AudienceState::Active,
             },
             PublicationAudience {
+                controlling: false,
                 waiting_reason: None,
                 session_id: id(4),
                 helper_session_id: None,
@@ -5728,6 +5735,7 @@ mod tests {
                 .unwrap()
                 .audience,
             vec![PublicationAudience {
+                controlling: false,
                 waiting_reason: None,
                 session_id: viewer_session,
                 helper_session_id: None,

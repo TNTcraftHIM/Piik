@@ -419,6 +419,15 @@ impl Source {
     pub fn video(&self) -> Uuid {
         self.0.video
     }
+    pub(crate) fn participants(&self) -> Vec<piik_channel_core::input::InputParticipant> {
+        let executor = self.0.desktop.0.lock().unwrap();
+        executor.sources.get(&self.0.key).into_iter().flat_map(|source| {
+            source.controllers.iter().filter(|(_, controller)| controller.grant.is_some())
+                .map(|(id, controller)| piik_channel_core::input::InputParticipant {
+                    controller_session_id: *id, flow_id: controller.flow,
+                })
+        }).collect()
+    }
     fn run(
         &self,
         action: impl FnOnce(&mut Executor, &mut SourceState) -> Result<()>,

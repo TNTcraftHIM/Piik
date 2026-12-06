@@ -73,7 +73,7 @@ function readPredecessor(value: unknown) {
 const publicationBaseSchema = z.object({
   id, roomId: id, sessionId: id, userId: id,
   paused: z.boolean(),
-  audience: z.array(z.object({ sessionId: id, state: shortWireKey, helperSessionId: id.optional(), waitingReason: z.literal("capacity").optional() })),
+  audience: z.array(z.object({ sessionId: id, state: shortWireKey, controlling: z.boolean().optional(), helperSessionId: id.optional(), waitingReason: z.literal("capacity").optional() })),
 });
 export const publicationSchema = z.preprocess(readPredecessor, z.discriminatedUnion("kind", [
   publicationBaseSchema.extend({ kind: z.literal("screen"), predecessor: viewSourceSchema.optional(), directLimit: z.uint32().optional(), videoSettings: videoSettingsSchema.optional(), source: screenSourceSchema, title: z.string().nullable() }),

@@ -23,7 +23,6 @@ export interface ChannelCouchPerson extends Partial<ParticipantActivity> {
   avatar?: string;
   owner?: boolean;
   voice?: PawnState["voice"];
-  collaboration?: boolean;
 }
 
 // Give each name a readable place before deciding how many guests fit.
@@ -84,18 +83,18 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
     const name = memberName(person.userId, person.name, duplicates.has(person.name));
     const active = target?.userId === person.userId;
     const action = t(person.userId === selfUserId ? "interaction.express" : "interaction.withPerson", { name });
-    const { voice, ...activity } = person;
+    const { voice, controlling, ...activity } = person;
     const badges = personActivityBadges(activity, copy);
     const primary = badges[0];
-    const hiddenFailure = (person.collaboration || primary?.viewing !== "failed") && badges.some(badge => badge.viewing === "failed");
+    const hiddenFailure = (controlling || primary?.viewing !== "failed") && badges.some(badge => badge.viewing === "failed");
     const labels = badges.map(badge => badge.label);
-    if (person.collaboration) labels.unshift(t("remote.participant.control"));
+    if (controlling) labels.unshift(t("remote.participant.control"));
     if (voice) labels.unshift(personVoiceLabel(voice, copy));
     const details = labels.length ? joinSentences(copy.lang, labels) : undefined;
     const inner = <>
       <PawnSvg color={participantColor(person.userId)} identity={person.userId} host={person.owner}
-        avatar={person.avatar} voice={voice} collaboration={person.collaboration} activity={primary?.status ?? primary?.icon}
-        additionalActivity={hiddenFailure ? "alert" : badges.length > (person.collaboration ? 0 : 1) ? "plus" : undefined} />
+        avatar={person.avatar} voice={voice} collaboration={controlling} activity={primary?.status ?? primary?.icon}
+        additionalActivity={hiddenFailure ? "alert" : badges.length > (controlling ? 0 : 1) ? "plus" : undefined} />
       <span className="lr-pawn-name">{name}</span>
     </>;
     const pawnClass = `lr-pawn${person.userId === selfUserId ? " is-you" : ""}${session ? "" : " is-static"}`;
@@ -148,7 +147,7 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
     {target && selected && state && session && <RoomQuickReactions key={selected.userId} id={pickerId} trigger={target.trigger}
       identity={<div className="lr-person-menu-target">
         <ChannelUser id={selected.userId} name={memberName(selected.userId, selected.name, true)} avatar={selected.avatar} self={selected.userId === selfUserId}
-          owner={!!selected.owner} online roomActivity={selected} collaboration={selected.collaboration}
+          owner={!!selected.owner} online roomActivity={selected}
           onPreviewAvatar={() => setAvatarPreview({ userId: selected.userId, trigger: target.trigger })} />
       </div>}
       person={{ peerId: selected.userId, displayName: memberName(selected.userId, selected.name) }} selfPeerId={selfUserId}

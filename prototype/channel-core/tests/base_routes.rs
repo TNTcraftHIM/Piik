@@ -893,6 +893,32 @@ fn input_registration_is_private_and_follows_only_the_committed_picture() {
                 .unwrap()
                 .contains("\"secret\""));
         }
+        let controllers = json!([{ "controllerSessionId": sessions[3], "flowId": leaf }]);
+        let control_visible = |network: &RoomNetwork, connection| network.state(connection).publications.iter()
+            .find(|p| p.id == publication).unwrap().audience.iter()
+            .find(|person| person.session_id == sessions[3]).is_some_and(|person| person.controlling);
+        assert!(!control_visible(&network, connections[0]), "registering encryption is not device approval");
+        let forbidden = network.command(connections[3], json!({"type":"input_presence", "publicationId": publication, "controllers":controllers}));
+        assert!(forbidden.events.iter().any(|(_, event)| matches!(event,
+            Event::Reply { result: ReplyResult::Error { code }, .. } | Event::Error { code, .. } if code == "forbidden")));
+        command(&mut network, connections[source], json!({"type":"input_presence", "publicationId":publication, "controllers":controllers}));
+        assert!(connections.iter().all(|connection| control_visible(&network, *connection)), "all admitted viewers receive the same source-owned fact");
+        for connection in &connections {
+            let snapshot = serde_json::to_value(network.state(*connection)).unwrap();
+            let person = snapshot["publications"].as_array().unwrap().iter()
+                .find(|source| source["id"] == publication.to_string()).unwrap()["audience"].as_array().unwrap().iter()
+                .find(|person| person["sessionId"] == sessions[3].to_string()).unwrap();
+            assert_eq!(person["controlling"], true);
+            for private in ["secret", "grant", "password", "flowId"] { assert!(person.get(private).is_none()); }
+        }
+        command(&mut network, connections[source], json!({"type":"input_presence", "publicationId":publication, "controllers":[]}));
+        assert!(!control_visible(&network, connections[0]), "release retires presence without retiring the picture");
+        command(&mut network, connections[source], json!({"type":"input_presence", "publicationId":publication, "controllers":controllers}));
+        command(&mut network, connections[source], json!({"type":"set_paused", "publicationId":publication, "paused":true}));
+        assert!(!control_visible(&network, connections[0]), "paused sharing cannot keep a control emblem");
+        command(&mut network, connections[source], json!({"type":"set_paused", "publicationId":publication, "paused":false}));
+        assert!(!control_visible(&network, connections[0]), "resume alone cannot revive a former approval");
+        command(&mut network, connections[source], json!({"type":"input_presence", "publicationId":publication, "controllers":controllers}));
         assert!(!serde_json::to_string(&network.authority.export_state())
             .unwrap()
             .contains("\"secret\""));
@@ -990,6 +1016,7 @@ fn input_registration_is_private_and_follows_only_the_committed_picture() {
                 !bindings[&sessions[3]].current(sessions[3], network.state(connections[3])),
                 "queued old input cannot use a newly committed path"
             );
+            assert!(!control_visible(&network, connections[0]), "route replacement retires old control presence");
             let stale = network.command(connections[3], json!({"type":"input_register","publicationId":publication,"flowId":leaf,"secret":vec![7u8;32]}));
             assert!(stale
                 .events
@@ -998,6 +1025,11 @@ fn input_registration_is_private_and_follows_only_the_committed_picture() {
             let fresh = incoming(&network, 3, true).1;
             let registered = network.command(connections[3], json!({"type":"input_register","publicationId":publication,"flowId":fresh,"secret":vec![9u8;32]}));
             assert!(registered.events.iter().any(|(connection, event)| *connection == connections[source] && matches!(event, Event::InputState { registrations } if registrations.len() == 1 && registrations[0].secret == [9;32] && registrations[0].flow_id == fresh)));
+            command(&mut network, connections[source], json!({"type":"input_presence", "publicationId":publication, "controllers":controllers}));
+            assert!(!control_visible(&network, connections[0]), "late old-flow approval cannot color a new route");
+            command(&mut network, connections[source], json!({"type":"input_presence", "publicationId":publication,
+                "controllers":[{"controllerSessionId":sessions[3],"flowId":fresh}]}));
+            assert!(control_visible(&network, connections[0]));
         } else {
             let effects = network.command(
                 connections[3],
@@ -1011,6 +1043,7 @@ fn input_registration_is_private_and_follows_only_the_committed_picture() {
             json!({"type":"subscribe","publicationId":publication,"enabled":false}),
         );
         assert!(stopped.events.iter().any(|(connection, event)| *connection == connections[source] && matches!(event, Event::InputState { registrations } if registrations.is_empty())));
+        assert!(!control_visible(&network, connections[0]), "stop watching retires the corresponding emblem");
     }
 }
 

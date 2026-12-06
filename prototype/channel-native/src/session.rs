@@ -3748,6 +3748,7 @@ pub fn ice_server(mut value: serde_json::Value) -> Result<crate::peer::IceServer
 }
 
 fn current(pairs: &BTreeSet<Uuid>, command: &Command) -> bool {
+    if matches!(command, Command::InputPresence { .. }) { return true; }
     let pair = match command {
         Command::Signal { pair_id, .. }
         | Command::LinkState { pair_id, .. }
