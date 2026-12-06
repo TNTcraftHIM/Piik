@@ -175,7 +175,7 @@ describe("channel connection presentation", () => {
     expect(graph.nodes.filter(node => node.host).map(node => node.id)).toEqual(["host"]);
     const nori = graph.nodes.filter(node => node.identity === "self-user");
     expect(nori.map(node => [node.id, node.endpointLabel])).toEqual([
-      ["app", "connection.endpoint"], ["self", "connection.endpoint"],
+      ["app", "App"], ["self", "connection.webpage"],
     ]);
     const html = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture));
     expect(html).toContain(say("connection.roomLinkLegend"));
@@ -240,7 +240,7 @@ describe("channel connection presentation", () => {
     const untyped = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(untyped.nodes.find(node => node.id === "app")).toMatchObject({ label: "Nori", endpointLabel: "connection.endpoint" });
     expect(untyped.nodes.find(node => node.id === "app")?.endpointKind).toBeUndefined();
-    expect(untyped.nodes.find(node => node.id === "self")?.endpointKind).toBeUndefined();
+    expect(untyped.nodes.find(node => node.id === "self")?.endpointKind).toBe("webpage");
   });
 
   it("keeps each person's physical endpoints and only labels an App from its actual display hop", () => {

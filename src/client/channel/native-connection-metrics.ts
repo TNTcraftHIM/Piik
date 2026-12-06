@@ -2,7 +2,7 @@ import type { NativeConnectionMetrics } from "./app-link";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
 import type { ChannelConnectionSample } from "./types";
 
-export type NativeMetricSamples = Map<string, { timestamp: number; bytes: number; codec: string | null; bitrate: number | null; frames?: number; fps: number | null }>;
+export type NativeMetricSamples = Map<string, { timestamp: number; bytes: number; codec: string | null; bitrate: number | null; frames?: number; fps: number | null; lossFraction?: number | null }>;
 
 /** Native SDK samples retain their own physical-connection clock and counters. */
 export function collectNativeConnectionMetrics(report: NativeConnectionMetrics, previous: NativeMetricSamples): ChannelConnectionSample[] {
@@ -12,6 +12,9 @@ export function collectNativeConnectionMetrics(report: NativeConnectionMetrics, 
     retained.add(key);
     const prior = previous.get(key);
     const sameCounters = prior && prior.codec === stream.codec && stream.bytes >= prior.bytes;
+    // The SDK's egress event has no loss value when this tick received no new
+    // RTCP report. The details retain the last report for this exact output.
+    const lossFraction = stream.lossFraction ?? (stream.direction === "send" && sameCounters ? prior.lossFraction ?? null : null);
     const windowMs = sameCounters && stream.sampleTimestampMs > prior.timestamp
       ? stream.sampleTimestampMs - prior.timestamp : null;
     let bitrate: number | null = null;
@@ -31,13 +34,13 @@ export function collectNativeConnectionMetrics(report: NativeConnectionMetrics, 
       frameWidth: width, frameHeight: height, resolution: width && height ? `${width}x${height}` : null,
       framesPerSecond: fps, bitrateKbps: bitrate, rttMs: stream.rttMs ?? connection.rttMs,
       availableOutgoingKbps: connection.bweBps === null ? null : connection.bweBps / 1000,
-      packetLossPercent: stream.lossFraction === null ? null : stream.lossFraction * 100,
+      packetLossPercent: lossFraction === null ? null : lossFraction * 100,
       jitterMs: stream.jitterMs,
       ...(stream.media === "audio" ? { audioBitrateKbps: bitrate, audioCodec: stream.codec,
-        audioPacketLossPercent: stream.lossFraction === null ? null : stream.lossFraction * 100,
+        audioPacketLossPercent: lossFraction === null ? null : lossFraction * 100,
         audioJitterMs: stream.jitterMs } : { codec: stream.codec }),
     };
-    previous.set(key, { timestamp: stream.sampleTimestampMs, bytes: stream.bytes, codec: stream.codec, bitrate, frames, fps });
+    previous.set(key, { timestamp: stream.sampleTimestampMs, bytes: stream.bytes, codec: stream.codec, bitrate, frames, fps, lossFraction });
     return { sampleAgeMs: stream.ageMs, ownerSessionId: report.sessionId, connectionId: connection.connectionId, selected: stream.selected,
       pairId: connection.pairId, peerId: connection.peerId, flowId: stream.flowId, publicationId: stream.publicationId,
       direction: stream.direction, media: stream.media, metrics };

@@ -80,6 +80,10 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
             {person.kind === "sfu" && <Glyph name="server" size={20} />}
             {person.kind === "endpoint" && <Glyph name="link" size={17} />}
             <span title={person.label}>{person.label}</span>
+            {(["app", "webpage"] as const).map(kind => groups.get(
+              `person:${person.identity}`
+            )?.some(node => node.endpointKind === kind) &&
+              <Glyph key={kind} name={kind === "app" ? "display" : "globe"} size={12} />)}
           </div>
         </foreignObject>
       </g>)}
