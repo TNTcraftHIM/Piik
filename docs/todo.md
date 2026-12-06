@@ -38,12 +38,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   Compare capture and playback process ownership on both supported lines with
   isolated generated audio. Verify what the exclusion actually removes before
   attributing this to acoustic echo cancellation or declaring a field cause.
-- [ ] **Local App carriage acceptance.** Verify actual voice, files and webpage
-  bytes through each Browser's approved App and the required Server, including
-  service withdrawal without a cross-participant shortcut. The source and final
-  reception legs remain distinct from interparticipant relay. Clarify whether a
-  personal forwarding limit of zero also disables this carriage before changing
-  that behavior; existing limits remain in force.
+- [ ] **Local App forwarding-limit scope.** Clarify whether a personal
+  forwarding limit of zero also disables carrying the same Browser's own
+  sending or final reception through its approved App. Existing limits remain
+  in force until that decision; screen presentation is a separate existing rule.
 - [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
   sparse Native output access units despite OBS reporting 60 fps; most received
   Browser bytes are RTX and the local pair stays connected. Retest the field
