@@ -55,14 +55,13 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
   const origin = address.state === "published" ? address.origin : "";
   const clipboard = useClipboardResult(origin);
   if (replaceOrigin && replaceOrigin !== origin) setReplaceOrigin(undefined);
-  const [refused, setRefused] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const run = (action: "check" | "replace" | "cancel", task: () => Promise<void>) => {
     setBusy(action);
-    setRefused(false);
-    void task().catch(() => setRefused(true)).finally(() => setBusy(undefined));
+    setUnconfirmed(false);
+    void task().catch(() => setUnconfirmed(true)).finally(() => setBusy(undefined));
   };
-  // The App did not take the last request: nothing about the address changed because of it.
-  const refusal = refused && <p role="alert"><Glyph name="alert" size={16} /><span>{t("client.launch.address.refused")}</span></p>;
+  const requestNotice = unconfirmed && <p role="alert"><Glyph name="alert" size={16} /><span>{t("client.launch.address.unconfirmed")}</span></p>;
   const explain = (failure: AddressFailure) => failure.provider?.stage === "allocation-http-status" && failure.provider.httpStatus
     ? t(failure.provider.httpStatus === 429 ? "client.launch.address.rateLimited" : "client.launch.address.httpStatus", { status: String(failure.provider.httpStatus) })
     : t(ADDRESS_REASONS[failure.reason] ?? "client.launch.address.reason.other", { status: String(failure.status ?? "") });
@@ -74,7 +73,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
         <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
           busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />
       </div>
-      {refusal}
+      {requestNotice}
     </div>;
   }
   if (address.state === "unavailable") {
@@ -86,7 +85,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
         <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
       </div>
-      {refusal}
+      {requestNotice}
     </div>;
   }
   const copyLabel = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";
@@ -109,7 +108,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
       <Btn icon="link" size="dense" tone="danger" title="client.launch.address.confirmReplace" cap="client.launch.address.confirmReplace"
         busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
     </div>}
-    {refusal}
+    {requestNotice}
   </div>;
 }
 

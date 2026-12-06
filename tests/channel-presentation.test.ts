@@ -149,7 +149,7 @@ it("projects joined watch people independently of transport and deduplicates the
 });
 
 it("labels a person's picture by its current delivery stage", () => {
-  for (const [viewing, label] of [["preparing", "screen.connectingPicture"], ["active", "screen.pictureReceived"], ["failed", "screen.pictureFailed"], ["joined", "watch.joined"]] as const) {
+  for (const [viewing, label] of [["preparing", "screen.waitingPicture"], ["active", "screen.pictureReceived"], ["failed", "screen.pictureFailed"], ["joined", "watch.joined"]] as const) {
     const html = renderToStaticMarkup(createElement(ChannelActivityIndicators, { viewing }));
     expect(html).toContain(`<button type="button" class="c3-participant-status" aria-label="${say(label)}"`);
     expect(html).toContain(`data-viewing="${viewing}"`);
@@ -300,7 +300,7 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   state.subscriptions.push("screen");
   picture.audience.push({ sessionId: "self-helper", state: "active" });
   room.lastMessageSeq = 1;
-  for (const [status, label] of [["preparing", "screen.connectingPicture"], ["active", "screen.pictureReceived"], ["failed", "screen.pictureFailed"]] as const) {
+  for (const [status, label] of [["preparing", "screen.waitingPicture"], ["active", "screen.pictureReceived"], ["failed", "screen.pictureFailed"]] as const) {
     picture.audience[0].state = status;
     expect(navigationDescriptions()).toEqual([say("room.item.unread"), `${voiceJoined}、${say(label)}`]);
     expect(render().includes("lr-spin")).toBe(status === "preparing");

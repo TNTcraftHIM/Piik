@@ -4,6 +4,8 @@
 .lr-launcher-page > main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .lr-launcher-shell { --launcher-sidebar: 248px; position: relative; flex: 1 0 auto; align-self: center; width: min(1060px, calc(100% - 32px)); margin: 12px auto 20px; grid-template-columns: var(--launcher-sidebar) minmax(0, 1fr); background: var(--paper); }
 .lr-launcher-shell[data-sidebar-collapsed] { grid-template-columns: var(--workspace-rail) minmax(0, 1fr); }
+.lr-launcher-shell[data-sidebar-drawer] { grid-template-columns: var(--workspace-rail) minmax(0, 1fr); }
+.lr-launcher-shell[data-sidebar-drawer]:not([data-sidebar-collapsed]) .lr-launcher-sidebar { position: absolute; grid-area: auto; inset-block: 0; inset-inline-start: 0; width: min(var(--launcher-sidebar), 100%); z-index: 1; box-shadow: var(--panel-shadow); }
 .lr-launcher-sidebar { grid-area: 1 / 1; display: flex; flex-direction: column; padding-block-end: 12px; }
 .lr-launcher-identity { display: flex; align-items: center; min-height: 48px; padding-inline: calc((var(--workspace-rail) - 30px) / 2) 8px; border-block-end: 1px solid var(--line); }
 .lr-launcher-brand { flex: none; align-items: center; gap: 8px; }
@@ -68,8 +70,7 @@
   .lr-launcher-welcome-mark svg { width: 58px; height: 58px; }
 }
 @media (max-width: 600px) {
-  .lr-launcher-shell { flex: none; width: calc(100% - 16px); grid-template-columns: var(--workspace-rail) minmax(0, 1fr); margin-block: 8px 16px; }
-  .lr-launcher-shell:not([data-sidebar-collapsed]) .lr-launcher-sidebar { position: absolute; grid-area: auto; inset-block: 0; inset-inline-start: 0; width: min(var(--launcher-sidebar), 100%); z-index: 1; box-shadow: var(--panel-shadow); }
+  .lr-launcher-shell { flex: none; width: calc(100% - 16px); margin-block: 8px 16px; }
   .lr-launcher-main { padding: 14px 18px 12px; }
   .lr-launcher-welcome h1 { font-size: 28px; }
   .lr-launcher-eyebrow, .lr-launcher-welcome > .lr-welcome { display: none; }

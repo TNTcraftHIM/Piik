@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { BrandLockup, BrandMark } from "./BrandMark";
 import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "./SidebarHeading";
 import { Btn } from "./primitives";
@@ -7,7 +7,11 @@ import { SiteRow } from "./SiteRow";
 import type { SiteBookmark } from "../../lib/site-address";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
+import { useElementWidthLayout } from "../../lib/use-element-width";
+import { useLayer } from "../../ui/layer-history";
 import "./launcher-workspace.css";
+
+function launcherLayout(width: number) { return { narrow: width <= 600 }; }
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
 export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks, onOpenBookmark, onManageBookmarks,
@@ -28,14 +32,25 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
 }) {
   const { t } = useCopy();
   const sidebarId = useId();
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia("(width > 600px)").matches);
-  return <div className="lr-launcher-shell lr-workspace-shell" data-app-shell data-sidebar-collapsed={!sidebarOpen || undefined}>
-    <WorkspaceSidebar id={sidebarId} className="lr-launcher-sidebar" aria-label={t("client.bookmarks.title")}>
+  const toggleId = useId(), sidebar = useRef<HTMLElement>(null);
+  const [workspace, { narrow }] = useElementWidthLayout(() => window.innerWidth, launcherLayout);
+  const [sidebarExpanded, setSidebarExpanded] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  if (!narrow && drawerOpen) setDrawerOpen(false);
+  const sidebarOpen = narrow ? drawerOpen : sidebarExpanded;
+  useLayer(narrow && drawerOpen, () => {
+    setDrawerOpen(false);
+    sidebar.current?.ownerDocument.getElementById(toggleId)?.focus({ preventScroll: true });
+  });
+  return <div ref={workspace} className="lr-launcher-shell lr-workspace-shell" data-app-shell
+    data-sidebar-drawer={narrow || undefined} data-sidebar-collapsed={!sidebarOpen || undefined}>
+    <WorkspaceSidebar ref={sidebar} id={sidebarId} className="lr-launcher-sidebar" aria-label={t("client.bookmarks.title")}>
       <div className="lr-launcher-identity">
         <BrandLockup size={30} motion="once" className="lr-launcher-brand" suffix={<small>App</small>} />
       </div>
       <SidebarHeading className="is-rail-heading lr-launcher-saved-heading lr-embedded-actions">
-        <SidebarToggle title="client.bookmarks.title" controls={sidebarId} expanded={sidebarOpen} onClick={() => setSidebarOpen(open => !open)} />
+        <SidebarToggle id={toggleId} title="client.bookmarks.title" controls={sidebarId} expanded={sidebarOpen}
+          onClick={() => narrow ? setDrawerOpen(open => !open) : setSidebarExpanded(open => !open)} />
         <h2 className={sidebarOpen ? "lr-sidebar-heading-title" : "visually-hidden"}>{t("client.bookmarks.title")}</h2>
         {sidebarOpen && window.piikNativeWindow !== "integrated" && <Btn icon="star" quiet size="dense" title="client.launcher.manageSites"
           onClick={() => onManageBookmarks()} />}
@@ -54,7 +69,7 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
         {ready && <span className="lr-launcher-live-dot" aria-hidden="true" />}
       </div>}
     </WorkspaceSidebar>
-    <div className="lr-launcher-main">
+    <div className="lr-launcher-main" inert={narrow && drawerOpen || undefined}>
       <header className="lr-launcher-welcome">
         <div className="lr-launcher-welcome-mark"><BrandMark size={80} motion="once" /></div>
         <p className="lr-launcher-eyebrow">{t("client.launcher.eyebrow")}</p>

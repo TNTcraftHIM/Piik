@@ -286,11 +286,7 @@ export function AppLauncherPage() {
   // One press starts the site as it last started. The record is the App's, so the App builds that
   // start and this page names nothing. A start that fails returns to the form, where its reason
   // and every remedy are.
-  /**
-   * One of the two things a person can ask about a temporary address. The App answers when the
-   * site has taken the request, so the state read next says what came of it. A request the App
-   * did not take fails here, and the address shown says so.
-   */
+  // Reload authoritative address status even when the command reply is lost.
   async function askAddress(action: "check" | "replace" | "cancel"): Promise<void> {
     const finish = beginStateChange();
     try {

@@ -41,15 +41,16 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
   const { joined, activity } = resolveVoiceDockControls(channel, props.directRoomId ?? "");
   const pending = channel.pendingVoiceReadmission?.() ?? [];
   const hasRooms = joined.length > 0 || pending.length > 0;
+  const overlay = useContext(VoiceOverlay);
   const shortcutSession = joined.length || channel.voiceMicrophonePending() ? channel.sessionId ?? undefined : undefined;
   const shortcuts = useVoiceShortcuts(shortcutSession, channel.toggleVoiceShortcut,
     joined.length && channel.connection === "connected" ? channel.backgroundVoiceShortcuts : undefined,
-    joined.length && channel.voiceTransmission.mode === "push" ? channel.talk : undefined);
+    joined.length && channel.voiceTransmission.mode === "push" ? channel.talk : undefined,
+    overlay?.target.ownerDocument);
   const controls = useRef<HTMLDivElement>(null);
   // Joined rooms place the voice settings in their active layout.
   const [toolsHome, setToolsHome] = useState<HTMLElement | null>(null);
   const roomId = activity?.roomId ?? "";
-  const overlay = useContext(VoiceOverlay);
   const readRemote = !!overlay?.target && !activity?.deafened;
   const readLevels = useCallback(() => channel.voiceActivity(roomId, !readRemote), [channel.voiceActivity, roomId, readRemote]);
   const levels = useVoiceLevels(readLevels, !!activity && !!overlay?.target && (!activity.muted || readRemote), overlay?.target?.ownerDocument);

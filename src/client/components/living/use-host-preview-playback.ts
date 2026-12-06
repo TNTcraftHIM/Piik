@@ -19,6 +19,7 @@ export function useHostPreviewPlayback(
   localSource = stream !== null,
 ) {
   const pausedByUser = useRef(false);
+  const pausedByPolicy = useRef<HTMLVideoElement | null>(null);
   const [backgroundPaused, setBackgroundPaused] = useState(false);
 
   useEffect(() => {
@@ -36,31 +37,33 @@ export function useHostPreviewPlayback(
     const video = videoRef.current;
     if (!video || !stream) {
       pausedByUser.current = false;
+      pausedByPolicy.current = null;
       setBackgroundPaused(false);
       return;
     }
     const ownerDocument = video.ownerDocument;
     const view = ownerDocument.defaultView;
     if (!view) return;
-    let policyPause = false;
     const syncPlayback = () => {
       const shouldPause = shouldPauseLocalPreview(ownerDocument.visibilityState, isDocumentActive(ownerDocument), isPictureInPicture(video), autoPause);
-      setBackgroundPaused(shouldPause && !pausedByUser.current);
       if (shouldPause || pausedByUser.current) {
         if (!video.paused) {
-          policyPause = shouldPause;
+          pausedByPolicy.current = shouldPause ? video : null;
           video.pause();
         }
-      } else if (video.paused) void video.play().catch(() => undefined);
+      } else if (video.paused && pausedByPolicy.current === video) {
+        pausedByPolicy.current = null;
+        void video.play().catch(() => undefined);
+      }
+      setBackgroundPaused(shouldPause && pausedByPolicy.current === video && !pausedByUser.current);
     };
     const paused = () => {
       if (!video.paused) return;
-      if (policyPause) policyPause = false;
-      else pausedByUser.current = true;
+      if (pausedByPolicy.current !== video) pausedByUser.current = true;
     };
     const played = () => {
       if (video.paused) return;
-      policyPause = false;
+      pausedByPolicy.current = null;
       pausedByUser.current = false;
       syncPlayback();
     };
