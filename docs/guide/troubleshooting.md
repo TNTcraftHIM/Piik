@@ -178,7 +178,7 @@ If you can’t hear a friend:
 If friends can’t hear you:
 
 - Turn on your microphone in the room voice controls. If the browser asks for permission, allow it.
-- Choose the microphone you want in **Voice settings**.
+- Open **More options → Personal settings → Audio & voice** and choose your **Room voice microphone**.
 
 If voice still won’t connect, see the [network guide](./network.md) or [report the problem](#reporting-a-problem).
 

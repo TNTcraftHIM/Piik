@@ -44,6 +44,7 @@ Move the pointer over a picture, or tap it, to show its playback bar. Choose an 
 
 - **Pause or change volume:** Use the playback controls for the picture you are watching. For an ordinary screen share, these changes affect only you.
 - **Change how the picture fits:** Open **Playback settings** for fit, rotation and on-screen chat.
+- **Adjust playback buffering:** Open **Playback settings → Playback & connection settings** and change **Total buffer target** if available. A larger buffer adds playback delay to incoming shared screens.
 - **Enlarge the picture:** Choose theater mode or **Fullscreen**.
 - **Keep a picture above other windows:** Choose **Picture in picture** when your browser offers it.
 - **Keep chat and voice nearby:** Open the [room window](./room-tools.md#keep-the-room-beside-a-picture-or-game).
