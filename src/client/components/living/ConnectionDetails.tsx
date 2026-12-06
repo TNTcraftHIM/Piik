@@ -45,7 +45,7 @@ function ConnectionDetailHeading({ media, label, icon, direction, note, routes =
       <span className="lr-cap">{label}</span>
     </span>
     {routes.map(route => <RouteGlyph key={route} route={route} />)}
-    {note}
+    {note && <small>{note}</small>}
   </div>;
 }
 

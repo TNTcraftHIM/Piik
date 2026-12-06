@@ -940,6 +940,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-connection-summary > .lr-media-detail-head .lr-cap { white-space: nowrap; }
 .lr-media-detail-head .lr-meter-cell { padding: 4px 6px; background: none; }
 .lr-media-detail-head .lr-meter-cell b { font-size: 10px; }
+.lr-media-detail-head > small { color: var(--muted); font-size: 11px; line-height: 1.4; }
 .lr-media-detail > :not(.lr-media-detail-head) { grid-column: 2; }
 .lr-media-detail > .lr-connection-paths { display: grid; grid-column: 1 / -1; min-width: 0; margin-top: 6px; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); }
 .lr-connection-details .lr-meter { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; min-width: 0; }
