@@ -69,7 +69,7 @@ node --env-file=.env.maintenance.local scripts/release-maintenance.mjs server-ch
 `website-check` reads the two rule phases, checks fresh HTML and compares
 root/index asset references. `website-purge` clears those entry points from
 Cloudflare; visitors' Browser caches remain separate. `server-check` is a read-only
-SSH check of the Linux `piik` service, running package and public health.
+SSH check of the Linux `piik3` service, running package and public health.
 After deployment, pass `--revision FULL_SOURCE_SHA` from the release descriptor to verify the running revision.
 Different Server targets use separate ignored env files or SSH aliases. For
 package upload, cutover and recovery, follow [Server deployment](../deployment.md).
