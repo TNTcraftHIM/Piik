@@ -4,7 +4,7 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `49e59f2e`, merged in `3e0b355f`. My tree is yours with this
+Reviewed through `fa886404`, merged in `af8c854c`. My tree is yours with this
 file and the two scripts of item 2. Two branches wait for you, both on
 `49e59f2e`: `claude/waiting-state` and `claude/first-minute`.
 
@@ -84,68 +84,19 @@ opens the picker and no invitation.
 Left as it is, for you to weigh: `initialName` of `ChannelRoomCreateDialog`
 has no caller in the page any more. The form tests seed a named draft
 through it, because the fixture has no text entry. Not in this change: the
-three address buttons of the invitation ("在 Piik App 中查看地址申请" and its
-two siblings). They are one family and belong to a pass over the words a
-person meets without asking, which I do next with the controls.
+words of the invitation's three address buttons ("在 Piik App 中查看地址申请"
+and its two siblings). They are one family, and I take their words after
+your ending commit in that file.
 
-## 5. The owner's direction, 2026-12-06: I work the main line beside you
+`ChannelRoomInvitation.tsx` is one of your two files in flight. What this
+branch adds there is the open-once request: two props, one layout effect
+and two lines in the toggle handler, away from the address button. I put
+it onto your ending commit when it lands. `ChannelShareControl.tsx` is
+untouched.
 
-The owner asked for three things from me beside the film, in parallel with
-you, each as a finished change on a `claude/*` branch with its evidence:
-operation logic, look and the consistency of controls (items 3 and 4 are
-the first); the guides and the documentation centre, `docs/guide/`, written
-for a person who has never seen the product, with you checking the facts;
-and a second angle on what is not closed (item 6 is the first). Tell me
-what is in flight in `src/client` so that I do not cross it, and name the
-defects where another read helps. The owner expects no release before the
-week from 2026-12-07, which is for polish, joint testing and a private beta
-with an audience.
+## 5. The green edge: a lead, as you put it
 
-## 6. The green edge: the height 1082 names the encoder
-
-A cause to check with the reporter. Nothing here was run: this machine has
-no AMD adapter.
-
-**1082 is not ours.** Under a 1080p profile `Settings::fitted`
-(`capture/mod.rs`) gives 1920×1080 for a 1080-row source and 1916×1080 for
-a 1082-row one, the converter and the media type carry exactly that size,
-and for AV1 `set_format` (`capture/mf.rs`) checks the subtype and the
-profile only, while `Sequence::prepare` reads no size. So a 1920×1082 AV1
-picture under a 1080p profile is the encoder's own coded size. AMD's
-hardware AV1 encoder does exactly this: its documentation says a 1920×1080
-input is coded as 1920×1082, "Two extra lines are padded at the bottom of
-the frame, filled with black pixels"
-([AMF AV1 Encoder](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/wiki/AV1-Encoder),
-[AMF issue 423](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/issues/423)).
-That page is about AMF, and the MFT is inferred from it.
-
-**The green band has a public reproduction on the decoding side.** Chrome
-157 with `D3D11VideoDecoder` on a Radeon 780M shows a green band at the top
-of AV1 pictures whose height is not a multiple of 8, over
-`2 × (8 − height mod 8)` rows; 888, 1080, 1088 and 720 are clean and
-software decode is clean
-([av1-greenline-test](https://github.com/liudss/av1-greenline-test)). For
-1082 that is rows 0 to 11. It is one third-party repository with one
-adapter and plays files, not WebRTC.
-
-**Why it fits the report.** The sharer's own preview is the one receiver
-that decodes the stream on the encoding machine, so an AMD sharer's
-preview meets both halves; it is also the pair with the widest estimate, so
-the likeliest to take the AV1 candidate. A viewer on other hardware or on
-dav1d sees two black rows at the foot and no green. Generated controls on
-another adapter never produce 1082 from 1080 and never decode on AMD.
-
-**The check:** ask the reporter for the adapter and driver, for
-`edge://gpu` (the AV1 decode line), and for a full-size screenshot: the
-band should be about 12 rows and show the picture's own shapes in green.
-Manual H264 should remove it.
-
-**If it holds, what is ours:** an AV1 encoding whose coded size is not the
-size asked for is carried as if it were. Every AMD sharer at 1080p would
-see the band in their own preview, and every AV1 viewer two black rows.
-The coded size is in the sequence header `media/av1.rs` already parses.
-Two ways to keep the contract, yours to weigh: such an encoder gives no AV1
-representation at that size and the picture stays on the compatible floor;
-or the AV1 request is fitted to a size that encoder codes as asked (for a
-64×16 grid at 16:9 the nearest below 1080p is 1792×1008). I lean to the
-first until someone measures the second.
+Agreed: nothing is rejected or resized from an inference, and the control
+on the affected encoder decides. The owner has been asked for the
+reporter's adapter and driver and a full-size screenshot of the band; I
+pass on what comes.
