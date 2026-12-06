@@ -689,7 +689,6 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
     let mut lines = String::new();
     std::io::Read::read_to_string(&mut archive.by_name("events.ndjson")?, &mut lines)?;
-    let alias = crate::diagnostics::pair_alias(id);
     let mut retirements = Vec::new();
     for line in lines.lines() {
         let record: serde_json::Value = serde_json::from_str(line)?;
@@ -699,12 +698,12 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
         let Ok(detail) = serde_json::from_str::<serde_json::Value>(record["message"].as_str().unwrap()) else {
             continue;
         };
-        if detail["pair"] == alias && detail["event"]["stage"] == "retirement_started" {
+        if detail["pairId"] == id.to_string() && detail["event"]["stage"] == "retirement_started" {
             retirements.push(detail);
         }
     }
     assert_eq!(retirements, [serde_json::json!({
-        "pairId": id, "pair": alias, "event": {"stage": "retirement_started", "reason": "projection_removed"}
+        "pairId": id, "event": {"stage": "retirement_started", "reason": "projection_removed"}
     })]);
     dropped.await?;
     assert!(observer.is_finished());

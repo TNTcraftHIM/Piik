@@ -21,18 +21,34 @@ const DEFAULT_SITE_PORT: u16 = 8787;
 pub(super) struct Failure {
     reason: &'static str,
     detail: String,
+    bind: Option<std::net::SocketAddrV4>,
 }
 impl Failure {
     fn new(reason: &'static str, detail: impl std::fmt::Display) -> Self {
         Self {
             reason,
             detail: detail.to_string(),
+            bind: None,
         }
+    }
+    fn display_detail(&self) -> String {
+        match self.bind {
+            Some(bind) => format!("{bind}: {}", self.detail),
+            None => self.detail.clone(),
+        }
+    }
+    fn diagnostic(&self) -> Value {
+        let mut value = json!({"state":"failed","reason":self.reason,"error":self.detail});
+        if let Some(bind) = self.bind {
+            value["bindAddress"] = json!(bind.ip());
+            value["bindPort"] = json!(bind.port());
+        }
+        value
     }
     fn response(self) -> (StatusCode, Json<Value>) {
         (
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({ "reason": self.reason, "detail": self.detail })),
+            Json(json!({ "reason": self.reason, "detail": self.display_detail() })),
         )
     }
 }
@@ -207,7 +223,7 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
             Progress::Ready(ready) => ready.describe(state),
             Progress::Failed(failure) => {
                 state["reason"] = json!(failure.reason);
-                state["detail"] = json!(failure.detail);
+                state["detail"] = json!(failure.display_detail());
             }
         }
         // A temporary public address can be on its way, there, or gone while its site runs.
@@ -241,7 +257,7 @@ pub(super) async fn diagnostic_state(app: &App) -> Value {
     let mut status = match &*launch.progress.borrow() {
         Progress::Starting => json!({"state":"starting"}),
         Progress::Ready(_) => json!({"state":"ready"}),
-        Progress::Failed(failure) => json!({"state":"failed","reason":failure.reason,"error":failure.detail}),
+        Progress::Failed(failure) => failure.diagnostic(),
     };
     if let Some(address) = launch.address.borrow().as_ref() {
         status["invitation"] = address_value(address);
@@ -466,8 +482,8 @@ async fn begin_probing(
             let port = owner.port;
             let link = (requests, address_state, acquiring);
             if let Err(failure) = run(owner, request, stopped, link, &progress, &console).await {
-                eprintln!("App startup {}: {}", failure.reason, failure.detail);
-                log::error!(target: "piik.app", "App startup {}: {}", failure.reason, failure.detail);
+                eprintln!("App startup {}: {}", failure.reason, failure.display_detail());
+                log::error!(target: "piik.app", "{}", failure.diagnostic());
                 console.failed(port);
                 progress.send_replace(Progress::Failed(failure));
             }
@@ -519,7 +535,7 @@ async fn run(
     let bind_address = std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
     let http = TcpListener::bind(bind_address)
         .await
-        .map_err(|error| Failure::new("local-port", format!("{bind_address}: {error}")))?;
+        .map_err(|error| Failure { bind: Some(bind_address), ..Failure::new("local-port", error) })?;
     let address = http
         .local_addr()
         .map_err(|error| Failure::new("local-port", error))?;

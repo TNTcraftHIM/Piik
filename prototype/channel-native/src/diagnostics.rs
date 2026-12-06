@@ -6,7 +6,6 @@
 use anyhow::{anyhow, Result};
 use log::{LevelFilter, Log, Metadata, Record};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
     fmt::{self, Write as _},
@@ -19,6 +18,31 @@ use uuid::Uuid;
 mod report;
 pub use report::{project_report, ExportOptions};
 use report::technical_text;
+
+/// Identify certificate endpoints independently of the original error-chain messages.
+pub fn tls_name_failure(mut cause: &(dyn std::error::Error + 'static)) -> Option<serde_json::Value> {
+    let mut io_kind = None;
+    loop {
+        if let Some(rustls::Error::InvalidCertificate(rustls::CertificateError::NotValidForNameContext { expected, presented })) =
+            cause.downcast_ref::<rustls::Error>()
+        {
+            return Some(serde_json::json!({
+                "reason": "certificate_not_valid_for_name", "ioKind": io_kind,
+                "serverHost": expected.to_str(), "presentedNameCount": presented.len(),
+                "certificateNames": presented.iter().map(|name| serde_json::json!({"hostname":name})).collect::<Vec<_>>(),
+            }));
+        }
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            io_kind = Some(format!("{:?}", io.kind()));
+            if let Some(inner) = io.get_ref() {
+                cause = inner;
+                continue;
+            }
+        }
+        cause = cause.source()?;
+    }
+}
+
 
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,19 +110,6 @@ pub fn probes() -> bool {
     *PROBES.get_or_init(|| {
         std::env::var_os("PIIK_DIAGNOSTIC_PROBES").is_some_and(|value| value == "1")
     })
-}
-
-// Canonical UUID text permits offline correlation with Browser pairId; the
-// namespace is distinct from 2.x Go diagnostic IDs. Never hash socket tuples.
-pub(crate) fn pair_alias(pair: Uuid) -> String {
-    let digest = Sha256::digest(format!("piik-native-pair-v1:{pair}"));
-    format!(
-        "pair-{}",
-        digest[..8]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    )
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -216,7 +227,7 @@ pub(crate) fn rtc_pair(pair: Uuid, event: RtcPairEvent) {
 }
 
 pub(crate) fn encoded_output_failure(pair: Uuid, output: Uuid, error: &anyhow::Error) -> serde_json::Value {
-    serde_json::json!({"event": "encoded_output_failed", "pairId": pair, "pair": pair_alias(pair), "output": output, "error": format!("{error:#}")})
+    serde_json::json!({"event": "encoded_output_failed", "pairId": pair, "output": output, "error": format!("{error:#}")})
 }
 
 #[derive(Clone, Copy)]
@@ -240,7 +251,7 @@ pub(crate) fn video_output_retired(pair: Uuid, output: Uuid, rid: &str, count: u
         buffer.push(
             &Record::builder()
                 .level(log::Level::Info)
-                .args(format_args!("Video output: pair={} output={output} rid={rid} elapsed_ms={} admitted_video_aus={count} retired=true", pair_alias(pair), elapsed.as_millis()))
+                .args(format_args!("Video output: pair={pair} output={output} rid={rid} elapsed_ms={} admitted_video_aus={count} retired=true", elapsed.as_millis()))
                 .build(),
             "piik.rtc",
         );
@@ -606,15 +617,14 @@ impl Recorder {
 
     fn rtc_pair(&self, pair: Uuid, event: RtcPairEvent) {
         let mut state = self.0.lock().unwrap();
-        // The pair's present state is kept as the reviewed value itself, with no formatting or
-        // hashing until a report is made.
+        // Keep the connection's existing UUID for correlation with Browser facts.
         state.pairs.note(pair, event);
         let Some(buffer) = state.buffer.as_mut() else {
             return;
         };
         // Fields are reviewed values, never an upstream error string, address, SDP or
         // preparation key.
-        let fact = serde_json::json!({"pairId": pair, "pair": pair_alias(pair), "event": event});
+        let fact = serde_json::json!({"pairId": pair, "event": event});
         let message = fact.to_string();
         buffer.note_session(fact);
         buffer.push(
@@ -755,11 +765,11 @@ impl Snapshot {
             "evicted":self.evicted,"truncated":self.truncated,"partial":partial,"collectorErrors":self.collector_errors
         }));
         sections.insert("connections.json".into(), json!(self.pairs.iter().map(|(pair, facts)|
-            json!({"pairId":pair,"pair":pair_alias(*pair),"facts":facts})).collect::<Vec<_>>()));
+            json!({"pairId":pair,"facts":facts})).collect::<Vec<_>>()));
         sections.insert("events.ndjson".into(), serde_json::to_value(self.events)?);
         if !self.video_samples.is_empty() {
             sections.insert("video-admission.ndjson".into(), json!(self.video_samples.into_iter().map(|(at_ms, sample)| json!({
-                "pairId":sample.pair,"pair":pair_alias(sample.pair),"output":sample.output,
+                "pairId":sample.pair,"output":sample.output,
                 "rid":sample.rid.as_deref().unwrap_or(""),"at_ms":at_ms,
                 "output_elapsed_ms":sample.output_elapsed_ms,"admitted_video_aus":sample.admitted_video_aus
             })).collect::<Vec<_>>()));
@@ -941,8 +951,8 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|entry| entry["pair"] == pair_alias(pair))
-            .expect("the pair by its alias");
+            .find(|entry| entry["pairId"] == pair.to_string())
+            .expect("the pair by its UUID");
         assert_eq!(
             mine["facts"],
             serde_json::json!([
@@ -951,6 +961,7 @@ mod tests {
             ])
         );
         assert_eq!(mine["pairId"], pair.to_string());
+        assert!(mine.get("pair").is_none());
         assert!(archive.by_name("events.ndjson").is_ok());
     }
 
@@ -1115,10 +1126,9 @@ mod tests {
             .collect();
         assert!(details[..8]
             .iter()
-            .all(|event| event["pair"] == pair_alias(first)));
-        assert_eq!(details[8]["pair"], pair_alias(second));
-        assert_ne!(pair_alias(first), pair_alias(second));
-        assert_eq!(pair_alias(first), "pair-848dc696e2308b21");
+            .all(|event| event["pairId"] == first.to_string()));
+        assert_eq!(details[8]["pairId"], second.to_string());
+        assert!(details.iter().all(|event| event.get("pair").is_none()));
         assert_eq!(
             details[0]["event"],
             serde_json::json!({"stage":"mappings","local":"stable","remote":"irregular"})
@@ -1142,7 +1152,7 @@ mod tests {
         assert_eq!(details[8]["event"]["stage"], "preparation_finished");
         assert_eq!(
             details[9],
-            serde_json::json!({"pairId":first,"pair":pair_alias(first),"event":{"stage":"retirement_started","reason":"projection_removed"}})
+            serde_json::json!({"pairId":first,"event":{"stage":"retirement_started","reason":"projection_removed"}})
         );
         for (record, reason) in details[10..].iter().zip([
             "send_consent_unavailable",
@@ -1153,7 +1163,7 @@ mod tests {
         ]) {
             assert_eq!(
                 *record,
-                serde_json::json!({"pairId":first,"pair":pair_alias(first),"event":{"stage":"transport_failed","reason":reason}})
+                serde_json::json!({"pairId":first,"event":{"stage":"transport_failed","reason":reason}})
             );
         }
         for raw in [first.to_string(), second.to_string()] {
@@ -1241,7 +1251,7 @@ mod tests {
                 std::io::Read::read_to_string(&mut zip.by_name(name).unwrap(), &mut all).unwrap();
             }
             for kept in ["store open schema=1 errno=0", "refresh failed errno=10051", "origin-scoped", "sdpLineNumber", "room_owner.rs"] { assert!(all.contains(kept), "lost {kept}"); }
-            assert!(all.contains(&pair.to_string()) && all.contains(&pair_alias(pair)));
+            assert!(all.contains(&pair.to_string()));
             for secret in ["private-value", "private-cookie", "private-credential", "private-owner-key", "private-invite-key",
                 "private-chat-text", "private-message-text", "private-clipboard", "private-body", "/private"] { assert!(!all.contains(secret), "retained {secret}"); }
             assert_eq!(all.contains("192.0.2.8:4567"), include_network_addresses);

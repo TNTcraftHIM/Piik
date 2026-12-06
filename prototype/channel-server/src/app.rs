@@ -1247,6 +1247,7 @@ fn probe_failure(error: reqwest::Error) -> SiteCheckError {
     let timeout = error.is_timeout();
     let connect = error.is_connect();
     let error = error.without_url();
+    let certificate = piik_channel_native::diagnostics::tls_name_failure(&error);
     let mut causes = Vec::new();
     let mut errno = None;
     let mut current: Option<&(dyn std::error::Error + 'static)> = Some(&error);
@@ -1258,7 +1259,7 @@ fn probe_failure(error: reqwest::Error) -> SiteCheckError {
         current = cause.source();
     }
     log::warn!(target: "piik.app", "{}", json!({"event":"site_probe_failed","timeout":timeout,
-        "connect":connect,"causes":causes,"osError":errno}));
+        "connect":connect,"causes":causes,"osError":errno,"certificate":certificate}));
     site_unavailable()
 }
 

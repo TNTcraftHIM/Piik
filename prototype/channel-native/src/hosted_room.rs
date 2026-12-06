@@ -1,5 +1,5 @@
 //! One native room's storage and exclusive runtime ownership.
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use piik_channel_core::{
     conversation::{ConversationOutcome, ConversationPacket},
     host::{HostInput, HostOutput, RoomSummary},
@@ -154,7 +154,16 @@ impl HostedRoom {
                     .ok_or_else(|| anyhow!("invalid room path"))?,
             )
             .rand_bytes(0)
-            .tempdir_in(&parent)?;
+            .tempdir_in(&parent)
+            .map_err(|error| {
+                // tempfile adds this known path but does not expose its wrapped OS error.
+                let message = error.to_string();
+                match message.strip_suffix(&format!(" at path {scratch:?}")) {
+                    Some(message) => io::Error::new(error.kind(), message.to_owned()),
+                    None => error,
+                }
+            })
+            .context("create room installation directory")?;
         let staged = tempfile::TempPath::try_from_path(staging.path().join("room.sqlite"))?;
         drop(initialize(&staged).map_err(storage_error)?);
         staged.persist_noclobber(&target).map_err(|failure| {
