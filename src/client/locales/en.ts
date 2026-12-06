@@ -1014,7 +1014,7 @@ export const en: Record<CopyKey, string> = {
   "client.launcher.running": "Your site is running",
   "client.launcher.hostHint": "Start, open a room and send friends the link. They join in a browser.",
   "client.launcher.siteReady": "Your site is ready",
-  "client.launcher.siteReadyHint": "Return to your workspace and invite friends.",
+  "client.launcher.siteReadyHint": "Return to your site and invite friends.",
   "client.launcher.invitationHint": "Full invitations work here too. Friends can join in their browser.",
   "client.launch.room": "Start Piik on this device",
   "client.connect.thisSite": "Connect site to App",

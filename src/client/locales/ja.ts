@@ -996,7 +996,7 @@ export const ja = {
   "client.launcher.running": "サイトは稼働中です",
   "client.launcher.hostHint": "起動してルームを作り、リンクを友だちに送りましょう。友だちはブラウザーだけで参加できます。",
   "client.launcher.siteReady": "サイトの準備ができました",
-  "client.launcher.siteReadyHint": "作業画面に戻って友だちを招待しましょう。",
+  "client.launcher.siteReadyHint": "サイトに戻って友だちを招待しましょう。",
   "client.launcher.invitationHint": "完全な招待リンクも使用できます。友だちはブラウザーから参加できます。",
   "client.connect.discovering": "Piik App に接続中…",
   "client.launch.room": "このデバイスで Piik を起動",

@@ -1012,7 +1012,7 @@ export const zh = {
   "client.launcher.running": "你的站点正在运行",
   "client.launcher.hostHint": "启动后开个房间，把链接发给朋友，他们用浏览器就能进。",
   "client.launcher.siteReady": "你的站点已就绪",
-  "client.launcher.siteReadyHint": "回到工作区，继续邀请朋友。",
+  "client.launcher.siteReadyHint": "回到站点，继续邀请朋友。",
   "client.launcher.invitationHint": "完整邀请也能直接打开。朋友用浏览器就能加入。",
   "client.launch.room": "在这台设备上启动 Piik",
   "client.connect.thisSite": "连接本站与 App",
