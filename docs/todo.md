@@ -124,6 +124,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   datagrams.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
   with matching newly built executables and record their outcomes.
+  The Browser-relay kernel control restored picture and sound but its relay's
+  final leave-voice operation did not complete. Capture the original evaluation
+  error and the voice request/reply before deciding whether the cause belongs
+  to the product or the test driver; the room ID and call signature matched.
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
   Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
