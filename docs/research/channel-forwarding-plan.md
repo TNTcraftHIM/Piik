@@ -366,9 +366,11 @@ demand ends, even if a participant path appears later. A screen viewer can
 still take the direct path from its source that any relayed viewer can take.
 For each kind set to required, the same planner restricts its inter-participant
 branches and connection requests to the registered service. This includes
-screen, room voice, attachment bytes and forwarded video bytes. The paired App's
-presentation edge remains eligible. A missing service or withheld room grant leaves
-that kind undelivered. Direct-from-origin playback uses the original provider.
+screen, room voice, attachment bytes and forwarded video bytes. An explicitly
+paired App may carry its Browser's source or final reception locally; the path
+between participants must still use the service. This path permission does not
+change contribution limits or screen presentation. A missing service or withheld
+room grant leaves remote delivery undelivered. Direct-from-origin playback uses the original provider.
 Channel hosting mode determines
 where history and thumbnails are stored.
 [Operator switches](../../prototype/channel-server/src/main.rs) · [Service transit tests](../../prototype/channel-core/tests/service_transit.rs)

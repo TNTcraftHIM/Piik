@@ -1133,8 +1133,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     ) {
         Ok(window) => Some(window),
         Err(error) => {
-            attach_console(true).context("Open the fallback App terminal")?;
-            config.terminal_notice = Some(format!("System WebView unavailable: {error:#}"));
+            let mut notice = format!("System WebView unavailable: {error:#}");
+            if let Err(error) = attach_console(true) {
+                notice.push_str(&format!(". Could not open the fallback App terminal: {error}"));
+            }
+            config.terminal_notice = Some(notice);
             config.open_browser = true;
             None
         }

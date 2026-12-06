@@ -2,8 +2,32 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
 
+/// The already approved local endpoints of one actual activity. This is a
+/// routing-policy view; it neither changes contribution limits nor marks media
+/// as screen presentation.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ActivityScope<'a> {
+    helpers: Option<&'a BTreeMap<Uuid, Uuid>>,
+    receivers: Option<&'a BTreeSet<Uuid>>,
+}
+
+impl<'a> ActivityScope<'a> {
+    pub fn new(helpers: &'a BTreeMap<Uuid, Uuid>, receivers: &'a BTreeSet<Uuid>) -> Self {
+        Self { helpers: Some(helpers), receivers: Some(receivers) }
+    }
+
+    pub fn source_helper(self, source: Uuid) -> Option<Uuid> {
+        self.helpers?.get(&source).copied()
+    }
+
+    pub fn receiver_helper(self, receiver: Uuid) -> Option<Uuid> {
+        if !self.receivers?.contains(&receiver) { return None; }
+        self.helpers?.get(&receiver).copied()
+    }
+}
+
 /// The endpoints a room can use for inter-participant delivery under site policy.
-/// A required service can be absent or declined while local presentation continues.
+/// A required service can be absent or declined while local carriage continues.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum ActivityPath {
     #[default]
@@ -12,32 +36,50 @@ pub(crate) enum ActivityPath {
 }
 
 impl ActivityPath {
-    pub(crate) fn request(self, source: Uuid, receiver: Uuid, waiting: bool,
+    pub(crate) fn request(self, source: Uuid, receiver: Uuid, scope: ActivityScope<'_>, waiting: bool,
         mut request: impl FnMut(Uuid, Uuid, crate::host::PairDemand)) {
         use crate::host::PairDemand;
         if source == receiver { return; }
         match self {
             Self::PeerFirst => request(source, receiver, PairDemand::routed(waiting)),
-            Self::ViaService(Some(service)) => {
-                request(source, service, PairDemand::direct(waiting));
-                request(service, receiver, PairDemand::direct(waiting));
+            Self::ViaService(service) => {
+                let source_helper = scope.source_helper(source);
+                let receiver_helper = scope.receiver_helper(receiver);
+                for (local, helper) in [(source, source_helper), (receiver, receiver_helper)] {
+                    if let Some(helper) = helper {
+                        request(local, helper, PairDemand::direct(waiting));
+                    }
+                }
+                if let Some(service) = service {
+                    // Browser activity need not wait for its optional App; either
+                    // endpoint can provide the service-facing leg when reachable.
+                    for sender in std::iter::once(source).chain(source_helper) {
+                        request(sender, service, PairDemand::direct(waiting));
+                    }
+                    for receiver in std::iter::once(receiver).chain(receiver_helper) {
+                        request(service, receiver, PairDemand::direct(waiting));
+                    }
+                }
             }
-            Self::ViaService(None) => {}
         }
     }
 
-    pub fn permits(self, source: Uuid, sender: Uuid, receiver: Uuid, helper: Option<Uuid>) -> bool {
+    pub fn permits(self, source: Uuid, sender: Uuid, receiver: Uuid, scope: ActivityScope<'_>) -> bool {
         match self {
             Self::PeerFirst => true,
-            Self::ViaService(service) => helper == Some(sender)
-                || service.is_some_and(|id| sender == id || sender == source && receiver == id),
+            Self::ViaService(service) =>
+                sender == source && scope.source_helper(source) == Some(receiver)
+                || scope.receiver_helper(receiver) == Some(sender)
+                || service.is_some_and(|id| sender == id
+                    || receiver == id && (sender == source || scope.source_helper(source) == Some(sender))),
         }
     }
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct RelayLimits {
+pub(crate) struct RelayLimits<'a> {
     pub activity_path: ActivityPath,
+    pub activity_scope: ActivityScope<'a>,
     /// A relay that a new assignment gives only receivers no participant path reaches,
     /// taking a scarce output from a participant path only when that serves more
     /// receivers. A complete incumbent path through it is kept like any other.
@@ -47,13 +89,29 @@ pub(crate) struct RelayLimits {
     pub default: Option<usize>,
     pub overrides: BTreeMap<Uuid, usize>,
 }
-impl RelayLimits {
+impl<'a> RelayLimits<'a> {
     pub fn for_kind(&self, mode: crate::host::TransitMode) -> Self {
         Self {
             activity_path: mode.path(self.fallback),
             fallback: self.fallback.filter(|_| mode == crate::host::TransitMode::Auto),
             ..self.clone()
         }
+    }
+
+    pub fn for_activity<'b>(self, helpers: &'b BTreeMap<Uuid, Uuid>, receivers: &'b BTreeSet<Uuid>) -> RelayLimits<'b> {
+        RelayLimits {
+            activity_path: self.activity_path,
+            activity_scope: ActivityScope::new(helpers, receivers),
+            fallback: self.fallback,
+            shared: self.shared,
+            source_direct_limit: self.source_direct_limit,
+            default: self.default,
+            overrides: self.overrides,
+        }
+    }
+
+    pub fn permits(&self, source: Uuid, sender: Uuid, receiver: Uuid) -> bool {
+        self.activity_path.permits(source, sender, receiver, self.activity_scope)
     }
 
     pub fn get(&self, endpoint: Uuid, source: Uuid) -> Option<usize> {
@@ -444,7 +502,7 @@ impl Plan {
             let mut remaining = limit.map_or(waiting.len(), |max| max.saturating_sub(shared.map_or(0, BTreeSet::len)));
             let mut viewers = Vec::new();
             for &viewer in &waiting {
-                if !limits.activity_path.permits(self.source, *relay, viewer, helpers.get(&viewer).copied())
+                if !limits.permits(self.source, *relay, viewer)
                     || !peers.contains(&viewer)
                     || self
                         .failed_parents
@@ -802,7 +860,7 @@ impl Plan {
         helpers: &BTreeMap<Uuid, Uuid>,
         limits: &RelayLimits,
     ) -> bool {
-        if !limits.activity_path.permits(self.source, parent, child, helpers.get(&child).copied()) {
+        if !limits.permits(self.source, parent, child) {
             return false;
         }
         if helpers.get(&child) == Some(&parent) {
@@ -881,7 +939,7 @@ impl Plan {
             }
         }
         if candidate.parents == self.parents
-            || candidate.parents.iter().any(|(&child, &parent)| !limits.activity_path.permits(self.source, parent, child, helpers.get(&child).copied()))
+            || candidate.parents.iter().any(|(&child, &parent)| !limits.permits(self.source, parent, child))
             || candidate.parents.values().any(|parent| {
                 candidate.is_display(*parent, helpers)
                     || limits.get(*parent, self.source).is_some_and(|limit|
@@ -984,7 +1042,7 @@ impl Plan {
             .is_some_and(|parent| *parent != self.source)
             && self.ready.contains_key(&child)
             && !self.is_display(child, helpers)
-            && limits.activity_path.permits(self.source, self.source, child, helpers.get(&child).copied())
+            && limits.permits(self.source, self.source, child)
             && limits.get(self.source, self.source).is_none_or(|limit| self.wan_outputs(self.source, None, helpers) < limit)
             && !self
                 .failed_parents
@@ -1540,6 +1598,7 @@ mod tests {
         let id = Uuid::from_u128;
         let mut limits = RelayLimits {
             activity_path: Default::default(),
+            activity_scope: Default::default(),
             fallback: None,
             shared: Default::default(),
             source_direct_limit: None,

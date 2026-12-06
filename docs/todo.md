@@ -28,24 +28,22 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
-- [ ] **2.x SFU remote control recovery.** Investigate
-  [#578](https://github.com/TNTcraftHIM/Piik/issues/578). A local control reproduces
-  continued media with lost remote-input availability after the input DataChannel
-  alone closes. Restore the ability to request a new grant without reviving the
-  ended one or disrupting the picture; the field trigger is not yet established.
+- [ ] **2.x SFU remote control recovery.** Field-test the maintenance candidate
+  for [#578](https://github.com/TNTcraftHIM/Piik/issues/578), where input becomes
+  unavailable while media continues. Identify the original close trigger and
+  verify that a fresh control request remains available on the reporting setup.
 - [ ] **Desktop sharing recaptures room voice.** A version-unknown report says
   viewers hear their own voice through a full-desktop share, while the host
   does not; a single-window share avoids it and excluding Piik does not help.
   Compare capture and playback process ownership on both supported lines with
   isolated generated audio. Verify what the exclusion actually removes before
   attributing this to acoustic echo cancellation or declaring a field cause.
-- [ ] **Local App carriage and forwarding policy.** Unify how an explicitly
-  bound App carries its own Browser's voice, files and webpage bytes under
-  required-service policy. Separate own sending/receiving from interparticipant
-  relay; never exempt an arbitrary same-user endpoint. Clarify whether a personal
-  forwarding limit of zero also disables this local carriage before changing
-  that behavior. Verify pair demand, planning, authority proof and runtime budget
-  together; screen presentation alone is not a general solution.
+- [ ] **Local App carriage acceptance.** Verify actual voice, files and webpage
+  bytes through each Browser's approved App and the required Server, including
+  service withdrawal without a cross-participant shortcut. The source and final
+  reception legs remain distinct from interparticipant relay. Clarify whether a
+  personal forwarding limit of zero also disables this carriage before changing
+  that behavior; existing limits remain in force.
 - [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
   sparse Native output access units despite OBS reporting 60 fps; most received
   Browser bytes are RTX and the local pair stays connected. Retest the field

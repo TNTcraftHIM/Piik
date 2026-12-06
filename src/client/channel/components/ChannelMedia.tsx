@@ -171,7 +171,7 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
   const [fullscreenFailed, setFullscreenFailed] = useState(false);
   const receivingSettings = receiving && (receiving.peerAvailable || receiving.mode === "peer" || surface.kind === "external" && receiving.browserSource) ? receiving : undefined;
   const openOriginal = !owned && website && originalPageAvailable ? onAppWatch : undefined;
-  const settingsOriginal = !player.error && surface.kind !== "external" && openOriginal;
+  const settingsOriginal = !player.error && openOriginal;
   const showWindowAction = surface.kind === "external" && !!player.media.page && (thumbnail || native.mounted);
   const localControls = !!listening || !!player.video || !!receivingSettings || !!settingsOriginal || showWindowAction || owned && !embedded || !!overlaySession;
   const hasControls = nativeWaiting || localControls || !embedded && !thumbnail && !!mediaState;

@@ -491,9 +491,10 @@ impl RoomRuntime {
         Ok(())
     }
 
-    fn relay_limits(&self) -> RelayLimits {
+    fn relay_limits(&self) -> RelayLimits<'static> {
         RelayLimits {
             activity_path: Default::default(),
+            activity_scope: Default::default(),
             fallback: self.selected_service().map(|service| service.session_id),
             shared: Default::default(),
             source_direct_limit: None,
@@ -1578,15 +1579,16 @@ impl RoomRuntime {
         let byte_neighbors = without_pairs(&available, &self.failed_data_pairs);
         let unavailable = &self.failed_data_pairs | &self.disconnected_pairs;
         self.files
-            .route(endpoints, &byte_neighbors, &byte_relays, &byte_limits);
+            .route(endpoints, &byte_neighbors, &byte_relays, &byte_limits, &self.helpers);
         self.files.collect_frontiers(endpoints, &byte_neighbors, &byte_relays, &byte_limits, &unavailable, &mut self.delivery_frontiers);
         let mut waiting_bytes = self.files.waiting();
         for (id, watch) in &mut self.watch_activities {
             let receivers: BTreeSet<_> = Self::watch_receivers(&self.activity, *id).collect();
             watch.bytes.retain_refused(&receivers, |peer| routable.contains(peer));
             let source = watch.byte_source.as_ref().map(|source| source.session_id);
+            let activity_limits = byte_limits.clone().for_activity(&self.helpers, &receivers);
             let parents = source
-                .map(|source| watch.bytes.branches(source, &receivers, &byte_neighbors, &byte_relays, &byte_limits))
+                .map(|source| watch.bytes.branches(source, &receivers, &byte_neighbors, &byte_relays, &activity_limits))
                 .unwrap_or_default();
             watch.bytes.commit(source, parents);
             watch.bytes.collect_frontiers(&receivers, &unavailable, &byte_neighbors, &byte_relays,
@@ -1625,7 +1627,7 @@ impl RoomRuntime {
                         .map(|helper| (*viewer, helper))
                 })
                 .collect();
-            let subscribers = requested
+            let subscribers: BTreeSet<_> = requested
                 .iter()
                 .filter_map(|(session, ids)| ids.contains(id).then_some(*session))
                 .collect();
@@ -1640,7 +1642,7 @@ impl RoomRuntime {
                 }
             }
             let mode = policy.media(publication.info.kind);
-            let mut screen_limits = limits.for_kind(mode);
+            let mut screen_limits = limits.for_kind(mode).for_activity(&self.helpers, &subscribers);
             if publication.info.kind == Kind::Screen {
                 // A screen source owns its outputs. Forwarders share their
                 // remaining capacity across all other screens in the room.
@@ -4259,7 +4261,8 @@ mod tests {
         local_only.set_service_relay_preference(false);
         local_only.reconcile_with_pairs(&endpoints, 0, &pairs);
         assert_eq!(local_only.flows().map(|f| (f.sender, f.receiver, f.presentation)).collect::<Vec<_>>(),
-            vec![(source, display, true)], "only the paired capture preview survives");
+            vec![(source, display, true), (display, source, false)],
+            "the local preview and the Browser source to its approved App survive without server transit");
         let previews: Vec<_> = room.flows().collect();
         for preview in &previews {
             room.flow_state(

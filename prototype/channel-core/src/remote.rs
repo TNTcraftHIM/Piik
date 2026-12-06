@@ -267,6 +267,7 @@ enum ByteActivity {
 }
 
 struct ByteRoute<'a> {
+    source: Option<Uuid>,
     upstream: &'a mut Option<Uuid>,
     downstream: &'a mut Vec<Uuid>,
     receiving: bool,
@@ -279,6 +280,7 @@ fn byte_routes(
         (
             ByteActivity::File(p.message_seq, p.attachment.id),
             ByteRoute {
+                source: p.source_id,
                 upstream: &mut p.upstream,
                 downstream: &mut p.downstream,
                 receiving: p.receiving,
@@ -289,6 +291,7 @@ fn byte_routes(
         (
             ByteActivity::Watch(p.activity_id),
             ByteRoute {
+                source: Some(p.source.session_id),
                 upstream: &mut p.upstream,
                 downstream: &mut p.downstream,
                 receiving: p.receiving,
@@ -298,62 +301,70 @@ fn byte_routes(
     files.chain(watches)
 }
 
-fn retire_byte_branches(projection: &mut RoomProjection, first: Uuid, second: Uuid) -> bool {
-    let mut cuts = BTreeMap::new();
-    for (parent, child) in [(first, second), (second, first)] {
-        if let Some(view) = projection.views.get_mut(&child) {
-            for (id, branch) in byte_routes(view) {
-                if *branch.upstream == Some(parent) {
-                    cuts.insert(id, (parent, child));
-                }
-            }
-        }
-    }
-    if cuts.is_empty() {
-        return false;
-    }
+fn retire_byte_branches(
+    projection: &mut RoomProjection,
+    allowed: impl Fn(Option<Uuid>, &BTreeSet<Uuid>, Uuid, Uuid) -> bool,
+) -> bool {
     let mut trees: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
     for (&session, view) in &mut projection.views {
-        for (id, branch) in byte_routes(view).filter(|(id, _)| cuts.contains_key(id)) {
+        for (id, branch) in byte_routes(view) {
             trees.entry(id).or_default().insert(session, branch);
         }
     }
-    for (id, mut tree) in trees {
-        let (mut parent, mut child) = cuts[&id];
-        let mut disconnected = vec![child];
-        while let Some(session) = disconnected.pop() {
-            if let Some(branch) = tree.get_mut(&session) {
-                *branch.upstream = None;
-                disconnected.append(branch.downstream);
+    let mut changed = false;
+    for mut tree in trees.into_values() {
+        let source = tree.values().next().and_then(|branch| branch.source);
+        let receivers = tree.iter().filter_map(|(&id, branch)| branch.receiving.then_some(id)).collect();
+        let cuts: BTreeSet<_> = tree.iter().flat_map(|(&session, branch)| {
+            branch.upstream.map(|parent| (parent, session)).into_iter()
+                .chain(branch.downstream.iter().map(move |&child| (session, child)))
+        }).filter(|&(parent, child)| !tree.contains_key(&parent) || !tree.contains_key(&child)
+            || !allowed(source, &receivers, parent, child)).collect();
+        for (mut parent, mut child) in cuts {
+            if !tree.get(&child).is_some_and(|branch| *branch.upstream == Some(parent))
+                && !tree.get(&parent).is_some_and(|branch| branch.downstream.contains(&child)) {
+                continue;
             }
-        }
-        // An upstream relay may have served only the disconnected subtree.
-        while let Some(branch) = tree.get_mut(&parent) {
-            branch.downstream.retain(|peer| *peer != child);
-            if branch.receiving || !branch.downstream.is_empty() {
-                break;
+            changed = true;
+            let mut disconnected = vec![child];
+            while let Some(session) = disconnected.pop() {
+                if let Some(branch) = tree.get_mut(&session) {
+                    *branch.upstream = None;
+                    disconnected.append(branch.downstream);
+                }
             }
-            let Some(grandparent) = branch.upstream.take() else {
-                break;
-            };
-            child = parent;
-            parent = grandparent;
+            // An upstream relay may have served only the disconnected subtree.
+            while let Some(branch) = tree.get_mut(&parent) {
+                branch.downstream.retain(|peer| *peer != child);
+                if branch.receiving || !branch.downstream.is_empty() { break; }
+                let Some(grandparent) = branch.upstream.take() else { break; };
+                child = parent;
+                parent = grandparent;
+            }
         }
     }
     for (&session, view) in &mut projection.views {
-        view.files.retain(|p| {
-            p.receiving
-                || p.source_id == Some(session)
-                || p.upstream.is_some()
-                || !p.downstream.is_empty()
-        });
-        view.watch_bytes.retain(|p| {
-            p.receiving
-                || p.source.session_id == session
-                || p.upstream.is_some()
-                || !p.downstream.is_empty()
-        });
+        view.files.retain(|p| p.receiving || p.source_id == Some(session)
+            || p.upstream.is_some() || !p.downstream.is_empty());
+        view.watch_bytes.retain(|p| p.receiving || p.source.session_id == session
+            || p.upstream.is_some() || !p.downstream.is_empty());
     }
+    changed
+}
+
+fn retire_media_flows(projection: &mut RoomProjection, mut pending: Vec<Uuid>) -> bool {
+    if pending.is_empty() { return false; }
+    let mut children: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for flow in &projection.flows {
+        if let Some(input) = flow.input_flow_id {
+            children.entry(input).or_default().push(flow.id);
+        }
+    }
+    let mut retired = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if retired.insert(id) { pending.extend(children.remove(&id).unwrap_or_default()); }
+    }
+    projection.flows.retain(|flow| !retired.contains(&flow.id));
     true
 }
 
@@ -404,6 +415,14 @@ impl RemoteRoom {
             .iter()
             .filter_map(|(session, view)| view.reads().then_some(*session))
             .collect();
+        for (session, view) in &mut projection.views {
+            view.helper_session_id = view.helper_session_id.filter(|helper| {
+                view.reads() && endpoints[session].helper_session_id == Some(*helper)
+                    && readable_sessions.contains(helper) && local_helper_pair(*session, *helper, endpoints)
+            });
+        }
+        let helpers = projection.local_helpers();
+        let service = service_endpoint.filter(|_| service_current).map(|endpoint| endpoint.session_id);
         projection
             .publications
             .retain(|p| readable_sessions.contains(&p.session_id));
@@ -439,29 +458,12 @@ impl RemoteRoom {
             .participant_session_ids
             .retain(|session| readable_sessions.contains(session));
         for (session, view) in &mut projection.views {
-            let current_byte_peer = |peer: &Uuid| {
-                (policy.files != TransitMode::Required || service_current)
-                    && routable_sessions.contains(peer)
-                    && has_pair(pair(*session, *peer))
-            };
-            view.watch_bytes.retain_mut(|plan| {
-                if !routable_sessions.contains(session)
-                    || !projection.watch_activities.iter().any(|activity| {
+            view.watch_bytes.retain(|plan| {
+                routable_sessions.contains(session)
+                    && projection.watch_activities.iter().any(|activity| {
                         activity.id == plan.activity_id
                             && activity.byte_source.as_ref() == Some(&plan.source)
                     })
-                {
-                    return false;
-                }
-                if plan
-                    .upstream
-                    .is_some_and(|peer| !current_byte_peer(&peer))
-                {
-                    plan.upstream = None;
-                }
-                plan.downstream
-                    .retain(current_byte_peer);
-                true
             });
             if !routable_sessions.contains(session) {
                 view.files.clear();
@@ -475,14 +477,6 @@ impl RemoteRoom {
                     file.upstream = None;
                     file.downstream.clear();
                 }
-                if file
-                    .upstream
-                    .is_some_and(|peer| !current_byte_peer(&peer))
-                {
-                    file.upstream = None;
-                }
-                file.downstream
-                    .retain(current_byte_peer);
             }
             if !view.reads() {
                 view.files
@@ -491,10 +485,6 @@ impl RemoteRoom {
                     .retain(|plan| plan.upstream.is_some() && !plan.downstream.is_empty());
             }
             let reads = view.reads();
-            view.helper_session_id = view.helper_session_id.filter(|helper| {
-                reads && endpoints[session].helper_session_id == Some(*helper)
-                    && readable_sessions.contains(helper) && local_helper_pair(*session, *helper, endpoints)
-            });
             view.watch_subscriptions.retain(|subscription| {
                 reads
                     && projection
@@ -505,45 +495,42 @@ impl RemoteRoom {
             view.subscriptions
                 .retain(|id| projection.publications.iter().any(|p| p.id == *id));
         }
-        projection.flows.retain_mut(|flow| {
-            let Some(publication) = projection.publications.iter().find(|p| p.id == flow.publication_id) else { return false };
-            flow.presentation = projection.views.get(&flow.receiver)
-                .and_then(|view| view.screen_helper(publication.id, publication.kind))
-                == Some(flow.sender);
-            [flow.sender, flow.receiver]
-                .into_iter()
-                .all(|s| routable_sessions.contains(&s))
-                // Only the source's own display can survive withdrawal of its required transit.
-                && (policy.media(publication.kind) != TransitMode::Required || service_current
-                    || flow.presentation && flow.input_flow_id.is_none() && flow.sender == publication.session_id)
+        retire_byte_branches(projection, |source, receivers, parent, child| {
+            routable_sessions.contains(&parent) && routable_sessions.contains(&child)
+                && has_pair(pair(parent, child))
+                && source.is_some_and(|source| policy.files.path(service).permits(source, parent, child,
+                    crate::routes::ActivityScope::new(&helpers, receivers)))
         });
+        let mut retired: Vec<_> = projection.flows.iter().filter(|flow|
+            !projection.publications.iter().any(|p| p.id == flow.publication_id)).map(|flow| flow.id).collect();
+        for publication in &projection.publications {
+            let receivers = projection.views.iter().filter_map(|(&id, view)|
+                (view.reads() && view.subscriptions.contains(&publication.id)).then_some(id)).collect();
+            let scope = crate::routes::ActivityScope::new(&helpers, &receivers);
+            for flow in projection.flows.iter_mut().filter(|f| f.publication_id == publication.id) {
+                flow.presentation = projection.views.get(&flow.receiver)
+                    .and_then(|view| view.screen_helper(publication.id, publication.kind)) == Some(flow.sender);
+                if !routable_sessions.contains(&flow.sender) || !routable_sessions.contains(&flow.receiver)
+                    || !policy.media(publication.kind).path(service).permits(
+                        publication.session_id, flow.sender, flow.receiver, scope) {
+                    retired.push(flow.id);
+                }
+            }
+        }
+        // A permitted local output still needs its retained source/input lineage.
+        retire_media_flows(projection, retired);
     }
 
     pub fn failed_pair(&mut self, first: Uuid, second: Uuid) -> bool {
         let (Some(binding), Some(projection)) = (&mut self.binding, &mut self.projection) else {
             return false;
         };
-        let mut pending: Vec<_> = projection.flows.iter()
-            .filter(|flow| (flow.sender, flow.receiver) == (first, second)
-                || (flow.sender, flow.receiver) == (second, first))
+        let pending = projection.flows.iter()
+            .filter(|flow| pair(flow.sender, flow.receiver) == pair(first, second))
             .map(|flow| flow.id).collect();
-        let lost_flow = !pending.is_empty();
-        if lost_flow {
-            let mut children: BTreeMap<_, Vec<_>> = BTreeMap::new();
-            for flow in &projection.flows {
-                if let Some(input) = flow.input_flow_id {
-                    children.entry(input).or_default().push(flow.id);
-                }
-            }
-            let mut retired = BTreeSet::new();
-            while let Some(id) = pending.pop() {
-                if retired.insert(id) {
-                    pending.extend(children.remove(&id).unwrap_or_default());
-                }
-            }
-            projection.flows.retain(|flow| !retired.contains(&flow.id));
-        }
-        let lost_byte_edge = retire_byte_branches(projection, first, second);
+        let lost_flow = retire_media_flows(projection, pending);
+        let lost_byte_edge = retire_byte_branches(projection, |_, _, parent, child|
+            pair(parent, child) != pair(first, second));
         if !lost_byte_edge && !lost_flow {
             return false;
         }

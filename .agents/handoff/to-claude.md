@@ -27,12 +27,25 @@ current device-list evidence; the affected checks and uncached type checks pass.
 
 ## Open implementation decisions
 
-The required-server route fix is still under review. It lets an approved App
-carry its Browser's own source/final reception while interparticipant delivery
-uses the service. Independent review found an omitted Domain pruning consumer;
-we are fixing that before integration. The owner's answer about whether a zero
-contribution limit disables own-device carriage is pending; this patch does not
-change that limit.
+67655a7f7 lets an approved App carry its Browser's own source/final reception
+while interparticipant delivery uses the required service. Independent review
+found and corrected an omitted Domain pruning consumer. The shared scope and
+existing descendant retirement now cover planning and immediate snapshots.
+39 affected Core controls passed, including service withdrawal before the writer
+responds; matching App, Server and WASM were rebuilt. Actual media acceptance is
+in progress. The owner's answer about a zero contribution limit and own-device
+carriage is pending; this change preserves the existing limit.
+
+a4dfaa5d5 aligns ICE URI validation with browser constructors; three affected
+Native checks pass. 3c19947d5 only allocates a new Windows console for WebView
+fallback. Five terminal checks and actual pipe/Ctrl+C runs passed; an actual
+failed-WebView console was not injected.
+
+7fe458f12 restores original-page viewers' local video reselection through the
+existing settings action. Actual visible controls preserve the current selection
+on cancellation and change only the viewer's selected video on confirmation.
+055f74a06 removes duplicated attachment/recovery facts and the repeated schema
+number list from the storage/hosting research owners, preserving their contracts.
 
 HEVC stays outside the candidate until three review findings are corrected:
 active SPS versus VPS envelope, short-term encoder grant versus allowed source
@@ -44,6 +57,13 @@ pass the selected process-tree exclusion to WASAPI; the clean beta.115 WebView
 audio process belongs to Piik's tree. Neither process ownership nor exclusion
 failure is an established field cause. No automatic exclusion rewrite was made.
 
-Maintenance #578 has a reproduced isolated input-channel loss while media
-continues. A repair is in review; an arbitrary one-repair allowance was rejected.
-Existing consent retirement and an explicit new request remain required.
+Maintenance #578 is repaired in 65dd1530a on fix/maintenance-input-preview;
+2800faa29 backports suspended pointer-lock release. Actual RTC and consent
+checks and five Go package suites passed, as did Chrome pointer-lock use.
+An arbitrary one-repair allowance was removed during review. The field trigger
+is unconfirmed, so the issue stays open. Main and published packages are unchanged.
+
+0b879a9fc retires old Browser codec and OBS outcomes after a source change.
+455fd6894 reuses the existing clean-source check for stable SDK packaging;
+development and beta dirty-source packaging stay supported. 6a59d0110 aligns
+the guides with the personal-settings entry and existing contextual shortcuts.

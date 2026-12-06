@@ -168,6 +168,7 @@ impl FileRoom {
         neighbors: &BTreeMap<Uuid, BTreeSet<Uuid>>,
         relays: &BTreeSet<Uuid>,
         limits: &RelayLimits,
+        helpers: &BTreeMap<Uuid, Uuid>,
     ) {
         for file in self.files.values_mut() {
             let mut selected = None;
@@ -186,7 +187,7 @@ impl FileRoom {
                 if limit == Some(0) {
                     continue;
                 }
-                let mut grants = limits.clone();
+                let mut grants = limits.clone().for_activity(helpers, &file.receivers);
                 grants.source_direct_limit = limit;
                 let parents = file
                     .bytes
@@ -279,6 +280,7 @@ mod tests {
             &neighbors,
             &neighbors.keys().copied().collect(),
             limits,
+            &BTreeMap::new(),
         );
     }
     #[test]
