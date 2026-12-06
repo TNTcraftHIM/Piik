@@ -200,13 +200,10 @@ describe("Webpage watch presentation", () => {
       })));
     const label = t("en", "watch.openPage");
     const html = render(false, true);
-    if (kind === "external") expect(html).not.toContain(label);
-    else {
-      expect(html.slice(html.indexOf("c3-watch-receiving"))).toContain(label);
-      const failed = render(false, true, "watch_media_failed");
-      expect(failed.slice(failed.indexOf("c3-watch-receiving"))).not.toContain(label);
-      expect(failed).toContain(label);
-    }
+    expect(html.slice(html.indexOf("c3-watch-receiving"))).toContain(label);
+    const failed = render(false, true, "watch_media_failed");
+    expect(failed.slice(failed.indexOf("c3-watch-receiving"))).not.toContain(label);
+    expect(failed).toContain(label);
     expect(render(true, true)).not.toContain(label);
     expect(render(false, false)).not.toContain(label);
   });
