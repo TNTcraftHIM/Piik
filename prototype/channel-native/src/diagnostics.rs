@@ -219,6 +219,17 @@ fn record_capture_fact(fact: serde_json::Value) {
     }
 }
 
+/// Record the affected view without its title, address or document identifiers.
+#[cfg(windows)]
+pub fn webview_process_exited(role: &'static str, kind: &'static str) {
+    if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
+        let fact = serde_json::json!({"event": "webview_process_exited", "role": role, "kind": kind});
+        buffer.note_session(fact.clone());
+        buffer.push(&Record::builder().level(log::Level::Warn)
+            .args(format_args!("{fact}")).build(), "piik.app");
+    }
+}
+
 /// Records the App tunnel exit without provider output or the public address.
 pub fn public_address_ended(reason: &'static str, status: Option<i32>, provider: Option<&serde_json::Value>) {
     if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
@@ -331,6 +342,12 @@ pub struct SessionEvent {
     detail: serde_json::Value,
 }
 
+impl SessionEvent {
+    pub fn is_webview_exit(&self) -> bool {
+        self.detail["event"] == "webview_process_exited"
+    }
+}
+
 pub fn session_tail(after: u64) -> Option<Vec<SessionEvent>> {
     let state = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner());
     let events = &state.buffer.as_ref()?.session;
@@ -364,7 +381,9 @@ impl Buffer {
     }
     fn note_session(&mut self, detail: serde_json::Value) {
         if self.session.len() == SESSION_EVENTS {
-            self.session.pop_front();
+            // Keep one observed view loss for export after a clean App shutdown.
+            let oldest = usize::from(self.session[0].is_webview_exit());
+            self.session.remove(oldest);
         }
         self.session.push_back(SessionEvent { sequence: self.sequence + 1, at_ms: now_ms(), detail });
     }

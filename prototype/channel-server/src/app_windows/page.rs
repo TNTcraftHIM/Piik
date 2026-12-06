@@ -1317,7 +1317,7 @@ fn page_view(
             &mut Default::default(),
         )?;
     }
-    super::on_process_exit(&view, move || {
+    super::on_process_exit(&view, "page", move || {
         let _ = failures.send_event(ServiceEvent::PageProcessExited(key));
     })?;
     Ok(PageView {
