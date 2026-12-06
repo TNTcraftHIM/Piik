@@ -197,6 +197,7 @@ export const zhHant = {
   "invite.room.passwordLinkNote": "還沒有房間存取權限的人需要輸入房間密碼。已有權限的人開啟連結即可進入。",
   "invite.room.askOwner": "請向房主索取免密碼邀請連結。",
   "invite.room.addressPreparing": "正在準備邀請連結，好了會顯示在這裡。",
+  "invite.room.connectAppForAddress": "請點頁面頂端的 App 按鈕連接本機 App，再管理公開位址。",
   "invite.room.noAddress": "暫時沒有邀請連結。請聯絡執行此站點的人取得公開位址。",
   "invite.room.unavailable": "連上站點、等房間上線後，才能複製免密碼邀請連結。",
   "invite.room.loading": "正在尋找邀請連結…",

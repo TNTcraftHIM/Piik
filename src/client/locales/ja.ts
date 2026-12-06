@@ -197,6 +197,7 @@ export const ja = {
   "invite.room.passwordLinkNote": "ルームへのアクセス権がない人は、ルームのパスワードを入力する必要があります。すでにアクセス権がある人は、リンクを開くとそのまま入室できます。",
   "invite.room.askOwner": "ルームの所有者にパスワード不要の招待を依頼してください。",
   "invite.room.addressPreparing": "招待リンクを準備しています。準備ができると、ここに表示されます。",
+  "invite.room.connectAppForAddress": "ページ上部の App ボタンでこのデバイスの App に接続してから、公開アドレスを管理してください。",
   "invite.room.noAddress": "現在、招待リンクはありません。このサイトの運営者に、公開アドレスの取得を依頼してください。",
   "invite.room.unavailable": "パスワード不要の招待をコピーするには、サイトに接続し、ルームがオンラインになっている必要があります。",
   "invite.room.loading": "招待リンクを探しています…",
