@@ -267,18 +267,24 @@ export class Stage {
     const source = share?.browser;
     const track = source?.stream.getVideoTracks()[0];
     if (!share || !source?.admitted || !track || track.readyState !== "live") throw new Error("capture_unavailable");
-    const codec = mode === "auto"
-      ? automaticVideoCodecPreference(await preferredVideoCodecForTrack(track, signal,
-        screenContentHint(share.profile.degradationPreference, source.source?.kind === "screen")))
-      : manualVideoCodecPreference(mode);
-    signal.throwIfAborted();
-    if (share.browser !== source || track.readyState !== "live") throw new DOMException("Capture cancelled", "AbortError");
-    if (!switchableCodecPreferences(codec.primary)) throw new Error("video_codec_unsupported");
-    const applying = this.capture.media.configureLocalCodec(id, codec);
-    share.codec = codec;
-    share.codecMode = mode;
-    this.changed();
-    await applying;
+    const checkSource = () => {
+      signal.throwIfAborted();
+      if (this.screens.get(id) !== share || share.browser !== source || source.stream.getVideoTracks()[0] !== track || track.readyState !== "live")
+        throw new DOMException("Capture replaced", "AbortError");
+    };
+    try {
+      const codec = mode === "auto"
+        ? automaticVideoCodecPreference(await preferredVideoCodecForTrack(track, signal,
+          screenContentHint(share.profile.degradationPreference, source.source?.kind === "screen")))
+        : manualVideoCodecPreference(mode);
+      checkSource();
+      if (!switchableCodecPreferences(codec.primary)) throw new Error("video_codec_unsupported");
+      const applying = this.capture.media.configureLocalCodec(id, codec);
+      share.codec = codec;
+      share.codecMode = mode;
+      this.changed();
+      await applying;
+    } finally { checkSource(); }
   }
 
   setScreenQuality(id: string, requested: QualityProfile): Promise<void> {

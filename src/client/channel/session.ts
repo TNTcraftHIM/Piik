@@ -3874,7 +3874,8 @@ export class ChannelSession {
           if (!current()) throw new DOMException("Input cancelled", "AbortError");
           await app.commitCapture(share.id, event.captureId);
         } catch (error) {
-          if (current()) await app.cancelCapture(share.id).catch(() => {});
+          if (!current()) throw new DOMException("Input cancelled", "AbortError");
+          await app.cancelCapture(share.id).catch(() => {});
           throw error;
         }
         if (!current()) return;
