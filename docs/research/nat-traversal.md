@@ -43,7 +43,16 @@ lets an authenticated incoming request trigger the local check while its owner
 continues answering; initial and triggered requests share the finite request
 budget.
 
-Controlled results establish these separate improvements:
+Current preparation uses the pure [allocator model](../../prototype/nat/src/mapping.rs),
+[peer plan](../../prototype/nat/src/plan.rs) and [search order](../../prototype/nat/src/search.rs).
+Native owns the sockets, authenticated checks, pacing and RTC handoff. Naming
+ports predicts where to try; it proves neither filtering nor reachability.
+Unknown observations and failed predictions retain ordinary fallback. This keeps
+mapping and filtering separate, as defined by [RFC 4787](https://www.rfc-editor.org/rfc/rfc4787.html#section-4.1)
+and [RFC 5780](https://www.rfc-editor.org/rfc/rfc5780.html#section-4.3).
+
+Earlier preparation controls below established these
+separate improvements; they are not measurements of the current named-port plan:
 
 - A one-second signaling skew plus a lost first triggered request completed
   within the five-second preparation lifetime.
@@ -72,8 +81,8 @@ interruptions remain SDK-owned.
 
 ### Allocator Prediction Controls
 
-For a sequential peer, the stable side searches `last + 4*step` and then the
-alternate `last + 8*step` from its retained survey socket. Linux namespace
+In the predecessor stable/sequential implementation, the stable side searched
+`last + 4*step` and then `last + 8*step` from its retained survey socket. Linux namespace
 controls varied where unrelated allocations fell relative to the peer's
 allocations; bidirectional UDP reached different targets accordingly.
 
@@ -117,7 +126,7 @@ retransmission: its first ServerHello arrived 1.954 seconds later than the
 control's. DTLS roles also differed. Marker delivery was sampled on the existing
 500 ms statistics callback. This comparison demonstrates a shared-counter
 benefit; it does not establish a general latency improvement or field success
-rate. Production search order remains unchanged.
+rate. That comparison did not change the then-current production search order.
 
 ### Changed Mapping During Preparation
 

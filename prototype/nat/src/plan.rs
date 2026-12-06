@@ -15,8 +15,9 @@
 //! A name is a hint. A survey judges only the destinations it asked: where a NAT keeps a counter
 //! for each group of destinations and every observer falls in one group, the survey reads one
 //! counter for all, and a peer in another group is not where the name says. So a search goes on
-//! from the named ports to the whole range, and a wrong name costs it those packets and no reach;
-//! two sides that meet on named ports and miss have what they had before, no part.
+//! from the named ports to the whole range. A wrong name adds packets and time before that range;
+//! the active deadline still applies. Two sides that meet on named ports and miss have what they
+//! had before, no prepared path.
 use crate::mapping::{made, replay, Allocator, Holdout, Model, Sample, Unusable, Window};
 
 /// The packets a searching side spends on named ports before the whole range, and the budget a

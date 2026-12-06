@@ -42,6 +42,7 @@ sibling `web/` tree without Node.
 | `src/client/channel` | Browser session, peer carrier, media, room hosting, conversation, voice, files and attended input over core-owned plans |
 | `prototype/channel-native/src/session.rs`, `hosted_room.rs` | Authenticated Native participant, SQLite-backed rooms and admitted peer resources |
 | `prototype/channel-native/src/peer.rs`, `media` | RTC connections, encoded media forwarding and demand; the media library owns network adaptation |
+| `prototype/nat/src/{mapping,plan,search}.rs` | Pure allocator inference, replay, peer preparation plans and port-search order; Native owns sockets, authentication, pacing and RTC admission |
 | `prototype/channel-native/src/capture`, `input` | Platform capture/encoder lifetimes and consent-scoped input; App-selected operations retire with their control/page owner |
 | `prototype/channel-mpd` | Pure source-manifest inspection and selected DASH resources; no transport or page authority |
 | `prototype/channel-server/src/domain.rs` | Domain HTTP/WebSocket admission; persists Core-requested identity/directory checkpoints before delivering their effects |
