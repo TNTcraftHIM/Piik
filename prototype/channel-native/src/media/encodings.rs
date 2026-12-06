@@ -409,7 +409,7 @@ impl Encodings {
                 .is_some()
         };
         if let Err(error) = &result {
-            eprintln!(
+            log::warn!(
                 "Native {} encoding ended: {error:#}",
                 if owned { "active" } else { "retired" }
             );

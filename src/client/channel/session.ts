@@ -45,8 +45,9 @@ import type { RemoteControlMode } from "../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
 import { CHANNEL_EVENT_BYTES, U32_MAX, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
 import type { MicrophoneInput } from "../media/microphone-input";
+import { playbackOutput } from "../media/playback-output";
 import { VoiceParticipation, type VoiceCapture } from "./voice-participation";
-import { debugEvent, debugSample, registerDebugCollector } from "../lib/debug";
+import { debugError, debugEvent, debugSample, registerDebugCollector } from "../lib/debug";
 import type { HostAudio } from "../media/host-audio";
 import { readPreferredQuality, savePreferredQuality, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
 import { type ScreenPlaybackError } from "../media/viewer-playback";
@@ -554,28 +555,59 @@ export class ChannelSession {
     }
     this.releaseDebug ??= registerDebugCollector("channel", () => {
       const { state, sessionId } = this.view;
+      debugSample("channel", "session-snapshot", () => ({
+        sessionId, connection: this.view.connection, receivedProjection: !!state,
+        retainedWatchPlayers: [...this.watchPlayers()].flatMap(([activityId, player]) => {
+          if (!this.stages.get(player.roomId)?.watchReadmission(player)
+            || state?.watchActivities.some(activity => activity.id === activityId)) return [];
+          return [{ activityId, roomId: player.roomId, phase: "awaiting-readmission", player: player.diagnosticState }];
+        }),
+        roomOpenFailures: [...this.view.roomOpenFailures].map(([roomId, reason]) => ({ roomId, reason })),
+        hostingRestoreFailure: this.view.hostingRestoreFailure ?? null,
+        pendingActions: [...this.view.pending].map(key => key.split(":", 1)[0]),
+        requests: [...this.requests].map(([requestId, { kind, roomId, bindingId }]) => ({ requestId, kind, roomId, bindingId })),
+      }));
       if (!state || !sessionId) return;
       debugSample("channel", "media-snapshot", () => ({ sessionId, connection: this.view.connection,
         appControlReady: this.app?.connected ?? false, nativeSessionIds: [...this.localNativeEndpoints],
         nativePublicationIds: [...(this.app?.screens ?? [])],
         sessions: state.sessions.map(({ id, userId, online, helperSessionId }) => ({ id, userId, online, helperSessionId: helperSessionId ?? null })),
+        input: this.input.diagnosticState(),
+        fileRequests: this.attachments.diagnosticState(),
+        byteReads: this.delivery.diagnosticReads(),
+        files: state.files.map(({ roomId, messageSeq, attachment, sourceId, upstream, downstream, receiving }) => ({
+          roomId, messageSeq, attachmentId: attachment.id, size: attachment.size, sourceId, upstream, downstream, receiving,
+        })),
+        voiceIntent: this.voice.diagnosticState(),
+        voiceInput: { deviceSelection: this.view.voiceInput.deviceId ? "explicit" : "default",
+          processingRequested: this.view.voiceInput.voiceProcessing, strongerSuppressionRequested: !!this.view.voiceInput.strongerSuppression,
+          transmission: this.view.voiceTransmission.mode, listeningVolume: this.view.listeningVolume,
+          outputSelection: playbackOutput.selected ? "explicit" : "default", outputFailed: playbackOutput.failed },
+        voiceCaptures: [...this.voiceCaptures].map(([publicationId, capture]) => ({
+          publicationId, roomId: capture.roomId, admitted: capture.admitted,
+          tracks: capture.stream.getAudioTracks().map(track => ({ trackId: track.id, enabled: track.enabled, muted: track.muted, state: track.readyState })),
+        })),
         voice: state.voice.map(({ sessionId, roomId, muted, deafened }) => ({ sessionId, roomId, muted, deafened })),
         watchActivities: state.watchActivities.map(activity => {
           const stage = this.stages.get(activity.roomId);
           const player = stage?.watch(activity.id), candidate = stage?.candidate(activity.id);
           const plan = state.watchBytes.find(value => value.activityId === activity.id);
-          return { activityId: activity.id, sourceKind: activity.source.kind, byteFormat: activity.byteSource?.format ?? null,
+          return { roomId: activity.roomId, activityId: activity.id, byteSource: activity.byteSource ?? null, sourceKind: activity.source.kind, byteFormat: activity.byteSource?.format ?? null,
             directMediaAvailable: activity.source.kind === "media" || !!activity.source.mediaUrl,
             timeline: activity.playback.timeline, waitingForReplacement: !!this.following.waitingFor(activity.id),
             subscriptionMode: state.watchSubscriptions.find(value => value.id === activity.id)?.mode ?? null,
-            peerPlan: plan ? { receiving: plan.receiving, hasUpstream: plan.upstream !== null } : null,
+            peerPlan: plan ? { receiving: plan.receiving, upstream: plan.upstream, downstream: plan.downstream, hasUpstream: plan.upstream !== null } : null,
             player: player?.diagnosticState ?? null,
             preparingPlayer: candidate && candidate !== player ? candidate.diagnosticState : null };
         }),
         helperSessionId: state.sessions.find(endpoint => endpoint.id === sessionId)?.helperSessionId ?? null,
         subscriptions: state.subscriptions,
-        publications: state.publications.map(({ id, roomId, sessionId, kind }) => ({ id, roomId, sessionId, kind })),
-        rooms: state.channel.rooms.filter(room => can(room, "read")).map(room => ({ roomId: room.id, bindingId: room.delivery?.bindingId ?? null })),
+        publications: state.publications.map(publication => ({
+          id: publication.id, roomId: publication.roomId, sessionId: publication.sessionId, kind: publication.kind, paused: publication.paused,
+          ...(publication.kind === "screen" && { sourceKind: publication.source.kind, requestedVideo: publication.videoSettings,
+            localSource: this.view.localScreens.has(publication.id) }),
+        })),
+        rooms: state.channel.rooms.filter(room => can(room, "read")).map(room => ({ roomId: room.id, bindingId: room.delivery?.bindingId ?? null, writerSessionId: room.delivery?.hostSessionId ?? null })),
         pairs: state.pairs.map(({ id, peerId, rooms, incoming, outgoing }) => ({ pairId: id, peerId, rooms, incoming, outgoing })),
       }));
     });
@@ -1122,6 +1154,11 @@ export class ChannelSession {
         if (command.type === "browse" && command.active) this.readingRooms.add(command.roomId);
         this.write({ ...command, requestId });
       }
+    }).catch((error: unknown) => {
+      const details = { requestId, commandKind: command.type, roomId, bindingId: replyBinding };
+      if (error instanceof DOMException && error.name === "AbortError") debugEvent("channel", "command-cancelled", details);
+      else debugError("channel", "command-failed", error, details);
+      throw error;
     }).finally(() => {
       this.retireRequest(requestId);
       clearTimeout(timer);
@@ -2713,7 +2750,7 @@ export class ChannelSession {
   startScreen = (roomId: string, target: SourceTarget, source: BrowserCaptureSource = "browser", deviceId = ""): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {
     if (source === "camera" ? !navigator.mediaDevices?.getUserMedia : !navigator.mediaDevices?.getDisplayMedia) throw new Error("capture_unavailable");
     const stage = this.stage(roomId);
-    const selected = stage.selectScreen(target, this.screenDefaults());
+    const selected = stage.selectScreen(target, this.screenDefaults(), source);
     const { share, selection, current } = selected;
     try {
       const candidate = await stage.acquireBrowser(selected, source, deviceId);
@@ -2788,6 +2825,9 @@ export class ChannelSession {
         this.refreshActivity();
         await stopping;
       }
+    } catch (error) {
+      stage.failSelection(selection, error);
+      throw error;
     } finally {
       stage.finishSelection(selection);
     }
@@ -2863,7 +2903,7 @@ export class ChannelSession {
     const format = directWatchFormat(new URL(source.url));
     let media: HTMLVideoMedia;
     try { media = new HTMLVideoMedia(source.url, format, undefined, true); }
-    catch (error) { this.finishSourceSelection(roomId, selection); throw error; }
+    catch (error) { this.stage(roomId).failSelection(selection, error); this.finishSourceSelection(roomId, selection); throw error; }
     if (format === undefined || format === "file") {
       selection.prepared = { source, media };
       try {
@@ -2872,6 +2912,7 @@ export class ChannelSession {
           return "choosing";
         }
       } catch (error) {
+        this.stage(roomId).failSelection(selection, error);
         this.finishSourceSelection(roomId, selection);
         throw error;
       }
@@ -2902,7 +2943,7 @@ export class ChannelSession {
         selection.controller.signal.throwIfAborted();
         await stage.openPage(selection, app, url);
         this.patch({});
-      } catch (error) { stage.finishSelection(selection); throw error; }
+      } catch (error) { stage.failSelection(selection, error); stage.finishSelection(selection); throw error; }
     }, false);
   };
   chooseCurrentWatchPage = async (roomId: string, id: string): Promise<void> => {
@@ -3342,6 +3383,7 @@ export class ChannelSession {
         }
       }
     } catch (error) {
+      stage.failSelection(selection, error);
       if (startSocket && !committed && !canRetry && selection.target.kind === "add")
         throw new WatchAddInterrupted(selection.target, error);
       throw error;
@@ -3861,7 +3903,7 @@ export class ChannelSession {
     }
     if (!prepared()) return;
     return this.action(sourceActionKey(roomId, target), async () => {
-      const selection = stage.selectSource(target);
+      const selection = stage.selectSource(target, undefined, "obs");
       stage.beginScreenCommit(selection, share.id);
       const current = () => this.app === app && stage.screens.get(share.id) === share
         && stage.current(selection)
@@ -3884,6 +3926,9 @@ export class ChannelSession {
         remoteControls.delete(share.id);
         this.patch({ remoteControls });
         await this.previewCommittedCapture(roomId, share.id, current, selection);
+      } catch (error) {
+        stage.failSelection(selection, error);
+        throw error;
       } finally { this.finishSourceSelection(roomId, selection); }
     });
   }
@@ -3930,7 +3975,7 @@ export class ChannelSession {
   startNativeScreen = (roomId: string, sourceTarget: SourceTarget, { target, audio, excludeAudio, showCaptureBorder, showCursor, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.action(sourceActionKey(roomId, sourceTarget), async () => {
     requireAbortSignalAny();
     const stage = this.stage(roomId);
-    const { share, selection, current } = stage.selectScreen(sourceTarget, this.screenDefaults());
+    const { share, selection, current } = stage.selectScreen(sourceTarget, this.screenDefaults(), "native");
     const signal = selection.controller.signal;
     const native = { target, audio, renderEndpointId, excludeAudio: target.kind === "display" ? excludeAudio : undefined, showCaptureBorder, showCursor };
     let app: ChannelApp | undefined;
@@ -3965,6 +4010,7 @@ export class ChannelSession {
       this.patch({ remoteControls });
       await this.previewCommittedCapture(roomId, share.id, () => current() && this.app === app, selection);
     } catch (error) {
+      stage.failSelection(selection, error);
       if (ownsPreparation) await app?.cancelCapture(share.id).catch(() => {});
       throw error;
     } finally { this.finishSourceSelection(roomId, selection); }

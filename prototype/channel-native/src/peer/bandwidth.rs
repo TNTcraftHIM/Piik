@@ -324,7 +324,7 @@ impl Driver {
                     continue;
                 };
                 if let Err(error) = selected {
-                    eprintln!("Native video layer selection failed: {error}");
+                    log::warn!("Native video layer selection failed: {error}");
                     failed.push((*id, *key, output.source, output.id));
                 }
             }

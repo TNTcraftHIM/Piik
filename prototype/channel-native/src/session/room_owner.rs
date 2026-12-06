@@ -99,6 +99,59 @@ impl Rooms {
     }
 }
 impl Rooms {
+    pub(super) fn diagnostic_state(&self) -> serde_json::Value {
+        serde_json::json!({
+            "writers":self.slots.iter().map(|(id, slot)| serde_json::json!({
+                "roomId":id,"bindingId":slot.binding(),"installing":slot.installing,
+                "storeAssigned":slot.source.is_some(),"ownerStopped":slot.send.is_closed(),
+            })).collect::<Vec<_>>(),
+            "retiring":self.retiring.iter().map(|(id, released)| serde_json::json!({
+                "roomId":id,"released":*released.borrow(),
+            })).collect::<Vec<_>>(),
+            "trackedTasks":self.tasks.len(),
+        })
+    }
+
+    /// Storage stays on its serialized writer. Return to the session loop so
+    /// preceding room completions can settle while these reads are queued.
+    pub(super) fn collect_diagnostics(
+        &mut self,
+        mut snapshot: serde_json::Value,
+        mut result: oneshot::Sender<Result<serde_json::Value, String>>,
+    ) {
+        let mut reads = Vec::new();
+        for room_id in self.slots.keys().cloned().collect::<Vec<_>>() {
+            let (send, receive) = oneshot::channel();
+            let posted = self.post(&room_id, true, false, move |host| {
+                if !send.is_closed() {
+                    let _ = send.send(host.as_ref().map(HostedRoom::diagnostic_state));
+                }
+                Ok(Box::new(|_, _| Ok(Vec::new())))
+            });
+            reads.push(async move {
+                match posted {
+                    Err(error) => serde_json::json!({"roomId":room_id,"collectorError":error.to_string()}),
+                    Ok(()) => match receive.await {
+                        Ok(Some(value)) => value,
+                        Ok(None) => serde_json::json!({"roomId":room_id,"state":"not-open"}),
+                        Err(_) => serde_json::json!({"roomId":room_id,"collectorError":"room_owner_stopped"}),
+                    },
+                }
+            });
+        }
+        self.tasks.spawn(async move {
+            tokio::select! {
+                _ = result.closed() => {},
+                rooms = futures_util::future::join_all(reads) => {
+                    let failed = rooms.iter().any(|room| room.get("collectorError").is_some());
+                    snapshot["partial"] = serde_json::json!(snapshot["partial"].as_bool().unwrap_or(false) || failed);
+                    snapshot["storage"]["rooms"] = serde_json::json!(rooms);
+                    let _ = result.send(Ok(snapshot));
+                }
+            }
+        });
+    }
+
     pub fn insert(&mut self, id: String, host: HostedRoom) {
         let (path, _, creator) = host.snapshot_source();
         self.start(id, creator, Some(path), Some(host));
@@ -188,6 +241,7 @@ impl Rooms {
                 let _ = received.await;
             }
             drop(host);
+            log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"retire-room","roomId":id,"outcome":"completed"}));
             released.send_replace(true);
         });
     }
@@ -274,6 +328,43 @@ impl Rooms {
 #[cfg(test)]
 mod shutdown_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn local_diagnostics_reads_the_real_writer_without_waiting_in_its_session() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let room_id = "background";
+        let policy = RoomState::new(room_id.into(), "PRIVATE-ROOM-NAME".into(), Default::default(),
+            Uuid::new_v4(), RoomAccess::Public, false, None).unwrap();
+        let host = HostedRoom::create(&folder.path().join("room.sqlite"), policy)?;
+        let installation = host.installation();
+        let mut rooms = Rooms::from(BTreeMap::from([(room_id.to_string(), host)]));
+        let binding = Uuid::new_v4();
+        // A prior room turn must be consumed by the ordinary session loop;
+        // collecting diagnostics must not await its own turn inline.
+        rooms.post(room_id, true, false, move |host| {
+            host.as_mut().unwrap().bind(binding)?;
+            Ok(Box::new(|_, _| Ok(Vec::new())))
+        })?;
+        let (send, receive) = oneshot::channel();
+        rooms.collect_diagnostics(serde_json::json!({"storage":{}}), send);
+        let first = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
+        drop(first);
+        let report = time::timeout(Duration::from_secs(5), receive).await??.map_err(anyhow::Error::msg)?;
+        assert_eq!(report["storage"]["rooms"][0]["installation"], installation.to_string());
+        assert_eq!(report["storage"]["rooms"][0]["bindingId"], binding.to_string());
+        assert_eq!(report["storage"]["rooms"][0]["schemaVersion"], piik_channel_core::storage::Storage::SCHEMA_VERSION);
+        assert!(!report.to_string().contains("PRIVATE-ROOM-NAME"));
+        assert_eq!(report["partial"], false);
+        let second = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
+        drop(second);
+        rooms.remove(room_id);
+        assert_eq!(rooms.diagnostic_state()["retiring"][0]["roomId"], room_id);
+        rooms.stop();
+        let mut error = None;
+        rooms.join(&mut error).await;
+        assert!(error.is_none());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn stopped_actor_closes_completion_stream_and_reports_join_error() {

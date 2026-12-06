@@ -170,7 +170,7 @@ impl Drop for Capture {
                 .map_err(|_| anyhow!("capture worker panicked"))
                 .and_then(|r| r)
             {
-                eprintln!("Linux capture cleanup: {error:#}");
+                log::warn!("Linux capture cleanup: {error:#}");
             }
         }
     }
@@ -577,7 +577,7 @@ async fn authorize(
                     let error =
                         error.context(format!("Candidate Linux capture cleanup: {cleanup:#}"));
                     if let Err(Err(error)) = request.reply.send(Err(error)) {
-                        eprintln!("{error:#}");
+                        log::warn!("{error:#}");
                     }
                     return Ok(());
                 }
@@ -590,7 +590,7 @@ async fn authorize(
     let previous = std::mem::replace(active, candidate);
     frames.publish_frame(raw);
     if let Err(error) = previous.close().await {
-        eprintln!("Previous Linux capture cleanup: {error:#}");
+        log::warn!("Previous Linux capture cleanup: {error:#}");
     }
     let _ = request.reply.send(Ok(()));
     Ok(())

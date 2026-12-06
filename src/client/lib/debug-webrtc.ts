@@ -26,6 +26,11 @@ export function remoteCandidateTraversalPath(connection: RTCPeerConnection | und
   }
   return typeof remote?.foundation !== "string" ? "unknown" : "ordinary";
 }
+function addressFamily(address: unknown): string | null {
+  if (typeof address !== "string" || !address) return null;
+  return address.includes(":") ? "IPv6" : /^\d+(?:\.\d+){3}$/.test(address) ? "IPv4" : "hostname";
+}
+
 const statsTypes = new Set([
   "codec", "inbound-rtp", "outbound-rtp", "remote-inbound-rtp", "remote-outbound-rtp",
   "media-source", "transport", "candidate-pair", "local-candidate", "remote-candidate",
@@ -64,10 +69,10 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
       connection.addEventListener(event, () => snapshot(event), { signal: lifetime.signal });
     }
     connection.addEventListener("icecandidateerror", (event) => {
-      // The server URL and code identify the failure. Local endpoints and free text are developer probes.
+      // Endpoint fields follow export detail; probe mode alone adds the browser?s free-text explanation.
       debugEvent("webrtc", "ice-candidate-error", { ...identity,
-        errorCode: event.errorCode, url: event.url,
-        ...(browserDebugProbes ? { errorText: event.errorText, address: event.address, port: event.port } : {}) });
+        errorCode: event.errorCode, url: event.url, address: event.address, port: event.port,
+        ...(browserDebugProbes ? { errorText: event.errorText } : {}) });
     }, { signal: lifetime.signal });
   } catch (error) { debugError("webrtc", "collector-failed", error, { ...identity, collector: "connection-events" }); }
   snapshot("created");
@@ -141,6 +146,7 @@ export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsRep
       state: pair.state ?? null, dtlsState: record.dtlsState ?? null,
       localType: local?.candidateType ?? null, remoteType: remote?.candidateType ?? null,
       protocol: local?.protocol ?? null,
+      localFamily: addressFamily(local?.address ?? local?.ip), remoteFamily: addressFamily(remote?.address ?? remote?.ip),
       natTraversalPath: remoteCandidateTraversalPath(connection, remote),
       requestsSent: pair.requestsSent ?? null, responsesReceived: pair.responsesReceived ?? null,
       currentRoundTripTime: pair.currentRoundTripTime ?? null,

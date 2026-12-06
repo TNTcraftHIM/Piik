@@ -919,7 +919,7 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
 
     let mut before = std::io::Cursor::new(Vec::new());
     piik_channel_native::diagnostics::snapshot()
-        .write_archive(&mut before, "test", "test", "test", None)
+        .write_archive(&mut before, "test", "test", "test", Default::default())
         .unwrap();
     let mut archive = zip::ZipArchive::new(before).unwrap();
     let metadata: serde_json::Value =
@@ -1001,12 +1001,13 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
                 .post(format!("{local}/api/client-launcher/debug/export"))
                 .header("Origin", &local)
                 .header("Content-Type", "application/json")
-                .body("{}")
+                .body(r#"{"page":{"surface":"launcher","partial":true,"password":"seeded-r895-secret"},"options":{"includeNetworkAddresses":false}}"#)
                 .send()
                 .await
                 .unwrap();
             assert_eq!(response.status().as_u16(), 200);
             assert_eq!(response.headers()["content-type"], "application/zip");
+            assert_eq!(response.headers()["x-piik-diagnostic-partial"], "true");
             assert_eq!(response.headers()["cache-control"], "no-store");
             response.bytes().await.unwrap()
         };
@@ -1014,7 +1015,12 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
         let metadata: serde_json::Value =
             serde_json::from_reader(archive.by_name("metadata.json").unwrap()).unwrap();
+        assert_eq!(metadata["partial"], true);
         assert!(metadata["startedAtMs"].as_u64().is_some());
+        let page: Value = serde_json::from_reader(archive.by_name("page-report.json").unwrap()).unwrap();
+        assert_eq!(page["surface"], "launcher");
+        assert!(!page.to_string().contains("seeded-r895-secret"));
+        assert!(archive.by_name("app-state.json").is_ok());
         let contains = |value: &[u8]| bytes.windows(value.len()).any(|part| part == value);
         for value in [
             b"metadata.json".as_slice(),

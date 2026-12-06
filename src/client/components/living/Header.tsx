@@ -1,7 +1,7 @@
 // App header: brand mark, LED connection state, language selection and theme.
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { debugError, withBrowserDebug } from "../../lib/debug";
-import { exportDiagnostics, type DiagnosticExportOutcome } from "../../lib/diagnostic-export";
+import { exportDiagnostics, type DiagnosticExportCoverage, type DiagnosticExportOutcome } from "../../lib/diagnostic-export";
 import { BrandMark } from "./BrandMark";
 import { Tooltip } from "./Tooltip";
 import type { ComicKind } from "./Comic";
@@ -13,7 +13,8 @@ import { AppConnectionButton } from "./AppConnectionButton";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { useLongWait } from "../../ui/long-wait";
-import { Btn, Pill } from "./primitives";
+import { Btn, Pill, SwitchItem } from "./primitives";
+import "./diagnostic-export.css";
 
 export type LedState = "live" | "busy" | "warn" | "bad" | "off";
 
@@ -56,49 +57,72 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher }: Pick<Compo
   const [debugExport, setDebugExport] = useState<"idle" | "busy" | DiagnosticExportOutcome>("idle");
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
-  const [appMissing, setAppMissing] = useState(false);
+  const [coverage, setCoverage] = useState<DiagnosticExportCoverage | null>(null);
+  const [includeNetworkAddresses, setIncludeNetworkAddresses] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const optionsId = useId();
+  const optionsTrigger = useRef<HTMLSpanElement>(null), optionsPanel = useRef<HTMLDivElement>(null);
+  const returnToOptions = useCallback(() => optionsTrigger.current?.querySelector("button"), []);
+  const attachOptions = useAnchoredPopover(optionsTrigger, optionsPanel, {
+    minVisibleHeight: 0, returnFocus: returnToOptions,
+  });
   const appWaitStarted = useMemo(() => debugExport === "app-pending" ? performance.now() : undefined, [debugExport]);
   const offerPageOnly = useLongWait(appWaitStarted);
-  const busy = (debugExport === "app-pending" && !offerPageOnly) || debugExport === "busy" || debugExport === "requested" || debugExport === "started";
-  const failed = debugExport === "failed" || debugExport === "app-failed";
+  const busy = debugExport === "app-pending" || debugExport === "busy" || debugExport === "requested" || debugExport === "started";
+  const failed = debugExport === "failed";
   const result = debugExport === "app-saved" ? "debug.appSaved"
     : debugExport === "saved" ? "debug.saved"
     : debugExport === "cancelled" ? "channel.attachment.downloadCancelled"
     : debugExport === "dispatched" ? "channel.attachment.downloadSent"
     : debugExport === "unconfirmed" ? "channel.attachment.downloadUnconfirmed" : null;
-  const exportTitle = offerPageOnly ? "debug.appUnconfirmed" : failed ? "debug.exportFailed" : "debug.exportHint";
+  const exportTitle = failed ? "debug.exportFailed" : "debug.exportHint";
   function beginExport(pageOnly: boolean) {
     request.current?.abort();
     const controller = request.current = new AbortController();
     setDebugExport("busy");
-    setAppMissing(false);
+    setCoverage(null);
     void exportDiagnostics(appPort, launcher, controller.signal, state => {
       if (controller.signal.aborted) return;
       setDebugExport(state);
-    }, () => setAppMissing(true), pageOnly).catch((error) => {
+    }, value => { if (!controller.signal.aborted) setCoverage(value); }, pageOnly, { includeNetworkAddresses }).catch((error) => {
       if (controller.signal.aborted) return;
       debugError("export", "collector-failed", error, { collector: "download" });
       setDebugExport("failed");
     });
   }
   return (
-    <>
-      <Tooltip kind={failed ? "debug-export-failed" : "hint-debug-export"}
-        tone={failed ? "bad" : busy ? "busy" : "off"}
-        motion={failed ? "still" : busy ? "progress" : "demo"}
-        text={t(exportTitle)} place="below" align="end">
-        <Btn size={size} quiet={quiet} title={offerPageOnly ? "debug.pageOnly" : exportTitle} disabled={busy} busy={busy}
-          icon={failed ? "alert" : "arrowDown"} cap={offerPageOnly ? "debug.pageOnly" : failed ? "common.retry" : "debug.export"}
-          onClick={() => beginExport(offerPageOnly)} />
-      </Tooltip>
+    <div className="lr-diagnostic-export">
+      <div className="lr-diagnostic-actions lr-embedded-actions">
+        <Tooltip kind={failed ? "debug-export-failed" : "hint-debug-export"}
+          tone={failed ? "bad" : busy ? "busy" : "off"}
+          motion={failed ? "still" : busy ? "progress" : "demo"}
+          text={t(exportTitle)} place="below" align="end">
+          <Btn size={size} quiet={quiet} title={exportTitle} disabled={busy} busy={busy}
+            icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : "debug.export"}
+            onClick={() => beginExport(false)} />
+        </Tooltip>
+        <span ref={optionsTrigger}><Btn size={size} quiet={quiet} icon="chevron" title="debug.options" textTooltip
+          popoverTarget={optionsId} controls={optionsId} expanded={optionsOpen} disabled={busy} /></span>
+      </div>
+      <div ref={attachOptions} id={optionsId} popover="auto" role="dialog" aria-label={t("debug.options")}
+        className="lr-anchored-card lr-diagnostic-options" onToggle={event => {
+          if (event.target === event.currentTarget) setOptionsOpen(event.newState === "open");
+        }}>
+        <SwitchItem checked={includeNetworkAddresses} onChange={setIncludeNetworkAddresses} label={t("debug.includeNetworkAddresses")} disabled={busy} />
+        <p>{t("debug.networkAddressesHint")}</p>
+        <p>{t("debug.privateContentExcluded")}</p>
+      </div>
       {failed && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert label={t("debug.exportFailed")} />}
-      {debugExport === "app-failed" && <Btn size={size} quiet={quiet} icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly"
+      {offerPageOnly && <Btn size={size} quiet={quiet} icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly"
         onClick={() => beginExport(true)} />}
       {result && <Pill icon={debugExport === "app-saved" || debugExport === "saved" ? "check" : "arrowDown"}
         tone={debugExport === "app-saved" || debugExport === "saved" ? "live" : "off"} comic="hint-debug-export" label={t(result)} />}
-      {(offerPageOnly || appMissing) && <Pill icon="alert" tone="warn" comic="warning"
-        label={t(offerPageOnly ? "debug.appUnconfirmed" : "debug.appMissing")} />}
-    </>
+      {offerPageOnly && <p role="status" className="lr-diagnostic-result">{t("debug.appUnconfirmed")}</p>}
+      {result && coverage && <p role="status" className="lr-diagnostic-result">
+        {t(coverage.app === "unavailable" ? "debug.appUnavailable" : coverage.app === "skipped" ? "debug.appSkipped"
+          : coverage.partial ? "debug.partial" : coverage.app === "not_connected" ? "debug.pageOnlyNormal" : "debug.pageAndApp")}
+      </p>}
+    </div>
   );
 }
 

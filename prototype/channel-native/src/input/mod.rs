@@ -650,6 +650,7 @@ impl Source {
                 .is_some_and(|c| c.flow == flow)
             {
                 let mut c = source.controllers.remove(&controller).unwrap();
+                log::info!(target: "piik.input", "Input registration retired publication={} video={} flow={flow} controller={controller}", source.publication, source.video);
                 e.release(source, &mut c);
             }
             Ok(())
@@ -666,6 +667,7 @@ impl Source {
                 .is_some_and(|c| c.flow == flow)
             {
                 let mut c = source.controllers.remove(&controller).unwrap();
+                log::info!(target: "piik.input", "Input carrier closed publication={} video={} flow={flow} controller={controller}", source.publication, source.video);
                 e.release(source, &mut c);
                 source.controllers.insert(controller, c);
             }
@@ -676,14 +678,19 @@ impl Source {
     pub fn decide(&self, controller: Uuid, intent: Uuid, allow: bool) -> Result<()> {
         let key = self.0.key;
         self.run(|e, source| {
-            ensure!(
-                source
+            if !source
                     .controllers
                     .get(&controller)
-                    .is_some_and(|c| c.intent == Some(intent)),
-                "input_request_retired"
-            );
+                    .is_some_and(|c| c.intent == Some(intent))
+            {
+                log::info!(target: "piik.input", "Input decision expired publication={} video={} controller={controller}", source.publication, source.video);
+                bail!("input_request_retired");
+            }
             let mut c = source.controllers.remove(&controller).unwrap();
+            if !allow {
+                let decision = if c.grant.is_some() { "stopped" } else { "denied" };
+                log::info!(target: "piik.input", "Input decision {decision} publication={} video={} flow={} controller={controller}", source.publication, source.video, c.flow);
+            }
             let result = if allow && c.grant.is_none() {
                 // Explicit handover may replace this source's exclusive controller.
                 if !source.simultaneous {
@@ -1017,6 +1024,9 @@ impl Executor {
     }
 
     fn retire_capture(&mut self, key: Uuid, source: &mut SourceState) {
+        if source.availability != Availability::Retired {
+            log::info!(target: "piik.input", "Input source retired publication={} video={}", source.publication, source.video);
+        }
         source.cancel_permission();
         source.availability = Availability::Retired;
         self.revoke_all(source);
@@ -1055,6 +1065,10 @@ impl Executor {
         }
     }
     fn release(&mut self, source: &SourceState, c: &mut Controller) {
+        if c.intent.is_some() {
+            let outcome = if c.grant.is_some() { "control ended" } else { "request ended" };
+            log::info!(target: "piik.input", "Input {outcome} publication={} video={} flow={}", source.publication, source.video, c.flow);
+        }
         self.release_holds(source, c);
         c.pad.take();
         c.pad_failed = false;
@@ -1351,6 +1365,15 @@ impl Executor {
                 capabilities,
                 input_failed: c.failed || (c.grant.is_some() && !self.releases.is_empty()),
             };
+            if c.last.as_ref().is_none_or(|last| {
+                last.state != state.state || last.mode != state.mode || last.reason != state.reason
+                    || last.input_failed != state.input_failed || last.intent != state.intent
+            }) {
+                log::info!(target: "piik.input",
+                    "Input state={} mode={:?} reason={} input_failed={} requestId={} publication={} video={} flow={} controller={id}",
+                    state.state, state.mode, state.reason.unwrap_or("none"), state.input_failed,
+                    state.intent.as_deref().unwrap_or("none"), source.publication, source.video, c.flow);
+            }
             if response.is_some() || c.reply_pending || c.last.as_ref() != Some(&state) {
                 let reply = serde_json::to_vec(&state)
                     .map_err(anyhow::Error::from)

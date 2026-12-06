@@ -21,7 +21,9 @@ use ndk::media::{
 use std::time::Duration;
 
 impl Encoding {
-    pub(super) fn start(frames: Frames, settings: Settings, codec: VideoCodec) -> Result<Self> {
+    pub(super) fn start(
+        frames: Frames, settings: Settings, codec: VideoCodec, capture_id: uuid::Uuid,
+    ) -> Result<Self> {
         settings.validate()?;
         ensure!(settings.fps <= i32::MAX as u32, "invalid encoder FPS");
         ensure!(
@@ -30,12 +32,12 @@ impl Encoding {
         );
         let runtime = tokio::runtime::Handle::try_current()?;
         Self::spawn("piik-android-encoding", move |shared| {
+            log::info!(target: "piik.encoder", "Android encoder requested capture={capture_id} tid={} codec={codec:?}", unsafe { libc::gettid() });
             let result = run(shared, frames, settings, codec, &runtime);
-            eprintln!(
-                "Android encoder finished tid={} codec={codec:?} ok={}",
-                unsafe { libc::gettid() },
-                result.is_ok()
-            );
+            match &result {
+                Ok(()) => log::info!(target: "piik.encoder", "Android encoder finished tid={} codec={codec:?}", unsafe { libc::gettid() }),
+                Err(error) => log::warn!(target: "piik.encoder", "Android encoder failed tid={} codec={codec:?}: {error:#}", unsafe { libc::gettid() }),
+            }
             result
         })
     }
@@ -51,6 +53,7 @@ struct Codec {
     size: (u32, u32),
     config: Vec<u8>,
     qp: qp::H264,
+    first_output: bool,
 }
 impl Codec {
     fn new(frames: &Frames, settings: Settings, video_codec: VideoCodec) -> Result<Self> {
@@ -62,7 +65,7 @@ impl Codec {
             .ok_or_else(|| anyhow!("{video_codec:?} encoder unavailable"))?;
         let name = codec.name().context("read Android encoder name")?;
         let cbr = super::platform::supports_cbr(&name, mime)?;
-        eprintln!(
+        log::info!(target: "piik.encoder",
             "Android encoder create tid={} codec={video_codec:?} size={}x{} fps={} bitrate={} mode={} provider={name}",
             unsafe { libc::gettid() },
             settings.width,
@@ -92,10 +95,12 @@ impl Codec {
         if video_codec == VideoCodec::H264 {
             format.set_i32("max-bframes", 0);
         }
-        codec.configure(&format, None, MediaCodecDirection::Encoder)?;
-        let window = codec.create_input_surface()?;
-        let graphics = Graphics::new(frames.display.clone(), Some(&window), false)?;
-        codec.start()?;
+        codec.configure(&format, None, MediaCodecDirection::Encoder)
+            .context("configure Android MediaCodec")?;
+        let window = codec.create_input_surface().context("create Android encoder input surface")?;
+        let graphics = Graphics::new(frames.display.clone(), Some(&window), false)
+            .context("initialize Android encoder graphics")?;
+        codec.start().context("start Android MediaCodec")?;
         Ok(Self {
             codec,
             graphics,
@@ -104,6 +109,7 @@ impl Codec {
             size: (settings.width, settings.height),
             config: Vec::new(),
             qp: qp::H264::default(),
+            first_output: true,
         })
     }
     fn bitrate(&self, value: u32) -> Result<()> {
@@ -137,6 +143,10 @@ impl Codec {
             {
                 DequeuedOutputBufferInfoResult::OutputFormatChanged => {
                     let format = self.codec.output_format();
+                    log::info!(target: "piik.encoder",
+                        "Android encoder output format tid={} codec={:?} width={:?} height={:?} profile={:?} level={:?} bitrate_mode={:?}",
+                        unsafe { libc::gettid() }, self.video_codec, format.i32("width"),
+                        format.i32("height"), format.i32("profile"), format.i32("level"), format.i32("bitrate-mode"));
                     self.config.clear();
                     if self.video_codec == VideoCodec::H264 {
                         for key in ["csd-0", "csd-1"] {
@@ -188,6 +198,22 @@ impl Codec {
                             bytes = complete;
                         }
                     }
+                    if std::mem::take(&mut self.first_output) {
+                        log::info!(target: "piik.encoder",
+                            "Android encoder first output tid={} codec={:?} keyframe={keyframe} bytes={}",
+                            unsafe { libc::gettid() }, self.video_codec, bytes.len());
+                        if self.video_codec == VideoCodec::H264 {
+                            match crate::media::H264Sps::initial_codec(&bytes) {
+                                Ok(format) => log::info!(
+                                    target: "piik.encoder",
+                                    "Android encoder first H264 format tid={} {}",
+                                    unsafe { libc::gettid() },
+                                    format.sdp_fmtp_line,
+                                ),
+                                Err(error) => log::warn!(target: "piik.encoder", "Android encoder first H264 format unavailable tid={}: {error:#}", unsafe { libc::gettid() }),
+                            }
+                        }
+                    }
                     let qp = match self.video_codec {
                         VideoCodec::H264 => self.qp.parse(&bytes),
                         VideoCodec::Vp8 => qp::vp8(&bytes),
@@ -209,7 +235,7 @@ impl Codec {
 }
 impl Drop for Codec {
     fn drop(&mut self) {
-        eprintln!(
+        log::info!(target: "piik.encoder",
             "Android encoder release tid={} codec={:?} size={}x{}",
             unsafe { libc::gettid() },
             self.video_codec,
@@ -312,9 +338,9 @@ fn run(
             nanos = nanos.max(last_pts + RTP_TICK_NS);
         }
         let codec = codec.as_mut().unwrap();
-        codec.submit(&raw, nanos, force)?;
+        codec.submit(&raw, nanos, force).context("submit Android encoder input")?;
         submitted = Some((raw.nanos, nanos));
-        if let Some((frame, qp)) = codec.receive(shared, &frames)? {
+        if let Some((frame, qp)) = codec.receive(shared, &frames).context("receive Android encoder output")? {
             policy.report_encoded(qp, epoch.elapsed().as_micros() as u64);
             pending_keyframe = force && !frame.keyframe;
             dropper.fill(frame.bytes.len(), !frame.keyframe);

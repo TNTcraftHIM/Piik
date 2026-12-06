@@ -1,3 +1,4 @@
+import { debugError, debugEvent } from "../lib/debug";
 import { changeSenderCodec, type SenderCodecOutcome } from "../webrtc/sender-codec";
 import type { LaneData } from "./byte-delivery";
 import { control_queue_frames, data_frame_bytes } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
@@ -228,7 +229,7 @@ export class ChannelTransport {
       catch (error) {
         // Once established, the pair can recover without a new data channel.
         if (this.established && error instanceof DOMException && error.name === "OperationError") {
-          console.warn("Could not create the screen input channel", error);
+          debugError("webrtc", "input-channel-create-failed", error, { ...this.options.identity });
           return;
         }
         throw error;
@@ -261,7 +262,7 @@ export class ChannelTransport {
   private reopenInput(): void {
     if (!this.inputEnabled || this.pc.connectionState !== "connected") return;
     try { this.setInputEnabled(true, false); }
-    catch (error) { console.warn("Could not reopen the screen input channel", error); }
+    catch (error) { debugError("webrtc", "input-channel-reopen-failed", error, { ...this.options.identity }); }
   }
 
   sendInput(frame: string): boolean {
@@ -291,7 +292,7 @@ export class ChannelTransport {
       this.ensureBulkChannel();
     } catch (error) {
       if (!this.established || !(error instanceof DOMException) || error.name !== "OperationError") throw error;
-      console.warn("Could not create the room data channels", error);
+      debugError("webrtc", "room-channels-create-failed", error, { ...this.options.identity });
       this.failRoomData();
       return;
     }
@@ -349,7 +350,7 @@ export class ChannelTransport {
         if (!["failed", "closed"].includes(this.pc.connectionState)) this.options.dataState?.(false);
         if (opened && this.isRoomDataReady()) {
           try { this.ensureBulkChannel(); }
-          catch (error) { console.warn("Could not reopen the room bulk channel", error); }
+          catch (error) { debugError("webrtc", "bulk-channel-reopen-failed", error, { ...this.options.identity }); }
         }
         return;
       }
@@ -493,7 +494,7 @@ export class ChannelTransport {
           } catch (error) {
             if (!this.closed && this.sending.get(id) === owner && owner.replacement === tracks) {
               this.failOutput(id, owner);
-              console.warn("Channel source replacement failed", { flowId: id }, error);
+              debugError("webrtc", "sender-replace-failed", error, { ...this.options.identity, flowId: id });
             }
           } finally { if (owner.replacement === tracks) owner.replacement = undefined; }
         });
@@ -524,7 +525,7 @@ export class ChannelTransport {
             }
           } catch (error) {
             attached = false;
-            console.warn("Channel media sender attach failed", { flowId: id, kind: track.kind }, error);
+            debugError("webrtc", "sender-attach-failed", error, { ...this.options.identity, flowId: id, kind: track.kind });
             this.rejectSenders(id, output, output.senders.slice(previousCount), tracks);
             break;
           }
@@ -615,7 +616,7 @@ export class ChannelTransport {
     const parameters = sender.getParameters();
     if (!parameters.encodings.length) return;
     try { await waitForConnectionOperation(binding.lifetime.signal, () => configureAudioSender(sender, owner.audioBitrate!)); }
-    catch (error) { if (this.ownsSender(id, owner, binding)) console.warn("Channel audio bitrate could not be applied", { flowId: id }, error); }
+    catch (error) { if (this.ownsSender(id, owner, binding)) debugError("webrtc", "audio-bitrate-failed", error, { ...this.options.identity, flowId: id }); }
   }
 
   private addSender(id: string, owner: OutgoingBinding, source: MediaStreamTrack, codec?: BrowserVideoCodecPreference, allowPool = true): SenderBinding {
@@ -651,7 +652,7 @@ export class ChannelTransport {
         } catch (error) {
           this.removeSender(binding);
           binding = undefined;
-          console.warn("Channel encoding pool unavailable for sender", { flowId: id }, error);
+          debugError("webrtc", "encoding-pool-attach-failed", error, { ...this.options.identity, flowId: id });
           return this.addSender(id, owner, source, codec, false);
         }
         binding.encoded.setPaused(owner.paused);
@@ -714,7 +715,7 @@ export class ChannelTransport {
             try { await waitForConnectionOperation(binding.lifetime.signal, () => sender.replaceTrack(previous)); }
             catch { if (owns()) this.failOutput(id, owner); }
           }
-          if (owns()) console.warn("Channel pooled carrier could not be applied", { flowId: id }, error);
+          if (owns()) debugError("webrtc", "pooled-carrier-failed", error, { ...this.options.identity, flowId: id });
           return false;
         } finally {
           if (next !== encoded.track && next !== previous && (!owns() || sender.track !== next)) stopSenderVideoTrack(next);
@@ -745,7 +746,7 @@ export class ChannelTransport {
       parameters.encodings.forEach((encoding, index) => { encoding.active = !paused && (active![index] ?? true); });
       await waitForConnectionOperation(binding.lifetime.signal, () => sender.setParameters(parameters));
       if (!paused) this.pausedEncodings.delete(sender);
-    } catch (error) { if (this.ownsSender(id, owner, binding)) console.warn("Channel sender pause could not be applied", { flowId: id }, error); }
+    } catch (error) { if (this.ownsSender(id, owner, binding)) debugError("webrtc", "sender-pause-failed", error, { ...this.options.identity, flowId: id }); }
   }
 
   private async applyVideoProfile(id: string, owner: OutgoingBinding, binding: SenderBinding, profile: VideoSenderProfile): Promise<void> {
@@ -757,15 +758,15 @@ export class ChannelTransport {
       // Automatic projection owns no applied-setting acknowledgement. Pool
       // completion may need a carrier handoff on this same sender queue.
       void binding.pooled?.updateProfile(profile).catch(error => {
-        if (current()) console.warn("Channel source quality parameters could not be applied", { flowId: id }, error);
+        if (current()) debugError("webrtc", "video-quality-failed", error, { ...this.options.identity, flowId: id });
       });
       const applied = await waitForConnectionOperation(binding.lifetime.signal,
         () => configureVideoSender(sender, profile, binding.pooled?.carrierScale(), !!binding.startup && !binding.startup.controller.signal.aborted));
       if (current() && applied.mismatches.length) {
-        console.warn("Channel source quality parameters were not fully applied", { flowId: id, parameters: applied.mismatches });
+        debugEvent("webrtc", "video-quality-mismatch", { ...this.options.identity, flowId: id, parameters: applied.mismatches });
       }
     } catch (error) {
-      if (current()) console.warn("Channel source quality parameters could not be applied", { flowId: id }, error);
+      if (current()) debugError("webrtc", "video-quality-failed", error, { ...this.options.identity, flowId: id });
     }
   }
 
@@ -908,13 +909,13 @@ export class ChannelTransport {
           reverted.push(id);
           this.rejectSenders(id, output, rejected);
         }
-        console.warn("Channel local offer failed", { flows: reverted }, error);
+        debugError("webrtc", "local-offer-failed", error, { ...this.options.identity, flows: reverted });
         if ((this.channel && this.channel !== channel) || (this.bulk && this.bulk !== bulk)
           || [...this.sending.values()].some(output => output.senders.some(({ sender }) => !senders.has(sender) || senders.get(sender) !== sender.track))) this.retryOffer();
         return;
       }
       if (!this.closed) this.sendDescription(senders, tracks);
-    });
+    }, () => ({ operation: "local-offer", flows: [...this.sending.keys()] }));
   }
 
   private confirmSenders(senders: ReadonlyMap<RTCRtpSender, MediaStreamTrack | null>): void {
@@ -962,6 +963,7 @@ export class ChannelTransport {
   }
 
   signal(payload: ChannelSignal): void {
+    let operation = "signal";
     this.enqueue(async () => {
       if (payload.resync) { this.resendOffer(); return; }
       if (payload.description) {
@@ -991,8 +993,10 @@ export class ChannelTransport {
         this.remoteIds = remoteIds;
         // SRD can remove a stream's old video before adding its replacement.
         this.applyingRemote = true;
+        operation = "set-remote-description";
         try { await waitForConnectionOperation(this.lifetime.signal, () => this.pc.setRemoteDescription(description)); }
         finally { this.applyingRemote = false; }
+        operation = "apply-remote-tracks";
         if (this.closed) return;
         if (description.type === "answer") {
           this.confirmSenders(offered!.senders);
@@ -1021,7 +1025,9 @@ export class ChannelTransport {
           const senders = new Map([...this.sending.values()].flatMap(output => output.senders.map(({ sender }) => [sender, sender.track] as const)));
           const tracks = this.outgoingTracks();
           let accepted: Av1PictureSignal | undefined;
+          operation = "create-answer";
           const answer = await waitForConnectionOperation(this.lifetime.signal, () => this.pc.createAnswer());
+          operation = "set-local-answer";
           await waitForConnectionOperation(this.lifetime.signal, () => this.pc.setLocalDescription(preferOpusStereoReceive(answer)));
           if (!this.closed && picture && [...remoteIds.values()].includes(picture.flowId)) {
             const stream = this.receiving.get(picture.streamId), track = stream?.getVideoTracks()[0];
@@ -1035,11 +1041,22 @@ export class ChannelTransport {
           if (!this.closed) { this.confirmSenders(senders); this.sendDescription(senders, tracks, payload.exchangeId!, accepted); }
           this.offerChangedTracks(tracks);
         } else this.offerChangedTracks(offered!.payload.tracks!);
+        if (!this.closed) this.recordNegotiation(description.type, payload);
       } else if (payload.candidate && !this.ignoreOffer) {
         if (this.pc.remoteDescription) await this.addCandidate(payload.candidate);
         else this.candidates.push(payload.candidate);
       }
-    });
+    }, () => ({ operation, exchangeId: payload.exchangeId, sdpType: payload.description?.type, flows: payload.tracks?.map(track => track.flowId) }));
+  }
+
+  private recordNegotiation(sdpType: RTCSdpType, payload: ChannelSignal): void {
+    const pc = this.pc;
+    debugEvent("webrtc", "description-applied", { ...this.options.identity, sdpType, exchangeId: payload.exchangeId,
+      flows: payload.tracks?.map(track => track.flowId), get transceivers() {
+        return pc.getTransceivers().map(tr => ({ mid: tr.mid, direction: tr.direction, currentDirection: tr.currentDirection,
+          kind: tr.receiver.track.kind, receiverState: tr.receiver.track.readyState, senderState: tr.sender.track?.readyState ?? null,
+          receiveCodecs: tr.receiver.getParameters?.().codecs?.map(({ mimeType, payloadType, sdpFmtpLine }) => ({ mimeType, payloadType, sdpFmtpLine })) }));
+      } });
   }
 
   private async addCandidate(candidate: NonNullable<ChannelSignal["candidate"]>): Promise<void> {
@@ -1098,9 +1115,9 @@ export class ChannelTransport {
     this.replayDescription(payload, description.type === "answer");
   }
 
-  private enqueue(action: () => Promise<void>): void {
+  private enqueue(action: () => Promise<void>, context?: () => object): void {
     this.operations = this.operations.then(async () => { if (!this.closed) await action(); })
-      .catch(error => { if (!this.closed) { console.warn("Channel media negotiation failed", error); this.fail(); } });
+      .catch(error => { if (!this.closed) { debugError("webrtc", "negotiation-failed", error, { ...this.options.identity, ...context?.() }); this.fail(); } });
   }
 
   private fail(): void {

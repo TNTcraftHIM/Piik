@@ -5,7 +5,7 @@ use jni::{
     jni_mangle, jni_sig, jni_str,
     objects::{JClass, JObject, JString},
     refs::Global,
-    sys::jlong,
+    sys::{jint, jlong},
     Env, EnvUnowned,
 };
 use piik_channel_prototype::app::{self, Config};
@@ -29,6 +29,22 @@ struct Runtime {
     thread: JoinHandle<Result<()>>,
 }
 
+
+#[jni_mangle("tv.piik.android.CapturePlatform")]
+pub fn nativeProjectionEvent<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    capture: JString<'local>,
+    event: JString<'local>,
+) {
+    let _ = unowned.with_env(|env| -> jni::errors::Result<()> {
+        let capture = capture.mutf8_chars(env)?.to_string();
+        let event = event.mutf8_chars(env)?.to_string();
+        log::info!(target: "piik.capture", "Android MediaProjection capture={capture} {event}");
+        Ok(())
+    }).resolve::<ThrowRuntimeExAndDefault>();
+}
+
 fn java_result<T>(env: &mut Env, result: Result<T>) -> jni::errors::Result<T> {
     result.map_err(|error| {
         let message = jni::strings::JNIString::from(format!("{error:#}"));
@@ -46,12 +62,25 @@ pub fn nativeStart<'local>(
     cache: JString<'local>,
     assets: JString<'local>,
     helper: JString<'local>,
+    manufacturer: JString<'local>,
+    model: JString<'local>,
+    release: JString<'local>,
+    sdk: jint,
 ) -> jlong {
     #[cfg(target_os = "android")]
     stderr::init();
     unowned
         .with_env(|env| {
             let result = (|| -> Result<jlong> {
+                use piik_channel_native::diagnostics::{set_runtime_environment, RuntimeEnvironment};
+                set_runtime_environment(RuntimeEnvironment {
+                    device_manufacturer: manufacturer.mutf8_chars(env).ok().map(|s| s.to_string()),
+                    device_model: model.mutf8_chars(env).ok().map(|s| s.to_string()),
+                    os_version: release.mutf8_chars(env).ok().map(|s| s.to_string()),
+                    api_level: u32::try_from(sdk).ok(),
+                    abi: Some(std::env::consts::ARCH.to_owned()),
+                    ..Default::default()
+                });
                 let vm = env.get_java_vm()?;
                 let application = env.new_global_ref(&context)?;
                 let cache = cache.mutf8_chars(env)?.to_string();

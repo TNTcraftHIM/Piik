@@ -945,7 +945,7 @@ impl MainWindow {
                     Ok(response)
                 };
                 create().unwrap_or_else(|error| {
-                    eprintln!("Open Piik window: {error:#}");
+                    log::warn!(target: "piik.app", "popup window creation failed: {error:#}");
                     NewWindowResponse::Deny
                 })
             })
@@ -1102,6 +1102,7 @@ pub fn run(config: Config, port: Option<u16>) -> Result<()> {
 // Lock before rotating the checkpoint; all window and service resources live inside run.
 fn with_session(profile: &std::path::Path, run: impl FnOnce(&mut &'static str) -> Result<()>) -> Result<()> {
     let _owner = app::lock_directory(profile)?;
+    piik_channel_native::diagnostics::install()?;
     let session = app::session_history::Session::for_profile(profile);
     let mut failure = "window_error";
     let result = run(&mut failure);
@@ -1131,8 +1132,12 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
         site_trust.clone(),
         &controls,
     ) {
-        Ok(window) => Some(window),
+        Ok(window) => {
+            log::info!(target: "piik.app", "main window ready");
+            Some(window)
+        },
         Err(error) => {
+            log::warn!(target: "piik.app", "main window creation failed: {error:#}");
             let mut notice = format!("System WebView unavailable: {error:#}");
             if let Err(error) = attach_console(true) {
                 notice.push_str(&format!(". Could not open the fallback App terminal: {error}"));
@@ -1226,7 +1231,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         match Prompt::new(target, permission_events.clone(), &mut context, permission::Action::Quit(impact),
                             main.window.clone(), &theme, language) {
                             Ok(next) => prompt = Some(next),
-                            Err(error) => eprintln!("Open quit confirmation: {error:#}"),
+                            Err(error) => log::warn!(target: "piik.app", "Open quit confirmation: {error:#}"),
                         }
                     }
                 }
@@ -1360,7 +1365,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                             Ok(Some(tray::Choice::Open)) => main.present(),
                             Ok(Some(tray::Choice::Exit)) => { let _ = permission_events.send_event(ServiceEvent::AskQuit); }
                             Ok(None) => {}
-                            Err(error) => eprintln!("Open Piik tray menu: {error:#}"),
+                            Err(error) => log::warn!(target: "piik.app", "Open Piik tray menu: {error:#}"),
                         },
                         (tray::Event::TaskbarCreated, previous)
                             if launcher_url.is_some() && core.stop.is_some() =>
@@ -1371,7 +1376,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                                     .map(|shell| tray = Some(shell)),
                             };
                             if let Err(error) = restored {
-                                eprintln!("Restore Piik tray icon: {error:#}");
+                                log::warn!(target: "piik.app", "Restore Piik tray icon: {error:#}");
                                 tray.take();
                                 if !main.window.is_visible() {
                                     main.present();
@@ -1535,7 +1540,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         Ok(())
                     })();
                     if let Err(error) = result {
-                        eprintln!("Open saved sites: {error:#}");
+                        log::warn!(target: "piik.app", "Open saved sites: {error:#}");
                     }
                 }
             }
@@ -1557,7 +1562,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         Ok(()) => main.present(),
                         Err(error) => {
                             if room.is_none() { main.origins.borrow_mut().opening.take(); }
-                            eprintln!("Open site in Piik: {error:#}");
+                            log::warn!(target: "piik.app", "Open site in Piik: {error:#}");
                         }
                     }
                 }
@@ -1629,7 +1634,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     main.window.set_visible(true);
                     match tray::Tray::install(&main.window, language) {
                         Ok(icon) => tray = Some(icon),
-                        Err(error) => eprintln!("Enable Piik tray icon: {error:#}"),
+                        Err(error) => log::warn!(target: "piik.app", "Enable Piik tray icon: {error:#}"),
                     }
                 }
             }
@@ -1726,7 +1731,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         language,
                     ) {
                         Ok(next) => prompt = Some(next),
-                        Err(error) => eprintln!("Open Piik permission window: {error:#}"),
+                        Err(error) => log::warn!(target: "piik.app", "Open Piik permission window: {error:#}"),
                     }
                 }
             }

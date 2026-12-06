@@ -19,6 +19,83 @@ const SNAPSHOT_PAGES_PER_STEP: i32 = 100;
 
 pub type StoreResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+/// Report platform causes before a wire operation reduces them to storage_failed.
+/// No SQL, bound values, database names or user paths enter this record.
+pub fn report_storage_error(operation: &str, path_role: &str, error: &(dyn std::error::Error + 'static)) {
+    log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage", "backend":"sqlite",
+        "operation":operation,"pathRole":path_role,"outcome":"failed","error":storage_error_details(error)}));
+}
+
+pub fn storage_error_details(error: &(dyn std::error::Error + 'static)) -> serde_json::Value {
+    let mut causes = Vec::new();
+    let mut current = Some(error);
+    while let Some(error) = current {
+        if let Some(error) = error.downcast_ref::<rusqlite::Error>() {
+            let mut cause = serde_json::json!({"kind":"sqlite","message":storage_error_message(error)});
+            if let Some(detail) = error.sqlite_error() {
+                cause["code"] = serde_json::json!(format!("{:?}", detail.code));
+                cause["extendedCode"] = serde_json::json!(detail.extended_code);
+                cause["primaryCode"] = serde_json::json!(detail.extended_code & 0xff);
+            }
+            causes.push(cause);
+        } else if let Some(error) = error.downcast_ref::<std::io::Error>() {
+            causes.push(serde_json::json!({"kind":"io", "message":error.to_string(), "code":format!("{:?}",error.kind()), "osError":error.raw_os_error()}));
+        } else if let Some(error) = error.downcast_ref::<serde_json::Error>() {
+            causes.push(serde_json::json!({"kind":"json", "message":storage_error_message(error), "category":format!("{:?}",error.classify()), "line":error.line(), "column":error.column()}));
+        } else if error.is::<StorageDataError>() {
+            causes.push(serde_json::json!({"kind":"stored-representation","message":storage_error_message(error)}));
+        } else {
+            causes.push(serde_json::json!({"message":error.to_string()}));
+        }
+        current = error.source();
+    }
+    serde_json::json!({"causes":causes})
+}
+
+fn storage_error_message(error: &(dyn std::error::Error + 'static)) -> String {
+    if let Some(error) = error.downcast_ref::<StorageDataError>() {
+        return storage_error_message(error.0.as_ref());
+    }
+    if let Some(error) = error.downcast_ref::<rusqlite::Error>() {
+        return match error {
+            rusqlite::Error::FromSqlConversionFailure(column, value_type, _) =>
+                format!("Stored {value_type} conversion failed at column {column}"),
+            rusqlite::Error::ToSqlConversionFailure(_) => "SQL parameter conversion failed".into(),
+            rusqlite::Error::IntegralValueOutOfRange(column, _) => format!("Stored integer is out of range at column {column}"),
+            rusqlite::Error::SqlInputError { msg, offset, .. } => format!("{msg} at SQL offset {offset}"),
+            rusqlite::Error::InvalidPath(_) => "Invalid storage path".into(),
+            _ => error.to_string(),
+        };
+    }
+    let message = error.to_string();
+    if error.is::<serde_json::Error>() {
+        // Serde's invalid-type/value and unknown-field/variant errors quote the
+        // actual stored value. Preserve the expectation and coordinates, not
+        // that value (which can be a chat body or backup field).
+        for prefix in ["invalid type: ", "invalid value: ", "unknown variant ", "unknown field "] {
+            if message.starts_with(prefix) {
+                if let Some((_, expected)) = message.rsplit_once(", expected ") {
+                    return format!("{prefix}[stored value omitted], expected {expected}");
+                }
+            }
+        }
+    }
+    message
+}
+
+fn history_storage_error(kind: &str, room: &str, error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> &'static str {
+    let error = error.into();
+    log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","backend":"sqlite","operation":kind,"roomId":room,"phase":"transaction","outcome":"failed",
+        "error":storage_error_details(error.as_ref())}));
+    "storage_failed"
+}
+
+fn history_json_error(kind: &str, room: &str, error: serde_json::Error) -> &'static str {
+    log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","backend":"sqlite","operation":kind,"roomId":room,"phase":"serialization","outcome":"failed",
+        "error":storage_error_details(&error)}));
+    "storage_failed"
+}
+
 /// Invalid saved representation, distinct from permissions, locks and I/O failure.
 #[derive(Debug)]
 pub struct StorageDataError(pub Box<dyn std::error::Error + Send + Sync>);
@@ -76,7 +153,11 @@ pub struct Storage {
     connection: Connection,
 }
 impl Storage {
-    const SCHEMA_VERSION: u32 = 12;
+    pub const SCHEMA_VERSION: u32 = 12;
+
+    pub fn schema_version(&self) -> StoreResult<u32> {
+        Ok(self.connection.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+    }
 
     pub(crate) fn reclaim_space(&mut self) -> StoreResult<()> {
         self.connection.execute_batch("VACUUM")?;
@@ -102,6 +183,16 @@ impl Storage {
     }
 
     fn open_with_flags(path: &Path, flags: OpenFlags, no_wait: bool) -> StoreResult<Self> {
+        log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"started","supportedSchemaVersion":Self::SCHEMA_VERSION}));
+        let result = Self::open_checked(path, flags, no_wait);
+        match &result {
+            Ok(_) => log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"completed","schemaVersion":Self::SCHEMA_VERSION})),
+            Err(error) => report_storage_error("open", "room-store", error.as_ref()),
+        }
+        result
+    }
+
+    fn open_checked(path: &Path, flags: OpenFlags, no_wait: bool) -> StoreResult<Self> {
         let mut connection = open_connection(path, flags)?;
         if no_wait {
             connection.busy_timeout(std::time::Duration::ZERO)?;
@@ -112,6 +203,7 @@ impl Storage {
         if version != Self::SCHEMA_VERSION
             && (version != 0 || !flags.contains(OpenFlags::SQLITE_OPEN_CREATE))
         {
+            log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"failed","code":"unsupported_storage_version","schemaVersion":version,"supportedSchemaVersion":Self::SCHEMA_VERSION}));
             return Err(StorageDataError("unsupported_storage_version".into()).into());
         }
         if version == Self::SCHEMA_VERSION {
@@ -342,6 +434,26 @@ impl Storage {
     /// Resolve one already-authorized operation before publishing its result.
     /// Sequence, retry identity and embedded descriptions commit together.
     pub fn history(&mut self, request: &HistoryRequest) -> Result<HistoryResult, &'static str> {
+        let (kind, room) = match request {
+            HistoryRequest::Read { room_id, .. } => ("read", room_id),
+            HistoryRequest::Send { room_id, .. } => ("send", room_id),
+            HistoryRequest::EditMessage { room_id, .. } => ("edit", room_id),
+            HistoryRequest::DeleteMessage { room_id, .. } => ("delete", room_id),
+            HistoryRequest::ClearHistory { room_id, .. } => ("clear-history", room_id),
+            HistoryRequest::ClearMedia { room_id, .. } => ("clear-media", room_id),
+            HistoryRequest::React { room_id, .. } => ("reaction", room_id),
+            HistoryRequest::Attachment { room_id, .. } => ("attachment", room_id),
+            HistoryRequest::Seek { room_id, .. } => ("seek", room_id),
+        };
+        let started = std::time::Instant::now();
+        log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":kind,"roomId":room,"phase":"transaction","outcome":"started"}));
+        let result = self.history_transaction(request, kind, room);
+        log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":kind,"roomId":room,"phase":"transaction",
+            "outcome":if result.is_ok() {"completed"} else {"failed"},"code":result.as_ref().err(),"durationMs":started.elapsed().as_millis()}));
+        result
+    }
+
+    fn history_transaction(&mut self, request: &HistoryRequest, kind: &str, room: &str) -> Result<HistoryResult, &'static str> {
         let behavior = match request {
             HistoryRequest::Read { .. }
             | HistoryRequest::Attachment { .. }
@@ -356,7 +468,7 @@ impl Storage {
         let transaction = self
             .connection
             .transaction_with_behavior(behavior)
-            .map_err(|_| "storage_failed")?;
+            .map_err(|error| history_storage_error(kind, room, error))?;
         let result = match request {
             HistoryRequest::ClearMedia {
                 room_id,
@@ -366,7 +478,7 @@ impl Storage {
                 transaction.execute(
                     "UPDATE message SET inline_images='{}' WHERE room_id=?1 AND seq<=?2 AND inline_images!='{}'",
                     params![room_id, through_seq],
-                ).map_err(|_| "storage_failed")?;
+                ).map_err(|error| history_storage_error(kind, room, error))?;
                 HistoryResult::MediaCleared {
                     through_seq: *through_seq,
                 }
@@ -374,9 +486,9 @@ impl Storage {
             HistoryRequest::EditMessage { room_id, author_id, now, message_seq, message_id, text, mentions } => {
                 let mut message = transaction.query_row(
                     read_message_sql!("room_id=?1 AND seq=?2 AND id=?3"),
-                    params![room_id,message_seq,message_id.to_string()],read_message).optional().map_err(|_| "storage_failed")?.ok_or("message_unavailable")?;
+                    params![room_id,message_seq,message_id.to_string()],read_message).optional().map_err(|error| history_storage_error(kind, room, error))?.ok_or("message_unavailable")?;
                 let edited_at = message.edit_text(*author_id, text.clone(), mentions.clone(), *now)?;
-                transaction.execute("UPDATE message SET text=?3, mentions=?4, edited_at=?5 WHERE room_id=?1 AND seq=?2",params![room_id,message_seq,text,serde_json::to_string(mentions).map_err(|_| "storage_failed")?,edited_at]).map_err(|_| "storage_failed")?;
+                transaction.execute("UPDATE message SET text=?3, mentions=?4, edited_at=?5 WHERE room_id=?1 AND seq=?2",params![room_id,message_seq,text,serde_json::to_string(mentions).map_err(|error| history_json_error(kind, room, error))?,edited_at]).map_err(|error| history_storage_error(kind, room, error))?;
                 HistoryResult::MessageEdited(crate::history::MessageEdit { message_seq:*message_seq, message_id:*message_id, text:text.clone(), mentions:mentions.clone(), edited_at })
             }
             HistoryRequest::DeleteMessage {
@@ -392,13 +504,13 @@ impl Storage {
                         |row| row.get(0),
                     )
                     .optional()
-                    .map_err(|_| "storage_failed")?
+                    .map_err(|error| history_storage_error(kind, room, error))?
                     .ok_or("message_unavailable")?;
                 if author_id.is_some_and(|actor| actor.to_string() != owner) {
                     return Err("forbidden");
                 }
                 delete_messages(&transaction, room_id, *message_seq, *message_seq)
-                    .map_err(|_| "storage_failed")?;
+                    .map_err(|error| history_storage_error(kind, room, error))?;
                 HistoryResult::MessageDeleted {
                     message_seq: *message_seq,
                 }
@@ -408,7 +520,7 @@ impl Storage {
                 through_seq,
             } => {
                 delete_messages(&transaction, room_id, 0, *through_seq)
-                    .map_err(|_| "storage_failed")?;
+                    .map_err(|error| history_storage_error(kind, room, error))?;
                 HistoryResult::HistoryCleared {
                     through_seq: *through_seq,
                 }
@@ -420,17 +532,17 @@ impl Storage {
             } => {
                 let message = transaction.query_row(
                     read_message_sql!("room_id=?1 AND seq=?2"),
-                    params![room_id, message_seq], read_message).optional().map_err(|_| "storage_failed")?;
+                    params![room_id, message_seq], read_message).optional().map_err(|error| history_storage_error(kind, room, error))?;
                 let confirmation = request.reaction_result(message)?;
                 if confirmation.event.is_some() {
                     let reactions = serde_json::to_string(&confirmation.snapshot.reactions)
-                        .map_err(|_| "storage_failed")?;
+                        .map_err(|error| history_json_error(kind, room, error))?;
                     transaction
                         .execute(
                             "UPDATE message SET reactions=?3 WHERE room_id=?1 AND seq=?2",
                             params![room_id, message_seq, reactions],
                         )
-                        .map_err(|_| "storage_failed")?;
+                        .map_err(|error| history_storage_error(kind, room, error))?;
                 }
                 HistoryResult::Reacted(confirmation)
             }
@@ -441,7 +553,7 @@ impl Storage {
             } => {
                 let message = transaction.query_row(
                     read_message_sql!("room_id=?1 AND seq=?2"),
-                    params![room_id, message_seq], read_message).optional().map_err(|_| "storage_failed")?
+                    params![room_id, message_seq], read_message).optional().map_err(|error| history_storage_error(kind, room, error))?
                     ;
                 request.attachment_result(message)?
             }
@@ -457,7 +569,7 @@ impl Storage {
                         |row| row.get(0),
                     )
                     .optional()
-                    .map_err(|_| "storage_failed")?;
+                    .map_err(|error| history_storage_error(kind, room, error))?;
                 HistoryResult::Seek { after: *after, seq }
             }
             HistoryRequest::Read {
@@ -482,12 +594,12 @@ impl Storage {
                          WHERE room_id=?1 AND seq<=?2
                          ORDER BY seq DESC LIMIT ?3",
                         ))
-                        .map_err(|_| "storage_failed")?;
+                        .map_err(|error| history_storage_error(kind, room, error))?;
                     let rows = query
                         .query_map(params![room_id, newest, HISTORY_PAGE], read_message)
-                        .map_err(|_| "storage_failed")?;
+                        .map_err(|error| history_storage_error(kind, room, error))?;
                     for row in rows {
-                        if !page.push(row.map_err(|_| "storage_failed")?) {
+                        if !page.push(row.map_err(|error| history_storage_error(kind, room, error))?) {
                             break;
                         }
                     }
@@ -498,7 +610,7 @@ impl Storage {
                         [room_id],
                         |row| row.get(0),
                     )
-                    .map_err(|_| "storage_failed")?;
+                    .map_err(|error| history_storage_error(kind, room, error))?;
                 page.finish(oldest_seq, *before)
             }
             HistoryRequest::Send { room_id, draft } => {
@@ -509,7 +621,7 @@ impl Storage {
                         read_message,
                     )
                     .optional()
-                    .map_err(|_| "storage_failed")?;
+                    .map_err(|error| history_storage_error(kind, room, error))?;
                 let input = if let Some(message) = previous {
                     ConfirmationInput::Existing { message }
                 } else {
@@ -517,17 +629,17 @@ impl Storage {
                         "SELECT EXISTS(SELECT 1 FROM deleted_message WHERE room_id=?1 AND retry_key=?2)",
                         params![room_id, crate::history::retry_key(draft.user_id, &draft.nonce)],
                         |row| row.get(0),
-                    ).map_err(|_| "storage_failed")?;
+                    ).map_err(|error| history_storage_error(kind, room, error))?;
                     if retired {
                         return Err("message_unavailable");
                     }
                     let last_seq = transaction
                         .query_row(LAST_SEQ, [room_id], |row| row.get(0))
-                        .map_err(|_| "storage_failed")?;
+                        .map_err(|error| history_storage_error(kind, room, error))?;
                     ConfirmationInput::New {
                         last_seq,
                         reply: if let Some(target) = &draft.reply {
-                            transaction.query_row(read_message_sql!("room_id=?1 AND seq=?2"), params![room_id,target.seq],read_message).optional().map_err(|_| "storage_failed")?.map(|row|row.message)
+                            transaction.query_row(read_message_sql!("room_id=?1 AND seq=?2"), params![room_id,target.seq],read_message).optional().map_err(|error| history_storage_error(kind, room, error))?.map(|row|row.message)
                         } else {
                             None
                         },
@@ -537,21 +649,21 @@ impl Storage {
                 if confirmation.inserted {
                     let message = &confirmation.message.message;
                     let attachments = serde_json::to_string(&message.attachments)
-                        .map_err(|_| "storage_failed")?;
+                        .map_err(|error| history_json_error(kind, room, error))?;
                     let reactions = serde_json::to_string(&confirmation.message.reactions)
-                        .map_err(|_| "storage_failed")?;
+                        .map_err(|error| history_json_error(kind, room, error))?;
                     transaction.execute(
                         "INSERT INTO message(room_id,seq,id,user_id,nonce,text,time,attachments,reactions,inline_images,mentions,reply)
                          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
                         params![room_id, message.seq, message.id.to_string(),
                             message.user_id.to_string(), draft.nonce, message.text,
-                            message.time, attachments, reactions, serde_json::to_string(&message.inline_images).map_err(|_| "storage_failed")?, serde_json::to_string(&message.mentions).map_err(|_| "storage_failed")?, draft.reply.as_ref().map(|target| serde_json::to_string(&crate::history::MessageReply::reference(target.seq, target.notify))).transpose().map_err(|_| "storage_failed")?],
-                    ).map_err(|_| "storage_failed")?;
+                            message.time, attachments, reactions, serde_json::to_string(&message.inline_images).map_err(|error| history_json_error(kind, room, error))?, serde_json::to_string(&message.mentions).map_err(|error| history_json_error(kind, room, error))?, draft.reply.as_ref().map(|target| serde_json::to_string(&crate::history::MessageReply::reference(target.seq, target.notify))).transpose().map_err(|error| history_json_error(kind, room, error))?],
+                    ).map_err(|error| history_storage_error(kind, room, error))?;
                 }
                 HistoryResult::Sent(confirmation)
             }
         };
-        transaction.commit().map_err(|_| "storage_failed")?;
+        transaction.commit().map_err(|error| history_storage_error(kind, room, error))?;
         Ok(result)
     }
 }
@@ -644,6 +756,35 @@ fn read_stored_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
 mod tests {
     use super::*;
     use crate::history::MessageDraft;
+
+    #[test]
+    fn storage_diagnostic_causes_retain_numeric_platform_errors_without_contents() {
+        let sqlite = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(13), Some("database or disk is full".into()));
+        let detail = storage_error_details(&sqlite);
+        assert_eq!(detail["causes"][0]["primaryCode"], 13);
+        assert_eq!(detail["causes"][0]["extendedCode"], 13);
+        assert_eq!(detail["causes"][0]["message"], "database or disk is full");
+        let missing = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(1), Some("no such table: message".into()));
+        assert!(storage_error_details(&missing).to_string().contains("no such table: message"));
+        let representation = StorageDataError("invalid_room_icon".into());
+        assert!(storage_error_details(&representation).to_string().contains("invalid_room_icon"));
+        let wrapped = StorageDataError(std::io::Error::from_raw_os_error(28).into());
+        assert_eq!(storage_error_details(&wrapped)["causes"][1]["osError"], 28);
+        let json = serde_json::from_str::<u64>("\"PRIVATE-CONTENT\"").unwrap_err();
+        let detail = storage_error_details(&json);
+        assert_eq!(detail["causes"][0]["category"], "Data");
+        assert!(detail["causes"][0]["column"].as_u64().unwrap() > 0);
+        assert!(!detail.to_string().contains("PRIVATE-CONTENT"));
+        assert!(detail.to_string().contains("expected u64"));
+        let wrapped = StorageDataError(Box::new(json));
+        assert!(!storage_error_details(&wrapped).to_string().contains("PRIVATE-CONTENT"));
+        let query = rusqlite::Error::SqlInputError { error: rusqlite::ffi::Error::new(1), msg: "near bad: syntax error".into(),
+            sql: "SELECT PRIVATE-CONTENT".into(), offset: 7 };
+        let detail = storage_error_details(&query);
+        assert!(detail.to_string().contains("syntax error"));
+        assert!(detail.to_string().contains("offset 7"));
+        assert!(!detail.to_string().contains("PRIVATE-CONTENT"));
+    }
 
     #[test]
     fn long_directory_database_can_write_and_reopen() {

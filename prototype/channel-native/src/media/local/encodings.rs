@@ -154,7 +154,6 @@ fn install_lower(
         }
         Err(error) => {
             layers.remove("q");
-            eprintln!("Native lower source encoding unavailable: {error:#}");
             log::warn!(target: "piik.encoder", "Lower source encoding unavailable: {error:#}");
         }
     }
@@ -208,8 +207,7 @@ pub(super) async fn run(
             fallback.then_some(Duration::from_secs(4)), &mut cancelled).await;
         let (prepared, rtp) = match prepared {
             Err(error) if fallback && !error.is::<Aborted>() && !control.video.is_stopped() && !*cancelled.borrow() => {
-                eprintln!("Native Auto H264 startup was not proved: {error:#}; trying VP8");
-                log::warn!(target: "piik.encoder", "H264 startup proof failed: {error:#}");
+                log::warn!(target: "piik.encoder", "H264 startup proof failed: {error:#}; trying VP8");
                 codec = VideoCodec::Vp8;
                 initial(&capture, &control.video, settings, codec, execution, None, &mut cancelled).await?
             }

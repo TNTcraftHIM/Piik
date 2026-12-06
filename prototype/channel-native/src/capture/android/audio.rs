@@ -23,7 +23,7 @@ impl AudioControl {
             env.call_method(object, jni_str!("stopAudio"), jni_sig!(() -> void), &[])?;
             Ok(())
         }) {
-            eprintln!("Android audio stop: {error:#}");
+            log::warn!("Android audio stop: {error:#}");
         }
     }
     pub fn is_stopped(&self) -> bool {
@@ -136,7 +136,7 @@ impl AudioCapture {
 impl Drop for AudioCapture {
     fn drop(&mut self) {
         if let Err(error) = self.stop_and_join() {
-            eprintln!("Android audio cleanup: {error:#}");
+            log::warn!("Android audio cleanup: {error:#}");
         }
     }
 }

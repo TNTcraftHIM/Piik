@@ -130,11 +130,11 @@ pub(super) fn urls(servers: &[IceServer]) -> Vec<IceServerUrl> {
         .filter_map(|(server, raw)| match IceServerUrl::parse(raw, server) {
             Ok(Some(url)) => Some(url),
             Ok(None) => {
-                eprintln!("Native transport: unsupported ICE server transport");
+                log::warn!("Native transport: unsupported ICE server transport");
                 None
             }
             Err(error) => {
-                eprintln!("Native ICE URL rejected: {error}");
+                log::warn!("Native ICE URL rejected: {error}");
                 None
             }
         })
@@ -256,7 +256,7 @@ where
                             .map(|result| match result {
                                 Ok(()) => true,
                                 Err(error) => {
-                                    eprintln!("Native STUN discovery: {error}");
+                                    log::warn!("Native STUN discovery: {error}");
                                     false
                                 }
                             }).boxed().shared()

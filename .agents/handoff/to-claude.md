@@ -53,8 +53,8 @@ periodic stats sampler or diagnostic state registry was introduced.
 The actual combined App export passed with two rooms, duplex voice, one cancelled
 download and another continuing download. Ordinary and detailed ZIPs retained
 the same business evidence, differed in addresses, and excluded seeded content.
-Web checks pass; Native cause retention after restart and the Android package
-are the remaining final checks. The media-status owner link is corrected in
+Web checks and Native cause retention after restart pass; the matching Android
+package and its actual export remain to check. The media-status owner link is corrected in
 this implementation. The private beta.116 packages remain frozen at e07c2963.
 
 ## Linked App and webpage

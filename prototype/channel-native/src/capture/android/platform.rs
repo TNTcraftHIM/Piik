@@ -170,7 +170,7 @@ impl Platform {
             env.call_method(object, jni_str!("close"), jni_sig!(() -> void), &[])?;
             Ok(())
         }) {
-            eprintln!("Android projection close: {error:#}");
+            log::warn!("Android projection close: {error:#}");
         }
     }
 }

@@ -38,6 +38,7 @@ pub struct Capture {
     frames: Frames,
     platform: Platform,
     fps: Arc<AtomicU32>,
+    capture_id: uuid::Uuid,
     thread: Option<thread::JoinHandle<Result<()>>>,
 }
 impl Capture {
@@ -46,7 +47,8 @@ impl Capture {
             matches!(target.kind, TargetKind::Picker),
             "Android capture uses the system picker"
         );
-        let frames = Frames::new()?;
+        log::info!(target: "piik.capture", "Android screen capture requested capture={capture_id} fps={fps} playback_audio={audio}");
+        let frames = Frames::new().context("initialize Android capture frames")?;
         let platform = Platform::new(audio, capture_id)?;
         let worker = frames.clone();
         let projection = platform.clone();
@@ -56,19 +58,27 @@ impl Capture {
             .name("piik-android-source".into())
             .spawn(move || {
                 crate::capture::source_thread::run(
-                    || run(&projection, &worker, &rate),
-                    |error| { worker.stop(error); dispose(&projection) },
+                    || run(&projection, &worker, &rate, capture_id),
+                    |error| {
+                        match error.as_deref() {
+                            Some(error) => log::warn!(target: "piik.capture", "Android capture failed capture={capture_id}: {error}"),
+                            None => log::info!(target: "piik.capture", "Android capture finished capture={capture_id}"),
+                        }
+                        worker.stop(error);
+                        dispose(&projection)
+                    },
                 )
             })
             .inspect_err(|_| {
                 if let Err(error) = dispose(&platform) {
-                    eprintln!("Android capture startup cleanup: {error:#}");
+                    log::warn!("Android capture startup cleanup: {error:#}");
                 }
             })?;
         Ok(Self {
             frames,
             platform,
             fps,
+            capture_id,
             thread: Some(thread),
         })
     }
@@ -76,7 +86,7 @@ impl Capture {
         AudioCapture::start(self.platform.clone(), self.frames.clock)
     }
     pub fn encode(&self, settings: Settings, codec: VideoCodec) -> Result<Encoding> {
-        Encoding::start(self.frames.clone(), settings, codec)
+        Encoding::start(self.frames.clone(), settings, codec, self.capture_id)
     }
     pub(crate) async fn wait_for_input(&self) -> Result<()> {
         self.frames
@@ -108,7 +118,7 @@ impl Capture {
 impl Drop for Capture {
     fn drop(&mut self) {
         if let Err(e) = self.stop_and_join() {
-            eprintln!("Android capture cleanup: {e:#}");
+            log::warn!("Android capture cleanup: {e:#}");
         }
     }
 }
@@ -120,7 +130,8 @@ fn dispose(platform: &Platform) -> Result<()> {
     })
 }
 
-fn run(platform: &Platform, frames: &Frames, fps: &AtomicU32) -> Result<()> {
+fn run(platform: &Platform, frames: &Frames, fps: &AtomicU32, capture_id: uuid::Uuid) -> Result<()> {
+    let mut first_image = true;
     let mut cadence = Cadence::new(fps.load(Ordering::Relaxed));
     let graphics = Graphics::new(frames.display.clone(), None, true)?;
     let (texture, java_texture) = platform.with(|env, object| {
@@ -165,6 +176,9 @@ fn run(platform: &Platform, frames: &Frames, fps: &AtomicU32) -> Result<()> {
                 ((size >> 32) as u32, size as u32),
                 &texture.transform_matrix(),
             )?;
+            if std::mem::take(&mut first_image) {
+                log::info!(target: "piik.capture", "Android capture first image capture={capture_id} width={} height={}", size >> 32, size as u32);
+            }
             frames.publish(RawFrame { image, nanos });
         }
         Ok(())

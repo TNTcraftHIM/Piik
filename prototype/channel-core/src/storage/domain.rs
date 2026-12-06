@@ -14,17 +14,35 @@ pub struct DomainStorage {
 }
 
 impl DomainStorage {
+    pub const SCHEMA_VERSION: u32 = 2;
+
+    pub fn schema_version(&self) -> StoreResult<u32> {
+        Ok(self.connection.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+    }
+
     pub fn open(path: &Path) -> StoreResult<Self> {
+        let result = Self::open_checked(path);
+        match &result {
+            Ok(_) => log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"domain-store","outcome":"completed","schemaVersion":Self::SCHEMA_VERSION})),
+            Err(error) => super::report_storage_error("open", "domain-store", error.as_ref()),
+        }
+        result
+    }
+
+    fn open_checked(path: &Path) -> StoreResult<Self> {
         let connection = super::open_connection(path, Default::default())?;
         connection.execute_batch("PRAGMA secure_delete=ON")?;
         let version: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         match version {
-            2 => {}
-            0 => connection.execute_batch("BEGIN IMMEDIATE;
+            Self::SCHEMA_VERSION => {}
+            0 => connection.execute_batch(&format!("BEGIN IMMEDIATE;
                 CREATE TABLE checkpoint(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
                 CREATE TABLE domain_user(body TEXT NOT NULL, id TEXT AS (json_extract(body,'$.id')) UNIQUE NOT NULL);
-                PRAGMA user_version=2; COMMIT;")?,
-            _ => return Err(StorageDataError("unsupported_storage_version".into()).into()),
+                PRAGMA user_version={}; COMMIT;", Self::SCHEMA_VERSION))?,
+            _ => {
+                log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"domain-store","outcome":"failed","code":"unsupported_storage_version","schemaVersion":version,"supportedSchemaVersion":Self::SCHEMA_VERSION}));
+                return Err(StorageDataError("unsupported_storage_version".into()).into());
+            }
         }
         Ok(Self { connection })
     }

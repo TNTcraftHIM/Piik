@@ -285,6 +285,8 @@ async fn selected_screen_metrics_keep_room_voice_and_exclude_other_room() -> Res
         .iter()
         .flat_map(|pair| &pair.streams)
         .all(|stream| stream.publication_id != voice.id));
+    let local = f.driver.collect_connection_metrics(None, None).await?;
+    ensure!(local.iter().flat_map(|pair| &pair.streams).any(|stream| stream.publication_id == voice.id));
     f.close().await;
     Ok(())
 }

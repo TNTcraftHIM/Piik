@@ -3,43 +3,66 @@ import { debugError, exportBrowserDebug } from "./debug";
 import { downloadBlob, type DownloadOutcome } from "./download";
 import { launcherPost } from "./launcher-request";
 
-export type DiagnosticExportOutcome = DownloadOutcome | "app-saved" | "app-pending" | "app-failed";
+export type DiagnosticExportOutcome = DownloadOutcome | "app-saved" | "app-pending";
+export type DiagnosticExportOptions = NonNullable<Parameters<typeof exportBrowserDebug>[0]>;
+export interface DiagnosticExportCoverage {
+  app: "included" | "not_connected" | "unavailable" | "skipped";
+  partial: boolean;
+}
 
 export async function exportDiagnostics(
   appPort: number | undefined, launcher: boolean | undefined, signal: AbortSignal,
-  outcome: (state: DiagnosticExportOutcome) => void, appMissing: () => void, pageOnly = false,
+  outcome: (state: DiagnosticExportOutcome) => void, coverage: (value: DiagnosticExportCoverage) => void,
+  pageOnly = false, options: DiagnosticExportOptions = {},
 ): Promise<void> {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-  if (launcher) {
-    const response = await launcherPost("debug/export", {}, signal);
-    if (!response.ok) throw new Error("app_export_failed");
-    downloadBlob(await response.blob(), `piik-app-${timestamp}.zip`, { signal, outcome });
-    return;
-  }
-  const pageReport = await exportBrowserDebug();
-  let report = pageReport;
+  const selected = { includeNetworkAddresses: options.includeNetworkAddresses === true };
+  const page = JSON.parse(await exportBrowserDebug(selected));
   signal.throwIfAborted();
   const port = appPort ?? clientRuntimePort();
-  if (pageOnly || port !== null || window.piikNativeWindow) {
-    if (!pageOnly && port !== null) {
-      outcome("app-pending");
-      const url = `http://127.0.0.1:${port}/diagnostics/export`;
-      try {
-        const response = await fetch(url, {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(JSON.parse(pageReport)),
+  const expectedApp = Boolean(launcher || port !== null || window.piikNativeWindow);
+  const app: DiagnosticExportCoverage["app"] = expectedApp ? pageOnly ? "skipped" : "unavailable" : "not_connected";
+  let appFailure: { reason: "http_error"; httpStatus: number } | { reason: "request_failed" | "no_runtime_port" } | undefined
+    = app === "unavailable" ? { reason: "no_runtime_port" } : undefined;
+  if (!pageOnly && (launcher || port !== null)) {
+    outcome("app-pending");
+    let archive: Blob | undefined;
+    let partial = page.partial === true;
+    try {
+      const body = { page, options: selected };
+      const response = launcher ? await launcherPost("debug/export", body, signal)
+        : await fetch(`http://127.0.0.1:${port}/diagnostics/export`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
           credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
           signal,
         });
-        if (response.status === 204) { outcome("app-saved"); return; }
-        if (response.status === 500) { outcome("app-failed"); return; }
-      } catch (error) {
+      partial ||= response.headers.get("X-Piik-Diagnostic-Partial") === "true";
+      if (launcher && response.ok) {
+        archive = await response.blob();
         signal.throwIfAborted();
-        debugError("export", "app-unavailable", error);
+      } else if (response.status === 204) {
+        signal.throwIfAborted();
+        coverage({ app: "included", partial });
+        outcome("app-saved");
+        return;
+      } else {
+        appFailure = { reason: "http_error", httpStatus: response.status };
+        debugError("export", "app-unavailable", new Error("app_export_failed"), { status: response.status });
       }
+    } catch (error) {
+      signal.throwIfAborted();
+      appFailure = { reason: "request_failed" };
+      debugError("export", "app-unavailable", error);
     }
-    report = JSON.stringify({ app: "missing", ...JSON.parse(pageReport) }, null, 2);
-    appMissing();
+    if (archive) {
+      coverage({ app: "included", partial });
+      downloadBlob(archive, `piik-app-${timestamp}.zip`, { signal, outcome });
+      return;
+    }
   }
-  downloadBlob(new Blob([report], { type: "application/json" }),
-    `piik-browser-${new Date().toISOString().replace(/[:.]/g, "-")}.json`, { signal, outcome });
+  const partial = page.partial === true || app === "unavailable" || app === "skipped";
+  coverage({ app, partial });
+  const report = { ...page, app: { status: app, ...(app === "unavailable" ? appFailure : {}) }, partial };
+  downloadBlob(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
+    `piik-browser-${timestamp}.json`, { signal, outcome });
 }

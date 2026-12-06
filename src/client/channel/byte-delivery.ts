@@ -53,7 +53,10 @@ export class ByteDelivery {
   private watch: WatchBytePlan[] = [];
   private roomPeers: [string, string[]][] = [];
   /** The session's own reads, until `received` or `failed`. */
-  private reads = new Map<string, (outcome: ByteReply | string) => void>();
+  private reads = new Map<string, { key: ByteKey; offset: number; length: number | null; settle(outcome: ByteReply | string): void }>();
+  diagnosticReads() {
+    return [...this.reads].map(([requestId, { key, offset, length }]) => ({ requestId, ...key, offset, length }));
+  }
   constructor(private lanes: ByteLanes, private owner: FileOwner) {}
 
   update(sessionId: string, watch: WatchBytePlan[], pairs: Pick<ChannelPair, "peerId" | "rooms">[]): void {
@@ -80,7 +83,7 @@ export class ByteDelivery {
     const runtime = await this.ensure();
     if (!this.live(runtime)) throw new Error("disconnected");
     const id = crypto.randomUUID();
-    this.reads.set(id, settle);
+    this.reads.set(id, { key, offset, length, settle });
     this.invoke(runtime, core => core.read(JSON.stringify(key), id, BigInt(offset), length ?? undefined));
     return id;
   }
@@ -104,7 +107,7 @@ export class ByteDelivery {
     this.lifetime.abort(); this.lifetime = new AbortController();
     this.sessionId = null; this.runtime = null; this.projecting = false;
     this.files = []; this.watch = []; this.roomPeers = []; this.reads.clear();
-    for (const settle of reads) settle("disconnected");
+    for (const read of reads) read.settle("disconnected");
     if (runtime) void runtime.then(value => value.core.free()).catch(() => {});
   }
 
@@ -189,9 +192,9 @@ export class ByteDelivery {
         // A slice of a held file cannot be aborted; the engine ignores its late answer.
         case "cancel_read": break;
         case "received": case "failed": {
-          const settle = this.reads.get(effect.requestId);
+          const read = this.reads.get(effect.requestId);
           this.reads.delete(effect.requestId);
-          settle?.(effect.type === "received" ? effect.result : effect.code);
+          read?.settle(effect.type === "received" ? effect.result : effect.code);
           break;
         }
         case "write": this.owner.write(effect.key, effect.offset, effect.bytes); break;

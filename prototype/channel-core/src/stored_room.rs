@@ -171,6 +171,8 @@ impl StoredRoomHost {
 
     pub fn installation(&self) -> Uuid { self.host.installation() }
 
+    pub fn schema_version(&self) -> StoreResult<u32> { self.store.schema_version() }
+
     pub fn summary(&self) -> RoomSummary {
         self.host.summary()
     }
@@ -190,11 +192,17 @@ impl StoredRoomHost {
         let work = self.host.dispatch(input)?;
         let result = (|| {
             if work.delete {
-                self.delete_data().map_err(|_| "storage_failed")?;
+                self.delete_data().map_err(|error| {
+                    crate::storage::report_storage_error("delete-room", "room-store", error.as_ref());
+                    "storage_failed"
+                })?;
                 return Ok(None);
             }
             if let Some(policy) = work.policy {
-                self.store.save(&policy).map_err(|_| "storage_failed")?;
+                self.store.save(&policy).map_err(|error| {
+                    crate::storage::report_storage_error("save-policy", "room-store", error.as_ref());
+                    "storage_failed"
+                })?;
             }
             work.history
                 .as_ref()

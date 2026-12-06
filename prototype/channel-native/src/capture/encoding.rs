@@ -232,7 +232,7 @@ impl Drop for Encoding {
                 .map_err(|_| anyhow!("encoding worker panicked"))
                 .and_then(|result| result)
             {
-                eprintln!("{} cleanup: {error:#}", self.shared.name);
+                log::warn!("{} cleanup: {error:#}", self.shared.name);
             }
         }
     }

@@ -159,6 +159,14 @@ open. [Website and field checks](./todo.md)
 
 ## Device Evidence Boundary
 
+Combined Windows App reports were exercised with two rooms, duplex voice,
+a cancelled file transfer and another continuing download. Both export modes
+retained their activity relationships and outcomes; actual network addresses
+appeared only when requested, and seeded credentials and content were excluded.
+Process-restart controls retained recorded failure causes and the existing
+WebView-exit fact in the previous-session export. Matching Android report
+acceptance remains in [TODO](./todo.md#now).
+
 ### Windows And Android
 
 Local Windows package controls verified isolated synthetic-window capture and

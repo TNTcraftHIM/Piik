@@ -129,8 +129,9 @@ impl Delivery {
                             Ok((task, (request, reply))) => (task, request, reply),
                             Err(error) => {
                                 let task = error.id();
-                                let Some(request) = reads.iter().find_map(|(&id, (_, handle))|
-                                    (handle.id() == task).then_some(id)) else { continue };
+                                let Some((request, resource)) = reads.iter().find_map(|(&id, (resource, handle))|
+                                    (handle.id() == task).then_some((id, *resource))) else { continue };
+                                log::warn!("Native origin read task failed: session={session} sourceRead={request} source={resource}: {error}");
                                 (task, request, None)
                             }
                         };
@@ -284,7 +285,11 @@ impl Delivery {
                             match (key, reader) {
                                 (ByteKey::Watch(key), Some((resource, reader))) => {
                                     let task = tasks.spawn(async move {
-                                        (request_id, reader.read(key.resource_id, offset, length).await.ok())
+                                        let reply = reader.read(key.resource_id, offset, length).await.map_err(|error| {
+                                            log::warn!("Native origin read failed: session={session} sourceRead={request_id} source={resource} resource={} offset={offset} length={length:?}: {error:#}", key.resource_id);
+                                            error
+                                        }).ok();
+                                        (request_id, reply)
                                     });
                                     reads.insert(request_id, (resource, task));
                                 }

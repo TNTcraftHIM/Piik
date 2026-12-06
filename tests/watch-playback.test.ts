@@ -3,6 +3,7 @@ import { playbackOutput } from "../src/client/media/playback-output";
 import { HTMLVideoMedia, AppPageMedia, type AppPagePort, type WatchMediaEvent, type WatchMedia, type WatchMediaState } from "../src/client/channel/watch-media";
 import { afterEach, expect, test, vi } from "vitest";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
+import { exportBrowserDebug } from "../src/client/lib/debug";
 
 class Video extends EventTarget {
   requestVideoFrameCallback() { return 1; }
@@ -19,6 +20,77 @@ class Video extends EventTarget {
   remove = vi.fn();
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+test("watch diagnostics retain one failure and final state after replacement without exporting source content", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(performance, "now").mockReturnValue(1000);
+  const activityId = crypto.randomUUID();
+  const state: WatchMediaState = { position: 4, paused: true, rate: 1, duration: 120, readyState: 3, ended: false, buffered: [[0, 120]] };
+  const read = vi.fn(async () => ({ ...state }));
+  const media: WatchMedia = { read, ready: async () => {}, patch: async () => {}, listen: () => () => {}, close() {} };
+  const identity = { activityId, sourceKind: "website" as const, route: "original-page" as const };
+  const player = new WatchPlayer("generated-room", false, media, () => {}, () => {}, identity);
+  let replacement: WatchPlayer | undefined;
+  try {
+    player.calibrate(1000, 1000, 1000);
+    player.update({ timeline: "media", position: 8, paused: false, rate: 1.5, anchorTime: 1000 });
+    await player.ready();
+    player.blockedReason = "local-seek";
+    const reads = read.mock.calls.length;
+    const diagnostic = player.diagnosticState;
+    expect(diagnostic).toMatchObject({ error: null, blockedReason: "local-seek", targetPosition: 8,
+      observed: { position: 4, paused: true, rate: 1 }, requested: { position: 8, paused: false, rate: 1.5 } });
+    expect(read).toHaveBeenCalledTimes(reads);
+    diagnostic.observed!.position = 99;
+    expect(player.mediaState!.position).toBe(4);
+    const failure = new Error("watch_media_decode_failed", { cause: new Error("decoder rejected https://private.example/media/secret.mp4?token=seeded-secret Authorization: Bearer seeded-auth") });
+    player.failMedia(failure); player.failMedia(failure);
+    player.close(); player.close();
+    replacement = new WatchPlayer("generated-room", false, media, () => {}, () => {}, identity);
+    for (const includeNetworkAddresses of [false, true]) {
+      const output = await exportBrowserDebug({ includeNetworkAddresses });
+      expect(output).not.toContain("secret.mp4"); expect(output).not.toContain("seeded-secret"); expect(output).not.toContain("seeded-auth");
+      const events = JSON.parse(output).events.filter((event: { scope: string; details: { activityId?: string } }) => event.scope === "watch" && event.details.activityId === activityId);
+      const failures = events.filter((event: { event: string }) => event.event === "player-failed");
+      expect(failures).toHaveLength(1);
+      expect(failures[0].details.error).toMatchObject({ code: "watch_media_decode_failed", cause: { name: "Error", message: expect.stringContaining("decoder rejected") } });
+      const retired = events.filter((event: { event: string }) => event.event === "player-retired");
+      expect(retired).toHaveLength(1);
+      expect(retired[0].details.player).toMatchObject({ playerId: player.presentationKey, phase: "retired", error: "watch_media_decode_failed", blockedReason: "local-seek",
+        observed: { position: 4, paused: true, rate: 1 }, requested: { position: 8, paused: false, rate: 1.5 } });
+      expect(events.filter((event: { event: string }) => event.event === "player-created").map((event: { details: { playerId: string } }) => event.details.playerId))
+        .toEqual([player.presentationKey, replacement.presentationKey]);
+    }
+  } finally { player.close(); replacement?.close(); }
+});
+
+test("watch diagnostics distinguish update recovery, source retirement and autoplay without repeating a failure", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(performance, "now").mockReturnValue(1000);
+  const activityId = crypto.randomUUID();
+  const state: WatchMediaState = { position: 12, paused: false, rate: 1.25, duration: 120, readyState: 3, ended: false, buffered: [[0, 120]] };
+  const media: WatchMedia = { read: async () => ({ ...state }), ready: async () => {}, patch: async () => {}, listen: () => () => {}, close() {} };
+  const player = new WatchPlayer("generated-room", true, media, () => {}, () => {}, { activityId, sourceKind: "media", route: "direct" });
+  const failure = new Error("offline", { cause: new Error("signaling unavailable") });
+  const publish = vi.fn(async () => {}).mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+  try {
+    player.calibrate(1000, 1000, 1000); await player.ready(); player.activate(publish);
+    await expect(player.publish()).rejects.toBe(failure); await expect(player.publish()).rejects.toBe(failure);
+    expect(player.diagnosticState).toMatchObject({ error: "watch_update_failed", updateFailed: true, observed: { paused: false, rate: 1.25 } });
+    await player.publish();
+    expect(player.diagnosticState).toMatchObject({ error: null, updateFailed: false });
+    player.blockedReason = "autoplay";
+    player.sourceUnavailable(); player.sourceUnavailable();
+    await player.serialize(async () => {});
+    player.close();
+    const events = JSON.parse(await exportBrowserDebug()).events.filter((event: { details: { activityId?: string } }) => event.details.activityId === activityId);
+    expect(events.filter((event: { event: string }) => event.event === "update-failed")).toHaveLength(1);
+    expect(events.filter((event: { event: string }) => event.event === "update-recovered")).toHaveLength(1);
+    expect(events.filter((event: { event: string }) => event.event === "source-unavailable")).toHaveLength(1);
+    expect(events.find((event: { event: string }) => event.event === "player-retired").details.player)
+      .toMatchObject({ phase: "retired", error: "watch_source_unavailable", sourceUnavailable: true, blockedReason: "autoplay", observed: { paused: true, readyState: 0 } });
+  } finally { player.close(); }
+});
 
 test("a displayed frame suffices while paused and running playback needs data for the next frame", () => {
   const element = Object.assign(new Video(), { videoWidth: 640, readyState: 2 });

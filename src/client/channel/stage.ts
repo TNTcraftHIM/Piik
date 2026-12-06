@@ -59,6 +59,7 @@ export interface SourceSelection {
   browserCaptureGranted?: boolean;
   releaseBrowserCandidate?: () => void;
   readonly borrowed: boolean;
+  completeDiagnostic?: ReturnType<typeof debugOperation>;
   // Scopes Native media preparation and cancellation on a borrowed page until confirmation.
   pendingCandidateId?: string;
   readonly page?: AppPage;
@@ -532,7 +533,7 @@ export class Stage {
 
   allocateOrder(): number { return ++this.nextOrder; }
 
-  selectSource(target: SourceTarget, page?: AppPage): SourceSelection {
+  selectSource(target: SourceTarget, page?: AppPage, sourceKind = "webpage"): SourceSelection {
     const previous = this.selectionFor(target);
     if (previous?.committing || previous && previous !== this.sourceSelection(target)) throw new Error("operation_pending");
     const screen = target.kind === "screen" ? this.screens.get(target.id) : undefined;
@@ -540,11 +541,14 @@ export class Stage {
     if (target.kind === "screen" && !screen || target.kind === "watch" && (!player?.owner || !player.mode))
       throw new Error(target.kind === "screen" ? "capture_unavailable" : "watch_unavailable");
     if (target.kind === "add" && !previous && (this.screens.has(target.id) || this.players.has(target.id))) throw new Error("operation_pending");
-    if (previous) this.finishSelection(previous);
+    if (previous) this.finishSelection(previous, "replaced");
     const selection: ActiveSourceSelection = { target, order: previous?.order ?? screen?.order ?? (player && this.watchOrder.get(player)) ?? ++this.nextOrder,
       controller: new AbortController(), committing: false, borrowed: !!page };
     if (page) this.usePage(selection, page, page.hold());
     this.selections.set(sourceActionKey(this.roomId, target), selection);
+    selection.completeDiagnostic = debugOperation("capture", "source-selection", {
+      roomId: this.roomId, sourceKind, publicationId: screen?.id,
+    });
     return selection;
   }
 
@@ -575,9 +579,9 @@ export class Stage {
     if (!available) for (const selection of this.selections.values()) this.finishSelection(selection);
   }
 
-  selectScreen(target: SourceTarget, defaults: ScreenDefaults): ScreenSelection {
+  selectScreen(target: SourceTarget, defaults: ScreenDefaults, sourceKind = "screen"): ScreenSelection {
     const existing = this.screenFor(target);
-    const selection = this.selectSource(target);
+    const selection = this.selectSource(target, undefined, sourceKind);
     try {
       const share = existing ?? makeScreen(target.kind === "watch" ? crypto.randomUUID() : target.id, selection.order, defaults);
       if (share.audioChange || share.microphoneChange?.current() || share.qualityEdit?.current()) throw new Error("operation_pending");
@@ -589,7 +593,7 @@ export class Stage {
       this.screens.set(share.id, share);
       this.changed();
       return { share, selection, current: () => this.screens.get(share.id) === share && this.current(selection) };
-    } catch (error) { this.finishSelection(selection); throw error; }
+    } catch (error) { this.failSelection(selection, error); this.finishSelection(selection); throw error; }
   }
 
   async admitBrowser(id: string, defaults: ScreenDefaults, stream: MediaStream,
@@ -742,6 +746,7 @@ export class Stage {
   }
 
   applyScreenSelection(share: ScreenShare, selection: SourceSelection, armedTarget?: SourceTarget): void {
+    this.completeSelection(selection, "selected");
     delete share.previewFailure;
     share.soundScope = selection.soundScope;
     if (armedTarget) share.armedTarget = armedTarget;
@@ -819,14 +824,27 @@ export class Stage {
       } };
     } catch (error) {
       releaseCandidate();
+      this.failSelection(selection, error);
       this.finishSelection(selection);
       throw error;
     }
   }
 
-  finishSelection(selection: SourceSelection): void {
+  failSelection(selection: SourceSelection, error: unknown): void {
+    const cancelled = selection.controller.signal.aborted || error instanceof DOMException && error.name === "AbortError";
+    this.completeSelection(selection, cancelled ? "cancelled" : "failed", error);
+  }
+
+  completeSelection(selection: SourceSelection, outcome: string, error?: unknown): void {
+    const complete = selection.completeDiagnostic;
+    delete selection.completeDiagnostic;
+    complete?.(outcome, { publicationId: selection.screenId }, error);
+  }
+
+  finishSelection(selection: SourceSelection, outcome = "cancelled"): void {
     const current = this.activeSelection(selection);
     if (!current) return;
+    this.completeSelection(selection, outcome);
     this.selections.delete(sourceActionKey(this.roomId, selection.target));
     const candidateId = selection.pendingCandidateId;
     delete selection.pendingCandidateId;
@@ -888,6 +906,7 @@ export class Stage {
       throw new DOMException("Cancelled", "AbortError");
     // Keep the preview projected until the operation finishes moving its presentation into the stage.
     player.mode = "direct";
+    this.completeSelection(candidate.selection, "selected");
   }
 
   async releaseHostWatch(candidate: HostWatchCandidate, retry: boolean): Promise<void> {

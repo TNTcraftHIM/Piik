@@ -14,6 +14,8 @@ crate-type = ["cdylib"]
 anyhow = "1"
 jni = "0.22"
 libc = "0.2"
+log = "0.4"
+piik-channel-native = { path = "../channel-native" }
 ndk-context = "0.1"
 ndk-sys = "0.6"
 rustls-platform-verifier = "=0.7.1"

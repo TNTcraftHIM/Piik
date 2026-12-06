@@ -696,7 +696,7 @@ pub(crate) async fn serve_owned(
         .route("/api/client-launcher/website-permissions", post(reset_website_permissions))
         .route(
             "/api/client-launcher/debug/export",
-            post(diagnostics::export),
+            post(diagnostics::export).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)),
         )
         .route(
             "/diagnostics/export",
@@ -777,7 +777,7 @@ pub(crate) async fn serve_owned(
                     terminal::Command::ConfirmQuit | terminal::Command::Continue => { confirming_quit = false; }
                     terminal::Command::Diagnostics => {
                         if report.is_some() { continue; }
-                        report = Some(diagnostics::export_to_directory(app.config.data_root.join("diagnostics")).boxed());
+                        report = Some(diagnostics::export_runtime(app.clone()).boxed());
                     }
                     terminal::Command::Refresh => {
                         force_refresh = true;
@@ -906,6 +906,7 @@ async fn access(
         }
     }
     if ((health || report || backup) || (whip_methods.is_some() && origin.is_some())) && !allowed {
+        log::warn!(target: "piik.app", "{}", json!({"event":"site_access_denied","operation":if health {"health"} else if report {"export"} else if backup {"rooms"} else {"whip"},"status":403}));
         return StatusCode::FORBIDDEN.into_response();
     }
     let cors =
@@ -955,6 +956,9 @@ async fn access(
                 .parse()
                 .unwrap(),
             );
+        }
+        if report {
+            response.headers_mut().insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, "X-Piik-Diagnostic-Partial".parse().unwrap());
         }
         if whip_methods.is_some() {
             response.headers_mut().insert(
@@ -1188,17 +1192,20 @@ async fn verify_launcher_site(app: &App, origin: &str, confirmation: Option<&str
                 let peer = response.extensions().get::<reqwest::tls::TlsInfo>()
                     .and_then(reqwest::tls::TlsInfo::peer_certificate);
                 if peer != Some(cert.as_ref()) {
+                    log::warn!(target: "piik.app", "{}", json!({"event":"certificate_confirmation","result":"peer-certificate-unverified","observed":peer.is_some()}));
                     return Err(site_unavailable());
                 }
             }
             verify_marker(response).await?;
             if let Some(cert) = accepted {
                 app.trust.remember(host, cert);
+                log::info!(target: "piik.app", "{}", json!({"event":"certificate_confirmation","result":"accepted"}));
             }
             Ok(())
         }
         (Err(error), Some(cert)) => {
             let fingerprint = app_tls::fingerprint(&cert);
+            log::warn!(target: "piik.app", "{}", json!({"event":"certificate_confirmation","result":if confirmation.is_some() {"confirmation-failed"} else {"challenge"}}));
             if confirmation == Some(fingerprint.as_str()) {
                 return Err(error);
             }
@@ -1232,8 +1239,27 @@ async fn probe_site(
     if let Some(tls) = tls {
         client = client.tls_backend_preconfigured(tls).tls_info(true);
     }
-    let client = client.build().map_err(|_| site_unavailable())?;
-    client.get(target).send().await.map_err(|_| site_unavailable())
+    let client = client.build().map_err(probe_failure)?;
+    client.get(target).send().await.map_err(probe_failure)
+}
+
+fn probe_failure(error: reqwest::Error) -> SiteCheckError {
+    let timeout = error.is_timeout();
+    let connect = error.is_connect();
+    let error = error.without_url();
+    let mut causes = Vec::new();
+    let mut errno = None;
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(&error);
+    while let Some(cause) = current {
+        causes.push(cause.to_string());
+        if let Some(code) = cause.downcast_ref::<std::io::Error>().and_then(|e| e.raw_os_error()) {
+            errno = Some(code);
+        }
+        current = cause.source();
+    }
+    log::warn!(target: "piik.app", "{}", json!({"event":"site_probe_failed","timeout":timeout,
+        "connect":connect,"causes":causes,"osError":errno}));
+    site_unavailable()
 }
 
 async fn verify_site(origin: &str) -> std::result::Result<(), SiteCheckError> {
@@ -1241,18 +1267,26 @@ async fn verify_site(origin: &str) -> std::result::Result<(), SiteCheckError> {
 }
 
 async fn verify_marker(mut response: reqwest::Response) -> std::result::Result<(), SiteCheckError> {
-    let mismatch = || (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail":"not_piik_site"})));
+    let status = response.status().as_u16();
+    let mismatch = || {
+        log::warn!(target: "piik.app", "{}", json!({"event":"site_probe","status":status,"result":"marker-mismatch"}));
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail":"not_piik_site"})))
+    };
     if response.status() == StatusCode::NOT_FOUND {
         return Err(mismatch());
     }
     if response.status() != StatusCode::OK {
+        log::warn!(target: "piik.app", "{}", json!({"event":"site_probe","status":status,"result":"http-failure"}));
         return Err(site_unavailable());
     }
     let mut expected = crate::domain::HEALTH_MARKER.as_bytes();
-    while let Some(chunk) = response.chunk().await.map_err(|_| site_unavailable())? {
+    while let Some(chunk) = response.chunk().await.map_err(probe_failure)? {
         expected = expected.strip_prefix(chunk.as_ref()).ok_or_else(mismatch)?;
     }
-    if expected.is_empty() { Ok(()) } else { Err(mismatch()) }
+    if expected.is_empty() {
+        log::info!(target: "piik.app", "{}", json!({"event":"site_probe","status":status,"result":"verified"}));
+        Ok(())
+    } else { Err(mismatch()) }
 }
 #[derive(Deserialize)]
 struct OpenWindow {
@@ -1353,6 +1387,7 @@ async fn approve(State(app): State<Arc<App>>, Json(change): Json<Approval>) -> A
         .sites
         .approve(&site, change.allowed, current_invitation)
         .map_err(operation_failure(SAVE_SETTINGS))?;
+    log::info!(target: "piik.app", "{}", json!({"event":"site_permission","allowed":change.allowed,"origin":site}));
     if change.allowed {
         registry
             .approvals

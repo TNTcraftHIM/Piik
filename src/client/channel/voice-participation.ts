@@ -74,7 +74,7 @@ function captureVoiceMicrophone(settings: VoiceInput, signal: AbortSignal): Prom
     complete("applied", { trackId: stream.getAudioTracks()[0]?.id });
     return stream;
   }).catch(error => {
-    complete("failed", {}, error);
+    complete(signal.aborted ? "cancelled" : "failed", {}, error);
     if (error instanceof DOMException && error.name === "NotAllowedError") throw new Error("voice_microphone_permission_denied");
     throw error;
   });
@@ -146,6 +146,14 @@ export class VoiceParticipation {
     // The row that asked is retired by the leave itself, so its failure is the page's.
     return this.sync(roomId, true);
   };
+
+  diagnosticState() {
+    return [...this.rooms].map(([roomId, intent]) => ({
+      roomId, publicationId: intent.publicationId, muted: intent.muted, deafened: intent.deafened,
+      microphonePending: this.microphonePending(roomId), readmissionPending: !!intent.readmission,
+      retainingCapture: !!intent.readmission?.capture,
+    }));
+  }
 
   microphonePending = (roomId?: string): boolean => {
     if (roomId === undefined) return [...this.rooms.keys()].some(id => this.microphonePending(id));

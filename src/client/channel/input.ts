@@ -1,6 +1,7 @@
 import type { InputRouting } from "../../../prototype/channel-browser/src/room-host";
 import { inputFrameFits } from "../remote-control/protocol";
 import { EncryptedInput, type InputPacket, type InputTransport } from "../remote-control/input-route";
+import { debugEvent } from "../lib/debug";
 import { loadRoomHosting } from "./hosting";
 import type { ChannelCommand, ChannelSnapshot } from "./protocol";
 
@@ -34,9 +35,22 @@ export class ChannelInput {
     changed(channels: ReadonlyMap<string, InputTransport>): void;
   }) {}
 
+  diagnosticState() {
+    return {
+      channels: [...this.channels].map(([pairId, { channel }]) => ({ pairId, state: channel.readyState })),
+      endpoints: [...this.endpoints].map(([publicationId, { pairId, flowId, channel }]) => ({
+        publicationId, pairId, flowId, state: channel.readyState, bufferedBytes: channel.bufferedAmount,
+      })),
+      bindings: [...this.bindings.values()],
+    };
+  }
+
   setChannel(pairId: string, channel: RTCDataChannel | null): void {
     if (this.channels.get(pairId)?.channel === channel) return;
-    if (this.channels.has(pairId)) this.retirePair(pairId);
+    if (this.channels.has(pairId)) {
+      debugEvent("remote-input", "carrier-retired", { pairId, replacement: Boolean(channel) });
+      this.retirePair(pairId);
+    }
     this.channels.get(pairId)?.remove();
     this.channels.delete(pairId);
     if (channel) {
@@ -44,7 +58,10 @@ export class ChannelInput {
         if (typeof event.data !== "string" || !inputFrameFits(event.data)) return;
         void this.receive(pairId, channel, event.data).catch(() => { /* Invalid input has no authority. */ });
       };
-      const refresh = () => this.update();
+      const refresh = () => {
+        debugEvent("remote-input", "carrier-open", { pairId });
+        this.update();
+      };
       const closed = () => { if (this.channels.get(pairId)?.channel === channel) this.setChannel(pairId, null); };
       channel.addEventListener("message", message);
       channel.addEventListener("open", refresh);
@@ -54,6 +71,7 @@ export class ChannelInput {
         channel.removeEventListener("open", refresh);
         channel.removeEventListener("close", closed);
       } });
+      if (channel.readyState === "open") debugEvent("remote-input", "carrier-open", { pairId });
     }
     this.update();
   }
@@ -101,17 +119,24 @@ export class ChannelInput {
         this.transmit({ publicationId, controllerSessionId: sessionId!, routeId: flow.flowId, flowId: flow.flowId,
           ...(packet.closed ? { closed: true as const } : { data: packet }) },
         () => this.endpoints.get(publicationId)?.channel === channel);
-      }, flow.flowId.replaceAll("-", ""));
+      }, flow.flowId.replaceAll("-", ""), { publicationId, ...flow });
       this.endpoints.set(publicationId, { ...flow, channel });
+      const details = { publicationId, ...flow };
+      debugEvent("remote-input", "registration-started", details);
+      channel.addEventListener("close", () => debugEvent("remote-input", "endpoint-closed", details), { once: true });
       void this.options.register({ type: "input_register", publicationId, flowId: flow.flowId, secret: Array.from(secret) })
         .then(() => {
+          debugEvent("remote-input", "registration-accepted", details);
           // Only a previously accepted registration can refresh on close.
           const refresh = () => queueMicrotask(() => {
             if (this.endpoints.get(publicationId)?.channel === channel) this.update();
           });
           if (channel.readyState === "closed") refresh();
           else channel.addEventListener("close", refresh, { once: true });
-        }, () => channel.close());
+        }, () => {
+          debugEvent("remote-input", "registration-rejected", details);
+          channel.close();
+        });
       changed = true;
     }
     if (sessionId && state && this.runtime) for (const [key, binding] of this.bindings) {
@@ -195,7 +220,10 @@ export class ChannelInput {
   reset(): void {
     for (const endpoint of this.endpoints.values()) endpoint.channel.close();
     this.endpoints.clear();
-    for (const channel of this.channels.values()) channel.remove();
+    for (const [pairId, channel] of this.channels) {
+      debugEvent("remote-input", "carrier-retired", { pairId, replacement: false });
+      channel.remove();
+    }
     this.channels.clear();
     this.bindings.clear();
     this.retainRouting(null, null);

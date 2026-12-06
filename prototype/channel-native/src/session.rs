@@ -231,7 +231,7 @@ async fn collect_peer_event(
         }
         NativeEvent::CaptureEnded { publication_id, error } => {
             if let Some(error) = error {
-                eprintln!("Native capture ended: {error}");
+                log::warn!("Native capture ended: {error}");
             }
             return Ok(Some(publication_id));
         }
@@ -463,12 +463,16 @@ impl OpeningReply {
         }
     }
     fn finish(self, result: Result<RoomSummary, String>) {
+        if let Err(code) = &result {
+            log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"room-opening","outcome":"failed","code":code,"committedCode":self.committed_error}));
+        }
         let result = result.map_err(|code| self.committed_error.map(str::to_owned).unwrap_or(code));
         let _ = self.result.take().send(result.map_err(OpenRoomError::Operation));
     }
 }
 impl OpeningRoom {
     fn fail(self, code: &str) {
+        log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"room-opening","outcome":"failed","code":code}));
         match self.work {
             OpeningWork::Register { replies, .. } => {
                 for reply in replies {
@@ -479,7 +483,7 @@ impl OpeningRoom {
             OpeningWork::AdmitRestore(request, _) => {
                 let _ = request.result.send(Err(code.into()));
             }
-            OpeningWork::Create(_) => eprintln!("Native room creation failed: {code}"),
+            OpeningWork::Create(_) => {},
         }
     }
 }
@@ -498,7 +502,7 @@ struct SnapshotJob {
 impl SnapshotJob {
     async fn join(&mut self) {
         if let Err(error) = (&mut self.task).await {
-            eprintln!("Snapshot worker failed: {error}");
+            log::warn!(target: "piik.app", "Storage snapshot worker failed: {error}");
         }
     }
 }
@@ -753,6 +757,7 @@ pub enum HostCommand {
     LocalEndpoint(oneshot::Sender<Option<Uuid>>),
     ClearMedia(oneshot::Sender<Result<MediaClearReport, String>>),
     Describe(oneshot::Sender<Result<HostingDescription, String>>),
+    LocalDiagnostics(oneshot::Sender<Result<serde_json::Value, String>>),
     ConnectionMetrics {
         room_id: String,
         publication_id: Option<Uuid>,
@@ -819,6 +824,9 @@ impl HostCommand {
             }
             Self::Describe(result) => {
                 let _ = result.send(Err("hosting_unavailable".into()));
+            }
+            Self::LocalDiagnostics(result) => {
+                session.collect_local_diagnostics(serde_json::json!({"admitted":false}), result);
             }
             Self::ConnectionMetrics { result, .. } => {
                 let _ = result.send(Err("hosting_unavailable".into()));
@@ -1251,9 +1259,9 @@ impl Session {
                     error.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
                     Some(tokio_tungstenite::tungstenite::Error::Utf8(_))
                 ) {
-                    eprintln!("Native signaling reader stopped: invalid UTF-8 message");
+                    log::warn!("Native signaling reader stopped: invalid UTF-8 message");
                 } else {
-                    eprintln!("Native signaling reader stopped: {error}");
+                    log::warn!("Native signaling reader stopped: {error}");
                 }
             }
             // Sender closure is ordered behind accepted application frames. Keep
@@ -1340,6 +1348,21 @@ impl Session {
                                 HostCommand::Describe(result) => {
                                     let _ = result.send(self.hosting_description());
                                 },
+                                HostCommand::LocalDiagnostics(result) => {
+                                    let measured = async {
+                                        let live = self.live.as_mut().ok_or_else(|| anyhow!("hosting_unavailable"))?;
+                                        live.await_peer(&self.pending_captures, socket, NativePeers::diagnostic_connection_metrics).await
+                                    }.await;
+                                    let snapshot = match measured {
+                                        Ok(mut value) => { value["admitted"] = serde_json::json!(true); value },
+                                        Err(error) if error.is::<SocketError>() => {
+                                            self.collect_local_diagnostics(serde_json::json!({"admitted":false,"partial":true,"collectorError":"disconnected"}), result);
+                                            return Err(error);
+                                        },
+                                        Err(error) => serde_json::json!({"admitted":true,"partial":true,"collectorError":error.to_string()}),
+                                    };
+                                    self.collect_local_diagnostics(snapshot, result);
+                                }
                                 HostCommand::ConnectionMetrics { room_id, publication_id, result } => {
                                     let measured = self.connection_metrics(&room_id, publication_id, socket).await;
                                     reply_to_request(result, measured)?;
@@ -1674,7 +1697,7 @@ impl Session {
                                 let path = host.as_ref().map(|h| h.snapshot_source().0);
                                 if let Some(room) = host.take() {
                                     if let Err(error) = room.discard_unpublished() {
-                                        eprintln!("Native copy cleanup failed: {error}");
+                                        log::warn!("Native copy cleanup failed: {error}");
                                     }
                                 }
                                 Ok(Box::new(move |s, _| {
@@ -1709,7 +1732,7 @@ impl Session {
                 {
                     bail!("room registration failed: {code}");
                 }
-                eprintln!("Native room registration failed: {id}: {code}");
+                log::warn!(target: "piik.app", "Storage register-room failed: room={id} code={code}");
                 let live = self.live.as_mut().unwrap();
                 live.room.rooms.remove(id);
                 if code == "room_installation_mismatch" {
@@ -1722,7 +1745,7 @@ impl Session {
                 }
                 return Ok(());
             }
-            eprintln!("Channel error: {code}");
+            log::warn!("Channel error: {code}");
             return Ok(());
         }
         let Some(room_id) = opening_id else { return Ok(()) };
@@ -1757,7 +1780,7 @@ impl Session {
                             }) as Finish
                         }
                         Err(error) => {
-                            eprintln!("Native room {} installation failed: {error}", room.id);
+                            log::warn!("Native room {} installation failed: {error}", room.id);
                             Box::new(move |s: &mut Session, ctx: room_owner::Delivery| {
                                 if ctx.current {
                                     s.live.as_mut().unwrap().room.rooms.remove(&room.id);
@@ -1890,10 +1913,7 @@ impl Session {
                                     continue;
                                 }
                                 if !service_hosts_room && creator != user {
-                                    eprintln!(
-                                        "Native room data unavailable: {}: owner_mismatch",
-                                        file.path.display()
-                                    );
+                                    log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"discover-room","roomId":file.id,"outcome":"failed","code":"owner_mismatch"}));
                                     continue;
                                 }
                                 (creator, None)
@@ -1910,7 +1930,7 @@ impl Session {
                                 ) {
                                     Ok(policy) => policy,
                                     Err(error) => {
-                                        eprintln!("Native room {} unavailable: {error}", file.id);
+                                        log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"create-room","roomId":file.id,"outcome":"failed","code":error}));
                                         continue;
                                     }
                                 };
@@ -1956,7 +1976,7 @@ impl Session {
                                 }
                                 Err(error) => {
                                     let in_use = error.is::<RoomStorageInUse>();
-                                    eprintln!("Native room {id} unavailable: {error}");
+                                    log::warn!("Native room {id} unavailable: {error}");
                                     Ok(Box::new(move |s, ctx| {
                                         let live = s.live.as_mut().unwrap();
                                         if ctx.current {
@@ -2105,7 +2125,7 @@ impl Session {
                 for (request_id, room) in restoring {
                     write(socket, &Command::AdmitRoom { room }, Some(&request_id)).await?;
                 }
-                eprintln!(
+                log::info!(
                     "Native session admitted ({})",
                     if resumed { "resumed" } else { "new" }
                 );
@@ -2176,7 +2196,7 @@ impl Session {
                     let addr = match live.room.address(&packet) {
                         Ok(addr) => addr,
                         Err(e) => {
-                            eprintln!("Native conversation unavailable: {e}");
+                            log::warn!("Native conversation unavailable: {e}");
                             return Ok(());
                         }
                     };
@@ -2196,7 +2216,7 @@ impl Session {
                         let commands = match commands {
                             Ok(commands) => commands.unwrap_or_default(),
                             Err(e) => {
-                                eprintln!("Native conversation unavailable: {e}");
+                                log::warn!("Native conversation unavailable: {e}");
                                 vec![]
                             }
                         };
@@ -2259,7 +2279,7 @@ impl Session {
                     }
                 }
             }
-            Event::Error { code, .. } => eprintln!("Channel error: {code}"),
+            Event::Error { code, .. } => log::warn!("Channel error: {code}"),
             _ => {}
         }
         Ok(())
@@ -3015,6 +3035,43 @@ impl Session {
         impact
     }
 
+    fn collect_local_diagnostics(
+        &mut self,
+        mut snapshot: serde_json::Value,
+        result: oneshot::Sender<Result<serde_json::Value, String>>,
+    ) {
+        if result.is_closed() { return; }
+        snapshot["sessionId"] = serde_json::json!(self.live.as_ref().map(|live| live.session));
+        snapshot["storage"] = serde_json::json!({
+            "backend":"sqlite",
+            "supportedSchemaVersion":piik_channel_core::storage::Storage::SCHEMA_VERSION,
+            "savedRooms":self.files.iter().map(|file| &file.id).collect::<Vec<_>>(),
+            "opening":self.opening.iter().map(|(room_id, opening)| serde_json::json!({
+                "roomId":room_id,"requestId":opening.request_id,
+                "phase":match &opening.work {
+                    OpeningWork::Create(_) => "create",
+                    OpeningWork::AdmitRestore(..) => "restore-admission",
+                    OpeningWork::AcceptRestore { .. } => "restore-acceptance",
+                    OpeningWork::Register { .. } => "register",
+                },
+                "localCommitted":matches!(&opening.work, OpeningWork::AcceptRestore { .. } | OpeningWork::Register { .. }),
+            })).collect::<Vec<_>>(),
+            "snapshot":self.snapshot_job.as_ref().map(|job| serde_json::json!({
+                "finished":job.task.is_finished(),"cancelled":job.cancel.load(Ordering::Acquire),
+            })),
+            "discovery":self.room_discovery.as_ref().map(|job| serde_json::json!({"finished":job.is_finished()})),
+        });
+        if let Some(live) = self.live.as_mut() {
+            snapshot["storage"]["owners"] = live.room.rooms.diagnostic_state();
+            snapshot["storage"]["unavailable"] = serde_json::json!(live.room_open_failures.iter()
+                .map(|(id, reason)| serde_json::json!({"roomId":id,"reason":reason})).collect::<Vec<_>>());
+            live.room.rooms.collect_diagnostics(snapshot, result);
+        } else {
+            snapshot["storage"]["state"] = serde_json::json!("session-unavailable");
+            let _ = result.send(Ok(snapshot));
+        }
+    }
+
     fn hosting_description(&self) -> Result<HostingDescription, String> {
         let (live, hosting) = self
             .live
@@ -3556,8 +3613,8 @@ fn welcome_files(
                 }
                 Ok(Some(policy.id))
             },
-            |path, error| {
-                eprintln!("Native room data unavailable: {}: {error}", path.display());
+            |_path, error| {
+                piik_channel_core::storage::report_storage_error("discover-room", "room-store", error.as_ref());
                 Ok(())
             },
         )?;
@@ -3567,7 +3624,7 @@ fn welcome_files(
                     files.push(file);
                 }
             } else {
-                eprintln!("Native room {id} unavailable: duplicate room id");
+                log::warn!(target: "piik.app", "Storage discover-room failed: room={id} code=ambiguous");
                 ambiguous.insert(id);
             }
         }
@@ -3584,14 +3641,14 @@ fn welcome_files(
                 match std::fs::metadata(&file.path) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                     Err(e) => {
-                        eprintln!("Native room {} unavailable: {e}", file.id);
+                        piik_channel_core::storage::report_storage_error("open-room", "room-store", &e);
                         return None;
                     }
                     Ok(_) => match stored_room_policy(&file.path) {
                         Ok(Some(policy)) => Some((policy.id, policy.creator_id)),
                         Ok(None) => return None,
                         Err(e) => {
-                            eprintln!("Native room {} unavailable: {e}", file.id);
+                            piik_channel_core::storage::report_storage_error("open-room", "room-store", e.as_ref());
                             return None;
                         }
                     },
@@ -3616,8 +3673,8 @@ fn welcome_files(
 type DiscoveredRooms = BTreeMap<String, Result<RoomFile, &'static str>>;
 
 fn available_room_files(directory: &std::path::Path) -> Result<DiscoveredRooms> {
-    discover_rooms(directory, |path, error| {
-        eprintln!("Native room data unavailable: {}: {error}", path.display());
+    discover_rooms(directory, |_path, error| {
+        piik_channel_core::storage::report_storage_error("discover-room", "room-store", error.as_ref());
         Ok(())
     })
 }
@@ -3651,7 +3708,7 @@ fn discover_room_ids(
     for path in paths {
         if path.extension().and_then(|value| value.to_str()) != Some("sqlite") {
             if let Err(error) = crate::hosted_room::reclaim_room_install(&path) {
-                eprintln!("Native room staging cleanup failed: {}: {error}", path.display());
+                piik_channel_core::storage::report_storage_error("staging-cleanup", "room-staging", &error);
             }
             continue;
         }
@@ -3696,11 +3753,11 @@ fn stored_room_policy(path: &std::path::Path) -> Result<Option<RoomState>> {
     read().map_err(storage_error)
 }
 
-fn room_data_unavailable(path: &std::path::Path, error: &anyhow::Error) -> bool {
+fn room_data_unavailable(_path: &std::path::Path, error: &anyhow::Error) -> bool {
     if !error.is::<piik_channel_core::storage::StorageDataError>() {
         return false;
     }
-    eprintln!("Native room data unavailable: {}: {error}", path.display());
+    piik_channel_core::storage::report_storage_error("discover-room", "room-store", error.as_ref());
     true
 }
 
@@ -3896,7 +3953,7 @@ where
                     if let Ok(Event::Reply { request_id, room_id: None, result }) = serde_json::from_str(&text) {
                         if request_id == "native-leave" {
                             if !matches!(result, ReplyResult::Done) {
-                                eprintln!("Native leave was not confirmed");
+                                log::warn!("Native leave was not confirmed");
                             }
                             break;
                         }

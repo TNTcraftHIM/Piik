@@ -3,6 +3,7 @@ use piik_channel_native::session::{run, Config, RoomFile};
 use std::{env, path::PathBuf};
 
 fn main() -> Result<()> {
+    piik_channel_native::diagnostics::install_console()?;
     #[cfg(unix)]
     piik_channel_native::raise_open_file_limit();
     #[cfg(all(feature = "capture", target_os = "windows"))]

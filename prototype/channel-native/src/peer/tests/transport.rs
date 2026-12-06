@@ -685,7 +685,7 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
     log::warn!(target: "piik.rtc", "synthetic unrelated UDP warning");
     crate::diagnostics::video_output_retired(id, Uuid::new_v4(), "h", 1, Duration::from_secs(1));
     let mut bytes = Vec::new();
-    crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "test", "test", None)?;
+    crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "test", "test", crate::diagnostics::ExportOptions::default())?;
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
     let mut lines = String::new();
     std::io::Read::read_to_string(&mut archive.by_name("events.ndjson")?, &mut lines)?;
@@ -890,6 +890,9 @@ async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> R
         can_receive_video_layers:false, rooms:vec![], incoming:vec![], outgoing:vec![] };
     driver.create_pair(&plan).await?;
     let pc=driver.pairs[&id].pc.clone();
+    let standby = driver.local_diagnostics().await?;
+    ensure!(standby["connections"][0]["selectedPath"].is_null());
+    ensure!(standby["connections"][0]["selectedPathUnavailableReason"] == "no_consented_nomination");
     let remote=Runtime::ipv4_loopback();
     let (peer,mut events)=endpoint(&remote,id).await?;
     let (left,right)=open(&pc,&peer,&mut events).await?;
@@ -900,6 +903,15 @@ async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> R
     driver.retire_direct_preparations().await;
     ensure!(!driver.preparings.contains_key(&id), "direct preparation survived tick");
     let (local,original)=pc.call(|e| e.rtc.consented_send_path().map(|p|(p.source,p.destination)).context("no direct path")).await?;
+    let report = driver.local_diagnostics().await?;
+    let path = &report["connections"][0]["selectedPath"];
+    ensure!(path["local"]["port"] == local.port() && path["remote"]["port"] == original.port());
+    let ordinary = crate::diagnostics::project_report(report.clone(), Default::default());
+    let hidden = &ordinary["connections"][0]["selectedPath"];
+    ensure!(hidden["local"].get("address").is_none() && hidden["remote"].get("port").is_none());
+    ensure!(hidden["local"]["candidateType"] == path["local"]["candidateType"]);
+    let detailed = crate::diagnostics::project_report(report.clone(), crate::diagnostics::ExportOptions {include_network_addresses:true});
+    ensure!(detailed["connections"][0]["selectedPath"] == *path);
     let pending_server=UdpSocket::bind("127.0.0.1:0").await?;
     let server=piik_channel_core::udp::StunServer { host:"127.0.0.1".into(), port:pending_server.local_addr()?.port() };
     let bridge=UdpSocket::bind("127.0.0.1:0").await?;
@@ -945,6 +957,9 @@ async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> R
         }).await??;
         exchange(&left,&right,"relayed traffic").await?;
         ensure!(!pc.selected_direct().await?);
+        let relay_report = driver.local_diagnostics().await?;
+        let selected = &relay_report["connections"][0]["selectedPath"]["remote"];
+        ensure!(selected["candidateType"] == "relay" && selected["port"] == relay.port());
         let pending=Pending::start(driver.session,&plan,&pc,vec![server],driver.commands.clone());
         driver.preparings.insert(id,pending);
         driver.retire_direct_preparations().await;
