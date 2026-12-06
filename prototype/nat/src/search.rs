@@ -4,15 +4,13 @@
 //! The side that cannot say opens a pool of sockets and sends from each to the one endpoint of
 //! the side that can. The side that can then sends to ports of the pool's address until a packet
 //! reaches a pool mapping. Which ports it sends to, and in which order, is this module.
-//!
-//! The product owns the order (`stratified_targets` in `channel-native/src/peer/preparation.rs`).
-//! This copy serves the simulator and follows it.
 use crate::mapping::LOWEST_PORT;
 
 /// `parts` ports, one drawn from `draw` inside each of `parts` equal parts of the range from
 /// [`LOWEST_PORT`] up. The parts are taken in the order of their number with its bits reversed,
 /// turned by `start`, so every beginning of the order combs the whole range evenly. `parts` is a
-/// power of two above one.
+/// power of two above one, with at least one port per part. The draw supplies a uniform
+/// u16 and may fail; the port iterator propagates that failure.
 ///
 /// Where a NAT gives neighbouring ports to the mappings made toward one destination, a pool of
 /// `n` sockets is a run of about `n` ports, and the comb reaches it within about 65,536 / `n`
@@ -20,16 +18,26 @@ use crate::mapping::LOWEST_PORT;
 /// fixed remainder. The count with its bits reversed, which this replaced, has its first 1,024
 /// ports 64 apart: a pool on every second port was missed by half of its starts, and one on
 /// every 64th by nearly all.
-pub fn order(parts: u32, start: u32, mut draw: impl FnMut() -> u64) -> impl Iterator<Item = u16> {
-    assert!(parts.is_power_of_two() && parts > 1, "{parts} parts");
-    let span = u64::from(u16::MAX - LOWEST_PORT) + 1;
+pub fn order<E>(
+    parts: u32,
+    start: u16,
+    mut draw: impl FnMut() -> Result<u16, E>,
+) -> impl Iterator<Item = Result<u16, E>> {
+    let span = u32::from(u16::MAX - LOWEST_PORT) + 1;
+    assert!(parts.is_power_of_two() && (2..=span).contains(&parts), "{parts} parts");
     let shift = u32::BITS - parts.trailing_zeros();
     (0..parts).map(move |index| {
-        let part = u64::from((index.reverse_bits() >> shift).wrapping_add(start) % parts);
-        let lower = span * part / u64::from(parts);
-        let width = span * (part + 1) / u64::from(parts) - lower;
-        // A 64-bit draw leaves the remainder's bias far below what a simulation can see.
-        LOWEST_PORT + (lower + draw() % width) as u16
+        let part = ((index.reverse_bits() >> shift) + u32::from(start)) % parts;
+        let lower = span * part / parts;
+        let width = span * (part + 1) / parts - lower;
+        let limit = (u32::from(u16::MAX) + 1) / width * width;
+        // Discard the incomplete tail of the u16 range to keep offsets uniform.
+        loop {
+            let value = u32::from(draw()?);
+            if value < limit {
+                return Ok(LOWEST_PORT + (lower + value % width) as u16);
+            }
+        }
     })
 }
 
@@ -55,8 +63,33 @@ mod tests {
             state ^= state << 17;
             state
         };
-        let start = draw() as u32;
-        order(PACKETS, start, draw)
+        let start = draw() as u16;
+        order(PACKETS, start, move || Ok::<_, std::convert::Infallible>(draw() as u16)).map(Result::unwrap)
+    }
+
+    #[test]
+    fn matches_the_native_rejection_sampled_prefix() {
+        let mut state = 7u64;
+        let mut draw = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u16
+        };
+        let start = draw();
+        let expected = [29691, 61978, 45868, 13587, 37813, 5503, 53896, 21646];
+        let ports = order(1024, start, || Ok::<_, std::convert::Infallible>(draw()))
+            .take(expected.len()).collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(ports, expected);
+    }
+
+    #[test]
+    fn rejects_incomplete_draw_bucket_and_returns_source_error() {
+        // Seven final u16 values are outside complete buckets for width 63.
+        let mut draws = [Ok(u16::MAX), Ok(0), Err("RNG unavailable")].into_iter();
+        let mut ports = order(1024, 0, || draws.next().unwrap());
+        assert_eq!(ports.next(), Some(Ok(LOWEST_PORT)));
+        assert_eq!(ports.next(), Some(Err("RNG unavailable")));
     }
 
     #[test]

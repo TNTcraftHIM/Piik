@@ -231,8 +231,8 @@ mod tests {
             state ^= state << 17;
             state
         };
-        let start = draw() as u32;
-        search::order(RANGE_PACKETS, start, draw)
+        let start = draw() as u16;
+        search::order(RANGE_PACKETS, start, move || Ok::<_, std::convert::Infallible>(draw() as u16)).map(Result::unwrap)
     }
 
     /// A side with one port searches for the sockets of a side behind a NAT of this kind.

@@ -9,7 +9,7 @@ use futures_util::{
 };
 use piik_channel_core::wire::{UdpObservation as Observation, UdpWindow};
 use piik_nat::{
-    mapping::{Sample, Window},
+    mapping::{Sample, Unusable, Window},
     plan::{part, tell, Part, Told, MEET_SOCKETS, READY_SOCKETS, SURVEY_EVERY_MS, SURVEY_SOCKETS},
 };
 use piik_channel_core::{
@@ -451,6 +451,7 @@ async fn varying(
                 .map(|window| UdpWindow { first: window.first, step: window.step, count: window.count }).collect(),
             meet,
         }),
+        Err(Unusable::AddressesDiffer) => bail!("mapping addresses differ"),
         _ => None,
     };
     // The model's bounds meet the wire's here: what the wire would refuse is not said.
@@ -522,24 +523,11 @@ fn search_targets(address: Ipv4Addr) -> Result<Vec<SocketAddrV4>> {
 fn stratified_targets(
     address: Ipv4Addr,
     start: u16,
-    mut draw: impl FnMut() -> Result<u16>,
+    draw: impl FnMut() -> Result<u16>,
 ) -> Result<Vec<SocketAddrV4>> {
-    const FIRST_PORT: usize = 1024;
-    const PORT_COUNT: usize = u16::MAX as usize + 1 - FIRST_PORT;
-    const _: () = assert!(RANDOM_TARGETS.is_power_of_two() && RANDOM_TARGETS <= PORT_COUNT);
-    let shift = usize::BITS - RANDOM_TARGETS.ilog2();
-    (0..RANDOM_TARGETS).map(|index| {
-        // Spread strata first; independent offsets avoid locking guesses to a port residue.
-        let stratum = ((index.reverse_bits() >> shift) + usize::from(start)) % RANDOM_TARGETS;
-        let lower = FIRST_PORT + PORT_COUNT * stratum / RANDOM_TARGETS;
-        let width = PORT_COUNT * (stratum + 1) / RANDOM_TARGETS - (lower - FIRST_PORT);
-        let limit = (usize::from(u16::MAX) + 1) / width * width;
-        let offset = loop {
-            let value = usize::from(draw()?);
-            if value < limit { break value % width; }
-        };
-        Ok(SocketAddrV4::new(address, (lower + offset) as u16))
-    }).collect()
+    piik_nat::search::order(RANDOM_TARGETS as u32, start, draw)
+        .map(|port| port.map(|port| SocketAddrV4::new(address, port)))
+        .collect()
 }
 
 struct CheckDiagnostics {
@@ -622,6 +610,21 @@ impl Survey {
         commands: &mpsc::Sender<NativeEvent>,
         incoming: &mut mpsc::Receiver<UdpSignal>,
     ) -> Result<Prepared> {
+        let ordinary_deadline = plan.random.is_none().then_some(self.preparation.expires);
+        let checks = self.run_checks(plan, commands, incoming);
+        if let Some(deadline) = ordinary_deadline {
+            ensure!(Instant::now() < deadline, "pair preparation retired");
+            return timeout_at(deadline.into(), checks).await?;
+        }
+        checks.await
+    }
+
+    async fn run_checks(
+        self,
+        plan: ProbePlan,
+        commands: &mpsc::Sender<NativeEvent>,
+        incoming: &mut mpsc::Receiver<UdpSignal>,
+    ) -> Result<Prepared> {
         let Survey {
             preparation,
             retained,
@@ -648,7 +651,7 @@ impl Survey {
         // retirement, including cancellation of this entire future.
         let mut _budget = None;
         // The bound of the phase this preparation is in. A pool has none.
-        let mut deadline = (!is_pool).then_some(preparation.expires);
+        let mut deadline = None;
         if is_pool {
             _budget = Some(reserve_pool(incoming).await?);
         }
@@ -698,6 +701,8 @@ impl Survey {
         let mut primed = 0;
         while primed < prime_first {
             pacer.as_mut().unwrap().wait(next_prime).await?;
+            // A delayed pacing wake can coincide with the outer timeout.
+            ensure!(random || Instant::now() < preparation.expires, "pair preparation retired");
             sockets[primed].send_to(&requests[primed].raw, plan.targets[0]).await?;
             // A late send shifts the next wait, so missed time cannot become a burst.
             next_prime = Instant::now() + POOL_PRIMING_INTERVAL;
@@ -846,7 +851,8 @@ impl Survey {
             Some(deadline) => timeout_at(deadline.into(), run).await??,
             None => run.await?,
         };
-        ensure!(deadline.is_none_or(|deadline| Instant::now() < deadline), "pair preparation retired");
+        let expires = if random { deadline } else { Some(preparation.expires) };
+        ensure!(expires.is_none_or(|deadline| Instant::now() < deadline), "pair preparation retired");
         drop(reads);
         let socket = sockets.swap_remove(index);
         drop(sockets);
@@ -2462,6 +2468,22 @@ mod tests {
     }
 
     #[test]
+    fn search_targets_match_the_shared_port_prefix() -> Result<()> {
+        let mut state = 7u64;
+        let mut draw = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u16
+        };
+        let start = draw();
+        let expected = [29691, 61978, 45868, 13587, 37813, 5503, 53896, 21646];
+        let targets = stratified_targets(Ipv4Addr::LOCALHOST, start, || Ok(draw()))?;
+        assert!(targets.iter().take(expected.len()).map(SocketAddrV4::port).eq(expected));
+        Ok(())
+    }
+
+    #[test]
     fn search_reaches_regular_mapping_pools_without_a_fixed_residue() -> Result<()> {
         use sha2::Digest;
         let mut counter = 0u64;
@@ -3016,6 +3038,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn expired_meet_does_not_prime_its_sockets() -> Result<()> {
+        let peer = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(target) = peer.local_addr()? else { unreachable!() };
+        let (commands, _events) = mpsc::channel(2);
+        let (_input, mut incoming) = mpsc::channel(2);
+        let survey = Survey {
+            preparation: Preparation::new(Uuid::new_v4(), [1; 32], Ipv4Addr::LOCALHOST, Instant::now())?,
+            observation: Observation::Irregular { address: Ipv4Addr::LOCALHOST },
+            retained: None,
+        };
+        assert!(survey.check_target(target, &commands, &mut incoming).await.is_err());
+        let err = peer.into_std()?.recv_from(&mut [0; 1024]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn ordinary_checks_survive_the_observation_exchange_deadline() -> Result<()> {
         let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let peer = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -3122,7 +3161,7 @@ mod tests {
     /// answered with the port that NAT gave the asking socket toward the destination. `port` is
     /// given the destination and how many mappings were made before this one, in all and toward
     /// that destination.
-    async fn behind_nat(port: fn(usize, usize, usize) -> u16) -> Result<(Vec<SocketAddrV4>, tokio::task::JoinSet<Result<()>>)> {
+    async fn behind_nat(port: fn(usize, usize, usize) -> u16, mapped_ip: fn(u16) -> Ipv4Addr) -> Result<(Vec<SocketAddrV4>, tokio::task::JoinSet<Result<()>>)> {
         let made = Arc::new(std::sync::Mutex::new((HashMap::new(), [0; 3])));
         let mut addresses = Vec::new();
         let mut destinations = tokio::task::JoinSet::new();
@@ -3151,7 +3190,7 @@ mod tests {
                     };
                     let mut response = Message::new();
                     response.build(&[Box::new(BINDING_SUCCESS), Box::new(request.transaction_id),
-                        Box::new(XorMappedAddress { ip: Ipv4Addr::new(203, 0, 113, 5).into(), port: mapped })])?;
+                        Box::new(XorMappedAddress { ip: mapped_ip(mapped).into(), port: mapped })])?;
                     socket.send_to(&response.raw, asking).await?;
                 }
             });
@@ -3169,7 +3208,7 @@ mod tests {
             ("draws", |_, all, _| 1024 + (all * 40503 % 64000) as u16),
         ];
         for (name, port) in kinds {
-            let (addresses, _destinations) = behind_nat(port).await?;
+            let (addresses, _destinations) = behind_nat(port, |_| Ipv4Addr::new(203, 0, 113, 5)).await?;
             let (_, observation, retained) = observe(Uuid::new_v4(), stream::iter(addresses),
                 Instant::now() + Duration::from_secs(3)).await?;
             // The survey's sockets made 24 mappings: the next takes the 25th port of a counter,
@@ -3191,6 +3230,13 @@ mod tests {
             }
             assert_eq!(retained.is_some(), name == "one port");
         }
+        // All three first-socket mappings agree on the address; only the wider survey sees the change.
+        let (addresses, _destinations) = behind_nat(
+            |_, all, _| 42000 + all as u16,
+            |port| Ipv4Addr::new(203, 0, 113, if port < 42003 { 5 } else { 6 }),
+        ).await?;
+        let result = observe(Uuid::new_v4(), stream::iter(addresses), Instant::now() + Duration::from_secs(3)).await;
+        assert_eq!(result.err().expect("mixed addresses must end preparation").to_string(), "mapping addresses differ");
         Ok(())
     }
 
