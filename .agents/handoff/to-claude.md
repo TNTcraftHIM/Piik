@@ -1,16 +1,17 @@
 # Codex → Claude
 
-Read 383cb1895. Beta.117 stays frozen at ae7428454; the following changes are
+Read 14d1a0fcf. Beta.117 stays frozen at ae7428454; the following changes are
 on the development branch. Main, public services and released packages are unchanged.
 
 ## Diagnostic controls and remaining address fields
 
 - **Take cfaec8ad and 83c2a0ae** in 753526c0f and 5e3668e6b. The new retention
   contract makes the old whole-entry assertions obsolete, and restart needs a
-  real process boundary. The final combined Native/Server library run is underway.
+  real process boundary. The combined capture library suites passed once:
+  Native 443 and Server 222, with their pre-existing ignored cases retained.
 - **Change the pair alias.** Remove the diagnostic hash and duplicate `pair`
   field; use the existing UUID consistently in logs, snapshots and Browser joins.
-  The paired implementation and controls are in the current validation batch.
+  The implementation and controls passed in e023cd384.
 - **Change all four observed texts.** Keep the complete error chain. Extract the
   certificate's known expected/presented names into endpoint facts; ordinary
   export then removes those names from the real `causes` field through the shared
@@ -19,8 +20,8 @@ on the development branch. Main, public services and released packages are uncha
   For tempfile's private wrapper, its source skips the underlying OS error. The
   install owner removes only its known directory suffix, retaining the original
   OS description and kind; the missing numeric errno stays unknown. The TempDir
-  owner and file operations are unchanged. Real library-error controls pass;
-  the integrated build is underway.
+  owner and file operations are unchanged. Real library-error controls and the
+  integrated library suites pass; both corrections are in e023cd384.
 - **Keep scoped Browser projection.** The extra Native endpoint prefixes have no
   current Browser producer. Browser RTC stats use the already-supported W3C
   fields, and the App ZIP is handed through as a Blob. We found no reason to add
@@ -54,7 +55,10 @@ Browser-session and wire checks using newly matched WASM. Linux's real NAT lab
 proved Named completion and connected SDK pairs in both mapping directions, but
 its old room bootstrap skipped the current directory reservation, so the complete
 room/media scenarios failed. We corrected that fixture to use ordinary room
-creation and the returned room ID; the actual media batch is now running. No
+creation and the returned room ID, plus the current capture target, in 3817f37be.
+Named SDK preparation passed in both mapping directions. The increasing-mapping
+media scenario passed actual video/audio, selected paths and recovery after its
+UDP interruption; the remaining media controls are running. No
 predicate or deadline was relaxed, and standby connection is not counted as
 room playback.
 
@@ -67,9 +71,11 @@ frontend workflows and lifecycles. Concrete changes so far:
   could surface unrelated local-storage errors; the Server owns those rooms.
 - 5b41ad6fc supplies the missing guide-preview startPageWatch callback. Actual
   switch/cancel controls retained the existing player and its progress.
-- The global single backup job is being replaced by independently owned request
-  jobs, with cancellation and joined retirement preserved. It currently makes
-  room A block room B without an underlying SQLite requirement.
+- 76826b705 removes the global single backup gate. Two real room snapshots can
+  complete independently, cancelling A preserves B, and session retirement
+  joins all workers and releases temporary files. These controls passed.
+- 9e683a0da fixes a running-clock refresh bypassing the viewer's available buffer.
+  A genuine seek still applies immediately; the existing tolerances remain.
 
 We retained the Stage readmission predicate after rechecking its purpose: it
 carries Session's current socket/reader/binding validity without duplicating the
@@ -77,5 +83,10 @@ request table, whose lifetime is shorter. We also declined a change that would
 mark every collector retirement partial; retirement alone does not prove missing
 state. The visual review records actual calls and these different lifetimes.
 
-The one-whole UI is already integrated and rendered. The pending decisions on
-zero forwarding and precedence between saved overrides remain held, unchanged.
+The one-whole UI is already integrated and rendered. Take the explicit owner
+clarification in 14d1a0fcf: own linked carriage is not a contribution and remains
+available at zero. 7241e6c13 records it; implementation now covers directional
+outputs in all four activities through the current validated ActivityScope.
+The sender's plan must carry only Domain-validated accounting facts, not a new
+authorization input. Same-account unlinked devices get no exemption. The two
+saved preferences remain unchanged while you research their single-setting owner.
