@@ -616,6 +616,7 @@ impl RoomProjection {
             .filter(|f| f.selected)
             .map(|f| (f.publication_id, f.receiver))
             .collect();
+        let helpers = self.local_helpers();
         let mut pairs = BTreeMap::<_, PairDemand>::new();
         let mut request = |source: Uuid, receiver: Uuid, demand: PairDemand| {
             if source != receiver {
@@ -629,11 +630,18 @@ impl RoomProjection {
                 let Some(publication) = publishers.get(id) else {
                     continue;
                 };
-                let upstream_receiver = view.screen_helper(*id, publication.kind).unwrap_or(receiver);
-                policy.media(publication.kind).path(service).request(publication.session_id, upstream_receiver,
-                    !selected.contains(&(*id, upstream_receiver)), &mut request);
-                // A paired display consumes its helper's local connection directly.
-                request(upstream_receiver, receiver, PairDemand::direct(!selected.contains(&(*id, receiver))));
+                if policy.media(publication.kind) == TransitMode::Required {
+                    let receivers = BTreeSet::from([receiver]);
+                    let scope = crate::routes::ActivityScope::new(&helpers, &receivers);
+                    policy.media(publication.kind).path(service).request(publication.session_id, receiver, scope,
+                        !selected.contains(&(*id, receiver)), &mut request);
+                } else {
+                    let upstream_receiver = view.screen_helper(*id, publication.kind).unwrap_or(receiver);
+                    policy.media(publication.kind).path(service).request(publication.session_id, upstream_receiver, Default::default(),
+                        !selected.contains(&(*id, upstream_receiver)), &mut request);
+                    // Screen presentation remains a separate local display rule.
+                    request(upstream_receiver, receiver, PairDemand::direct(!selected.contains(&(*id, receiver))));
+                }
             }
             let files = view
                 .files
@@ -646,10 +654,20 @@ impl RoomProjection {
                 .filter(|plan| plan.receiving)
                 .map(|plan| (plan.source.session_id, plan.upstream.is_none()));
             for (source, waiting) in files.chain(watch_sources) {
-                policy.files.path(service).request(source, receiver, waiting, &mut request);
+                let receivers = BTreeSet::from([receiver]);
+                let scope = crate::routes::ActivityScope::new(&helpers, &receivers);
+                policy.files.path(service).request(source, receiver, scope, waiting, &mut request);
             }
         }
         pairs
+    }
+
+    pub(crate) fn local_helpers(&self) -> BTreeMap<Uuid, Uuid> {
+        self.views.iter().filter_map(|(&session, view)| {
+            view.helper_session_id.filter(|helper| view.reads()
+                && self.views.get(helper).is_some_and(|helper| helper.reads()))
+                .map(|helper| (session, helper))
+        }).collect()
     }
 
     fn file_activity(&self) -> Vec<crate::wire::FileActivity> {

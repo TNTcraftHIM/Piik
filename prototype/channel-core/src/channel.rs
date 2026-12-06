@@ -73,9 +73,12 @@ struct ByteBranch<'a> {
 fn valid_byte_tree(
     branches: &BTreeMap<Uuid, ByteBranch<'_>>,
     path: crate::routes::ActivityPath,
+    helpers: &BTreeMap<Uuid, Uuid>,
     admitted: impl Fn(Uuid, Uuid) -> bool,
 ) -> bool {
     let source = branches.values().next().and_then(|branch| branch.source);
+    let receivers = branches.iter().filter_map(|(&id, branch)| branch.receiving.then_some(id)).collect();
+    let scope = crate::routes::ActivityScope::new(helpers, &receivers);
     // Every assigned parent is reachable from the source through reciprocal child grants.
     let mut stack: Vec<_> = source.into_iter().collect();
     let mut reached = BTreeSet::new();
@@ -90,7 +93,7 @@ fn valid_byte_tree(
             if !branches
                 .get(&child)
                 .is_some_and(|b| b.upstream == Some(parent))
-                || !source.is_some_and(|root| path.permits(root, parent, child, None))
+                || !source.is_some_and(|root| path.permits(root, parent, child, scope))
                 || !admitted(parent, child)
             {
                 return false;
@@ -128,18 +131,18 @@ fn byte_routes_require_matching_grants_to_a_confirmed_source_path() {
         (waiting, branch(None, &[][..], true)),
     ]);
     let confirmed = |parent, child| [(source, relay), (relay, viewer)].contains(&(parent, child));
-    assert!(valid_byte_tree(&tree, Default::default(), confirmed));
-    assert!(valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(Some(relay)), confirmed));
-    assert!(!valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(Some(waiting)), confirmed));
-    assert!(!valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(None), confirmed));
-    assert!(!valid_byte_tree(&tree, Default::default(), |p, c| (p, c) == (source, relay)));
+    assert!(valid_byte_tree(&tree, Default::default(), &BTreeMap::new(), confirmed));
+    assert!(valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(Some(relay)), &BTreeMap::new(), confirmed));
+    assert!(!valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(Some(waiting)), &BTreeMap::new(), confirmed));
+    assert!(!valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(None), &BTreeMap::new(), confirmed));
+    assert!(!valid_byte_tree(&tree, Default::default(), &BTreeMap::new(), |p, c| (p, c) == (source, relay)));
     tree.get_mut(&relay).unwrap().downstream = &[];
-    assert!(!valid_byte_tree(&tree, Default::default(), confirmed));
+    assert!(!valid_byte_tree(&tree, Default::default(), &BTreeMap::new(), confirmed));
     tree.get_mut(&source).unwrap().downstream = &[];
     tree.get_mut(&relay).unwrap().upstream = Some(viewer);
     tree.get_mut(&relay).unwrap().downstream = &next;
     tree.get_mut(&viewer).unwrap().downstream = &first;
-    assert!(!valid_byte_tree(&tree, Default::default(), confirmed));
+    assert!(!valid_byte_tree(&tree, Default::default(), &BTreeMap::new(), confirmed));
 }
 
 impl crate::host::RoomProjection {
@@ -1649,10 +1652,11 @@ impl Channel {
             let pair = pair(parent, child);
             (confirmed.contains(&pair) || retired.contains(&pair), self.transports.has_pair(pair))
         };
+        let local_helpers = projection.local_helpers();
         let previous_view =
             |child: Uuid| room.projection().and_then(|p| p.views.get(&child));
         for ((seq, _), ((author, attachment), tree)) in &file_trees {
-            if !valid_byte_tree(tree, policy.files.path(service), |parent, child| {
+            if !valid_byte_tree(tree, policy.files.path(service), &local_helpers, |parent, child| {
                 let (confirmed_or_retired, admitted) = current_pair(parent, child);
                 confirmed_or_retired
                     || admitted
@@ -1670,7 +1674,7 @@ impl Channel {
             }
         }
         for (activity, tree) in &watch_trees {
-            if !valid_byte_tree(tree, policy.files.path(service), |parent, child| {
+            if !valid_byte_tree(tree, policy.files.path(service), &local_helpers, |parent, child| {
                 let (confirmed_or_retired, admitted) = current_pair(parent, child);
                 confirmed_or_retired
                     || admitted
@@ -1739,13 +1743,17 @@ impl Channel {
             .flat_map(|projection| &projection.flows)
             .map(|flow| (flow.id, flow))
             .collect();
+        let consumers: BTreeMap<_, BTreeSet<_>> = publications.keys().map(|id| (*id,
+            projection.views.iter().filter_map(|(&session, view)|
+                (view.reads() && view.subscriptions.contains(id)).then_some(session)).collect()
+        )).collect();
         let transit = |id| projection.views.get(&id).is_some_and(|v| v.transit_endpoint.is_some());
         media_proof::validate(&projection.flows, &publications, &previous, flow_ids, |flow, retained| {
             let (confirmed_or_retired, admitted) = current_pair(flow.sender, flow.receiver);
             (confirmed_or_retired || admitted && retained)
                 && publications.get(&flow.publication_id).is_some_and(|p| {
-                    let helper = projection.views.get(&flow.receiver).and_then(|v| v.screen_helper(p.id, p.kind));
-                    policy.media(p.kind).path(service).permits(p.session_id, flow.sender, flow.receiver, helper)
+                    let scope = crate::routes::ActivityScope::new(&local_helpers, &consumers[&p.id]);
+                    policy.media(p.kind).path(service).permits(p.session_id, flow.sender, flow.receiver, scope)
                 })
                 && flow.sender != flow.receiver
                 && endpoints.contains_key(&flow.sender)
