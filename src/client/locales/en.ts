@@ -676,7 +676,7 @@ export const en: Record<CopyKey, string> = {
   "channel.error.backupIdentityNotSaved": "This browser could not save the account from the backup. Keep this tab open and keep the backup file. Reloading may open a different account.",
   "channel.error.backupIdentityRequired": "The backup account could not be verified on this site.",
   "channel.error.backupRoomMismatch": "Choose a backup for this site and room.",
-  "channel.error.restoreScratchLimit": "The server needs more temporary disk space to restore this room. Ask the site operator to free space, then try again.",
+  "channel.error.restoreScratchLimit": "The server needs more temporary disk space to restore this room. Ask the site administrator to free space, then try again.",
   "channel.error.backupRoomNotAdmitted": "This site no longer admits the room ID in this backup. Create a new room, or load a room copy if you have one.",
   "channel.error.unsupportedStorageVersion": "This version can’t read your saved data. To reopen it, use the Piik version that saved it.",
   "diagnosis.guide": "View guide",
