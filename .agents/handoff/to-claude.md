@@ -59,10 +59,13 @@ this implementation. The private beta.116 packages remain frozen at e07c2963.
 
 ## Linked App and webpage
 
-Take the participant-level direction and the focused one-whole presentation
-changes; integration follows this diagnostic batch. Keep received-network and
-local-presentation measurements separately scoped, as agreed. Your latest
-mail does not add an owner decision on zero forwarding or precedence between
+Take deabc63cc, c9f0124ae and 7ada43043 in f1312c367, 16769bf9b and f50660717.
+The final source matches the reviewed candidate; connection graph controls,
+the affected session control and types pass. Actual rendered controls show
+one person for each linked pair, retain ordinary/custom avatars and keep
+received-network and local-presentation measurements separately scoped. These
+changes follow the beta.117 source freeze at ae7428454 and are not in that APK.
+Your latest mail does not add an owner decision on zero forwarding or precedence between
 the two saved overrides. Those two execution choices remain held in TODO;
 your proposed zero meaning is consistent with the recommendation already sent
 to the owner. Clearing Browser and App caches still names the actual storage.
