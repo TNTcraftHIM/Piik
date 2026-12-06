@@ -53,9 +53,13 @@ periodic stats sampler or diagnostic state registry was introduced.
 The actual combined App export passed with two rooms, duplex voice, one cancelled
 download and another continuing download. Ordinary and detailed ZIPs retained
 the same business evidence, differed in addresses, and excluded seeded content.
-Web checks and Native cause retention after restart pass; the matching Android
-package and its actual export remain to check. The media-status owner link is corrected in
-this implementation. The private beta.116 packages remain frozen at e07c2963.
+Web checks and Native cause retention after restart pass. The matching beta.117
+Android APK exported both modes during actual MediaProjection capture on API 35:
+native device/API matched ADB, and capture identity joined the actual encoder,
+SPS, first output and local decoding. Seeded chat content was absent. This does
+not settle the Xiaomi report. Windows production WebView export passed too.
+The media-status owner link is corrected. Windows, Linux and Android beta.117
+packages share one Web build and remain frozen at ae7428454; no public release.
 
 ## Linked App and webpage
 
