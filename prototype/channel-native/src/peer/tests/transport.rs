@@ -1,6 +1,35 @@
 use super::*;
 
 #[tokio::test]
+async fn invalid_hevc_offer_keeps_baseline_video_and_opus() -> Result<()> {
+    let runtime = Runtime::ipv4_loopback();
+    let (left, _left_events) = crate::peer::tests::support::endpoint(&runtime, Uuid::new_v4()).await?;
+    let (right, _right_events) = crate::peer::tests::support::endpoint(&runtime, Uuid::new_v4()).await?;
+    let result = async {
+        let _video = left.add_output(
+            Uuid::new_v4(), RtpCodec::h264([0x42, 0xe0, 0x1f]), MediaKind::Video,
+            "hevc-fallback".into(), vec![],
+        ).await?;
+        let _audio = left.add_output(
+            Uuid::new_v4(), crate::peer::codec(), MediaKind::Audio, "hevc-fallback".into(), vec![],
+        ).await?;
+        let Description { kind, sdp } = left.offer().await?.context("missing offer")?;
+        let sdp = sdp.context("missing SDP")?;
+        ensure!(sdp.contains("H265/90000") && sdp.contains("level-id=180"));
+        let invalid = sdp.replace("level-id=180", "level-id=invalid");
+        let answer = right.accept(kind, invalid).await?.and_then(|answer| answer.sdp).context("missing answer")?;
+        ensure!(!answer.contains("H265/90000"), "invalid HEVC was accepted");
+        ensure!(answer.contains("H264/90000") && answer.contains("opus/48000/2"), "missing fallback media");
+        left.accept("answer".into(), answer).await?;
+        Ok(())
+    }.await;
+    left.close().await?;
+    right.close().await?;
+    runtime.close().await;
+    result
+}
+
+#[tokio::test]
 async fn ordinary_trickle_reaches_the_ice_agent_before_or_after_the_first_sdp() -> Result<()> {
     use crate::peer::tests::driver;
     use piik_channel_core::wire::{PairInfo, Signal};
@@ -1239,6 +1268,7 @@ fn transit_without_derivation_advertises_cb_while_local_input_keeps_all_profiles
         let mut profiles = Vec::new();
         let mut vp8 = false;
         let mut opus = false;
+        let mut hevc = false;
         for params in offer.media_lines.iter().flat_map(|line| line.rtp_params()) {
             match params.spec().codec {
                 Codec::H264 => {
@@ -1251,6 +1281,7 @@ fn transit_without_derivation_advertises_cb_while_local_input_keeps_all_profiles
                             .context("missing profile")?,
                     );
                 }
+                Codec::H265 => hevc = params.spec().format.h265_profile_tier_level.is_some_and(|p| p.profile_id() == 1 && p.tier_flag() == 0 && p.level_id() == 180),
                 Codec::Vp8 => vp8 = true,
                 Codec::Opus => opus = true,
                 _ => {}
@@ -1259,6 +1290,7 @@ fn transit_without_derivation_advertises_cb_while_local_input_keeps_all_profiles
         profiles.sort_unstable();
         ensure!(profiles == expected_profiles);
         ensure!(vp8 == !local_input && opus);
+        ensure!(hevc == !local_input);
     }
     Ok(())
 }

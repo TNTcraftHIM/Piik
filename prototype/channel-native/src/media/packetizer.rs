@@ -81,6 +81,8 @@ impl Packetizer {
             Box::new(payloader)
         } else if cfg!(all(windows, feature = "capture")) && codec.mime_type.eq_ignore_ascii_case("video/AV1") {
             Box::<rtc_rtp::codec::av1::Av1Payloader>::default()
+        } else if codec.mime_type.eq_ignore_ascii_case("video/H265") {
+            Box::new(rtc_rtp::codec::h265::HevcPayloader)
         } else if codec.mime_type.eq_ignore_ascii_case("video/H264") {
             Box::<rtc_rtp::codec::h264::H264Payloader>::default()
         } else if codec.mime_type.eq_ignore_ascii_case("audio/opus") {

@@ -72,7 +72,7 @@ ordinary forwarding retains its observed-cost cap; a required conversion uses
 only an explicit configured ceiling, when present, and otherwise the available
 connection allocation.
 
-### Proposed Codec Interoperability Boundary
+### Codec Interoperability Boundary
 
 Prefer compatible output at the sender and reuse encoded data before considering
 conversion. The table lists the owners for codec selection and reuse.
@@ -107,7 +107,7 @@ independent recording and explicit user format choices. Correct SDP advertisemen
 and automatic encoder selection are separate upstream changes. Respect WHIP's
 [non-ICE renegotiation boundary](https://www.rfc-editor.org/rfc/rfc9725.html#section-4.3.3).
 
-Native now separates the input format from the requested H264 or VP8 encoder
+Native separates the input format from the requested output encoder
 family and its positive bitrate allocation at the existing `Decoding`/`Encodings`
 boundary. A capture source owns its available candidates under the user's
 current mode. The local producer resolves pending requests against that source
@@ -160,24 +160,27 @@ Windows MFT and Chrome 156 exercised AV1, manual H264 on the same MID, and
 a second AV1 upgrade with moving 1080p input. Audio and a second H264 viewer
 continued through the changes. If the trial fails, the viewer keeps the incumbent video.
 
-An isolated HEVC probe on the same class of Windows hardware activates a
-hardware MFT by its actual adapter LUID, with generated 1080p30 NV12 and a
-5-Mbps request. All ninety output frames decode independently and retain
-their submitted timestamps. The actual bitstream is Main, High tier, Level
-4.0, 8-bit 4:2:0 with BT.709 limited-range VUI. A requested midstream IDR
-contains the parameter sets; cold-decoding its suffix matches the full-stream
-pixels. This establishes one encoder configuration and recovery control,
-not Piik RTP delivery, automatic HEVC selection, other devices or efficiency
-relative to H264/AV1.
+Windows Auto can nominate adapter-bound hardware HEVC for compatible ordinary
+peers. The supported form is Main profile, Main tier, 8-bit 4:2:0 with in-band
+parameter sets. A receiver's negotiated ceiling and the configured source
+determine the worker level before its current bitrate grant is applied. The
+actual format comes from the SPS referenced by an independent picture; a VPS
+may describe a higher level. The existing output admission checks each changed
+format. Local WHIP input continues to negotiate H264.
 
-A subsequent prototype passed the same ninety AUs through Piik's RTP-mode
-Output, Transport and Incoming using released HEVC payload adapters. Received
-AUs and decoded pixels matched, including cold decoding from the midstream
-IDR. This remains outside production: its source was supplied by the test,
-external-input parameter validation is incomplete and no production display
-path was established. Chrome 156 rejected that unchanged High-tier offer's
-video m-line; WebView2 158 did not advertise HEVC RTP. Native transport proof
-does not establish browser viewing or automatic codec preference.
+An actual 1080p30 MFT worker retained Main-tier Level 4.1 and frame delivery
+through a 5-to-15-Mbps grant increase. Through Linux Server/Native forwarding,
+Chrome decoded VPS level 4.0 with an active level-3.1 SPS. A level-3.1 viewer
+received no additional media during a level-4.0 SPS segment and resumed on the
+same MID and SSRC when the compatible format returned. An invalid HEVC offer
+still negotiated H264 and Opus. Missing HEVC profile, tier and level use
+[RFC 7798's defaults](https://www.rfc-editor.org/rfc/rfc7798.html#section-7.1)
+at the SDK's codec-aware parser, preserving explicit invalid values as refusals.
+
+Earlier High-tier output was not accepted by the tested Chrome 156 RTP path;
+the tested WebView2 158 did not advertise HEVC RTP. These controls establish the
+implemented Main-tier path on the tested hardware, not broad device coverage
+or an efficiency ranking against H264/AV1. Remaining field work stays in TODO.
 
 ### Rust Worker Cadence Control
 

@@ -1,4 +1,5 @@
 //! Bounded complete access units, shared by every child of an incoming source.
+mod hevc;
 #[cfg(test)]
 use super::SourceReport;
 use super::{
@@ -299,6 +300,7 @@ pub(crate) enum Incoming {
     #[cfg(all(windows, feature = "capture"))]
     Av1(Av1),
     H264(H264),
+    Hevc(Box<hevc::Hevc>),
     Vp8(Vp8),
 }
 impl Incoming {
@@ -318,7 +320,8 @@ impl Incoming {
                 && codec.clock_rate == 90000
                 && super::av1::OperatingPoint::receive(codec).is_some();
         }
-        super::supported(codec, kind)
+        (kind == super::MediaKind::Video && super::hevc::main_tier_level(codec).is_some())
+            || super::supported(codec, kind)
     }
     pub fn for_codec(
         codec: &super::RtpCodec,
@@ -338,6 +341,10 @@ impl Incoming {
                 waiting: true,
             }));
         }
+        if codec.mime_type.eq_ignore_ascii_case("video/H265") {
+            ensure!(super::hevc::main_tier_level(codec).is_some(), "invalid negotiated HEVC configuration");
+            return Ok(Self::Hevc(Box::new(hevc::Hevc::new(codec.clone(), time, changed))));
+        }
         ensure!(Self::supports(&codec.mime_type), "unsupported framed video");
         Ok(Self::with_time(&codec.mime_type, time, changed))
     }
@@ -346,7 +353,8 @@ impl Incoming {
         if mime.eq_ignore_ascii_case("video/AV1") {
             return true;
         }
-        mime.eq_ignore_ascii_case("video/H264") || mime.eq_ignore_ascii_case("video/VP8")
+        mime.eq_ignore_ascii_case("video/H264") || mime.eq_ignore_ascii_case("video/H265")
+            || mime.eq_ignore_ascii_case("video/VP8")
     }
     pub fn with_time(mime: &str, time: SourceTime, changed: Arc<Notify>) -> Self {
         if mime.eq_ignore_ascii_case("video/VP8") {
@@ -364,6 +372,7 @@ impl Incoming {
             #[cfg(all(windows, feature = "capture"))]
             Self::Av1(input) => &input.video,
             Self::H264(input) => &input.video,
+            Self::Hevc(input) => &input.video,
             Self::Vp8(input) => &input.video,
         }
     }
@@ -372,6 +381,7 @@ impl Incoming {
             #[cfg(all(windows, feature = "capture"))]
             Self::Av1(input) => input.waiting,
             Self::H264(input) => input.waiting,
+            Self::Hevc(input) => input.waiting,
             Self::Vp8(input) => input.waiting,
         }
     }
@@ -380,6 +390,7 @@ impl Incoming {
             #[cfg(all(windows, feature = "capture"))]
             Self::Av1(input) => input.builder.push(sequence, time, packet),
             Self::H264(input) => input.push(sequence, time, packet),
+            Self::Hevc(input) => input.builder.push(sequence, time, packet),
             Self::Vp8(input) => input.push(sequence, time, packet),
         }
     }
@@ -388,6 +399,7 @@ impl Incoming {
             #[cfg(all(windows, feature = "capture"))]
             Self::Av1(input) => input.pop(),
             Self::H264(input) => input.pop(),
+            Self::Hevc(input) => input.pop(),
             Self::Vp8(input) => input.pop(),
         }
     }

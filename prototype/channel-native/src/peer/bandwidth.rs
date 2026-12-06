@@ -316,7 +316,7 @@ impl Driver {
                         continue;
                     };
                     input.select_available(
-                        std::iter::once(video),
+                        std::iter::once(video).filter(|v| v.codec().is_some_and(|codec| output.can_forward(codec))),
                         demand.forwarding,
                         Instant::now(),
                     )

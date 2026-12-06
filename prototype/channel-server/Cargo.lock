@@ -895,6 +895,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cros-codecs"
+version = "0.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "80f7441b4f31c17b6b6b7f57f6c202944aad11d0ab23739a9ff88d8d34dec621"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "crossbeam-deque"
 version = "0.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2665,7 +2674,7 @@ dependencies = [
 [[package]]
 name = "is"
 version = "0.12.1"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=a26f9c0205a9a6a437d4503874a141abdb4f826e#a26f9c0205a9a6a437d4503874a141abdb4f826e"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=347912249f7e9f051255699ea28acd85ca6c6c19#347912249f7e9f051255699ea28acd85ca6c6c19"
 dependencies = [
  "crc",
  "serde",
@@ -3894,6 +3903,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "cidre",
+ "cros-codecs",
  "futures-util",
  "getrandom 0.3.4",
  "glow",
@@ -5341,7 +5351,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "str0m"
 version = "0.26.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=a26f9c0205a9a6a437d4503874a141abdb4f826e#a26f9c0205a9a6a437d4503874a141abdb4f826e"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=347912249f7e9f051255699ea28acd85ca6c6c19#347912249f7e9f051255699ea28acd85ca6c6c19"
 dependencies = [
  "arrayvec",
  "base64ct",
@@ -5361,7 +5371,7 @@ dependencies = [
 [[package]]
 name = "str0m-proto"
 version = "0.8.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=a26f9c0205a9a6a437d4503874a141abdb4f826e#a26f9c0205a9a6a437d4503874a141abdb4f826e"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=347912249f7e9f051255699ea28acd85ca6c6c19#347912249f7e9f051255699ea28acd85ca6c6c19"
 dependencies = [
  "base64ct",
  "dimpl",
@@ -5374,7 +5384,7 @@ dependencies = [
 [[package]]
 name = "str0m-rust-crypto"
 version = "0.7.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=a26f9c0205a9a6a437d4503874a141abdb4f826e#a26f9c0205a9a6a437d4503874a141abdb4f826e"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=347912249f7e9f051255699ea28acd85ca6c6c19#347912249f7e9f051255699ea28acd85ca6c6c19"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm 0.11.1",

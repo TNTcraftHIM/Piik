@@ -62,7 +62,7 @@ The responsibility map:
 | Room navigation and management | The named room's conversation, invitation, access and room settings | Room identity, directory and room tools; browsing a room is separate from joining an activity |
 | Personal voice | This user's voice participation, microphone and listening | Stable personal activity area identifying the actual voice room; selecting its controls and opening that room are separate actions; device-wide settings retain their wider scope |
 | Publishing and source | A particular share and what its recipients receive: source selection, broadcast pause/stop, source sound and input permission | Controls attached to that share; starting a share names its destination room |
-| Local viewing | This user's playback/preview, listening, picture fit and playback preferences | The corresponding player; publishing controls remain a separate group even for one's own picture |
+| Local viewing | Playback, volume and picture fit for this player | The corresponding player. Shared playback preferences open the personal settings editor. Publishing controls form a separate group. |
 | Layout and window | Focus/grid, fullscreen and detached presentation | A distinct viewing group; changing presentation preserves the existing media/session owner |
 | Participation | Reactions, counts and who watches a particular share | Beside that share's identity; room-wide presence and personal voice do not become per-picture settings |
 | Message and draft | A particular message's reaction/reply/mention, or the current composed message | Actions beside the message or composer; history retention belongs to conversation settings |
@@ -434,9 +434,9 @@ names. Segmented options fit inside their track's padding and border. [WCAG targ
 Each reusable component loads the styles required for its own appearance and
 state layers, so a meter or badge does not change a control's grid because a
 sibling panel was not loaded.
-Desktop App, language, theme and help sit together on the right. Narrow headers
-keep one row with the brand/back action, signaling dots, App and More; language,
-theme and help share that attached disclosure without duplicating their controls.
+Narrow headers keep one row with the brand or Back, signaling dots, App and More.
+Channel's More opens personal settings and help. In the App launcher, More
+contains language, theme and help.
 `segmented-control.css` owns the sliding treatment for language, mode selection,
 tabs and native radio groups. Consumers supply selection and layout; they do
 not duplicate the selected colours or press animation. Language choices keep
@@ -491,13 +491,17 @@ details do not inherit it. Playback and connection errors keep their own
 surfaces. Retrying clears the operation's local feedback, and retiring its owner
 discards late UI results.
 
-Chat and voice share one settings entry beside their tabs. Returning from either
-settings page or an expanded reaction palette uses `BackButton`, not a destination
-name or content icon. Audio icons keep their direct microphone/listening toggle;
-`AudioVolumeMenu` exposes the shared volume slider on mouse hover, keyboard focus
-or touch hold. It uses the guidance timing constants and anchored popover owner,
-replaces a hint with an actual control, and never widens the participant row.
-Settings remain an explicit touch entry for microphone and master volume.
+Channel's shell Settings gathers personal interface, sound and playback
+preferences. A voice or player shortcut opens the relevant section of the same
+dialog. Microphone mute and listening stay directly available in the voice
+controls. Room access, conversation records, current sharing and player-specific
+actions stay with their affected objects. Preferences retain their existing
+scope in the common dialog.
+
+An expanded reaction palette returns with BackButton. AudioVolumeMenu exposes
+its volume slider on mouse hover, keyboard focus or touch hold using the shared
+guidance timing and anchored popover. It replaces the hint without widening the
+participant row.
 
 Persistent room utilities use the shared floating panel without reflowing the
 living room. The shell owns visibility, focus return, movement, resizing and
@@ -697,8 +701,8 @@ controls: they hide after two idle seconds, following
 While active remote input owns picture gestures, a small local handle
 at the lower edge reveals the controls. This follows [content-first guidance](https://github.com/GoogleChrome/modern-web-guidance/blob/4dd968349e54ca45a05dd5c818fb035c9054b022/skills/modern-web-guidance/guides/user-experience/content-first-noise-reduction.md)
 and [container-based layout](https://github.com/GoogleChrome/modern-web-guidance/blob/4dd968349e54ca45a05dd5c818fb035c9054b022/skills/modern-web-guidance/guides/css/size-aware-styling.md).
-Playback settings own on-screen chat appearance and connection preferences;
-chat settings own records, and voice settings own microphone processing.
+The player keeps on-screen chat appearance and connection actions; the personal buffer target opens in Settings.
+Conversation settings own records, and personal sound settings own microphone processing.
 Viewer settings prefer space below the picture without resizing it, with
 equal-width choices and groups stacked on narrow screens. Fit, proportional crop
 and stretch change local display only, separate from the sharer's picture

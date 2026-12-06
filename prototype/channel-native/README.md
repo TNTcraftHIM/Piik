@@ -235,7 +235,7 @@ interface notification and lease fixes. Regenerate the Native, Server and Androi
 locks and verify IPv6 trickle, mapping lifecycle and package notices.
 
 Native, Server and Android use str0m 0.26.0 with the `rust-crypto` provider
-from [revision `a26f9c02`](https://github.com/TNTcraftHIM/str0m/commit/a26f9c0205a9a6a437d4503874a141abdb4f826e),
+from [revision `34791224`](https://github.com/TNTcraftHIM/str0m/commit/347912249f7e9f051255699ea28acd85ca6c6c19),
 based on official [release commit `6b996d99`](https://github.com/algesten/str0m/commit/6b996d994df0f333c943e77fba2cc35ee484cabe).
 The temporary SDK repair separates send-consent expiry from candidate
 connectivity, retains authorized playback during ICE restart, and permits
@@ -263,10 +263,14 @@ The fork also exposes the current consented ICE send path and candidate types vi
 for that generation. Native uses those types to retire optional preparation when
 both ends are known direct. Return this part to upstream when a released SDK
 exposes the same current-generation path and validated candidate types.
-The fork keeps H.264 levels, AV1 profile/level/tier and active RTX mappings
+The fork keeps H.264 levels, AV1/HEVC profile/level/tier and active RTX mappings
 per negotiated MID. Native reads the directional formats for admission,
 sending and receive metadata. Return this part to upstream when a release
-preserves these per-MID formats through AV1 negotiation and RTX withdrawal.
+preserves these per-MID formats through negotiation and RTX withdrawal.
+HEVC's missing profile, tier and level use the RFC 7798 defaults at the SDK's
+codec-aware parser; explicit invalid parameters decline that payload while
+other codecs remain eligible. The temporary parser correction can be removed
+when upstream preserves that distinction through negotiation.
 The SDK's `is`, `str0m-proto` and `str0m-rust-crypto` packages remain in its
 official workspace layout and share that Git revision and MIT/Apache-2.0
 licensing.

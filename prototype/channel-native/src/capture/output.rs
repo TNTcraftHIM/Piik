@@ -207,7 +207,7 @@ impl Encoding {
         requests: tokio::sync::mpsc::Sender<Option<i64>>,
     ) -> Result<(Self, oneshot::Receiver<()>)> {
         Self::spawn(requests, move |worker| match (codec, execution) {
-            (VideoCodec::H264 | VideoCodec::Av1, EncodingExecution::Auto) => {
+            (VideoCodec::H264 | VideoCodec::Av1 | VideoCodec::Hevc { .. }, EncodingExecution::Auto) => {
                 mf::Encoder::run(worker, settings, codec, clock, timing)
             }
             _ => software::run(worker, settings, codec, clock, timing),

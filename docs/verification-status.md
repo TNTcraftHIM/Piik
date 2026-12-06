@@ -122,6 +122,10 @@ Delivery readiness and published 2.x verification have separate records.
   audio continued on the same tracks and SSRC. Linux capture tests covered
   GStreamer encoding and negotiated-format admission; physical capture and the
   remaining platform controls stay in [TODO](./todo.md#now).
+  Windows HEVC controls retained output through a live bitrate increase. Linux
+  relay and Chrome checks covered changing SPS levels, a larger VPS envelope,
+  receiver-level exclusion and resumption, and H264 fallback from invalid HEVC
+  negotiation. [Codec evidence and device limits](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 - **Microphone modes.** Real Chrome AudioWorklet/WebRTC loopback with synthetic
   PCM verified push-to-talk release, changed bindings, detached room-tool focus
   and voice-activation threshold/hold. Open mode loaded no gate worklet.

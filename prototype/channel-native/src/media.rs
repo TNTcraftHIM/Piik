@@ -18,6 +18,7 @@ pub(crate) mod video;
 pub(crate) mod vp8;
 #[cfg(all(windows, feature = "capture"))]
 pub(crate) mod av1;
+pub(crate) mod hevc;
 use anyhow::Result;
 pub(crate) use output::Output;
 use rtc_rtp as rtp;
@@ -89,6 +90,8 @@ impl crate::capture::VideoCodec {
         match self {
             #[cfg(all(windows, feature = "capture"))]
             // Minimum Main-format nomination only. Never assign it to Video or advertise it.
+            Self::Hevc { main_tier_ceiling } => hevc::format(0, 1, 0, main_tier_ceiling),
+            #[cfg(all(windows, feature = "capture"))]
             Self::Av1 => av1::OperatingPoint { profile: 0, level: 0, tier: 0 }.rtp(),
             Self::H264 => RtpCodec::h264([0x42, 0xe0, 0x1f]),
             Self::Vp8 => RtpCodec { mime_type: "video/VP8".into(), clock_rate: 90_000, ..Default::default() },
@@ -234,6 +237,11 @@ pub(crate) fn compatible(source: &RtpCodec, negotiated: &RtpCodec) -> bool {
     {
         return false;
     }
+    if source.mime_type.eq_ignore_ascii_case("video/H265") {
+        return hevc::main_tier_level(source)
+            .zip(hevc::main_tier_level(negotiated))
+            .is_some_and(|(actual, ceiling)| actual <= ceiling);
+    }
     #[cfg(all(windows, feature = "capture"))]
     if source.mime_type.eq_ignore_ascii_case("video/AV1") {
         return av1::OperatingPoint::receive(source).zip(av1::OperatingPoint::receive(negotiated)).is_some_and(|(actual,remote)|actual.fits(remote));
@@ -365,7 +373,7 @@ impl Source {
             Some(VideoCodec::H264) => &[VideoCodec::H264],
             Some(VideoCodec::Vp8) => &[VideoCodec::Vp8],
             #[cfg(all(windows, feature = "capture"))]
-            Some(VideoCodec::Av1) => &[], // No AV1 decoding/derivation from incoming RTP.
+            Some(VideoCodec::Av1 | VideoCodec::Hevc { .. }) => &[], // No AV1 decoding/derivation from incoming RTP.
             None => &[],
         }
     }
@@ -544,6 +552,20 @@ impl Relay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hevc_main_tier_uses_the_negotiated_level_ceiling() {
+        let format = |level, tier| RtpCodec {
+            mime_type: "video/H265".into(),
+            clock_rate: 90_000,
+            sdp_fmtp_line: format!("profile-id=1;tier-flag={tier};level-id={level};tx-mode=SRST"),
+            ..Default::default()
+        };
+        assert!(compatible(&format(93, 0), &format(180, 0)));
+        assert!(!compatible(&format(120, 1), &format(180, 0)));
+        assert!(!compatible(&format(120, 0), &format(93, 0)));
+        assert!(!supported(&format(93, 0), MediaKind::Video));
+    }
 
     #[test]
     fn sleeping_rate_keeps_complete_cost_without_inflating_a_partial_idr() {
