@@ -268,6 +268,25 @@ test("an original-page read reports a detached candidate before the catalog upda
   expect(JSON.parse(bridge.bodies.at(-1)!)).toMatchObject({ kind: "reply", request, error: "page_candidate_unavailable" });
 });
 
+test("selecting an already-failed original-page video rejects while ordinary loading stays pending", async () => {
+  const bridge = candidateBridge(), video = { ...ownedVideo(0), readyState: 0, error: null as { code: number; message: string } | null };
+  bridge.setVideos([video]);
+  const { frame, candidates: [{ media, revision }] } = JSON.parse(bridge.bodies.at(-1)!);
+  const read = async () => {
+    const request = webcrypto.randomUUID();
+    await bridge.message({ data: { bridge: "piik-page-command", frame, media, revision, originalPage: true, kind: "read", request } });
+    return JSON.parse(bridge.bodies.at(-1)!);
+  };
+  expect(await read()).toMatchObject({ state: { readyState: 0 } });
+  video.error = { code: 4, message: "https://private.example/video?credential=never-export" };
+  const failed = await read();
+  expect(failed).toMatchObject({ error: "watch_media_failed" });
+  expect(failed).not.toHaveProperty("state");
+  expect(JSON.stringify(failed)).not.toContain("private.example");
+  video.error = null; video.readyState = 4;
+  expect(await read()).toMatchObject({ state: { readyState: 4 } });
+});
+
 test("changing the selected resource rejects old reads and seeks before the next candidate report", async () => {
   const bridge = candidateBridge(), video = ownedVideo(0);
   bridge.setVideos([video]);

@@ -428,7 +428,6 @@ export class VoiceParticipation {
   readmitParticipation(admit: (roomId: string, signal: AbortSignal, attempt: (current: () => boolean) => Promise<void>) => Promise<void>, failure: (error: unknown) => void): void {
     for (const [roomId, intent] of this.rooms) {
       if (!intent.readmission) continue;
-      const { capture } = intent.readmission;
       void (async () => {
         const signal = intent.lifetime.signal;
         try {
@@ -436,18 +435,25 @@ export class VoiceParticipation {
             let joined = false;
             try {
               signal.throwIfAborted();
-              if (capture && !capture.stream.getAudioTracks().some(track => track.readyState === "live")) throw new Error("microphone_unavailable");
               const snapshot = this.session.snapshot();
               const sessionId = this.session.view().sessionId;
               const member = snapshot?.voice.find(value => value.roomId === roomId && value.sessionId === sessionId);
-              if (!member || member.muted !== intent.muted || member.deafened !== intent.deafened)
-                await this.session.request({ type: "voice", roomId, joined: true, muted: intent.muted, deafened: intent.deafened }, signal);
+              const { muted, deafened } = intent;
+              if (!member || member.muted !== muted || member.deafened !== deafened)
+                await this.session.request({ type: "voice", roomId, joined: true, muted, deafened }, signal);
               joined = true;
               signal.throwIfAborted();
+              if (current() && muted !== intent.muted && !intent.readmission?.capture)
+                this.session.send({ type: "voice", roomId, joined: true, muted: intent.muted, deafened: intent.deafened });
+              const capture = intent.readmission?.capture;
               if (!current() || !capture) return;
+              if (!capture.stream.getAudioTracks().some(track => track.readyState === "live")) throw new Error("microphone_unavailable");
               const id = intent.publicationId ??= crypto.randomUUID();
               capture.stream.getAudioTracks().forEach(track => { track.enabled = !intent.muted; });
-              await this.session.publish(roomId, capture.stream, capture.microphone, id, signal, () => !signal.aborted);
+              try { await this.session.publish(roomId, capture.stream, capture.microphone, id, signal, () => !signal.aborted); }
+              catch (error) {
+                if (signal.aborted || intent.readmission?.capture === capture) throw error;
+              }
             } catch (error) {
               if (joined && current() && !signal.aborted) this.session.send({ type: "voice", roomId, joined: false, muted: true, deafened: false });
               throw error;
@@ -536,6 +542,14 @@ export class VoiceParticipation {
         requestSignal.throwIfAborted();
         if (stream.getAudioTracks()[0]?.readyState !== "live") throw new Error("microphone_unavailable");
         const ended = () => {
+          for (const intent of this.rooms.values()) {
+            const capture = intent.readmission?.capture;
+            if (!capture || capture.microphone !== captured) continue;
+            delete intent.readmission!.capture;
+            intent.muted = true;
+            if (!intent.publicationId || !this.session.local.has(intent.publicationId))
+              capture.stream.getAudioTracks().forEach(track => track.stop());
+          }
           for (const [id, capture] of this.session.local) {
             if (capture.microphone === captured) this.retireEndedCapture(id, capture.roomId);
           }

@@ -2971,6 +2971,60 @@ test("a manual picture Watch returns its failure and preserves the session notic
   } finally { session.close(); }
 });
 
+test.each(["joined", "fresh join", "fresh publish"] as const)("unplugging the input preserves listening (%s)", async phase => {
+  const { session, socket } = await setup(1000, false);
+  const clone = remoteTrack("audio"), raw = remoteTrack("audio");
+  microphoneMixer([remoteStream("publication", [clone])]);
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => remoteStream("raw", [raw]) } });
+  const state = structuredClone(session.getSnapshot().state!);
+  try {
+    const joining = session.joinVoice("first");
+    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "voice", roomId: "first" }));
+    const join = socket.sent.at(-1)!;
+    state.voice = [{ roomId: "first", sessionId: "endpoint", muted: false, deafened: false }];
+    socket.receive({ type: "state", state });
+    socket.receive({ type: "reply", requestId: join.requestId, result: { type: "done" } });
+    await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
+    const publish = socket.sent.at(-1)!;
+    state.publications = [{ audience: [], ...(publish.publication as { id: string; roomId: string; kind: "voice" }), sessionId: "endpoint", userId: "self", paused: false }];
+    socket.receive({ type: "state", state });
+    socket.receive({ type: "reply", requestId: publish.requestId, result: { type: "done" } });
+    await joining;
+    if (phase === "joined") {
+      raw.onended?.(new Event("ended"));
+      expect(raw.stop).toHaveBeenCalledOnce();
+      expect(clone.stop).toHaveBeenCalledOnce();
+      expect(session.getSnapshot().state?.voice).toEqual([{ roomId: "first", sessionId: "endpoint", muted: true, deafened: false }]);
+      return;
+    }
+    socket.close();
+    session.reconnect();
+    const recovered = ChannelSocket.current;
+    await recovered.onopen?.();
+    const fresh: typeof state = { ...state, sessions: state.sessions.map(endpoint => ({ ...endpoint, id: "fresh" })), voice: [], publications: [] };
+    recovered.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "fresh", state: fresh });
+    await vi.waitFor(() => expect(recovered.sent.at(-1)).toMatchObject({ type: "voice", joined: true, muted: false }));
+    const rejoin = recovered.sent.at(-1)!;
+    if (phase === "fresh publish") {
+      fresh.voice = [{ roomId: "first", sessionId: "fresh", muted: false, deafened: false }];
+      recovered.receive({ type: "state", state: fresh });
+      recovered.receive({ type: "reply", requestId: rejoin.requestId, result: { type: "done" } });
+      await vi.waitFor(() => expect(recovered.sent.at(-1)?.type).toBe("publish"));
+    }
+    const pending = recovered.sent.at(-1)!;
+    raw.onended?.(new Event("ended"));
+    expect(raw.stop).toHaveBeenCalledOnce();
+    expect(clone.stop).toHaveBeenCalledOnce();
+    recovered.receive({ type: "reply", requestId: pending.requestId, result: { type: "done" } });
+    await vi.waitFor(() => expect(session.pendingVoiceReadmission()).toEqual([]));
+    fresh.voice = [{ roomId: "first", sessionId: "fresh", muted: false, deafened: false }];
+    recovered.receive({ type: "state", state: fresh });
+    expect(session.getSnapshot().state?.voice).toEqual([{ roomId: "first", sessionId: "fresh", muted: true, deafened: false }]);
+    expect(recovered.sent.some(command => command.type === "voice" && command.joined === false)).toBe(false);
+    expect(recovered.sent.some(command => command.type === "voice" && command.joined === true && command.muted === true)).toBe(true);
+  } finally { session.close(); }
+});
+
 test("recovery mute stops only this room's retained voice immediately", async () => {
   vi.spyOn(MicrophoneInput.prototype, "level").mockReturnValue(.3);
   const { session, socket } = await setup(3, false);

@@ -176,6 +176,10 @@
       return;
     }
     try {
+      if (video.error) {
+        send({ kind: 'reply', request: command.request, error: 'watch_media_failed' });
+        return;
+      }
       if (command.kind === 'patch') {
         const value = command.patch;
         if (value.volume !== undefined) video.volume = value.volume;

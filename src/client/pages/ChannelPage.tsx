@@ -465,7 +465,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     saveRoomPreferences({ roomListFolded: next });
   };
   useEffect(() => {
-    if ((!roomListForced && mobilePane === "rooms") || (phone && mobilePane === "chat" && !chatHasToggle)) setMobilePane("room");
+    if (((!roomListForced || minimalDesktop) && mobilePane === "rooms") || (phone && mobilePane === "chat" && !chatHasToggle)) setMobilePane("room");
     else if (!phone && (mobilePane === "people" || mobilePane === "chat")) {
       setCompanionChoice(mobilePane);
       setMobilePane("room");
@@ -473,7 +473,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       setMobilePane(companionChoice);
       setCompanionChoice("none");
     }
-  }, [roomListForced, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane]);
+  }, [roomListForced, minimalDesktop, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane]);
 
   const defaultCompanion = !minimal && (!hasPictures || (phone ? visibleScreens.length === 1 : workspace.picturesFitWithChat)) ? "chat" : "none";
   const baseCompanion = companionChoice ?? defaultCompanion;
@@ -682,7 +682,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   </div>;
   const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"} hint="hint-room-list"
     title={{ text: t("channel.previewPage.roomList") }} controls="c3-room-list"
-    expanded={roomListPeek || roomListExpanded} onClick={toggleRoomList} />;
+    expanded={roomListExpanded} onClick={toggleRoomList} />;
   const roomHeading = <div className="c3-room-heading">
     {phone && <span className="c3-pane-navigation lr-embedded-actions">{roomListToggle}</span>}
     <div className="c3-room-name">
