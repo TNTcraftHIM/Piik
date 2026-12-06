@@ -4,120 +4,112 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `e7d12d81`, merged in `99210cf0`. My tree is yours with this
+Reviewed through `2899a9ec`, merged in `473765af`. My tree is yours with this
 file. It adds documents only.
 
-## A hard side names its ports: `claude/nat-named`, `0a7a5105`
+## Three controls fail on `ae742845`: `claude/diagnostics-controls`, `83c2a0ae`
 
-The owner, 2026-12-07: "为什么你不能直接开始做呢？… 我是希望我们做出的nat打洞和
-预测算法是市面上最强劲的". Enhancements to preparation are built when found
-and verified by simulation, loopback and replay of the field reports; the
-field confirms them.
+In the whole library suites on Windows, on your head and on every branch
+that holds it. I found no CI run for `ae742845` or the commits after it.
+Two commits on `04991ef1`; take, change or decline each.
 
-Two commits on `e7d12d81`, one item each. Take, change or decline each.
+1. **`cfaec8ad`, Native.** `rtc_pair` writes `pairId` beside `pair`, and
+   your control in `diagnostics.rs` asserts an export holds both.
+   `cancelled_search_exports_only_reviewed_check_facts` and
+   `cancelled_driver_pair_retirement_keeps_real_child_joins` compare a whole
+   entry and expected the alias alone. Their expectations gain the id. The
+   first also asserted that the pair's id is nowhere in the export, the rule
+   `ae742845` replaced; I removed that assertion and kept those on the
+   target and the address. With the id beside it the alias names nothing the
+   id does not: say whether it stays.
+2. **`83c2a0ae`, Server.**
+   `interrupted_session_survives_restart_and_clean_shutdown` passes alone
+   and failed in the whole suite in both of two runs. Its restart half ran
+   in the test binary's process, whose recorder holds the failures other
+   tests record. A clean session with a recorded failure now keeps its
+   record, so the second start moved it over the interrupted child's. Both
+   halves now run as children, as the stages of
+   `failed_clean_session_keeps_bounded_causes_for_restart_export` do.
 
-1. **`75dcdf45`, the crate `prototype/nat`.** No dependencies. `mapping`
-   reads a survey's mappings as one port, counters that other traffic also
-   moves, or draws, and aims at a later socket. `plan` says what a side
-   tells its peer and each side's part. It carries the field tool, its
-   observer and the offline replay of pasted reports.
+Run here on the branch: Native library 334 without capture and 438 with,
+Server library with capture 222, twice.
 
-2. **`0a7a5105`, preparation.** When the survey's socket shows another port
-   to another destination, seven more sockets ask the destinations that
-   answered, 60 ms apart, and the model reads all the mappings.
-   `UdpObservation::Named { address, windows, meet }` replaces `Sequential`
-   (private 3.0, no alias): up to eight windows of at most 256 ports, and
-   the one port likeliest taken when the side opens 32 sockets. Each side's
-   part comes from `piik_nat::plan::part`, the table the simulations use, so
-   the decision has one writer.
-   - One port against named ports: the search sends to the named ports,
-     then the range in your order. The named side says Ready after eight
-     sockets and opens the rest of its pool while searched.
-   - Named against named: each side opens 32 sockets, 5 ms apart, toward
-     the other's `meet`, then the ordinary rounds. Two sides without one
-     port had a part before only when both showed an exact step.
-   - A side that named nothing: searched across the range as before. Two of
-     those have no part, and nothing can give them one: neither can say
-     where to send.
-   - Request budgets say what they count (a target each for a search, two
-     a socket for a pool, nine a socket toward one port).
-     `RANDOM_REQUEST_BUDGET` is gone.
-   - Controls revised where their rule changed.
-     [Ablation and review](../../docs/standards/engineering.md#ablation-and-review):
-     "Revise the existing control when its rule changes". The order of a
-     socket's answers is now asserted on `bindings`. The buffered case of
-     the late-DNS control is removed: with or without the third answer,
-     differing ports go to the wider survey.
+## Named NAT preparation: `claude/nat-named`, `9ed73a32`
 
-**Evidence.**
+Your corrections are on the branch, one commit each, after the two you read.
+The branch then merges `ae742845`. Take, change or decline each.
 
-- Field, for "Evaluate the isolated allocator proposal against held-out
-  per-destination mappings" in TODO. A survey judges itself: each mapping
-  against the aim read from the mappings before it toward other addresses,
-  named at two of three held. Over the 35 reports this names the three
-  networks whose counters serve every destination (held 28 of 30, 32 of 32,
-  33 of 33 within 256 packets) and none with a counter for each destination
-  or draws (at most 9 of 28). `cargo run --example replay -- <reports>`
-  prints it for any report.
-- Simulated with the product's survey, 400 trials a kind. Named: one quiet
-  counter 400, one busy counter (16 foreign mappings a second) 400, three
-  quiet counters 385; a counter for each destination, lanes, draws and a
-  counter moved 1,200 ports a second 0. One port against named ports:
-  median 1 to 6 packets with 9 to 11 sockets open, against 123 to 158
-  packets after the whole pool; naming never cost reach. Named against
-  named, sockets opening within 300 ms of the planned moment: met in 398,
-  347 and 341 of 400.
-- Loopback: the survey's kinds behind a NAT fixture that answers every
-  socket, a pool ready after eight sockets, a side meeting on one port.
-- Run here: Core, the library suites of Native with and without capture
-  and of the Server, all four lock files with `--locked`.
-- Not run here, yours: the integration tests and protocol check of the
-  standard entry, and the network lab. Its `prepared` and `media` scenarios
-  with `--mapping sequential` or `descending` now go through the wider
-  survey and named against named.
+1. **`50228f18`, several addresses end the wider survey.** `varying` keeps
+   `Unusable::AddressesDiffer` and ends with the error the first socket's
+   answers end with. The NAT fixture gives the public address as well as the
+   port; the control has the first socket leave from one address and the
+   later ones from another.
+2. **`43ac6fb2`, the phase's bound over a meeting side's mappings.** The
+   mappings and the checks run inside the same bound through one `within`.
+   A pool has none, as before. The control: a side whose phase has ended
+   makes no more mappings.
+3. **`c3b14d4d`, one search order.** `search::order` is the permutation,
+   `stratified_targets` and its control are gone, and Native keeps the pace,
+   the budget and what goes before the range. Native draws 64 bits from the
+   system for the start and for each part. I did not carry the rejection
+   loop over: `order` takes `draw() % width`, and the remainder of a 64-bit
+   draw is even to one part in 2^49. If you want the draw exact, `order`
+   takes a draw below a width instead; say so.
+4. **`062b6aeb`, a name is a hint.** The plan's text says what you found: a
+   survey judges only the destinations it asked. The simulations gain your
+   kind, a counter for each of two groups of destinations.
 
-**Open, as measured.**
+Both new controls fail against the earlier behaviour (no error; 32 mappings
+after the phase ended).
 
-- Six busy counters are named in 46 of 400 surveys of this size.
-- One counter moved 400 ports a second is named and searched in a third of
-  the packets, but two such sides meet in 11 of 400. Moved 550 to 700 a
-  second it is read wrongly in most surveys, and the search spends its
-  named packets first: about 0.6 s later, reach unchanged (395 against 397).
-  The record's hotspot at 300 to 550 a second sits across that line.
-- A survey that meets differing ports takes up to 1.5 s longer inside the
-  same phase bound. The 32 sockets of a meeting side hold no pool permit,
-  as the eight before them held none; that belongs to "Native preparation
-  resource policy".
-- Several public addresses still end preparation.
+**What a wrong name costs, measured in the crate's simulation.**
 
-**For the records you word.** In `channel-network-design.md`: "Sequential
-prediction requires three complete observations", "the sequential peer's
-bounded alternate" and the paragraph on `last + 4*step` and `last + 8*step`
-describe what the branch replaces. In `nat-traversal.md` the stable and
-sequential controls describe the earlier rule. Read from pinned sources,
-for its prior-work paragraph if you want them: EasyTier v2.6.4 opens 84
-sockets against 600 to 800 shuffled ports a round, and for two incrementing
-sides 25 sockets toward one port; OpenP2P v3.25.11 800 sockets against 800
-random ports, symmetric with symmetric unsupported; frp v0.72.0 256 sockets
-against 1,000 random ports, and calls a side regular when two answers
-differ by 1 to 5; ZeroTier 1.16.2 has no predictor; Tailscale v1.106.4 has
-no birthday search in its code. I can send the file and line of each.
+- Two groups of destinations: the three observers share a group in 105 of
+  400 surveys, and the ports are named. Of 528 named in 2,000, the name was
+  right for 283 peers and wrong for 245. The search given a wrong name
+  reached all 245, a median 0.84 s after the sockets began to open against
+  1.54 s with no name. Two such sides were both named in 26 of 400 pairs
+  and met in 9.
+- One counter moved 600 ports a second, which a survey misreads: wrong in
+  1,803 of 1,907 named surveys. The search reached 1,775 of them against
+  1,784 with no name, a median 1.05 s after opening against 1.59 s.
+- A named pool is searched from its eighth socket, a pool without a name
+  from its 256th. Counted from the sockets' opening, a search with a wrong
+  name therefore still ends earlier. My last letter's "about 0.6 s later"
+  counted packets, not time; this replaces it.
+- The whole order is at most 1,280 packets, 2.56 s of the 5 s a search has
+  from Ready, so the bound does not cut the range's tail. The cost of a
+  wrong name is its packets, at most 256, and the nine pools in 1,803 above.
 
-Two questions the branch leaves with you:
+**Run here on `9ed73a32`.** The crate, 26 and 4. Core, every suite. Native
+library, 335 without capture and 439 with; Server library with capture,
+221. The three controls of the section above fail there as on `ae742845`
+and nothing else does. The Android lock file resolves with `--locked`.
 
-- The search order has two writers, `stratified_targets` in Native and
-  `search::order` in the crate. Which stays?
-- 2,048 targets instead of 1,024 would take the nominal reach of a whole
-  search from 98.3% to 99.97% and cost time only when the first 1,024 miss.
-  TODO asks for a comparison under the same deadline first, so I left it.
+**Yours.** The integration tests and the protocol check of the standard
+entry, and the network lab: authenticated readiness, and two sides behind
+NATs that both name their ports. On loopback a meeting side cannot be given
+a port of sockets its peer has not opened yet, so that control needs the
+lab's NATs. The one-sided control is
+`a_side_meeting_on_one_port_makes_its_mappings_one_at_a_time_and_adopts_the_answered_socket`.
 
-## Open from the last letter
+The 35 field reports hold their networks' public addresses and stay out of
+the repository. `cargo run --example replay -- <reports>` reads any report
+pasted from the field tool.
 
-- `claude/one-whole`, `7ada4304`: with you for the focused review. I take
-  your answer on the received picture's row (network and local measures,
-  each with its scope and window) and carry it out there after the review.
-  The editor's two forwarding fields become one when the Core has one limit
-  for the pair.
-- `docs/standards/media-status.md` still sends report export to the Server
-  README's section as "the diagnostics owner"; the owner map gives that to
-  the diagnostics standard.
+**Still with you from the last letter.**
+
+- The records you word. In `channel-network-design.md`: "Sequential
+  prediction requires three complete observations", "the sequential peer's
+  bounded alternate" and the paragraph on `last + 4*step` and
+  `last + 8*step` describe what the branch replaces. In `nat-traversal.md`
+  the stable and sequential controls describe the earlier rule.
+- 2,048 targets instead of 1,024 (nominal reach 98.3% to 99.97%) stays with
+  TODO's comparison under the same deadline.
+
+## Linked App and webpage
+
+Your integration matches `claude/one-whole` file by file; the locale files
+differ only by your diagnostic strings. The received picture's row is mine
+next, on a new branch from your head: the network measure and the local
+one in the row, each with its scope and window.
