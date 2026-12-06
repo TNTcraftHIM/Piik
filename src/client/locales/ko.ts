@@ -961,6 +961,7 @@ export const ko = {
   "client.launch.publicAddress": "사이트 공개 주소",
   "client.launch.temporaryAddress": "임시 공개 주소",
   "client.launch.address.acquiring": "공개 주소를 받는 중…",
+  "client.launch.address.retrying": "공개 주소를 받지 못했어요. 잠시 후 자동으로 다시 시도해요.",
   "client.launch.address.reachable": "이 컴퓨터에서 열려요.",
   "client.launch.address.notHostedHere": "이 App에는 이 사이트의 임시 공개 주소가 없어요.",
   "client.launch.address.unreachable": "이 컴퓨터에서는 열리지 않아요. 이 컴퓨터의 네트워크 문제일 수도 있어요. 친구도 열지 못할 때만 주소를 바꾸세요.",

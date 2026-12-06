@@ -974,6 +974,7 @@ export const zh = {
   "client.launch.publicAddress": "站点公网地址",
   "client.launch.temporaryAddress": "临时公网地址",
   "client.launch.address.acquiring": "正在获取公网地址…",
+  "client.launch.address.retrying": "公网地址申请失败，稍后会自动重试。",
   "client.launch.address.reachable": "从这台电脑能打开。",
   "client.launch.address.unreachable": "从这台电脑打不开。这可能只是这台电脑自己的网络问题，朋友也打不开时再换地址。",
   "client.launch.address.check": "检查",

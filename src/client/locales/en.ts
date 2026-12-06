@@ -976,6 +976,7 @@ export const en: Record<CopyKey, string> = {
   "client.launch.publicAddress": "Public site address",
   "client.launch.temporaryAddress": "Temporary public address",
   "client.launch.address.acquiring": "Getting a public address…",
+  "client.launch.address.retrying": "The public address request failed. Trying again automatically.",
   "client.launch.address.reachable": "It answers from this computer.",
   "client.launch.address.unreachable": "It does not answer from this computer. That can be this computer's own network. Replace it only if friends cannot open it either.",
   "client.launch.address.check": "Check",

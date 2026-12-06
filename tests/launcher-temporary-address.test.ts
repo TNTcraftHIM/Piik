@@ -20,7 +20,7 @@ test("a temporary address is shown as on its way, there with what asking it foun
   expect(acquiring).toContain(t("en", "client.launch.address.cancel"));
 
   const retrying = show({ state: "acquiring", lastFailure: { reason: "tunnel-exited", provider: { stage: "allocation-http-status", httpStatus: 429 } } });
-  expect(retrying).toContain(t("en", "invite.room.addressRetrying"));
+  expect(retrying).toContain(t("en", "client.launch.address.retrying"));
   expect(retrying).toContain(t("en", "client.launch.address.rateLimited"));
   expect(retrying).toContain(t("en", "client.launch.address.cancel"));
 

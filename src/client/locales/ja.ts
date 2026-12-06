@@ -959,6 +959,7 @@ export const ja = {
   "client.launch.publicAddress": "サイトの公開アドレス",
   "client.launch.temporaryAddress": "一時的な公開アドレス",
   "client.launch.address.acquiring": "公開アドレスを取得しています…",
+  "client.launch.address.retrying": "公開アドレスを取得できませんでした。自動で再試行します。",
   "client.launch.address.reachable": "このパソコンから開けます。",
   "client.launch.address.notHostedHere": "この App には、このサイトの一時的な公開アドレスがありません。",
   "client.launch.address.unreachable": "このパソコンからは開けません。このパソコン側のネットワークが原因のこともあります。友だちも開けないときだけ取り直してください。",

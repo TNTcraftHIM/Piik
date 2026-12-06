@@ -959,6 +959,7 @@ export const zhHant = {
   "client.launch.publicAddress": "站點公開網址",
   "client.launch.temporaryAddress": "臨時公開位址",
   "client.launch.address.acquiring": "正在取得公開位址…",
+  "client.launch.address.retrying": "公開位址申請失敗，稍後會自動重試。",
   "client.launch.address.reachable": "從這台電腦可以開啟。",
   "client.launch.address.notHostedHere": "這個 App 沒有此站點的臨時公開位址。",
   "client.launch.address.unreachable": "從這台電腦無法開啟。這可能只是這台電腦自己的網路問題，朋友也打不開時再更換位址。",
