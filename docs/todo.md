@@ -72,9 +72,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   Generate representative large H264 samples and replay them through actual
   Native and Browser receivers before changing encoded-unit admission; check
   NAL sizes and RTP span against their reassembly limits.
-- [ ] **Additional codecs from actual demand.** Extend the demand-driven
-  representation and per-output playback checks to H.265. Field-test Windows
-  Auto AV1 on additional capture adapters and receiving browsers. Extend the
+- [ ] **Additional codecs from actual demand.** Field-test Windows Auto
+  AV1 and HEVC on additional capture adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
   Compare one-flow Browser codec changes with ordinary keyframe recovery on
@@ -84,7 +83,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   automatic execution policy. Settle H264 receive-level admission against the
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
-  [Codec design](./research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
+  [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate

@@ -318,7 +318,7 @@ adapter supplies it and bandwidth is available. The compatible video remains
 until that receiver decodes and presents the candidate. Manual codec changes
 use the MID's retained negotiated formats; a new representation cannot borrow
 an old candidate's proof. Software execution and manual H264/VP8 keep their
-chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#proposed-codec-interoperability-boundary)
+chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 
 Windows Auto can also nominate hardware HEVC for a compatible ordinary peer.
 The negotiated Main-tier level limits what that peer can receive. Capture and
