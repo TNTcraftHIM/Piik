@@ -45,10 +45,8 @@ fn app_main() -> Result<()> {
             .any(|argument| argument == "--browser");
     #[cfg(target_os = "windows")]
     if terminal {
-        piik_channel_prototype::app_windows::attach_console(
-            env::var_os("PIIK_CHANNEL_APP_NO_BROWSER").is_none(),
-        )
-        .context("Open the App terminal")?;
+        piik_channel_prototype::app_windows::attach_console(false)
+            .context("Attach to the App terminal")?;
     }
     let _capture_runtime = piik_channel_native::capture::Runtime::new()?;
     #[cfg(target_os = "windows")]

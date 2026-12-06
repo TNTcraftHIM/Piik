@@ -320,7 +320,8 @@ to hide the main window while your current activity continues. The Piik notifica
 area icon opens the same window and its menu offers **Open Piik** and **Quit Piik**.
 Closing the main window stops the App and its child windows, as does **Quit Piik**.
 Pass `--browser` to use the system Browser instead; this is also the fallback
-when the system WebView cannot be created. Other desktop platforms use the Browser.
+when the system WebView cannot be created. Windows only creates a new terminal
+window for that fallback. Other desktop platforms use the Browser.
 The launcher and saved startup choice work in either interface.
 Windows microphone and camera requests use a Piik permission window naming the
 requesting site. Allow is remembered by the system WebView profile for that exact

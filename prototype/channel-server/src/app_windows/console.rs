@@ -48,13 +48,13 @@ fn acquire(create_if_missing: bool) -> io::Result<()> {
         return Ok(());
     }
     if !create_if_missing && matches!(error.raw_os_error(), Some(6 | 87)) {
-        // A headless App keeps its inherited pipes when there is no parent console.
+        // An explicit Browser or headless entry keeps any inherited pipes.
         return Ok(());
     }
     if !create_if_missing {
         return Err(error);
     }
-    // SAFETY: This runs only at terminal/fallback acquisition, before handlers.
+    // SAFETY: Only the WebView fallback requests allocation, before handlers.
     if unsafe { AllocConsole() } != 0 {
         Ok(())
     } else {
