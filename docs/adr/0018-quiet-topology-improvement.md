@@ -51,9 +51,17 @@ yet.
    requested outgoing copies. An active path's estimate is a usable approximate
    uplink reference; an exact device-wide prediction is not required. Each
    transport keeps control of its sending rate.
-   When capacity is unknown, a real request can start under its ordinary
-   grants, including the first request on a Browser. Nobody is added to
-   measure capacity. The [contribution budget](../research/channel-forwarding-plan.md#contribution-budget)
+   Auto initially admits two outgoing screen copies across that runtime's
+   rooms. With a further real request, it uses an active pair's estimate minus
+   that pair's actual sending rate to check whether the intended copy fits.
+   Native asks its RTC controller to observe the demand; Browser reads its
+   controller's existing estimate. The room tries other eligible senders,
+   including its forwarding service, when one has no room. A watch with no
+   eligible upstream waits and connects when capacity becomes available.
+   Existing healthy copies are retained when an estimate falls. Explicit
+   manual limits stay manual, and the stored room default remains Auto.
+   Nobody is added just to measure capacity.
+   The [contribution budget](../research/channel-forwarding-plan.md#contribution-budget)
    defines the accounting. The [additional-child study](../research/topology-improvement-design.md#sender-capacity-observations)
    records the effects of admission on existing viewers.
 6. **Placement uses negotiated facts.** The generations a path costs depend on
@@ -92,7 +100,7 @@ continue to govern delivery.
 | Stage | Step | Shown by |
 | --- | --- | --- |
 | 0 | Offline traces and a replayed decision | Nothing; it produces the evidence |
-| 1 | Automatic admission of real demand at the sender | The count-based baseline leaves viewers unplaced: with twenty endpoints that reach only the source, the planner serves 2 of 19 at the room's default and 4 with a limit of 4 |
+| 1 | Automatic admission of real demand at the sender | Two initial copies; additional copies follow mature RTC estimates, with alternate upstreams and recoverable waiting when none has room |
 | 2 | One leaf moved to a strictly better place, with the present proof | A missed opportunity that recurs in the traces |
 | 3 | Gradual pool growth and reuse | Reachable pairs retained after business ends, time to recovery and endpoint cost |
 | 4 | Quality comparisons gated by observations; memory across days | Impairment that outlasts natural recovery; capacity that repeats |
