@@ -16,8 +16,9 @@ import "./channel-room-invitation.css";
 import { can } from "../protocol";
 
 /** The title's invitation entry owns one open read, independently of room settings. */
-export function ChannelRoomInvitation({ channel, room, onManageAccess }: {
+export function ChannelRoomInvitation({ channel, room, onManageAccess, openRequested, onOpened }: {
   channel: ChannelController; room: ChannelRoom; onManageAccess?(): void;
+  openRequested?: boolean; onOpened?(): void;
 }) {
   const { t } = useCopy();
   const id = useId(), trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
@@ -25,12 +26,22 @@ export function ChannelRoomInvitation({ channel, room, onManageAccess }: {
   const [open, setOpen] = useState(false);
   const label = t("invite.room.title", { name: room.name });
   const panelRef = useAnchoredPopover(trigger, panel, { align: "start", maxHeight: 560, scrollContent });
+  useLayoutEffect(() => {
+    if (!openRequested) return;
+    const source = trigger.current?.querySelector("button");
+    if (source && panel.current) {
+      source.focus();
+      panel.current.showPopover({ source });
+    }
+  }, [openRequested]);
   const close = () => panel.current?.hidePopover();
   return <span className="c3-room-invitation-entry" ref={trigger}>
     <Btn icon="link" title={{ text: label }} textTooltip quiet size="compact" expanded={open} controls={id} popoverTarget={id} />
     <div id={id} ref={panelRef} popover="auto" role="dialog" aria-label={label}
       className="lr-anchored-card lr-anchored-dialog c3-room-invitation" onToggle={event => {
-        if (event.target === event.currentTarget) setOpen(event.newState === "open");
+        if (event.target !== event.currentTarget) return;
+        setOpen(event.newState === "open");
+        if (event.newState === "open" && openRequested) onOpened?.();
       }}>
       <header className="lr-anchored-dialog-heading"><h3>{room.name}</h3>
         <ChannelAction icon="x" iconOnly quiet label={t("room.action.close")} onClick={close} />

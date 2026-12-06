@@ -69,6 +69,7 @@ import "../channel/bootstrap";
 import "./channel-living.css";
 
 type Companion = "chat" | "people" | "none";
+type AfterRoomCreation = "invite" | "share";
 
 function workspaceLayout(width: number) {
   const phone = width <= 600;
@@ -118,6 +119,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const [lastAppPort, setLastAppPort] = useState(channel.appPort);
   if (channel.appPort !== undefined && channel.appPort !== lastAppPort) setLastAppPort(channel.appPort);
   const [pickerRoom, setPickerRoom] = useState<string | null>(null);
+  const [invitationRoom, setInvitationRoom] = useState<string | null>(null);
+  if (invitationRoom !== null && invitationRoom !== selected) setInvitationRoom(null);
   const stageShareButton = useRef<HTMLButtonElement>(null);
   const focusRoomListOnOpen = useRef(false);
   const [appWatchId, setAppWatchId] = useState<string | null>(null);
@@ -135,10 +138,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     if (input && currentExternalSourceScope.current === externalSourceScope)
       setExternalSource(current => current === externalSource ? { roomId, target: { kind: "screen", id: input.publicationId } } : current);
   };
-  const preparingShare = useRef<object | null>(null);
+  const creatingRoom = useRef<object | null>(null);
   const { pane: mobilePane, navigate: setMobilePane } = useRoomPane(restoreRoom);
   const selectRoom = useCallback((id: string) => {
-    preparingShare.current = null; setPickerRoom(null);
+    creatingRoom.current = null; setPickerRoom(null);
     onSelect(id); setSourceView(null); setMobilePane("room", id);
   }, [onSelect, setMobilePane]);
   useEffect(() => {
@@ -150,7 +153,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     window.addEventListener("piik-watch-source-picker", open);
     return () => window.removeEventListener("piik-watch-source-picker", open);
   }, [selectRoom]);
-  useEffect(() => { preparingShare.current = null; }, [selected]);
+  useEffect(() => { creatingRoom.current = null; }, [selected]);
   useEffect(() => { if (pickerRoom && pickerRoom !== selected) setPickerRoom(null); }, [selected, pickerRoom]);
   useLayoutEffect(() => { setWatchSource(null); }, [channel.state?.channel.id, channel.self?.id]);
   useEffect(() => {
@@ -160,7 +163,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     }
   }, [selected, watchRoomId, watchTarget, watchCommitting, channel.cancelScreenSelection]);
   useEffect(() => { setExternalSource(null); }, [selected]);
-  useEffect(() => () => { preparingShare.current = null; }, []);
+  useEffect(() => () => { creatingRoom.current = null; }, []);
   const { state, self, sessionId, connection, pending, streams } = channel;
   const titles = shareTitles(state, t);
   const screenTitleFor = (id: string) => titles.get(shareTitleKey("screen", id))?.text;
@@ -186,7 +189,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const [stageLayoutHome, setStageLayoutHome] = useState<HTMLDivElement | null>(null);
   const siteHome = useRef<HTMLButtonElement>(null);
   const [managedRoomId, setManagedRoomId] = useState<string | null>(null);
-  const [newRoom, setNewRoom] = useState<string | RoomCreationInterrupted | null>(null);
+  const [newRoom, setNewRoom] = useState<{ after: AfterRoomCreation; interruption?: RoomCreationInterrupted } | null>(null);
   const [closedOutcome, setClosedOutcome] = useState<{ target: string; code: string | null; success?: ClosedFormSuccess; interruption?: RoomCreationInterrupted }>();
   const owner = useMemo(() => ({}), [state?.channel.id, channel.self?.id, sessionId]);
   const feedbackOwner = useRef<object | null>(owner);
@@ -341,31 +344,35 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const quickShare = minimal && (canCreateRoom || !!rememberedShareRoom);
   const rememberedRoomOffline = rememberedShareRoom?.available === false;
   const quickStartLabel = rememberedRoomOffline ? "channel.previewPage.openRoom" : "channel.previewPage.startSharing";
-  // The quick-start button shows its own failure; another site retires it.
+  // A creation with the form's defaults shows its failure at its button; another site retires it.
   const quickStart = useSettingsAction(true, simpleShareKey ?? state?.channel.id);
-  const prepareShare = async () => {
-    if (!quickShare || preparingShare.current || pending.has("create-room")) return;
-    quickStart.clearError();
-    if (rememberedShareRoom) {
-      selectRoom(rememberedShareRoom.id);
-      if (rememberedShareRoom.available && !sharesIn(rememberedShareRoom.id)) setPickerRoom(rememberedShareRoom.id);
-      return;
-    }
-    const operation = preparingShare.current = {};
+  const openCreatedRoom = (id: string, after: AfterRoomCreation) => {
+    selectRoom(id);
+    if (after === "share") setPickerRoom(id);
+    else setInvitationRoom(id);
+  };
+  const createDefaultRoom = async (name: string, after: AfterRoomCreation) => {
+    if (creatingRoom.current || pending.has("create-room")) return;
+    const operation = creatingRoom.current = {};
     await quickStart.run(async () => {
       try {
-        const id = await channel.createRoom(roomSettings({ ...roomDraft(), name: t("channel.previewPage.screenSharing", { name: nameOfUser(self!.id) }) }, creationPolicy === "invite_only"));
-        rememberSimpleShareRoom(simpleShareKey, id);
-        if (preparingShare.current !== operation) return;
-        selectRoom(id); setPickerRoom(id);
+        const id = await channel.createRoom(roomSettings({ ...roomDraft(), name }, creationPolicy === "invite_only"));
+        if (after === "share") rememberSimpleShareRoom(simpleShareKey, id);
+        if (creatingRoom.current === operation) openCreatedRoom(id, after);
       } catch (error) {
-        if (error instanceof RoomCreationInterrupted && error.committed && error.roomId) rememberSimpleShareRoom(simpleShareKey, error.roomId);
-        if (preparingShare.current !== operation) return;
+        if (after === "share" && error instanceof RoomCreationInterrupted && error.committed && error.roomId) rememberSimpleShareRoom(simpleShareKey, error.roomId);
+        if (creatingRoom.current !== operation) return;
         if (!(error instanceof RoomCreationInterrupted)) throw error;
-        setNewRoom(error);
+        setNewRoom({ after, interruption: error });
       }
     });
-    if (preparingShare.current === operation) preparingShare.current = null;
+    if (creatingRoom.current === operation) creatingRoom.current = null;
+  };
+  const prepareShare = () => {
+    if (!rememberedShareRoom) return createDefaultRoom(t("channel.previewPage.screenSharing", { name: nameOfUser(self!.id) }), "share");
+    quickStart.clearError();
+    selectRoom(rememberedShareRoom.id);
+    if (rememberedShareRoom.available && !sharesIn(rememberedShareRoom.id)) setPickerRoom(rememberedShareRoom.id);
   };
   const publications = state?.publications ?? [];
   const screens = publications.filter(value => value.kind === "screen");
@@ -674,7 +681,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
         <h2>{room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"))}</h2>
       </Tooltip>
-      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} onManageAccess={() => setManagedRoomId(room.id)} />}
+      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} onManageAccess={() => setManagedRoomId(room.id)}
+        openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
     </div>
     <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
       {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
@@ -793,7 +801,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     {closedOutcome && <div className={closedOutcome.success ? "c3-notice" : "c3-notice is-error"} role={closedOutcome.success ? "status" : "alert"}>
       <Glyph name={closedOutcome.success ? "check" : "alert"} size={20} /><div className="c3-notice-message"><strong>{closedOutcome.target}</strong>{closedOutcome.success ? <p>{t(closedOutcome.success)}</p> : <ChannelSettingsError error={closedOutcome.code} />}</div>
       {closedOutcome.interruption && <Btn icon="couch" title="room.create.reviewResult" cap="room.create.reviewResult" size="compact"
-        onClick={() => { setNewRoom(closedOutcome.interruption!); setClosedOutcome(undefined); }} />}
+        onClick={() => { setNewRoom({ after: "invite", interruption: closedOutcome.interruption }); setClosedOutcome(undefined); }} />}
       <Btn icon="x" title="notice.dismiss" hint="hint-close" size="compact" quiet onClick={() => setClosedOutcome(undefined)} />
     </div>}
     {roomRemoval.error && managedRoomId !== removalRoom?.id && <div className="c3-notice is-error">
@@ -805,8 +813,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       onDelete={deleteData => removeRoom(managedRoom, deleteData)}
       onClose={closeRoomSettings} />}
     {newRoom !== null && <ChannelRoomCreateDialog channel={channel} creationPolicy={creationPolicy} onClosedOutcome={reportClosedOutcome}
-      initialName={typeof newRoom === "string" ? newRoom : ""} initialInterruption={newRoom instanceof RoomCreationInterrupted ? newRoom : null}
-      onCreated={id => { selectRoom(id); if (newRoom instanceof RoomCreationInterrupted) { rememberSimpleShareRoom(simpleShareKey, id); setPickerRoom(id); } }} onClose={() => setNewRoom(null)} />}
+      initialInterruption={newRoom.interruption}
+      onCreated={id => {
+        if (newRoom.after === "share") rememberSimpleShareRoom(simpleShareKey, id);
+        openCreatedRoom(id, newRoom.after);
+      }} onClose={() => setNewRoom(null)} />}
     <main ref={workspaceElement} className="c3-shell lr-workspace-shell" data-app-shell data-layout="living" data-pane={mobilePane}
       data-sidebars={phone ? "phone" : roomListRail ? "rail" : "list"}
       data-room-list-peek={roomListPeek || undefined} data-minimal={minimal || undefined} data-main-chat={mainChatOpen && can(room, "read") || undefined} data-room-list-open={roomListOpen || undefined} data-overview={overview || undefined}
@@ -847,7 +858,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
               onClick={() => { setOrderingRooms(!orderingRooms); setDraggedRoom(null); setOrderAnnouncement(""); }} />}
               {canCreateRoom && <Btn icon="plus" size="dense" quiet hint="hint-create-room"
               title={{ text: t("channel.previewPage.createRoom") }}
-              expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom("")} />}
+              expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom({ after: "invite" })} />}
           </div>}
         </SidebarHeading>
         <div className="c3-sidebar-browse">
@@ -953,7 +964,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 <p>{t(canCreateRoom ? "channel.previewPage.firstRoomHint" : "channel.previewPage.ownerCreatesRooms")}</p>
                 {canCreateRoom && <Btn id="c3-first-action" icon="plus" size="compact" tone="primary" hint="hint-create-room"
                   title={{ text: t("channel.previewPage.createYourFirstRoom") }} cap={{ text: t("channel.previewPage.createYourFirstRoom") }}
-                  expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom(t("channel.previewPage.livingRoom"))} />}
+                  disabled={!connected || busy("create-room")} busy={busy("create-room")}
+                  onClick={() => { void createDefaultRoom(t("channel.previewPage.livingRoom"), "invite"); }} />}
+                <ChannelSettingsError error={quickStart.error} />
                 {offerLayout && connected && <ChannelInterfaceSuggestion value={layout}
                   onChange={chooseInitialLayout} onDismiss={() => chooseInitialLayout(layout)} />}
               </div>}
