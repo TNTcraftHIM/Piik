@@ -42,6 +42,13 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
+- [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
+  sparse Native output access units despite OBS reporting 60 fps; most received
+  Browser bytes are RTX and the local pair stays connected. Retest the field
+  case after correcting SDK padding blocking the Native output queue. Compare
+  actual WHIP input, accepted output frames and decoded delivery before declaring
+  the field report fixed. The earlier unknown-demand probe fallback is already
+  removed in later candidates.
 - [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
   activity with proxy process state, TCP failures and host/network resources.
   The reporter uses system proxy without TUN, and the trigger is not yet
@@ -183,6 +190,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   is reachable, correlate the reported connection replacement, about every 22
   seconds, with receiver frame counters and the first flow-retirement event.
   Host capture and encoding continue during the cycle.
+  Separately, a beta.110 shared-screen report has repeated picture recovery and about one
+  second of voice delay; identify its actual endpoints and first retirement
+  event. The frozen package predates the new Auto admission and idle-pool growth.
 - [ ] **Remaining ownership reductions.** Preserve platform queue retirement
   semantics and the destination writer's validation when sharing their owners.
   Review a full byte-tree wire change only with its concrete ownership benefit
