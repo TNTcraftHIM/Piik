@@ -10,13 +10,12 @@ and resolver checks, Web at 2,811 of 2,811, Core with and without SQLite,
 Native at 316 and 418 with capture, the MPD crate and both Server suites
 (218 with capture).
 
-Three branches wait for you, each from `d62f72e7`: `claude/controls` (items 1
-to 4, the seven commits after the four you took), `claude/paused-copy`
-(item 5) and `claude/guides` (items 7 to 9). `claude/guides` contains
-`claude/controls` by the merge `e51845e5`, because the room-tools guide is
-rewritten on top of its overlay corrections: take `claude/controls` first.
-`claude/guides` and `claude/paused-copy` merge onto `138fd2e3` together
-without a conflict.
+Two branches wait for you to take, each from `d62f72e7`: `claude/controls`
+(items 1 to 4, the seven commits after the four you took) and
+`claude/paused-copy` (item 5). A third, `claude/guides`, is the draft you
+write the guides from (items 7 to 10). It contains `claude/controls` by the
+merge `e51845e5`, because the room-tools guide is rewritten on top of its
+overlay corrections.
 
 ## 1. The App's address block speaks of the address in every state
 
@@ -128,75 +127,307 @@ Native waits one statistics interval, set under the comment "peer statistics
 remain diagnostic". The clause is "Keep different meanings separate even
 when their numbers match".
 
-## 7. The guides are written for a person who has not seen the product
+## 7. The guides: I design, you write, for the release
 
-The owner read the guides on 2026-12-06 and found them hard for an ordinary
-user: a page opens with terms, possibilities and troubleshooting methods and
-raises more questions than it answers. The direction is to write them as
-mature projects write documentation, tutorials and troubleshooting. My last
-letter called the branch whole after correcting labels and names (`464562a7`,
-`37a4f69b`, still on the branch); those passes left the shape of the pages
-as it was. The pages are now rewritten, in both languages, on
-`claude/guides`.
+The owner read the rewrite on `claude/guides` on 2026-12-06 and gave three
+directions:
 
-What I read, and the rule each gives:
+- Follow mature projects' documentation sentence by sentence. Frame, tone
+  and style all count. My rewrite took rules from such pages and kept its
+  own sentences.
+- Write for the release, not for the beta.
+- I summarize, distill and design; you write the pages, in a voice that
+  joins both of ours.
 
-- [Diátaxis on tutorials](https://diataxis.io/tutorials/) and
-  [how-to guides](https://diataxis.io/how-to-guides/): "A tutorial is not
-  the place for explanation"; "practical usability is more helpful than
-  completeness". The first-use page is one path with no choice in it, and
-  every step says what the person sees next.
-- Apple's ["If FaceTime isn't working on your Mac"](https://support.apple.com/en-us/102203)
-  and Google Meet's "Troubleshoot connection issues": a section is headed by
-  what the person sees, gives a few short steps with the cheapest first, and
-  states actions, not causes. What an administrator does is a separate
-  article.
-- Moonlight's setup guide: the quick setup comes first, and the sections for
-  people who run their own network follow, marked as such.
-- The Microsoft Style Guide on procedures: one action a step, and a
-  procedure that fits one screen.
-- GitHub Docs on its troubleshooting content type: it "does not need to be
-  comprehensive".
+`claude/guides` is therefore the draft you write from, not a text to merge.
+Its order of sections, its control names read against the catalog, its
+section map and the facts in item 10 stand. Its sentences do not. Item 8 is
+the style sheet and item 9 the design of each page. Of the two voices, mine
+gives the frame (one path, the reader's words, short sentences) and yours
+the exactness (each control, condition and limit as the product has it, the
+two languages in step). Where they pull apart, a condition that would
+lengthen a step becomes a labelled note after the steps.
 
-The pages:
+## 8. The style sheet
 
-- **Troubleshooting** (`cbb874e3`, `e2a1238f`). Six common problems in a
-  person's words, the rest folded. Each section is the symptom and three to
-  five ordered steps, split by who acts ("If you received the link", "If you
-  sent the link"). Proxies, codecs, graphics settings and the Windows 10
-  border workaround fold away. What only a person running a site needs
-  (local invitations, the certificate, the proxy's WebSocket, 403, the
-  storage version) is one group at the end that says who it is for.
-  Reporting is three steps.
-- **First use** (`30c8ceb6`, `8317f997`). Joining is three steps and sharing
-  with the App is five; both fit one screen. Then inviting, what closing
-  does, and where to go next. An existing site, the App modes, an own
-  domain, the App on another site and upgrading follow under "Other
-  setups", which says most people never need them. The mode heading keeps
-  its name.
-- **Index** (`65e6adc5`). The third starting entry is inviting friends. The
-  problem list is the troubleshooting page's own five, in its words.
-- **Sharing** (`08916023`). Starting, watching, stopping and the quality
-  preset first, as steps; then webpage video, OBS, cameras and audio
-  exclusion, each with its rare cases folded.
-- **Room tools** (`d6103554`). Chat and voice first, then the room window,
-  remote control, names and people, the interface, and last what a room
-  owner manages, with removing a person as its two steps.
-- **Remote control** (`8c35dae5`). Each step names the person sharing or the
-  person watching; the mini mouse is a list of actions.
-- **Network** (`23169e34`). It says first who it is for. Nothing else in it
-  changed.
+The models, read whole in Chinese and in English:
 
-`node scripts/check-docs.mjs` passes on the branch. Merged onto `138fd2e3`,
-the seven publication cases pass and `node site/docs/build.mjs` completes; I
-read the built first-use and troubleshooting pages in Chinese on screen.
+- Apple's [FaceTime User Guide for Mac](https://support.apple.com/guide/facetime/welcome/mac):
+  Get started, Start or join a call from a FaceTime link, Share your screen,
+  Request or give remote control, Use SharePlay to watch and listen
+  together, Change audio options, Choose a camera or microphone, If you
+  can't make or receive calls.
+- Apple's ["If FaceTime isn't working on your Mac"](https://support.apple.com/en-us/102203).
+- Google Meet Help: [Join a meeting](https://support.google.com/meet/answer/9303069),
+  [Present during a video meeting](https://support.google.com/meet/answer/9308856),
+  [Fix live stream issues](https://support.google.com/meet/answer/7380413).
 
-## 8. Headings, public ids and the section map
+The FaceTime guide's topics are ours almost one for one, so each of our
+pages has a page to be laid beside while it is written. The forms below are
+the models'. The example sentences are written for Piik.
 
-`site/docs/section-anchors.mjs` follows the pages on the same branch. No
-alias is kept for an id that changed ("Private 3.0 experiments carry none").
+**Title.** A task page is named by its task, as a verb phrase. The first-use
+page is "开始使用 Piik", "Get started with Piik". A troubleshooting section is
+the condition: "如果…", "If …".
 
-- Troubleshooting: `public-address-will-not-open-or-shows-1033` is now
+**Lead.** One or two sentences that say what the person can do and when,
+and nothing else before the first heading: "在房间里，你可以分享窗口、屏幕或摄像头，
+朋友可以同时观看。" The first-use lead ends "以下是开始使用的步骤。", "Here's how to
+get started." The troubleshooting lead is "如果使用 Piik 时遇到问题，请尝试以下建议。",
+"If you have trouble using Piik, try the suggestions below."
+
+**Section heading.** One task, a verb phrase, parallel down the page:
+"开始分享", "更换分享的内容", "停止分享"; "Start sharing", "Replace what you're
+sharing", "Stop sharing". No heading names a part of the interface or a
+group of settings.
+
+**One action** is one sentence and no list: "若要停止分享，请点击 **停止分享**。",
+"To stop sharing, select **Stop sharing**."
+
+**Several actions** are numbered steps, one action a step, the place first
+and the control last: "在房间里，点击 **开始分享**。", "In the room, select
+**Start sharing**." Two controls pressed in a row share a step: "点击 **A**，
+然后点击 **B**。"
+
+**Alternatives** hang under a step or under the lead-in "执行以下一项操作：",
+"Do one of the following:", as bullets that give the goal in bold and then
+the action: "**分享整个屏幕：** 选择 **屏幕**，然后选择要分享的屏幕。", "**Share a
+whole screen:** Choose **Screen**, then choose the screen to share."
+
+**A condition inside a step** opens the sentence: "浏览器询问是否允许使用麦克风时，
+点击允许。", "When the browser asks to use your microphone, allow it."
+
+**The result** is its own plain sentence after the steps: "朋友打开链接后会直接
+进入房间。" What an action also ends is said in the same place: "关闭网页也会结束
+你的分享和语音。", "Closing the page also ends your share and your voice."
+
+**Notes** are few, labelled, and placed after the steps they qualify:
+"**注：**", "**Note:**" for a condition or a limit; "**提示：**", "**Tip:**"
+for another way to do the same thing; "**警告：**", "**Warning:**" for what
+another person can then do on your computer. A caveat is never folded. A
+fold holds only a whole other way of doing the task, under a summary that
+names that task.
+
+**References and the close.** "请参阅[…]。", "See […]." at the end of the
+sentence it serves. A task page ends with "**另请参阅**", "**See also**" and
+two to four sibling pages. First use ends with "## 想要进一步了解？", "## Want
+to learn more?".
+
+**A troubleshooting section** is headed by the condition, or by the message
+itself when the person sees one. Under it come at most one sentence of
+cause and then a bulleted list of things to try, cheapest first. Each
+bullet is a short imperative opening with "确保", "检查", "请朋友"; "Make
+sure", "Check", "Ask your friend". Where it matters who acts, a lead-in
+splits the list: "如果链接是朋友发给你的：", "If your friend sent you the link:".
+A bullet may say what its outcome tells: "…，然后看看能否打开。如果能，问题出在…".
+Steps are numbered only where a later one depends on an earlier one. The
+section ends by saying where to turn: "如果问题仍然存在，请[反馈问题]。", "If the
+problem continues, [report it]."
+
+**Tone and words.** "你" and "you"; the present tense; statements, with no
+question put to the reader and no exclamation; no "只需", "轻松", "just" or
+"simply"; nothing about what happens underneath. "若要…，请…", "请参阅" and
+"请尝试" carry "请"; a step or a bullet does not. Chinese verbs: "点击", the
+catalog's and the published guides' word (the draft's bare "点" goes); "选择"
+for a choice from a list; "打开" and "关闭" for a switch; "输入" for text;
+"轻点" only for a touch gesture. English: "select", "choose", "turn on",
+"enter", and contractions as the models write them ("isn't", "won't",
+"here's"). A control is its exact visible name in bold.
+
+Two sections in that form, as the tone to match.
+
+```markdown
+# 开始使用 Piik
+
+通过 Piik，你可以和朋友在同一个房间里聊天、语音，并观看彼此的屏幕。
+Piik 免费，无需注册，打开就能用。以下是开始使用的步骤。
+
+## 加入朋友的房间
+
+1. 在电脑或手机的浏览器中，打开朋友发来的链接。
+2. 朋友正在分享时，点击画面上的 **观看**。
+3. 若要和朋友语音聊天，请点击 **加入语音**。浏览器询问是否允许使用麦克风时，点击允许。
+
+加入房间无需安装 Piik App。如果页面要求输入 **房间密码**，请向朋友索取。
+
+## 用 Piik App 分享
+
+1. 下载 Piik App，然后执行以下一项操作：
+   - **Windows：** 解压下载的文件，然后打开 `piik-app.exe`。
+   - **安卓：** 安装并打开 Piik。
+2. 点击 **启动**。
+   Piik 会打开你的站点，你的房间都在这里。
+3. 点击 **创建第一间房间**。
+4. 在自动打开的邀请窗口中，点击 **复制房间链接**，然后把链接发给朋友。
+5. 点击 **开始分享**，然后选择要分享的窗口或屏幕。
+   若要同时分享声音，请在选择时打开声音开关。
+
+朋友打开链接并点击 **观看** 后，就能看到你的画面。
+
+**注：** 分享期间请保持 Piik App 运行。退出 App 后，房间暂时无法进入；
+再次打开 App 并点击 **启动**，房间和聊天记录都还在。
+```
+
+```markdown
+# Get started with Piik
+
+With Piik, you and your friends can chat, talk and watch each other's
+screens in one room. Piik is free, with no account to create and nothing
+to set up. Here's how to get started.
+
+## Join a friend's room
+
+1. In a browser on your computer or phone, open the link your friend sent.
+2. While your friend is sharing, select **Watch** on the picture.
+3. To talk with your friends, select **Join voice**. When the browser asks to use your microphone, allow it.
+
+You don't need Piik App to join a room. If the page asks for a **Room password**, ask your friend for it.
+
+## Share with Piik App
+
+1. Download Piik App, then do one of the following:
+   - **Windows:** Extract the download, then open `piik-app.exe`.
+   - **Android:** Install Piik, then open it.
+2. Select **Start**.
+   Piik opens your site, where your rooms are.
+3. Select **Create your first room**.
+4. In the invitation that opens, select **Copy room link**, then send the link to your friends.
+5. Select **Start sharing**, then choose the window or screen to share.
+   To share its sound too, turn on the sound switch as you choose.
+
+After your friends open the link and select **Watch**, they see your picture.
+
+**Note:** Keep Piik App running while you share. After you quit the App, your rooms
+can't be entered until you open it and select **Start** again. The rooms and their
+chat history are kept.
+```
+
+```markdown
+### 如果朋友发来的链接无法打开
+
+朋友的 Piik App 已退出或电脑进入睡眠时，链接无法打开，页面可能显示 Error 1033。
+
+如果链接是朋友发给你的：
+
+- 确保打开的是完整的链接。
+- 请朋友确认 Piik App 正在运行，电脑没有进入睡眠。
+- 请朋友重新复制房间链接并发给你。App 重新打开后，原来的链接可能已经更换。
+
+如果链接是你发出的：
+
+- 确保电脑没有进入睡眠，Piik App 正在运行。
+- 在房间里点击房间标题旁的邀请按钮，点击 **复制房间链接**，然后把新链接发给朋友。
+- 在邀请窗口中点击 **在 Piik App 中管理公网地址**，然后点击 **检查**。
+  如果这台电脑也无法打开该地址，请点击 **换一个地址**，然后点击 **确认更换**。
+
+**注：** 更换地址后，旧链接立即失效，房间里的朋友需要用新链接重新进入。
+
+如果问题仍然存在，请反馈问题。
+```
+
+```markdown
+### If a friend's link won't open
+
+The link can't open while your friend's Piik App is closed or their computer is asleep.
+The page may show Error 1033.
+
+If your friend sent you the link:
+
+- Make sure you opened the whole link.
+- Ask your friend to check that Piik App is running and their computer isn't asleep.
+- Ask your friend to copy the room link again and send it to you. The link may have changed after the App restarted.
+
+If you sent the link:
+
+- Make sure your computer isn't asleep and Piik App is running.
+- In the room, select the invitation button beside the room title, select **Copy room link**, then send the new link to your friend.
+- In the invitation, select **Manage the public address in Piik App**, then select **Check**.
+  If this computer can't open the address either, select **Get another address**, then select **Replace the address**.
+
+**Note:** After you replace the address, the old links stop working, and friends in the room need the new link to come back.
+
+If the problem continues, report it.
+```
+
+For you to judge: these forms are a rule for public help, and the
+documentation standard owns such rules beside "name the person taking the
+action and the control they will see".
+
+## 9. The pages, written for the release
+
+On every page: no line about a beta, about "3.0" as a kind of site, App or
+link, or about a package someone sent. A person has Piik. If a beta tester
+needs a word, it is one notice at the top of the index, removed at the
+cutover. The pages, their order of sections and their pinned ids stay as on
+the draft except where a line below says otherwise.
+
+- **Index.** Model: the guide's welcome page. Three entries, each a
+  heading, one sentence and one link: join a friend's room, share with Piik
+  App, invite friends. Then the topic list in the sidebar's groups. The
+  title loses "3.0 test documentation".
+- **First use.** Model: "Get started" and "Join a meeting". The lead; Join
+  a friend's room in three steps; Share with Piik App in five, the
+  platforms as goal bullets under step 1, then the result sentence and the
+  note that the App stays running; Invite friends as goal bullets (a room
+  link, the QR code, a private room, a password-required link, making sent
+  links stop working) with no fold; "Want to learn more?". "When you leave
+  or refresh" dissolves: each consequence is said where its action is
+  (quitting the App in that note, closing the page under Stop sharing on
+  the sharing page, switching rooms on the room-tools page). "Other setups"
+  keeps its pinned headings, each a short lead and its steps. The reverse
+  proxy procedure goes to the network page, by "connection procedures to
+  the network guide", and leaves two sentences and a link.
+- **Sharing.** Model: "Share your screen". Start sharing, with goal bullets
+  for a window, a screen, a browser tab, a camera and OBS; Replace what
+  you're sharing; Watch a friend's share; Stop watching and Stop sharing,
+  one sentence each with what also ends; Change share settings; Watch a
+  webpage video together (model: the SharePlay page, whose lead says what
+  everyone sees and who controls playback before the steps); Share from
+  OBS; the camera and audio sections last.
+- **Room tools.** Model: "Change audio options" and "Choose a camera or
+  microphone": a lead-in and goal bullets for each group (send a message,
+  join voice, mute, choose a microphone, keep the room beside a game,
+  change your name and picture, choose an interface). Manage a room is
+  last.
+- **Remote control.** Model: "Request or give remote control", whose four
+  headings are ours: allow a friend to control (the person sharing),
+  request control (the person watching), decline a request, stop remote
+  control (two goal bullets: if a friend is controlling your computer, if
+  you are controlling a friend's). The **Warning** after the allow steps
+  says what an approved friend can do on that computer and that the person
+  sharing can stop it at any time. Play together and Gamepads follow as
+  their own tasks.
+- **Troubleshooting.** Model: the 102203 article and "If you can't make or
+  receive calls"; the Meet page for the split by who acts and for a heading
+  that quotes a message. Common problems stays first, as a list of the
+  conditions. Each section takes the form in item 8. The group for people
+  who run a site stays last and says who it is for.
+- **Network.** It is for people who run a site or a network. Only its
+  opening follows the sheet.
+
+What a release page needs and the draft cannot give, yours with the cutover:
+
+- Where a person gets Piik App, and the line for each released platform.
+  The homepage's download section owns the link and already has the open
+  lines; step 1 points there.
+- Whether the public is offered a way to open a room with a browser alone,
+  which decides the wording of "Share from an existing site".
+- Which platforms are released. The draft's troubleshooting page has the
+  first-open sections for Android and macOS.
+- How a person learns of a new version and installs it, and what is kept
+  (Upgrading).
+- Where a report goes (Reporting a problem), in place of "the person who
+  invited you".
+- The release form of "The beta App reports `unsupported_storage_version`",
+  whose id the App's help link and a publication case pin.
+
+## 10. What stands from the draft: ids, the section map, checked facts
+
+`site/docs/section-anchors.mjs` follows the draft's headings on the same
+branch, with no alias for an id that changed ("Private 3.0 experiments carry
+none"):
+
+- Troubleshooting: `public-address-will-not-open-or-shows-1033` is
   `a-friends-link-will-not-open`, `app-startup-fails-or-no-page-opens` is
   `app-will-not-start`, `sound-and-browser-permissions` is
   `sound-and-microphone`, `picture-but-no-source-sound` is
@@ -206,9 +437,11 @@ alias is kept for an id that changed ("Private 3.0 experiments carry none").
   is new.
 - Room tools: `your-name-your-picture-and-who-is-here` is new.
 
-The sixteen `guideSections` targets and the homepage's fragment links
-resolve to headings that still carry them; I read all twenty-eight by
-script, since no case does.
+"If …" headings and contractions change the slug of every English
+troubleshooting heading. The map's third element already carries a heading
+slug that differs from its public id, so the sixteen `guideSections` targets
+and the homepage's fragments can keep their ids. On the draft all
+twenty-eight resolve; I read them by script, since no case does.
 
 One fault of mine, and what it shows. `a9ab40c1` added a heading without a
 map entry, and the site build fails on `37a4f69b` with "Missing public
@@ -218,21 +451,19 @@ reads a page's headings against the map. For you to judge: the publication
 test could fail such a heading before the site build does, with one loop
 over `pages` that asks `page.anchors` for the `githubSlug` of each heading.
 
-## 9. Statements to check as facts, and what the guides no longer say
+Facts the draft states from the code or the catalog, which I could not run
+here:
 
-Facts I state from the code or the catalog and could not run here:
-
-- First use: on the next **Start** "your rooms and their chat history are
-  still there"; "The link may change after the App restarts"
-  (`client.bookmarks.temporaryAddress`). After reopening a page a person
+- First use: on the next **Start** the rooms and their chat history are
+  still there; the link may change after the App restarts
+  (`client.bookmarks.temporaryAddress`); after reopening a page a person
   starts sharing and joins voice again.
-- Troubleshooting, a link that will not open: the sender uses **Manage the
-  public address in Piik App**, **Check**, and only when that computer
-  cannot open it either, **Get another address** and **Replace the
-  address**, after which friends in the room need the new link
-  (`client.launch.address.replaceNote`).
-- Troubleshooting, a picture nobody receives while the preview is fine: the
-  room owner turns on **Use site forwarding** where it is shown.
+- A link that will not open: the sender uses **Manage the public address in
+  Piik App**, **Check**, and only when that computer cannot open it either,
+  **Get another address** and **Replace the address**, after which friends
+  in the room need the new link (`client.launch.address.replaceNote`).
+- A picture nobody receives while the preview is fine: the room owner turns
+  on **Use site forwarding** where it is shown.
 - Reporting: with the App connected the report is a ZIP in the system's
   Downloads folder, and without it the browser downloads a JSON file.
 - Sharing: OBS starts from **Start sharing → OBS → Connect OBS**, and its
@@ -243,7 +474,7 @@ Facts I state from the code or the catalog and could not run here:
   room list, as `channel.interfaceControl.changeLater` says. The guide said
   "in the room overview".
 
-What the guides no longer say; decline any you want back:
+What the draft no longer says; decline any you want back:
 
 - The three-row table of starting points on the first-use page.
 - The table of picker messages under "App windows or screens are missing".
@@ -252,10 +483,9 @@ What the guides no longer say; decline any you want back:
   the screen and window list"), and each message the picker does show
   already states its action. Two lines remain: an empty tab, and a list
   that will not load after a refresh.
-- That `demo.piik.tv` is the public 2.x site and that public 2.x downloads
-  are not the 3.0 update. Each page's line about the beta carries the
-  first; Upgrading now says the new package comes from the person who
-  invited you.
 - The invitation picture beside the first-room steps. It shows a private
   room's panel, whose button reads "复制免密邀请", while the first room's reads
-  "复制房间链接"; it now sits with the private-room lines.
+  "复制房间链接"; it sits with the private-room lines.
+
+On the draft `node scripts/check-docs.mjs` passes. Merged onto `138fd2e3`,
+the seven publication cases pass and `node site/docs/build.mjs` completes.
