@@ -28,21 +28,24 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
-- [ ] **Remote pointer lock on suspension.** Release local pointer lock when
-  control is suspended, including a lock event that completes afterward. Keep
-  the grant and normal resume intact; verify through the existing input owner.
+- [ ] **2.x SFU remote control recovery.** Investigate
+  [#578](https://github.com/TNTcraftHIM/Piik/issues/578). A local control reproduces
+  continued media with lost remote-input availability after the input DataChannel
+  alone closes. Restore the ability to request a new grant without reviving the
+  ended one or disrupting the picture; the field trigger is not yet established.
 - [ ] **Desktop sharing recaptures room voice.** A version-unknown report says
   viewers hear their own voice through a full-desktop share, while the host
   does not; a single-window share avoids it and excluding Piik does not help.
   Compare capture and playback process ownership on both supported lines with
   isolated generated audio. Verify what the exclusion actually removes before
   attributing this to acoustic echo cancellation or declaring a field cause.
-- [ ] **Unified personal settings.** Consolidate scattered personal preferences
-  behind one settings entry using existing controls and state owners. Keep
-  frequent actions, room policy and source-specific options in their context;
-  shortcuts open the corresponding part of the same editor. Compare mature
-  settings designs and verify the preview without acquiring a microphone or
-  interrupting active calls when a section opens or closes.
+- [ ] **Local App carriage and forwarding policy.** Unify how an explicitly
+  bound App carries its own Browser's voice, files and webpage bytes under
+  required-service policy. Separate own sending/receiving from interparticipant
+  relay; never exempt an arbitrary same-user endpoint. Clarify whether a personal
+  forwarding limit of zero also disables this local carriage before changing
+  that behavior. Verify pair demand, planning, authority proof and runtime budget
+  together; screen presentation alone is not a general solution.
 - [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
   sparse Native output access units despite OBS reporting 60 fps; most received
   Browser bytes are RTX and the local pair stays connected. Retest the field
@@ -137,8 +140,6 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Webpage startup and seek delays.** On the reporting source, identify the
   delivery path and measure time to the first read, connection and picture.
   Trace stalls and position realignment after seeking through Sync watching.
-  Do not classify a buffered iframe's delayed recovery observation as a manual
-  seek; complete the prepared correction without changing timing tolerances.
   Define the delivery owner's outcome for a completed route search before adding
   a terminal Watch state; a missing upstream alone also covers pending attempts
   and capacity that can become available.
@@ -158,8 +159,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   in macOS acceptance before changing the UDP dependency. Keep patch ownership
   in the [Native provenance](../prototype/channel-native/README.md#rtc-dependency).
 - [ ] **Audio device acceptance.** Verify physical output selection across shared
-  players. Clear a previous missing-device result when reselecting that output
-  actually succeeds. On unplug, check that the waiting player offers a device choice,
+  players. On unplug, check that the waiting player offers a device choice,
   retains the selection and recovers on replug. Check audible message alerts with the Windows
   App focused and in the background, including when it is visible but unfocused
   or behind another fullscreen window. Check alert suppression while its room's
