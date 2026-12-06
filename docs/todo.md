@@ -28,17 +28,26 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
-- [ ] **Cross-runtime source replacement.** Keep the prior share working when
-  a prepared replacement fails before acceptance. Distinguish successful source
-  publication from a failed local preview; the latter belongs to the picture's
-  existing result surface. Reuse the authority's handoff and resource owners.
-- [ ] **Reopen an available local room.** After another tab stops hosting,
-  entering a room whose copy is stored in this browser must be able to reopen
-  it through the existing hosting owner. Do not require a page reload, move it
-  to App hosting, or compete with a still-active writer.
-- [ ] **Quit while a permission prompt is open.** Preserve an explicit tray
-  quit request through the current prompt and re-evaluate its effect afterward,
-  rather than silently replacing that request with the old prompt.
+- [ ] **Microphone loss during voice readmission.** Retire retained room tracks
+  when their shared raw input ends. Keep confirmed listening intent consistent
+  with ordinary device loss; the existing publication check already rejects
+  an inactive input, so this is not evidence of successful silent publication.
+- [ ] **Operator ICE configuration.** Validate the shared App/Server input
+  before publishing entries that prevent Browser peer construction. Preserve
+  valid STUN/TURN forms and the explicit empty server list; run the prepared
+  positive and negative checks against the shared parser.
+- [ ] **Responsive room sidebar state.** Align the expansion announcement
+  with the actual expanded panel and retire a phone drawer's history entry when
+  Minimal desktop takes over. Verify the width transition and Back action.
+- [ ] **Cross-runtime source replacement acceptance.** Exercise the packaged
+  Native and OBS preparation/commit paths with generated media. Confirm that
+  preparation failure keeps the prior share and local preview failure is shown
+  on the committed picture. The revised resource boundary and cancellation have
+  focused checks; actual destination loss after readiness remains distinct from
+  a rejected preparation.
+- [ ] **Quit while a permission prompt is open.** Run the packaged window test
+  for a retained quit request, prompt dismissal and one current exit decision.
+  The event-owner correction and Rust regressions are complete.
 - [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
   sparse Native output access units despite OBS reporting 60 fps; most received
   Browser bytes are RTX and the local pair stays connected. Retest the field
