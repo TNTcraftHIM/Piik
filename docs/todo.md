@@ -28,26 +28,18 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
-- [ ] **Microphone loss during voice readmission.** Retire retained room tracks
-  when their shared raw input ends. Keep confirmed listening intent consistent
-  with ordinary device loss; the existing publication check already rejects
-  an inactive input, so this is not evidence of successful silent publication.
-- [ ] **Operator ICE configuration.** Validate the shared App/Server input
-  before publishing entries that prevent Browser peer construction. Preserve
-  valid STUN/TURN forms and the explicit empty server list; run the prepared
-  positive and negative checks against the shared parser.
-- [ ] **Responsive room sidebar state.** Align the expansion announcement
-  with the actual expanded panel and retire a phone drawer's history entry when
-  Minimal desktop takes over. Verify the width transition and Back action.
-- [ ] **Cross-runtime source replacement acceptance.** Exercise the packaged
-  Native and OBS preparation/commit paths with generated media. Confirm that
-  preparation failure keeps the prior share and local preview failure is shown
-  on the committed picture. The revised resource boundary and cancellation have
-  focused checks; actual destination loss after readiness remains distinct from
-  a rejected preparation.
-- [ ] **Quit while a permission prompt is open.** Run the packaged window test
-  for a retained quit request, prompt dismissal and one current exit decision.
-  The event-owner correction and Rust regressions are complete.
+- [ ] **Desktop sharing recaptures room voice.** A version-unknown report says
+  viewers hear their own voice through a full-desktop share, while the host
+  does not; a single-window share avoids it and excluding Piik does not help.
+  Compare capture and playback process ownership on both supported lines with
+  isolated generated audio. Verify what the exclusion actually removes before
+  attributing this to acoustic echo cancellation or declaring a field cause.
+- [ ] **Unified personal settings.** Consolidate scattered personal preferences
+  behind one settings entry using existing controls and state owners. Keep
+  frequent actions, room policy and source-specific options in their context;
+  shortcuts open the corresponding part of the same editor. Compare mature
+  settings designs and verify the preview without acquiring a microphone or
+  interrupting active calls when a section opens or closes.
 - [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
   sparse Native output access units despite OBS reporting 60 fps; most received
   Browser bytes are RTX and the local pair stays connected. Retest the field
