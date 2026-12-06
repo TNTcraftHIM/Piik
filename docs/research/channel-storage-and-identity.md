@@ -65,15 +65,6 @@ The site matches saved names. The Browser also matches guest labels in its
 loaded mention candidates. Both use NFC normalization and case-insensitive
 matching.
 
-The owner accepted durable room history and attachment metadata, participant-held
-file copies and whole-file hash verification. Images and ordinary files share
-one attachment model. Content becomes unavailable when its copies disappear;
-its history record remains. The first delivery model is demand-driven sharing on
-the authorized room graph, with complete verified copies reusable as sources. It
-does not add a swarm, per-piece hashes, a second route planner or a storage service.
-These responsibilities add local data to existing runtimes, not a separately
-configured storage role.
-
 ## Metadata And Local Copies
 
 Persist stable identities, policy and confirmed content. Rebuild online presence,
@@ -369,17 +360,11 @@ is an explicit capability result. Start with recovery of an active task across
 connection loss; persistent downloads across process restart are not required
 for the first transfer implementation.
 
-The current participant-held file path uses online holders. A room owner
-may hold a copy as an ordinary sender or recipient. The [hosting design](./server-hosting-plan.md#sending-and-storing-an-attachment)
-covers thumbnail persistence and original-file availability in both channel modes.
-
-| Situation | Result |
-| --- | --- |
-| Original sender leaves; an admitted holder remains online | That holder can supply the file through the room network. |
-| No holder is currently online | Keep its history entry and show that content is currently unavailable. A returning source can serve it again. |
-| Every readable copy has been removed | The bytes are lost until someone supplies the same content again; keep the original message and attachment card. |
-| The room runtime stops | Pause remote room operations and delivery; existing local copies remain readable. |
-| Access is removed or the attachment is withdrawn | Stop authorized delivery. Previously downloaded copies remain with their recipients. |
+The [attachment card contract](./server-hosting-plan.md#what-an-attachment-card-promises)
+owns availability and local-copy actions when holders leave or return. Stopping
+the room runtime pauses remote operations and delivery. Removing access or
+withdrawing an attachment stops authorized delivery. These events do not erase
+recipients' existing local copies.
 
 An active reader can observe the original availability of the attachments in
 view. The room writer answers from its connected holders, returning one
@@ -439,15 +424,12 @@ currently readable selection, retained copy or granted handle. Browser-managed
 storage follows [origin, quota and persistence rules](https://storage.spec.whatwg.org/).
 A session-only source must not be presented as a retained copy.
 
-Conversation messages retain the original attachment descriptor and an optional
-thumbnail. The sender encodes a still frame for PNG, JPEG, WebP and GIF input.
-It fits the longer edge within 1280 pixels and the shared 512 KiB message budget,
-trying smaller dimensions when necessary. Images that cannot produce a distinct
-thumbnail keep their ordinary attachment card.
-
-The room writer saves the thumbnail with the message. Reading history displays
-it even after file holders disconnect. Opening or downloading the original uses
-the local or live holder's verified file, including animation.
+The [attachment contract](./server-hosting-plan.md#sending-and-storing-an-attachment)
+owns thumbnail persistence and limits. The sender encodes a still frame for PNG,
+JPEG, WebP and GIF input, trying smaller dimensions when necessary. Images that
+cannot produce a distinct thumbnail keep their ordinary attachment card. Opening
+or downloading the original uses the local or live holder's verified file,
+including animation.
 
 Conversation operations use a 30-second confirmation deadline, covering upload
 and the room host's response within the bounded image format. Control operations
@@ -547,7 +529,14 @@ The [storage and backup contract](./server-hosting-plan.md#storage-recovery-and-
 | Room copy | Complete confirmed history and reaction counts, with the same choice of local file originals. Room name, icon and connection/voice settings are optional. Import creates a new room owned by the importer under the site's room-creation policy. |
 | Personal record export | Records obtained by that client. The current text export includes the messages loaded on the page. |
 
-The Domain uses SQLite schema 2 with a domain header and one row per retained identity. Native room storage uses SQLite schema 12. Browser room hosting uses IndexedDB schema 10. Opening an older private store reports `unsupported_storage_version` and preserves its contents. Use the build that created it to access the existing history. Domain and room backups use archive version 4 and room copies use version 2. Import checks the format before replacing a room. Deleted rows carry only their room sequence and hashed retry identity, so restore preserves message order and rejects a delayed send after deletion.
+The Domain's SQLite store keeps a header and one row per retained identity.
+Storage schemas and portable archive formats have independent
+[version owners](../standards/versioning.md#give-each-identifier-one-job).
+Opening an unsupported private store reports `unsupported_storage_version` and
+preserves its contents. Use the build that created it to access the existing
+history. Import checks the format before replacing a room. Deleted rows carry
+only their room sequence and hashed retry identity, so restore preserves message
+order and rejects a delayed send after deletion.
 
 A new Native room is initialized and closed in a private staging directory before
 its final database path is published without replacing an existing file. The
@@ -567,9 +556,6 @@ Cancellation requests cooperative exit, and the worker retains its database
 handles and temporary files until it finishes. SQLite write-lock contention
 remains separate from moving the copy off the session's message loop.
 
-Going offline does not delete an owner's saved room. The channel retains its
-recovery registration, and the owner can resume hosting with the same data. Participants'
-reading windows and files are local copies, not additional authoritative histories.
 Site backup does not collect other owners' rooms, and exporting a room does not
 give its owner the site's credential database.
 

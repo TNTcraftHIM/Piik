@@ -58,10 +58,14 @@ reopen the expired directory entry. Removing a bound entry retires it.
 
 ### Reopening a room
 
-A room's saved identity, the URL that reaches the channel, and the browser profile that owns the local copy have distinct lifetimes. The App host uses its local entry and saved data. A Quick Tunnel gives visitors a temporary address for that channel session. Stopping and starting a screen share within the running channel does not itself rotate the tunnel. After its hostname changes, share the current invitation. On the new origin a returning browser can join again, or explicitly restore a suitable identity backup. A valid invite can admit that new identity to a private room. Returning as its former owner or reader requires the original credential. Browser-hosted room data at the previous origin requires a separate move or restore.
-
-On a stable origin, the same browser profile can reuse its saved credential if the backing channel still recognizes it. A stable URL and retained channel data are the deployment choice for repeat guest access. Editing an App bookmark changes the address used for the next visit. It does not discover a replacement address or prove that a new endpoint is the original channel.
-[Piik identity and URL behavior](./channel-storage-and-identity.md#ordinary-urls-and-identity) · [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) · [Browser storage keys](https://storage.spec.whatwg.org/#storage-keys)
+A room's saved identity, invitation address and browser origin have distinct
+lifetimes; the [identity and URL contract](./channel-storage-and-identity.md#ordinary-urls-and-identity)
+owns credential recovery and moving local data. A Quick Tunnel provides a temporary
+channel address. Stopping and starting a screen share within the running channel
+does not rotate it. After its hostname changes, share the current invitation.
+For repeat guest access, deploy a stable URL and retain the channel data. The same
+browser profile can reuse its saved credential while that channel recognizes it.
+[Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) · [Browser storage keys](https://storage.spec.whatwg.org/#storage-keys)
 
 ## Sending and storing an attachment
 
