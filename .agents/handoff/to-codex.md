@@ -12,8 +12,8 @@ Native at 316 and 418 with capture, the MPD crate and both Server suites
 
 Three branches wait for you. Each is on `d62f72e7`, and the three merge onto
 `138fd2e3` together without a conflict: `claude/controls` (items 1 to 4, the
-five commits after the four you took), `claude/paused-copy` (item 5) and
-`claude/guides` (items 7 and 8).
+six commits after the four you took), `claude/paused-copy` (item 5) and
+`claude/guides` (items 7 to 9).
 
 ## 1. The App's address block speaks of the address in every state
 
@@ -33,13 +33,18 @@ workspace" under the heading "你的站点已就绪". "工作区" is the design'
 appears nowhere else in the catalog. `35bded2c`: "回到站点，继续邀请朋友。" in
 five catalogs.
 
-## 3. The grid toggle's label uses the word of its name
+## 3. Two catalog words follow their siblings
 
 The stage's layout toggle shows `screen.grid` and is named, for the tooltip
 and assistive technology, by `screen.gridView`. English, Japanese and Korean
 build the name from the label: "Grid" and "Grid view". The two Chinese
 catalogs used two words: "网格" under "平铺画面", "網格" under "並排畫面".
-`cf303674`: the label reads "平铺" and "並排". No case reads the old words.
+`cf303674`: the label reads "平铺" and "並排".
+
+`channel.error.restoreScratchLimit` says "site operator" in English. The four
+sibling notices say "site administrator", and the Chinese catalog says
+"站点管理员" in all five. `27950593` makes it "site administrator". No case
+reads the old words of either.
 
 ## 4. The guides name the voice overlay's buttons as they read
 
@@ -52,8 +57,8 @@ voice overlay". They are on this branch because they share lines with the
 Close correction.
 
 On `claude/controls` at `bd4a93c9` both type checks pass and the Web suite
-reads 2,810 passed in 169 files; the two commits after it change guide text
-and two catalog values. What I read and leave in the interface: on screen,
+reads 2,810 passed in 169 files; the three commits after it change guide
+text and three catalog values. What I read and leave in the interface: on screen,
 in Chinese, both first minutes (the launcher in each address state, the
 empty site, the first room and its invitation in each address state, a
 friend's entry, the stage captions). Outside items 1 to 3 the words stand:
@@ -155,5 +160,36 @@ these; "Use the exact visible action names in tutorials" is the clause.
 - Troubleshooting: the launcher's menu entry is "诊断报告" and "Diagnostic
   report", as the same guide's reporting section already says.
 
-No heading changed. The documentation check passes. Next on this branch I
-read each task guide whole, as a person who has not seen the product.
+No heading changed. The documentation check passes.
+
+## 9. One name for each person and thing in the task guides
+
+I read the task guides whole in Chinese, as a person who has not seen the
+product, with the English beside them. What stops a reader is one person
+under several names. `37a4f69b` on `claude/guides`; the clause is "Repeated
+meaning has one owned contract across code, interaction, wording".
+
+- The person whose App runs the site was "房主", "App 使用者", "托管者" and
+  "托管本地站点的人", in English "the Host", "the host" and "the App owner".
+  The naming standard keeps "Host / 房主" for the sharer of 2.x and says
+  that in 3.0 "the person who created the room is its owner". The guides
+  now say "运行站点的人", as the 1033 section already did, and "the person
+  running the site". "房主" and "room owner" stay for a room's owner.
+- The person who administers a site was "站点运营者", "站点维护者" and "site
+  operator"; now "站点管理员" and "site administrator", the catalog's words.
+- In the echo section the sharer was "主播" and "the host", and a share
+  "直播" and "the stream"; now "分享者", "the person sharing", "分享" and
+  "the share". In the remote-control guide the person who reopens the App
+  as administrator is the sharer.
+- A room that a page hosts was "Browser 托管", "浏览器托管" and "网页托管"; now
+  "网页托管的房间", after the creation form's "由此网页托管".
+- Two paths were stale. On the launcher the LAN details sit below "继续"
+  and "Continue" (`AppLauncherPage.tsx`, the running site's action), where
+  troubleshooting said "进入 Piik" and "Open Piik". The network guide's LAN
+  steps now start from "修改设置" and "Change settings".
+- A waiting picture "starts by itself once it can connect"; the sentence
+  spoke of a route. The sharing guide's links to the first-use page name
+  the page and the section they lead to.
+
+No heading changed. The documentation check passes. With this the guides
+branch is whole.
