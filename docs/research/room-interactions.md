@@ -279,7 +279,7 @@ native PiP/fullscreen, and returning never restores a grant. The detached
 keyboard can use the always-on-top document window, reusing the chat portal;
 physical key capture and mouse lock stay with the picture.
 
-The [reader guide](../guide/remote-control.md#direct-touch) owns the touch
+The [reader guide](../guide/remote-control.md#control-the-picture-by-touch) owns the touch
 gestures. Pinching magnifies the local picture up to 4×; zoom changes neither
 capture resolution nor the route. Committed text is at
 most 2 KiB of UTF-8 so it fits the existing input queue without a bulk

@@ -3,24 +3,19 @@ layout: page
 pageClass: help-home
 sidebar: false
 search: false
-title: Piik 3.0 test documentation
+title: Piik Help Center
 description: Join a room, share your screen, and fix common problems with Piik.
 ---
 
 <header class="help-hero">
 
-# Piik 3.0 test documentation
+# Piik Help Center
 
 English · [简体中文](./README.zh-CN.md)
 
 Try searching for “can’t join”, “no sound”, or “remote control”.
 
 <HelpSearch />
-
-Start with the 3.0 test App you received or a friend's 3.0 link.
-Public online rooms and published downloads still use 2.x; their
-[stable documentation](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/README.md)
-remains available separately.
 
 </header>
 
@@ -31,11 +26,11 @@ remains available separately.
 ## Start here
 
 - [Join a friend's room](./getting-started.md#join-a-friends-room)<br>
-  Open the 3.0 room invitation and select the picture to watch.
+  Open an invitation in your browser and choose a picture to watch.
 - [Share with Piik App](./getting-started.md#share-with-piik-app)<br>
-  Start your site from the 3.0 App launcher. Create a room and invite your friends.
-- [Use a 3.0 link without installing](./getting-started.md#use-a-30-link-without-installing)<br>
-  Use a friend's 3.0 link to watch, chat, join voice or share from your browser.
+  Open Piik App and share a window or screen with friends.
+- [Invite friends](./getting-started.md#invite-friends)<br>
+  Copy a room link or show a friend the QR code.
 
 </section>
 
@@ -49,11 +44,11 @@ remains available separately.
 
 </header>
 
-- [When video will not connect](./troubleshooting.md#when-video-will-not-connect)
-- [An invitation or password is rejected](./troubleshooting.md#an-invitation-or-password-is-rejected)
-- [Picture blurs, stutters or stops](./troubleshooting.md#picture-blurs-stutters-or-stops)
-- [Picture but no source sound](./troubleshooting.md#picture-but-no-source-sound)
-- [Cannot hear someone speaking](./troubleshooting.md#cannot-hear-someone-speaking)
+- [When video will not connect](./troubleshooting.md#if-you-cant-watch-a-shared-picture)
+- [An invitation or password is rejected](./troubleshooting.md#if-an-invitation-or-password-is-rejected)
+- [Picture blurs, stutters or stops](./troubleshooting.md#if-the-picture-blurs-freezes-or-stops)
+- [Picture but no source sound](./troubleshooting.md#if-the-picture-has-no-sound)
+- [Cannot hear someone speaking](./troubleshooting.md#if-you-cant-hear-someone-speaking)
 
 If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 
@@ -63,10 +58,10 @@ If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 
 ## In the room
 
-- [Sharing and playback](./sharing.md)
-- [Chat, voice and remote control](./room-tools.md)
-- [Room voice](./room-tools.md#room-voice)
-- [Play together](./remote-control.md#play-together)
+- [Share and watch pictures](./sharing.md)
+- [Chat and talk with friends](./room-tools.md)
+- [Room voice](./room-tools.md#join-and-control-room-voice)
+- [Control a friend’s computer and play together](./remote-control.md)
 
 </section>
 
@@ -74,12 +69,9 @@ If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 
 ## Run your own site
 
-- [Run a 3.0 test site](https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/prototype/channel-server/README.md#run)<br>
-  Set up a site for your test group.
-- [Deploy published 2.x](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.md)<br>
-  Try it locally or deploy to a LAN or the internet.
-- [Use frp for a fixed public Piik site address](./frp.md)<br>
-  Forward your site through an existing frp server.
+- [Start a site with App](./getting-started.md#choose-an-app-mode)
+- [Deploy a Piik server](../deployment.md)
+- [Use a fixed public address with frp](./frp.md)
 
 </section>
 

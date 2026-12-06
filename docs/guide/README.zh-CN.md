@@ -3,23 +3,19 @@ layout: page
 pageClass: help-home
 sidebar: false
 search: false
-title: Piik 3.0 内测文档
+title: Piik 帮助中心
 description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常见问题。
 ---
 
 <header class="help-hero">
 
-# Piik 3.0 内测文档
+# Piik 帮助中心
 
 [English](./README.md) · 简体中文
 
 试试搜索「进不去」「没声音」或「远程控制」。
 
 <HelpSearch />
-
-从收到的 3.0 内测 App 或朋友的 3.0 链接开始。
-公开在线版与正式下载仍使用 2.x，对应的
-[正式版文档](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/README.zh-CN.md)可单独查阅。
 
 </header>
 
@@ -30,11 +26,11 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 ## 开始使用
 
 - [加入朋友的房间](./getting-started.zh-CN.md#加入朋友的房间)<br>
-  打开 3.0 房间邀请，再选择要看的画面。
+  在浏览器打开邀请，选择想看的画面。
 - [用 Piik App 分享](./getting-started.zh-CN.md#用-piik-app-分享)<br>
-  从 3.0 App 启动页开站。建好房间后，邀请朋友加入。
-- [免安装使用 3.0 链接](./getting-started.zh-CN.md#免安装使用-30-链接)<br>
-  通过朋友的 3.0 链接观看、聊天、加入语音，或用浏览器分享。
+  打开 Piik App，和朋友分享窗口或屏幕。
+- [邀请朋友](./getting-started.zh-CN.md#邀请朋友)<br>
+  复制房间链接，或让身边的朋友扫描二维码。
 
 </section>
 
@@ -48,11 +44,11 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 
 </header>
 
-- [画面连接不上](./troubleshooting.zh-CN.md#画面连接不上)
-- [邀请或密码被拒绝](./troubleshooting.zh-CN.md#邀请或密码被拒绝)
-- [画面模糊、卡顿或中断](./troubleshooting.zh-CN.md#画面模糊卡顿或中断)
-- [有画面但没有来源声音](./troubleshooting.zh-CN.md#有画面但没有来源声音)
-- [听不到说话声](./troubleshooting.zh-CN.md#听不到说话声)
+- [画面连接不上](./troubleshooting.zh-CN.md#如果看不到分享的画面)
+- [邀请或密码被拒绝](./troubleshooting.zh-CN.md#如果邀请或密码被拒绝)
+- [画面模糊、卡顿或中断](./troubleshooting.zh-CN.md#如果画面模糊卡顿或中断)
+- [有画面但没有来源声音](./troubleshooting.zh-CN.md#如果有画面但没有声音)
+- [听不到说话声](./troubleshooting.zh-CN.md#如果听不到朋友说话)
 
 仍未解决时，请[反馈问题](./troubleshooting.zh-CN.md#反馈问题)。
 
@@ -62,10 +58,10 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 
 ## 房间里可以做什么
 
-- [分享与播放](./sharing.zh-CN.md)
-- [聊天、语音与远程控制](./room-tools.zh-CN.md)
-- [房间语音](./room-tools.zh-CN.md#房间语音)
-- [多人同乐](./remote-control.zh-CN.md#多人同乐)
+- [分享和观看画面](./sharing.zh-CN.md)
+- [和朋友聊天与语音](./room-tools.zh-CN.md)
+- [房间语音](./room-tools.zh-CN.md#加入和控制房间语音)
+- [操作朋友的电脑并一起玩游戏](./remote-control.zh-CN.md)
 
 </section>
 
@@ -73,12 +69,9 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 
 ## 自建和管理站点
 
-- [运行 3.0 测试站点](https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/prototype/channel-server/README.md#run)<br>
-  为朋友搭建 3.0 内测站点。
-- [部署正式版 2.x](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.zh-CN.md)<br>
-  在本机试用，或部署到局域网和公网。
-- [用 frp 给 Piik 设置固定公网地址](./frp.zh-CN.md)<br>
-  通过已有的 frp 节点转发站点。
+- [用 App 开站](./getting-started.zh-CN.md#选择-app-模式)
+- [部署 Piik 服务器](../deployment.zh-CN.md)
+- [用 frp 配置固定公网地址](./frp.zh-CN.md)
 
 </section>
 

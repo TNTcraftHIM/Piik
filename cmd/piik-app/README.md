@@ -26,7 +26,7 @@ system browser. On Windows, run `.\piik-app.exe --browser` to use the browser.
 Piik also uses it if the system WebView is unavailable. If the desktop browser
 does not open, open the **App launcher** address printed in the terminal.
 Keep the App running while using its services.
-For a blocked Mac build, follow the [Mac opening steps](../../docs/guide/troubleshooting.md#macos-blocks-first-launch).
+For a blocked Mac build, follow the [Mac opening steps](../../docs/guide/troubleshooting.md#if-macos-blocks-piik-app).
 
 ## Modes
 
@@ -46,7 +46,7 @@ Use this mode when friends can reach your device on the same LAN or
 If several addresses appear, choose one on the network your friends use.
 
 Friends open the full HTTPS invitation on that address. On their first visit,
-compare the [local certificate fingerprint](../../docs/guide/troubleshooting.md#local-https-certificate-warning)
+compare the [local certificate fingerprint](../../docs/guide/troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning)
 with **Local connection details** below **Continue** in the launcher (or
 **Certificate SHA-256** in a desktop terminal). Send friends the selected site
 address or room link instead of a `localhost` address.
@@ -147,7 +147,7 @@ explains backup scope and restore behavior.
 ## Upgrading
 
 Use the next package supplied for this 3.0 test, including its bundled Web UI.
-If prompted to update, follow the [version troubleshooting guide](../../docs/guide/troubleshooting.md#app-and-page-versions-are-incompatible).
+If prompted to update, follow the [version troubleshooting guide](../../docs/guide/troubleshooting.md#if-the-app-and-page-versions-are-incompatible).
 
 1. Save needed backups, finish transfers and stop personal activities.
 2. Stop App normally. Extract the full desktop update into a new directory, so
@@ -157,7 +157,7 @@ If prompted to update, follow the [version troubleshooting guide](../../docs/gui
    if its address changed.
 
 If App reports `unsupported_storage_version` or `unsupported_domain_checkpoint`,
-follow the [storage-format checks](../../docs/guide/troubleshooting.md#the-beta-app-reports-unsupported_storage_version)
+follow the [storage-format checks](../../docs/guide/troubleshooting.md#the-app-reports-unsupported_storage_version)
 and the instructions supplied with that test package.
 
 The launcher checks published releases and links to their notes. During this
@@ -174,7 +174,7 @@ and file content also need their peer connections.
 
 When chat works but peer transfers do not, compare
 [browser WebRTC settings](../../docs/guide/network.md#browser-webrtc-restrictions).
-For a codec-specific failure, use the [Windows H264 checks](../../docs/guide/troubleshooting.md#h264-sharing-fails-on-windows).
+For a codec-specific failure, use the [Windows H264 checks](../../docs/guide/troubleshooting.md#if-h264-sharing-fails-on-windows).
 
 ### Diagnostics
 

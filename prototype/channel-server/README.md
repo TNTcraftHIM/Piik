@@ -357,7 +357,7 @@ its launcher checkbox clears it, as does revoking its current origin.
 The shared launcher offers **Local network** and **Public address**. Local uses a
 temporary certificate on the selected IPv4 or IPv6 address, including a virtual-LAN
 adapter; its fingerprint is printed locally. Follow the existing
-[LAN HTTPS instructions](../../docs/guide/troubleshooting.md#local-https-certificate-warning) before
+[LAN HTTPS instructions](../../docs/guide/troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning) before
 accepting that certificate on another device. Public address uses Cloudflare Quick
 Tunnel by default. **Public address → Existing address** accepts an HTTPS
 site origin for an already configured reverse proxy, such as frp. Forward that
@@ -476,7 +476,7 @@ query parameter. `PIIK_CHANNEL_APP_WEB_DIR` selects the built frontend and
 
 ## Local OBS input
 
-The [sharing guide](../../docs/guide/sharing.md#share-video-and-audio-from-obs)
+The [sharing guide](../../docs/guide/sharing.md#share-from-obs)
 gives the OBS steps. This input is local to the App's computer and works with
 either Local network or Public address mode. The receiving page, room admission
 and ordinary viewer routes remain the existing owners.
