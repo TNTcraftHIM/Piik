@@ -1825,8 +1825,9 @@ impl Transport {
             let stream = direct
                 .stream_tx_by_mid(mid, (!rid.is_empty()).then(|| Rid::from(rid.as_str())))
                 .context("missing RTP writer")?;
-            // Keep at most one whole AU in this stream's unsent queue.
-            if !can_send || stream.queue_info().is_none_or(|q| q.packet_count() != 0) {
+            // Padding has no media enqueue time and must yield to fresh video.
+            // Keep backpressure for unsent media and actual retransmissions.
+            if !can_send || stream.queue_info().is_none_or(|q| q.first_unsent().is_some()) {
                 out.waiting.insert(rid);
                 return Ok((false, Some(packets)));
             }
@@ -2305,7 +2306,7 @@ impl Engine {
                                         !can_send
                                             || stream
                                                 .queue_info()
-                                                .is_none_or(|queue| queue.packet_count() != 0)
+                                                .is_none_or(|queue| queue.first_unsent().is_some())
                                     })
                             })
                         });

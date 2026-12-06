@@ -32,6 +32,89 @@ fn packet() -> rtp::Packet {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
+    use crate::peer::tests::support::{h264, send as send_packets, video_payloads};
+    let (left, _left_socket) = Runtime::fixed_loopback()?;
+    let (right, _right_socket) = Runtime::fixed_loopback()?;
+    let pair = Uuid::new_v4();
+    let (events, _tx_events) = mpsc::channel(256);
+    let (demand, requested) = watch::channel(BandwidthDemand {
+        minimum_bps: 0,
+        desired_bps: Some(4_000_000),
+    });
+    let (tx, _) = left.add(
+        pair, None, events, Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicU8::new(0)), requested, Arc::new(Notify::new()), &[],
+    ).await?;
+    let (rx, mut events) = add(&right, pair).await?;
+    let result = async {
+        let codec = h264();
+        let id = Uuid::new_v4();
+        let (_, writable, _) = tx.add_output(id, codec.clone(), MediaKind::Video,
+            "padding-admission".into(), vec![String::new()]).await?;
+        let offer = tx.offer().await?.context("missing video offer")?;
+        let answer = rx.accept(offer.kind, offer.sdp.unwrap()).await?.context("missing video answer")?;
+        tx.accept(answer.kind, answer.sdp.unwrap()).await?;
+        tx.confirm(id).await?.flatten().context("video sender not confirmed")?;
+        let packets = |frame, timestamp| -> Result<Vec<rtp::Packet>> {
+            let payloads = video_payloads(&codec, frame, true)?;
+            let last = payloads.len() - 1;
+            Ok(payloads.into_iter().enumerate().map(|(index, payload)| rtp::Packet {
+                header: rtp::header::Header {
+                    version: 2, marker: index == last, sequence_number: index as u16,
+                    timestamp, ..Default::default()
+                }, payload,
+            }).collect())
+        };
+        tokio::time::timeout(Duration::from_secs(5),
+            send_packets(&tx, id, packets(0, 90_000)?, Instant::now(), &writable)).await??;
+        let track = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = events.recv().await {
+                if let Event::Track(_, track) = event { return Ok::<_, anyhow::Error>(track); }
+            }
+            anyhow::bail!("seed media did not arrive")
+        }).await??;
+        receive(&track, 90_000).await?;
+
+        // The existing API asks the SDK to sustain the reported OBS-rate supply.
+        // No fake estimate, private SDK queue mutation, loss or NACK is injected.
+        demand.send(BandwidthDemand { minimum_bps: 8_000_000, desired_bps: Some(8_000_000) })?;
+        let padding_packets = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let padding = tx.call(move |engine| {
+                    engine.drain();
+                    engine.rtc.handle_input(Input::Timeout(Instant::now()))?;
+                    engine.drain();
+                    let mid = engine.outputs[&id].mid.context("missing sender MID")?;
+                    let mut direct = engine.rtc.direct_api();
+                    let stream = direct.stream_tx_by_mid(mid, None).context("missing sender stream")?;
+                    Ok(stream.queue_info().and_then(|queue| {
+                        (queue.packet_count() > 0 && queue.first_unsent().is_none()).then_some(queue.packet_count())
+                    }))
+                }).await?;
+                if let Some(count) = padding { return Ok::<_, anyhow::Error>(count); }
+                tokio::task::yield_now().await;
+            }
+        }).await??;
+        let held = tx.write_au(id, String::new(), codec.clone(), packets(1, 93_000)?, Instant::now(), None).await?;
+        ensure!(held.is_none(), "SDK-only padding blocked the next actual access unit");
+        receive(&track, 93_000).await?;
+        let admitted = tx.call(move |engine| Ok(engine.outputs[&id].video_outputs[""].frames)).await?;
+        ensure!(admitted == 2, "next access unit did not reach the real SDK sender");
+        eprintln!("{}", serde_json::json!({"paddingOnlyPackets":padding_packets,"admittedAccessUnits":admitted,"nextTimestampReceived":true,"decoderClaim":false}));
+        Ok(())
+    }.await;
+    let tx_closed = tx.close().await;
+    let rx_closed = rx.close().await;
+    left.close().await;
+    right.close().await;
+    result?;
+    tx_closed?;
+    rx_closed?;
+    Ok(())
+}
+
 pub async fn run() -> Result<serde_json::Value> {
     // A negotiated sender without any delivered ICE/DTLS packets has no sampled
     // send queue. None must never be interpreted as permission to enqueue AUs.
