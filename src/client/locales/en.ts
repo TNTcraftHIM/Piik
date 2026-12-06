@@ -1470,7 +1470,6 @@ export const en: Record<CopyKey, string> = {
   "connection.topologyUnavailable": "The room path could not be read. This panel will retry while it stays open.",
   "connection.browserMetricsUnavailable": "Some browser measurements could not be read. Available data is shown; this panel will retry while it stays open.",
   "connection.preparingUdp": "Trying a direct connection",
-  "connection.localUdpStatus": "Your App: {status}",
   "connection.udpPrepared": "Direct connection ready",
   "connection.udpSelected": "Connected directly",
   "connection.udpUnsuccessful": "Direct connection did not work",

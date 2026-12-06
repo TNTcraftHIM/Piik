@@ -1468,7 +1468,6 @@ export const zh = {
   "connection.topologyUnavailable": "未能读取房间线路。保持此面板打开会自动重试。",
   "connection.browserMetricsUnavailable": "部分浏览器统计未能读取。已显示可用数据，保持此面板打开会自动重试。",
   "connection.preparingUdp": "正在尝试直连",
-  "connection.localUdpStatus": "本机 App：{status}",
   "connection.udpPrepared": "直连已准备好",
   "connection.udpSelected": "已直连",
   "connection.udpUnsuccessful": "直连未成功",

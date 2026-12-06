@@ -1445,7 +1445,6 @@ export const ko = {
   "connection.topologyUnavailable": "방 경로를 읽지 못했어요. 이 패널을 열어 두면 자동으로 다시 시도해요.",
   "connection.browserMetricsUnavailable": "일부 브라우저 측정값을 읽지 못했어요. 사용 가능한 데이터를 표시하고 있으며, 이 패널을 열어 두면 자동으로 다시 시도해요.",
   "connection.preparingUdp": "직접 연결 시도 중",
-  "connection.localUdpStatus": "내 App: {status}",
   "connection.udpPrepared": "직접 연결 준비됨",
   "connection.udpSelected": "직접 연결됨",
   "connection.udpUnsuccessful": "직접 연결 실패",

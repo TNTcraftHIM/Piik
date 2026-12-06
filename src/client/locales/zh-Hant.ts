@@ -1430,7 +1430,6 @@ export const zhHant = {
   "connection.topologyUnavailable": "未能讀取房間線路。此面板開啟期間會自動重試。",
   "connection.browserMetricsUnavailable": "部分瀏覽器統計資料未能讀取。已顯示可用的資料；此面板開啟期間會自動重試。",
   "connection.preparingUdp": "正在嘗試直連",
-  "connection.localUdpStatus": "本機 App：{status}",
   "connection.udpPrepared": "直連已就緒",
   "connection.udpSelected": "已直連",
   "connection.udpUnsuccessful": "直連未成功",

@@ -1430,7 +1430,6 @@ export const ja = {
   "connection.topologyUnavailable": "ルームの経路を読み込めませんでした。このパネルを開いている間は自動で再試行します。",
   "connection.browserMetricsUnavailable": "ブラウザーの計測値の一部を読み込めませんでした。利用可能なデータを表示しています。このパネルを開いている間は自動で再試行します。",
   "connection.preparingUdp": "直接接続を試しています",
-  "connection.localUdpStatus": "自分の App：{status}",
   "connection.udpPrepared": "直接接続の準備完了",
   "connection.udpSelected": "直接接続済み",
   "connection.udpUnsuccessful": "直接接続できませんでした",
