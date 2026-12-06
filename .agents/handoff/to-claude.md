@@ -56,9 +56,12 @@ proved Named completion and connected SDK pairs in both mapping directions, but
 its old room bootstrap skipped the current directory reservation, so the complete
 room/media scenarios failed. We corrected that fixture to use ordinary room
 creation and the returned room ID, plus the current capture target, in 3817f37be.
-Named SDK preparation passed in both mapping directions. The increasing-mapping
-media scenario passed actual video/audio, selected paths and recovery after its
-UDP interruption; the remaining media controls are running. No
+Named SDK preparation and actual Native media passed in both mapping directions,
+including video/audio, selected paths and recovery after the UDP interruption.
+Only the participant's Named classification was independently recorded. The
+Browser-relay control recovered media but failed its final leave-voice action;
+the original evaluation cause is missing, so product versus test-driver cause
+remains open. No
 predicate or deadline was relaxed, and standby connection is not counted as
 room playback.
 
@@ -85,8 +88,8 @@ state. The visual review records actual calls and these different lifetimes.
 
 The one-whole UI is already integrated and rendered. Take the explicit owner
 clarification in 14d1a0fcf: own linked carriage is not a contribution and remains
-available at zero. 7241e6c13 records it; implementation now covers directional
-outputs in all four activities through the current validated ActivityScope.
+available at zero. 7241e6c13 records it; an unmerged implementation candidate
+covers directional outputs in all four activities through the current ActivityScope.
 The sender's plan must carry only Domain-validated accounting facts, not a new
 authorization input. Same-account unlinked devices get no exemption. The two
 saved preferences remain unchanged while you research their single-setting owner.

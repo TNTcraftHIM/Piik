@@ -447,11 +447,7 @@ impl RoomRuntime {
                                 helper_session_id,
                                 state: if publication.delivery_failed(*session) {
                                     AudienceState::Failed
-                                } else if publication.flows().any(|flow| {
-                                    flow.receiver == *session
-                                        && flow.selected
-                                        && flow.proof == Some(FlowState::Decoded)
-                                }) {
+                                } else if publication.has_decoded_lease(*session) {
                                     AudienceState::Active
                                 } else {
                                     AudienceState::Preparing
@@ -2147,6 +2143,12 @@ mod tests {
             // A can already receive while D has never decoded. The helper
             // must not wait for D's failed Browser relay to become usable.
             if playing {
+                let refused = room.flows().find(|flow| flow.receiver == id(4)).unwrap();
+                room.flow_state(refused.id, refused.receiver, refused.sender,
+                    FlowState::CapacityUnavailable, 0, &BTreeSet::new()).unwrap();
+                room.forwarding_available(refused.sender, Some(crate::forwarding::ForwardingKind::Screen));
+                room.reconcile_with_pairs(&endpoints, 0, &screen_room_pairs());
+                assert!(room.publications[&id(10)].waiting_for_capacity(id(4)));
                 for flow in room
                     .flows()
                     .filter(|flow| flow.receiver != id(4))
@@ -2222,6 +2224,11 @@ mod tests {
             assert!(candidate
                 .values()
                 .all(|new| room.flows().any(|flow| flow.id == new.id && flow.selected)));
+            assert!(!room.publications[&id(10)].waiting_for_capacity(id(4)),
+                "proved shadow adoption supersedes the previous capacity refusal");
+            let audience = room.snapshot(viewer, id(2)).unwrap().publications.into_iter()
+                .find(|p| p.id == id(10)).unwrap().audience;
+            assert!(audience.iter().all(|a| a.state == AudienceState::Active && a.waiting_reason.is_none()));
             assert!(!room.flows().any(|flow| flow.sender == id(2)));
         }
     }
@@ -3802,6 +3809,13 @@ mod tests {
         for (peer, flow) in live {
             assert!(room.flows().any(|f| f.receiver == peer && f.id == flow && f.proof == Some(FlowState::Decoded)));
         }
+        // A repaired generation which never proves playback ends as Failed,
+        // with no reason left over from the sender's earlier capacity refusal.
+        let mut expired = room.clone();
+        let expires = expired.publications[&publication].deadline().unwrap();
+        assert!(expired.expire_media(expires));
+        assert_eq!(audience(&expired).state, AudienceState::Failed);
+        assert_eq!(audience(&expired).waiting_reason, None);
         room.flow_state(retry.flow_id, retry.pair_id, source, FlowState::Decoded, deadline, &BTreeSet::new()).unwrap();
         assert_eq!(audience(&room).state, AudienceState::Active);
         assert_eq!(audience(&room).waiting_reason, None);
@@ -3867,6 +3881,19 @@ mod tests {
                 .collect();
             serde_json::json!(ids)
         };
+        // An explicit failure supersedes a previous capacity refusal for
+        // the whole retried branch, including its still-waiting child.
+        let mut refused = room.clone();
+        refused.flow_state(failed.id, failed.receiver, failed.sender,
+            FlowState::CapacityUnavailable, 0, &BTreeSet::new()).unwrap();
+        refused.forwarding_available(failed.sender, Some(crate::forwarding::ForwardingKind::Screen));
+        refused.reconcile_with_pairs(&endpoints, 0, &pairs);
+        let retry = refused.flows().find(|flow| flow.receiver == id(2)).unwrap();
+        refused.flow_state(retry.id, retry.receiver, retry.sender,
+            FlowState::Failed, 1, &BTreeSet::new()).unwrap();
+        assert_eq!(failures(&refused, id(2)), serde_json::json!([id(10)]));
+        assert_eq!(failures(&refused, id(4)), serde_json::json!([id(10)]));
+        assert_eq!(failures(&refused, id(1)), serde_json::json!([]));
         room.flow_state(
             failed.id,
             failed.receiver,

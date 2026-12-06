@@ -51,6 +51,17 @@ Unknown observations and failed predictions retain ordinary fallback. This keeps
 mapping and filtering separate, as defined by [RFC 4787](https://www.rfc-editor.org/rfc/rfc4787.html#section-4.1)
 and [RFC 5780](https://www.rfc-editor.org/rfc/rfc5780.html#section-4.3).
 
+The named-port implementation was exercised in the owned Linux kernel lab with
+increasing and decreasing mappings. Both controls associated the prepared pair
+with the selected Native media route, actual Browser H264 decoding and Opus
+progress. After an approximately 50-second UDP interruption, the two viewers
+resumed in about 15.6 and 15.3 seconds. These are controlled mapping and recovery
+results, not a public-network success rate. Only the participant's Named
+classification was independently logged; the controls do not prove both sides
+classified themselves as Named. The separate Browser-relay control recovered
+media but failed its final leave-voice step; that unresolved outcome remains in
+[TODO](../todo.md#active-work).
+
 Earlier preparation controls below established these
 separate improvements; they are not measurements of the current named-port plan:
 
