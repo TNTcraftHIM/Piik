@@ -27,9 +27,9 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Automatic capacity and connection-pool growth.** Implement the accepted
   sender-load estimate, real-demand admission while capacity is unknown and
   cross-room ownership. Keep personal per-kind
-  forwarding limits distinct from rate estimates. Settle Auto's startup allowance
-  and waiting rule when no eligible upstream has capacity before wiring the
-  estimate into placement; runtime sampling and local estimation continue.
+  forwarding limits distinct from rate estimates. Wire the accepted initial
+  allowance of two and one-copy decisions into source and relay admission,
+  with alternate upstream selection and automatic recovery from capacity waiting.
   Extend confirmed-pair reuse
   with gradual idle growth; actual business demand and repairs take priority.
   Verify resource cost and retirement rather

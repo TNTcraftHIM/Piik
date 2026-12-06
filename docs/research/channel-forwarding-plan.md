@@ -248,9 +248,20 @@ estimate rather than adding a separate speed test or congestion controller.
 Count each physical transport and outgoing copy at its own level once,
 including the sender's own traffic. Different rooms share the runtime's
 accounting; their estimates are not separate pots of free capacity.
-A real request starts normally when evidence is unknown. An estimate alone
+The accepted screen admission rule starts Auto with two actual outgoing
+copies across the runtime's rooms, including original and relayed screens.
+A further real request compares an active pair's estimated rate minus its
+actual sending rate with the intended copy's observed cost. Other active
+copies are already competing during that observation; their traffic is not
+subtracted again. A positive observation admits one copy, not a batch of
+independent grants spending the same headroom. Native expresses the extra
+demand through its RTC controller; Browser reads its normal controller.
+When a sender cannot admit the copy, the room tries another eligible upstream
+or its forwarding service. If none has room, the watch remains requested and
+connects automatically when capacity becomes available. An estimate alone
 does not retire healthy playback. Explicit user limits retain their immediate
-effect. Past transmitted rate describes work carried, not an upper limit.
+effect. The automatic allowance is live runtime state, never a stored room
+setting. Past transmitted rate describes work carried, not an upper limit.
 A report field is added with the placement or admission decision that consumes it.
 [WebRTC path estimates](https://www.w3.org/TR/webrtc-stats/#dom-rtcicecandidatepairstats-availableoutgoingbitrate)
 
