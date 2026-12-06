@@ -87,7 +87,7 @@ export function ChannelConfirmDialog({ title, question, label, icon, danger, dis
     <div className="c3-settings-panels c3-confirm-dialog">
       <p>{question}</p>
       <div className="c3-form-actions">
-        <ChannelAction icon="x" quiet label={t("room.action.cancel")} disabled={busy} onClick={onClose} />
+        <ChannelAction icon="x" quiet label={t("common.cancel")} disabled={busy} onClick={onClose} />
         <ChannelAction icon={icon} danger={danger} primary={!danger} label={label} disabled={disabled} busy={busy}
           onClick={() => {
             setBusy(true);

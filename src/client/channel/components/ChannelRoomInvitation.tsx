@@ -129,7 +129,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
         : <>
           {invitation.state === "loading" && <p role="status">{t("invite.room.loading")}</p>}
           {invitation.state === "failed" && <><p role="status">{t("invite.room.failed")}</p>
-            <ChannelAction icon="refresh" quiet label={t("room.action.retry")} onClick={() => setRetry(value => value + 1)} /></>}
+            <ChannelAction icon="refresh" quiet label={t("common.retry")} onClick={() => setRetry(value => value + 1)} /></>}
           {invitation.state === "missing" && generate()}
         </>)}
     {invite && <InvitationLink url={invite} label={passwordLink ? t("invite.room.passwordLink")

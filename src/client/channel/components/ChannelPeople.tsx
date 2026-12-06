@@ -53,8 +53,8 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
       {failed && <p role="status">{t("channel.people.loadFailed")}</p>}
       {(failed || directory.next || missingAfterLastPage) && <Btn icon={failed ? "refresh" : "arrowDown"} quiet size="compact" busy={loading}
         disabled={channel.connection !== "connected"}
-        title={{ text: failed ? t("channel.people.retry") : t("channel.people.morePeople") }}
-        cap={{ text: failed ? t("channel.people.retry") : t("channel.people.morePeople") }}
+        title={{ text: failed ? t("common.retry") : t("channel.people.morePeople") }}
+        cap={{ text: failed ? t("common.retry") : t("channel.people.morePeople") }}
         onClick={directory.load} />}
     </div>
   </aside>;

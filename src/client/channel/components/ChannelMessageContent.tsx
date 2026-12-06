@@ -14,7 +14,7 @@ const tags = new Set(["p", "em", "strong", "s", "ul", "ol", "li", "blockquote"])
 
 function CodeBlock({ text }: { text: string }) {
   const { t } = useCopy(), clipboard = useClipboardResult(text);
-  const copied = clipboard.status === "copied" ? t("channel.messageContent.copied") : undefined;
+  const copied = clipboard.status === "copied" ? t("common.copied") : undefined;
   const error = clipboard.status === "failed" ? t("channel.messageContent.copyFailed") : undefined;
   return <div className="c3-code-block">
     <div className="c3-code-actions lr-embedded-actions"><ChannelAction icon={copied ? "check" : "copy"}

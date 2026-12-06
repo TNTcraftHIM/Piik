@@ -77,8 +77,8 @@ export function ChannelMentionSuggestions({ id, users, activeIndex, onActiveInde
       {loading && <p role="status">{t("channel.mentionSuggestions.findingPeople")}</p>}
       {error && <p role="status">{t("channel.mentionSuggestions.loadFailed")}</p>}
       {onMore && !loading && <Btn icon={error ? "refresh" : "arrowDown"} quiet size="compact"
-        title={{ text: error ? t("channel.mentionSuggestions.retry") : t("channel.mentionSuggestions.morePeople") }}
-        cap={{ text: error ? t("channel.mentionSuggestions.retry") : t("channel.mentionSuggestions.morePeople") }} onClick={onMore} />}
+        title={{ text: error ? t("common.retry") : t("channel.mentionSuggestions.morePeople") }}
+        cap={{ text: error ? t("common.retry") : t("channel.mentionSuggestions.morePeople") }} onClick={onMore} />}
     </div>}
   </div>, ownerDocument.body);
 }

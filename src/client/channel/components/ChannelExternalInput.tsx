@@ -15,7 +15,7 @@ export function ConnectionField({ label, value }: { label: string; value: string
     <label htmlFor={id}>{label}</label>
     <div><input id={id} className="c3-input" readOnly value={value} onFocus={event => event.currentTarget.select()} />
       <ChannelAction icon={copy.status === "copied" ? "check" : "copy"} quiet iconOnly textTooltip
-        label={copy.status === "copied" ? t("screen.copied") : t("screen.copyField", { label })} onClick={copy.copy} /></div>
+        label={copy.status === "copied" ? t("common.copied") : t("screen.copyField", { label })} onClick={copy.copy} /></div>
     {copy.status === "failed" && <p role="status">{t("screen.copyManually")}</p>}
   </div>;
 }

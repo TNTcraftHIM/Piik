@@ -213,7 +213,7 @@ it("shows the App access consequences before revoking the selected site", async 
     await clickRevoke();
     expect(page.container.textContent).toContain(copy("client.sites.revokeNote"));
     expect(revocations()).toHaveLength(0);
-    await act(() => page.dispatch("click", page.button("room.action.cancel")));
+    await act(() => page.dispatch("click", page.button("common.cancel")));
     expect(page.container.textContent).not.toContain(copy("client.sites.revokeNote"));
     expect(revocations()).toHaveLength(0);
     await clickRevoke();

@@ -37,7 +37,7 @@ export function ChannelInlineConfirm({ label, accessibleLabel = label, question,
     {open ? <div className="c3-inline-confirm-panel" role="group" aria-labelledby={panelId} aria-describedby={describedBy}>
       <p id={panelId}>{question}</p>
       <div className="c3-form-actions">
-        <Btn icon="x" size="compact" quiet title="room.action.cancel" cap="room.action.cancel" onClick={cancel} />
+        <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" onClick={cancel} />
         <Btn icon="x" size={size} quiet tone="danger" title={{ text: accessibleLabel }} cap={{ text: label }}
           disabled={disabled || busy} onClick={() => {
             container.current?.focus({ preventScroll: true });

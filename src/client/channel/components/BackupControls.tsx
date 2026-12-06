@@ -80,7 +80,7 @@ export function BackupControls({ fileOwner, disabled, busy, onExport, onRestore,
       ? t("channel.backupControls.confirmSiteRestore") : replacing
       ? t("channel.backupControls.confirmRoomReplace")
       : t("channel.backupControls.confirmRoomRestore")}</p>
-      <div className="c3-form-actions"><ChannelAction icon="x" quiet label={t("channel.backupControls.cancel")} disabled={busy || !!active} onClick={() => { setSelection(null); clearError(); }} />
+      <div className="c3-form-actions"><ChannelAction icon="x" quiet label={t("common.cancel")} disabled={busy || !!active} onClick={() => { setSelection(null); clearError(); }} />
         <ChannelAction icon="refresh" danger label={restoreAction} disabled={disabled || busy || !!active} busy={active === "restore"} onClick={() => { perform("restore", () => onRestore(file), result => {
           onRestoreCommitted?.();
           onRestored?.(result);
