@@ -27,7 +27,6 @@ If you have trouble using Piik, try the suggestions below.
 - [Piik App will not open](#if-piik-app-wont-start)
 - [Chat history will not load](#if-chat-or-history-wont-load)
 - [An attachment will not open](#if-an-attachment-wont-open-or-download)
-- [Cannot hear someone speaking](#if-you-cant-hear-someone-speaking)
 - [Playback controls are missing](#if-playback-stops-after-sleep-or-in-fullscreen)
 - [Microphone permission denied](#if-you-cant-use-your-microphone-or-remote-control)
 - [A gamepad does not respond](#if-a-gamepad-doesnt-respond)

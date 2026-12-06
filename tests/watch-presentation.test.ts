@@ -598,7 +598,7 @@ describe("Webpage watch presentation", () => {
       onRoom: vi.fn(), onJoin: vi.fn(), onLeave: vi.fn(), onStop: vi.fn(), onResume: vi.fn(), onPlayback: vi.fn(), onFocusWindow: vi.fn(), onAppWatch: vi.fn() };
     const render = (value: WatchStageSource) => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()], sources: [value], focusedId: null, canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() }));
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() }));
     expect(render(source)).toContain('aria-label="Open webpage and select video"');
     const browser = render({ ...source, browserSource: true });
     expect(browser).toContain('aria-label="Watch"');
@@ -778,7 +778,7 @@ it.each([
       source: { kind: "screen", name: "Owned picture" }, title: null, owned: false, localSource: false,
       subscribed: true, paused, audience: [], stage: { step }, deliveryFailed }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture() {}, async onPause() {}, onStop() {},
-    onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
   expect(html).toContain('data-publication-id="picture"');
   expect(html.includes('data-failed="true"')).toBe(deliveryFailed && !paused);
@@ -794,7 +794,7 @@ it("draws an ended share in the place its picture had", () => {
   const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
     sources: [{ kind: "waiting", id: "picture", userId: "friend", name: "Friend", title: "Owned picture", roomName: "Room", onClose() {} }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, async onPause() {}, onStop() {},
-    onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
   expect(html).toContain(t("en", "screen.namedShareEnded", { name: "Friend", title: "Owned picture" }));
   expect(comicsIn(html)).toBe(1);
@@ -808,7 +808,7 @@ it.each([true, false])("a picture retry is offered only while its room can be re
       source: { kind: "screen", name: "Owned picture" }, title: null, owned: false, localSource: false,
       subscribed: true, paused: false, audience: [], deliveryFailed: true, available }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture() {}, async onPause() {}, onStop() {},
-    onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
   const retry = html.match(new RegExp("<button[^>]*aria-label=\"" + t("en", "screen.retryPicture") + "\"[^>]*>"))?.[0];
   expect(retry).toBeDefined();
@@ -822,7 +822,7 @@ it("offers picture help and stopping, but no retry, while a watched screen waits
       source: { kind: "screen", name: null }, title: null, owned: false, localSource: false,
       subscribed: true, paused: false, audience: [], stage: { step }, deliveryFailed: false }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture() {}, async onPause() {}, onStop() {},
-    onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
   const waiting = render("routing");
   expect(waiting).toContain(t("en", "screen.connectingPicture"));

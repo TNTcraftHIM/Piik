@@ -101,6 +101,35 @@ describe("Viewer local audio", () => {
     } finally { first.dispose(); second.dispose(); await output.choose(""); }
   });
 
+  it("restores both players when an explicitly reselected output succeeds after it went missing", async () => {
+    const devices = new EventTarget();
+    const enumerateDevices = vi.fn(async () => [] as Array<{ deviceId: string; kind: string }>);
+    Object.assign(devices, { enumerateDevices });
+    vi.stubGlobal("navigator", { mediaDevices: devices });
+    vi.resetModules();
+    const { playbackOutput: output } = await import("../src/client/media/playback-output");
+    const { ViewerAudio: Audio } = await import("../src/client/media/viewer-audio");
+    const speakers = () => Object.assign(new PlaybackVideo(), { setSinkId: vi.fn(async () => {}) });
+    const first = speakers(), second = speakers();
+    const firstAudio = new Audio(first as unknown as HTMLMediaElement, vi.fn());
+    const secondAudio = new Audio(second as unknown as HTMLMediaElement, vi.fn());
+    try {
+      await output.choose("headphones");
+      devices.dispatchEvent(new Event("devicechange"));
+      await vi.waitFor(() => expect(output.failed).toBe(true));
+      expect([first.muted, second.muted]).toEqual([true, true]);
+      // Browser authorization/picker can give the device back before another devicechange.
+      enumerateDevices.mockResolvedValueOnce([{ deviceId: "headphones", kind: "audiooutput" }]);
+      await output.choose("headphones");
+      expect(enumerateDevices).toHaveBeenCalledTimes(2);
+      expect(first.setSinkId).toHaveBeenLastCalledWith("headphones");
+      expect(second.setSinkId).toHaveBeenLastCalledWith("headphones");
+      expect(output.selected).toBe("headphones");
+      expect(output.failed).toBe(false);
+      expect([first.muted, second.muted]).toEqual([false, false]);
+    } finally { firstAudio.dispose(); secondAudio.dispose(); await output.choose(""); }
+  });
+
   it("reports the usable voice output independently of local mute and a refused native sink", async () => {
     await playbackOutput.choose("headphones");
     let refused = true;

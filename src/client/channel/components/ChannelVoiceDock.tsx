@@ -7,7 +7,6 @@ import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import type { VoiceRendering } from "../use-voice-playback";
 import { profileAvatar, roomVoicePeople } from "../presentation";
-import { ChannelVoiceSettings } from "./ChannelVoiceSettings";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { createPortal } from "react-dom";
@@ -18,12 +17,14 @@ import { observePopover } from "../../ui/layer-history";
 import { VoiceOverlay } from "./voice-overlay";
 import { useVoiceLevels } from "../../room-voice/use-voice-levels";
 import { resolveVoiceDockControls } from "../voice-dock-controls";
-import { useVoiceShortcuts } from "../use-voice-shortcuts";
+import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import { SPEAKING_LEVEL } from "../../media/voice-gate";
 import { ChannelVoiceRooms, type VoiceRoomDensity } from "./ChannelVoiceRooms";
 
 type VoiceDockProps = {
   channel: ChannelController;
+  shortcuts: ReturnType<typeof useVoiceShortcuts>;
+  onSettings: (trigger: HTMLButtonElement) => void;
   renderingBySpeaker: ReadonlyMap<string, VoiceRendering>;
   onBrowse: (id: string) => void;
   browsingRoomId: string;
@@ -34,7 +35,7 @@ type VoiceDockProps = {
 
 /** One persistent control surface for this endpoint's independently joined rooms. */
 export function ChannelVoiceDock(props: VoiceDockProps) {
-  const { channel, renderingBySpeaker, onBrowse } = props;
+  const { channel, renderingBySpeaker, onBrowse, shortcuts } = props;
   const density = props.density ?? "rows";
   const { t } = useCopy();
   const state = channel.state;
@@ -42,12 +43,8 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
   const pending = channel.pendingVoiceReadmission?.() ?? [];
   const hasRooms = joined.length > 0 || pending.length > 0;
   const overlay = useContext(VoiceOverlay);
-  const shortcutSession = joined.length || channel.voiceMicrophonePending() ? channel.sessionId ?? undefined : undefined;
-  const shortcuts = useVoiceShortcuts(shortcutSession, channel.toggleVoiceShortcut,
-    joined.length && channel.connection === "connected" ? channel.backgroundVoiceShortcuts : undefined,
-    joined.length && channel.voiceTransmission.mode === "push" ? channel.talk : undefined,
-    overlay?.target.ownerDocument);
   const controls = useRef<HTMLDivElement>(null);
+  const settingsId = useId();
   // Joined rooms place the voice settings in their active layout.
   const [toolsHome, setToolsHome] = useState<HTMLElement | null>(null);
   const roomId = activity?.roomId ?? "";
@@ -94,8 +91,6 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
       </div>
     </SurfaceDocument.Provider>, overlay.target);
   const mutedNotice = <MutedTalkNotice anchor={controls} shown={shortcuts.talking && joined.every(value => value.muted)} />;
-  const inputAvailable = channel.connection === "connected" && state.channel.rooms.some(room => room.available
-    && joined.some(value => value.roomId === room.id));
   // The rows, the rail and the bar each give the tools a place, and can replace it while settings are open.
   const renderTools = (settings: ReactNode) => toolsHome && createPortal(
     <SurfaceDocument.Provider value={toolsHome.ownerDocument}><span className="c3-voice-shared-tools">{settings}{overlayTools}</span></SurfaceDocument.Provider>, toolsHome);
@@ -103,8 +98,9 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
     {!pending.includes(props.browsingRoomId) && props.joinRoom && <section className="c3-voice-entry" aria-label={t("channel.previewPage.voiceInThisRoom")}>
       {props.joinRoom}
     </section>}
-    {joined.length > 0 && <ChannelVoiceSettings channel={channel} available={inputAvailable} shortcuts={shortcuts}
-      attached={density !== "rows"} triggerDocument={toolsHome?.ownerDocument} renderTrigger={renderTools} />}
+    {joined.length > 0 && renderTools(<Btn id={settingsId} icon="chevron" title="voice.settings" textTooltip quiet={density === "rows"}
+        size={density === "rows" ? "dense" : "compact"} className={density === "rows" ? undefined : "is-tonal c3-voice-options"}
+        hasPopup="dialog" onClick={event => { if (event) props.onSettings(event.currentTarget); }} />)}
     {hasRooms && <div ref={controls} className="c3-voice-dock-rooms">
       <ChannelVoiceRooms key={density} channel={channel} state={state} joined={joined} pending={pending} browsingRoomId={props.browsingRoomId}
         onBrowse={onBrowse} renderingBySpeaker={renderingBySpeaker} shortcuts={shortcuts}

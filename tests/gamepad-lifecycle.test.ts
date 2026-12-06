@@ -113,6 +113,35 @@ it("releases a grant approved while its only input document is already hidden", 
   } finally { await control.dispose(); }
 });
 
+it("exits game mouse when the Host suspends control while retaining the grant", async () => {
+  const control = remoteControl();
+  const { page, video, hostState, sent } = control;
+  const create = page.createElement.bind(page);
+  vi.spyOn(page, "createElement").mockImplementation(name => Object.assign(create(name), {
+    focus() {}, addEventListener() {}, removeEventListener() {}, getBoundingClientRect: () => ({}),
+  }));
+  const exitPointerLock = vi.fn(() => Object.assign(page, { pointerLockElement: null }));
+  Object.assign(page, { pointerLockElement: null, exitPointerLock });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  Object.assign(video, { parentElement: page.documentElement, style: {} });
+  try {
+    const intent = await control.request();
+    await hostState("active", intent);
+    const surface = page.documentElement.lastChild;
+    expect(surface).not.toBeNull();
+    Object.assign(page, { pointerLockElement: surface });
+    sent.length = 0;
+    await hostState("suspended", intent);
+    expect(exitPointerLock).toHaveBeenCalledOnce();
+    Object.assign(page, { pointerLockElement: surface });
+    page.dispatchEvent(new Event("pointerlockchange"));
+    expect(exitPointerLock).toHaveBeenCalledTimes(2);
+    expect(sent.some(message => message.type === "release")).toBe(false);
+    await hostState("active", intent);
+    expect(page.documentElement.lastChild).toBe(surface);
+  } finally { await control.dispose(); }
+});
+
 it.each(["hidden", "closed"])("keeps control until the last visible input surface is %s", async last => {
   const control = remoteControl();
   const { page, video, grant, sent } = control;

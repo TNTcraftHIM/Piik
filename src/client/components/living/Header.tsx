@@ -127,9 +127,10 @@ function BrowserHelpContent({ active, diagnosticControl }: { active: boolean; di
   </div>;
 }
 
-export function HeaderControls({ diagnosticControl, appControl, personalControls, maintenanceControls }: {
+export function HeaderControls({ diagnosticControl, appControl, personalControls, maintenanceControls, onPersonalSettings }: {
   diagnosticControl?: ReactNode; appControl?: ReactNode; personalControls?: ReactNode;
   maintenanceControls?: (open: boolean, restoreFocus: () => void) => ReactNode;
+  onPersonalSettings?: (trigger: HTMLButtonElement) => void;
 } = {}) {
   const { t } = useCopy();
   const trigger = useRef<HTMLSpanElement>(null), options = useRef<HTMLDivElement>(null);
@@ -149,12 +150,17 @@ export function HeaderControls({ diagnosticControl, appControl, personalControls
         className="lr-header-options lr-anchored-card" onToggle={event => {
           if (event.target === event.currentTarget) setOpen(event.newState === "open");
         }}>
-        <div className="lr-header-settings">
+        {onPersonalSettings ? <Btn icon="sliders" cap={{ text: t("personal.settings") }} title={{ text: t("personal.settings") }}
+          size="compact" quiet hasPopup="dialog" onClick={() => {
+            const button = trigger.current?.querySelector("button");
+            options.current?.hidePopover();
+            if (button) onPersonalSettings(button);
+          }} /> : <div className="lr-header-settings">
           <LanguageControl />
           <Btn icon={dark ? "sun" : "moon"} title={dark ? "theme.light" : "theme.dark"} cap={dark ? "theme.light.short" : "theme.dark.short"}
             size="compact" draw="theme-toggle" hint={dark ? "hint-theme-light" : "hint-theme-dark"} hintPlace="below" hintAlign="end"
             onClick={() => applyTheme(dark ? "light" : "dark")} />
-        </div>
+        </div>}
         {personalControls}
         {maintenanceControls?.(open, () => trigger.current?.querySelector("button")?.focus())}
         <BrowserHelpContent active={open} diagnosticControl={diagnosticControl} />

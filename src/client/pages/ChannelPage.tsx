@@ -1,7 +1,7 @@
 import { memberName } from "../channel/member-name";
 import { canWatchInBrowser, originalWatchURL } from "../channel/watch-embed-source";
 import { roomAvailabilityGroups, useRoomOrder } from "../channel/room-order";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { DiagnosticsButton, HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
@@ -33,10 +33,10 @@ import { ChannelExternalInput } from "../channel/components/ChannelExternalInput
 import { ChannelConversation } from "../channel/components/ChannelConversation";
 import { ChannelJoinVoice } from "../channel/components/ChannelJoinVoice";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
-import { ChannelSoundSettings } from "../channel/components/ChannelSoundSettings";
 import { ChannelPeople } from "../channel/components/ChannelPeople";
 import { ChannelProfileEditor } from "../channel/components/ChannelProfileEditor";
-import { ChannelForwardingSettings } from "../channel/components/ChannelForwardingSettings";
+import { ChannelPersonalSettings, type PersonalSettingsEntry } from "../channel/components/ChannelPersonalSettings";
+import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
 import { ChannelInterfaceMenu, ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, RoomHostingNote, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
 import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
@@ -208,6 +208,18 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const closeRoomSettings = useCallback(() => setManagedRoomId(null), []);
   const previousDrawer = useRef<typeof mobilePane>("room");
   const [toolSurface, setToolSurface] = useState<RoomToolSurface>({ open: false, document: null });
+  const [personalSettings, setPersonalSettings] = useState<PersonalSettingsEntry | null>(null);
+  const soundSettingsId = useId();
+  const closePersonalSettings = useCallback(() => setPersonalSettings(null), []);
+  const openPersonalSettings = (entry: PersonalSettingsEntry) => {
+    if (entry.trigger.ownerDocument !== ownerDocument) {
+      const view = ownerDocument?.defaultView;
+      if (view?.piikNativeWindow === "integrated" && view.ipc) view.ipc.postMessage(JSON.stringify({ kind: "present" }));
+      else view?.focus();
+    }
+    setPersonalSettings(entry);
+  };
+  const voiceShortcuts = useChannelVoiceShortcuts(channel, toolSurface.open ? toolSurface.document ?? undefined : undefined);
   useLayoutEffect(() => { setToolSurface({ open: false, document: null }); }, [state?.channel.id, sessionId]);
   const couchSlot = useRef<HTMLDivElement>(null), conversationSlot = useRef<HTMLDivElement>(null), voiceSlot = useRef<HTMLDivElement>(null);
   const [sourceView, setView] = useState<{
@@ -670,7 +682,6 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     ? t("channel.previewPage.connecting") : connection === "reconnecting" ? t("channel.previewPage.reconnecting") : t("channel.previewPage.disconnected");
 
   const personalControls = <>
-    <ChannelForwardingSettings channel={channel} />
     {previewOptions}
   </>;
   const chatToggle = state && !overview && !roomToolOpen && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" title="conversation.chat" size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
@@ -753,7 +764,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         siteId={state?.channel.id} askUnnamedMemberName={state?.channel.askUnnamedMemberName ?? false}
         userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} connection={connection} profileReady={channel.profiles.has(self.id)}
         busy={busy("profile")} onSave={channel.updateProfile} />
-      <ChannelSoundSettings channel={channel} />
+      <Btn id={soundSettingsId} icon="speaker" title="sound.settings" textTooltip quiet size="dense" hasPopup="dialog"
+        onClick={event => { if (event) openPersonalSettings({ section: "audio", trigger: event.currentTarget }); }} />
     </div>;
   const identityOnly = minimal && overview && !hasVoiceIntent;
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>
@@ -766,6 +778,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     {!bar && identity}
   </div>;
   return <div className="lr-app c3-app c3-living-app-frame">
+    {personalSettings && <ChannelPersonalSettings channel={channel} layout={layout} onLayout={onLayoutChange}
+      shortcuts={voiceShortcuts} entry={personalSettings} onClose={closePersonalSettings} />}
     {stageWatches.map(activity => {
       const media = channel.watchEmbedPreparation(activity.id);
       if (!media) return null;
@@ -843,6 +857,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         {roomHeading}
         <div className="lr-top c3-global-tools">
           <HeaderControls appControl={appControl} personalControls={personalControls}
+            onPersonalSettings={trigger => openPersonalSettings({ section: "interface", trigger })}
             diagnosticControl={<DiagnosticsButton appPort={channel.appPort ?? lastAppPort} size="compact" quiet />}
             maintenanceControls={(open, restoreFocus) => <ChannelHostMediaCleanup channel={channel} moreOpen={open} restoreFocus={restoreFocus} />} />
         </div>
@@ -989,7 +1004,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 disabled={!connected} onClick={event => { stageShareButton.current = event?.currentTarget ?? null; setPickerRoom(roomId); }} />
             </div></StageTv>
           </div>}
-          <ChannelStage companion={visibleCompanion} layoutHome={!phone ? stageLayoutHome : undefined} theaterMode={theaterMode} buffering={{ target: channel.screenBufferTargetMs, status: channel.screenBufferStatus, onChange: channel.setScreenBufferTarget }} sources={[...[...activeScreens, ...availableScreens].map(publication => ({
+          <ChannelStage companion={visibleCompanion} layoutHome={!phone ? stageLayoutHome : undefined} theaterMode={theaterMode}
+            onPlaybackSettings={trigger => openPersonalSettings({ section: "playback", trigger })} sources={[...[...activeScreens, ...availableScreens].map(publication => ({
             kind: "screen" as const, id: publication.id, roomId: publication.roomId, predecessor: publication.predecessor, pictureAdmitted: rooms.some(room => room.id === publication.roomId && can(room, "read")), userId: publication.userId, name: nameOfUser(publication.userId),
             hidden: !displayedSources.has(publication.id),
             source: publication.source, title: screenTitleFor(publication.id) ?? publication.title,
@@ -1077,6 +1093,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             interaction={channel.interactionsByRoom.get(roomId) ?? null}
             onSend={channel.sendMessage} onDiscardSend={channel.discardMessageRetry} floating={roomToolOpen} hidden={conversationHidden} /></>}
           voice={(!overview || hasVoiceIntent) && <ChannelVoiceDock density={bar ? "bar" : roomListCompact ? "rail" : "rows"} directRoomId={voiceFocus} channel={channel} browsingRoomId={roomId}
+            shortcuts={voiceShortcuts} onSettings={trigger => openPersonalSettings({ section: "audio", microphone: true, trigger })}
             joinRoom={joinVoice && <>{!bar && <div><small>{t("channel.previewPage.currentRoom")}</small><strong>{room?.name}</strong></div>}{joinVoice}</>}
             renderingBySpeaker={renderingBySpeaker} onBrowse={id => { setVoiceFocus(id); openRoomChat(id); }} />} />
         <div ref={couchSlot} className="c3-room-slot" />

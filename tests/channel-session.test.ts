@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { observeChannelInputFrame } from "../src/client/channel/components/ChannelMedia";
 import { mountReactDOM } from "./fixtures/react-dom";
 import { ChannelVoiceDock } from "../src/client/channel/components/ChannelVoiceDock";
+import { useChannelVoiceShortcuts } from "../src/client/channel/use-voice-shortcuts";
 import { channelConnectionGraph } from "../src/client/channel/components/channel-connection-data";
 import { sourceActionKey, WatchAddInterrupted, type ChannelController, type SourceTarget } from "../src/client/channel/types";
 import { en } from "../src/client/locales/en";
@@ -3281,7 +3282,9 @@ test("focused voice dock mutes the first join while microphone permission is pen
   function Dock() {
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const channel = { ...snapshot, voiceMicrophonePending: session.voiceMicrophonePending, toggleVoiceShortcut: session.toggleVoiceShortcut };
-    return createElement(ChannelVoiceDock, { channel: channel as ChannelController,
+    const shortcuts = useChannelVoiceShortcuts(channel as ChannelController);
+    return createElement(ChannelVoiceDock, { channel: channel as ChannelController, shortcuts,
+      onSettings: () => {},
       browsingRoomId: "first", renderingBySpeaker: new Map(), onBrowse: () => {} });
   }
   const press = () => {

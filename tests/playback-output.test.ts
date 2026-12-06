@@ -272,3 +272,28 @@ it("applies system default before a returning element plays on its retained devi
     expect(element.sinkId).toBe("");
   } finally { returning(); }
 });
+
+it("keeps a failed same-device availability check actionable and recovers on explicit retry", async () => {
+  const devices = new EventTarget();
+  let available = false;
+  const enumerateDevices = vi.fn(async () => available ? [{ deviceId: "headphones", kind: "audiooutput" }] : []);
+  Object.assign(devices, { enumerateDevices });
+  vi.stubGlobal("navigator", { mediaDevices: devices });
+  vi.resetModules();
+  const { playbackOutput: output } = await import("../src/client/media/playback-output");
+  const element = { setSinkId: vi.fn(async () => {}) } as unknown as HTMLMediaElement;
+  const stop = output.attach(element);
+  try {
+    await output.choose("headphones");
+    devices.dispatchEvent(new Event("devicechange"));
+    await vi.waitFor(() => expect(output.failedFor(element)).toBe(true));
+    enumerateDevices.mockRejectedValueOnce(new Error("output_list_unavailable"));
+    await expect(output.choose("headphones")).rejects.toThrow("output_list_unavailable");
+    expect(output.selected).toBe("headphones");
+    expect(output.failedFor(element)).toBe(true);
+    available = true;
+    await output.choose("headphones");
+    expect(output.failed).toBe(false);
+    expect(output.failedFor(element)).toBe(false);
+  } finally { stop(); await output.choose(""); vi.unstubAllGlobals(); }
+});

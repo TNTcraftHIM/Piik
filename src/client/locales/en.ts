@@ -2,6 +2,18 @@ import type { CopyKey, PlayfulCatalog } from "./zh";
 
 // English stays complete against the canonical Chinese key set.
 export const en: Record<CopyKey, string> = {
+  "personal.settings": "Personal settings",
+  "personal.interface": "Appearance",
+  "personal.audio": "Audio & voice",
+  "personal.playback": "Playback & connections",
+  "personal.theme": "Theme",
+  "personal.layout": "Room view",
+  "personal.layoutHint": "Full keeps chat close. Minimal puts the picture first.",
+  "personal.voiceHint": "Adjust your microphone and listening volume.",
+  "personal.outputHint": "Choose where this page plays sound.",
+  "personal.openPlayback": "Playback & connection settings",
+  "personal.webForwardingScope": "For your webpage identity at {site}.",
+  "personal.appForwardingScope": "For the connected App, saved with its current hosting data.",
   "waitingGame.play": "Play while waiting",
   "waitingGame.jump": "Tap or press Space to jump",
   "waitingGame.score": "Cleared {count}",

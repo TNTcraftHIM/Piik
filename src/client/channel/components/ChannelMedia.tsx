@@ -10,7 +10,7 @@ import { Comic, type ComicKind } from "../../components/living/Comic";
 import { PlaybackControlsReveal } from "../../components/living/PlaybackControlsReveal";
 import { PlaybackPictureButton, PlaybackWindowControls } from "../../components/living/PlaybackWindowControls";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
-import { PlaybackSettings, PlaybackSettingsHeading, type PlaybackSettingsProps } from "../../components/living/PlaybackSettings";
+import { PlaybackSettings, PlaybackSettingsHeading } from "../../components/living/PlaybackSettings";
 import { RoomChatOverlay, RoomChatOverlaySettings, RoomChatToggle } from "../../components/living/RoomChatOverlay";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
 import { debugEvent } from "../../lib/debug";
@@ -516,7 +516,7 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   return <span key={stage.step} className="c3-screen-stage-caption">{label}{stage.udpPreparation && <><br /><small>{t(udpPreparationCopy[stage.udpPreparation])}</small></>}{slow && !stage.udpPreparation && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
 }
 
-export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, waitingGame = false, waitActions, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, buffering, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {
+export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, waitingGame = false, waitActions, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, onPlaybackSettings, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {
   /** The selected stream; a remote picture may have only an unselected candidate for a moment. */
   stream?: MediaStream; owned: boolean; localSource: boolean; label: string; inputs?: readonly ChannelScreenInput[];
   presentation?: "full" | "thumbnail" | "background"; sourcePaused?: boolean; stage?: ScreenStageStatus;
@@ -525,7 +525,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   /** What the person can do about that wait, set with its words. */
   waitActions?: ReactNode;
   input?: InputTransport;
-  buffering?: PlaybackSettingsProps["buffering"];
+  onPlaybackSettings(trigger: HTMLButtonElement): void;
   onRetryPicture?(): void; retryAvailable?: boolean;
   /** The last watch or retry failure of this picture; a composited picture ends it. */
   failure?: string; clearFailure?(): void;
@@ -796,7 +796,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
               output.current?.setLevel(level); output.current?.setMuted(false);
             }} />
         </div>}
-        {pictureOpen && <PlaybackSettings buffering={!owned && !localSource ? buffering : undefined}
+        {pictureOpen && <PlaybackSettings
           windowControls={<div className="c3-watch-settings-window">
             <PlaybackWindowControls {...windowControls} group={thumbnail ? "all" : "display"} />
           </div>} picture={{ pictureFit, pictureRotation,
@@ -810,6 +810,12 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
           title="screen.retryPicture" cap="screen.retryPicture" disabled={!retryAvailable} onClick={() => {
             picturePanel.current?.hidePopover(); pictureTrigger.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); onRetryPicture();
           }} /> : null} />}
+        {pictureOpen && !owned && !localSource && <Btn icon="clock" quiet size="dense"
+          title="personal.openPlayback" cap="personal.openPlayback" hasPopup="dialog" onClick={() => {
+            picturePanel.current?.hidePopover();
+            const trigger = pictureTrigger.current?.querySelector<HTMLButtonElement>("button");
+            if (trigger) onPlaybackSettings(trigger);
+          }} />}
       </div>
       <PlaybackPictureButton {...windowControls} />
       {!thumbnail && <span className="c3-watch-wide-windows">

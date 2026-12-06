@@ -387,7 +387,7 @@ export class WatchPlayer {
       this.blockedReason = null; this.changed();
     }
     // An iframe can report a shared seek one observation after dispatch.
-    if (!force && displaced && (localSeek || movedLocally && (bothPaused || previous.readyState >= HAVE_FUTURE_DATA))) {
+    if (!force && displaced && (localSeek || !resumed && movedLocally && (bothPaused || previous.readyState >= HAVE_FUTURE_DATA))) {
       this.blockedReason = "local-seek"; this.changed();
     }
     const followPosition = explicit || this.blockedReason !== "local-seek";

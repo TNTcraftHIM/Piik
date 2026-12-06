@@ -12,6 +12,9 @@ import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitati
 import { ChannelShareControl, WatchSourceDialog } from "../channel/components/ChannelShareControl";
 import { useSettingsAction } from "../ui/use-settings-action";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
+import { ChannelVoiceSettingsForm } from "../channel/components/ChannelVoiceSettings";
+import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
+import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
 import { snapshotSchema, viewSourceKey, type ChannelMessage, type ChannelSnapshot, type ChannelTopology, type ChannelUser, type DomainSettings, type ProfileUpdate, type RoomSettings, type SourceReactionSnapshot } from "../channel/protocol";
 import { messageRemoved, type ChannelController } from "../channel/types";
 import { ChannelAttachments } from "../channel/attachments";
@@ -288,12 +291,15 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
 
 /** Guide images use these production controls with local sample props. */
 export function ChannelGuidePreview({ shareVariant }: { shareVariant?: ComponentProps<typeof ChannelShareControl>["variant"] }) {
-  const { lang } = useCopy(), zh = lang === "zh";
+  const { lang, t } = useCopy(), zh = lang === "zh";
   const voiceView = new URLSearchParams(location.search).get("voice");
   const voiceRooms = voiceView === "rooms" || voiceView === "rail";
   const { channel, roomName, notice, received, onSend } = useChannelGuideSample({
     multiRoom: voiceRooms, multiVoice: voiceRooms, showSampleAttachment: true,
   });
+  const shortcuts = useChannelVoiceShortcuts(channel);
+  const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false);
+  const voiceSettings = useSettingsAction(voiceSettingsOpen);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [watchTarget, setWatchTarget] = useState<import("../channel/types").SourceTarget>();
   const shareStart = useSettingsAction();
@@ -349,10 +355,17 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
         history={{ hasMore: false, atLatest: true }} loadingHistory={false} onHistory={async () => {}} onLatest={async () => {}}
         interaction={channel.interactionsByRoom.get("friday") ?? null} onSend={onSend}
         onEditMessage={(id, message, text, mentions) => channel.editMessage(id, message.seq, message.id, text, mentions)} />
-      <ChannelVoiceDock channel={channel} browsingRoomId="friday"
+      <ChannelVoiceDock channel={channel} shortcuts={shortcuts} browsingRoomId="friday"
+        onSettings={() => setVoiceSettingsOpen(true)}
         renderingBySpeaker={new Map()} density={voiceView === "rail" ? "rail" : "rows"} onBrowse={received} />
       </div>
     </div>
+    {voiceSettingsOpen && <ChannelSettingsDialog title={t("voice.settings")} compact dismissOnBackdrop
+      error={voiceSettings.error} onClose={() => setVoiceSettingsOpen(false)}>
+      <div className="c3-settings-panels c3-audio-settings">
+        <ChannelVoiceSettingsForm channel={channel} available shortcuts={shortcuts} run={voiceSettings.run} />
+      </div>
+    </ChannelSettingsDialog>}
     {settingsOpen && <ChannelRoomSettingsDialog channel={channel} room={state.channel.rooms[0]} onClose={() => setSettingsOpen(false)}
       deleteError={roomRemoval.error} onDelete={deleteData => roomRemoval.run(async signal => {
         const result = await channel.deleteRoom("friday", deleteData, signal);

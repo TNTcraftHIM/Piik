@@ -248,6 +248,33 @@ test("a start waits until the media may play, plays once, and a closed player st
   expect(closed.patch).not.toHaveBeenCalled();
 });
 
+test("a delayed iframe observation after waiting catches up without mistaking a frozen clock for a scrub", async () => {
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  let emit!: (event: WatchMediaEvent) => void;
+  const state: WatchMediaState = { position: 10, paused: false, rate: 1, duration: 60, readyState: 3, buffered: null, ended: false };
+  const patch = vi.fn(async (value: object) => { Object.assign(state, value); });
+  const viewer = new WatchPlayer("room", false, {
+    read: async () => ({ ...state }), patch, ready: async () => {}, close() {},
+    listen: callback => { emit = callback; return () => {}; }, seekEvents: false, seekTolerance: 2,
+  }, vi.fn());
+  try {
+    viewer.calibrate(0, 0, 0);
+    viewer.update({ timeline: "media", position: 10, paused: false, rate: 1, anchorTime: 0 });
+    await viewer.ready();
+    // The event survives an unavailable JS turn; the subsequent read sees playback already resumed.
+    now = 5000;
+    emit("waiting"); emit("playing");
+    await viewer.serialize(async () => {});
+    expect(viewer.blockedReason).toBeNull();
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ position: 15 });
+    now = 6000; state.position = 16;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(patch).toHaveBeenCalledTimes(1);
+  } finally { viewer.close(); }
+});
+
 test("a local iframe scrub offers explicit resynchronization without periodic seek fights", async () => {
   vi.useFakeTimers();let now=0;vi.spyOn(performance,'now').mockImplementation(()=>now);
   const state:WatchMediaState={position:10,paused:true,rate:1,duration:120,readyState:2,buffered:null,ended:false};

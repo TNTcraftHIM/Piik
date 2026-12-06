@@ -1,0 +1,18 @@
+.c3-personal-settings { width: min(760px, calc(100vw - 24px)); }
+.c3-personal-settings-panels { padding-block-start: 4px; }
+.c3-personal-settings-panels > [role="tabpanel"] { gap: 0; }
+.c3-personal-settings-panels > [role="tabpanel"] > section { display: grid; gap: 12px; padding-block: 18px; }
+.c3-personal-settings-panels > [role="tabpanel"] > section + section { border-block-start: 1px solid var(--line); }
+.c3-personal-settings-panels > [role="tabpanel"] > section:first-child { padding-block-start: 8px; }
+.c3-personal-setting-row { grid-template-columns: minmax(0, 1fr) max-content; align-items: center; }
+.c3-personal-setting-row > .lr-toggle { min-inline-size: 220px; }
+.c3-personal-settings .c3-personal-voice { border-block-start: 1px solid var(--line); padding-block-start: 18px; }
+.c3-personal-settings .c3-audio-settings { gap: 18px; }
+.c3-personal-settings .c3-personal-voice > section + section { padding-block-start: 18px; }
+.c3-personal-settings .c3-voice-mode > .lr-toggle { max-inline-size: none; }
+.c3-personal-settings .lr-viewer-settings { padding: 0; background: transparent; border: 0; box-shadow: none; }
+.c3-personal-settings .c3-forwarding-form { display: grid; gap: 14px; }
+@media (max-width: 520px) {
+  .c3-personal-setting-row { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .c3-personal-setting-row > .lr-toggle { inline-size: 100%; min-inline-size: 0; }
+}

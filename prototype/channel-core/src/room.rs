@@ -127,7 +127,6 @@ pub struct RoomRecipient {
     pub helper_session_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "read_handoffs")]
     pub handoffs: Vec<SourceHandoff>,
-    pub screen_helpers: BTreeMap<Uuid, Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transit_endpoint: Option<crate::host::ServiceEndpoint>,
     pub watch_subscriptions: Vec<crate::wire::WatchSubscription>,
@@ -146,6 +145,10 @@ pub struct RoomRecipient {
 }
 
 impl RoomRecipient {
+    pub(crate) fn screen_helper(&self, publication: Uuid, kind: Kind) -> Option<Uuid> {
+        self.helper_session_id.filter(|_| kind == Kind::Screen && self.subscriptions.contains(&publication))
+    }
+
     pub fn reads(&self) -> bool {
         self.can.contains(&Permission::Read)
     }
@@ -328,14 +331,6 @@ impl RoomRuntime {
         Some(RoomRecipient {
             helper_session_id: authorized.then(|| self.helpers.get(&session).copied()).flatten(),
             handoffs: self.activity.get(&session).filter(|_| authorized).map(|a| a.handoffs.clone()).unwrap_or_default(),
-            screen_helpers: self
-                .activity
-                .get(&session)
-                .filter(|_| authorized)
-                .into_iter()
-                .flat_map(|activity| &activity.watching)
-                .filter_map(|id| self.helpers.get(&session).map(|endpoint| (*id, *endpoint)))
-                .collect(),
             transit_endpoint,
             watch_subscriptions: self
                 .activity
@@ -2377,7 +2372,11 @@ mod tests {
         let pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (3, 5), (2, 5)]);
         room.reconcile_with_pairs(&endpoints, 1, &pairs);
         assert_eq!(room.helpers.get(&id(2)), Some(&id(5)));
-        assert_eq!(room.projection(&endpoints, id(1)).views[&id(2)].screen_helpers.get(&id(10)), Some(&id(5)));
+        let recipient = &room.projection(&endpoints, id(1)).views[&id(2)];
+        assert_eq!(recipient.screen_helper(id(10), Kind::Screen), Some(id(5)));
+        assert_eq!(recipient.screen_helper(id(10), Kind::Voice), None);
+        assert_eq!(recipient.screen_helper(id(99), Kind::Screen), None);
+        assert!(serde_json::to_value(recipient).unwrap().get("screenHelpers").is_none());
         assert!(!room.voice_joined(id(5)));
         assert!(!room.reading(id(5)));
         endpoints.get_mut(&id(2)).unwrap().helper_session_id = None;

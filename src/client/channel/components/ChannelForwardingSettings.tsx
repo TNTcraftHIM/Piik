@@ -1,6 +1,5 @@
 import { useEffect, useId, useState } from "react";
 import { useCopy } from "../../ui/copy";
-import { Glyph } from "../../ui/icons";
 import { U32_MAX } from "../../../shared/core-limits";
 import { NumberControl } from "../../components/living/NumberControl";
 import type { NativeRelayCapacity } from "../app-link";
@@ -36,34 +35,36 @@ export function ForwardingLimit({ name, label, value, min = 0, roomDefault, disa
   </NumberControl>;
 }
 
-export function ChannelForwardingSettings({ channel }: { channel: ChannelController }) {
+export function ChannelForwardingSettingsForm({ channel }: { channel: ChannelController }) {
   const { t } = useCopy();
-  const [open, setOpen] = useState(false);
   const [app, setApp] = useState<NativeRelayCapacity | null>(null);
   const [failed, setFailed] = useState(false);
-  const { error, run } = useSettingsAction(open);
+  const { error, run } = useSettingsAction(true, channel.sessionId);
   const read = channel.appRelayCapacity;
   const siteConnected = channel.connection === "connected";
   useEffect(() => {
     setApp(null);
     setFailed(false);
-    if (!open || !channel.appConnected) return;
+    if (!channel.appConnected) return;
     const lifetime = new AbortController();
     void read(lifetime.signal).then(value => { if (!lifetime.signal.aborted) setApp(value); },
       () => { if (!lifetime.signal.aborted) setFailed(true); });
     return () => lifetime.abort();
-  }, [open, siteConnected, channel.appConnected, channel.sessionId, read]);
+  }, [siteConnected, channel.appConnected, channel.sessionId, read]);
   if (!channel.self) return null;
-  return <details className="c3-forwarding-settings" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="lr-btn is-compact is-quiet"><Glyph name="chevron" size={16} /><span className="lr-cap">{t("channel.forwarding.title")}</span></summary>
+  return <div className="c3-forwarding-settings c3-forwarding-form">
     <p>{t("channel.forwarding.note")}</p>
-    <ForwardingLimit name="browser-forwarding-limit" label={t("room.relay.webpage")}
+    <section aria-label={t("room.relay.webpage")}><ForwardingLimit name="browser-forwarding-limit" label={t("room.relay.webpage")}
       value={channel.forwardingLimit === -1 ? null : channel.forwardingLimit}
       onChange={value => channel.setForwardingLimit(value ?? -1)} />
-    {channel.appConnected && (app ? <ForwardingLimit name="app-forwarding-limit" label={t("room.relay.app")} value={app.relayOverride}
+      <p>{t("personal.webForwardingScope", { site: channel.state?.channel.name ?? "Piik" })}</p>
+    </section>
+    {channel.appConnected && <section aria-label={t("room.relay.app")}>{app ? <ForwardingLimit name="app-forwarding-limit" label={t("room.relay.app")} value={app.relayOverride}
       disabled={channel.pending.has("app-relay")} onChange={value => {
         void run(() => channel.setAppRelayOverride(app, value), setApp);
-      }} /> : <p role="status">{t(failed ? "room.relay.appUnavailable" : "common.loading")}</p>)}
+      }} /> : <p role="status">{t(failed ? "room.relay.appUnavailable" : "common.loading")}</p>}
+      <p>{t("personal.appForwardingScope")}</p>
+    </section>}
     <ChannelSettingsError error={error} />
-  </details>;
+  </div>;
 }
