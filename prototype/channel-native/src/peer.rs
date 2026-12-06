@@ -1536,8 +1536,7 @@ impl Driver {
             if window.from < reference.started_at {
                 return None;
             }
-            if !rates.outputs.get(&reference.flow).is_some_and(|bps| *bps > 0)
-            {
+            if !sample.observed_video.contains(&reference.output) {
                 return Some(None);
             }
             let snapshot = self.snapshot.borrow();
@@ -1548,14 +1547,8 @@ impl Driver {
             {
                 return Some(None);
             }
-            if pending.previous_flow_id.is_some_and(|flow| {
-                snapshot.pairs.iter().any(|pair| pair.outgoing.iter().any(|out| out.id == flow))
-                    && !rates.outputs.get(&flow).is_some_and(|bps| *bps > 0)
-            }) {
-                return Some(None);
-            }
             return Some(rates.screen_copy_fits(
-                snapshot, pending.publication_id, reference.pair,
+                snapshot, pending, reference.pair,
             ));
         }
         let snapshot = self.snapshot.borrow();
@@ -1576,14 +1569,16 @@ impl Driver {
         self.pairs.iter()
             .filter_map(|(&id, pair)| {
                 let sample = samples.get(&id)?;
-                let sent = sample.path.sent_bps.filter(|bps| *bps > 0)?;
+                let sent = sample.path.sent_bps?;
+                sample.path.available_bps?;
                 let extra_bps = rates.screen_copy_cost(snapshot, publication, id)?;
                 let (preferred, bps, flow, output) = pair.plan.outgoing.iter()
                     .filter(|flow| flow.selected && !flow.presentation)
                     .filter_map(|flow| {
-                        let bps = *rates.outputs.get(&flow.id)?;
+                        let bps = rates.outputs.get(&flow.id).copied().unwrap_or(0);
                         let output = pair.outputs.get(&(flow.id, MediaKind::Video))?.id;
-                        (bps > 0).then_some((flow.publication_id == publication, bps, flow.id, output))
+                        sample.observed_video.contains(&output)
+                            .then_some((flow.publication_id == publication, bps, flow.id, output))
                     })
                     .max()?;
                 Some(((preferred, bps, sent, id), ScreenCopyReference {
@@ -1612,6 +1607,11 @@ impl Driver {
                 if publication.paused {
                     continue;
                 }
+                if pair.outputs.get(&(flow.id, MediaKind::Video))
+                    .is_some_and(|output| measured.observed_video.contains(&output.id))
+                {
+                    rates.sent_outputs.insert(flow.id);
+                }
                 let sources: Vec<_> = self.sources.values()
                     .filter(|source| source.matches(flow, source.kind))
                     .collect();
@@ -1621,7 +1621,12 @@ impl Driver {
                 let total = sources.into_iter().try_fold(0u64, |sum, source| {
                     let output = pair.outputs.get(&(flow.id, source.kind))
                         .filter(|out| out.source == source.id)?;
-                    Some(sum.saturating_add(*measured.outputs.get(&output.id)?))
+                    let bps = *measured.outputs.get(&output.id)?;
+                    // Audio alone does not price a static video copy.
+                    if publication.kind == Kind::Screen && source.kind == MediaKind::Video && bps == 0 {
+                        return None;
+                    }
+                    Some(sum.saturating_add(bps))
                 });
                 if let Some(total) = total {
                     rates.outputs.insert(flow.id, total);
@@ -1649,16 +1654,22 @@ impl Driver {
             if !sources.iter().any(|source| establishes_flow(publication.kind, source.kind)) {
                 continue;
             }
+            let mut video_bps = 0;
             let total = sources.into_iter().try_fold(0u64, |sum, source| {
                 let cost = if source.video().is_some() {
                     source.video_supply(|_| true).payload_bitrate(now)
                 } else {
                     self.relay.payload_bitrate(source.id, now)
                 }?;
+                if source.kind == MediaKind::Video {
+                    video_bps = cost;
+                }
                 Some(sum.saturating_add(cost))
             });
-            if let Some(total) = total.filter(|total| *total > 0) {
-                rates.copy_costs.insert(publication.id, total);
+            let cost = total.filter(|_| video_bps > 0)
+                .or_else(|| publication.video_settings.map(|settings| u64::from(settings.ceiling.max_bitrate)));
+            if let Some(cost) = cost.filter(|cost| *cost > 0) {
+                rates.copy_costs.insert(publication.id, cost);
             }
         }
         Ok((rates, measured))

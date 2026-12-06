@@ -991,7 +991,8 @@ export class ChannelSession {
       if (!target || !request) return;
       const activePairs = rates ? state.pairs.filter(pair => {
         const path = rates.paths[pair.id];
-        return path?.availableBps !== undefined && (path.sentBps ?? 0) > 0;
+        return path?.availableBps !== undefined && path.sentBps !== undefined
+          && (path.sentBps > 0 || pair.outgoing.some(flow => rates.sentOutputs.includes(flow.id)));
       }) : [];
       const reference = activePairs.find(pair => pair.outgoing.some(flow => flow.publicationId === pending.publicationId
         && (rates?.outputs[flow.id] ?? 0) > 0)) ?? activePairs[0];
@@ -1000,8 +1001,8 @@ export class ChannelSession {
         const cost = this.media.screenCopyStartupCost(target, request);
         if (cost !== undefined) rates.copyCosts[pending.publicationId] = cost;
       }
-      const fits = reference && rates && (!pending.previousFlowId || (rates.outputs[pending.previousFlowId] ?? 0) > 0)
-        && budget.screen_copy_fits(JSON.stringify(state), JSON.stringify(rates), pending.publicationId, reference.id) === "true";
+      const fits = reference && rates
+        && budget.screen_copy_fits(JSON.stringify(state), JSON.stringify(rates), JSON.stringify(pending), reference.id) === "true";
       if (budget.resolve_screen_copy(JSON.stringify(pending), !!fits)) this.applyForwarding(sessionId, state, userId);
     });
   }

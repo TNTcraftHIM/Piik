@@ -2798,8 +2798,16 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
         engine.event(layer("hi", 750, 350, 4));
         assert_eq!(engine.sender_rates().path.available_bps, Some(6_000_000));
         assert_eq!(engine.sender_rates().outputs[&output_id], 3_200);
-        engine.outputs.get_mut(&output_id).unwrap().since = now + Duration::from_millis(750);
+        engine.event(sample(875, 1_600, 30001, None));
+        engine.event(layer("lo", 875, 250, 3));
+        engine.event(layer("hi", 875, 350, 4));
+        let idle = engine.sender_rates();
+        assert_eq!(idle.path.sent_bps, Some(0));
+        assert_eq!(idle.outputs.get(&output_id), Some(&0));
+        assert!(idle.observed_video.contains(&output_id));
+        engine.outputs.get_mut(&output_id).unwrap().since = now + Duration::from_millis(875);
         assert!(engine.sender_rates().outputs.is_empty());
+        assert!(engine.sender_rates().observed_video.is_empty());
         engine.event(RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
             estimate: Bitrate::bps(2_000_000), can_probe: false,
         }));

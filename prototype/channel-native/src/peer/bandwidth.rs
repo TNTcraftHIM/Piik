@@ -1082,15 +1082,16 @@ mod tests {
             },
         };
         let cost = original_bps / 2;
-        let active_path = PathRate { available_bps: Some(original_bps * 2), sent_bps: Some(original_bps) };
+        let active_path = PathRate { available_bps: Some(original_bps * 2), sent_bps: Some(0) };
         let mut rates = SenderRates {
             paths: [(f.sink, active_path)].into(),
-            outputs: [(flow_id, original_bps)].into(),
+            outputs: Default::default(),
             ..Default::default()
         };
         let samples = [(f.sink, metrics::TransportSendRates {
             path: active_path, path_since: measured, window: None,
             outputs: HashMap::new(),
+            observed_video: [pair.outputs[&(flow_id, MediaKind::Video)].id].into(),
         })].into();
         assert!(f.driver.screen_copy_reference(&snapshot, pending_publication.id, &rates, &samples).is_none());
         rates.copy_costs.insert(pending_publication.id, cost);

@@ -1,6 +1,7 @@
+use super::PendingScreenCopy;
 use crate::wire::{Kind, PairInfo, Snapshot};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// Rates in bits per second from one sending runtime's current external transmissions.
@@ -19,22 +20,41 @@ pub struct SenderRates {
     /// Only after this flow's actual output is included in its physical rate sample.
     /// Sum its tracks and transmitted layers, never the encoder-pool loopback.
     pub outputs: BTreeMap<Uuid, u64>,
+    /// Current output generations with actual RTP sent, including idle outputs.
+    pub sent_outputs: BTreeSet<Uuid>,
     /// An encoded input's measured cost, or the configured send cost before the first output.
     pub copy_costs: BTreeMap<Uuid, u64>,
 }
 
 impl SenderRates {
-    /// Answer one additional copy against a current, actively sending reference pair.
+    /// Answer one additional copy against a measured current reference pair.
     pub fn screen_copy_fits(
         &self,
         snapshot: &Snapshot,
-        publication_id: Uuid,
+        pending: PendingScreenCopy,
         reference_pair: Uuid,
     ) -> Option<bool> {
+        if pending
+            .previous_flow_id
+            .is_some_and(|flow| !self.sent_outputs.contains(&flow))
+        {
+            return None;
+        }
         let path = self.paths.get(&reference_pair)?;
-        let sent = path.sent_bps.filter(|bps| *bps > 0)?;
+        let sent = path.sent_bps?;
+        if sent == 0
+            && !snapshot.pairs.iter().any(|pair| {
+                pair.id == reference_pair
+                    && pair
+                        .outgoing
+                        .iter()
+                        .any(|flow| !flow.presentation && self.sent_outputs.contains(&flow.id))
+            })
+        {
+            return None;
+        }
         let remaining = path.available_bps?.saturating_sub(sent);
-        let cost = self.screen_copy_cost(snapshot, publication_id, reference_pair)?;
+        let cost = self.screen_copy_cost(snapshot, pending.publication_id, reference_pair)?;
         Some(remaining >= cost)
     }
 
@@ -140,26 +160,64 @@ mod tests {
             ]
             .into(),
             outputs: [(id(11), 1_254_000)].into(),
+            sent_outputs: [id(11)].into(),
             copy_costs: [(id(10), 300_000)].into(),
         };
         (snapshot, rates)
+    }
+
+    fn pending() -> PendingScreenCopy {
+        PendingScreenCopy {
+            pair_id: id(31),
+            flow_id: id(22),
+            publication_id: id(10),
+            previous_flow_id: None,
+        }
     }
 
     #[test]
     fn only_the_reference_pair_sets_headroom() {
         let (snapshot, mut rates) = fixture();
         assert_eq!(
-            rates.screen_copy_fits(&snapshot, id(10), id(30)),
+            rates.screen_copy_fits(&snapshot, pending(), id(30)),
             Some(true)
         );
         rates.paths.get_mut(&id(30)).unwrap().available_bps = Some(2_000_000);
         rates.paths.get_mut(&id(31)).unwrap().available_bps = Some(5_000_000);
         assert_eq!(
-            rates.screen_copy_fits(&snapshot, id(10), id(30)),
+            rates.screen_copy_fits(&snapshot, pending(), id(30)),
             Some(false)
         );
         rates.paths.get_mut(&id(30)).unwrap().sent_bps = None;
-        assert_eq!(rates.screen_copy_fits(&snapshot, id(10), id(30)), None);
+        assert_eq!(rates.screen_copy_fits(&snapshot, pending(), id(30)), None);
+    }
+
+    #[test]
+    fn measured_zero_reference_can_approve_a_copy() {
+        let (snapshot, mut rates) = fixture();
+        let path = rates.paths.get_mut(&id(30)).unwrap();
+        path.sent_bps = Some(0);
+        rates.outputs.insert(id(11), 0);
+        assert_eq!(
+            rates.screen_copy_fits(&snapshot, pending(), id(30)),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn previous_copy_requires_sent_output_proof() {
+        let (snapshot, mut rates) = fixture();
+        let fourth = PendingScreenCopy {
+            previous_flow_id: Some(id(22)),
+            ..pending()
+        };
+        rates.outputs.insert(id(22), 0);
+        assert_eq!(rates.screen_copy_fits(&snapshot, fourth, id(30)), None);
+        rates.sent_outputs.insert(id(22));
+        assert_eq!(
+            rates.screen_copy_fits(&snapshot, fourth, id(30)),
+            Some(true)
+        );
     }
 
     #[test]
@@ -167,13 +225,13 @@ mod tests {
         let (mut snapshot, mut rates) = fixture();
         rates.outputs.remove(&id(11));
         rates.copy_costs.clear();
-        assert_eq!(rates.screen_copy_fits(&snapshot, id(10), id(30)), None);
+        assert_eq!(rates.screen_copy_fits(&snapshot, pending(), id(30)), None);
         rates.copy_costs.insert(id(10), 1_440_000);
         assert_eq!(
-            rates.screen_copy_fits(&snapshot, id(10), id(30)),
+            rates.screen_copy_fits(&snapshot, pending(), id(30)),
             Some(true)
         );
         snapshot.publications[0].paused = true;
-        assert_eq!(rates.screen_copy_fits(&snapshot, id(10), id(30)), None);
+        assert_eq!(rates.screen_copy_fits(&snapshot, pending(), id(30)), None);
     }
 }

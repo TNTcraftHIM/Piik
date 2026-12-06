@@ -411,6 +411,8 @@ pub(super) struct TransportStreamMetric {
     pub counters: StreamCounters,
 }
 struct EgressMetric {
+    output: Uuid,
+    sent: bool,
     stats: MediaEgressStats,
     codec: RtpCodec,
     video_output: Option<VideoOutput>,
@@ -2598,8 +2600,9 @@ impl Engine {
                         video
                     });
                     let key = (stats.mid, stats.rid);
-                    let rate = self.egress_stats.get(&key)
-                        .map(|previous| &previous.stats)
+                    let previous = self.egress_stats.get(&key)
+                        .filter(|metric| metric.output == *id);
+                    let rate = previous.map(|previous| &previous.stats)
                         .filter(|previous| previous.timestamp >= out.since)
                         .and_then(|previous| {
                             // str0m estimates and samples egress in RTP payload bytes.
@@ -2608,8 +2611,10 @@ impl Engine {
                                 (stats.timestamp, stats.bytes),
                             )
                         });
+                    let sent = previous.is_some_and(|metric| metric.sent)
+                        || rate.is_some_and(|rate| rate.bps > 0);
                     self.egress_stats.insert(key, EgressMetric {
-                        stats, codec: out.codec.clone(), video_output, rate,
+                        output: *id, sent, stats, codec: out.codec.clone(), video_output, rate,
                     });
                 }
             }
@@ -2842,13 +2847,20 @@ impl Engine {
             .filter(|bps| bps.is_finite() && *bps > 0.0)
             .map(|bps| bps as u64);
         let mut outputs = HashMap::new();
+        let mut observed_video = HashSet::new();
         if let Some(window) = window {
             for (id, output) in self.outputs.iter().filter(|(_, out)| !out.retired) {
                 let Some(mid) = output.mid else { continue };
                 let total = output.rids.iter().try_fold(0u64, |sum, rid| {
                     let rid = (!rid.is_empty()).then(|| Rid::from(rid.as_str()));
-                    let rate = self.egress_stats.get(&(mid, rid))?.rate
-                        .filter(|rate| rate.from >= output.since && rate.within(window))?;
+                    let metric = self.egress_stats.get(&(mid, rid))?;
+                    let rate = metric.rate.filter(|rate| rate.from >= output.since && rate.within(window))?;
+                    if metric.output != *id {
+                        return None;
+                    }
+                    if output.kind == MediaKind::Video && metric.sent {
+                        observed_video.insert(*id);
+                    }
                     Some(sum.saturating_add(rate.bps))
                 });
                 if let Some(total) = total.filter(|_| !output.rids.is_empty()) {
@@ -2864,6 +2876,7 @@ impl Engine {
             path_since: self.send_since,
             window,
             outputs,
+            observed_video,
         }
     }
 

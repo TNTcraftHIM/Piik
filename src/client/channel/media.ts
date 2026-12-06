@@ -870,7 +870,7 @@ export class ChannelMedia {
     if (this.senderRateSamples !== previous) return null;
 
     const next = new Map<ChannelTransport, SenderRateSample>();
-    const rates: SenderRates = { paths: {}, outputs: {}, copyCosts: {} };
+    const rates: SenderRates = { paths: {}, outputs: {}, copyCosts: {}, sentOutputs: [] };
     for (const plan of this.plans) {
       if (localAppEndpoints.has(plan.peerId)) continue;
       rates.paths[plan.id] = {};

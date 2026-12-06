@@ -96,6 +96,7 @@ pub(super) struct TransportSendRates {
     pub path_since: std::time::Instant,
     pub window: Option<SendRate>,
     pub outputs: std::collections::HashMap<Uuid, u64>,
+    pub observed_video: std::collections::HashSet<Uuid>,
 }
 
 #[cfg(test)]
