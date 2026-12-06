@@ -89,6 +89,21 @@ impl IceServerUrl {
         }))
     }
 }
+impl IceServer {
+    /// Check an operator's shared configuration before publishing it to participants.
+    pub fn validate_configuration(&self) -> Result<()> {
+        ensure!(!self.urls.is_empty(), "ICE server needs a URL");
+        for raw in &self.urls {
+            IceServerUrl::parse(raw, self)?;
+            let scheme = raw.split_once(':').map(|(scheme, _)| scheme).unwrap_or_default();
+            if scheme.eq_ignore_ascii_case("turn") || scheme.eq_ignore_ascii_case("turns") {
+                ensure!(!self.username.is_empty() && !self.credential.is_empty(), "TURN credentials missing");
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Config {
     pub(super) bases: Vec<Base>,
     updates: mpsc::Receiver<(Base, Arc<()>)>,
@@ -912,6 +927,22 @@ mod tests {
         let stun = Config::new(Vec::new(), &parsed, String::new(), false, mpsc::channel(1).1);
         assert_eq!(stun.urls.len(), 9);
         assert!(stun.urls.iter().all(|url| !url.is_turn));
+        Ok(())
+    }
+
+    #[test]
+    fn shared_ice_configuration_preserves_browser_urls_and_requires_turn_credentials() -> Result<()> {
+        let mut server = IceServer {
+            urls: vec!["stun:[::1]:3478".into(), "stuns:example.test".into()],
+            ..IceServer::default()
+        };
+        server.validate_configuration()?;
+        server.urls = vec!["turn:example.test".into(), "turns:example.test?transport=tcp".into()];
+        for (username, credential) in [("", ""), ("u", ""), ("", "p"), ("u", "p")] {
+            server.username = username.into();
+            server.credential = credential.into();
+            assert_eq!(server.validate_configuration().is_ok(), !username.is_empty() && !credential.is_empty());
+        }
         Ok(())
     }
 
