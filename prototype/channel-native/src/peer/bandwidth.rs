@@ -203,6 +203,12 @@ impl Driver {
                 // Sustain selected original supply with estimate-capped SDK padding.
                 // Preferred original supply and source intent remain independent of
                 // this output's current allocation and restricted transmit rate.
+                let extra = self.screen_copy.as_ref()
+                    .filter(|check| !check.result.is_closed())
+                    .and_then(|check| check.reference.as_ref())
+                    .filter(|reference| reference.pair == *id && reference.instance == pair.pc.instance)
+                    .map_or(0, |reference| reference.extra_bps);
+                let known_desired = known_desired.saturating_add(extra);
                 let requested = BandwidthDemand {
                     minimum_bps: minimum,
                     desired_bps: (known_desired > 0 || !unresolved).then_some(known_desired),
@@ -1057,6 +1063,66 @@ mod tests {
                 desired_bps: Some(original_bps),
             }
         );
+        // A different publication has a real copy cost but no output yet.
+        use piik_channel_core::wire::{ChannelInfo, HostingMode, RoomCreationPolicy};
+        let mut pending_publication = f.publication.clone();
+        pending_publication.id = Uuid::new_v4();
+        let pair = &f.driver.pairs[&f.sink];
+        let snapshot = Snapshot {
+            watch_activities: vec![], watch_subscriptions: vec![], watch_bytes: vec![], files: vec![],
+            users: vec![], sessions: vec![], voice: vec![], subscriptions: vec![], ice_servers: vec![],
+            publications: vec![f.publication.clone(), pending_publication.clone()],
+            pairs: vec![pair.plan.clone()],
+            invitation_origin: None, invitation_status: None,
+            channel: ChannelInfo {
+                hosting_mode: HostingMode::Lightweight, room_creation_policy: RoomCreationPolicy::Ordinary,
+                ask_unnamed_member_name: false, managed_room_ids: vec![], can: vec![], removable_rooms: vec![],
+                user_count: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
+                icon: String::new(), owner_id: None, rooms: vec![],
+            },
+        };
+        let cost = original_bps / 2;
+        let active_path = PathRate { available_bps: Some(original_bps * 2), sent_bps: Some(original_bps) };
+        let mut rates = SenderRates {
+            paths: [(f.sink, active_path)].into(),
+            outputs: [(flow_id, original_bps)].into(),
+            ..Default::default()
+        };
+        let samples = [(f.sink, metrics::TransportSendRates {
+            path: active_path, path_since: measured, window: None,
+            outputs: HashMap::new(),
+        })].into();
+        assert!(f.driver.screen_copy_reference(&snapshot, pending_publication.id, &rates, &samples).is_none());
+        rates.copy_costs.insert(pending_publication.id, cost);
+        let reference = f.driver.screen_copy_reference(&snapshot, pending_publication.id, &rates, &samples)
+            .context("new publication should use active media on the same sender")?;
+        assert_eq!(reference.flow, flow_id);
+        assert_eq!(reference.extra_bps, cost);
+        let (result, reply) = oneshot::channel();
+        f.driver.screen_copy = Some(ScreenCopyCheck {
+            pending: PendingScreenCopy {
+                pair_id: Uuid::new_v4(),
+                flow_id: Uuid::new_v4(),
+                publication_id: pending_publication.id,
+                previous_flow_id: None,
+            },
+            result,
+            reference: Some(reference),
+        });
+        let mut observed = f.driver.pairs[&f.sink].demand.subscribe();
+        f.driver.bandwidth_plans(measured);
+        assert_eq!(*observed.borrow_and_update(), BandwidthDemand {
+            minimum_bps: original_bps,
+            desired_bps: Some(original_bps + cost),
+        });
+        f.driver.bandwidth_plans(measured);
+        assert!(!observed.has_changed()?);
+        drop(reply);
+        f.driver.bandwidth_plans(measured);
+        assert_eq!(*observed.borrow_and_update(), BandwidthDemand {
+            minimum_bps: original_bps,
+            desired_bps: Some(original_bps),
+        });
         f.driver
             .publications
             .get_mut(&f.publication.id)

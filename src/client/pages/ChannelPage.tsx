@@ -376,7 +376,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const stage = channel.ownedScreens.has(publication.id) ? undefined : channel.receiveStage(publication.id);
     const peer = stage?.peerId && state ? stagePeer(state, publication, stage.peerId) : undefined;
     const udpPreparation = state ? receivingUdpPreparation(state, publication, channel.nativePreparation) : undefined;
-    return [publication.id, stage && { ...stage, peer, udpPreparation }] as const;
+    const waitingForCapacity = stage?.step === "routing" && publication.audience.some(entry =>
+      entry.sessionId === sessionId && entry.state === "preparing" && entry.waitingReason === "capacity");
+    return [publication.id, stage && { ...stage, peer, udpPreparation, waitingForCapacity }] as const;
   }));
   const watched = screens.filter(value => !channel.ownedScreens.has(value.id)
     && (state?.subscriptions.includes(value.id) || screenStages.get(value.id)?.step === "requesting"));

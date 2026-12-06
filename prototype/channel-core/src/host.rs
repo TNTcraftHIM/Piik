@@ -2203,9 +2203,7 @@ impl RoomHost {
                     receiver,
                     state,
                 } => {
-                    if context.session_id != *receiver
-                        && (*state != FlowState::Failed || context.session_id != *sender)
-                    {
+                    if !state.permits_report(context.session_id, *sender, *receiver) {
                         return Err("unassigned_flow");
                     }
                     self.room.flow_state(

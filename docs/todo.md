@@ -24,14 +24,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   for the owner's review of the first share. Ending 2.x maintenance or adding
   upgrade guidance is not decided.
 
-- [ ] **Automatic capacity and connection-pool growth.** Implement the accepted
-  sender-load estimate, real-demand admission while capacity is unknown and
-  cross-room ownership. Keep personal per-kind
-  forwarding limits distinct from rate estimates. Wire the accepted initial
-  allowance of two and one-copy decisions into source and relay admission,
-  with alternate upstream selection and automatic recovery from capacity waiting.
-  Extend confirmed-pair reuse
-  with gradual idle growth; actual business demand and repairs take priority.
+- [ ] **Automatic capacity and connection-pool growth.** Complete matching
+  App/Browser package acceptance of the integrated sender admission and idle
+  pool growth. Verify source and relay copies across rooms, service-only
+  private-room grants, manual limits, waiting and resumed delivery together.
+  Check that real business and repairs retain priority while the mixed endpoint
+  pool grows and reuses confirmed connections.
   Verify resource cost and retirement rather
   than treating a slower build rate as a steady-state resource bound.
   Validate the proposed incumbent-quality observations against delivered media;
@@ -339,8 +337,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   a real Quick Tunnel from an independent Viewer network. Verify that the new
   invitation works after explicit replacement and that the local room continues
   through replacement or tunnel exit.
-- [ ] **Quiet topology improvement.** Implement automatic sender admission and gradual
-  shared-pool growth for the first release. Establish what endpoint resource
+- [ ] **Quiet topology improvement on independent networks.** Establish what endpoint resource
   evidence pauses growth or releases standby. Measure forwarding cost,
   silent relay loss and control recovery on
   independent networks, including effects on already-playing viewers.

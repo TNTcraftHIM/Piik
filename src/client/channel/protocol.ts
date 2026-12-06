@@ -73,7 +73,7 @@ function readPredecessor(value: unknown) {
 const publicationBaseSchema = z.object({
   id, roomId: id, sessionId: id, userId: id,
   paused: z.boolean(),
-  audience: z.array(z.object({ sessionId: id, state: shortWireKey, helperSessionId: id.optional() })),
+  audience: z.array(z.object({ sessionId: id, state: shortWireKey, helperSessionId: id.optional(), waitingReason: z.literal("capacity").optional() })),
 });
 export const publicationSchema = z.preprocess(readPredecessor, z.discriminatedUnion("kind", [
   publicationBaseSchema.extend({ kind: z.literal("screen"), predecessor: viewSourceSchema.optional(), directLimit: z.uint32().optional(), videoSettings: videoSettingsSchema.optional(), source: screenSourceSchema, title: z.string().nullable() }),
@@ -459,7 +459,7 @@ export type ChannelCommand =
   | { type: "voice"; roomId: string; joined: boolean; muted: boolean; deafened: boolean }
   | { type: "signal"; pairId: string; payload: ChannelSignal }
   | { type: "link_state"; pairId: string; state: "connected" | "disconnected" | "failed" }
-  | { type: "flow_state"; flowId: string; pairId: string; state: "failed" | "forwardable" | "decoded" | "switch_ready" }
+  | { type: "flow_state"; flowId: string; pairId: string; state: "failed" | "forwardable" | "decoded" | "switch_ready" | "capacity_unavailable" }
   | { type: "room_data_state"; roomId: string; pairId: string; ready: boolean }
   | { type: "leave" };
 export type ProfileUpdate = Omit<Extract<ChannelCommand, { type: "set_profile" }>, "type">;

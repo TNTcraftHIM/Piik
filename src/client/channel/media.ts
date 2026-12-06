@@ -8,12 +8,14 @@ import { P2pQualityProbe } from "../media/candidate-quality-probe";
 import { VIEWER_QUALITY_EVIDENCE_INTERVAL_MS } from "../../shared/protocol";
 import type { ChannelCommand, ChannelPair, ChannelSignal, ChannelSnapshot } from "./protocol";
 import type { ChannelMediaMetric, ChannelMediaMetrics, ChannelScreenInput, ScreenPresentation, ScreenBufferStatus, ReceiveStage } from "./types";
-import { ChannelTransport, type OutgoingMedia, type ReplayCandidates } from "./transport";
+import { ChannelTransport, configuredScreenCopyCost, type OutgoingMedia, type ReplayCandidates } from "./transport";
 import { applyCaptureProfile, screenAudioBitrate, screenContentHint, type QualityProfile } from "../media/quality";
 import { automaticVideoCodecPreference, VP8_ONLY_VIDEO_CODEC, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import { preferredVideoCodecForTrack } from "../webrtc/video-codec-preflight";
 import { BrowserEncodingPool } from "../media/browser-encoding-pool";
 import { debugEvent } from "../lib/debug";
+import { appendSenderRates, sampleSenderRates, type SenderRates, type SenderRateSample } from "./sender-rates";
+import { waitForConnectionOperation } from "../webrtc/connection-operation";
 
 interface Peer {
   plan: ChannelPair;
@@ -61,6 +63,7 @@ export class ChannelMedia {
   private receiveStages = new Map<string, ReceiveStage | null>();
   private relayMedia = new Map<string, { tracks: MediaStreamTrack[]; player: HTMLMediaElement }>();
   private videoPool = new BrowserEncodingPool();
+  private senderRateSamples = new Map<ChannelTransport, SenderRateSample>();
 
   constructor(private send: (command: ChannelCommand) => void,
     private changed: (streams: ReadonlyMap<string, MediaStream>, screenInputs: ReadonlyMap<string, readonly ChannelScreenInput[]>) => void,
@@ -726,8 +729,7 @@ export class ChannelMedia {
         const publication = this.publications.find(publication => publication.id === flow.publicationId);
         if (!publication) continue;
         const local = flow.inputFlowId === null ? this.local.get(flow.publicationId) : undefined;
-        const settings = local?.profile ?? (publication.videoSettings && { ...publication.videoSettings.ceiling, degradationPreference: publication.videoSettings.degradationPreference });
-        const profile = settings && { ...settings, displaySource: publication.source?.kind === "screen" };
+        const profile = this.outgoingProfile(publication, local?.profile);
         let stream = local?.stream;
         let codec = local?.codec ?? VP8_ONLY_VIDEO_CODEC;
         if (flow.inputFlowId !== null) for (const source of this.peerRuntimes()) {
@@ -760,6 +762,11 @@ export class ChannelMedia {
     // All pairs share this participant's actual resources. Failure rollback
     // does not report a release; only normal retirement permits another try.
     if (released) for (const [transport, outgoing] of outgoingByPeer) transport.setOutgoing(outgoing, true);
+    for (const sample of this.senderRateSamples.values()) {
+      for (const [id, output] of sample.outputs) {
+        if (output.senders.some(sender => sender.lifetime.aborted)) sample.outputs.delete(id);
+      }
+    }
     this.syncRelayMedia(relayMedia);
     const streamsChanged = streams.size !== this.streams.size || [...streams].some(([id, stream]) => this.streams.get(id) !== stream);
     const screenInputs = new Map<string, ChannelScreenInput[]>();
@@ -848,6 +855,56 @@ export class ChannelMedia {
     return levels;
   }
 
+  async senderRates(localAppEndpoints: ReadonlySet<string>, signal?: AbortSignal): Promise<SenderRates | null> {
+    const externalPeers = [...this.peerRuntimes()].filter(({ plan, transport }) =>
+      !localAppEndpoints.has(plan.peerId) && transport.pc.connectionState === "connected");
+    const screenIds = new Set(this.publications.filter(publication => publication.kind === "screen").map(publication => publication.id));
+    const senders = ({ plan, transport }: Peer) => new Map(plan.outgoing.filter(flow => !flow.presentation && screenIds.has(flow.publicationId)).flatMap(flow => {
+      const leases = transport.outgoingRateSenders(flow.id);
+      return leases.length ? [[flow.id, leases] as const] : [];
+    }));
+    const previous = this.senderRateSamples;
+    const sample = () => Promise.all(externalPeers.map(async peer =>
+      [peer.transport, await sampleSenderRates(peer.transport.pc, senders(peer))] as const));
+    const reports = new Map(await (signal ? waitForConnectionOperation(signal, sample) : sample()));
+    if (this.senderRateSamples !== previous) return null;
+
+    const next = new Map<ChannelTransport, SenderRateSample>();
+    const rates: SenderRates = { paths: {}, outputs: {}, copyCosts: {} };
+    for (const plan of this.plans) {
+      if (localAppEndpoints.has(plan.peerId)) continue;
+      rates.paths[plan.id] = {};
+      const peer = this.peers.get(plan.id);
+      if (!peer || peer.transport.pc.connectionState !== "connected") continue;
+      const { transport } = peer;
+      const report = reports.get(transport);
+      if (report) {
+        appendSenderRates(rates, plan.id, report, previous.get(transport), senders(peer));
+        next.set(transport, report);
+      }
+    }
+    this.senderRateSamples = next;
+    return rates;
+  }
+
+  private outgoingProfile(publication: ChannelSnapshot["publications"][number], local?: QualityProfile) {
+    const settings = local ?? (publication.videoSettings && { ...publication.videoSettings.ceiling, degradationPreference: publication.videoSettings.degradationPreference });
+    return settings && { ...settings, displaySource: publication.source?.kind === "screen" };
+  }
+
+  screenCopyStartupCost(pair: ChannelPair, flow: ChannelPair["outgoing"][number]): number | undefined {
+    const publication = this.publications.find(value => value.id === flow.publicationId && value.kind === "screen");
+    if (!publication || publication.paused || flow.presentation) return;
+    const local = flow.inputFlowId === null ? this.local.get(flow.publicationId) : undefined;
+    const profile = this.outgoingProfile(publication, local?.profile);
+    if (!profile || local?.paused) return;
+    const input = flow.inputFlowId === null ? undefined : [...this.peerRuntimes()].find(peer =>
+      peer.plan.incoming.some(candidate => candidate.id === flow.inputFlowId && candidate.publicationId === flow.publicationId)
+    )?.inputs.get(flow.inputFlowId);
+    const stream = local?.stream ?? (input?.ready && !input.failed ? input.stream : undefined);
+    return stream ? configuredScreenCopyCost(stream, profile, local?.profile?.maxAudioBitrate, pair.canReceiveVideoLayers) : undefined;
+  }
+
   async connectionMetrics(roomId: string, publicationId?: string): Promise<ChannelMediaMetrics> {
     const inScope = (publication: ChannelSnapshot["publications"][number]) => publication.roomId === roomId
       && (publication.kind === "voice" || publicationId === undefined || publication.id === publicationId);
@@ -903,6 +960,7 @@ export class ChannelMedia {
   }
 
   private closePeer(peer: Peer): boolean {
+    this.senderRateSamples.delete(peer.transport);
     this.dropPicture(peer);
     for (const input of peer.inputs.values()) input.release?.();
     peer.inputs.clear();
@@ -910,6 +968,7 @@ export class ChannelMedia {
   }
 
   reset(): void {
+    this.senderRateSamples = new Map();
     this.plans = [];
     this.subscriptions = [];
     for (const peer of this.peerRuntimes()) this.closePeer(peer);

@@ -17,6 +17,7 @@ use piik_channel_core::{
     conversation::{self, ConversationReply, ConversationPacket},
 };
 use piik_channel_core::{
+    forwarding::PendingScreenCopy,
     host::{NewRoom, RoomResult, RoomSummary},
     wire::{
         Command, Event, Kind, PublicationInput, ReplyResult, Room, RoomAccess, RoomDelivery, Snapshot,
@@ -324,7 +325,10 @@ pub struct RoomFile {
     pub bootstrap: bool,
 }
 
+type ScreenCopyReply = (PendingScreenCopy, oneshot::Receiver<Option<bool>>);
+
 struct Live {
+    screen_copy: Option<ScreenCopyReply>,
     room_open_failures: BTreeMap<String, NativeRoomOpenReason>,
     forwarding_budget: piik_channel_core::forwarding::ForwardingBudget,
     session: Uuid,
@@ -1157,6 +1161,7 @@ impl Session {
                 self.hosting_unready();
                 self.fail_pending_requests("disconnected");
                 if let Some(live) = &mut self.live {
+                    live.screen_copy = None;
                     live.room.disconnected();
                 }
                 let result = if matches!(result, Ok(false))
@@ -1299,12 +1304,13 @@ impl Session {
                         return Ok(true);
                     }
                     let stopped_source = self.stopped_capture();
-                    let (peer_events, room_events) = match &mut self.live {
+                    let (peer_events, room_events, screen_copy) = match &mut self.live {
                         Some(live) => (
                             Some(&mut live.commands),
                             Some(&mut live.room.rooms.finished),
+                            admitted.then_some(&mut live.screen_copy),
                         ),
-                        None => (None, None),
+                        None => (None, None, None),
                     };
                     tokio::select! {
                         _ = stopped_source => self.reap_stopped_captures().await,
@@ -1358,6 +1364,16 @@ impl Session {
                                 HostCommand::PublishCaptureSettings(request) => self.publish_capture_settings(request, socket).await?,
                             } }
                             self.admit(None);
+                        },
+                        (pending, fits) = next_screen_copy(screen_copy) => {
+                            if let Some(live) = &mut self.live {
+                                if live.forwarding_budget.resolve_screen_copy(pending, fits == Some(true)) {
+                                    let snapshot = live.room.snapshot.borrow().clone();
+                                    if let Some(state) = snapshot {
+                                        live.apply_forwarding(state, self.forwarding_limit, &self.pending_captures, socket).await?;
+                                    }
+                                }
+                            }
                         },
                         command = next_peer_event(peer_events) => {
                             if !admitted { self.offline_peer(command).await?; return Ok(true); }
@@ -1982,8 +1998,9 @@ impl Session {
                         peers.observe_preparation(updates).await?;
                     }
                     self.live = Some(Live {
+                        screen_copy: None,
                         room_open_failures,
-                        forwarding_budget: Default::default(),
+                        forwarding_budget: piik_channel_core::forwarding::ForwardingBudget::new(self.service_admission.is_some()),
                         session: session_id,
                         room: RoomTurns {
                             retained_forwarding: None,
@@ -3370,7 +3387,7 @@ impl Session {
 
     async fn state(
         &mut self,
-        mut state: Snapshot,
+        state: Snapshot,
         socket: &mut Writer<'_>,
         retired: BTreeSet<(String, Uuid)>,
     ) -> Result<()> {
@@ -3422,29 +3439,7 @@ impl Session {
                 self.config.name.clone_from(&user.name);
             }
             live.room.snapshot.send_replace(Some(state.clone()));
-            let user_id = state
-                .sessions
-                .iter()
-                .find(|session| session.id == live.session)
-                .ok_or_else(|| anyhow!("session_expired"))?
-                .user_id;
-            let updates = live.forwarding_budget.capacity_updates(live.session, self.forwarding_limit, &state);
-            let forwarding_commands = live
-                .forwarding_budget
-                .apply(self.forwarding_limit, user_id, &mut state);
-            live.pairs = state.pairs.iter().map(|pair| pair.id).collect();
-            live.room.retire_orphan_publications(
-                None, &mut live.commands, &live.pairs, &live.peers, &self.pending_captures, socket,
-            ).await?;
-            live.await_peer(&self.pending_captures, socket, |peers| {
-                peers.update(state.pairs, state.publications, state.files, state.watch_bytes)
-            }).await?;
-            for update in updates {
-                write(socket, &update.command, update.request_id.as_deref()).await?;
-            }
-            for command in forwarding_commands {
-                write(socket, &command, None).await?;
-            }
+            live.apply_forwarding(state, self.forwarding_limit, &self.pending_captures, socket).await?;
         }
         #[cfg(feature = "capture")]
         self.restore_captures(socket).await?;
@@ -3764,6 +3759,45 @@ fn current(pairs: &BTreeSet<Uuid>, command: &Command) -> bool {
 }
 
 impl Live {
+    async fn apply_forwarding(
+        &mut self,
+        mut state: Snapshot,
+        limit: Option<u32>,
+        captures: &BTreeMap<String, PendingCapture>,
+        socket: &mut Writer<'_>,
+    ) -> Result<()> {
+        let user_id = state.sessions.iter()
+            .find(|session| session.id == self.session)
+            .ok_or_else(|| anyhow!("session_expired"))?
+            .user_id;
+        let updates = self.forwarding_budget.capacity_updates(self.session, limit, &state);
+        let commands = self.forwarding_budget.apply(limit, user_id, &mut state);
+        let wanted = self.forwarding_budget.pending_screen_copy();
+        let replace_check = self.screen_copy.as_ref().map(|(pending, _)| *pending) != wanted;
+        if replace_check {
+            self.screen_copy = None;
+        }
+        self.pairs = state.pairs.iter().map(|pair| pair.id).collect();
+        self.room.retire_orphan_publications(
+            None, &mut self.commands, &self.pairs, &self.peers, captures, socket,
+        ).await?;
+        self.await_peer(captures, socket, |peers| {
+            peers.update(state.pairs, state.publications, state.files, state.watch_bytes)
+        }).await?;
+        if replace_check {
+            if let Some(reply) = self.await_peer(captures, socket, |peers| peers.check_screen_copy(wanted)).await? {
+                self.screen_copy = wanted.map(|pending| (pending, reply));
+            }
+        }
+        for update in updates {
+            write(socket, &update.command, update.request_id.as_deref()).await?;
+        }
+        for command in commands {
+            write(socket, &command, None).await?;
+        }
+        Ok(())
+    }
+
     // A peer turn may emit signaling before completing. Drain the same bounded output
     // while awaiting it so neither owner waits for the other's full queue.
     async fn await_peer<'a, T, F: Future<Output = Result<T>>>(
@@ -3820,6 +3854,17 @@ async fn carrier_drain_deadline(mut carrier_end: watch::Receiver<Option<Instant>
     if let Some(at) = at {
         time::sleep_until(at + SIGNALING_IDLE_TIMEOUT).await;
     }
+}
+
+async fn next_screen_copy(
+    pending: Option<&mut Option<ScreenCopyReply>>,
+) -> (PendingScreenCopy, Option<bool>) {
+    let Some(pending) = pending else { return std::future::pending().await };
+    let Some((request, reply)) = pending.as_mut() else { return std::future::pending().await };
+    let request = *request;
+    let fits = reply.await.ok().flatten();
+    *pending = None;
+    (request, fits)
 }
 
 async fn next_peer_event(rx: Option<&mut mpsc::Receiver<NativeEvent>>) -> Option<NativeEvent> {

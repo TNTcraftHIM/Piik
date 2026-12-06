@@ -25,6 +25,7 @@ pub(crate) struct Publication {
     transit_helpers: BTreeSet<Uuid>,
     // A route retry does not erase the watching page's last delivery result.
     failed_receivers: BTreeSet<Uuid>,
+    capacity_waiters: BTreeSet<Uuid>,
 }
 
 #[derive(Clone)]
@@ -68,7 +69,7 @@ impl Shadow {
                 self.proof = Some(Readiness::Decoded);
                 self.presented_at = Some(now);
             }
-            FlowState::SwitchReady | FlowState::Failed | FlowState::Unknown => return false,
+            FlowState::CapacityUnavailable | FlowState::SwitchReady | FlowState::Failed | FlowState::Unknown => return false,
         }
         true
     }
@@ -96,6 +97,7 @@ impl Publication {
             shortcut_incumbents: BTreeMap::new(),
             transit_helpers: BTreeSet::new(),
             failed_receivers: BTreeSet::new(),
+            capacity_waiters: BTreeSet::new(),
         }
     }
 
@@ -111,6 +113,7 @@ impl Publication {
         self.leases.clear();
         self.shortcut_incumbents.clear();
         self.failed_receivers.clear();
+        self.capacity_waiters.clear();
         self.transit_helpers.clear();
     }
 
@@ -151,6 +154,10 @@ impl Publication {
         self.plan.retry_parent(sender);
     }
 
+    pub fn waiting_for_capacity(&self, receiver: Uuid) -> bool {
+        self.capacity_waiters.contains(&receiver)
+    }
+
     pub fn delivery_failed(&self, receiver: Uuid) -> bool {
         self.failed_receivers.contains(&receiver)
     }
@@ -164,6 +171,7 @@ impl Publication {
     pub fn transfer_source(&mut self, session: Uuid) {
         self.operation = None;
         self.failed_receivers.clear();
+        self.capacity_waiters.clear();
         if self.info.session_id == session {
             // Retain proven paths; old-source preparation must prove a new lease.
             let preparing: BTreeSet<_> = self
@@ -240,6 +248,7 @@ impl Publication {
         available: &BTreeMap<Uuid, BTreeSet<Uuid>>,
         now: u64,
     ) {
+        self.capacity_waiters.retain(|viewer| requested.contains(viewer));
         self.watch_order.retain(|viewer| requested.contains(viewer));
         self.expire(now);
         self.plan.retain_refusals(neighbors);
@@ -799,7 +808,7 @@ impl Publication {
         }) = &mut self.operation
         {
             if let Some(leg) = legs.get_mut(&receiver).filter(|leg| leg.flow.id == id) {
-                if state == FlowState::Failed {
+                if matches!(state, FlowState::Failed | FlowState::CapacityUnavailable) {
                     if let Some(helper) = helper {
                         self.plan.reject_path(*root, *helper, (sender, receiver));
                     }
@@ -817,21 +826,32 @@ impl Publication {
         }
         match state {
             FlowState::Forwardable => {
+                self.capacity_waiters.remove(&receiver);
                 self.plan
                     .mark_ready(receiver, sender, Readiness::Forwardable)
             }
             FlowState::Decoded => {
+                self.capacity_waiters.remove(&receiver);
                 let changed = self.plan.mark_ready(receiver, sender, Readiness::Decoded);
                 let recovered = self.plan.readiness(receiver) == Some(Readiness::Decoded)
                     && self.failed_receivers.remove(&receiver);
                 changed || recovered
             }
+            FlowState::CapacityUnavailable if self.info.kind == Kind::Screen => {
+                for viewer in self.plan.subtree(receiver) {
+                    self.failed_receivers.remove(&viewer);
+                    self.capacity_waiters.insert(viewer);
+                }
+                self.plan.failed(sender, receiver);
+                true
+            }
             FlowState::Failed => {
+                self.capacity_waiters.remove(&receiver);
                 self.fail_delivery(receiver);
                 self.plan.failed(sender, receiver);
                 true
             }
-            FlowState::SwitchReady | FlowState::Unknown => false,
+            FlowState::CapacityUnavailable | FlowState::SwitchReady | FlowState::Unknown => false,
         }
     }
 }

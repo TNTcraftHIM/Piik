@@ -737,6 +737,14 @@ impl Channel {
             );
             discovery.ordinary(&scope, &graph, &demand, &mut plan);
         }
+        if peer_standby {
+            let eligible = |edge: &DiscoveryEdge| discovery.current(edge)
+                && online.contains(&edge.endpoints.0) && online.contains(&edge.endpoints.1);
+            for edge in self.transports.pending_edges().filter(|edge| eligible(edge)) {
+                plan.keep(edge.clone(), Interest::Idle);
+            }
+            plan.relevant_failures.extend(self.transports.failures().filter(|edge| eligible(edge)).cloned());
+        }
         self.repairs.retain(|key, _| plan.retained.contains(key));
         plan.relevant_failures
             .extend(plan.interests.keys().cloned());
@@ -783,6 +791,9 @@ impl Channel {
                     self.transports.try_completion(&missing, &segments, now, &mut changed);
                 }
             }
+        }
+        if peer_standby {
+            self.transports.grow_idle(&online, &self.identity, &mut changed);
         }
         changed
     }

@@ -56,6 +56,7 @@ impl Fixture {
         let (remote_sender, remote_events) = mpsc::channel(256);
         let fixed = server_udp::ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?;
         let driver = Driver {
+            screen_copy: None,
             transport: transport::Runtime::new(Some(fixed.clone())),
             session: Uuid::nil(),
             ice: vec![],

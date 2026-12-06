@@ -12,6 +12,7 @@ use crate::{
 use anyhow::{anyhow, Context, Result};
 use futures_util::StreamExt;
 use piik_channel_core::file_room::FilePlan;
+use piik_channel_core::forwarding::{PathRate, PendingScreenCopy, SenderRates};
 use piik_channel_core::supports_audio_send_bitrate;
 use piik_channel_core::wire::Snapshot;
 use piik_channel_core::wire::{
@@ -658,6 +659,7 @@ enum Input {
     Resync(Vec<(Uuid, Signal)>, oneshot::Sender<()>),
     Resumed(oneshot::Sender<()>),
     Captures(oneshot::Sender<Vec<Uuid>>),
+    ScreenCopy(Option<(PendingScreenCopy, oneshot::Sender<Option<bool>>)>),
     ConnectionMetrics(
         String,
         Option<Uuid>,
@@ -861,7 +863,24 @@ impl Pair {
         Ok(())
     }
 }
+struct ScreenCopyCheck {
+    pending: PendingScreenCopy,
+    result: oneshot::Sender<Option<bool>>,
+    reference: Option<ScreenCopyReference>,
+}
+
+struct ScreenCopyReference {
+    pair: Uuid,
+    instance: Uuid,
+    flow: Uuid,
+    output: Uuid,
+    path_since: Instant,
+    started_at: Instant,
+    extra_bps: u64,
+}
+
 struct Driver {
+    screen_copy: Option<ScreenCopyCheck>,
     transport: transport::Runtime,
     session: Uuid,
     ice: Vec<IceServer>,
@@ -946,6 +965,7 @@ impl NativePeers {
         let task = tokio::spawn(async move {
             let transport = transport::Runtime::new(server_udp.clone());
             let mut d = Driver {
+                screen_copy: None,
                 transport,
                 session: session_id,
                 ice: ice_servers,
@@ -1036,8 +1056,14 @@ impl NativePeers {
                             let _ = done.send(());
                         }
                         Turn::Input(Input::WithdrawForwarding(plans, files, watches, done)) => {
+                            d.screen_copy = None;
                             d.withdraw_forwarding(plans, files, watches).await;
                             let _ = done.send(());
+                        }
+                        Turn::Input(Input::ScreenCopy(pending)) => {
+                            d.screen_copy = pending.map(|(pending, result)| ScreenCopyCheck {
+                                pending, result, reference: None,
+                            });
                         }
                         Turn::Input(Input::ConnectionMetrics(room, publication, done)) => {
                             let _ = done.send(d.connection_metrics(&room, publication).await);
@@ -1047,6 +1073,7 @@ impl NativePeers {
                             let _ = done.send(d.attach_retained(retained, id, scope).await);
                         }
                         Turn::Input(Input::Resumed(done)) => {
+                            d.screen_copy = None;
                             d.resumed().await;
                             let _ = done.send(());
                         }
@@ -1176,6 +1203,11 @@ impl NativePeers {
                             if matches!(tick, Turn::Tick) { d.retire_direct_preparations().await; }
                             d.reconcile_pair_events().await;
                             d.refresh_outputs().await;
+                            if let Some(result) = d.check_screen_copy().await {
+                                if let Some(check) = d.screen_copy.take() {
+                                    let _ = check.result.send(result);
+                                }
+                            }
                         }
                     }
                     if refresh_preparation { d.publish_preparation(); }
@@ -1346,6 +1378,15 @@ impl NativePeers {
         self.input.send(Input::Captures(tx)).await?;
         Ok(rx.await?)
     }
+    pub(crate) async fn check_screen_copy(
+        &self,
+        pending: Option<PendingScreenCopy>,
+    ) -> Result<Option<oneshot::Receiver<Option<bool>>>> {
+        let (done, reply) = oneshot::channel();
+        self.input.send(Input::ScreenCopy(pending.map(|pending| (pending, done)))).await?;
+        Ok(pending.map(|_| reply))
+    }
+
     pub async fn connection_metrics(
         &self,
         room: String,
@@ -1464,6 +1505,163 @@ impl Driver {
         self.bytes.close().await;
         self.transport.close().await;
         result
+    }
+
+    async fn check_screen_copy(&mut self) -> Option<Option<bool>> {
+        let check = self.screen_copy.as_ref()?;
+        if check.result.is_closed() {
+            return Some(None);
+        }
+        let pending = check.pending;
+        let Ok((rates, samples)) = self.sender_rates().await else {
+            return Some(None);
+        };
+        let check = self.screen_copy.as_mut()?;
+        if let Some(reference) = &check.reference {
+            let Some(pair) = self.pairs.get(&reference.pair)
+                .filter(|pair| pair.pc.instance == reference.instance) else {
+                return Some(None);
+            };
+            if !pair.plan.outgoing.iter().any(|flow| flow.id == reference.flow && flow.selected)
+                || !pair.outputs.get(&(reference.flow, MediaKind::Video))
+                    .is_some_and(|output| output.id == reference.output)
+            {
+                return Some(None);
+            }
+            let Some(sample) = samples.get(&reference.pair)
+                .filter(|sample| sample.path_since == reference.path_since) else {
+                return Some(None);
+            };
+            let window = sample.window?;
+            if window.from < reference.started_at {
+                return None;
+            }
+            if !rates.outputs.get(&reference.flow).is_some_and(|bps| *bps > 0)
+            {
+                return Some(None);
+            }
+            let snapshot = self.snapshot.borrow();
+            let Some(snapshot) = snapshot.as_ref() else { return Some(None) };
+            if !snapshot.pairs.iter().any(|pair| pair.id == pending.pair_id
+                && pair.outgoing.iter().any(|flow| flow.id == pending.flow_id
+                    && flow.publication_id == pending.publication_id && !flow.presentation))
+            {
+                return Some(None);
+            }
+            if pending.previous_flow_id.is_some_and(|flow| {
+                snapshot.pairs.iter().any(|pair| pair.outgoing.iter().any(|out| out.id == flow))
+                    && !rates.outputs.get(&flow).is_some_and(|bps| *bps > 0)
+            }) {
+                return Some(None);
+            }
+            return Some(rates.screen_copy_fits(
+                snapshot, pending.publication_id, reference.pair,
+            ));
+        }
+        let snapshot = self.snapshot.borrow();
+        let Some(snapshot) = snapshot.as_ref() else { return Some(None) };
+        let reference = self.screen_copy_reference(snapshot, pending.publication_id, &rates, &samples);
+        let unavailable = reference.is_none();
+        self.screen_copy.as_mut()?.reference = reference;
+        unavailable.then_some(None)
+    }
+
+    fn screen_copy_reference(
+        &self,
+        snapshot: &Snapshot,
+        publication: Uuid,
+        rates: &SenderRates,
+        samples: &HashMap<Uuid, metrics::TransportSendRates>,
+    ) -> Option<ScreenCopyReference> {
+        self.pairs.iter()
+            .filter_map(|(&id, pair)| {
+                let sample = samples.get(&id)?;
+                let sent = sample.path.sent_bps.filter(|bps| *bps > 0)?;
+                let extra_bps = rates.screen_copy_cost(snapshot, publication, id)?;
+                let (preferred, bps, flow, output) = pair.plan.outgoing.iter()
+                    .filter(|flow| flow.selected && !flow.presentation)
+                    .filter_map(|flow| {
+                        let bps = *rates.outputs.get(&flow.id)?;
+                        let output = pair.outputs.get(&(flow.id, MediaKind::Video))?.id;
+                        (bps > 0).then_some((flow.publication_id == publication, bps, flow.id, output))
+                    })
+                    .max()?;
+                Some(((preferred, bps, sent, id), ScreenCopyReference {
+                    pair: id, instance: pair.pc.instance, flow, output,
+                    path_since: sample.path_since, started_at: Instant::now(), extra_bps,
+                }))
+            })
+            .max_by_key(|(order, _)| *order)
+            .map(|(_, reference)| reference)
+    }
+
+    async fn sender_rates(&self) -> Result<(SenderRates, HashMap<Uuid, metrics::TransportSendRates>)> {
+        let requested = self.pairs.iter()
+            .map(|(id, pair)| (*id, pair.pc.instance))
+            .collect();
+        let mut rates = SenderRates::default();
+        rates.paths.extend(self.admitted.iter().filter(|id| !self.pairs.contains_key(id))
+            .map(|id| (*id, PathRate { available_bps: None, sent_bps: Some(0) })));
+        let mut measured_publications = HashSet::new();
+        let measured: HashMap<_, _> = self.transport.sender_rates(requested).await?.into_iter().collect();
+        for (&pair_id, measured) in &measured {
+            rates.paths.insert(pair_id, measured.path);
+            let pair = &self.pairs[&pair_id];
+            for flow in pair.plan.outgoing.iter().filter(|flow| !flow.presentation) {
+                let Some(publication) = self.publications.get(&flow.publication_id) else { continue };
+                if publication.paused {
+                    continue;
+                }
+                let sources: Vec<_> = self.sources.values()
+                    .filter(|source| source.matches(flow, source.kind))
+                    .collect();
+                if !sources.iter().any(|source| establishes_flow(publication.kind, source.kind)) {
+                    continue;
+                }
+                let total = sources.into_iter().try_fold(0u64, |sum, source| {
+                    let output = pair.outputs.get(&(flow.id, source.kind))
+                        .filter(|out| out.source == source.id)?;
+                    Some(sum.saturating_add(*measured.outputs.get(&output.id)?))
+                });
+                if let Some(total) = total {
+                    rates.outputs.insert(flow.id, total);
+                    if total > 0 {
+                        measured_publications.insert(publication.id);
+                    }
+                }
+            }
+        }
+        let now = Instant::now();
+        for publication in self.publications.values()
+            .filter(|p| !p.paused && !measured_publications.contains(&p.id))
+        {
+            let input = self.pairs.values()
+                .flat_map(|pair| &pair.plan.incoming)
+                .find(|flow| flow.publication_id == publication.id && flow.selected && !flow.presentation)
+                .map(|flow| flow.id);
+            let sources: Vec<_> = self.sources.values().filter(|source| {
+                source.publication_id == publication.id && match source.origin {
+                    SourceOrigin::Incoming { flow_id, .. } => input == Some(flow_id),
+                    #[cfg(any(feature = "capture", test))]
+                    SourceOrigin::Capture(_) | SourceOrigin::Local => publication.session_id == self.session,
+                }
+            }).collect();
+            if !sources.iter().any(|source| establishes_flow(publication.kind, source.kind)) {
+                continue;
+            }
+            let total = sources.into_iter().try_fold(0u64, |sum, source| {
+                let cost = if source.video().is_some() {
+                    source.video_supply(|_| true).payload_bitrate(now)
+                } else {
+                    self.relay.payload_bitrate(source.id, now)
+                }?;
+                Some(sum.saturating_add(cost))
+            });
+            if let Some(total) = total.filter(|total| *total > 0) {
+                rates.copy_costs.insert(publication.id, total);
+            }
+        }
+        Ok((rates, measured))
     }
 
     async fn connection_metrics(

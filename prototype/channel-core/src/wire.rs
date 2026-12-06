@@ -1205,7 +1205,13 @@ pub struct PublicationAudience {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub helper_session_id: Option<Uuid>,
     pub state: AudienceState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_reason: Option<WaitingReason>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitingReason { Capacity }
 
 /// A viewer's observed delivery state, published alongside the subscription.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -1280,6 +1286,7 @@ pub struct FlowBinding {
 #[serde(from = "String", rename_all = "snake_case")]
 pub enum FlowState {
     Failed,
+    CapacityUnavailable,
     Forwardable,
     Decoded,
     SwitchReady,
@@ -1291,6 +1298,7 @@ impl From<String> for FlowState {
     fn from(value: String) -> Self {
         match value.as_str() {
             "failed" => Self::Failed,
+            "capacity_unavailable" => Self::CapacityUnavailable,
             "forwardable" => Self::Forwardable,
             "decoded" => Self::Decoded,
             "switch_ready" => Self::SwitchReady,
@@ -1300,6 +1308,14 @@ impl From<String> for FlowState {
 }
 
 impl FlowState {
+    pub(crate) fn permits_report(self, reporter: Uuid, sender: Uuid, receiver: Uuid) -> bool {
+        match self {
+            Self::CapacityUnavailable => reporter == sender,
+            Self::Failed => reporter == sender || reporter == receiver,
+            _ => reporter == receiver,
+        }
+    }
+
     pub(crate) fn read_proof<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
         Ok(Option::<Self>::deserialize(d)?.filter(|state| *state != Self::Unknown))
     }

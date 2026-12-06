@@ -214,7 +214,7 @@ fn confirming_an_unchanged_lobby_pair_keeps_both_snapshot_forms_quiet() {
 }
 
 #[test]
-fn confirmation_notifies_the_endpoints_of_a_redundant_pending_pair() {
+fn confirmation_preserves_a_pending_pair_for_idle_growth() {
     let mut net = RoomNetwork::new();
     let mut peers = ["A", "B", "C", "D"].map(|name| {
         let socket = Uuid::new_v4();
@@ -227,17 +227,17 @@ fn confirmation_notifies_the_endpoints_of_a_redundant_pending_pair() {
     for ends in [[a, c], [a, d], [b, c]] {
         confirm(&mut net, ends);
     }
-    assert!(pair(&net, c.0, d.1).is_some());
+    let pending_id = pair(&net, c.0, d.1).unwrap().id;
     let id = pair(&net, b.0, d.1).unwrap().id;
     let connected = json!({"type":"link_state","pairId":id,"state":"connected"});
     command(&mut net, b.0, connected.clone());
     let effects = net.command(d.0, connected);
     let recipients: std::collections::BTreeSet<_> = effects.events.iter()
         .filter_map(|(target, event)| matches!(event, Event::State { .. }).then_some(*target)).collect();
-    assert_eq!(recipients, [c.0, d.0].into());
+    assert!(recipients.is_empty());
     accepted(effects);
-    assert!(pair(&net, c.0, d.1).is_none());
-    assert!(pair(&net, d.0, c.1).is_none());
+    assert_eq!(pair(&net, c.0, d.1).unwrap().id, pending_id);
+    assert_eq!(pair(&net, d.0, c.1).unwrap().id, pending_id);
 }
 
 #[test]
@@ -549,7 +549,7 @@ fn confirmed_business_chord_reuses_only_its_transport_after_last_use() {
         confirm(&mut net, [endpoints[i], endpoints[(i + 1) % endpoints.len()]]);
     }
     let [(owner, source), (viewer, recipient)] = [endpoints[1], endpoints[3]];
-    assert!(pair(&net, owner, recipient).is_none(), "a lobby chord must not be dialed");
+    let lobby_id = pair(&net, owner, recipient).unwrap().id;
     let room = net.create(owner, RoomAccess::Public, false);
     read_room(&mut net, viewer, &room, true);
     let first = screen(&mut net, owner, &room);
@@ -557,6 +557,7 @@ fn confirmed_business_chord_reuses_only_its_transport_after_last_use() {
     let physical = confirm(&mut net, [(owner, source), (viewer, recipient)]);
     let (first_pair, first_flow) = screen_input(&net, viewer, source, first).unwrap();
     assert_eq!(first_pair, physical);
+    assert_eq!(physical, lobby_id);
     command(&mut net, viewer, json!({"type":"flow_state","pairId":physical,"flowId":first_flow.id,"state":"decoded"}));
     command(&mut net, owner, json!({"type":"unpublish","publicationId":first}));
     read_room(&mut net, viewer, &room, false);
@@ -565,7 +566,7 @@ fn confirmed_business_chord_reuses_only_its_transport_after_last_use() {
         assert_eq!(retained.id, physical);
         assert!(retained.rooms.is_empty() && retained.incoming.is_empty() && retained.outgoing.is_empty());
     }
-    assert!(pair(&net, endpoints[0].0, endpoints[2].1).is_none(), "retention must not dial a missing peer");
+    assert!(pair(&net, endpoints[0].0, endpoints[2].1).is_some());
     read_room(&mut net, viewer, &room, true);
     let second = screen(&mut net, owner, &room);
     subscribe(&mut net, viewer, second, true);
@@ -575,4 +576,55 @@ fn confirmed_business_chord_reuses_only_its_transport_after_last_use() {
     command(&mut net, viewer, json!({"type":"flow_state","pairId":physical,"flowId":second_flow.id,"state":"decoded"}));
     command(&mut net, viewer, json!({"type":"leave"}));
     assert!(pair(&net, owner, recipient).is_none());
+}
+
+#[test]
+fn idle_pool_fills_missing_pairs_once_and_retires_a_departed_endpoint() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut net = RoomNetwork::new();
+    let peers = ["A", "B", "C", "D", "E", "F"].map(|name| {
+        let socket = Uuid::new_v4();
+        (socket, join(&mut net, socket, name))
+    });
+    let sockets: BTreeMap<_, _> = peers.iter().map(|&(socket, session)| (session, socket)).collect();
+    let complete = peers.len() * (peers.len() - 1) / 2;
+    let initial = peers.iter().map(|&(socket, _)| net.state(socket).pairs.len()).sum::<usize>() / 2;
+    assert!(initial < complete, "joining must not start every missing pair at once");
+    let mut confirmed = BTreeMap::new();
+    let mut received = BTreeSet::new();
+    loop {
+        let next = peers.iter().find_map(|&(socket, session)| {
+            net.state(socket).pairs.iter().find(|p| session < p.peer_id && !received.contains(&p.id))
+                .map(|p| (socket, session, p.peer_id, p.id))
+        });
+        let Some((socket, session, peer, id)) = next else { break; };
+        assert_eq!(confirm(&mut net, [(socket, session), (sockets[&peer], peer)]), id);
+        assert!(received.insert(id));
+        assert!(confirmed.insert((session, peer), id).is_none(), "a confirmed pair was rebuilt");
+        for (&(a, b), &kept) in &confirmed {
+            assert_eq!(pair(&net, sockets[&a], b).map(|p| p.id), Some(kept));
+            assert_eq!(pair(&net, sockets[&b], a).map(|p| p.id), Some(kept));
+        }
+        for &(socket, _) in &peers { idle(&net, socket); }
+    }
+    assert_eq!(confirmed.len(), complete, "normal confirmation must keep filling the pool");
+    for &(socket, _) in &peers {
+        assert_eq!(net.state(socket).pairs.len(), peers.len() - 1);
+    }
+
+    let (leaving_socket, leaving) = peers[0];
+    command(&mut net, leaving_socket, json!({"type":"leave"}));
+    for &(socket, session) in &peers[1..] {
+        idle(&net, socket);
+        assert!(pair(&net, socket, leaving).is_none());
+        assert_eq!(net.state(socket).pairs.len(), peers.len() - 2);
+        for &(other_socket, other) in &peers[1..] {
+            if session < other {
+                let kept = confirmed[&(session, other)];
+                assert_eq!(pair(&net, socket, other).map(|p| p.id), Some(kept));
+                assert_eq!(pair(&net, other_socket, session).map(|p| p.id), Some(kept));
+            }
+        }
+    }
 }

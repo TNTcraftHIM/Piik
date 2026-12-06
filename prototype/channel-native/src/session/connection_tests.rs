@@ -320,6 +320,7 @@ async fn stalled_handshake_drains_peer_events_and_keeps_the_endpoint_for_join() 
     let (commands, events) = mpsc::channel(1);
     let probe = commands.clone();
     session.live = Some(Live {
+        screen_copy: None,
         room_open_failures: Default::default(),
         forwarding_budget: Default::default(),
         session: previous,
@@ -405,6 +406,7 @@ async fn unsupported_software_execution_rejects_before_room_or_capture_effects()
     let previous = Uuid::new_v4();
     let (commands, mut events) = mpsc::channel(8);
     session.live = Some(Live {
+        screen_copy: None,
         room_open_failures: Default::default(),
         forwarding_budget: Default::default(),
         session: previous,
@@ -495,6 +497,7 @@ async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() 
     let previous = Uuid::new_v4();
     let (commands, events) = mpsc::channel(4);
     session.live = Some(Live {
+        screen_copy: None,
         room_open_failures: Default::default(),
         forwarding_budget: Default::default(),
         session: previous,

@@ -448,6 +448,15 @@ establish readiness for its whole branch or the effect of releasing the old
 path earlier. These results justify retaining the current protection, not a
 claim that its duration is optimal.
 
+After the media-retirement and padding-queue repairs, a control on `80d9787e`
+freed a publisher slot by an ordinary viewer unsubscribe. The planner moved
+another leaf from relay to source without stopping the publisher. Both stay
+and switch presented 120 frames at 640×360 over the following twelve seconds,
+with no new freezes at that viewer or the two observed incumbents. The switch
+had a 167 ms handoff gap. This confirms the automatic shortcut and continued
+delivery in that control, not a repeatable picture-quality advantage or a
+general continuous route optimizer.
+
 ### Congestion feedback after media retirement
 
 Chrome 156.0.8078.80 reproduced the failure with two ordinary PeerConnections,
@@ -498,6 +507,23 @@ receivers continued receiving RTP markers; sub-second continuity, decoding and
 an actual third delivery were not established. The result supports using the
 active-path observation and correcting overly conservative aggregate arithmetic,
 without treating either expression as an exact device ceiling.
+
+A later control actually added the third receiver. Its 5.781-Mbit/s arm
+sustained three copies at about 1.240 Mbit/s and 25 RTP markers per second
+each, although all six pre-join samples put the reference pair's spare rate
+below the 1.255-Mbit/s copy cost. The 2.889-Mbit/s arm also predicted no room;
+forcing that third copy reduced two receivers' cadence. Each arm is one run,
+and packet delivery does not establish decoded picture quality. The admission
+estimate can be conservative even with genuine feedback; no empirical
+tolerance or second estimator was introduced from this control.
+
+The integrated Native admission path was also exercised through a real room
+writer, Native Session and RTC endpoints. A constrained uplink calibrated at
+2.889 Mbit/s carried two generated streams, refused the third without sending
+it RTP, then served its unchanged watch after one incumbent unsubscribed.
+The remaining viewer continued receiving. A separate unconstrained control
+admitted the third while both incumbents advanced. These verify admission and
+recovery with actual RTP, not decoded picture quality.
 
 At `9e359a52`, coarse Windows system ticks delayed RTC pump deadlines and
 suppressed bandwidth estimation; a machine with about 1 ms timer resolution

@@ -18,8 +18,7 @@ the [topology research](../research/topology-improvement-design.md) and
 ## Decision
 
 The goal is continuous improvement. The way there is measured: each step is
-the smallest one whose value a record can show. No constant below is chosen
-yet.
+the smallest one whose value a record can show.
 
 1. **Stage 0 is offline.** Use the local diagnostics a person exports by
    choice, and replay the planner's decisions on those traces. A live report

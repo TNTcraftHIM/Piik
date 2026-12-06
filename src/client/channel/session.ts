@@ -22,6 +22,9 @@ import { PRODUCT_VERSION } from "./product-version";
 import { candidateGeneration } from "../webrtc/linear-ice-candidate";
 import type { ReplayCandidates } from "./transport";
 import { ChannelMedia } from "./media";
+import type { SenderRates } from "./sender-rates";
+import { waitForConnectionOperation } from "../webrtc/connection-operation";
+import { RTC_STATS_SAMPLE_MS } from "../webrtc/stats";
 import { ChannelInput } from "./input";
 import { ChannelConversation } from "./conversation";
 import { selectedRoom } from "./navigation";
@@ -85,6 +88,13 @@ interface ScreenWatch {
   retry?: { controller: AbortController; available: () => boolean };
   controller: AbortController;
   operation?: Promise<void>;
+}
+
+interface PendingScreenCopy {
+  pairId: string;
+  flowId: string;
+  publicationId: string;
+  previousFlowId?: string | null;
 }
 
 function fullHistoryCommand(roomId: string, before?: number): Extract<ChannelCommand, { type: "history" }> {
@@ -225,6 +235,7 @@ export class ChannelSession {
   private readonly readMarkers = new RoomReadMarkers();
   private socket: WebSocket | null = null;
   private forwardingBudget: ReturnType<ChannelConversation["forwardingBudget"]>;
+  private screenCopyRead?: { pending: PendingScreenCopy; controller: AbortController };
   private roomSnapshot: ChannelSnapshot | undefined;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private closed = true;
@@ -749,7 +760,10 @@ export class ChannelSession {
       stage.updateAvailability(state.channel.rooms.some(room => room.id === roomId && can(room, "read") && room.available));
       if (stage.empty && !state.channel.rooms.some(room => room.id === roomId)) this.stages.delete(roomId);
     }
-    for (const id of this.localNativeEndpoints) if (!state.sessions.some(endpoint => endpoint.id === id)) this.localNativeEndpoints.delete(id);
+    for (const id of this.localNativeEndpoints) if (!state.sessions.some(endpoint => endpoint.id === id)) {
+      this.localNativeEndpoints.delete(id);
+      this.cancelScreenCopyRead();
+    }
     const previousRooms = previous?.channel.rooms;
     // A room writer can resume while this endpoint's channel socket stays connected.
     for (const activity of state.watchActivities) {
@@ -921,13 +935,16 @@ export class ChannelSession {
 
   private applyForwarding(sessionId: string, state: ChannelSnapshot, userId: string | undefined): void {
     const limit = this.view.forwardingLimit;
-    const result = userId && this.forwardingBudget
-      ? JSON.parse(this.forwardingBudget.apply(limit < 0 ? undefined : limit, sessionId, userId, JSON.stringify(state),
+    const budget = this.forwardingBudget;
+    budget?.set_local_screen_peers(JSON.stringify([...this.localNativeEndpoints]));
+    const result = userId && budget
+      ? JSON.parse(budget.apply(limit < 0 ? undefined : limit, sessionId, userId, JSON.stringify(state),
         this.view.connection === "connected")) as {
         snapshot: Pick<ChannelSnapshot, "watchBytes" | "pairs" | "files">;
         commands: ChannelCommand[];
         capacity: (ChannelCommand & { requestId: string })[];
-      } : { snapshot: state, commands: [], capacity: [] };
+        pending?: PendingScreenCopy | null;
+      } : { snapshot: state, commands: [], capacity: [], pending: null };
     const { pairs, files, watchBytes } = result.snapshot;
     this.delivery.update(sessionId, watchBytes, pairs);
     this.media.update(sessionId, { ...state, pairs });
@@ -935,7 +952,58 @@ export class ChannelSession {
     else this.attachments.reset();
     for (const update of result.capacity) this.write(update);
     for (const command of result.commands) this.send(command);
+    this.observeScreenCopy(sessionId, result.pending);
     this.restoreNativePreviews();
+  }
+
+  private cancelScreenCopyRead(): void {
+    this.screenCopyRead?.controller.abort();
+    this.screenCopyRead = undefined;
+  }
+
+  private observeScreenCopy(sessionId: string, pending?: PendingScreenCopy | null): void {
+    const active = this.screenCopyRead?.pending;
+    if (pending && active?.flowId === pending.flowId && active.pairId === pending.pairId
+      && active.previousFlowId === pending.previousFlowId) return;
+    this.cancelScreenCopyRead();
+    const budget = this.forwardingBudget;
+    if (!pending || !budget || this.view.connection !== "connected") return;
+    const controller = new AbortController();
+    this.screenCopyRead = { pending, controller };
+    const signal = controller.signal;
+    const read = async (): Promise<SenderRates | null> => {
+      await this.media.senderRates(this.localNativeEndpoints, signal);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await waitForConnectionOperation(signal, () => new Promise<void>(resolve => {
+          timer = setTimeout(resolve, RTC_STATS_SAMPLE_MS);
+        }));
+      } finally { clearTimeout(timer); }
+      return this.media.senderRates(this.localNativeEndpoints, signal);
+    };
+    void read().catch(() => null).then(rates => {
+      const state = this.roomSnapshot, userId = this.view.self?.id;
+      if (signal.aborted || this.forwardingBudget !== budget || this.view.sessionId !== sessionId
+        || this.view.connection !== "connected" || !state || !userId) return;
+      this.screenCopyRead = undefined;
+      const target = state.pairs.find(pair => pair.id === pending.pairId && !this.localNativeEndpoints.has(pair.peerId));
+      const request = target?.outgoing.find(flow => flow.id === pending.flowId && flow.publicationId === pending.publicationId);
+      if (!target || !request) return;
+      const activePairs = rates ? state.pairs.filter(pair => {
+        const path = rates.paths[pair.id];
+        return path?.availableBps !== undefined && (path.sentBps ?? 0) > 0;
+      }) : [];
+      const reference = activePairs.find(pair => pair.outgoing.some(flow => flow.publicationId === pending.publicationId
+        && (rates?.outputs[flow.id] ?? 0) > 0)) ?? activePairs[0];
+      if (reference && rates && !state.pairs.some(pair => rates.paths[pair.id] && pair.outgoing.some(flow =>
+        flow.publicationId === pending.publicationId && !flow.presentation && (rates.outputs[flow.id] ?? 0) > 0))) {
+        const cost = this.media.screenCopyStartupCost(target, request);
+        if (cost !== undefined) rates.copyCosts[pending.publicationId] = cost;
+      }
+      const fits = reference && rates && (!pending.previousFlowId || (rates.outputs[pending.previousFlowId] ?? 0) > 0)
+        && budget.screen_copy_fits(JSON.stringify(state), JSON.stringify(rates), pending.publicationId, reference.id) === "true";
+      if (budget.resolve_screen_copy(JSON.stringify(pending), !!fits)) this.applyForwarding(sessionId, state, userId);
+    });
   }
 
   private restoreNativePreviews(): void {
@@ -1328,6 +1396,11 @@ export class ChannelSession {
     // This is a source-location fact, not a capture grant. Another page's
     // capture can outlive our App control socket; only endpoint retirement clears it.
     this.localNativeEndpoints.add(sessionId);
+    this.cancelScreenCopyRead();
+    queueMicrotask(() => {
+      const { sessionId: ownSessionId, self } = this.view, state = this.roomSnapshot;
+      if (ownSessionId && self && state && this.localNativeEndpoints.has(sessionId)) this.applyForwarding(ownSessionId, state, self.id);
+    });
     this.patch({});
     this.media.refreshScreenBufferTarget();
   }
@@ -2467,8 +2540,7 @@ export class ChannelSession {
         const app = this.app;
         const publication = this.view.state?.publications.find(value => value.id === publicationId);
         const remote = publication && this.view.self && publication.userId !== this.view.self.id;
-        // Source location is independent of Native admission. Only assistance
-        // waits for hosting readiness after the ordinary subscription.
+        // Resolve an own App source before posting its preview subscription.
         if (app?.connected && !remote && !this.view.localScreens.has(publicationId)) {
           const endpoint = await app.localEndpoint(lifetime).catch(error => {
             if (this.app === app && app.connected) throw error;
@@ -2477,7 +2549,11 @@ export class ChannelSession {
           if (endpoint) this.rememberLocalEndpoint(app, endpoint);
           if (this.watching.get(publicationId) !== watch) throw new DOMException("Capture cancelled", "AbortError");
         }
-        await this.request({ type: "subscribe", publicationId, enabled: true }, undefined, roomId, { signal: lifetime });
+        const current = this.roomSnapshot?.publications.find(value => value.id === publicationId);
+        const helperSessionId = current && current.userId === this.view.self?.id
+          && this.localNativeEndpoints.has(current.sessionId) ? current.sessionId : undefined;
+        await this.request({ type: "subscribe", publicationId, enabled: true, helperSessionId }, undefined, roomId, { signal: lifetime });
+        watch.helperSessionId = helperSessionId;
         if (signal?.aborted || this.watching.get(publicationId) !== watch) throw new DOMException("Capture cancelled", "AbortError");
       } catch (error) {
         if (this.watching.get(publicationId) !== watch) throw new DOMException("Capture cancelled", "AbortError");
@@ -4080,6 +4156,7 @@ export class ChannelSession {
   }
 
   private releaseSessionResources(readmit = false): void {
+    this.cancelScreenCopyRead();
     this.offlineCandidates = [];
     this.forwardingBudget?.free();
     this.forwardingBudget = undefined;
@@ -4159,6 +4236,7 @@ export class ChannelSession {
   }
 
   private beginRecovery(): void {
+    this.cancelScreenCopyRead();
     for (const { reader } of this.readings.values()) reader.disconnect();
   }
 

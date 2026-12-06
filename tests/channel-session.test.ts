@@ -38,6 +38,7 @@ import { PageSuppliedMedia } from "../src/client/channel/watch-page-media";
 import * as nativeActivation from "../src/client/native/activation";
 import * as cameraPreviews from "../src/client/media/camera-previews";
 import { ChannelMedia } from "../src/client/channel/media";
+import { RTC_STATS_SAMPLE_MS } from "../src/client/webrtc/stats";
 import { MicrophoneInput } from "../src/client/media/microphone-input";
 import { ChannelTransport } from "../src/client/channel/transport";
 import { QUALITY_PROFILES, screenVideoSettings, type VideoSettings } from "../src/client/media/quality";
@@ -2230,6 +2231,35 @@ test.each([false, true])("App viewing assistance withdraws without ending the wa
   } finally { session.close(); }
 });
 
+test("an own App preview includes the authenticated source on its first subscription", async () => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const helperSessionId = crypto.randomUUID();
+  const description = vi.spyOn(appLink.ChannelApp.prototype, "describeHosting").mockResolvedValue({ sessionId: helperSessionId, roomIds: [] });
+  const { session, socket } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  state.sessions.push({ id: helperSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
+  state.publications = [{ audience: [], id: "screen", roomId: "first", sessionId: helperSessionId, userId: "self", kind: "screen",
+    source: { kind: "screen", name: null }, title: null, paused: false }];
+  socket.receive({ type: "state", state });
+  try {
+    const connecting = session.activateApp();
+    await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
+    const app = ChannelSocket.current;
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
+    const watching = session.watch("screen");
+    expect(app.sent.at(-1)).toMatchObject({ type: "local_endpoint" });
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } });
+    const subscriptions = () => socket.sent.filter(command => command.type === "subscribe");
+    await vi.waitFor(() => expect(subscriptions()).toEqual([
+      expect.objectContaining({ publicationId: "screen", enabled: true, helperSessionId }),
+    ]));
+    socket.receive({ type: "reply", requestId: subscriptions()[0].requestId, result: { type: "done" } });
+    await watching;
+    await vi.waitFor(() => expect(description).toHaveBeenCalled());
+    expect(subscriptions()).toHaveLength(1);
+  } finally { session.close(); }
+});
+
 test.each(["friend", "self"])("remote App rewatch subscribes before attaching its helper (source user: %s)", async userId => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
@@ -2446,7 +2476,8 @@ test.each([false, true])("local Native playback provenance follows endpoint life
     expect([...session.getSnapshot().localScreens]).toEqual(absent ? [] : ["screen-0"]);
     expect(receivers.map(receiver => receiver.jitterBufferTarget)).toEqual([absent ? 725 : null, 725]);
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
-    expect(socket.sent.at(-1)).not.toHaveProperty("helperSessionId");
+    if (absent) expect(socket.sent.at(-1)).not.toHaveProperty("helperSessionId");
+    else expect(socket.sent.at(-1)).toHaveProperty("helperSessionId", native);
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await watching;
     if (absent) { expect(session.getSnapshot().error).toBeNull(); return; }
     app.close();
@@ -12434,6 +12465,7 @@ test("Browser applies the shared per-kind budget before dispatching assignments 
     state.channel.id = crypto.randomUUID(); state.channel.ownerId = userId;
     state.channel.rooms.forEach(room => {
       room.creatorId = userId;
+      room.relayCapacity = 4;
       room.participantSessionIds = [sessionId];
       room.delivery = { hostSessionId: source, bindingId: crypto.randomUUID() };
     });
@@ -21590,4 +21622,251 @@ test.each(["exit", "reconnect"])("Browser creation does not submit its room reco
     expect(await creating).toMatchObject({ message: "disconnected" });
     expect(write).not.toHaveBeenCalled();
   } finally { continueOpen(); session.close(); }
+});
+
+test("Browser Auto gates a real copy until its current stats window completes", async () => {
+  const { session, socket } = await setup(1000, false, "");
+  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  vi.spyOn(ChannelConversation.prototype, "forwardingBudget").mockImplementation(() => new core.ForwardingBudget());
+  const media = vi.spyOn(ChannelMedia.prototype, "update").mockImplementation(() => {});
+  vi.spyOn(session.attachments, "update").mockImplementation(() => {});
+  const senderRates = vi.spyOn(ChannelMedia.prototype, "senderRates");
+  vi.useFakeTimers();
+  try {
+    const [userId, sessionId, publisher, publicationId] = Array.from({ length: 4 }, () => crypto.randomUUID());
+    const state = structuredClone(session.getSnapshot().state!);
+    const room = state.channel.rooms[0];
+    state.channel.id = crypto.randomUUID();
+    state.channel.ownerId = state.users[0].id = userId;
+    state.sessions[0] = { ...state.sessions[0], id: sessionId, userId };
+    for (const entry of state.channel.rooms) {
+      entry.creatorId = userId;
+      entry.participantSessionIds = [sessionId];
+      entry.delivery = { hostSessionId: publisher, bindingId: crypto.randomUUID() };
+      entry.relayCapacity = null;
+    }
+    state.publications = [{ id: publicationId, sessionId: publisher, userId, roomId: room.id, kind: "screen",
+      audience: [], paused: false, source: { kind: "screen", name: null }, title: null }];
+    const pair = (order: number) => ({ id: `00000000-0000-4000-8000-00000000000${order}`, peerId: crypto.randomUUID(), rooms: [room.id],
+      incoming: [], outgoing: [{ id: crypto.randomUUID(), publicationId, selected: true, inputFlowId: crypto.randomUUID() }],
+      canReceiveVideoLayers: false });
+    const [first, second, withdrawn, third, fourth] = [1, 2, 3, 4, 5].map(pair);
+    const active = () => media.mock.lastCall![1].pairs.flatMap(value => value.outgoing.map(flow => flow.id));
+    const ids = (...pairs: typeof state.pairs) => pairs.flatMap(value => value.outgoing.map(flow => flow.id));
+    const publish = (...pairs: typeof state.pairs) => { state.pairs = pairs; socket.receive({ type: "state", state }); };
+    const measured = {
+      paths: { [first.id]: { availableBps: 4_000_000, sentBps: 1_000_000 } },
+      outputs: { [first.outgoing[0].id]: 1_000_000 }, copyCosts: {},
+    };
+    let finishWithdrawn!: (value: typeof measured) => void;
+    senderRates.mockReturnValueOnce(new Promise(resolve => { finishWithdrawn = resolve; })).mockResolvedValue(measured);
+    state.pairs = [first, second, withdrawn];
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
+    expect(active()).toEqual(ids(first, second));
+    expect(senderRates).toHaveBeenCalledTimes(1);
+    const withdrawnSignal = senderRates.mock.calls[0][1];
+
+    publish(first, second, third, fourth);
+    expect(withdrawnSignal?.aborted).toBe(true);
+    publish(first, second, third, fourth);
+    expect(senderRates).toHaveBeenCalledTimes(2);
+    finishWithdrawn(measured);
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(active()).toEqual(ids(first, second, third));
+    expect(session.getSnapshot().state?.pairs.flatMap(value => value.outgoing.map(flow => flow.id))).toEqual(ids(first, second, third, fourth));
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(active()).toEqual(ids(first, second, third));
+    expect(socket.sent).toContainEqual({ type: "flow_state", pairId: fourth.id, flowId: fourth.outgoing[0].id, state: "capacity_unavailable" });
+    publish(first, second, third, fourth);
+    expect(senderRates).toHaveBeenCalledTimes(5);
+    expect(socket.sent.some(command => command.type === "relay_capacity" || command.type === "set_screen_direct_limit")).toBe(false);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test.each([true, false])("Browser Auto costs the first copy from its configured layers and audio cap (fits: %s)", async fits => {
+  const { session, socket } = await setup(1000, false, "");
+  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  vi.spyOn(ChannelConversation.prototype, "forwardingBudget").mockImplementation(() => new core.ForwardingBudget());
+  vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
+  const senderRates = vi.spyOn(ChannelMedia.prototype, "senderRates");
+  const media = (session as unknown as { media: ChannelMedia }).media;
+  const updates = vi.spyOn(media, "update");
+  vi.useFakeTimers();
+  try {
+    const [userId, sessionId, owner, newcomer, previous] = Array.from({ length: 5 }, () => crypto.randomUUID());
+    const state = structuredClone(session.getSnapshot().state!);
+    const room = state.channel.rooms[0];
+    state.channel.id = crypto.randomUUID();
+    state.channel.ownerId = state.users[0].id = userId;
+    state.sessions[0] = { ...state.sessions[0], id: sessionId, userId };
+    for (const entry of state.channel.rooms) {
+      entry.creatorId = userId;
+      entry.participantSessionIds = [sessionId];
+      entry.delivery = { hostSessionId: owner, bindingId: crypto.randomUUID() };
+      entry.relayCapacity = null;
+    }
+    const screen = { roomId: room.id, userId, kind: "screen" as const, audience: [], paused: false, source: { kind: "screen", name: null }, title: null };
+    state.publications = [{ ...screen, id: previous, sessionId: owner }, { ...screen, id: newcomer, sessionId }];
+    const pair = (order: number, publicationId: string, local = false) => ({
+      id: `00000000-0000-4000-8000-00000000000${order}`, peerId: crypto.randomUUID(), rooms: [room.id], incoming: [],
+      outgoing: [{ id: crypto.randomUUID(), publicationId, selected: true, inputFlowId: local ? null : crypto.randomUUID() }],
+      canReceiveVideoLayers: local,
+    });
+    const [first, second, pending] = [pair(1, previous), pair(2, previous), pair(3, newcomer, true)];
+    const profile = { ...QUALITY_PROFILES["1080p30"], maxBitrate: 800_000, maxAudioBitrate: 64_000 };
+    // Two active layers at 800 and 200 kbps plus 64 kbps of source audio.
+    senderRates.mockImplementation(async () => ({
+      paths: { [first.id]: { availableBps: 2_064_000 - (fits ? 0 : 1), sentBps: 1_000_000 }, [pending.id]: {} },
+      outputs: { [first.outgoing[0].id]: 900_000 }, copyCosts: {},
+    }));
+    state.pairs = [first, second, pending];
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
+    media.setLocal(newcomer, remoteStream("fresh-capture", [remoteTrack("video"), remoteTrack("audio")]), profile);
+    const admitted = () => updates.mock.lastCall![1].pairs.find(value => value.id === pending.id)?.outgoing.length;
+    expect(admitted()).toBe(0);
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(admitted()).toBe(fits ? 1 : 0);
+    expect(socket.sent.some(command => command.type === "flow_state" && command.flowId === pending.outgoing[0].id
+      && command.state === "capacity_unavailable")).toBe(!fits);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test("Browser sender rates use the same external paths and leased output tracks as the shared estimate", async () => {
+  const { session, media, state, sent } = await setupRoomMedia(true);
+  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const budget = new core.ForwardingBudget();
+  const [sessionId, userId, publicationId, pairId, filePair, appPair, pendingPair, appPeer, flowId, pendingId, appFlow] =
+    Array.from({ length: 11 }, () => crypto.randomUUID());
+  const flow = { id: flowId, publicationId, selected: true, inputFlowId: null };
+  const sitePair = { ...state.pairs[0], id: pairId, peerId: crypto.randomUUID(), outgoing: [flow] };
+  const localEndpoints = new Set([appPeer]);
+  const rates = () => media.senderRates(localEndpoints);
+  const rtc = (time: number, values: { id: string; type: string; [field: string]: unknown }[]) =>
+    new Map(values.map(value => [value.id, { ...value, timestamp: time }])) as unknown as RTCStatsReport;
+  const path = (sent: number, available?: number, generation = 1) => [
+    { id: "transport", type: "transport", selectedCandidatePairId: "selected", selectedCandidatePairChanges: generation },
+    { id: "selected", type: "candidate-pair", state: "succeeded", bytesSent: sent, availableOutgoingBitrate: available },
+    { id: "previous", type: "candidate-pair", state: "succeeded", nominated: true, bytesSent: sent, availableOutgoingBitrate: 99_000_000 },
+  ];
+  const outbound = (step: number) => [
+    { id: "q", type: "outbound-rtp", transportId: "transport", ssrc: 1, rid: "q", kind: "video",
+      bytesSent: 25_000 * step, headerBytesSent: 200 * step, frameWidth: 16, frameHeight: 16 },
+    { id: "h", type: "outbound-rtp", transportId: "transport", ssrc: 2, rid: "h", kind: "video",
+      bytesSent: 60_000 * step, headerBytesSent: 1_000 * step, retransmittedBytesSent: 5_000 * step, frameWidth: 16, frameHeight: 16 },
+    { id: "audio", type: "outbound-rtp", transportId: "transport", ssrc: 3, kind: "audio", bytesSent: 4000 * step, headerBytesSent: 300 * step },
+  ];
+
+  try {
+    const room = state.channel.rooms[0];
+    state.channel.id = crypto.randomUUID();
+    state.channel.ownerId = state.users[0].id = userId;
+    state.sessions[0] = { ...state.sessions[0], id: sessionId, userId };
+    for (const entry of state.channel.rooms) {
+      entry.creatorId = userId;
+      entry.participantSessionIds = [sessionId];
+      entry.delivery = { hostSessionId: sessionId, bindingId: crypto.randomUUID() };
+    }
+    state.publications = [{ id: publicationId, sessionId, userId, roomId: room.id, kind: "screen",
+      audience: [], paused: false, source: { kind: "screen", name: null }, title: null }];
+    state.pairs = [
+      sitePair,
+      { ...sitePair, id: filePair, peerId: crypto.randomUUID(), rooms: ["second"], outgoing: [] },
+      { ...sitePair, id: appPair, peerId: appPeer, outgoing: [{ ...flow, id: appFlow }] },
+      { ...sitePair, id: pendingPair, peerId: crypto.randomUUID(), outgoing: [{ ...flow, id: pendingId }] },
+    ];
+    media.setLocal(publicationId, remoteStream("capture", [remoteTrack("video"), remoteTrack("audio")]));
+    media.update(sessionId, state);
+    const [main, file, app, pending] = RoomPeerConnection.instances.slice(-4);
+    for (const pc of [main, file, app]) pc.connected();
+    pending.connectionState = "connecting";
+    expect(main.senders.map(sender => sender.track.kind)).toEqual(["video", "audio"]);
+
+    const [video, audio] = main.senders;
+    const videoStats = vi.fn(async () => rtc(0, outbound(0).slice(0, 2)));
+    Object.assign(video, { getStats: videoStats });
+    Object.assign(audio, { getStats: vi.fn(async () => rtc(0, outbound(0).slice(2))) });
+    let step = 1, selectedGeneration = 1, available = 4_000_000, bulk = 0;
+    const mainReport = () => rtc(1000 * step, [...path(125_000 * step + bulk, available, selectedGeneration), ...outbound(step),
+      { id: "voice", type: "outbound-rtp", transportId: "transport", ssrc: 5, kind: "audio", bytesSent: 4_000 * step, headerBytesSent: 300 * step },
+      { id: "sctp", type: "data-channel", bytesSent: bulk }]);
+    main.getStats.mockImplementation(async () => mainReport());
+    file.getStats.mockImplementation(async () => rtc(1000 * step, [...path(62_500 * step),
+      { id: "bulk", type: "data-channel", bytesSent: 62_500 * step }]));
+    app.getStats.mockImplementation(async () => rtc(1000 * step, path(125_000 * step, 88_000_000)));
+    const fits = (rates: unknown) => JSON.parse(budget.screen_copy_fits(
+      JSON.stringify(state), JSON.stringify(rates), publicationId, pairId));
+    const baseline = await rates();
+    expect(baseline).toEqual({
+      paths: { [pairId]: { availableBps: 4_000_000 }, [filePair]: {}, [pendingPair]: {} }, outputs: {}, copyCosts: {},
+    });
+    expect(fits(baseline)).toBeNull();
+    step++;
+    const measured = await rates();
+    expect(measured).toEqual({
+      paths: { [pairId]: { availableBps: 4_000_000, sentBps: 758_400 }, [filePair]: {},
+        [pendingPair]: {} },
+      outputs: { [flowId]: 724_000 }, copyCosts: {},
+    });
+    expect(fits(measured)).toBe(true);
+    expect(app.getStats).not.toHaveBeenCalled();
+
+    step++;
+    file.getStats.mockRejectedValueOnce(new Error("stats unavailable"));
+    const unavailable = await rates();
+    expect(unavailable?.paths[filePair]).toEqual({});
+    expect(fits(unavailable)).toBe(true);
+    expect(pending.getStats).not.toHaveBeenCalled();
+
+    step++;
+    available = 1_500_000;
+    bulk += 500_000;
+    const narrow = await rates();
+    expect(narrow?.paths[pairId]).toEqual({ availableBps: 1_500_000, sentBps: 758_400 });
+    expect(fits(narrow)).toBe(true);
+    available = 4_000_000;
+
+    step++;
+    selectedGeneration++;
+    const changedPath = await rates();
+    expect(changedPath?.outputs).toEqual({});
+    expect(fits(changedPath)).toBeNull();
+    step++;
+    expect((await rates())?.outputs).toEqual({ [flowId]: 724_000 });
+
+    // The old async report can finish after the flow is removed and the capture is leased again.
+    step++;
+    let finish!: (report: RTCStatsReport) => void;
+    const delayed = new Promise<RTCStatsReport>(resolve => { finish = resolve; });
+    videoStats.mockReturnValueOnce(new Promise(() => {}));
+    main.getStats.mockReturnValueOnce(delayed);
+    const previous = rates();
+    state.pairs[0] = { ...sitePair, outgoing: [{ ...flow, id: crypto.randomUUID() }] };
+    media.update(sessionId, state);
+    finish(mainReport());
+    expect((await previous)?.outputs).toEqual({});
+
+    let finishRetired!: (report: RTCStatsReport) => void;
+    main.getStats.mockReturnValueOnce(new Promise(resolve => { finishRetired = resolve; }));
+    const retired = rates();
+    const externalPlans = state.pairs;
+    state.pairs = externalPlans.filter(pair => pair.id !== pairId);
+    media.update(sessionId, state);
+    state.pairs = externalPlans;
+    media.update(sessionId, state);
+    const replacement = RoomPeerConnection.instances.at(-1)!;
+    replacement.connected();
+    replacement.getStats.mockImplementation(async () => mainReport());
+    finishRetired(mainReport());
+    expect((await retired)?.paths[pairId]).toEqual({});
+    step++;
+    expect((await rates())?.paths[pairId]).toEqual({ availableBps: 4_000_000 });
+    step++;
+    replacement.getStats.mockResolvedValueOnce(rtc(1000 * step, [
+      ...mainReport().values(),
+      { id: "second-transport", type: "transport", selectedCandidatePairId: "second-path" },
+      { id: "second-path", type: "candidate-pair", state: "succeeded", bytesSent: 50_000, availableOutgoingBitrate: 9_000_000 },
+    ]));
+    expect((await rates())?.paths[pairId]).toEqual({});
+    expect(sent.every(command => command.type !== "relay_capacity" && command.type !== "set_screen_direct_limit")).toBe(true);
+  } finally { media.reset(); session.close(); budget.free(); }
 });

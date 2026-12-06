@@ -115,6 +115,12 @@ impl Supply {
         }
         (highest, present.then_some(aggregate).flatten())
     }
+    pub fn payload_bitrate(&self, now: Instant) -> Option<u64> {
+        let mut videos = self.0.iter().filter_map(|(_, video)| video.as_ref());
+        let first = videos.next()?.payload_bitrate(now)?;
+        videos.try_fold(first, |sum, video| Some(sum.saturating_add(video.payload_bitrate(now)?)))
+    }
+
     /// Cost of the cheapest representation any measured feed can deliver.
     /// Idle feeds cost nothing only while no measured feed is flowing.
     pub fn floor(&self, now: Instant) -> Option<u64> {
@@ -271,8 +277,14 @@ impl Video {
         self.0.rate.lock().unwrap().observing(active, now);
     }
     fn rates(&self, now: Instant) -> Rates {
-        Rates::new(self.0.rate.lock().unwrap().sample_bins(now))
+        let sample = self.0.rate.lock().unwrap().sample_bins(now);
+        Rates::new(sample.map(|bins| bins.map(|bin| bin.map(|rate| rate.with_headers))))
     }
+    fn payload_bitrate(&self, now: Instant) -> Option<u64> {
+        let sample = self.0.rate.lock().unwrap().sample_bins(now);
+        Rates::new(sample.map(|bins| bins.map(|bin| bin.map(|rate| rate.payload)))).full
+    }
+
     pub fn changed(&self) -> Arc<Notify> {
         self.0.changed.clone()
     }
@@ -313,7 +325,8 @@ impl Video {
                 .vp8
                 .and_then(|metadata| metadata.temporal_id)
                 .map_or(4, usize::from),
-            frame.bytes.len() + frame.bytes.len().div_ceil(1200) * 12,
+            frame.bytes.len(),
+            frame.bytes.len().div_ceil(1200) * 12,
         );
         let frame = Arc::new(frame);
         for output in self.inputs() {
@@ -1546,6 +1559,7 @@ mod tests {
         let arrived = video.0.rate.lock().unwrap().start.unwrap();
         assert_eq!(video.bitrate(arrived), None);
         assert_eq!(video.bitrate(arrived + Duration::from_secs(1)), Some(104));
+        assert_eq!(video.payload_bitrate(arrived + Duration::from_secs(1)), Some(8));
         assert_eq!(video.bitrate(arrived + Duration::from_secs(2)), Some(0));
         video.write(EncodedFrame {
             vp8: None,

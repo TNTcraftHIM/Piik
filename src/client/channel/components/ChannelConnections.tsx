@@ -12,6 +12,7 @@ import { useCopy } from "../../ui/copy";
 import { channelConnectionGraph, channelConnectionRows, connectionMemberNames, hasSelectedLocalDisplay } from "./channel-connection-data";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../native-connection-metrics";
 import { useSurfaceDocument } from "../../ui/panel-window";
+import { RTC_STATS_SAMPLE_MS } from "../../webrtc/stats";
 import "./channel-connections.css";
 import "./channel-room-controls.css";
 import { can } from "../protocol";
@@ -132,7 +133,7 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
         if (metrics.status === "rejected" || metrics.value.unavailable) unavailable.push("connection.browserMetricsUnavailable");
         if (native.status === "rejected" || appExpected && !owner.appConnected) unavailable.push("connection.appMetricsUnavailable");
         setResult({ scope, topology: voice ? null : graph, metrics: samples, unavailable });
-        timer = setTimeout(read, 1000);
+        timer = setTimeout(read, RTC_STATS_SAMPLE_MS);
       };
       void read();
       stop = () => { lifetime.abort(); clearTimeout(timer); };
