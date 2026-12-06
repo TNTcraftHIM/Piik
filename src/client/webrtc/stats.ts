@@ -463,6 +463,14 @@ export function collectTrackConnectionMetrics(
   // Sample the source sound once even when no video RTP row can display it.
   const audioMetrics = audio ? collectAudioMetrics(report, direction,
     rtpAccumulator(previous, audio), audio, kind === "video" ? records[0] ?? null : null) : undefined;
+  if (kind === "video" && !records.length && audio && audioMetrics) {
+    // Source sound can arrive before the first picture. Keep that measured
+    // stream visible without presenting its bytes or loss as video evidence.
+    const sound = collectMediaMetrics(report, direction, rtpAccumulator(previous, audio), "audio", audio);
+    return [{ ...EMPTY_METRICS, ...audioMetrics, sampleTimestampMs: sound.sampleTimestampMs,
+      sampleWindowMs: sound.sampleWindowMs, rtpStatsId: sound.rtpStatsId,
+      rttMs: sound.rttMs, availableOutgoingKbps: sound.availableOutgoingKbps }];
+  }
   return records.map((record, index) => collectMediaMetrics(report, direction,
     rtpAccumulator(previous, record), kind, record, index === 0 ? audioMetrics : undefined));
 }

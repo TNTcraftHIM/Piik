@@ -32,7 +32,8 @@ export function scheduleFeedbackCue(context: BaseAudioContext, cue: FeedbackCue,
 /** One page owns activation and one short cue; suspended events are never queued. */
 export class FeedbackAudio {
   private context: AudioContext | null = null;
-  private detach?: ReturnType<typeof playbackOutput.attach>;
+  private output?: ReturnType<typeof playbackOutput.attach>;
+  private releaseOutput?: () => void;
   private gain: GainNode | null = null;
   private activation: AbortController | null = null;
   private active: { cue: FeedbackCue; stop: () => void } | null = null;
@@ -79,18 +80,21 @@ export class FeedbackAudio {
     try {
       const context = this.context ??= new AudioContext();
       if (!this.gain) {
-        this.detach = playbackOutput.attach(context);
+        this.output = playbackOutput.attach(context);
+        this.releaseOutput = playbackOutput.subscribe(() => {
+          if (playbackOutput.failedFor(context)) this.cancelCue();
+        });
         this.gain = context.createGain(); this.gain.gain.value = this.volume;
         this.gain.connect(context.destination);
         context.onstatechange = () => {
           if (this.context !== context) return;
-          if (context.state !== "running") { this.previewRequest = null; this.active?.stop(); this.active = null; }
-          if (context.state === "closed") { this.detach?.(); this.gain?.disconnect(); this.gain = null; this.context = null; this.decoded.clear(); }
+          if (context.state !== "running") this.cancelCue();
+          if (context.state === "closed") this.close();
           this.armActivation();
         };
       }
       await context.resume();
-      if (this.detach?.getWaiting()) await this.detach.ready;
+      if (this.output?.getWaiting()) await this.output.ready;
       if (this.context !== context || !this.enabled) return false;
       this.prepareClips(context);
       this.activation?.abort(); this.activation = null;
@@ -115,7 +119,7 @@ export class FeedbackAudio {
 
   play(cue: FeedbackCue): void {
     const context = this.context, gain = this.gain;
-    if (this.detach?.getWaiting() || !this.enabled || this.volume === 0 || context?.state !== "running" || !gain || this.active || this.muted[cue]) return;
+    if (this.output?.getWaiting() || !this.enabled || this.volume === 0 || context?.state !== "running" || !gain || this.active || this.muted[cue]) return;
     if (playbackOutput.failedFor(context)) return;
     const custom = this.clips[cue];
     const buffer = this.decoded.get(cue)?.buffer;
@@ -148,14 +152,19 @@ export class FeedbackAudio {
     });
   };
 
-  close(): void {
+  private cancelCue(): void {
     this.previewRequest = null;
-    this.activation?.abort(); this.activation = null;
     this.active?.stop(); this.active = null;
+  }
+
+  close(): void {
+    this.cancelCue();
+    this.activation?.abort(); this.activation = null;
     this.gain?.disconnect(); this.gain = null;
-    this.detach?.();
+    this.releaseOutput?.(); this.releaseOutput = undefined;
+    this.output?.(); this.output = undefined;
     const context = this.context; this.context = null;
     this.decoded.clear();
-    if (context) void context.close().catch(() => {});
+    if (context && context.state !== "closed") void context.close().catch(() => {});
   }
 }

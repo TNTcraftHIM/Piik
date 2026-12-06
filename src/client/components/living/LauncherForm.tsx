@@ -68,7 +68,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
   if (address.state === "acquiring") {
     return <div className="lr-launcher-address">
       <div className="lr-launcher-address-actions">
-        <LoadingStatus label={address.lastFailure ? "invite.room.addressRetrying" : "client.launch.address.acquiring"} compact />
+        <LoadingStatus label={address.lastFailure ? "client.launch.address.retrying" : "client.launch.address.acquiring"} compact />
         {address.lastFailure && <p>{explain(address.lastFailure)}</p>}
         <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
           busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />

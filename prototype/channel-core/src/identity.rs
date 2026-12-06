@@ -103,6 +103,7 @@ pub struct Session {
     pub version: crate::ProductVersion,
     pub disconnected_at: Option<u64>,
     pub capabilities: PeerCapabilities,
+    pub helper_session_id: Option<Uuid>,
 }
 
 impl Session {
@@ -151,6 +152,8 @@ pub struct Endpoint {
     pub member: Member,
     pub connected: bool,
     pub can_use_peer_transport: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_session_id: Option<Uuid>,
 }
 
 impl Endpoint {
@@ -237,6 +240,7 @@ impl Identity {
                         member: self.member(session.user_id).expect("admitted session"),
                         connected: session.connection.is_some(),
                         can_use_peer_transport: session.capabilities.can_use_peer_transport,
+                        helper_session_id: session.helper_session_id,
                     },
                 )
             })
@@ -337,6 +341,7 @@ impl Identity {
             disconnected_at: None,
             version: input.version,
             capabilities: input.capabilities,
+            helper_session_id: None,
         });
 
         session.version = input.version;
@@ -346,6 +351,13 @@ impl Identity {
         session.snapshot_form = input.snapshot_form;
         let replaced_connection = session.connection.replace(connection);
         session.disconnected_at = None;
+        if peer_transport_withdrawn {
+            for current in self.sessions.values_mut() {
+                if current.id == session_id || current.helper_session_id == Some(session_id) {
+                    current.helper_session_id = None;
+                }
+            }
+        }
         Ok(Admitted {
             session_id,
             credential,

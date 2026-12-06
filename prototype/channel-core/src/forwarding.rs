@@ -330,15 +330,18 @@ impl ForwardingBudget {
                         publication.screen.as_ref().and_then(|s| s.direct_limit)
                     }.or(room.relay_capacity).is_some()
                 };
-                proposed.insert((pair.id, flow.id), (publication.id, publication.room_id.as_str(), manual));
+                proposed.insert((pair.id, flow.id), (publication.id, publication.room_id.as_str(), manual, publication.paused));
             }
         }
         let previously_used = self.screen_copies.len();
         self.screen_copies.retain(|key| proposed.contains_key(key));
-        self.declined_screen.retain(|key| proposed.contains_key(key));
+        // A paused screen sends nothing to measure and its room takes no capacity report:
+        // it holds neither a check nor a refusal until it resumes.
+        let paused = |key: &(Uuid, Uuid)| proposed.get(key).is_some_and(|request| request.3);
+        self.declined_screen.retain(|key| proposed.contains_key(key) && !paused(key));
         self.previous_extra = self.previous_extra.filter(|id| self.screen_copies.iter().any(|(_, flow)| flow == id));
         if current {
-            self.screen_copies.extend(proposed.iter().filter_map(|(&key, (_, _, manual))| manual.then_some(key)));
+            self.screen_copies.extend(proposed.iter().filter_map(|(&key, (_, _, manual, _))| manual.then_some(key)));
         }
         let mut commands = Vec::new();
         if current && self.screen_copies.len() < previously_used {
@@ -352,7 +355,7 @@ impl ForwardingBudget {
         }
         if let Some(pending) = self.pending_screen {
             let key = (pending.pair_id, pending.flow_id);
-            if !current || !proposed.contains_key(&key) || self.screen_copies.contains(&key) {
+            if !current || !proposed.contains_key(&key) || paused(&key) || self.screen_copies.contains(&key) {
                 self.pending_screen = None;
                 self.screen_reply = None;
             } else if pending.previous_flow_id != self.previous_extra {
@@ -365,14 +368,14 @@ impl ForwardingBudget {
                     self.previous_extra = Some(key.1);
                 } else {
                     self.declined_screen.insert(key);
-                    let (_, room, _) = proposed[&key];
+                    let (_, room, _, _) = proposed[&key];
                     self.limited_rooms.insert((room.to_owned(), ForwardingKind::Screen));
                     commands.push(Command::FlowState { pair_id: key.0, flow_id: key.1, state: FlowState::CapacityUnavailable });
                 }
             }
         }
         if current {
-            for (&key, &(publication_id, _, _)) in &proposed {
+            for (&key, &(publication_id, _, _, _)) in &proposed {
                 if self.screen_copies.contains(&key) || self.declined_screen.contains(&key) {
                     continue;
                 }
@@ -381,7 +384,7 @@ impl ForwardingBudget {
                     if self.pending_screen.is_some_and(|p| (p.pair_id,p.flow_id) == key) {
                         self.pending_screen = None;
                     }
-                } else if self.pending_screen.is_none() {
+                } else if self.pending_screen.is_none() && !paused(&key) {
                     self.pending_screen = Some(PendingScreenCopy {
                         pair_id: key.0, flow_id: key.1, publication_id, previous_flow_id: self.previous_extra,
                     });

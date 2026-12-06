@@ -278,7 +278,7 @@ async function writeReport(state: BrowserDebugEvent[]): Promise<string> {
       retainedEvents: history.length, evictedEvents, truncatedEvents,
       firstSequence: history[0]?.sequence ?? null, lastSequence: history.at(-1)?.sequence ?? null,
       firstAt: history[0]?.at ?? null, lastAt: history.at(-1)?.at ?? null },
-    partial: evictedEvents > 0 || truncatedEvents > 0 || collectorErrors.length > 0,
+    partial: evictedEvents > 0 || truncatedEvents > 0 || state.some(record => record.truncated) || collectorErrors.length > 0,
     collectorErrors: sanitize(collectorErrors).value,
     probes: browserDebugProbes,
     // What the live owners said of themselves while this report was made.

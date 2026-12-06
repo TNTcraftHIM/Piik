@@ -35,6 +35,7 @@ export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames 
       sessionId, roomId: "room", muted: false, deafened: false,
     })), subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [],
   } satisfies z.input<typeof snapshotSchema>);
+  if (mode === "room-links") state.sessions.find(session => session.id === "self")!.helperSessionId = "app";
   const topology: ChannelTopology = { bindingId: "binding", transitSession: null,
     sessionIds: [], pairs: roomOnly ? [] : [
       { first: "friend", second: "host", confirmed: true }, { first: "host", second: "self", confirmed: true },

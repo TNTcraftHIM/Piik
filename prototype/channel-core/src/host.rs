@@ -1015,18 +1015,8 @@ impl RoomRuntime {
             Command::Subscribe {
                 publication_id,
                 enabled,
-                helper_session_id,
             } => {
-                let helper = helper_session_id
-                    .filter(|_| enabled)
-                    .map(|id| {
-                        endpoints
-                            .get(&id)
-                            .map(|endpoint| (id, endpoint))
-                            .ok_or("helper_unavailable")
-                    })
-                    .transpose()?;
-                self.subscribe(member, session, publication_id, enabled, helper)?;
+                self.subscribe(member, session, publication_id, enabled)?;
             }
             Command::Voice {
                 joined,
@@ -1119,6 +1109,7 @@ mod tests {
                 (
                     session,
                     Endpoint {
+                        helper_session_id: None,
                         member: Member { user_id: session },
                         can_use_peer_transport: true,
                         connected: true,
@@ -1256,6 +1247,7 @@ mod tests {
                 (
                     session,
                     Endpoint {
+                        helper_session_id: None,
                         member,
                         can_use_peer_transport: true,
                         connected: true,
@@ -1540,6 +1532,7 @@ mod tests {
             .unwrap(),
         );
         let endpoint = |member| Endpoint {
+            helper_session_id: None,
             member,
             can_use_peer_transport: true,
             connected: true,
@@ -1643,6 +1636,7 @@ mod tests {
                 endpoints: BTreeMap::from([(
                     session,
                     Endpoint {
+                        helper_session_id: None,
                         member: owner,
                         can_use_peer_transport: true,
                         connected: true,

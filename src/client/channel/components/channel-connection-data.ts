@@ -44,6 +44,13 @@ export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, s
   const apps = new Set(screen?.edges.filter(edge => edge.presentation).map(edge => edge.sender));
   for (const sample of metrics) if (sample.ownerSessionId !== sessionId) apps.add(sample.ownerSessionId);
   const display = new Set(screen?.edges.filter(edge => edge.presentation).map(edge => edge.receiver));
+  for (const session of state.sessions) {
+    if (session.helperSessionId) {
+      apps.add(session.helperSessionId);
+      display.add(session.id);
+    }
+  }
+  display.add(sessionId);
   const room = state.channel.rooms.find(room => room.id === roomId);
   const ids = screen ? [...new Set([screen.sourceSessionId, ...edges.flatMap(edge => [edge.from, edge.to])])]
     : topology.sessionIds;

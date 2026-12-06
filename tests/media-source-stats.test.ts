@@ -46,7 +46,9 @@ describe("sender source statistics", () => {
     ]);
     expect(sample(3000, ["h"])).toMatchObject([{ rtpStatsId: "h", bitrateKbps: 240, audioBitrateKbps: 128 }]);
     expect(new Set(previous.keys())).toEqual(new Set(["h", "sound"]));
-    expect(sample(4000, [], "sound", 80_000)).toEqual([]);
+    expect(sample(4000, [], "sound", 80_000)).toMatchObject([
+      { rtpStatsId: "sound", bitrateKbps: null, framesPerSecond: null, resolution: null, audioBitrateKbps: 256 },
+    ]);
     expect(sample(6000, ["h"])).toMatchObject([{ bitrateKbps: null, audioBitrateKbps: 64 }]);
     expect(sample(7000, ["h"], "new-sound")).toMatchObject([{ bitrateKbps: 240, audioBitrateKbps: null }]);
     expect(new Set(previous.keys())).toEqual(new Set(["h", "new-sound"]));

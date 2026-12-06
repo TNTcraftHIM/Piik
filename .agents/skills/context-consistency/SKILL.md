@@ -36,6 +36,13 @@ cleanup. Establish the subject, asserted fact or requested outcome, authority,
 scope/generation, lifetime and user intent. Use a small comparison table only
 when there are multiple variants to compare.
 
+Work backward from the accepted user outcome to the entry and owner that must
+deliver it, including intended uses or supported states absent from the current
+call graph. Follow each affected use without an unrelated activity or optional
+resource that could enable it by accident. Verify the smallest real flow that
+distinguishes an omitted path from a working one; local consistency alone does
+not establish that the promised behavior exists.
+
 Ask whether an apparent inconsistency is:
 
 - one meaning implemented or documented differently;

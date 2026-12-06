@@ -382,6 +382,7 @@ pub(super) mod tests {
             },
             users: vec![],
             sessions: vec![SessionInfo {
+                helper_session_id: None,
                 id: id(3),
                 user_id: id(3),
                 online: true,

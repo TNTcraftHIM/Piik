@@ -104,8 +104,8 @@ function WatchPlaybackSettings({ receiving, originalPage, playback, children, au
 const videoFullscreenEvents = ["loadedmetadata", "webkitbeginfullscreen", "webkitendfullscreen", "webkitpresentationmodechanged"] as const;
 
 /** The session owns loading and playback; presentation only mounts its existing element. */
-export function ChannelWatchVideo({ player, owned, paused, label, presentation, theaterMode, onToggleTheater, onPlayback, onResume, disabled, website, originalPageAvailable, originalPageUnavailable, onAppWatch, onFocusWindow, receiving, retryPending, automaticPlayback = true, nativeStage = false, actionFeedback, interaction = null }: {
-  player: WatchPlayer; owned: boolean; paused: boolean; label: string; presentation: "full" | "thumbnail" | "background";
+export function ChannelWatchVideo({ player, activityId, owned, paused, label, presentation, theaterMode, onToggleTheater, onPlayback, onResume, disabled, website, originalPageAvailable, originalPageUnavailable, onAppWatch, onFocusWindow, receiving, retryPending, automaticPlayback = true, nativeStage = false, actionFeedback, interaction = null }: {
+  player: WatchPlayer; activityId?: string; owned: boolean; paused: boolean; label: string; presentation: "full" | "thumbnail" | "background";
   theaterMode: boolean; onToggleTheater(): void; disabled: boolean;
   onPlayback(patch: Partial<Pick<WatchPlayback, "paused" | "position" | "rate">>): void; onResume(): void;
   website: boolean; originalPageAvailable: boolean; originalPageUnavailable?: string; onAppWatch?: () => void; onFocusWindow(): void;
@@ -118,6 +118,8 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
 }) {
   const { lang, t } = useCopy();
   const slot = useRef<HTMLDivElement>(null), controls = useRef<HTMLDivElement>(null);
+  const currentActivityId = useRef(activityId);
+  currentActivityId.current = activityId;
   const videoRef = useMemo(() => ({ current: player.video }), [player]);
   const snapshot = () => player.mediaState;
   const mediaState = useSyncExternalStore(player.subscribeMedia, snapshot, snapshot);
@@ -213,7 +215,7 @@ export function ChannelWatchVideo({ player, owned, paused, label, presentation, 
     if (surface.kind === "video") {
       element.setAttribute("aria-label", label); element.dataset.selected = "true"; element.tabIndex = -1;
       stopDebug = observeDebugPlayback(surface.element, () => ({
-        source: "watch", selected: !element.closest("[inert]"), presentedFrame: player.hasPresentedFrame,
+        source: "watch", activityId: currentActivityId.current, selected: !element.closest("[inert]"), presentedFrame: player.hasPresentedFrame,
       }));
       if (!player.hasPresentedFrame) stopFrame = observeCompositedVideoFrame(surface.element, null, () => player.presentFrame());
     }

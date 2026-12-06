@@ -4,15 +4,16 @@ import { controlRequest, remoteInputStateSchema, remoteTextAvailable, remoteGame
 export type { RemoteInputState } from "./protocol";
 const MAX_QUEUED_PLAINTEXT_BYTES = 8192;
 
-// Each virtual contact has its own source. Physical keys use the default source.
+// Local virtual inputs have their own source. Physical devices use the default source.
 type KeyInput = { type: "key"; code: string; down: boolean; source?: symbol; repeat?: boolean };
+type ButtonInput = { type: "button"; button: number; down: boolean; source?: symbol };
 
 export type RemoteInputEvent =
   | { type: "move"; x: number; y: number }
   | { type: "relative"; dx: number; dy: number }
   | KeyInput
   | { type: "text"; text: string }
-  | { type: "button"; button: number; down: boolean }
+  | ButtonInput
   | { type: "wheel"; delta: number }
   | { type: "gamepad"; gamepad: RemoteGamepadReport }
   | { type: "gamepad-reset" }
@@ -32,7 +33,7 @@ export class RemoteInputSession {
   private pointerTimer: ReturnType<typeof setTimeout> | null = null;
   private nextPointerAt = 0;
   private wheelFraction = 0;
-  private readonly heldKeys = new Map<string, Set<KeyInput["source"]>>();
+  private readonly heldInputs = new Map<string | number, Set<symbol | undefined>>();
 
   constructor(private readonly channel: InputTransport, private readonly changed: (state: RemoteInputState | null) => void,
     private readonly interrupted?: (interruption: RemoteInputInterruption) => void) {
@@ -48,7 +49,7 @@ export class RemoteInputSession {
       this.clearPointer();
       this.nextPointerAt = 0;
       this.wheelFraction = 0;
-      this.heldKeys.clear();
+      this.heldInputs.clear();
     }
     this.state = state;
     this.changed(state);
@@ -170,7 +171,7 @@ export class RemoteInputSession {
     if (event.type === "reset") {
       this.clearPointer();
       this.wheelFraction = 0;
-      this.heldKeys.clear();
+      this.heldInputs.clear();
     } else this.flushPointer();
     this.sendInput(event);
   }
@@ -191,23 +192,26 @@ export class RemoteInputSession {
         (state.state !== "active" && !((event.type === "reset" || event.type === "gamepad-reset" || event.type === "gamepad-stop") && state.state === "suspended"))) return;
     if (event.type === "key") {
       const { type, code, down } = event;
-      if (this.keyTransition(event)) this.send({ type, code, down, grant: state.grant });
+      if (this.holdTransition(code, down, event.source, event.repeat)) this.send({ type, code, down, grant: state.grant });
+    } else if (event.type === "button") {
+      const { type, button, down } = event;
+      if (this.holdTransition(button, down, event.source)) this.send({ type, button, down, grant: state.grant });
     } else this.send({ ...event, grant: state.grant });
   }
 
-  private keyTransition({ code, down, source, repeat }: KeyInput): boolean {
-    const holders = this.heldKeys.get(code);
+  private holdTransition(input: string | number, down: boolean, source?: symbol, repeat?: boolean): boolean {
+    const holders = this.heldInputs.get(input);
     if (repeat) return down && holders?.has(source) === true;
     if (down) {
       if (holders) {
         holders.add(source);
         return false;
       }
-      this.heldKeys.set(code, new Set([source]));
+      this.heldInputs.set(input, new Set([source]));
       return true;
     }
     if (!holders?.delete(source) || holders.size) return false;
-    this.heldKeys.delete(code);
+    this.heldInputs.delete(input);
     return true;
   }
 

@@ -30,11 +30,8 @@ fn first_assisted_subscription_connects_both_legs_and_returns_to_ordinary_viewin
     for socket in [owner, browser, native] {
         no_payload_grants(&net, socket);
     }
-    command(
-        &mut net,
-        browser,
-        json!({"type":"subscribe","publicationId":screen,"enabled":true,"helperSessionId":helper}),
-    );
+    command(&mut net, browser, json!({"type":"set_helper","helperSessionId":helper}));
+    command(&mut net, browser, json!({"type":"subscribe","publicationId":screen,"enabled":true}));
     let assert_publisher_audience = |net: &RoomNetwork, expected_helper: Option<Uuid>| {
         let publication = net
             .state(owner)
@@ -87,6 +84,7 @@ fn first_assisted_subscription_connects_both_legs_and_returns_to_ordinary_viewin
     assert!(net.state(native).subscriptions.is_empty());
     assert!(net.state(browser).subscriptions.contains(&screen));
 
+    command(&mut net, browser, json!({"type":"set_helper","helperSessionId":null}));
     command(&mut net, browser, subscribe(screen, true));
     assert_publisher_audience(&net, None);
     let direct = pair(&net, browser, source).id;
@@ -106,11 +104,8 @@ fn first_assisted_subscription_connects_both_legs_and_returns_to_ordinary_viewin
     assert!(input(pair(&net, browser, source), screen).unwrap().selected);
     assert!(net.failed_screens(browser).is_empty());
 
-    command(
-        &mut net,
-        browser,
-        json!({"type":"subscribe","publicationId":screen,"enabled":true,"helperSessionId":helper}),
-    );
+    command(&mut net, browser, json!({"type":"set_helper","helperSessionId":helper}));
+    command(&mut net, browser, json!({"type":"subscribe","publicationId":screen,"enabled":true}));
     assert_publisher_audience(&net, Some(helper));
     let effects = net.authority.disconnect(native, 200);
     net.deliver(effects);
@@ -146,8 +141,8 @@ fn a_failed_standby_display_retries_when_an_assisted_viewer_needs_picture() {
     let idle = net.authority.expire(5_100);
     net.deliver(idle);
     assert_eq!(display(&net), None);
-    net.command_at(browser, json!({"type":"subscribe","publicationId":screen,"enabled":true,
-        "helperSessionId":helper}), 5_101);
+    net.command_at(browser, json!({"type":"set_helper","helperSessionId":helper}), 5_101);
+    net.command_at(browser, subscribe(screen, true), 5_101);
     let retry = display(&net).expect("the waiting display needs its exact helper pair");
     assert_ne!(retry, standby);
     for endpoint in [browser, native] {

@@ -175,10 +175,10 @@ graph. Upload follows the selected branches and their payloads.
 
 ### Room Bootstrap And Activity Paths
 
-Screen helper intent identifies the upstream receiver for assisted viewing. Voice
-subscriptions, attachment requests and byte-provider requests likewise identify
-endpoints before delivery starts. Channel discovery reconciles requests with
-current room grants and endpoint generations.
+Screen viewing, voice subscriptions, attachment requests and byte-provider requests
+identify endpoints before delivery starts. They share the Browser's Domain App
+binding and the helper scope derived from current room use. Channel discovery
+reconciles requests with room grants and endpoint generations.
 
 | Traffic | Route and lifecycle |
 | --- | --- |
@@ -536,23 +536,24 @@ retaining its input identities and original deadline. Native distinguishes
 recoverable disconnection from expired send consent using the SDK's own state
 and wakeups; remote input stops on disconnection.
 
-### App-Assisted Viewing
+### App Assistance
 
-A Browser may attach its currently approved App's live endpoint to its own
-screen subscription. The existing App hosting description supplies that endpoint;
-do not infer it from a same-user participant list. The room validates that the
-helper is an admitted endpoint of the same user with room access. The Browser
-remains the real viewer and supplies decoded and presentation proof; the App
-receives and forwards without adding a fictitious watch or reading activity.
-The audience retains the viewer's admitted helper association so the source can
-attribute its own App's connection observations without inferring from shared identity.
-Watching does not wait for App admission; assistance can attach when ready.
+A Browser binds its currently approved App's live endpoint once to its Domain
+session. The App hosting description supplies that endpoint; shared identity
+alone does not select a helper. The Domain validates the same user's current
+peer endpoint, and each room derives helper eligibility from its Read grant and
+the Browser's actual reading or business demand. Screen, voice and file delivery
+reuse this one relationship. Binding alone grants no room access, and assistance
+does not make the App browse history, join voice or start a microphone.
+Browser activities do not wait for App admission; assistance can attach when ready.
 Before subscribing to a source that may be local, the approved App reports its
 exact current or retained Native endpoint, or its absence, independently of
 admission. That source-location fact suppresses local preview sound and does
 not grant capture ownership or helper eligibility.
 
-For that publication, the Browser becomes a presentation leaf. Replacing
+For an assisted screen, the Browser remains the real viewer and supplies decoded
+and presentation proof. Its audience entry names the derived helper so the source
+can attribute its own App's observations. The Browser becomes a presentation leaf. Replacing
 `parent → Browser → children` with `parent → App → {Browser, children}` uses the
 same prepared branch operation, retaining old playback until affected viewers
 prove the replacement. The exact App-to-Browser presentation edge does not
@@ -560,12 +561,14 @@ consume WAN fanout; its PeerConnection, media output and overlap resources still
 use normal admission. Same-user endpoints alone do not qualify for this exception.
 Native capture preview follows this same presentation-edge rule.
 
-The association belongs to the Browser's live watch. Unwatch, access removal or
-session expiry removes it. Losing App control clears the helper while retaining
-ordinary viewing when domain signaling is writable; otherwise the existing
-session recovery applies. Necessary transit for other viewers and App
-room hosting retain their own lifetimes. Failed assistance keeps healthy playback
-and uses the existing candidate-failure memory, rather than a second retry loop.
+The binding belongs to the Browser session. Moving to another room or ending a
+screen does not release assistance still needed by a call or file transfer.
+The last room use, access removal or endpoint retirement releases the corresponding
+helper role; an idle binding and pooled pair grant no content by themselves.
+Losing App control clears the binding when Domain signaling is writable while
+preserving Browser activity intent; otherwise session recovery applies. Independent
+App publications and room hosting retain their own lifetimes. Route failures use
+the existing candidate-failure memory and recovery.
 
 ### Site Forwarding Assistance
 

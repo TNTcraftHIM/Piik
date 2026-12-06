@@ -357,7 +357,7 @@ fn retire_byte_branches(projection: &mut RoomProjection, first: Uuid, second: Uu
     true
 }
 
-pub(crate) fn screen_helper_pair(viewer: Uuid, helper: Uuid, endpoints: &BTreeMap<Uuid, Endpoint>) -> bool {
+pub(crate) fn local_helper_pair(viewer: Uuid, helper: Uuid, endpoints: &BTreeMap<Uuid, Endpoint>) -> bool {
     viewer != helper && endpoints.get(&viewer).zip(endpoints.get(&helper)).is_some_and(|(v, h)| {
         h.member == v.member && h.can_use_peer_transport && v.can_use_peer_transport
     })
@@ -491,6 +491,10 @@ impl RemoteRoom {
                     .retain(|plan| plan.upstream.is_some() && !plan.downstream.is_empty());
             }
             let reads = view.reads();
+            view.helper_session_id = view.helper_session_id.filter(|helper| {
+                reads && endpoints[session].helper_session_id == Some(*helper)
+                    && readable_sessions.contains(helper) && local_helper_pair(*session, *helper, endpoints)
+            });
             view.watch_subscriptions.retain(|subscription| {
                 reads
                     && projection
@@ -503,7 +507,8 @@ impl RemoteRoom {
             view.screen_helpers.retain(|id, &mut helper| {
                 reads && view.subscriptions.contains(id)
                     && readable_sessions.contains(&helper)
-                    && screen_helper_pair(*session, helper, endpoints)
+                    && view.helper_session_id == Some(helper)
+                    && local_helper_pair(*session, helper, endpoints)
             });
         }
         projection.flows.retain_mut(|flow| {
@@ -813,9 +818,9 @@ impl RemoteRoom {
             .chain(
                 projection
                     .views
-                    .values()
-                    .filter(|view| view.reads())
-                    .flat_map(|view| view.screen_helpers.values().copied()),
+                    .iter()
+                    .filter(|(_, view)| view.reads())
+                    .flat_map(|(session, view)| view.helper_session_id.map(|helper| [*session, helper]).into_iter().flatten()),
             )
             .chain(
                 projection

@@ -21,7 +21,7 @@ type Counters = Map<string, Counter>;
 
 export interface SenderRateSample {
   path: { id: string; availableBps: number | undefined; counters: Counters };
-  outputs: Map<string, { senders: readonly RateSender[]; counters: Counters }>;
+  outputs: Map<string, { senders: readonly RateSender[]; counters: Counters; video: Counters }>;
 }
 
 function rate(value: unknown): number | undefined {
@@ -104,9 +104,10 @@ export async function sampleSenderRates(pc: RTCPeerConnection, flows: FlowSender
   const outputs: SenderRateSample["outputs"] = new Map();
   for (const { flowId, senders, reports } of scoped) {
     const counters: Counters = new Map();
+    const video: Counters = new Map();
     // Sender stats select the actual RTP streams, including simulcast and source audio.
     // Read those same rows in the full report so outputs and path load use one interval.
-    const complete = reports.every(senderReport => {
+    const complete = reports.every((senderReport, index) => {
       if (!senderReport) return false;
       let hasRtp = false;
       for (const selected of senderReport.values()) {
@@ -115,10 +116,11 @@ export async function sampleSenderRates(pc: RTCPeerConnection, flows: FlowSender
         if (!row) return false;
         hasRtp = true;
         counters.set(row.key, row.counter);
+        if (senders[index].source.kind === "video") video.set(row.key, row.counter);
       }
       return hasRtp;
     });
-    if (complete && counters.size) outputs.set(flowId, { senders, counters });
+    if (complete && counters.size) outputs.set(flowId, { senders, counters, video });
   }
   return { path, outputs };
 }
@@ -140,7 +142,9 @@ export function appendSenderRates(rates: SenderRates, pairId: string, current: S
     if (sentBps === undefined || !before || !sameSenders(before.senders, senders)) continue;
     const bps = counterRate(next.counters, before.counters);
     if (bps === undefined) continue;
-    rates.outputs[id] = bps;
-    if ([...next.counters.values()].some(counter => (counter.bytes ?? 0) > 0)) rates.sentOutputs.push(id);
+    const videoBps = counterRate(next.video, before.video);
+    if (videoBps === undefined) continue;
+    if (videoBps > 0) rates.outputs[id] = bps;
+    if ([...next.video.values()].some(counter => (counter.bytes ?? 0) > 0)) rates.sentOutputs.push(id);
   }
 }

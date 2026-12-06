@@ -76,7 +76,7 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
 
 const PLAYBACK_FRAME_SAMPLE_WAIT_MS = 250;
 
-export function observeDebugPlayback(video: HTMLVideoElement, context: () => { source: "screen" | "watch"; flowId?: string; selected: boolean; presentedFrame: boolean }): () => void {
+export function observeDebugPlayback(video: HTMLVideoElement, context: () => { source: "screen" | "watch"; flowId?: string; activityId?: string; selected: boolean; presentedFrame: boolean }): () => void {
   const lifetime = new AbortController();
   const unregister = registerDebugCollector("playback", async current => {
     if (lifetime.signal.aborted) return;

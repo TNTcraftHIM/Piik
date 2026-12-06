@@ -21,6 +21,7 @@ fn storage_abort_does_not_restore_activity_retired_by_current_domain_endpoints()
         (
             publisher,
             Endpoint {
+                helper_session_id: None,
                 member: owner,
                 can_use_peer_transport: true,
                 connected: true,
@@ -29,6 +30,7 @@ fn storage_abort_does_not_restore_activity_retired_by_current_domain_endpoints()
         (
             reader,
             Endpoint {
+                helper_session_id: None,
                 member: viewer,
                 can_use_peer_transport: true,
                 connected: true,
@@ -1015,7 +1017,6 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                 (
                     viewer,
                     Command::Subscribe {
-                        helper_session_id: None,
                         publication_id: publication,
                         enabled: true,
                     },
@@ -1805,6 +1806,8 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
     let (viewer, credential, _) = join_reader(&mut core, reader, None, None);
     let helper_socket = Uuid::new_v4();
     let (helper, _, _) = join_reader(&mut core, helper_socket, Some(credential.clone()), None);
+    core.handle(reader, Request { request_id: None,
+        command: Command::SetHelper { helper_session_id: Some(helper) } }, 0);
     let room = "media-grants";
     let mut host = RoomHost::new(
         RoomState::new(
@@ -1835,6 +1838,7 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
         .subscriptions
         .push(publication);
     output.projection.participant_session_ids = vec![source, viewer];
+    output.projection.views.get_mut(&viewer).unwrap().helper_session_id = Some(helper);
     output
         .projection
         .views
@@ -1946,8 +1950,10 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
     view.subscriptions.push(new_share.id);
     view.screen_helpers.insert(new_share.id, helper);
     new_choice.projection.publications.push(new_share);
-    assert!(rejected(review_host_turn(
-        &mut core, writer, room, new_choice
+    // A retained Domain binding may be named in metadata while its media still
+    // requires a current pair; the changed live lease above remains rejected.
+    assert!(!rejected(review_host_turn(
+        &mut core.clone(), writer, room, new_choice
     )));
 
     let (resumed, _, joined) = join_reader(&mut core, Uuid::new_v4(), Some(credential), Some(helper));

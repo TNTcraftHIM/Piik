@@ -2,7 +2,7 @@ use crate::{
     history::HISTORY_WINDOW,
     host::{HostAction, HostOutput, RequestContext, RoomReply, RoomResult, RoomSummary},
     identity::{Admission, Admitted, Identity, StoredUser},
-    remote::{screen_helper_pair, Binding, RemoteRoom, ReplyOwner, RetiredRoomReply},
+    remote::{local_helper_pair, Binding, RemoteRoom, ReplyOwner, RetiredRoomReply},
     transport::{pair, Flow, TransportBook},
     wire::*,
 };
@@ -236,6 +236,26 @@ impl Channel {
         let mut replies = Vec::new();
         match command {
             Command::Join { .. } => return Err("already_joined"),
+            Command::SetHelper { helper_session_id } => {
+                if let Some(helper) = helper_session_id {
+                    let endpoints = self.identity.endpoints();
+                    if helper == session_id { return Err("invalid_subscription"); }
+                    let endpoint = endpoints.get(&helper).ok_or("helper_unavailable")?;
+                    if endpoints[&session_id].member != endpoint.member {
+                        return Err("forbidden");
+                    }
+                    if !endpoint.online_peer() || !endpoints[&session_id].online_peer() {
+                        return Err("helper_unavailable");
+                    }
+                }
+                let current = self.identity.sessions.get_mut(&session_id).unwrap();
+                let previous = current.helper_session_id;
+                if previous != helper_session_id {
+                    current.helper_session_id = helper_session_id;
+                    events.extend(self.sync_hosts(previous.is_some(), now));
+                    broadcast = true;
+                }
+            }
             Command::SetProfile { name, avatar } => {
                 if self.identity.users[&user_id].changes_profile(name.as_deref(), avatar.as_ref()) {
                     checkpoint = Some(crate::Checkpoint::User(rollback(self)));
@@ -463,6 +483,9 @@ impl Channel {
 
     pub(crate) fn retire_session(&mut self, session_id: Uuid) -> Vec<RetiredRoomReply> {
         self.identity.sessions.remove(&session_id);
+        for session in self.identity.sessions.values_mut() {
+            if session.helper_session_id == Some(session_id) { session.helper_session_id = None; }
+        }
         self.remote
             .retain(|_, room| !room.reserved_by(session_id));
         let mut replies = Vec::new();
@@ -1473,12 +1496,14 @@ impl Channel {
                     .watch_subscriptions
                     .iter()
                     .any(|subscription| !watch_ids.contains(&subscription.id))
+                || view.helper_session_id.is_some_and(|helper| {
+                    !ordinary || endpoints[recipient].helper_session_id != Some(helper)
+                        || !local_helper_pair(*recipient, helper, &endpoints) || !participant(&helper)
+                })
                 || view.screen_helpers.iter().any(|(id, &helper)| {
                     !ordinary || !view.subscriptions.contains(id)
-                        || !screen_helper_pair(*recipient, helper, &endpoints)
-                        || !(endpoints[&helper].connected || room.projection()
-                            .and_then(|p| p.views.get(recipient))
-                            .is_some_and(|v| v.screen_helpers.get(id) == Some(&helper)))
+                        || view.helper_session_id != Some(helper)
+                        || !local_helper_pair(*recipient, helper, &endpoints)
                         || !participant(&helper)
                         || !projection.publications.iter().any(|p| {
                             p.id == *id && p.kind == Kind::Screen && p.session_id != *recipient
@@ -1498,6 +1523,7 @@ impl Channel {
                     || binding.session() == *recipient
                     || view.transit_endpoint.is_some()
                     || projection.participant_session_ids.contains(recipient)
+                    || projection.views.values().any(|view| view.helper_session_id == Some(*recipient))
                     || view.receives_or_supplies_bytes(*recipient))
             {
                 return Err("invalid_room_projection");
@@ -2059,6 +2085,7 @@ impl Channel {
                     id: session.id,
                     user_id: session.user_id,
                     online: session.connection.is_some(),
+                    helper_session_id: session.helper_session_id,
                     version: session.version,
                 })
                 .collect(),

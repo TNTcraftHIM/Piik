@@ -55,8 +55,10 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [keyboardDocument, setKeyboardDocument] = useState<Document | null>(null);
   const keyboardDetached = Boolean(keyboardDocument && keyboardDocument !== document);
-  const [touchPointer, setTouchPointer] = useState<RemoteTouchpad | null>(null);
-  const touch = touchPointer !== null;
+  const [touchSeen, setTouchSeen] = useState(false);
+  const [pointer, setPointer] = useState<RemoteTouchpad | null>(null);
+  const touchControls = touchSeen || navigator.maxTouchPoints > 0 || window.matchMedia?.("(any-pointer: coarse)").matches;
+  const touchPointer = touchControls ? pointer : null;
   const [releaseKey, setReleaseKey] = useState(() => readRoomPreferences("remoteReleaseKey"));
   const session = useRef<RemoteInputSession | null>(null);
   const surface = useRef<HTMLDivElement | null>(null);
@@ -136,7 +138,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   useLayoutEffect(() => {
     const video = videoRef.current;
     const element = surface.current;
-    setTouchPointer(null);
+    setPointer(null);
     if (!controlled || !video || !element) return;
     const updateCursor = () => {
       const picture = pictureRect(video);
@@ -149,12 +151,14 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     };
     const view = new RemoteViewport(video, element, updateCursor);
     viewport.current = view;
+    // A touch drag and a physical mouse press can hold the same remote button.
+    const touchButtons = Symbol("touch buttons");
     const current = new RemoteTouchpad(
       () => {
         const picture = pictureRect(video);
         return picture && { ...picture, rotation: videoRotation(video) };
       },
-      event => session.current?.input(event),
+      event => session.current?.input(event.type === "button" ? { ...event, source: touchButtons } : event),
       delta => session.current?.scroll(delta, 0),
       () => {
         view.follow(current.position, remotePointerRoom(cursor.current));
@@ -163,7 +167,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
       view,
     );
     touchpad.current = current;
-    setTouchPointer(navigator.maxTouchPoints > 0 ? current : null);
+    setPointer(current);
     // Layout changes and decoded aspect-ratio changes share the input geometry.
     const refresh = () => { view.refresh(); current.refresh(); };
     const observer = new ResizeObserver(refresh);
@@ -275,7 +279,6 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
       release(); setPasswordOpen(true);
     } else session.current?.request();
   };
-  const touchControls = touch || navigator.maxTouchPoints > 0;
   const statusIcon = state.reason === "busy" ? "users" : state.reason === "password" || state.reason === "gamepad" || state.state === "failed" || state.inputFailed ? "alert"
     : state.state === "suspended" ? "pause" : gamepadConnected && controlled ? "gamepad" : "clock";
   const feedback: CopyKey | undefined = state.reason ? `remote.reason.${state.reason}`
@@ -358,7 +361,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
         onPointerDown={event => {
           if (document.pointerLockElement !== surface.current) event.currentTarget.setPointerCapture(event.pointerId);
           if (event.pointerType === "touch") {
-            event.preventDefault(); event.stopPropagation(); setTouchPointer(touchpad.current);
+            event.preventDefault(); event.stopPropagation(); setTouchSeen(true);
             surface.current?.focus({ preventScroll: true });
             touchpad.current?.down(event.pointerId, event.clientX, event.clientY, point);
           }

@@ -18,7 +18,7 @@ type VoicePreferences = Pick<RoomPreferences, "voiceInput" | "voiceTransmission"
 interface VoiceIntent {
   lifetime: AbortController;
   cancelInputWait?: () => void;
-  readmission?: VoiceCapture;
+  readmission?: { capture?: VoiceCapture };
   publicationId: string | null;
   muted: boolean;
   deafened: boolean;
@@ -157,8 +157,8 @@ export class VoiceParticipation {
     const intent = this.rooms.get(roomId);
     intent?.lifetime.abort();
     intent?.cancelInputWait?.();
-    if (intent?.readmission && !(intent.publicationId && this.session.local.has(intent.publicationId))) {
-      intent.readmission.stream.getAudioTracks().forEach(track => track.stop());
+    if (intent?.readmission?.capture && !(intent.publicationId && this.session.local.has(intent.publicationId))) {
+      intent.readmission.capture.stream.getAudioTracks().forEach(track => track.stop());
     }
     this.rooms.delete(roomId);
     this.lastOn.microphone.delete(roomId);
@@ -224,7 +224,7 @@ export class VoiceParticipation {
     }
     intent.muted = off;
     if (off) intent.cancelInputWait?.();
-    const stream = intent.readmission?.stream ?? (intent.publicationId ? this.session.local.get(intent.publicationId)?.stream : undefined);
+    const stream = intent.readmission?.capture?.stream ?? (intent.publicationId ? this.session.local.get(intent.publicationId)?.stream : undefined);
     stream?.getAudioTracks().forEach(track => { track.enabled = !off; });
     return stream;
   }
@@ -396,23 +396,26 @@ export class VoiceParticipation {
     if (member) this.session.send({ type: "voice", roomId, joined: true, muted: true, deafened: member.deafened });
   }
 
-  keepMicrophones(take: (id: string) => void): void {
+  /** Keep confirmed participation through a fresh session; listening owns no capture. */
+  keepParticipation(previous: ChannelSnapshot | undefined, sessionId: string, take: (id: string) => void): void {
     this.talkPressed = false;
     this.microphone?.press(false);
     for (const [roomId, intent] of this.rooms) {
       const id = intent.publicationId;
-      const capture = intent.readmission ?? (id ? this.session.local.get(id) : undefined);
-      if (!capture?.admitted || !capture.stream.getAudioTracks().some(track => track.readyState === "live")) {
+      const source = intent.readmission?.capture ?? (id ? this.session.local.get(id) : undefined);
+      const capture = source?.admitted && source.stream.getAudioTracks().some(track => track.readyState === "live") ? source : undefined;
+      const joined = previous?.voice.some(member => member.roomId === roomId && member.sessionId === sessionId);
+      if (!capture && !joined && !intent.readmission) {
         this.forgetRoom(roomId);
         continue;
       }
       intent.lifetime.abort();
-      this.rooms.set(roomId, { lifetime: new AbortController(), publicationId: null, muted: intent.muted,
-        deafened: intent.deafened, readmission: capture });
-      if (id) take(id);
+      this.rooms.set(roomId, { lifetime: new AbortController(), publicationId: null, muted: capture ? intent.muted : true,
+        deafened: intent.deafened, readmission: { capture } });
+      if (id && capture) take(id);
       const next = this.rooms.get(roomId)!;
-      for (const track of capture.stream.getAudioTracks()) track.addEventListener("ended", () => {
-        if (this.rooms.get(roomId) === next && next.readmission === capture) void this.leave(roomId).catch(() => {});
+      for (const track of capture?.stream.getAudioTracks() ?? []) track.addEventListener("ended", () => {
+        if (this.rooms.get(roomId) === next && next.readmission?.capture === capture) void this.leave(roomId).catch(() => {});
       }, { signal: next.lifetime.signal, once: true });
     }
     this.release();
@@ -422,10 +425,10 @@ export class VoiceParticipation {
     return [...this.rooms].filter(([, intent]) => intent.readmission).map(([roomId]) => roomId);
   }
 
-  readmitMicrophones(admit: (roomId: string, signal: AbortSignal, attempt: (current: () => boolean) => Promise<void>) => Promise<void>, failure: (error: unknown) => void): void {
+  readmitParticipation(admit: (roomId: string, signal: AbortSignal, attempt: (current: () => boolean) => Promise<void>) => Promise<void>, failure: (error: unknown) => void): void {
     for (const [roomId, intent] of this.rooms) {
-      const capture = intent.readmission;
-      if (!capture) continue;
+      if (!intent.readmission) continue;
+      const { capture } = intent.readmission;
       void (async () => {
         const signal = intent.lifetime.signal;
         try {
@@ -433,7 +436,7 @@ export class VoiceParticipation {
             let joined = false;
             try {
               signal.throwIfAborted();
-              if (!capture.stream.getAudioTracks().some(track => track.readyState === "live")) throw new Error("microphone_unavailable");
+              if (capture && !capture.stream.getAudioTracks().some(track => track.readyState === "live")) throw new Error("microphone_unavailable");
               const snapshot = this.session.snapshot();
               const sessionId = this.session.view().sessionId;
               const member = snapshot?.voice.find(value => value.roomId === roomId && value.sessionId === sessionId);
@@ -441,7 +444,7 @@ export class VoiceParticipation {
                 await this.session.request({ type: "voice", roomId, joined: true, muted: intent.muted, deafened: intent.deafened }, signal);
               joined = true;
               signal.throwIfAborted();
-              if (!current()) return;
+              if (!current() || !capture) return;
               const id = intent.publicationId ??= crypto.randomUUID();
               capture.stream.getAudioTracks().forEach(track => { track.enabled = !intent.muted; });
               await this.session.publish(roomId, capture.stream, capture.microphone, id, signal, () => !signal.aborted);
@@ -504,7 +507,7 @@ export class VoiceParticipation {
     request?.input?.close();
     void request?.context?.close().catch(() => {});
     if (request) request.context = null;
-    if ([...this.rooms.values()].some(intent => intent.publicationId || intent.readmission)) return;
+    if ([...this.rooms.values()].some(intent => intent.publicationId || intent.readmission?.capture)) return;
     this.microphone?.close();
     this.microphone = null;
   }

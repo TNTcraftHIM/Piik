@@ -256,11 +256,12 @@ pub enum Command {
         publication_id: Uuid,
         to_session_id: Uuid,
     },
+    SetHelper {
+        helper_session_id: Option<Uuid>,
+    },
     Subscribe {
         publication_id: Uuid,
         enabled: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        helper_session_id: Option<Uuid>,
     },
     InputRegister {
         publication_id: Uuid,
@@ -1253,6 +1254,8 @@ pub struct SessionInfo {
     pub id: Uuid,
     pub user_id: Uuid,
     pub online: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_session_id: Option<Uuid>,
     #[serde(flatten)]
     pub version: ProductVersion,
 }

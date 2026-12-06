@@ -441,6 +441,7 @@ mod tests {
             (
                 local,
                 Endpoint {
+                    helper_session_id: None,
                     member: owner,
                     can_use_peer_transport: true,
                     connected: true,
@@ -449,6 +450,7 @@ mod tests {
             (
                 sender,
                 Endpoint {
+                    helper_session_id: None,
                     member: actor,
                     can_use_peer_transport: true,
                     connected: true,
@@ -457,6 +459,7 @@ mod tests {
             (
                 other,
                 Endpoint {
+                    helper_session_id: None,
                     member: outsider,
                     can_use_peer_transport: true,
                     connected: true,

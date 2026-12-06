@@ -337,6 +337,7 @@ async fn resumed_endpoint_retires_its_missing_host_after_a_deleted_output_cannot
         endpoints: [(
             native,
             Endpoint {
+                helper_session_id: None,
                 member: Member { user_id: user },
                 can_use_peer_transport: true,
                 connected: true,
@@ -999,6 +1000,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
                             endpoints: [(
                                 native,
                                 Endpoint {
+                                    helper_session_id: None,
                                     member: Member { user_id: user },
                                     can_use_peer_transport: true,
                                     connected: true,
@@ -1135,12 +1137,14 @@ async fn capture_projection_session() -> (
             })),room("offline",false,serde_json::Value::Null)]},
         "users":[{"id":user,"name":"Source","version":"a".repeat(64)},{"id":owner,"name":"Owner","version":"b".repeat(64)}],
         "sessions":[SessionInfo {
+            helper_session_id: None,
             id: session_id,
             user_id: user,
             online: true,
             version: piik_channel_core::PRODUCT_VERSION,
         },
             SessionInfo {
+                helper_session_id: None,
                 id: host,
                 user_id: owner,
                 online: true,
@@ -1631,6 +1635,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
                 "userCount":1,"historyWindow":100,"rooms":[room("affected"),room("other")]},
             "users":[{"id":user,"name":"Source","version":"a".repeat(64)}],
             "sessions":[SessionInfo {
+                helper_session_id: None,
                 id: session_id,
                 user_id: user,
                 online: true,

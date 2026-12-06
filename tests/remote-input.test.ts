@@ -50,6 +50,32 @@ class Channel extends EventTarget {
   receive(value: object) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) })); }
 }
 
+it("keeps a button held until the physical mouse and touch drag have both released it", () => {
+  const channel = new Channel();
+  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
+  channel.receive({ platform: "windows", mode: "ask", state: "ready" });
+  session.request();
+  const intent = channel.sent.at(-1)?.intent, grant = "f".repeat(64);
+  channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant });
+  const touch = Symbol("touch");
+  const buttonEvent = (down: boolean, source?: symbol) => session.input({ type: "button", button: 0, down, source });
+  channel.sent.length = 0;
+  buttonEvent(true, touch);
+  buttonEvent(true);
+  buttonEvent(false);
+  expect(channel.sent).toEqual([{ type: "button", button: 0, down: true, grant }]);
+  buttonEvent(false, touch);
+  expect(channel.sent.at(-1)).toEqual({ type: "button", button: 0, down: false, grant });
+
+  buttonEvent(true);
+  buttonEvent(true, touch);
+  session.input({ type: "reset" });
+  buttonEvent(false, touch);
+  buttonEvent(false);
+  expect(channel.sent.slice(2)).toEqual([{ type: "button", button: 0, down: true, grant }, { type: "reset", grant }]);
+  session.dispose();
+});
+
 it("submits a password that fits the request and keeps an oversized draft local", () => {
   const channel = new Channel();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
@@ -455,6 +481,7 @@ it("flushes coalesced motion before buttons and discards it when control ends", 
     const intent = channel.sent.at(-1)?.intent;
     channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant });
     session.input({ type: "move", x: 0.2, y: 0.3 });
+    session.input({ type: "button", button: 0, down: true });
     session.input({ type: "move", x: 0.7, y: 0.8 });
     session.input({ type: "button", button: 0, down: false });
     expect(channel.sent.slice(-2)).toEqual([
