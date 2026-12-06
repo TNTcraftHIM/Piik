@@ -33,6 +33,7 @@ fn input(owner: Uuid, actor: Uuid, action: impl FnOnce(RequestContext) -> HostAc
                 (
                     session,
                     Endpoint {
+                        helper_session_id: None,
                         member: Member { user_id: session },
                         can_use_peer_transport: true,
                         connected: true,

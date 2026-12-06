@@ -40,7 +40,7 @@ struct Activity {
     reading: bool,
     file_observation: Option<FileObservation>,
     watch_subscriptions: BTreeMap<Uuid, (crate::wire::WatchMode, crate::wire::WatchViewing)>,
-    watching: BTreeMap<Uuid, Option<Uuid>>,
+    watching: BTreeSet<Uuid>,
     voice: Option<VoiceInfo>,
     relay_capacity: Option<u32>,
     next_interaction_at: u64,
@@ -93,6 +93,8 @@ pub struct RoomRuntime {
     pub(crate) last_message_seq: u64,
     policy: RoomState,
     activity: BTreeMap<Uuid, Activity>,
+    // Derived from the current Domain endpoint bindings and this room's actual activity.
+    helpers: BTreeMap<Uuid, Uuid>,
     publications: BTreeMap<Uuid, Publication>,
     watch_activities: BTreeMap<Uuid, Watch>,
     writer: Option<(Uuid, crate::wire::HostingMode)>,
@@ -121,6 +123,8 @@ pub struct RoomSnapshot {
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomRecipient {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_session_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "read_handoffs")]
     pub handoffs: Vec<SourceHandoff>,
     pub screen_helpers: BTreeMap<Uuid, Uuid>,
@@ -174,6 +178,7 @@ impl RoomRuntime {
             last_message_seq: 0,
             policy,
             activity: BTreeMap::new(),
+            helpers: BTreeMap::new(),
             publications: BTreeMap::new(),
             watch_activities: BTreeMap::new(),
             writer: None,
@@ -321,6 +326,7 @@ impl RoomRuntime {
             vec![]
         };
         Some(RoomRecipient {
+            helper_session_id: authorized.then(|| self.helpers.get(&session).copied()).flatten(),
             handoffs: self.activity.get(&session).filter(|_| authorized).map(|a| a.handoffs.clone()).unwrap_or_default(),
             screen_helpers: self
                 .activity
@@ -328,7 +334,7 @@ impl RoomRuntime {
                 .filter(|_| authorized)
                 .into_iter()
                 .flat_map(|activity| &activity.watching)
-                .filter_map(|(id, helper)| helper.map(|endpoint| (*id, endpoint)))
+                .filter_map(|id| self.helpers.get(&session).map(|endpoint| (*id, *endpoint)))
                 .collect(),
             transit_endpoint,
             watch_subscriptions: self
@@ -435,8 +441,9 @@ impl RoomRuntime {
                             .activity
                             .iter()
                             .filter_map(|(session, activity)| {
-                                let helper = activity.watching.get(&info.id)?;
-                                Some((session, *helper))
+                                if !activity.watching.contains(&info.id) { return None; }
+                                let helper = self.helpers.get(session).copied();
+                                    Some((session, helper))
                             })
                             .map(|(session, helper_session_id)| PublicationAudience {
                                 waiting_reason: publication.waiting_for_capacity(*session).then_some(crate::wire::WaitingReason::Capacity),
@@ -613,6 +620,7 @@ impl RoomRuntime {
     fn relay_sessions(&self) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
         use crate::wire::HostingMode;
         let mut active = self.forwarding_participants();
+        active.extend(self.helpers.values().copied());
         let service = self.selected_service().map(|endpoint| endpoint.session_id);
         if let Some((id, HostingMode::Lightweight)) = self.writer {
             active.insert(id);
@@ -970,7 +978,7 @@ impl RoomRuntime {
                 pending.target = target;
             } else {
                 let subscribed = match old {
-                    ViewSource::Screen(id) => activity.watching.contains_key(&id),
+                    ViewSource::Screen(id) => activity.watching.contains(&id),
                     ViewSource::Watch(id) => activity.watch_subscriptions.contains_key(&id),
                 };
                 if subscribed {
@@ -1339,7 +1347,6 @@ impl RoomRuntime {
         session: Uuid,
         id: Uuid,
         enabled: bool,
-        helper: Option<(Uuid, &Endpoint)>,
     ) -> Result<bool, &'static str> {
         self.authorize(member, RoomPermission::Read)?;
         let Some(publication) = self.publications.get(&id) else {
@@ -1356,37 +1363,19 @@ impl RoomRuntime {
         if publication.info.kind != Kind::Screen || publication.info.session_id == session {
             return Err("invalid_subscription");
         }
-        let helper = if enabled {
-            helper
-                .map(|(id, endpoint)| {
-                    if id == session {
-                        return Err("invalid_subscription");
-                    }
-                    if endpoint.member.user_id != member.user_id {
-                        return Err("forbidden");
-                    }
-                    if !endpoint.online_peer() {
-                        return Err("helper_unavailable");
-                    }
-                    Ok(id)
-                })
-                .transpose()?
-        } else {
-            None
-        };
         let activity = self.activity.entry(session).or_default();
         let source = ViewSource::Screen(id);
         activity.handoffs.retain(|p| p.target != source && (enabled || p.predecessor != source));
         let publication = self.publications.get_mut(&id).unwrap();
-        if enabled && !activity.watching.contains_key(&id) {
+        if enabled && !activity.watching.contains(&id) {
             publication.watch_order.push(session);
         } else if !enabled {
             publication.watch_order.retain(|viewer| *viewer != session);
         }
         Ok(if enabled {
-            activity.watching.insert(id, helper) != Some(helper)
+            activity.watching.insert(id)
         } else {
-            activity.watching.remove(&id).is_some()
+            activity.watching.remove(&id)
         })
     }
 
@@ -1427,7 +1416,7 @@ impl RoomRuntime {
         let Some(activity) = self.activity.get(&session) else {
             return BTreeSet::new();
         };
-        let mut requested: BTreeSet<_> = activity.watching.keys().copied().collect();
+        let mut requested = activity.watching.clone();
         if activity.voice.is_some() {
             requested.extend(
                 self.publications
@@ -1443,6 +1432,7 @@ impl RoomRuntime {
     }
 
     pub fn retire_session(&mut self, session: Uuid) {
+        self.helpers.retain(|owner, helper| *owner != session && *helper != session);
         self.publications
             .retain(|_, publication| publication.info.session_id != session);
         self.watch_activities.retain(|_, a| a.session_id != session);
@@ -1531,13 +1521,15 @@ impl RoomRuntime {
                 .retain(|id, _| self.watch_activities.contains_key(id));
             activity
                 .watching
-                .retain(|id, _| self.publications.contains_key(id));
-            for helper in activity.watching.values_mut() {
-                if helper.is_some_and(|id| !peers.contains(&id)) {
-                    *helper = None;
-                }
-            }
+                .retain(|id| self.publications.contains_key(id));
         }
+        let mut participating = self.forwarding_participants();
+        participating.extend(self.files.requested_holders());
+        participating.extend(self.activity.iter().filter_map(|(id, activity)| activity.reading.then_some(*id)));
+        self.helpers = participating.into_iter().filter_map(|session| {
+            let helper = endpoints.get(&session)?.helper_session_id?;
+            (peers.contains(&session) && peers.contains(&helper)).then_some((session, helper))
+        }).collect();
         let requested: BTreeMap<_, _> = self
             .activity
             .keys()
@@ -1631,8 +1623,8 @@ impl RoomRuntime {
                 .filter_map(|(viewer, activity)| {
                     activity
                         .watching
-                        .get(id)
-                        .copied()
+                        .contains(id)
+                        .then(|| self.helpers.get(viewer).copied())
                         .flatten()
                         .map(|helper| (*viewer, helper))
                 })
@@ -1732,8 +1724,9 @@ impl RoomRuntime {
                 flow.presentation = self
                     .activity
                     .get(&flow.receiver)
-                    .and_then(|activity| activity.watching.get(&flow.publication_id))
-                    .is_some_and(|helper| *helper == Some(flow.sender));
+                    .filter(|activity| activity.watching.contains(&flow.publication_id))
+                    .and_then(|_| self.helpers.get(&flow.receiver))
+                    == Some(&flow.sender);
                 flow
             })
     }
@@ -1832,6 +1825,7 @@ mod tests {
                 (
                     id(value),
                     Endpoint {
+                        helper_session_id: None,
                         member: Member {
                             user_id: id(if value == 4 { 1 } else { value }),
                         },
@@ -2008,12 +2002,13 @@ mod tests {
         endpoints.insert(
             id(5),
             Endpoint {
+                helper_session_id: None,
                 member: viewer,
                 can_use_peer_transport: true,
                 connected: true,
             },
         );
-        room.subscribe(viewer, id(2), id(10), true, None).unwrap();
+        room.subscribe(viewer, id(2), id(10), true).unwrap();
         for flow in room.flows().collect::<Vec<_>>() {
             room.flow_state(
                 flow.id,
@@ -2030,8 +2025,9 @@ mod tests {
         room.set_relay_capacity(endpoints[&id(5)].member, id(5), Some(1))
             .unwrap();
         let old: BTreeMap<_, _> = room.flows().map(|flow| (flow.receiver, flow)).collect();
+        endpoints.get_mut(&id(2)).unwrap().helper_session_id = Some(id(5));
         let command = serde_json::from_value(serde_json::json!({
-            "type": "subscribe", "publicationId": id(10), "enabled": true, "helperSessionId": id(5),
+            "type": "subscribe", "publicationId": id(10), "enabled": true,
         }))
         .unwrap();
         room.command(viewer, id(2), command, &endpoints).unwrap();
@@ -2126,7 +2122,7 @@ mod tests {
             vec![id(2), id(4)],
             "a helper without its own watch intent is not an audience member"
         );
-        room.subscribe(viewer, id(2), id(10), false, None).unwrap();
+        room.subscribe(viewer, id(2), id(10), false).unwrap();
         room.reconcile_with_pairs(&endpoints, 5, &pairs);
         assert!(!room.flows().any(|flow| flow.receiver == id(2)));
         assert!(room
@@ -2143,12 +2139,13 @@ mod tests {
             endpoints.insert(
                 id(5),
                 Endpoint {
+                    helper_session_id: None,
                     member: viewer,
                     can_use_peer_transport: true,
                     connected: true,
                 },
             );
-            room.subscribe(viewer, id(2), id(10), true, None).unwrap();
+            room.subscribe(viewer, id(2), id(10), true).unwrap();
             // A can already receive while D has never decoded. The helper
             // must not wait for D's failed Browser relay to become usable.
             if playing {
@@ -2168,13 +2165,7 @@ mod tests {
                     .unwrap();
                 }
             }
-            room.subscribe(
-                viewer,
-                id(2),
-                id(10),
-                true,
-                Some((id(5), &endpoints[&id(5)])),
-            )
+            { endpoints.get_mut(&id(2)).unwrap().helper_session_id = Some(id(5)); room.subscribe(viewer, id(2), id(10), true) }
             .unwrap();
             let pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (3, 5), (2, 5), (4, 5)]);
             room.reconcile_with_pairs(&endpoints, 2, &pairs);
@@ -2246,12 +2237,13 @@ mod tests {
             endpoints.insert(
                 id(5),
                 Endpoint {
+                    helper_session_id: None,
                     member: viewer,
                     can_use_peer_transport: true,
                     connected: true,
                 },
             );
-            room.subscribe(viewer, id(2), id(10), true, None).unwrap();
+            room.subscribe(viewer, id(2), id(10), true).unwrap();
             for flow in room.flows().collect::<Vec<_>>() {
                 room.flow_state(
                     flow.id,
@@ -2264,13 +2256,7 @@ mod tests {
                 .unwrap();
             }
             let old: BTreeSet<_> = room.flows().map(|flow| flow.id).collect();
-            room.subscribe(
-                viewer,
-                id(2),
-                id(10),
-                true,
-                Some((id(5), &endpoints[&id(5)])),
-            )
+            { endpoints.get_mut(&id(2)).unwrap().helper_session_id = Some(id(5)); room.subscribe(viewer, id(2), id(10), true) }
             .unwrap();
             let pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (3, 5), (2, 5), (4, 5)]);
             room.reconcile_with_pairs(&endpoints, 2, &pairs);
@@ -2316,12 +2302,13 @@ mod tests {
             endpoints.insert(
                 id(5),
                 Endpoint {
+                    helper_session_id: None,
                     member: viewer,
                     can_use_peer_transport: true,
                     connected: true,
                 },
             );
-            room.subscribe(viewer, id(2), id(10), true, None).unwrap();
+            room.subscribe(viewer, id(2), id(10), true).unwrap();
             for flow in room.flows().collect::<Vec<_>>() {
                 room.flow_state(
                     flow.id,
@@ -2334,13 +2321,7 @@ mod tests {
                 .unwrap();
             }
             let incumbent: BTreeSet<_> = room.flows().map(|flow| flow.id).collect();
-            room.subscribe(
-                viewer,
-                id(2),
-                id(10),
-                true,
-                Some((id(5), &endpoints[&id(5)])),
-            )
+            { endpoints.get_mut(&id(2)).unwrap().helper_session_id = Some(id(5)); room.subscribe(viewer, id(2), id(10), true) }
             .unwrap();
             let mut pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (3, 5), (2, 5), (4, 5)]);
             room.reconcile_with_pairs(&endpoints, 2, &pairs);
@@ -2385,168 +2366,39 @@ mod tests {
     }
 
     #[test]
-    fn assisted_viewing_authority_and_intent_retire_with_the_existing_activity() {
-        use crate::wire::Command;
+    fn room_helper_projection_follows_binding_and_room_participation() {
         let id = Uuid::from_u128;
         let (mut room, mut endpoints) = screen_room();
         let viewer = endpoints[&id(2)].member;
-        endpoints.insert(
-            id(5),
-            Endpoint {
-                member: viewer,
-                can_use_peer_transport: true,
-                connected: true,
-            },
-        );
-        let watch = |helper| Command::Subscribe {
-            publication_id: id(10),
-            enabled: true,
-            helper_session_id: Some(helper),
-        };
-        for (helper, error) in [
-            (id(2), "invalid_subscription"),
-            (id(3), "forbidden"),
-            (id(6), "helper_unavailable"),
-        ] {
-            assert_eq!(
-                room.command(viewer, id(2), watch(helper), &endpoints).err(),
-                Some(error)
-            );
-            assert!(!room.subscriptions(id(2)).contains(&id(10)));
-        }
-        endpoints.get_mut(&id(5)).unwrap().connected = false;
-        assert_eq!(
-            room.command(viewer, id(2), watch(id(5)), &endpoints).err(),
-            Some("helper_unavailable")
-        );
-        endpoints.get_mut(&id(5)).unwrap().connected = true;
-        room.command(viewer, id(2), watch(id(5)), &endpoints)
-            .unwrap();
-        let source = endpoints[&id(3)].member;
-        room.publish(
-            source,
-            id(3),
-            id(11),
-            Kind::Screen,
-            screen_settings(),
-            Some(crate::wire::ScreenSource::default()),
-            None,
-        )
-        .unwrap();
-        room.subscribe(endpoints[&id(1)].member, id(1), id(11), true, None)
-            .unwrap();
-        let check_audience = |room: &RoomRuntime, helper: Option<Uuid>| {
-            let snapshot = room.snapshot(source, id(3)).unwrap();
-            let sibling = snapshot.publications.iter().find(|p| p.id == id(11)).unwrap();
-            assert_eq!(sibling.audience.len(), 1);
-            assert_eq!(sibling.audience[0].session_id, id(1));
-            assert_eq!(sibling.audience[0].helper_session_id, None);
-            let publication = snapshot.publications.iter()
-                .find(|p| p.id == id(10))
-                .unwrap();
-            assert_eq!(publication.audience.len(), 2);
-            let entry = publication
-                .audience
-                .iter()
-                .find(|entry| entry.session_id == id(2))
-                .unwrap();
-            let wire = serde_json::to_value(entry).unwrap();
-            assert_eq!(
-                wire.get("helperSessionId").cloned(),
-                helper.map(|id| serde_json::json!(id))
-            );
-        };
-        check_audience(&room, Some(id(5)));
-        endpoints.insert(id(6), endpoints[&id(5)].clone());
-        room.command(viewer, id(2), watch(id(6)), &endpoints)
-            .unwrap();
-        check_audience(&room, Some(id(6)));
-        room.subscribe(viewer, id(2), id(10), true, None).unwrap();
-        check_audience(&room, None);
-        room.command(viewer, id(2), watch(id(5)), &endpoints)
-            .unwrap();
-        endpoints.remove(&id(6));
-        let pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (3, 5), (2, 5), (4, 5)]);
+        endpoints.insert(id(5), Endpoint { member: viewer, can_use_peer_transport: true, connected: true, helper_session_id: None });
+        endpoints.get_mut(&id(2)).unwrap().helper_session_id = Some(id(5));
+        room.subscribe(viewer, id(2), id(10), true).unwrap();
+        let pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (3, 5), (2, 5)]);
         room.reconcile_with_pairs(&endpoints, 1, &pairs);
-        assert!(room
-            .flows()
-            .any(|flow| flow.publication_id == id(10) && flow.receiver == id(5)));
-        assert!(room.flows().any(|flow| flow.publication_id == id(11)
-            && flow.sender == id(3) && flow.receiver == id(1)));
-        endpoints.get_mut(&id(5)).unwrap().connected = false;
+        assert_eq!(room.helpers.get(&id(2)), Some(&id(5)));
+        assert_eq!(room.projection(&endpoints, id(1)).views[&id(2)].screen_helpers.get(&id(10)), Some(&id(5)));
+        assert!(!room.voice_joined(id(5)));
+        assert!(!room.reading(id(5)));
+        endpoints.get_mut(&id(2)).unwrap().helper_session_id = None;
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
-        assert_eq!(
-            room.activity[&id(2)].watching[&id(10)],
-            Some(id(5)),
-            "temporary signaling loss retains the existing authority window"
-        );
-        endpoints.remove(&id(5));
+        assert!(!room.helpers.contains_key(&id(2)));
+        assert!(room.subscriptions(id(2)).contains(&id(10)), "clearing assistance preserves viewing intent");
+        endpoints.get_mut(&id(2)).unwrap().helper_session_id = Some(id(5));
         room.reconcile_with_pairs(&endpoints, 3, &pairs);
-        assert_eq!(room.activity[&id(2)].watching[&id(10)], None);
-        check_audience(&room, None);
-        assert!(!room
-            .flows()
-            .any(|flow| flow.sender == id(5) || flow.receiver == id(5)));
-        room.command(
-            viewer,
-            id(2),
-            Command::Subscribe {
-                publication_id: id(10),
-                enabled: false,
-                helper_session_id: Some(id(5)),
-            },
-            &endpoints,
-        )
-        .unwrap();
-        assert!(
-            !room.subscriptions(id(2)).contains(&id(10)),
-            "unwatch does not require an expired helper"
-        );
-        room.subscribe(viewer, id(2), id(10), true, None).unwrap();
-        room.retire_session(id(2));
+        endpoints.get_mut(&id(5)).unwrap().connected = false;
         room.reconcile_with_pairs(&endpoints, 4, &pairs);
-        assert!(room.subscriptions(id(2)).is_empty());
-
-        // A room grant belongs to the user, including its approved helper.
-        endpoints.insert(
-            id(5),
-            Endpoint {
-                member: viewer,
-                can_use_peer_transport: true,
-                connected: true,
-            },
-        );
-        let owner = endpoints[&id(1)].member;
-        room.update(
-            owner,
-            "Private".into(),
-            Default::default(),
-            RoomAccess::Private,
-            false,
-            None,
-            None,
-        )
-        .unwrap();
-        for user in [id(2), id(3), id(4)] {
-            room.policy.grants.insert(user);
-        }
-        room.command(viewer, id(2), watch(id(5)), &endpoints)
-            .unwrap();
+        assert_eq!(room.helpers.get(&id(2)), Some(&id(5)), "transient disconnect retains the Domain binding");
+        endpoints.remove(&id(5));
         room.reconcile_with_pairs(&endpoints, 5, &pairs);
-        assert!(room
-            .flows()
-            .any(|flow| flow.sender == id(5) || flow.receiver == id(5)));
-        room.revoke(owner, viewer).unwrap();
+        assert!(!room.helpers.contains_key(&id(2)));
+        endpoints.insert(id(5), Endpoint { member: viewer, can_use_peer_transport: true, connected: true, helper_session_id: None });
         room.reconcile_with_pairs(&endpoints, 6, &pairs);
-        assert!(room.subscriptions(id(2)).is_empty());
-        assert!(!room
-            .flows()
-            .any(|flow| [id(2), id(5)].contains(&flow.sender)
-                || [id(2), id(5)].contains(&flow.receiver)));
-        assert_eq!(
-            room.command(viewer, id(2), watch(id(5)), &endpoints).err(),
-            Some("room_access_required")
-        );
+        room.policy.access = RoomAccess::Private;
+        room.policy.grants.insert(viewer.user_id);
+        room.revoke(endpoints[&id(1)].member, viewer).unwrap();
+        room.reconcile_with_pairs(&endpoints, 7, &pairs);
+        assert!(!room.helpers.contains_key(&id(2)));
+        assert!(!room.relay_sessions().0.contains(&id(5)));
     }
 
     mod screen_direct_limit;
@@ -2562,6 +2414,7 @@ mod tests {
             (
                 reader,
                 Endpoint {
+                    helper_session_id: None,
                     member,
                     can_use_peer_transport: true,
                     connected: true,
@@ -2570,6 +2423,7 @@ mod tests {
             (
                 holder,
                 Endpoint {
+                    helper_session_id: None,
                     member: Member { user_id: holder },
                     can_use_peer_transport: true,
                     connected: true,
@@ -2696,6 +2550,7 @@ mod tests {
                 (
                     id(value),
                     Endpoint {
+                        helper_session_id: None,
                         member: Member { user_id: id(value) },
                         can_use_peer_transport: true,
                         connected: true,
@@ -2732,7 +2587,7 @@ mod tests {
             None,
         )
         .unwrap();
-        room.subscribe(endpoints[&id(4)].member, id(4), publication, true, None)
+        room.subscribe(endpoints[&id(4)].member, id(4), publication, true)
             .unwrap();
         room.reconcile_with_pairs(&endpoints, 0, &screen_room_pairs());
         (room, endpoints)
@@ -2788,6 +2643,7 @@ mod tests {
                 endpoints.insert(
                     session,
                     Endpoint {
+                        helper_session_id: None,
                         member,
                         can_use_peer_transport: true,
                         connected: true,
@@ -2808,7 +2664,7 @@ mod tests {
             }
             let relay_member = endpoints[&relay].member;
             room.set_relay_capacity(relay_member, relay, Some(2)).unwrap();
-            room.subscribe(endpoints[&id(6)].member, id(6), first, true, None)
+            room.subscribe(endpoints[&id(6)].member, id(6), first, true)
                 .unwrap();
             room.reconcile_with_pairs(&endpoints, 2, &pairs);
             assert!(room.flows().any(|flow| {
@@ -2837,7 +2693,7 @@ mod tests {
                 None,
             )
             .unwrap();
-            room.subscribe(endpoints[&id(5)].member, id(5), second, true, None)
+            room.subscribe(endpoints[&id(5)].member, id(5), second, true)
                 .unwrap();
 
             let second_can_reach_viewer = |room: &RoomRuntime| {
@@ -3162,6 +3018,7 @@ mod tests {
             endpoints.insert(
                 id(number),
                 Endpoint {
+                    helper_session_id: None,
                     member: Member {
                         user_id: id(number),
                     },
@@ -3187,7 +3044,7 @@ mod tests {
         )
         .unwrap();
         let watch = |room: &mut RoomRuntime, peer| {
-            room.subscribe(endpoints[&peer].member, peer, id(10), true, None)
+            room.subscribe(endpoints[&peer].member, peer, id(10), true)
                 .unwrap();
         };
         watch(&mut room, id(6));
@@ -3274,7 +3131,7 @@ mod tests {
             )
             .unwrap();
         }
-        room.subscribe(member(c), c, id(10), true, None).unwrap();
+        room.subscribe(member(c), c, id(10), true).unwrap();
         room.reconcile_with_pairs(&endpoints, 0, &Default::default());
         room.failed_pair(b, c);
         let mut pairs = confirmed_pairs(&[(1, 2), (1, 3)]);
@@ -3292,10 +3149,10 @@ mod tests {
         room.reconcile_with_pairs(&endpoints, 3, &pairs);
         assert!(room.flows().any(|f| f.id == output.id));
         for publication in [id(10), id(11)] {
-            room.subscribe(member(a), a, publication, true, None)
+            room.subscribe(member(a), a, publication, true)
                 .unwrap();
         }
-        room.subscribe(member(c), c, id(11), true, None).unwrap();
+        room.subscribe(member(c), c, id(11), true).unwrap();
         pairs.insert((a, d));
         room.reconcile_with_pairs(&endpoints, 4, &pairs);
         let second_input = room
@@ -3320,7 +3177,7 @@ mod tests {
         let second = outputs.iter().find(|f| f.publication_id == id(11)).unwrap();
         room.flow_state(second.id, c, a, FlowState::Decoded, 6, &BTreeSet::new())
             .unwrap();
-        room.subscribe(member(b), b, id(11), true, None).unwrap();
+        room.subscribe(member(b), b, id(11), true).unwrap();
         room.failed_pair(d, b);
         room.reconcile_with_pairs(&endpoints, 6, &pairs);
         assert!(!room.flows().any(|f| f.sender == a && f.receiver == b));
@@ -3419,7 +3276,7 @@ mod tests {
             None,
         )
         .unwrap();
-        room.subscribe(member(viewer), viewer, screen, true, None)
+        room.subscribe(member(viewer), viewer, screen, true)
             .unwrap();
         let links = [(source, relay), (relay, viewer)].into();
         room.reconcile_with_pairs(&endpoints, 0, &links);
@@ -3450,6 +3307,7 @@ mod tests {
                 (
                     id(value),
                     Endpoint {
+                        helper_session_id: None,
                         member: Member { user_id: id(value) },
                         can_use_peer_transport: true,
                         connected: true,
@@ -3591,6 +3449,7 @@ mod tests {
                 (
                     id(value),
                     Endpoint {
+                        helper_session_id: None,
                         member: Member { user_id: id(value) },
                         can_use_peer_transport: true,
                         connected: true,
@@ -3900,7 +3759,7 @@ mod tests {
         let source = id(3);
         let publication = id(10);
         for receiver in [id(1), id(2)] {
-            room.subscribe(endpoints[&receiver].member, receiver, publication, true, None).unwrap();
+            room.subscribe(endpoints[&receiver].member, receiver, publication, true).unwrap();
         }
         room.publications.get_mut(&publication).unwrap().reset_routes();
         let pairs = confirmed_pairs(&[(1, 3), (2, 3), (3, 4)]);
@@ -3953,7 +3812,7 @@ mod tests {
         let (mut room, endpoints) = screen_room();
         let (source, publication) = (id(3), id(10));
         for receiver in [id(1), id(2)] {
-            room.subscribe(endpoints[&receiver].member, receiver, publication, true, None).unwrap();
+            room.subscribe(endpoints[&receiver].member, receiver, publication, true).unwrap();
         }
         room.publications.get_mut(&publication).unwrap().reset_routes();
         room.reconcile_with_pairs(&endpoints, 1, &confirmed_pairs(&[(1, 3), (2, 3), (3, 4)]));
@@ -3981,7 +3840,7 @@ mod tests {
         let (mut room, endpoints) = screen_room();
         let mut pairs = screen_room_pairs();
         for receiver in [id(1), id(2)] {
-            room.subscribe(endpoints[&receiver].member, receiver, id(10), true, None)
+            room.subscribe(endpoints[&receiver].member, receiver, id(10), true)
                 .unwrap();
         }
         room.reconcile_with_pairs(&endpoints, 0, &pairs);
@@ -4115,9 +3974,9 @@ mod tests {
             let viewer = endpoints[&id(4)].member;
             match action {
                 "unwatch" => {
-                    ended.subscribe(viewer, id(4), id(10), false, None).unwrap();
+                    ended.subscribe(viewer, id(4), id(10), false).unwrap();
                     ended.reconcile_with_pairs(&endpoints, 5_006, &pairs);
-                    ended.subscribe(viewer, id(4), id(10), true, None).unwrap();
+                    ended.subscribe(viewer, id(4), id(10), true).unwrap();
                 }
                 "transfer" => ended
                     .transfer_source(endpoints[&id(3)].member, id(3), id(10), id(3), &endpoints)
@@ -4338,11 +4197,12 @@ mod tests {
         let id = Uuid::from_u128;
         let [source, display, viewer, service] = [1, 2, 3, 4].map(id);
         let publication = id(10);
-        let endpoints: BTreeMap<_, _> = (1..=4)
+        let mut endpoints: BTreeMap<_, _> = (1..=4)
             .map(|value| {
                 (
                     id(value),
                     Endpoint {
+                        helper_session_id: None,
                         member: Member {
                             user_id: id(if value == 2 { 1 } else { value }),
                         },
@@ -4387,13 +4247,8 @@ mod tests {
                 None,
             )
             .unwrap();
-            room.subscribe(
-                endpoints[&receiver].member,
-                receiver,
-                publication,
-                true,
-                helper.map(|helper| (helper, &endpoints[&helper])),
-            )
+            endpoints.get_mut(&receiver).unwrap().helper_session_id = helper;
+            room.subscribe(endpoints[&receiver].member, receiver, publication, true)
             .unwrap();
         }
         let mut pairs = BTreeSet::from([(source, display)]);
@@ -4422,7 +4277,7 @@ mod tests {
             flow.publication_id == publication && flow.receiver == display && flow.presentation
         }));
 
-        room.subscribe(endpoints[&viewer].member, viewer, publication, true, None)
+        room.subscribe(endpoints[&viewer].member, viewer, publication, true)
             .unwrap();
         pairs.insert((source, viewer));
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
@@ -4505,7 +4360,7 @@ mod tests {
         assert!(previews
             .iter()
             .all(|id| withdrawn.flows().any(|flow| flow.id == *id)));
-        room.subscribe(endpoints[&viewer].member, viewer, publication, false, None)
+        room.subscribe(endpoints[&viewer].member, viewer, publication, false)
             .unwrap();
         room.reconcile_with_pairs(&endpoints, 5_006, &pairs);
         assert!(!room
@@ -4540,6 +4395,7 @@ mod tests {
         let endpoints: BTreeMap<_, _> = [1, 2, 5, 6, 9]
             .map(|value| {
                 let endpoint = Endpoint {
+                    helper_session_id: None,
                     member: Member { user_id: id(value) },
                     can_use_peer_transport: true,
                     connected: true,
@@ -4576,7 +4432,7 @@ mod tests {
         room.publish(member(source), source, id(10), Kind::Screen, screen_settings(), screen, None)
             .unwrap();
         room.publish(member(source), source, id(11), Kind::Voice, None, None, None).unwrap();
-        room.subscribe(member(viewer), viewer, id(10), true, None).unwrap();
+        room.subscribe(member(viewer), viewer, id(10), true).unwrap();
         room.reconcile_with_pairs(&endpoints, 0, &confirmed_pairs(pairs));
         room
     }
@@ -4722,7 +4578,7 @@ mod tests {
         let (mut room, endpoints) = screen_room();
         let mut pairs = screen_room_pairs();
         // Keep the upstream branch in use while the viewer changes relay.
-        room.subscribe(endpoints[&relay_a].member, relay_a, publication, true, None).unwrap();
+        room.subscribe(endpoints[&relay_a].member, relay_a, publication, true).unwrap();
         for flow in room.flows().collect::<Vec<_>>() {
             room.flow_state(flow.id, flow.receiver, flow.sender, FlowState::Decoded, 0, &BTreeSet::new()).unwrap();
         }
@@ -4793,7 +4649,7 @@ mod tests {
             None,
         )
         .unwrap();
-        room.subscribe(endpoints[&viewer].member, viewer, id(10), true, None)
+        room.subscribe(endpoints[&viewer].member, viewer, id(10), true)
             .unwrap();
         let pairs = BTreeSet::from([(source, viewer)]);
         room.reconcile_with_pairs(&endpoints, 0, &pairs);
@@ -4853,6 +4709,7 @@ mod tests {
                     (
                         id(n),
                         Endpoint {
+                            helper_session_id: None,
                             member: crate::Member { user_id: id(n) },
                             can_use_peer_transport: true,
                             connected: true,
@@ -4891,7 +4748,7 @@ mod tests {
             )
             .unwrap();
             for n in 2..=count {
-                room.subscribe(endpoints[&id(n)].member, id(n), id(10), true, None)
+                room.subscribe(endpoints[&id(n)].member, id(n), id(10), true)
                     .unwrap();
             }
             room.reconcile_with_pairs(&endpoints, 0, &pairs);
@@ -4920,7 +4777,7 @@ mod tests {
                     None,
                 )
                 .unwrap();
-                room.subscribe(endpoints[&id(1)].member, id(1), id(11), true, None)
+                room.subscribe(endpoints[&id(1)].member, id(1), id(11), true)
                     .unwrap();
                 room.reconcile_with_pairs(&endpoints, 1, &pairs);
                 Some(
@@ -5019,7 +4876,7 @@ mod tests {
                 endpoints.get_mut(&id(2)).unwrap().connected = true;
                 room.reconcile_with_pairs(&endpoints, 10_002, &pairs);
                 assert_eq!(room.next_route_deadline(), None);
-                room.subscribe(endpoints[&id(2)].member, id(2), id(10), false, None)
+                room.subscribe(endpoints[&id(2)].member, id(2), id(10), false)
                     .unwrap();
                 room.browse(endpoints[&id(2)].member, id(2), false).unwrap();
                 room.set_voice(endpoints[&id(2)].member, id(2), false, true, false)
@@ -5083,7 +4940,7 @@ mod tests {
         endpoints.insert(id(5), endpoints[&id(3)].clone());
         let source = endpoints[&id(3)].member;
         room.browse(source, id(5), true).unwrap();
-        room.subscribe(source, id(5), id(10), true, None).unwrap();
+        room.subscribe(source, id(5), id(10), true).unwrap();
         for session in [id(3), id(4)] {
             room.set_voice(endpoints[&session].member, session, true, false, false)
                 .unwrap();
@@ -5143,7 +5000,7 @@ mod tests {
             && flow.input_flow_id.is_none()));
         assert_eq!(room.unpublish(id(3), id(10)), Err("not_publication_owner"));
         for (now, watching) in [(6, false), (7, true)] {
-            room.subscribe(endpoints[&id(4)].member, id(4), id(10), watching, None)
+            room.subscribe(endpoints[&id(4)].member, id(4), id(10), watching)
                 .unwrap();
             room.reconcile_with_pairs(&endpoints, now, &pairs);
             assert_eq!(
@@ -5307,7 +5164,7 @@ mod tests {
 
         assert_eq!(room.next_route_deadline(), Some(78_000));
 
-        room.subscribe(endpoints[&id(4)].member, id(4), publication, false, None)
+        room.subscribe(endpoints[&id(4)].member, id(4), publication, false)
             .unwrap();
         room.reconcile_with_pairs(&endpoints, 60_000, &pairs);
         assert!(room.flows().next().is_none());
@@ -5327,15 +5184,13 @@ mod tests {
         let id = Uuid::from_u128;
         let (mut room, endpoints) = screen_room();
         let mut pairs = screen_room_pairs();
-        room.subscribe(endpoints[&id(1)].member, id(1), id(10), true, None)
+        room.subscribe(endpoints[&id(1)].member, id(1), id(10), true)
             .unwrap();
         room.subscribe(
             endpoints[&id(2)].member,
             id(2),
             id(10),
-            relay_watching,
-            None,
-        )
+            relay_watching)
         .unwrap();
         // Room voice retains the same physical pairs during the screen change.
         for session in [id(3), id(4)] {
@@ -5634,10 +5489,10 @@ mod tests {
             }
             // A different target may be attempted, but toggling local watching
             // cannot reset the relay's consumed source-path attempt.
-            room.subscribe(endpoints[&id(2)].member, id(2), id(10), false, None)
+            room.subscribe(endpoints[&id(2)].member, id(2), id(10), false)
                 .unwrap();
             room.reconcile_with_pairs(&endpoints, 23_000, &pairs);
-            room.subscribe(endpoints[&id(2)].member, id(2), id(10), true, None)
+            room.subscribe(endpoints[&id(2)].member, id(2), id(10), true)
                 .unwrap();
             room.reconcile_with_pairs(&endpoints, 24_000, &pairs);
             assert!(!room.flows().any(|f| !f.selected && f.receiver == id(2)));
@@ -5739,7 +5594,7 @@ mod tests {
             &BTreeSet::new(),
         )
         .unwrap();
-        room.subscribe(endpoints[&id(2)].member, id(2), id(10), false, None)
+        room.subscribe(endpoints[&id(2)].member, id(2), id(10), false)
             .unwrap();
         room.reconcile_with_pairs(&endpoints, 4_000, &pairs);
         assert!(old
@@ -5838,7 +5693,7 @@ mod tests {
             .unwrap();
         room.set_voice(viewer, viewer_session, true, false, false)
             .unwrap();
-        room.subscribe(viewer, viewer_session, picture, true, None)
+        room.subscribe(viewer, viewer_session, picture, true)
             .unwrap();
 
         let admitted = room.snapshot(viewer, viewer_session).unwrap();
@@ -5898,6 +5753,7 @@ mod tests {
                     (
                         session,
                         Endpoint {
+                            helper_session_id: None,
                             member,
                             can_use_peer_transport: true,
                             connected: true,

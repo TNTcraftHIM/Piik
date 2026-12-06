@@ -773,6 +773,8 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
   state.subscriptions = state.publications.map(p => p.id);
   state.publications[0].source!.name = "private window title";
   state.users[0].name = "private participant name";
+  state.sessions = [{ ...state.sessions[0], id: "self", helperSessionId: "local-app" },
+    { ...state.sessions[0], id: "local-app" }, ...state.sessions.filter(endpoint => endpoint.id !== "self")];
   state.pairs = ["host", "friend"].map((peerId, i) => ({ id: `pair-${i}`, peerId, rooms: [], canReceiveVideoLayers: false,
     outgoing: [], incoming: [{ id: `flow-${i}`, publicationId: state.publications[i].id, selected: true, inputFlowId: null }] }));
   const session = new ChannelSession();
@@ -780,7 +782,6 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
   // Feed the existing owners controlled authority/RTC boundary values; no media or network is started.
   const owner = session as unknown as { view: object; media: { update(id: string, state: unknown): void; peers: Map<string, any> } };
   Object.assign(session, { view: { ...session.getSnapshot(), state, sessionId: "self", connection: "connected" },
-    watching: new Map([[state.publications[0].id, { controller: new AbortController(), helperSessionId: "retired-helper" }]]),
     app: { connected: true, screens: new Set(), close() {}, stopCaptures() {} } });
   owner.media.update("self", state);
   for (const [i, plan] of state.pairs.entries()) {
@@ -798,7 +799,7 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
     ]);
     const context = first.state.find((e: any) => e.event === "media-snapshot").details;
     expect(context).toMatchObject({ appControlReady: true, nativeSessionIds: [],
-      screenWatches: [{ publicationId: state.publications[0].id, helperSessionId: "retired-helper", helperOnline: false }] });
+      helperSessionId: "local-app", subscriptions: state.publications.map(publication => publication.id) });
     expect(context.pairs[0].incoming[0]).toMatchObject({ id: "flow-0", publicationId: state.publications[0].id, selected: true });
     expect(first.events.filter((e: any) => e.event === "created").map((e: any) =>
       [e.details.pairId, e.details.connectionState])).toEqual([["pair-0", "connecting"], ["pair-1", "connected"]]);

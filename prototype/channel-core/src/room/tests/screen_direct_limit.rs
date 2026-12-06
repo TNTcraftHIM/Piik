@@ -73,7 +73,7 @@ fn source_direct_limit_replans_live_outputs() {
     for viewer in [id(1), id(2), id(4)] {
         room.set_relay_capacity(endpoints[&viewer].member, viewer, Some(0))
             .unwrap();
-        room.subscribe(endpoints[&viewer].member, viewer, screen, true, None)
+        room.subscribe(endpoints[&viewer].member, viewer, screen, true)
             .unwrap();
     }
     let direct = |room: &RoomRuntime| {

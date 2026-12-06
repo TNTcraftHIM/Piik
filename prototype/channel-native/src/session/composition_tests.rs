@@ -1338,3 +1338,92 @@ async fn native_service_welcome_keeps_forwarded_screens_on_auto() -> Result<()> 
         "a room manual default must not replace the site's existing Auto demand");
     native.release().await
 }
+
+#[tokio::test]
+async fn private_app_transport_keeps_voice_and_file_until_their_last_grants_end() -> Result<()> {
+    use piik_channel_core::{
+        attachment::AttachmentDescriptor,
+        file_room::FilePlan,
+        wire::{FlowBinding, PairInfo, PublicationInfo},
+    };
+
+    let (_, mut native, _directory, _ready, mut welcome) = room_review_session()?;
+    native.release_network().await?;
+    let Event::Welcome { state, session_id, .. } = &mut welcome else {
+        anyhow::bail!("missing room fixture Welcome");
+    };
+    let local = *session_id;
+    let participants: Vec<_> = state.sessions.iter().filter(|peer| peer.id != local).take(2).cloned().collect();
+    ensure!(participants.len() == 2);
+    let room = "private-helper";
+    let upstream = participants[0].id;
+    let downstream = participants[1].id;
+    let screen = Uuid::new_v4();
+    let voice = Uuid::new_v4();
+    state.channel.rooms.clear();
+    state.voice.clear();
+    state.publications = [(screen, Kind::Screen), (voice, Kind::Voice)].into_iter()
+        .map(|(id, kind)| PublicationInfo {
+            id, kind, room_id: room.into(), session_id: upstream,
+            user_id: participants[0].user_id, screen: None, paused: false,
+            audience: vec![], video_settings: None,
+        }).collect();
+    let incoming = |publication_id| FlowBinding {
+        id: Uuid::new_v4(), publication_id, input_flow_id: None,
+        selected: true, presentation: false,
+    };
+    let outbound = |input: FlowBinding| FlowBinding {
+        id: Uuid::new_v4(), input_flow_id: Some(input.id), ..input
+    };
+    let screen_input = incoming(screen);
+    let voice_input = incoming(voice);
+    let pair = |peer_id, incoming, outgoing| PairInfo {
+        id: Uuid::new_v4(), peer_id, incoming, outgoing,
+        rooms: vec![room.into()], udp_preparation: None, can_receive_video_layers: false,
+    };
+    state.pairs = vec![
+        pair(upstream, vec![screen_input, voice_input], vec![]),
+        pair(downstream, vec![], vec![outbound(screen_input), outbound(voice_input)]),
+    ];
+    state.files = vec![FilePlan {
+        author_id: participants[0].user_id,
+        room_id: room.into(), message_seq: 1,
+        attachment: AttachmentDescriptor {
+            id: Uuid::new_v4(), name: "test.bin".into(), size: 1,
+            media_type: String::new(), sha256: "0".repeat(64),
+        },
+        source_id: Some(upstream), upstream: Some(upstream), downstream: vec![downstream],
+        receiving: false,
+    }];
+    let mut projection = state.clone();
+    let mut writer = RecordedSink::default();
+
+
+    native.route_event(welcome, &mut writer).await?;
+    let live = native.live.as_ref().context("missing Native helper")?;
+    let before: BTreeMap<_, _> = live.peers.connection_metrics(room.into(), None).await?.into_iter()
+        .map(|pc| (pc.pair_id, pc.connection_id)).collect();
+    ensure!(before.len() == 2);
+    ensure!(live.room.snapshot.borrow().as_ref().is_some_and(|state|
+        state.channel.rooms.is_empty() && state.voice.is_empty()));
+
+    projection.publications.retain(|publication| publication.id != screen);
+    for pair in &mut projection.pairs {
+        pair.incoming.retain(|flow| flow.publication_id != screen);
+        pair.outgoing.retain(|flow| flow.publication_id != screen);
+    }
+    native.route_event(Event::State { state: projection.clone() }, &mut writer).await?;
+    let live = native.live.as_ref().context("missing Native helper")?;
+    let after: BTreeMap<_, _> = live.peers.connection_metrics(room.into(), None).await?.into_iter()
+        .map(|pc| (pc.pair_id, pc.connection_id)).collect();
+    assert_eq!(after, before, "screen retirement replaced the voice/file paths");
+
+    projection.publications.clear();
+    projection.files.clear();
+    projection.pairs.clear();
+    native.route_event(Event::State { state: projection }, &mut writer).await?;
+    let live = native.live.as_ref().context("missing Native helper")?;
+    assert!(live.pairs.is_empty());
+    assert!(live.peers.connection_metrics(room.into(), None).await?.is_empty(), "last grant left a transport alive");
+    native.release().await
+}

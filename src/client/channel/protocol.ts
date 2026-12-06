@@ -152,7 +152,7 @@ export const snapshotSchema = z.object({
     removableRooms: z.array(z.object({ id, name: z.string().optional(), icon: roomIconSchema.optional() })).default([]),
   }),
   users: z.array(userSummarySchema),
-  sessions: z.array(z.object({ id, userId: id, online: z.boolean(), ...productVersionSchema.shape })),
+  sessions: z.array(z.object({ id, userId: id, online: z.boolean(), helperSessionId: id.optional(), ...productVersionSchema.shape })),
   publications: z.array(publicationSchema),
   voice: z.array(z.object({ sessionId: id, roomId: id, muted: z.boolean(), deafened: z.boolean() })),
   subscriptions: z.array(id),
@@ -455,7 +455,8 @@ export type ChannelCommand =
   | { type: "unpublish"; successorWatchId?: string; publicationId: string }
   | { type: "set_paused"; publicationId: string; paused: boolean }
   | { type: "transfer_source"; publicationId: string; toSessionId: string }
-  | { type: "subscribe"; publicationId: string; enabled: boolean; helperSessionId?: string }
+  | { type: "set_helper"; helperSessionId: string | null }
+  | { type: "subscribe"; publicationId: string; enabled: boolean }
   | { type: "voice"; roomId: string; joined: boolean; muted: boolean; deafened: boolean }
   | { type: "signal"; pairId: string; payload: ChannelSignal }
   | { type: "link_state"; pairId: string; state: "connected" | "disconnected" | "failed" }

@@ -298,11 +298,8 @@ fn assisted_viewing_projects_new_transit_and_keeps_the_local_transport_through_c
         viewer,
         json!({"type":"flow_state", "pairId":incumbent.id, "flowId":old, "state":"decoded"}),
     );
-    command(
-        &mut network,
-        viewer,
-        json!({"type":"subscribe", "publicationId":screen, "enabled":true, "helperSessionId":helper}),
-    );
+    command(&mut network, viewer, json!({"type":"set_helper","helperSessionId":helper}));
+    command(&mut network, viewer, json!({"type":"subscribe","publicationId":screen,"enabled":true}));
     assert!(network.state(native).subscriptions.is_empty());
     let mut confirmed = None;
     for _ in 0..2 {
@@ -5001,11 +4998,8 @@ fn two_twenty_person_rooms_share_site_capacity_with_browser_app_and_bounded_prof
         }
         for &(browser, _, _, helper) in group {
             for screen in &screens {
-                command(
-                    &mut network,
-                    browser,
-                    json!({"type":"subscribe","publicationId":screen,"enabled":true,"helperSessionId":helper}),
-                );
+                command(&mut network, browser, json!({"type":"set_helper","helperSessionId":helper}));
+    command(&mut network, browser, json!({"type":"subscribe","publicationId":screen,"enabled":true}));
             }
         }
         let attachment = json!({"id":Uuid::new_v4(),"name":"file.bin","mediaType":"application/octet-stream","size":3,"sha256":piik_channel_core::attachment::sha256_hex(b"abc")});

@@ -138,9 +138,10 @@ Piik does not automatically mute either microphone or switch between them.
   a shared producer only when all its members pause. Native pause keeps capture
   alive but stops session output through the same owner. Black frames, track
   mute, or network failure are not interpreted as a user pause.
-- The Host preview displays the capture stream directly and creates no Viewer or
-  media route. Hiding the page may pause only that local video element; it must
-  not intentionally stop capture, encoding, or upload.
+- A Browser Host preview displays the capture stream directly without a media
+  route. Native previews use a local presentation subscription. Neither adds a
+  remote viewer to the audience count. Hiding the page may pause only that local
+  video element; it must not intentionally stop capture, encoding, or upload.
 - Live quality changes update the current capture and Host sender-track
   constraints plus sender ceilings without reopening source selection or
   replacing a healthy route. Shared Browser capture constraints express size

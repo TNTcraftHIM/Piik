@@ -158,6 +158,10 @@ impl FileRoom {
             .flat_map(|file| file.bytes.source().into_iter().chain(file.receivers.iter().copied()))
             .collect()
     }
+    pub fn requested_holders(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.files.values().filter(|file| !file.receivers.is_empty())
+            .flat_map(|file| file.holders.iter().copied())
+    }
     pub fn route(
         &mut self,
         endpoints: &BTreeMap<Uuid, Endpoint>,
@@ -262,6 +266,7 @@ mod tests {
                 (
                     id,
                     Endpoint {
+                        helper_session_id: None,
                         can_use_peer_transport: true,
                         connected: true,
                         member: crate::identity::Member { user_id: id },

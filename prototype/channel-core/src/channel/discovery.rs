@@ -842,6 +842,7 @@ mod tests {
             }
             let user = ch.identity.sessions[&helper].user_id;
             ch.identity.sessions.get_mut(&display).unwrap().user_id = user;
+            ch.identity.sessions.get_mut(&display).unwrap().helper_session_id = Some(helper);
             let ep = ch.identity.endpoints();
             let mut policy = RoomState::new("r".into(), "Room".into(), Default::default(),
                 ep[&writer].member.user_id, RoomAccess::Public, false, None).unwrap();
@@ -888,7 +889,7 @@ mod tests {
                 publication
             };
             let publication = publish(&mut room, source);
-            room.subscribe(ep[&viewer].member, viewer, publication, true, None).unwrap();
+            room.subscribe(ep[&viewer].member, viewer, publication, true).unwrap();
             let projection = room.projection(&ep, Uuid::nil());
             ch.remote.insert("r".into(), RemoteRoom::hosted_for_test(
                 crate::remote::Binding::for_test(
@@ -913,7 +914,7 @@ mod tests {
 
             if source_leg_confirmed { continue; }
             let second = publish(&mut room, publisher);
-            room.subscribe(ep[&display].member, display, second, true, Some((helper, &ep[&helper]))).unwrap();
+            room.subscribe(ep[&display].member, display, second, true).unwrap();
             turn(&mut ch, &mut room, 3);
             let required_id = row(&ch, required).expect("necessary display connection admitted");
             assert_eq!(row(&ch, spare), Some(spare_id));

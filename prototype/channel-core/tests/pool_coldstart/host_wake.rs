@@ -35,10 +35,8 @@ fn changing_the_screen_helper_updates_visibility_of_its_existing_pair() {
     let screen = publish_screen(&mut net, source, &room);
     let edge = (publisher.min(app), publisher.max(app));
     for using_helper in [true, false] {
-        let mut request = subscribe(screen, true);
-        if using_helper {
-            request["helperSessionId"] = json!(app);
-        }
+        command(&mut net, viewer, json!({"type":"set_helper","helperSessionId":using_helper.then_some(app)}));
+        let request = subscribe(screen, true);
         command(&mut net, viewer, request);
         assert!(!net.state(helper).subscriptions.contains(&screen));
         assert!(!net

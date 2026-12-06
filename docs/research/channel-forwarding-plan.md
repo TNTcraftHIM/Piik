@@ -641,5 +641,6 @@ preserving valid branches. `Publication` owns media selection and delivery proof
 `FileRoom` owns holder selection and transfer paths; watch activities own their
 byte-source paths. The room projects receiving intent even before it can select
 an upstream. Channel discovery admits pairs and wakes the room through
-`HostInput.confirmed_pairs`. Required `RoomRecipient.screenHelpers` identifies
-the upstream receiver in assisted screen demand.
+`HostInput.confirmed_pairs`. [App assistance](./channel-network-design.md#app-assistance)
+shares one Domain binding across room demand; the screen-specific projection
+only identifies its local presentation leg.

@@ -619,6 +619,7 @@ mod tests {
             identity.sessions.insert(
                 id,
                 crate::identity::Session {
+                    helper_session_id: None,
                     version: crate::PRODUCT_VERSION,
                     id,
                     user_id: id,
@@ -898,6 +899,7 @@ mod tests {
             identity.sessions.insert(
                 id,
                 crate::identity::Session {
+                    helper_session_id: None,
                     version: crate::PRODUCT_VERSION,
                     id,
                     user_id: id,
