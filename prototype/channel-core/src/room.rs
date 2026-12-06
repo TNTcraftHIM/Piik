@@ -3875,10 +3875,26 @@ mod tests {
         assert!(budget.pending_screen_copy().is_none());
     }
 
+    /// What one sender's forwarding budget is given: the room as that sender sees it, a pair per receiver.
+    fn sender_snapshot(room: &RoomRuntime, endpoints: &BTreeMap<Uuid, Endpoint>, source: Uuid) -> crate::wire::Snapshot {
+        use crate::wire::{FlowBinding, PairInfo};
+        let view = room.snapshot(endpoints[&source].member, source).unwrap();
+        let mut snapshot = crate::channel::Channel::new("owner".into(), vec![]).snapshot(source);
+        snapshot.channel.rooms.push(view.room);
+        snapshot.publications = view.publications;
+        snapshot.pairs = room.flows().filter(|f| f.sender == source).map(|f| PairInfo {
+            id: f.receiver, peer_id: f.receiver, udp_preparation: None,
+            can_receive_video_layers: false, rooms: vec!["friends".into()], incoming: vec![],
+            outgoing: vec![FlowBinding { id: f.id, publication_id: f.publication_id,
+                input_flow_id: f.input_flow_id, selected: f.selected, presentation: f.presentation }],
+        }).collect();
+        snapshot
+    }
+
     #[test]
     fn auto_screen_capacity_retries_a_waiting_watch_without_releasing_a_slot() {
         use crate::forwarding::ForwardingBudget;
-        use crate::wire::{Command, FlowBinding, PairInfo, WaitingReason};
+        use crate::wire::{Command, WaitingReason};
         let id = Uuid::from_u128;
         let (mut room, endpoints) = screen_room();
         let source = id(3);
@@ -3888,19 +3904,7 @@ mod tests {
         }
         room.publications.get_mut(&publication).unwrap().reset_routes();
         let pairs = confirmed_pairs(&[(1, 3), (2, 3), (3, 4)]);
-        let snapshot = |room: &RoomRuntime| {
-            let view = room.snapshot(endpoints[&source].member, source).unwrap();
-            let mut snapshot = crate::channel::Channel::new("owner".into(), vec![]).snapshot(source);
-            snapshot.channel.rooms.push(view.room);
-            snapshot.publications = view.publications;
-            snapshot.pairs = room.flows().filter(|f| f.sender == source).map(|f| PairInfo {
-                id: f.receiver, peer_id: f.receiver, udp_preparation: None,
-                can_receive_video_layers: false, rooms: vec!["friends".into()], incoming: vec![],
-                outgoing: vec![FlowBinding { id: f.id, publication_id: f.publication_id,
-                    input_flow_id: f.input_flow_id, selected: f.selected, presentation: f.presentation }],
-            }).collect();
-            snapshot
-        };
+        let snapshot = |room: &RoomRuntime| sender_snapshot(room, &endpoints, source);
         room.reconcile_with_pairs(&endpoints, 1, &pairs);
         let mut budget = ForwardingBudget::default();
         let mut projected = snapshot(&room);
@@ -3940,6 +3944,35 @@ mod tests {
         room.flow_state(retry.flow_id, retry.pair_id, source, FlowState::Decoded, deadline, &BTreeSet::new()).unwrap();
         assert_eq!(audience(&room).state, AudienceState::Active);
         assert_eq!(audience(&room).waiting_reason, None);
+    }
+
+    #[test]
+    fn auto_screen_capacity_checks_a_paused_screen_once_it_resumes() {
+        use crate::forwarding::ForwardingBudget;
+        let id = Uuid::from_u128;
+        let (mut room, endpoints) = screen_room();
+        let (source, publication) = (id(3), id(10));
+        for receiver in [id(1), id(2)] {
+            room.subscribe(endpoints[&receiver].member, receiver, publication, true, None).unwrap();
+        }
+        room.publications.get_mut(&publication).unwrap().reset_routes();
+        room.reconcile_with_pairs(&endpoints, 1, &confirmed_pairs(&[(1, 3), (2, 3), (3, 4)]));
+        let snapshot = |room: &RoomRuntime| sender_snapshot(room, &endpoints, source);
+        let mut budget = ForwardingBudget::default();
+        assert!(budget.apply(None, source, &mut snapshot(&room)).is_empty());
+        let pending = budget.pending_screen_copy().unwrap();
+        room.set_paused(source, publication, true).unwrap();
+        // The check in flight finds nothing sent. Its answer is no reading of capacity.
+        assert!(budget.resolve_screen_copy(pending, false));
+        assert!(budget.apply(None, source, &mut snapshot(&room)).is_empty());
+        assert!(budget.pending_screen_copy().is_none());
+        room.set_paused(source, publication, false).unwrap();
+        assert!(budget.apply(None, source, &mut snapshot(&room)).is_empty());
+        assert_eq!(budget.pending_screen_copy(), Some(pending));
+        assert!(budget.resolve_screen_copy(pending, true));
+        let mut admitted = snapshot(&room);
+        assert!(budget.apply(None, source, &mut admitted).is_empty());
+        assert_eq!(admitted.pairs.iter().map(|pair| pair.outgoing.len()).sum::<usize>(), 3);
     }
 
     #[test]
