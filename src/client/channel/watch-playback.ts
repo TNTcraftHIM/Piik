@@ -90,9 +90,10 @@ export class WatchPlayer {
   private unlisten: () => void;
   private operations = Promise.resolve();
   private alignment: Promise<boolean> | null = null;
-  private alignmentRequest: { force: boolean; explicit: boolean } | null = null;
+  private alignmentRequest: { force: boolean; explicit: boolean; seeked: boolean } | null = null;
   private publishPlayback: ((playback: WatchPlayback) => Promise<void>) | null = null;
   private lastPublished: WatchPlayback | null = null;
+  private issuedSeek: { position: number; at: number } | null = null;
   private observedAt = 0;
   private ownerWaiting = false;
 
@@ -128,6 +129,8 @@ export class WatchPlayer {
         void this.align(true);
       }
       if (!owner) {
+        // Original webpages expose their own seek controls; Piik-owned video does not.
+        if (event === "seeked" && this.presentation.kind === "external") void this.align(false, false, true);
         // Without a local video element, picture readiness comes from the player's latest sample.
         if (!this.video && (event === "emptied" || event === "waiting" || event === "playing" || event === "loadeddata"))
           void this.align();
@@ -299,12 +302,13 @@ export class WatchPlayer {
       if (!this.signal.aborted && this.updateFailed) { this.updateFailed = false; this.changed(); }
     });
   }
-  private align(force = false, explicit = false): Promise<boolean> {
+  private align(force = false, explicit = false, seeked = false): Promise<boolean> {
     // Viewers can align from metadata; creators still prove readiness before publication.
     if (this.signal.aborted || this.failure === retiredSource || this.owner && !this.prepared || !this.owner && (!this.playback || this.offset === null)) return Promise.resolve(false);
     this.alignmentRequest = {
       force: force || this.alignmentRequest?.force || false,
       explicit: explicit || this.alignmentRequest?.explicit || false,
+      seeked: seeked || this.alignmentRequest?.seeked || false,
     };
     if (this.alignment) return this.alignment;
     let aligned = true;
@@ -312,7 +316,7 @@ export class WatchPlayer {
       while (this.alignmentRequest && !this.signal.aborted) {
         const requested = this.alignmentRequest;
         this.alignmentRequest = null;
-        try { aligned = await this.alignCurrent(requested.force, requested.explicit); }
+        try { aligned = await this.alignCurrent(requested.force, requested.explicit, requested.seeked); }
         catch (error) { this.failMedia(error); aligned = false; }
       }
     }).then(() => aligned);
@@ -321,11 +325,11 @@ export class WatchPlayer {
       if (this.alignment !== operation) return;
       this.alignment = null;
       const requested = this.alignmentRequest;
-      if (requested) void this.align(requested.force, requested.explicit);
+      if (requested) void this.align(requested.force, requested.explicit, requested.seeked);
     });
     return operation;
   }
-  private async alignCurrent(force: boolean, explicit: boolean): Promise<boolean> {
+  private async alignCurrent(force: boolean, explicit: boolean, seeked: boolean): Promise<boolean> {
     const readStart = performance.now();
     const state = await this.media.read(), now = performance.now();
     if (this.failure === retiredSource) return false;
@@ -333,6 +337,12 @@ export class WatchPlayer {
     if (!force && this.alignmentRequest?.force) return false;
     const previous = this.localState, ready = state.readyState >= HAVE_FUTURE_DATA;
     const driftTolerance = this.media.seekTolerance ?? DRIFT_TOLERANCE_SECONDS;
+    const issued = this.issuedSeek;
+    // Page IPC can report seek completion after playback has already advanced.
+    const completedOwnSeek = issued !== null && state.position >= issued.position - driftTolerance
+      && state.position <= issued.position + (state.paused ? 0 : Math.max(0, now - issued.at) / 1000 * state.rate) + driftTolerance;
+    if (seeked) this.issuedSeek = null;
+    const localSeek = seeked && !completedOwnSeek;
     const bothPaused = previous?.paused && state.paused;
     const movedLocally = this.media.seekEvents === false && previous && (bothPaused ? state.position !== previous.position
       : ready && Math.abs(state.position - watchPosition({ ...previous, anchorTime: this.observedAt }, now)) > driftTolerance);
@@ -377,7 +387,7 @@ export class WatchPlayer {
       this.blockedReason = null; this.changed();
     }
     // An iframe can report a shared seek one observation after dispatch.
-    if (!force && displaced && movedLocally && (bothPaused || previous.readyState >= HAVE_FUTURE_DATA)) {
+    if (!force && displaced && (localSeek || movedLocally && (bothPaused || previous.readyState >= HAVE_FUTURE_DATA))) {
       this.blockedReason = "local-seek"; this.changed();
     }
     const followPosition = explicit || this.blockedReason !== "local-seek";
@@ -426,6 +436,8 @@ export class WatchPlayer {
   }
   private async apply(patch: WatchMediaPatch): Promise<void> {
     try {
+      if (patch.position !== undefined && this.presentation.kind === "external" && this.media.seekEvents !== false)
+        this.issuedSeek = { position: patch.position, at: performance.now() };
       await this.media.patch(patch);
       if (this.error === "watch_live_position_unavailable" && patch.position !== undefined) this.error = null;
       if (this.media.seekEvents === false && Object.keys(patch).length) this.observe(await this.media.read());

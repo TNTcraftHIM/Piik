@@ -198,7 +198,7 @@ test("drops notifications until the selected output is ready", async () => {
   } finally { blocker(); release(); complete?.(); audio.close(); await choosing; await playbackOutput.choose(""); }
 });
 
-test("drops feedback on a sink whose rollback failed until a new choice succeeds", async () => {
+test("stops active feedback on a sink whose rollback failed until a new choice succeeds", async () => {
   let previousAvailable = true;
   let cueOutput = "";
   class OutputContext extends AudioBoundary {
@@ -210,7 +210,7 @@ test("drops feedback on a sink whose rollback failed until a new choice succeeds
   vi.stubGlobal("document", new EventTarget());
   vi.stubGlobal("AudioContext", OutputContext);
   const audio = new FeedbackAudio();
-  audio.configure({ enabled: true, volume: 1 });
+  audio.configure({ enabled: true, volume: 1, clips: { throw: { name: "throw.wav", data: "YQ==" } } });
   audio.activate();
   const stopOtherOutput = playbackOutput.attach({
     async setSinkId(id: string) {
@@ -223,13 +223,21 @@ test("drops feedback on a sink whose rollback failed until a new choice succeeds
   try {
     const context = AudioBoundary.instances[0];
     await playbackOutput.choose("headphones");
+    await vi.waitFor(() => expect(context.decodeAudioData).toHaveBeenCalledOnce());
+    audio.play("throw");
+    const active = context.buffers[0];
+    expect(active.start).toHaveBeenCalledOnce();
     await expect(playbackOutput.choose("alternate")).rejects.toThrow("Switch failed");
     expect(playbackOutput.selected).toBe("headphones");
     expect(cueOutput).toBe("alternate");
+    expect(active.stop).toHaveBeenCalledOnce();
+    expect(context.close).not.toHaveBeenCalled();
     audio.play("message");
     expect(context.oscillators).toHaveLength(0);
 
     await playbackOutput.choose("working");
+    expect(context.oscillators).toHaveLength(0);
+    expect(context.buffers).toHaveLength(1);
     expect(cueOutput).toBe("working");
     audio.play("message");
     expect(context.oscillators).toHaveLength(2);

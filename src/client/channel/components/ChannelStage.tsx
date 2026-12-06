@@ -608,7 +608,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
     aria-label={`${source.title} / ${source.name} / ${source.roomName}`} onClick={event => {
       if (focusable && !(event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) onFocus(source.id);
     }}>
-    {source.player ? <ChannelWatchVideo player={source.player} owned={source.owned} paused={source.paused} label={source.title}
+    {source.player ? <ChannelWatchVideo player={source.player} activityId={source.id} owned={source.owned} paused={source.paused} label={source.title}
       actionFeedback={source.actionFailure || playbackAction.error || windowAction.error ? <>
         {source.actionFailure && <PictureFailure error={source.actionFailure} onDismiss={source.clearActionFailure} />}
         {playbackAction.error && <PictureFailure error={playbackAction.error} onDismiss={playbackAction.clearError} />}

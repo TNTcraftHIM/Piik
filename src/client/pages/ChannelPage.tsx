@@ -514,6 +514,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const availableScreens = screens.filter(value => value.roomId === roomId && !activeScreens.includes(value));
   const displayedSources = new Set([...visibleScreens, ...availableScreens].map(source => source.id));
   const myVoice = state?.voice.filter(value => value.sessionId === sessionId) ?? [];
+  const hasVoiceIntent = myVoice.length > 0 || (channel.pendingVoiceReadmission?.().length ?? 0) > 0;
   const joined = myVoice.some(value => value.roomId === roomId);
   // A join reports here, not in a slot: membership arrives before the join settles and the slot moves with the room tool.
   const voiceJoin = useSettingsAction(true, JSON.stringify([state?.channel.id, sessionId, roomId]));
@@ -747,7 +748,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         busy={busy("profile")} onSave={channel.updateProfile} />
       <ChannelSoundSettings channel={channel} />
     </div>;
-  const identityOnly = minimal && overview && !myVoice.length;
+  const identityOnly = minimal && overview && !hasVoiceIntent;
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>
     {bar && identity}
     <div className="c3-living-actions">
@@ -1066,7 +1067,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             historyChanges={channel.historyChangesByRoom[roomId]}
             interaction={channel.interactionsByRoom.get(roomId) ?? null}
             onSend={channel.sendMessage} onDiscardSend={channel.discardMessageRetry} floating={roomToolOpen} hidden={conversationHidden} /></>}
-          voice={(!overview || myVoice.length > 0) && <ChannelVoiceDock density={bar ? "bar" : roomListCompact ? "rail" : "rows"} directRoomId={voiceFocus} channel={channel} browsingRoomId={roomId}
+          voice={(!overview || hasVoiceIntent) && <ChannelVoiceDock density={bar ? "bar" : roomListCompact ? "rail" : "rows"} directRoomId={voiceFocus} channel={channel} browsingRoomId={roomId}
             joinRoom={joinVoice && <>{!bar && <div><small>{t("channel.previewPage.currentRoom")}</small><strong>{room?.name}</strong></div>}{joinVoice}</>}
             renderingBySpeaker={renderingBySpeaker} onBrowse={id => { setVoiceFocus(id); openRoomChat(id); }} />} />
         <div ref={couchSlot} className="c3-room-slot" />

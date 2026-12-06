@@ -551,6 +551,8 @@ export class ChannelSession {
       debugSample("channel", "media-snapshot", () => ({ sessionId, connection: this.view.connection,
         appControlReady: this.app?.connected ?? false, nativeSessionIds: [...this.localNativeEndpoints],
         nativePublicationIds: [...(this.app?.screens ?? [])],
+        sessions: state.sessions.map(({ id, userId, online, helperSessionId }) => ({ id, userId, online, helperSessionId: helperSessionId ?? null })),
+        voice: state.voice.map(({ sessionId, roomId, muted, deafened }) => ({ sessionId, roomId, muted, deafened })),
         watchActivities: state.watchActivities.map(activity => {
           const stage = this.stages.get(activity.roomId);
           const player = stage?.watch(activity.id), candidate = stage?.candidate(activity.id);
@@ -688,7 +690,7 @@ export class ChannelSession {
             id => this.hasRetainedPublication(stage.roomId, id, "screen"), this.reportActionError);
         }
         this.readmitOwnedWatches();
-        this.voice.readmitMicrophones((roomId, signal, attempt) => this.admitRetainedSource(roomId, signal, attempt), this.reportActionError);
+        this.voice.readmitParticipation((roomId, signal, attempt) => this.admitRetainedSource(roomId, signal, attempt), this.reportActionError);
       }
       void this.syncAppHelper(true);
       void this.resumeWatches();
@@ -4151,7 +4153,7 @@ export class ChannelSession {
     this.captureLifetime = new AbortController();
     if (readmit) {
       for (const stage of this.stages.values()) stage.keepBrowserCaptures(previous, this.view.sessionId!);
-      this.voice.keepMicrophones(id => this.media.takeLocal(id));
+      this.voice.keepParticipation(previous, this.view.sessionId!, id => this.media.takeLocal(id));
     } else {
       for (const stage of this.stages.values()) stage.close();
       this.stages.clear();

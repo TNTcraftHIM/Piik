@@ -58,6 +58,122 @@ import * as encodingOutput from "../src/client/media/browser-encoding-output";
 import * as browserDiagnostics from "../src/client/lib/debug";
 import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
 
+test.each(["resumed", "fresh", "left", "denied", "new identity"] as const)("confirmed listen-only voice follows current admission after a carrier outage (%s)", async mode => {
+  const { session, socket } = await setup(1000, false);
+  const getUserMedia = vi.fn();
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    const joining = session.joinVoice("first", true, false);
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === "voice" && command.joined === true)).toBe(true));
+    const initialJoin = socket.sent.findLast(command => command.type === "voice")!;
+    state.voice = [{ roomId: "first", sessionId: "endpoint", muted: true, deafened: false }];
+    socket.receive({ type: "state", state });
+    socket.receive({ type: "reply", requestId: initialJoin.requestId, result: { type: "done" } });
+    await joining;
+    expect(session.getSnapshot().state?.voice).toHaveLength(1);
+    if (mode === "left") {
+      const leaving = session.leaveVoice("first");
+      const leavingRequest = socket.sent.findLast(command => command.type === "voice")!;
+      state.voice = [];
+      socket.receive({ type: "state", state });
+      socket.receive({ type: "reply", requestId: leavingRequest.requestId, result: { type: "done" } });
+      await leaving;
+    }
+    socket.close();
+    session.reconnect();
+    const recovered = ChannelSocket.current;
+    await recovered.onopen?.();
+    const fresh = mode !== "resumed";
+    const recoveredState = fresh ? { ...state, sessions: state.sessions.map(endpoint => ({ ...endpoint, id: "fresh" })), voice: [] } : state;
+    if (mode === "new identity") {
+      recoveredState.sessions = recoveredState.sessions.map(endpoint => ({ ...endpoint, userId: "replacement-user" }));
+      recoveredState.users = recoveredState.users.map(user => ({ ...user, id: "replacement-user" }));
+    }
+    recovered.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: fresh ? "fresh" : "endpoint", state: recoveredState });
+    if (mode === "fresh" || mode === "denied") {
+      await vi.waitFor(() => expect(recovered.sent.some(command => command.type === "voice" && command.joined === true)).toBe(true));
+      const rejoining = recovered.sent.find(command => command.type === "voice")!;
+      expect(rejoining).toMatchObject({ roomId: "first", joined: true, muted: true, deafened: false });
+      if (mode === "fresh") {
+        recoveredState.voice = [{ roomId: "first", sessionId: "fresh", muted: true, deafened: false }];
+        recovered.receive({ type: "state", state: recoveredState });
+      }
+      recovered.receive({ type: "reply", requestId: rejoining.requestId,
+        result: mode === "fresh" ? { type: "done" } : { type: "error", code: "forbidden" } });
+      await vi.waitFor(() => expect(session.pendingVoiceReadmission()).toEqual([]));
+      expect(session.getSnapshot().state?.voice).toHaveLength(mode === "fresh" ? 1 : 0);
+    } else if (mode === "resumed") expect(session.getSnapshot().state?.voice).toHaveLength(1);
+    else expect(recovered.sent.some(command => command.type === "voice" && command.joined === true)).toBe(false);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  } finally { session.close(); }
+});
+
+test.each(["join", "leave"] as const)("listen-only recovery waits for its room writer and can %s without acquiring a microphone", async outcome => {
+  const { session, socket } = await setup(1000, false);
+  const getUserMedia = vi.fn();
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  try {
+    const original = structuredClone(session.getSnapshot().state!);
+    const joining = session.joinVoice("first", true, false);
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === "voice")).toBe(true));
+    const request = socket.sent.findLast(command => command.type === "voice")!;
+    original.voice = [{ roomId: "first", sessionId: "endpoint", muted: true, deafened: false }];
+    socket.receive({ type: "state", state: original });
+    socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } });
+    await joining;
+    const deafening = session.setDeafened("first", true);
+    original.voice[0].deafened = true;
+    socket.receive({ type: "state", state: original });
+    socket.receive({ type: "reply", requestId: socket.sent.findLast(command => command.type === "voice")!.requestId, result: { type: "done" } });
+    await deafening;
+    socket.close();
+    session.reconnect();
+    const recovered = ChannelSocket.current;
+    await recovered.onopen?.();
+    const pending = { ...original, sessions: original.sessions.map(endpoint => ({ ...endpoint, id: "fresh" })), voice: [],
+      channel: { ...original.channel, rooms: original.channel.rooms.map(room => ({ ...room, available: false, delivery: undefined })) } };
+    recovered.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "fresh", state: pending });
+    expect(session.pendingVoiceReadmission()).toEqual(["first"]);
+    expect(session.getSnapshot().state?.voice).toEqual([]);
+    expect(recovered.sent.some(command => command.type === "voice")).toBe(false);
+    if (outcome === "leave") await session.leaveVoice("first");
+    recovered.receive({ type: "state", state: { ...pending, channel: original.channel } });
+    if (outcome === "join") {
+      await vi.waitFor(() => expect(recovered.sent.some(command => command.type === "voice" && command.joined === true)).toBe(true));
+      const request = recovered.sent.findLast(command => command.type === "voice")!;
+      expect(request).toMatchObject({ roomId: "first", joined: true, muted: true, deafened: true });
+      recovered.receive({ type: "state", state: { ...pending, channel: original.channel,
+        voice: [{ roomId: "first", sessionId: "fresh", muted: true, deafened: true }] } });
+      recovered.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } });
+      await vi.waitFor(() => expect(session.pendingVoiceReadmission()).toEqual([]));
+    } else {
+      expect(session.pendingVoiceReadmission()).toEqual([]);
+      expect(recovered.sent.some(command => command.type === "voice" && command.joined === true)).toBe(false);
+    }
+    expect(getUserMedia).not.toHaveBeenCalled();
+  } finally { session.close(); }
+});
+
+test("an unconfirmed listen-only join does not become fresh-session participation", async () => {
+  const { session, socket } = await setup(1000, false);
+  try {
+    const joining = session.joinVoice("first", true, false);
+    const failed = joining.catch(error => error);
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === "voice")).toBe(true));
+    const original = session.getSnapshot().state!;
+    socket.close();
+    session.reconnect();
+    const recovered = ChannelSocket.current;
+    await recovered.onopen?.();
+    const state = { ...original, sessions: original.sessions.map(endpoint => ({ ...endpoint, id: "fresh" })), voice: [] };
+    recovered.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "fresh", state });
+    await failed;
+    expect(session.pendingVoiceReadmission()).toEqual([]);
+    expect(recovered.sent.some(command => command.type === "voice" && command.joined === true)).toBe(false);
+  } finally { session.close(); }
+});
+
 const fixtureAdd = { kind: "add", id: "11111111-1111-4111-8111-111111111111" } as const;
 const secondShare = { kind: "add", id: "22222222-2222-4222-8222-222222222222" } as const;
 const fixtureScreen = { kind: "screen", id: fixtureAdd.id } as const;
@@ -21775,11 +21891,11 @@ test("Browser sender rates use the same external paths and leased output tracks 
     { id: "selected", type: "candidate-pair", state: "succeeded", bytesSent: sent, availableOutgoingBitrate: available },
     { id: "previous", type: "candidate-pair", state: "succeeded", nominated: true, bytesSent: sent, availableOutgoingBitrate: 99_000_000 },
   ];
-  const outbound = (step: number) => [
+  const outbound = (step: number, videoStep = step) => [
     { id: "q", type: "outbound-rtp", transportId: "transport", ssrc: 1, rid: "q", kind: "video",
-      bytesSent: 25_000 * step, headerBytesSent: 200 * step, frameWidth: 16, frameHeight: 16 },
+      bytesSent: 25_000 * videoStep, headerBytesSent: 200 * videoStep, frameWidth: 16, frameHeight: 16 },
     { id: "h", type: "outbound-rtp", transportId: "transport", ssrc: 2, rid: "h", kind: "video",
-      bytesSent: 60_000 * step, headerBytesSent: 1_000 * step, retransmittedBytesSent: 5_000 * step, frameWidth: 16, frameHeight: 16 },
+      bytesSent: 60_000 * videoStep, headerBytesSent: 1_000 * videoStep, retransmittedBytesSent: 5_000 * videoStep, frameWidth: 16, frameHeight: 16 },
     { id: "audio", type: "outbound-rtp", transportId: "transport", ssrc: 3, kind: "audio", bytesSent: 4000 * step, headerBytesSent: 300 * step },
   ];
 
@@ -21812,16 +21928,16 @@ test("Browser sender rates use the same external paths and leased output tracks 
     const videoStats = vi.fn(async () => rtc(0, outbound(0).slice(0, 2)));
     Object.assign(video, { getStats: videoStats });
     Object.assign(audio, { getStats: vi.fn(async () => rtc(0, outbound(0).slice(2))) });
-    let step = 1, selectedGeneration = 1, available = 4_000_000, bulk = 0, fixedRtp: number | undefined;
-    const mainReport = () => rtc(1000 * step, [...path(125_000 * step + bulk, available, selectedGeneration), ...outbound(fixedRtp ?? step),
+    let step = 1, selectedGeneration = 1, available = 4_000_000, bulk = 0, fixedRtp: number | undefined, fixedVideo: number | undefined;
+    const mainReport = () => rtc(1000 * step, [...path(125_000 * step + bulk, available, selectedGeneration), ...outbound(fixedRtp ?? step, fixedVideo),
       { id: "voice", type: "outbound-rtp", transportId: "transport", ssrc: 5, kind: "audio", bytesSent: 4_000 * (fixedRtp ?? step), headerBytesSent: 300 * (fixedRtp ?? step) },
       { id: "sctp", type: "data-channel", bytesSent: bulk }]);
     main.getStats.mockImplementation(async () => mainReport());
     file.getStats.mockImplementation(async () => rtc(1000 * step, [...path(62_500 * step),
       { id: "bulk", type: "data-channel", bytesSent: 62_500 * step }]));
     app.getStats.mockImplementation(async () => rtc(1000 * step, path(125_000 * step, 88_000_000)));
-    const fits = (rates: unknown) => JSON.parse(budget.screen_copy_fits(
-      JSON.stringify(state), JSON.stringify(rates), JSON.stringify({ pairId: pendingPair, flowId: pendingId, publicationId }), pairId));
+    const fits = (rates: unknown, previousFlowId?: string) => JSON.parse(budget.screen_copy_fits(
+      JSON.stringify(state), JSON.stringify(rates), JSON.stringify({ pairId: pendingPair, flowId: pendingId, publicationId, previousFlowId }), pairId));
     const baseline = await rates();
     expect(baseline).toEqual({
       paths: { [pairId]: { availableBps: 4_000_000 }, [filePair]: {}, [pendingPair]: {} }, outputs: {}, copyCosts: {}, sentOutputs: [],
@@ -21854,9 +21970,41 @@ test("Browser sender rates use the same external paths and leased output tracks 
     fixedRtp = step++;
     const idle = await rates();
     expect(idle?.paths[pairId].sentBps).toBe(0);
-    expect(idle?.outputs).toEqual({ [flowId]: 0 });
+    expect(idle?.outputs[flowId] ?? 0).toBe(0);
     expect(idle?.sentOutputs).toEqual([flowId]);
     fixedRtp = undefined;
+
+    // Audio packets load the path while the screen's video sender has never sent.
+    fixedVideo = 0;
+    available = 500_000;
+    selectedGeneration++;
+    await rates();
+    step++;
+    const audioOnly = (await rates())!;
+    expect(audioOnly.paths[pairId].sentBps).toBe(68_800);
+    expect.soft({
+      sentProof: audioOnly.sentOutputs,
+      copyPrice: audioOnly.outputs[flowId],
+      previousCopyFits: fits({ ...audioOnly, copyCosts: { [publicationId]: 100_000 } }, flowId),
+      configuredCopyFits: fits({ ...audioOnly, copyCosts: { [publicationId]: 1_000_000 } }),
+    }).toEqual({ sentProof: [], copyPrice: undefined, previousCopyFits: null, configuredCopyFits: false });
+
+    // Once video has sent, ongoing audio with static video retains proof but
+    // supplies only path load. The next video still needs its configured price.
+    fixedVideo = undefined;
+    step++;
+    expect((await rates())?.sentOutputs).toEqual([flowId]);
+    fixedVideo = step++;
+    const staticVideo = (await rates())!;
+    expect(staticVideo.paths[pairId].sentBps).toBe(68_800);
+    expect.soft({
+      sentProof: staticVideo.sentOutputs,
+      copyPrice: staticVideo.outputs[flowId],
+      previousCopyFits: fits({ ...staticVideo, copyCosts: { [publicationId]: 100_000 } }, flowId),
+      configuredCopyFits: fits({ ...staticVideo, copyCosts: { [publicationId]: 1_000_000 } }),
+    }).toEqual({ sentProof: [flowId], copyPrice: undefined, previousCopyFits: true, configuredCopyFits: false });
+    fixedVideo = undefined;
+    available = 4_000_000;
 
     step++;
     selectedGeneration++;

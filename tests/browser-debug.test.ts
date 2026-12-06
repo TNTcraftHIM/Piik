@@ -246,6 +246,31 @@ describe("Browser diagnostics", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("keeps simultaneous watch playback samples with their current activity", async () => {
+    browser("");
+    Object.assign(document, { visibilityState: "hidden" });
+    const { observeDebugPlayback } = await import("../src/client/lib/debug-webrtc");
+    const { exportBrowserDebug } = await import("../src/client/lib/debug");
+    let currentActivity = "first-watch";
+    const video = (frames: number) => ({ ownerDocument: document,
+      getBoundingClientRect: () => ({ width: 320, height: 180 }),
+      getVideoPlaybackQuality: () => ({ totalVideoFrames: frames }),
+    }) as unknown as HTMLVideoElement;
+    const first = observeDebugPlayback(video(12), () => ({ source: "watch", activityId: currentActivity, selected: true, presentedFrame: true }));
+    const second = observeDebugPlayback(video(3), () => ({ source: "watch", activityId: "second-watch", selected: false, presentedFrame: false }));
+    const read = async () => JSON.parse(await exportBrowserDebug()).state
+      .filter((event: { scope: string }) => event.scope === "playback")
+      .map((event: { details: { activityId: string; totalVideoFrames: number } }) =>
+        [event.details.activityId, event.details.totalVideoFrames]);
+    try {
+      expect(await read()).toEqual([["first-watch", 12], ["second-watch", 3]]);
+      currentActivity = "readmitted-watch";
+      expect(await read()).toEqual([["readmitted-watch", 12], ["second-watch", 3]]);
+      first();
+      expect(await read()).toEqual([["second-watch", 3]]);
+    } finally { first(); second(); }
+  });
+
   describe("composited frame diagnostics", () => {
     let media: typeof import("../src/client/channel/components/ChannelMedia");
     let debug: typeof import("../src/client/lib/debug");
@@ -633,11 +658,12 @@ describe("Browser diagnostics", () => {
     expect(again.events).toEqual(report.events);
   });
 
-  it("keeps selected ICE evidence when many interface pairs exceed the raw report limit", async () => {
-    browser();
+  it.each(["", "?debug=1"])("marks truncated ICE samples partial while preserving selected evidence (%s)", async search => {
+    browser(search);
     const debug = await import("../src/client/lib/debug");
     const rtc = await import("../src/client/lib/debug-webrtc");
-    const connection = Object.assign(new EventTarget(), { getSenders: () => [], getReceivers: () => [] });
+    const connection = Object.assign(new EventTarget(), { getSenders: () => [], getReceivers: () => [],
+      getStats: async () => records });
     const peer = connection as unknown as RTCPeerConnection;
     rtc.observeDebugConnection(peer, { connectionId: "many-interfaces", role: "receive" });
     const records = new Map<string, object>();
@@ -651,8 +677,10 @@ describe("Browser diagnostics", () => {
     records.set("transport", { type: "transport", selectedCandidatePairId: "chosen" });
     rtc.debugRtcStats(peer, records as unknown as RTCStatsReport);
     const report = JSON.parse(await debug.exportBrowserDebug());
-    const sample = report.events.find((entry: { event: string }) => entry.event === "stats");
+    const sample = (search ? report.events : report.state).find((entry: { event: string }) => entry.event === "stats");
     expect(report.partial).toBe(true);
+    expect(sample.truncated).toBe(true);
+    if (!search) expect(report.history.truncatedEvents).toBe(0);
     expect(sample.details.stats).toHaveLength(64);
     expect(sample.details.ice.pairs).toMatchObject({ total: 71, failed: 70, succeeded: 1 });
     expect(sample.details.ice.selected).toEqual([{
@@ -775,6 +803,10 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
   state.users[0].name = "private participant name";
   state.sessions = [{ ...state.sessions[0], id: "self", helperSessionId: "local-app" },
     { ...state.sessions[0], id: "local-app" }, ...state.sessions.filter(endpoint => endpoint.id !== "self")];
+  state.voice = [{ sessionId: "self", roomId: "room", muted: false, deafened: true },
+    { sessionId: "friend", roomId: "room", muted: true, deafened: false }];
+  Object.assign(state.sessions[0], { name: "private endpoint name", extra: "private endpoint extra" });
+  Object.assign(state.voice[0], { extra: "private voice extra" });
   state.pairs = ["host", "friend"].map((peerId, i) => ({ id: `pair-${i}`, peerId, rooms: [], canReceiveVideoLayers: false,
     outgoing: [], incoming: [{ id: `flow-${i}`, publicationId: state.publications[i].id, selected: true, inputFlowId: null }] }));
   const session = new ChannelSession();
@@ -800,6 +832,10 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
     const context = first.state.find((e: any) => e.event === "media-snapshot").details;
     expect(context).toMatchObject({ appControlReady: true, nativeSessionIds: [],
       helperSessionId: "local-app", subscriptions: state.publications.map(publication => publication.id) });
+    expect(context.sessions).toEqual(state.sessions.map(({ id, userId, online, helperSessionId }) => ({
+      id, userId, online, helperSessionId: helperSessionId ?? null,
+    })));
+    expect(context.voice).toEqual(state.voice.map(({ sessionId, roomId, muted, deafened }) => ({ sessionId, roomId, muted, deafened })));
     expect(context.pairs[0].incoming[0]).toMatchObject({ id: "flow-0", publicationId: state.publications[0].id, selected: true });
     expect(first.events.filter((e: any) => e.event === "created").map((e: any) =>
       [e.details.pairId, e.details.connectionState])).toEqual([["pair-0", "connecting"], ["pair-1", "connected"]]);
@@ -809,11 +845,15 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
     const latest = second.state.filter((e: any) => e.event === "stats").slice(-2);
     expect(latest.map((e: any) => [e.details.pairId, e.details.stats.find((r: any) => r.type === "inbound-rtp").framesDecoded]))
       .toEqual([["pair-0", 0], ["pair-1", 12]]);
-    for (const secret of ["private window title", "private participant name", "private-grant"])
+    for (const secret of ["private window title", "private participant name", "private endpoint name", "private endpoint extra", "private voice extra", "private-grant"])
       expect(JSON.stringify(second)).not.toContain(secret);
-    const next = { ...state, pairs: state.pairs.slice(0, 1) };
+    const next = { ...state, pairs: state.pairs.slice(0, 1), voice: [],
+      sessions: state.sessions.map(endpoint => ({ ...endpoint, helperSessionId: undefined })) };
     Object.assign(owner.view, { state: next }); owner.media.update("self", next);
-    await read();
+    const updated = (await read()).state.find((e: any) => e.event === "media-snapshot").details;
+    expect(updated.helperSessionId).toBeNull();
+    expect(updated.sessions.every((endpoint: { helperSessionId: string | null }) => endpoint.helperSessionId === null)).toBe(true);
+    expect(updated.voice).toEqual([]);
     expect(Connection.all[1].getStats).toHaveBeenCalledTimes(2);
     session.close();
     const retired = await read();

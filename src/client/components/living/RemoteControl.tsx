@@ -149,12 +149,14 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     };
     const view = new RemoteViewport(video, element, updateCursor);
     viewport.current = view;
+    // A touch drag and a physical mouse press can hold the same remote button.
+    const touchButtons = Symbol("touch buttons");
     const current = new RemoteTouchpad(
       () => {
         const picture = pictureRect(video);
         return picture && { ...picture, rotation: videoRotation(video) };
       },
-      event => session.current?.input(event),
+      event => session.current?.input(event.type === "button" ? { ...event, source: touchButtons } : event),
       delta => session.current?.scroll(delta, 0),
       () => {
         view.follow(current.position, remotePointerRoom(cursor.current));
