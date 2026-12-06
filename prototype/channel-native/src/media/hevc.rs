@@ -6,6 +6,10 @@ use std::io::Cursor;
 // Local MFT samples contain Annex B NAL units. Only the parameter sets referenced
 // by a complete IDR describe the representation the receiver will actually see.
 pub(super) fn independent_format(bytes: &[u8]) -> Result<RtpCodec> {
+    Ok(independent_picture(bytes)?.0)
+}
+
+pub(super) fn independent_picture(bytes: &[u8]) -> Result<(RtpCodec, Option<(u32, u32)>)> {
     let mut cursor = Cursor::new(bytes);
     let mut parser = Parser::default();
     let mut picture = None;
@@ -67,18 +71,25 @@ pub(super) fn independent_format(bytes: &[u8]) -> Result<RtpCodec> {
                     (vps_ptl.0, vps_ptl.1, vps_ptl.2) == (ptl.0, ptl.1, ptl.2),
                     "inconsistent HEVC VPS/SPS profile or tier"
                 );
+                // The supported 4:2:0 conformance window uses two luma samples per unit.
+                let visible = |coded: u16, start: u32, end: u32| {
+                    let crop = start.checked_add(end)?.checked_mul(2)?;
+                    u32::from(coded).checked_sub(crop).filter(|size| *size > 0)
+                };
+                let size = visible(sps.width(), sps.conf_win_left_offset, sps.conf_win_right_offset)
+                    .zip(visible(sps.height(), sps.conf_win_top_offset, sps.conf_win_bottom_offset));
                 ensure!(
                     picture
-                        .replace((id, ptl))
-                        .is_none_or(|old| old == (id, ptl)),
+                        .replace((id, ptl, size))
+                        .is_none_or(|old| old == (id, ptl, size)),
                     "inconsistent HEVC IDR slices"
                 );
             }
             _ => {}
         }
     }
-    let (_, (space, profile, tier, level)) = picture.context("missing HEVC IDR")?;
-    Ok(format(space, profile, tier, level))
+    let (_, (space, profile, tier, level), size) = picture.context("missing HEVC IDR")?;
+    Ok((format(space, profile, tier, level), size))
 }
 
 pub(super) fn format(space: u8, profile: u8, tier: u8, level: u8) -> RtpCodec {

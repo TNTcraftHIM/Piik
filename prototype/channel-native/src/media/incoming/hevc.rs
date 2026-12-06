@@ -369,6 +369,9 @@ mod tests {
                 vp8: None,
             });
             let packets = sender.packetize_source(&original, &frame)?;
+            if index == 0 {
+                assert_eq!(sender.dimensions, Some((1280, 720)));
+            }
             assert!(packets.len() > 1);
             assert_eq!(packets.iter().filter(|p| p.header.marker).count(), 1);
             let input = input.get_or_insert(Incoming::for_codec(
@@ -391,6 +394,7 @@ mod tests {
                 Default::default(),
             )?);
             let packets = downstream.packetize_source(feed, &Arc::new(frame))?;
+            assert_eq!(downstream.dimensions, Some((1280, 720)));
             let receiver = final_input.get_or_insert(Incoming::for_codec(
                 &codec,
                 SourceTime::incoming(epoch, packets[0].header.timestamp, Default::default()),
@@ -412,7 +416,7 @@ mod tests {
     #[ignore = "reads generated independent HEVC access units"]
     async fn hevc_successors_keep_actual_format_and_reader_ceiling() -> Result<()> {
         let dir = std::path::PathBuf::from(std::env::var("PIIK_HEVC_INPUT")?);
-        let points = [93, 120, 93];
+        let points = [(93, (1280, 720)), (120, (1920, 1080)), (93, (1280, 720))];
         let start = Instant::now();
         let time = SourceTime::incoming(start, 0, Default::default());
         let mut relay = Hevc::new(
@@ -423,9 +427,10 @@ mod tests {
         let low = media::video::Input::new(time.clone(), Default::default());
         let high = media::video::Input::new(time, Default::default());
         let mut previous = None::<Video>;
-        for (i, level) in points.into_iter().enumerate() {
+        for (i, (level, expected_size)) in points.into_iter().enumerate() {
             let mut bytes = fs::read(dir.join(format!("level-{level}.hevc")))?;
             assert_eq!(relay.picture(&mut bytes)?, Some(true));
+            assert_eq!(media::hevc::independent_picture(&bytes)?.1, Some(expected_size));
             let feed = relay.video.clone();
             let actual = feed.codec().context("no actual format")?;
             assert_eq!(media::hevc::main_tier_level(actual), Some(level));
