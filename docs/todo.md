@@ -28,6 +28,17 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
+- [ ] **Cross-runtime source replacement.** Keep the prior share working when
+  a prepared replacement fails before acceptance. Distinguish successful source
+  publication from a failed local preview; the latter belongs to the picture's
+  existing result surface. Reuse the authority's handoff and resource owners.
+- [ ] **Reopen an available local room.** After another tab stops hosting,
+  entering a room whose copy is stored in this browser must be able to reopen
+  it through the existing hosting owner. Do not require a page reload, move it
+  to App hosting, or compete with a still-active writer.
+- [ ] **Quit while a permission prompt is open.** Preserve an explicit tray
+  quit request through the current prompt and re-evaluate its effect afterward,
+  rather than silently replacing that request with the old prompt.
 - [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
   sparse Native output access units despite OBS reporting 60 fps; most received
   Browser bytes are RTX and the local pair stays connected. Retest the field
