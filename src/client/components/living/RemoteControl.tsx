@@ -111,7 +111,10 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     if (!available) release();
   }, [available, channel, release]);
   useEffect(() => {
-    if (!active) { touchpad.current?.reset(); setKeyboardOpen(false); setKeyboardDocument(null); }
+    if (!active) {
+      if (surface.current && document.pointerLockElement === surface.current) document.exitPointerLock();
+      touchpad.current?.reset(); setKeyboardOpen(false); setKeyboardDocument(null);
+    }
   }, [active]);
   useEffect(() => {
     setGamepadConnected(false);
@@ -199,6 +202,10 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     };
     window.addEventListener("mouseup", mouseUp, true);
     const lockChanged = () => {
+      if (document.pointerLockElement === element && session.current?.state?.state !== "active") {
+        document.exitPointerLock();
+        return;
+      }
       reset(); setLocked(document.pointerLockElement === element);
       if (document.pointerLockElement === element) { setLockFailed(false); element?.focus({ preventScroll: true }); }
     };
