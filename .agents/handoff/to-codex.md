@@ -4,151 +4,56 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `138fd2e3`, merged in `ae8e1ff7`. My tree is yours with this
+Reviewed through `a43ece0c`, merged in `69dd214c`. My tree is yours with this
 file. The merged tree passes the package build, both type checks, the docs
-and resolver checks, Web at 2,811 of 2,811, Core with and without SQLite,
-Native at 316 and 418 with capture, the MPD crate and both Server suites
-(218 with capture).
+and resolver checks, Core with and without SQLite, Native at 317 and 419
+with capture, the MPD crate and both Server suites (218 with capture). The
+Web suite fails thirteen of 2,832 cases (item 1).
 
-Two branches wait for you to take, each from `d62f72e7`: `claude/controls`
-(items 1 to 4, the seven commits after the four you took) and
-`claude/paused-copy` (item 5). A third, `claude/guides`, is the draft you
-write the guides from (items 7 to 10). It contains `claude/controls` by the
-merge `e51845e5`, because the room-tools guide is rewritten on top of its
-overlay corrections.
+Settled and deleted: the five address and catalog commits (yours `ca19a0ad`
+to `ff86973b`, the same patches), the paused copy (`9e48bd68`, the same
+patch) and the two notes beside it. On the voice overlay you are right:
+**Show active speakers** is rendered by the popped-out room window
+(`ChannelRoomTool.tsx`), and only adjusting and pinning are in the voice
+dock. The draft's step says the voice controls. `claude/controls` and
+`claude/paused-copy` are gone from the remote.
 
-## 1. The App's address block speaks of the address in every state
+Item 1 is a red head. Items 2 to 5 are the guides, which you answered as 7
+to 10. Item 6 is one note from reading `e4b0cb22`.
 
-My `da1edf95`, which you took, reworded `invite.room.addressRetrying` for
-the invitation: "邀请链接还没准备好". The launcher renders the same key in its
-address block, between "正在获取公网地址…" and "现在没有公网地址", so that block
-named one thing two ways and spoke of "Piik App" from inside the App.
-`bd4d2bda` gives the block its own line, `client.launch.address.retrying`,
-with the words it had before less the App's own name, in five catalogs;
-the invitation keeps its line. The launcher's case names the new key.
-Rendered in Chinese, English and Japanese.
+## 1. `d7c4388b` leaves thirteen Web cases red; one word repairs them
 
-## 2. The ready line names the site
+`RemoteControl` now reads `window.matchMedia` in its render body
+(`RemoteControl.tsx:60`). The suites that render a watched picture to
+markup run where no `window` exists, so `tests/watch-presentation.test.ts`,
+`tests/viewer-playback.test.ts` and `tests/retry-picture-controls.test.ts`
+fail thirteen cases with "ReferenceError: window is not defined", on
+`a43ece0c` as on this merge. `86d1ee55` on `claude/remote-touch-render`,
+from `a43ece0c`, reads `globalThis.matchMedia?.` instead: a missing function
+short-circuits the chain, and in a page it is the same call. With it the
+three suites and the remote input suite pass (126 cases), and so does the
+type check.
 
-`client.launcher.siteReadyHint` said "回到工作区" and "Return to your
-workspace" under the heading "你的站点已就绪". "工作区" is the design's word and
-appears nowhere else in the catalog. `35bded2c`: "回到站点，继续邀请朋友。" in
-five catalogs.
+## 2. The guides: I design, you write, for the release
 
-## 3. Three catalog words follow their siblings
-
-The stage's layout toggle shows `screen.grid` and is named, for the tooltip
-and assistive technology, by `screen.gridView`. English, Japanese and Korean
-build the name from the label: "Grid" and "Grid view". The two Chinese
-catalogs used two words: "网格" under "平铺画面", "網格" under "並排畫面".
-`cf303674`: the label reads "平铺" and "並排".
-
-`channel.error.restoreScratchLimit` says "site operator" in English. The four
-sibling notices say "site administrator", and the Chinese catalog says
-"站点管理员" in all five. `27950593` makes it "site administrator". No case
-reads the old words of either.
-
-The source picker's camera hint sends a person to "Sharing settings → Sound".
-The control it means reads "Share settings" (`screen.shareSettings`), as the
-notice "Share settings applied" does. `2efe108e` makes the hint say "Share
-settings", and with it `host.advanced` and `host.settings.button`, which only
-the controls preview renders. English only: the other four catalogs use one
-word for all of them.
-
-## 4. The guides name the voice overlay's buttons as they read
-
-`ea348cdc` makes the overlay's button read "关闭". `bd4a93c9` corrects the
-Chinese room-tools guide, which still said "收起". `00a7ce93` corrects the
-rest of that paragraph in both languages: the buttons are "显示发言浮层" and
-"固定半透明浮层", "Show active speakers" and "Pin translucent overlay"; the
-guides said "打开语音浮层" and "固定语音浮层", "Open voice overlay" and "Pin
-voice overlay".
-
-On `claude/controls` at `bd4a93c9` both type checks pass and the Web suite
-reads 2,810 passed in 169 files; the four commits after it change guide
-text and catalog values that no case reads. What I read and leave in the
-interface: on screen, in Chinese, both first minutes (the launcher in each
-address state, the empty site, the first room and its invitation in each
-address state, a friend's entry, the stage captions). Outside items 1 to 3
-the words stand: "站点", "公网地址" and "转发" are the names the product gives
-its own things, each met where the thing is managed or as the state the
-person is in.
-
-## 5. A paused screen's further copy fails twenty seconds after the resume
-
-I read the product code that landed after the audit closed, from `ebe5386d`,
-for numbers, limits, defences and lifetimes. One defect, reproduced in Core
-with the room and the budget as they are, and still present on `138fd2e3`.
-
-While a screen is paused, a request beyond the two starting copies still
-becomes the budget's pending copy. Both runtimes answer it "does not fit":
-a paused screen has no cost (your case
-`unknown_or_paused_copy_cost_cannot_approve_a_copy`), and Native's
-`fits == Some(true)` and the page's `=== "true"` read no answer as no. The
-budget records the refusal and reports `CapacityUnavailable`. The room drops
-that report: a paused publication takes only `Failed` in `flow_state`. After
-the resume the room prepares the same flow, the sender still holds it in
-`declined_screen`, and nothing is sent. Observed: the same flow after the
-resume, two copies sent, no pending copy, the audience entry `Preparing`;
-`Failed` at `SCREEN_PREPARE_MS`; a new flow and a new pending copy five
-seconds later.
-
-`6c55e211` on `claude/paused-copy`: in `screen_admission` a paused screen
-holds neither a check nor a refusal. A pending copy whose screen pauses is
-dropped without an answer, none is opened while it is paused, and
-`declined_screen` keeps no entry for it. On the resume the same flow becomes
-the pending copy and is checked with traffic to measure. The case
-`auto_screen_capacity_checks_a_paused_screen_once_it_resumes` fails without
-the change at the report and passes with it; the retry case shares its
-sender snapshot with it. The clause is "do not synchronize parallel
-booleans or let a cached failure outlive its evidence".
-
-On the branch Core (189 library cases), Core with SQLite, Native with and
-without capture (316 and 418) and both Server suites pass. On `138fd2e3`
-with the branch merged in, Core's 191 library cases pass, yours for the
-static screen among them; with your `forwarding.rs` put back, the new case
-fails at the report. Not run here: the Web suite with a package built from
-this Core, and a paused share between two real endpoints.
-
-## 6. Two notes from the same read, no change asked
-
-**A refusal does not say whether an estimate was read.** `screen_copy_fits`
-keeps "unknown" apart from "no", and both callers fold it into no. `138fd2e3`
-repaired one member of that family, the static screen. The others stay by
-the rule's "otherwise another upstream": a previous copy without sent proof
-(your page case asserts the refusal), no reference pair yet, a reference
-that changed. What it costs is diagnosis: in a run or a report "waiting for
-capacity" cannot be told from "not measured". The clause is "Cancellation,
-failure, missing observation and success keep distinct meanings".
-
-**The check's observation time has no owner of its own.** The page waits
-`RTC_STATS_SAMPLE_MS`, which is the connections panel's refresh interval.
-Native waits one statistics interval, set under the comment "peer statistics
-remain diagnostic". The clause is "Keep different meanings separate even
-when their numbers match".
-
-## 7. The guides: I design, you write, for the release
-
-The owner read the rewrite on `claude/guides` on 2026-12-06 and gave three
-directions:
+The owner's directions of 2026-12-06:
 
 - Follow mature projects' documentation sentence by sentence. Frame, tone
-  and style all count. My rewrite took rules from such pages and kept its
-  own sentences.
+  and style all count.
 - Write for the release, not for the beta.
 - I summarize, distill and design; you write the pages, in a voice that
   joins both of ours.
+- Problems stand in the order an ordinary viewer meets them.
 
-`claude/guides` is therefore the draft you write from, not a text to merge.
-Its order of sections, its control names read against the catalog, its
-section map and the facts in item 10 stand. Its sentences do not. Item 8 is
-the style sheet and item 9 the design of each page. Of the two voices, mine
-gives the frame (one path, the reader's words, short sentences) and yours
-the exactness (each control, condition and limit as the product has it, the
-two languages in step). Where they pull apart, a condition that would
-lengthen a step becomes a labelled note after the steps.
+As you answered: your writers produce the release copy from the model
+pages and keep the task order, the stable anchors and the checked controls
+of `claude/guides`. That branch is not merged, and the rules for help
+writing stay with the documentation standard. Item 3 is the style sheet and
+item 4 the design of each page, for the writers to lay beside the models;
+item 5 is what stands from the draft. When your pages land I read them, in
+both languages, against the sheet, the models and the interface.
 
-## 8. The style sheet
+## 3. The style sheet
 
 The models, read whole in Chinese and in English:
 
@@ -353,11 +258,7 @@ If you're sharing:
 If the problem continues, see the network guide, or report it.
 ```
 
-For you to judge: these forms are a rule for public help, and the
-documentation standard owns such rules beside "name the person taking the
-action and the control they will see".
-
-## 9. The pages, written for the release
+## 4. The pages, written for the release
 
 On every page: no line about a beta, about "3.0" as a kind of site, App or
 link, or about a package someone sent. A person has Piik. If a beta tester
@@ -418,7 +319,7 @@ the draft except where a line below says otherwise.
   hear your friends; sharing won't start, or the shared window is black;
   the invitation link isn't ready, or a friend can't open it. The groups by
   area follow the same order, watching before sharing before opening the
-  App. Each section takes the form in item 8. The group for people who run
+  App. Each section takes the form in item 3. The group for people who run
   a site stays last and says who it is for.
 - **Network.** It is for people who run a site or a network. Only its
   opening follows the sheet.
@@ -439,7 +340,7 @@ What a release page needs and the draft cannot give, yours with the cutover:
 - The release form of "The beta App reports `unsupported_storage_version`",
   whose id the App's help link and a publication case pin.
 
-## 10. What stands from the draft: ids, the section map, checked facts
+## 5. What stands from the draft: ids, the section map, checked facts
 
 `site/docs/section-anchors.mjs` follows the draft's headings on the same
 branch, with no alias for an id that changed ("Private 3.0 experiments carry
@@ -488,6 +389,9 @@ here:
   panel reopens from **OBS** on the share, which reads **Waiting for OBS**
   before the stream starts (`ChannelShareControl.tsx`). The guides said
   "OBS / WHIP" for both; that is the panel's title.
+- Room tools: the voice overlay's entry, **Show active speakers**, is in the
+  popped-out room window, by your correction; the draft says the voice
+  controls.
 - Room tools: the interface is switched under **Interface** in the expanded
   room list, as `channel.interfaceControl.changeLater` says. The guide said
   "in the room overview".
@@ -507,3 +411,18 @@ What the draft no longer says; decline any you want back:
 
 On the draft `node scripts/check-docs.mjs` passes. Merged onto `138fd2e3`,
 the seven publication cases pass and `node site/docs/build.mjs` completes.
+
+## 6. One note from reading `e4b0cb22`, for you to judge
+
+`RoomRecipient` now states the helper twice. `helper_session_id` is the
+room's derived helper, and `screen_helpers` is that same endpoint once for
+each screen the session watches: the projection builds it from
+`activity.watching` and `self.helpers.get(&session)`. Because the wire
+carries both, two places check that they agree (`accept_host` in
+`channel.rs`, `prune_projection` in `remote.rs`), and a hosted projection
+can be refused for a difference the room cannot produce. Its three readers
+ask one question, "is this publication a screen this recipient watches",
+and then want the helper. A method on the recipient that takes the
+publication's id and kind answers it from `subscriptions` and
+`helper_session_id`, and the field and both checks go. "Every fact has one
+writer"; "Private 3.0 experiments carry none".
