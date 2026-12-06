@@ -11,6 +11,12 @@
 //! each of its mappings is judged by the aim read from the mappings made before it toward other
 //! addresses. In the field, networks whose counters serve every destination were held in four of
 //! five or more, and networks with a counter for each destination in fewer than one of three.
+//!
+//! A name is a hint. A survey judges only the destinations it asked: where a NAT keeps a counter
+//! for each group of destinations and every observer falls in one group, the survey reads one
+//! counter for all, and a peer in another group is not where the name says. So a search goes on
+//! from the named ports to the whole range, and a wrong name costs it those packets and no reach;
+//! two sides that meet on named ports and miss have what they had before, no part.
 use crate::mapping::{made, replay, Allocator, Holdout, Model, Sample, Unusable, Window};
 
 /// The packets a searching side spends on named ports before the whole range, and the budget a
@@ -134,11 +140,15 @@ mod tests {
     }
 
     /// The kinds of NAT tried: the mappings other traffic makes on each counter in a second, and
-    /// whether a survey should say that the ports can be named. Two are left open. Six busy
+    /// whether a survey should say that the ports can be named. Three are left open. Six busy
     /// counters: a survey of this size reads too few mappings on each. One heavy counter: it is
     /// named and a search finds it in a third of the packets, but other traffic takes most of its
-    /// ports, so two such sides rarely have a socket each on the port the other was given.
-    const KINDS: [(&str, Ports, f64, Option<bool>); 9] = [
+    /// ports, so two such sides rarely have a socket each on the port the other was given. Two
+    /// groups of destinations: in one survey of four the three observers share a group and the
+    /// ports are named, rightly for a peer of that group and wrongly for one of the other. The
+    /// search then still reached every pool, and sooner than with no name, because a named pool
+    /// is searched from its first sockets on.
+    const KINDS: [(&str, Ports, f64, Option<bool>); 10] = [
         ("one counter, quiet", Ports::Shared { counters: 1 }, 0.5, Some(true)),
         ("one counter, busy", Ports::Shared { counters: 1 }, 16.0, Some(true)),
         ("three counters, quiet", Ports::Shared { counters: 3 }, 0.5, Some(true)),
@@ -148,6 +158,7 @@ mod tests {
         ("draws", Ports::Drawn, 0.0, Some(false)),
         ("one counter, heavy", Ports::Shared { counters: 1 }, 400.0, None),
         ("one counter, crowded", Ports::Shared { counters: 1 }, 1200.0, Some(false)),
+        ("a counter for each of two groups of destinations", Ports::Destinations { counters: 2 }, 0.5, None),
     ];
 
     #[test]
