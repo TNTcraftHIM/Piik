@@ -139,13 +139,13 @@ describe("channel connection presentation", () => {
     state.sessions.find(value => value.id === "app")!.online = false;
     publication.audience = [
       { sessionId: "self", state: "failed" }, { sessionId: "app", state: "active" },
-      { sessionId: "friend", state: "failed" }, { sessionId: "third", state: "preparing" },
+      { sessionId: "friend", state: "failed" }, { sessionId: "third", state: "preparing", waitingReason: "capacity" },
       { sessionId: "host", state: "active" }, { sessionId: "retired", state: "active" },
     ];
     expect(screenAudience(state, publication)).toEqual([
       { userId: "self-user", name: "Nori", state: "active" },
       { userId: "friend-user", name: "Kiki", state: "failed" },
-      { userId: "third-user", name: "Third", state: "preparing" },
+      { userId: "third-user", name: "Third", state: "preparing", waitingForCapacity: true },
     ]);
     // Signaling grace leaves an established watch valid; true retirement removes that endpoint.
     state.sessions = state.sessions.filter(value => value.id !== "app");

@@ -149,7 +149,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     publication.id === target.id && publication.roomId === roomId && channel.ownedScreens.has(publication.id)) : undefined;
   const watching = target?.kind === "watch" ? channel.state?.watchActivities.find(activity =>
     activity.id === target.id && activity.roomId === roomId && activity.sessionId === channel.sessionId) : undefined;
-  const directWatch = !!watching && !row;
+  const directWatch = !!watching;
   const pageWatch = watching && !!channel.watchPlayers.get(watching.id)?.media.page;
   const room = channel.state?.channel.rooms.find(room => room.id === roomId);
   const disabledReason = !disabled ? undefined : channel.connection === "connected" && !room?.available
@@ -758,7 +758,10 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
   const prepareExistingWatch = () => { void run(() => channel.prepareWatchPage(roomId, target, initialURL)); };
   useEffect(() => {
     if (activityId) prepareExistingWatch();
-  }, [roomId, activityId]);
+    else if (currentWatch && appPageAvailable && currentPageAvailable && !page && !preview)
+      void run(() => channel.chooseCurrentWatchPage(roomId, currentWatch.id));
+    // Open the existing page once for this share; choosing another address stays on the address form.
+  }, [roomId, activityId, currentWatch?.id]);
   const prepareVideo = (id: string) => {
     setSourceDraft(undefined);
     return run(() => channel.selectWatchPage(roomId, target, id, "choose-source"));

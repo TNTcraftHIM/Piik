@@ -35,8 +35,9 @@ export function LauncherDesignPreview() {
     health: async () => ({}), compatibilityIssue: () => null,
   }} /> : null;
   const [sites, setSites] = useState<SiteBookmark[]>(query.get("state") === "empty" ? [] : samples);
-  const [ready, setReady] = useState(query.get("state") === "ready");
-  const configured = query.get("state") === "configured";
+  const [siteState, setSiteState] = useState(query.get("state"));
+  const ready = siteState === "ready";
+
   // A running site's temporary address in each of its states: `?state=ready&address=...`.
   const addressSamples: Record<string, TemporaryAddress> = {
     acquiring: { state: "acquiring" },
@@ -70,19 +71,19 @@ export function LauncherDesignPreview() {
       invitationForm={<>
         <form onSubmit={event => { event.preventDefault(); const url = siteEntryURL(address); setInvalid(!url); if (url) openSite({ id: "invitation", name: url.hostname, origin: url.origin, invitation: url.href }); }}>
           <label><span>{t("client.bookmarks.openInvitation")}</span><span className="lr-input"><Glyph name="link" size={21} /><input value={address} onChange={event => { setAddress(event.target.value); setInvalid(false); }} aria-label={t("client.bookmarks.invitationAddress")} placeholder={t("client.bookmarks.invitationAddress")} inputMode="url" autoCapitalize="none" spellCheck={false} aria-invalid={invalid} aria-describedby="ld-invite-hint" /></span></label>
-          <Btn icon="arrowRight" tone="primary" type="submit" title="client.bookmarks.open" cap="client.bookmarks.open" />
+          <Btn icon="arrowRight" type="submit" title="client.bookmarks.open" cap="client.bookmarks.open" />
         </form>
         <p id="ld-invite-hint" role={invalid ? "alert" : undefined}>{t(invalid ? "client.bookmarks.invalidAddress" : "client.launcher.invitationHint")}</p>
       </>}
-      published={configured && !ready ? t("client.launcher.publishedExternal", { address: "piik.example" }) : undefined}
-      localSiteAction={configured && !ready ? <span className="lr-launcher-host-actions">
+      published={siteState === "configured" ? t("client.launcher.publishedExternal", { address: "piik.example" }) : undefined}
+      localSiteAction={!ready ? <span className="lr-launcher-host-actions">
         <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => setDialog("host")} />
-        <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setReady(true)} />
-      </span> : <Btn icon="arrowRight" tone={ready ? "primary" : undefined} title={ready ? "client.connect.continue" : "client.launch.configure"} cap={ready ? "client.connect.continue" : "client.launch.configure"} onClick={() => ready ? openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" }) : setDialog("host")} />}
+        <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setSiteState("ready")} />
+      </span> : <Btn icon="arrowRight" tone="primary" title="client.connect.continue" cap="client.connect.continue" onClick={() => openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" })} />}
       footer={<><span>Piik App <small>3.0</small></span><Btn icon="help" quiet size="dense" title={{ text: t("client.launcher.preview.versionHelp") }} cap={{ text: t("client.launcher.preview.versionHelp") }} onClick={() => setDialog("about")} /></>}
     >{sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onCheck={async () => {}} onReplace={async () => {}} onCancel={async () => {}} />}
       {notice && <output aria-live="polite">{notice}</output>}</LauncherWorkspace></main>
-    <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setReady(state === "ready"); setNotice(""); }} />)}</div></details>
+    <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setSiteState(state === "loaded" ? "configured" : state); setNotice(""); }} />)}</div></details>
     {dialog === "bookmarks" && <ChannelSettingsDialog title={t("client.sites.title")} onClose={() => setDialog(undefined)}>
       <SiteManagement bookmarks={sites} sites={approved} initialOrigin={managedOrigin} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} busy={false}
         onApprove={async origin => setApproved(items => [...items, origin])}
@@ -94,7 +95,7 @@ export function LauncherDesignPreview() {
       <form className="c3-settings-panels lr-client-launch-panel" onSubmit={event => {
         event.preventDefault();
         if (mode === "link" && publicEntry.existing && !publicSiteOrigin(publicEntry.origin)) { setPublicError(t("client.launch.invalidPublicAddress")); return; }
-        setReady(true); setDialog(undefined); setNotice(t("client.launcher.preview.siteReady"));
+        setSiteState("ready"); setDialog(undefined); setNotice(t("client.launcher.preview.siteReady"));
       }}>
         <SiteStartControls mode={mode} onModeChange={setMode} port={{ value: port, onChange: setPort }}
           publicEntry={{ ...publicEntry, localAddress: `http://127.0.0.1:${port}`, error: publicError, onChange: next => { setPublicEntry(next); setPublicError(undefined); } }}

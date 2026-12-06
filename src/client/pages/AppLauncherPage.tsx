@@ -101,6 +101,7 @@ export function AppLauncherPage() {
   const [siteBusy, setSiteBusy] = useState(false);
   const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean }>();
   const [panel, setPanel] = useState<"launch">();
+  const startTrigger = useRef<HTMLButtonElement | null>(null);
   // Background reads cannot replace a newer command's result or optimistic state.
   const stateRead = useRef<AbortController | null>(null);
   const pendingStateChanges = useRef(0);
@@ -257,6 +258,7 @@ export function AppLauncherPage() {
         setLaunching(false);
         return false;
       }
+      startTrigger.current = null;
       await enterOwnedSite(windowNavigation);
       return true;
     } catch {
@@ -266,7 +268,8 @@ export function AppLauncherPage() {
     } finally { finish(); }
   }
 
-  // The form submits its draft.
+  // The form submits its draft; before a first start, one press submits its opening values and a
+  // failure opens the form.
   async function launch(event?: FormEvent<HTMLFormElement>): Promise<void> {
     event?.preventDefault();
     if (starting ||
@@ -274,18 +277,16 @@ export function AppLauncherPage() {
     const external = mode === "link" && publicEntry.existing;
     const publicOrigin = external ? publicSiteOrigin(publicEntry.origin) : null;
     if (external && !publicOrigin) { setPublicEntryError(true); return; }
-    await startSite("launch", {
+    const started = await startSite("launch", {
       mode: external ? "external" : mode,
       ...(external ? { publicOrigin } : {}),
       port: sitePort,
       language: chineseOrEnglish(lang),
       ...(mode === "local" && lan ? { lanAddress: lan.selected } : {}),
     });
+    if (!started) setPanel("launch");
   }
 
-  // One press starts the site as it last started. The record is the App's, so the App builds that
-  // start and this page names nothing. A start that fails returns to the form, where its reason
-  // and every remedy are.
   // Reload authoritative address status even when the command reply is lost.
   async function askAddress(action: "check" | "replace" | "cancel"): Promise<void> {
     const finish = beginStateChange();
@@ -298,6 +299,9 @@ export function AppLauncherPage() {
     }
   }
 
+  // One press starts the site as it last started. The record is the App's, so the App builds that
+  // start and this page names nothing. A start that fails returns to the form, where its reason
+  // and every remedy are.
   async function reopen(): Promise<void> {
     if (starting) return;
     if (!await startSite("reopen")) setPanel("launch");
@@ -451,12 +455,11 @@ export function AppLauncherPage() {
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
           localSiteAction={target ? <a className="lr-btn is-primary" href="/client?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
             <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>
-          </a> : published ? <span className="lr-launcher-host-actions">
-            <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" disabled={starting} onClick={() => setPanel("launch")} />
+          </a> : <span className="lr-launcher-host-actions">
+            <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" disabled={starting} onClick={() => { startTrigger.current = null; setPanel("launch"); }} />
             <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" busy={starting} disabled={starting}
-              onClick={() => { void reopen(); }} />
-          </span> : <Btn icon="arrowRight" title="client.launch.configure" cap="client.launch.configure" busy={starting} disabled={starting}
-            onClick={() => setPanel("launch")} />}
+              onClick={event => { startTrigger.current = event?.currentTarget ?? null; void (published ? reopen() : launch()); }} />
+          </span>}
           published={published && (published.mode === "external" && published.publicOrigin
             ? t("client.launcher.publishedExternal", { address: new URL(published.publicOrigin).host })
             : t(published.mode === "local" ? "client.launcher.publishedLocal" : "client.launcher.publishedLink"))}
@@ -478,7 +481,12 @@ export function AppLauncherPage() {
       </main>
       {!homeReady && !nativeBookmarkWindow && <footer className="lr-client-footer">{footer}</footer>}
       {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
-        onClose={() => { setPanel(undefined); if (serverState) openForm(serverState); }}>
+        onClose={() => {
+          setPanel(undefined);
+          if (serverState) openForm(serverState);
+          startTrigger.current?.focus({ preventScroll: true });
+          startTrigger.current = null;
+        }}>
         {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
           <SiteStartControls mode={mode} onModeChange={setMode} roomError={roomError}
             target={target && "/client?enter=1"} localCertificate={localCertificate}

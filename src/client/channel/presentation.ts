@@ -142,6 +142,8 @@ export const udpPreparationCopy = {
 
 export interface AudiencePerson {
   udpPreparation?: import("./app-link").NativePreparation["state"];
+  /** Preparing only because the sender has no room for another copy. */
+  waitingForCapacity?: true;
   userId: string;
   name: string;
   avatar?: string;
@@ -224,16 +226,17 @@ type VoiceAppearance = { microphone: boolean; deafened: boolean; level?: number 
 type RoomActivity = ParticipantActivity & { voice?: VoiceAppearance };
 const idleActivity = (): RoomActivity => ({ sharing: false, sendingFiles: false, receivingFiles: false });
 
-type AudienceEntry = { sessionId: string; state: string; helperSessionId?: string };
+type AudienceEntry = { sessionId: string; state: string; helperSessionId?: string; waitingReason?: "capacity" };
 
 /** Each person's best receiving endpoint describes this source only. */
 function sourceViewers(endpoints: ReadonlyMap<string, string>, entries: readonly AudienceEntry[]) {
-  const viewers = new Map<string, { receivingSessionId: string; viewing: ParticipantViewing }>();
+  const viewers = new Map<string, { receivingSessionId: string; viewing: ParticipantViewing; waitingForCapacity: boolean }>();
   for (const entry of entries) {
     const userId = endpoints.get(entry.sessionId);
     if (userId === undefined) continue;
     const viewing = screenAudienceViewing(entry.state);
-    if (takesViewingPriority(viewing, viewers.get(userId)?.viewing)) viewers.set(userId, { receivingSessionId: entry.helperSessionId ?? entry.sessionId, viewing });
+    if (takesViewingPriority(viewing, viewers.get(userId)?.viewing)) viewers.set(userId, { receivingSessionId: entry.helperSessionId ?? entry.sessionId, viewing,
+      waitingForCapacity: viewing === "preparing" && entry.waitingReason === "capacity" });
   }
   return viewers;
 }
@@ -301,11 +304,11 @@ function sourceAudience(state: ChannelSnapshot, source: { roomId: string; userId
   viewers.delete(source.userId);
   const people: AudiencePerson[] = [];
   // An established watch can outlive signaling presence.
-  for (const [userId, { receivingSessionId, viewing }] of viewers) {
+  for (const [userId, { receivingSessionId, viewing, waitingForCapacity }] of viewers) {
     const user = userProfile(state, profiles, userId);
     const udpPreparation = preparation?.get(receivingSessionId);
     if (user) people.push({ userId, name: user.name, avatar: user.avatar ?? undefined, state: viewing,
-      ...(udpPreparation && { udpPreparation }) });
+      ...(udpPreparation && { udpPreparation }), ...(waitingForCapacity && { waitingForCapacity }) });
   }
   for (const { userId, name, avatar } of roomPeople(state, source.roomId, profiles)) {
     if (userId !== source.userId && !viewers.has(userId)) people.push({ userId, name, avatar, state: "notWatching" });

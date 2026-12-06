@@ -24,6 +24,12 @@ for screen, voice and byte delivery between participants.
 [Network model](./research/channel-network-design.md) ·
 [Forwarding](./research/channel-forwarding-plan.md)
 
+Automatic screen admission uses the sending runtime's current RTC estimate
+across its rooms. The shared connection pool grows after business and repair
+requests and retains confirmed pairs for reuse. Broader improvement of healthy
+routes remains separate from this implemented admission and pool lifecycle.
+[Topology decision](./adr/0018-quiet-topology-improvement.md)
+
 Browser rooms are stored in IndexedDB through WASM and Native rooms in SQLite.
 A person can have separate Browser and App endpoints. App hosting follows the
 Native process and Browser hosting follows its page: connecting an App leaves

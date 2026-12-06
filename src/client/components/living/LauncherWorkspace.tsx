@@ -77,13 +77,13 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
         <p className="lr-launcher-description">{t("client.launcher.description")}</p>
         <WelcomeLine />
       </header>
-      <section className="lr-launcher-join" aria-label={t("client.bookmarks.openInvitation")}>
-        {invitationForm}
-      </section>
       <section className="lr-launcher-host">
         <div className="lr-launcher-host-icon"><Glyph name={ready ? "check" : "cast"} size={26} /></div>
         <div><h2>{t(ready ? "client.launcher.siteReady" : "client.launch.room")}</h2><p>{ready ? t("client.launcher.siteReadyHint") : published ?? t("client.launcher.hostHint")}</p></div>
         {localSiteAction}
+      </section>
+      <section className="lr-launcher-join" aria-label={t("client.bookmarks.openInvitation")}>
+        {invitationForm}
       </section>
       {children && <div className="lr-launcher-results">{children}</div>}
       {footer && <footer className="lr-launcher-footer">{footer}</footer>}

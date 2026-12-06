@@ -24,18 +24,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   for the owner's review of the first share. Ending 2.x maintenance or adding
   upgrade guidance is not decided.
 
-- [ ] **Automatic capacity and connection-pool growth.** Complete matching
-  App/Browser package acceptance of the integrated sender admission and idle
-  pool growth. Verify source and relay copies across rooms, service-only
-  private-room grants, manual limits, waiting and resumed delivery together.
-  Check that real business and repairs retain priority while the mixed endpoint
-  pool grows and reuses confirmed connections.
-  Verify resource cost and retirement rather
-  than treating a slower build rate as a steady-state resource bound.
-  Validate the proposed incumbent-quality observations against delivered media;
-  correlated trouble is not proof of sender exhaustion. Account for local UDP
-  and TURN discards before attributing receiver-reported loss to the network.
-
 ## Now
 
 ### Active work

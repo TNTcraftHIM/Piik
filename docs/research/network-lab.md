@@ -359,6 +359,17 @@ respectively; working-set drift prevents treating either as a fixed per-pair
 memory cost. These small-room controls support retaining established pairs,
 without setting an automatic growth or pressure threshold.
 
+The packaged `49e59f2e2` mixed App/Browser pool grew from two endpoints and one
+pair to four endpoints and six pairs without media grants. In matched roughly
+30-second idle windows, the Native App used 0.172 and 0.422 CPU seconds,
+with working sets around 46.8 and 48.1 MiB. Native UDP endpoints changed from
+two to six, then four after one participant left. The six-pair sample counted
+990 bytes of RTC payload separately from 117 STUN requests and their responses.
+Browser process-tree memory includes loading Piik and shared pages, so it is
+not a per-pair memory measurement. Normal exit released the owned resources.
+This is a small local retained-pool observation, not a permanent node limit,
+long-run memory bound or WAN result.
+
 An owned sequential-NAT control at `dc57b4867` added a Native pair while the
 same runtime kept sending an existing Opus flow. Enhanced preparation completed
 in about 61 ms and both endpoints confirmed the pair after 1.266 s. Over ten

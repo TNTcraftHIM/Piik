@@ -1,4 +1,3 @@
-import { mountReactDOM } from "./fixtures/react-dom";
 import { act, createElement, type KeyboardEvent, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
@@ -10,6 +9,19 @@ import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
 import { say, setCopy } from "../src/client/ui/copy";
 import type { ChannelRoom } from "../src/client/channel/protocol";
 import type { ChannelController } from "../src/client/channel/types";
+
+// React detects text-input support when the DOM client first loads.
+const inputDocument = { oninput: null, createElement: () => ({ style: {} }) };
+const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+Object.defineProperty(globalThis, "document", { configurable: true, value: inputDocument });
+Object.defineProperty(globalThis, "window", { configurable: true, value: { document: inputDocument } });
+const { mountReactDOM } = await import("./fixtures/react-dom").finally(() => {
+  if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
+  else Reflect.deleteProperty(globalThis, "document");
+  if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+  else Reflect.deleteProperty(globalThis, "window");
+});
 
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/channel/components/ChannelSettingsDialog")>();
@@ -30,18 +42,31 @@ test.each(["Enter", "Escape"])("%s leaves the active composition in charge", key
   expect(preventDefault).toHaveBeenCalledTimes(2);
 });
 
-test("room creation keeps its optional forwarding default and validates the create action", () => {
-  const render = (name: string, pending = new Set<string>()) => renderToStaticMarkup(createElement(ChannelRoomCreateDialog, {
+test("room creation keeps its optional forwarding default and validates the create action", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const dialog = (pending = new Set<string>()) => createElement(ChannelRoomCreateDialog, {
     channel: { connection: "connected", pending } as unknown as ChannelController, creationPolicy: "ordinary",
-    initialName: name, onClose() {}, onCreated() {},
-  }));
-  const markup = render("Garden");
+    onClose() {}, onCreated() {},
+  });
+  const markup = renderToStaticMarkup(dialog());
   expect(markup).toMatch(/<details[^>]*><summary>[^<]+<\/summary>.*?name="relay-capacity"/);
   expect(markup).not.toContain('name="audioBitrate"');
-  expect(submitButton(markup)).toHaveLength(1);
-  expect(submitButton(markup)?.[0]).not.toContain("disabled");
-  expect(submitButton(render(" "))?.[0]).toContain("disabled");
-  expect(submitButton(render("Garden", new Set(["create-room"])))?.[0]).toContain("disabled");
+  try {
+    await act(() => root.render(dialog()));
+    const submit = Array.from(container.getElementsByTagName("button")).filter(button => button.getAttribute("type") === "submit");
+    expect(submit).toHaveLength(1);
+    expect(submit[0].hasAttribute("disabled")).toBe(true);
+
+    const name = Array.from(container.getElementsByTagName("input")).find(input => input.hasAttribute("required"))!;
+    const enterName = (value: string) => act(() => dispatch("change", Object.assign(name, { type: "text", value })));
+    await enterName("Garden");
+    expect(submit[0].hasAttribute("disabled")).toBe(false);
+    await enterName(" ");
+    expect(submit[0].hasAttribute("disabled")).toBe(true);
+    await enterName("Garden");
+    await act(() => root.render(dialog(new Set(["create-room"]))));
+    expect(submit[0].hasAttribute("disabled")).toBe(true);
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
 test.each([
@@ -138,12 +163,14 @@ test.each(["failed", "created", "interrupted"])("dismissed create hands off only
   const createRoom = vi.fn(() => new Promise<string>((done, fail) => { resolve = done; reject = fail; }));
   const channel = { connection: "connected", pending: new Set(), createRoom } as unknown as ChannelController;
   const render = (name: string) => act(() => root.render(createElement(ChannelRoomCreateDialog, {
-    key: name, initialName: name, channel, creationPolicy: "ordinary", onClose, onCreated, onClosedOutcome,
+    key: name, channel, creationPolicy: "ordinary", onClose, onCreated, onClosedOutcome,
   })));
   try {
     await render("Garden");
+    const name = Array.from(container.getElementsByTagName("input")).find(input => input.hasAttribute("required"))!;
+    await act(() => dispatch("change", Object.assign(name, { type: "text", value: "Garden" })));
     await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
-    expect(createRoom).toHaveBeenCalledTimes(1);
+    expect(createRoom).toHaveBeenCalledWith(expect.objectContaining({ name: "Garden" }));
     const close = Array.from(container.getElementsByTagName("button")).find(button => button.textContent === say("room.action.close"));
     expect(close).toBeDefined();
     await act(() => dispatch("click", close));

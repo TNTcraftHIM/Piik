@@ -62,7 +62,7 @@ test("an offline person's row retains simultaneous activities and local playback
   };
   const html = renderToStaticMarkup(createElement(ChannelUser, person));
   expect(html).toContain('class="c3-user is-offline"');
-  const label = "Joined voice; Microphone off; Sharing; Sending and receiving files; Connecting picture";
+  const label = "Joined voice; Microphone off; Sharing; Sending and receiving files; Waiting for picture";
   expect(activityButtonGlyphs(html, label)).toEqual([
     glyph("microphoneOff"), glyph("cast"), glyph("fileTransfer"), glyph("eye"), glyph("loader", 10, "lr-spin"),
   ]);
@@ -107,7 +107,7 @@ test.each([
   expect(html).toContain("--voice-level:");
   const description = ["Joined voice", "Microphone on", "Listening paused",
     ...(collaboration ? ["Participating in remote control"] : []),
-    ...(sharing ? ["Sharing"] : []), ...(sendingFiles ? ["Sending and receiving files"] : []), "Connecting picture"];
+    ...(sharing ? ["Sharing"] : []), ...(sendingFiles ? ["Sending and receiving files"] : []), "Waiting for picture"];
   expect(html).toContain(`aria-description="${description.join("; ")}"`);
   expect(html).not.toContain("c3-couch-activity");
   expect(html).toContain('data-emblem=""');

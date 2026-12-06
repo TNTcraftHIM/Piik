@@ -170,11 +170,11 @@ export function SiteStartControls({
   const copyLabel = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";
   const AddressLabel = chooseLAN ? "label" : "div";
   return <>
-      {roomError}
-      {target ? <><a className="lr-btn is-primary" href={entryURL(target)} onClick={onOpen} aria-label={t("client.launch.go")}>
+      {target ? <>{roomError}<a className="lr-btn is-primary" href={entryURL(target)} onClick={onOpen} aria-label={t("client.launch.go")}>
         <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.launch.go")}</span>
       </a>{localCertificate && <LocalConnectionDetails certificate={localCertificate} />}</> : <>
       <div className="lr-site-start-fields">
+      {roomError && <div>{roomError}</div>}
       <div
         className="lr-client-modes"
         role="radiogroup"
