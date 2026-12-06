@@ -82,10 +82,8 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
         </div>
         <div role="tabpanel" id={`${id}-audio`} aria-labelledby={`${id}-audio-tab`} hidden={section !== "audio"}>
           {visited.has("audio") && <div className="c3-audio-settings">
-            <p>{t("personal.outputHint")}</p>
             <ChannelSoundSettingsForm channel={channel} />
             <div ref={microphone} className="c3-audio-settings c3-personal-voice">
-              <p>{t("personal.voiceHint")}</p>
               <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} run={run} />
               <ChannelSettingsError error={error} />
             </div>

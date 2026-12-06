@@ -9,8 +9,6 @@ export const en: Record<CopyKey, string> = {
   "personal.theme": "Theme",
   "personal.layout": "Room view",
   "personal.layoutHint": "Full keeps chat close. Minimal puts the picture first.",
-  "personal.voiceHint": "Adjust your microphone and listening volume.",
-  "personal.outputHint": "Choose where this page plays sound.",
   "personal.openPlayback": "Playback & connection settings",
   "personal.webForwardingScope": "For your webpage identity at {site}.",
   "personal.appForwardingScope": "For the connected App, saved with its current hosting data.",
