@@ -28,6 +28,19 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
+- [ ] **Complete diagnostic coverage.** Implement the [diagnostic contract](./standards/diagnostics.md)
+  through the existing Browser/App recorders and collectors. Preserve operation
+  failures after retirement, cover background media/files, authority, storage and
+  native platform lifecycles, and align ordinary/detailed network exports.
+  Verify actual combined and partial reports with multiple activities and seeded
+  secrets, including Android's true device/API and codec-output failure facts.
+- [ ] **Android self-preview loses its video track.** A beta.108 report on a
+  Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
+  phone. Its local ICE/DTLS connection succeeds,
+  but two assigned flows fail immediately after a second remote offer and lose
+  one of their two tracks. Neither output admits a video access unit. Identify
+  the Native output-retirement reason and negotiated video format before changing
+  capture or network policy; zero sent frames does not establish no encoder output.
 - [ ] **2.x SFU remote control recovery.** Field-test the maintenance candidate
   for [#578](https://github.com/TNTcraftHIM/Piik/issues/578), where input becomes
   unavailable while media continues. Identify the original close trigger and
