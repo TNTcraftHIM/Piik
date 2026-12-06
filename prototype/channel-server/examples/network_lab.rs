@@ -27,7 +27,8 @@ use uuid::Uuid;
 #[path = "../src/app_stun.rs"]
 mod app_stun;
 const ORIGIN: &str = "http://198.51.100.1:9000";
-const ROOM: &str = "kernel-lab-room";
+const ROOM_SEED: &str = "kernel-lab-room";
+const ROOM_NAME: &str = "Kernel room";
 const OWNER: &str = "owned-kernel-lab-owner";
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 fn emit(value: Value) {
@@ -83,9 +84,9 @@ async fn host(path: PathBuf) -> Result<()> {
         },
         vec![RoomFile {
             path: path.join("room.sqlite"),
-            id: ROOM.into(),
-            name: "Kernel room".into(),
-            bootstrap: true,
+            id: ROOM_SEED.into(),
+            name: ROOM_NAME.into(),
+            bootstrap: false,
         }],
         stop(),
     )
@@ -162,14 +163,14 @@ async fn participant() -> Result<()> {
                     _ => None,
                 };
                 if let Some(state) = state {
-                    let room = state.channel.rooms.iter().find(|room| room.id == ROOM && room.available && room.reads());
+                    let room = state.channel.rooms.iter().find(|room| room.name == ROOM_NAME && room.available && room.reads());
                     let room_host_session_id = room.and_then(|room| room.delivery.as_ref()).map(|delivery| delivery.host_session_id);
                     emit(json!({"type":"plan", "roomHostSessionId":room_host_session_id, "pairs":state.pairs.iter().map(|p| json!({"id":p.id,"peerId":p.peer_id,"preparation":p.udp_preparation,"rooms":p.rooms,"incoming":p.incoming,"outgoing":p.outgoing})).collect::<Vec<_>>()}));
                     snapshots.send_replace(Some(state.clone()));
                     peers.as_ref().unwrap().update(state.pairs, state.publications, state.files, state.watch_bytes).await?;
-                    if !browsing && room.is_some() {
-                        send(&mut socket, Command::Browse { room_id: ROOM.into(), active: true }).await?;
-                        send(&mut socket, Command::Voice { room_id: ROOM.into(), joined: true, muted: true, deafened: false }).await?;
+                    if let Some(room) = room.filter(|_| !browsing) {
+                        send(&mut socket, Command::Browse { room_id: room.id.clone(), active: true }).await?;
+                        send(&mut socket, Command::Voice { room_id: room.id.clone(), joined: true, muted: true, deafened: false }).await?;
                         browsing = true;
                     }
                 }

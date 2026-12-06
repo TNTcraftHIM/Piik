@@ -24,7 +24,9 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
   const { network, output, source, executable, start, signal, result } = lab;
   const prepared = mode === 'media', relayed = mode === 'browser-relay';
   const remapped = mode === 'recovery', nativeTransit = prepared || remapped;
-  const origin = 'http://198.51.100.1:9000', room = 'kernel-lab-room';
+  const origin = 'http://198.51.100.1:9000';
+  const roomName = 'Kernel room';
+  let room = '';
   const indices = relayed ? [0, 1, 2] : [0, 1];
   const sessions = indices.map(index => network.prefix+'-browser'+index);
   const sourceBrowser = 0, browserRelay = 1, viewerBrowser = relayed ? 2 : 1;
@@ -86,8 +88,12 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
       await f.until(`Browser${index} admitted`, () => f.view(index), (value: any) => value.connection === 'connected');
       const role = index === sourceBrowser ? 'source' : index === viewerBrowser ? 'viewer' : 'relay';
       await f.action(index, `updateProfile({name:${JSON.stringify('Owned ' + role)},avatar:null})`);
-      await f.until('Native room available', () => f.view(index), (value: any) => value.state.channel.rooms.some((entry: any) => entry.id === room && entry.available));
-      await browser(index, 'find', 'role', 'button', 'click', '--name', 'Kernel room', '--exact');
+      const state = await f.until('Native room available', () => f.view(index), (value: any) =>
+        value.state.channel.rooms.some((entry: any) => entry.name === roomName && entry.available));
+      const id = state.state.channel.rooms.find((entry: any) => entry.name === roomName && entry.available).id;
+      if (room) assert.equal(id, room, 'All browsers must see the same Native room');
+      room = id;
+      await browser(index, 'find', 'role', 'button', 'click', '--name', roomName, '--exact');
     }
     for (const index of indices) await f.action(index, `joinVoice('${room}')`);
     result.initial = await Promise.all(indices.map(index => f.view(index)));
