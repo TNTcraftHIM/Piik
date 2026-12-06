@@ -24,6 +24,7 @@
     "update-guide-diagrams.tsx",
     "../src/client/ui/icons.tsx",
     "browser-local-pool-probe.ts",
+    "browser-estimate-probe.ts",
     "network-lab.ts",
     "../tests",
     "../prototype/channel-browser/node/text-participant.ts",
