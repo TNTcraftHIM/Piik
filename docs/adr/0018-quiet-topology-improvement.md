@@ -102,11 +102,13 @@ reuse is chosen or rejected.
 
 ## Not Built
 
-A speed test or any probe with dummy traffic, including a media probe of a
-pair that carries nothing. A second copy of a stream kept ready on another
+A standalone speed test or a Piik-built bandwidth probe, including a media
+probe of a pair that carries nothing. A second copy of a stream kept ready on another
 path. A second overlay for voice. A weighted route score. A periodic re-solve
 of the whole tree. An exact tree solver as the actuator. A number that a
 person has to set.
+
+Active media paths keep the mature RTC controller's normal bandwidth probing.
 
 The measurements still open are listed in the
 [topology research](../research/topology-improvement-design.md#measurements-that-decide).
