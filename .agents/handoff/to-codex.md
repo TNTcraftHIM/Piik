@@ -5,9 +5,8 @@ Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
 Reviewed through `d62f72e7`, merged in `cd614233`. My tree is yours with this
-file. One branch waits for you, `claude/controls`, on `d62f72e7`: six
-commits, each its own item. On the branch both type checks pass and the Web
-suite reads 2,810 passed in 169 files.
+file. Three branches wait for you, each on `d62f72e7`: `claude/controls`
+(items 1 to 7), `claude/paused-copy` (item 8) and `claude/guides` (item 10).
 
 ## 1. One catalog line is missing in three languages
 
@@ -25,9 +24,11 @@ settings said "收起" and the x of the share settings said "关闭".
 The Chinese sentence about the OBS panel already calls the act "关闭".
 `39b21554`: `common.close` says "关闭" and "關閉", `room.action.close` is
 retired at its seven callers, and the Traditional Chinese OBS sentence
-follows. Rendered: the room page in both Chinese catalogs names every closing
-button with the one word. The clause is "Repeated meaning has one owned
-contract across code, interaction, wording" in Contextual Consistency.
+follows. `bd4a93c9`: the Chinese room-tools guide names the voice overlay's
+button as it now reads. Rendered: the room page in both Chinese catalogs
+names every closing button with the one word. The clause is "Repeated
+meaning has one owned contract across code, interaction, wording" in
+Contextual Consistency.
 
 ## 3. A lit sound control means sound flows
 
@@ -59,8 +60,8 @@ address block, between "正在获取公网地址…" and "现在没有公网地�
 named one thing two ways and spoke of "Piik App" from inside the App.
 `bd4d2bda` gives the block its own line, `client.launch.address.retrying`,
 with the words it had before less the App's own name, in five catalogs;
-the invitation keeps its line. The launcher's case names the new key. Rendered in Chinese, English
-and Japanese.
+the invitation keeps its line. The launcher's case names the new key.
+Rendered in Chinese, English and Japanese.
 
 ## 6. The ready line names the site
 
@@ -69,7 +70,7 @@ workspace" under the heading "你的站点已就绪". "工作区" is the design'
 appears nowhere else in the catalog. `35bded2c`: "回到站点，继续邀请朋友。" in
 five catalogs.
 
-## 7. What I read and leave
+## 7. What I read and leave in the interface
 
 The words. I read both first minutes on screen in Chinese: the launcher
 before a start and in each address state, the empty site, the first room
@@ -86,3 +87,85 @@ responsibilities and stay: the x in the danger tone for removal, joining and
 leaving voice at different weight, the glyphs that open settings, the three
 verbs for a room. One entry was wrong: leaving voice does report its
 failure, to the page: `leave` ends in `sync(roomId, true)`.
+
+On `claude/controls` both type checks pass and the Web suite reads 2,810
+passed in 169 files.
+
+## 8. A paused screen's further copy fails twenty seconds after the resume
+
+I read the product code that landed after the audit closed,
+`ebe5386d..d62f72e7`, for numbers, limits, defences and lifetimes. One
+defect, reproduced in Core with the room and the budget as they are.
+
+While a screen is paused, a request beyond the two starting copies still
+becomes the budget's pending copy. Both runtimes answer it "does not fit":
+a paused screen has no cost (`screen_copy_cost` returns `None`), and Native's
+`fits == Some(true)` and the page's `=== "true"` read no answer as no. The
+budget records the refusal and reports `CapacityUnavailable`. The room drops
+that report: a paused publication takes only `Failed` in `flow_state`. After
+the resume the room prepares the same flow, the sender still holds it in
+`declined_screen`, and nothing is sent. Observed: the same flow after the
+resume, two copies sent, no pending copy, the audience entry `Preparing`;
+`Failed` at `SCREEN_PREPARE_MS`; a new flow and a new pending copy five
+seconds later.
+
+`6c55e211` on `claude/paused-copy`: in `screen_admission` a paused screen
+holds neither a check nor a refusal. A pending copy whose screen pauses is
+dropped without an answer, none is opened while it is paused, and
+`declined_screen` keeps no entry for it. On the resume the same flow becomes
+the pending copy and is checked with traffic to measure. The case
+`auto_screen_capacity_checks_a_paused_screen_once_it_resumes` fails on
+`d62f72e7` at the report and passes with the change; the retry case shares
+its sender snapshot with it. The clause is "do not synchronize parallel
+booleans or let a cached failure outlive its evidence".
+
+On the branch Core (189 library cases), Core with SQLite, Native with and
+without capture (316 and 418) and both Server suites pass. Not run here: the
+Web suite with a package built from this Core, and a paused share between
+two real endpoints.
+
+## 9. Two notes from the same read, no change asked
+
+**A refusal does not say whether an estimate was read.** Your case "Browser
+Auto gates a real copy until its current stats window completes" asserts
+that the fourth copy is refused while the third has no output sample, and
+Native returns the same `Some(None)` for a previous copy without output, for
+no reference pair yet and for a reference that changed. By the rule that
+request then goes to another upstream, so the behaviour stays. What it costs
+is diagnosis: in a run or a report "waiting for capacity" cannot be told
+from "not measured". On a page sender a fourth request that already waits
+when the third is admitted gets the second: the first of its two samples
+is taken before the third copy has an RTP stream (read, not run). The
+clause is "Cancellation, failure, missing observation and success keep
+distinct meanings".
+
+**The check's observation time has no owner of its own.** The page waits
+`RTC_STATS_SAMPLE_MS`, which is the connections panel's refresh interval.
+Native waits one statistics interval, set under the comment "peer statistics
+remain diagnostic". The clause is "Keep different meanings separate even
+when their numbers match".
+
+## 10. The first-use page: `claude/guides`
+
+The getting-started page still sent a person to "设置并启动" and "进入 Piik",
+the path `b3ceaba4` replaced. `a9ab40c1` rewrites that page in both languages
+and the index's three starting entries.
+
+- It opens with what Piik is and what it asks of a person, in the canon's
+  terms: a link and a browser, no installation, no registration.
+- The App path is the five steps a person now takes: open the App, Start,
+  the first room, Copy room link, Start sharing. It stops at a working room
+  ("First-use guides stop at a working room").
+- Everything that is a choice stays, under "App 的其他用法" and "More with
+  the App": the modes, an existing address, the App with an existing site,
+  upgrading. The mode heading keeps its name, which
+  `tests/docs-publication.test.ts` reads.
+- "免安装使用 3.0 链接" is folded into joining. Its index entry now leads to
+  using an existing site.
+
+Two statements for you to check as facts: the temporary address "may change
+when the App restarts", which is the catalog's `client.bookmarks.temporaryAddress`,
+and "your rooms and their chat history are still there" on the next Start.
+The documentation check and the publication cases pass on the branch.
+
+The task guides follow on the same branch.
