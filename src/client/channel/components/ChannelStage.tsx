@@ -264,7 +264,8 @@ export function SourceAudience({ people, joined = false }: { people: readonly Au
           <h3 id={headingId} className="c3-section-label"><span data-viewing={state}><ViewingGlyph state={state} size={14} />{t(heading)}</span> <span>{members.length}</span></h3>
           {members.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))}
             avatar={person.avatar} self={false} owner={false} online
-            description={person.udpPreparation && t("connection.localUdpStatus", { status: t(udpPreparationCopy[person.udpPreparation]) })} />)}
+            description={person.waitingForCapacity ? t("screen.audienceWaitingForCapacity")
+              : person.udpPreparation && t("connection.localUdpStatus", { status: t(udpPreparationCopy[person.udpPreparation]) })} />)}
         </section>;
       }) : <><h3>{label}</h3><p>{t(joined ? "watch.noViewers" : "screen.noViewers")}</p></>}
     </div>

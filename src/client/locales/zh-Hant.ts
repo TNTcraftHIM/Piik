@@ -297,6 +297,7 @@ export const zhHant = {
   "conversation.saveEdit": "儲存變更",
   "screen.audienceSummary": "畫面已送達：{received} 人；等待畫面：{waiting} 人；畫面不可用：{failed} 人",
   "screen.audienceWaiting": "等待畫面",
+  "screen.audienceWaitingForCapacity": "在等空位",
   "screen.audienceUnavailable": "畫面不可用",
   "screen.audienceNotWatching": "在房間裡，沒在看這路畫面",
   "screen.pictureReceived": "畫面已送達",

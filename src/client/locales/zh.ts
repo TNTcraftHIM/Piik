@@ -312,6 +312,7 @@ export const zh = {
   "screen.pictureReceivedCount": "已收到画面：{count} 人",
   "screen.audienceSummary": "已收到画面：{received} 人；等待画面：{waiting} 人；画面不可用：{failed} 人",
   "screen.audienceWaiting": "等待画面",
+  "screen.audienceWaitingForCapacity": "在等空位",
   "screen.audienceUnavailable": "画面不可用",
   "screen.audienceNotWatching": "在房间里，没看这路画面",
   "screen.pictureReceived": "已收到画面",

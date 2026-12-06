@@ -314,6 +314,7 @@ export const en: Record<CopyKey, string> = {
   "screen.pictureReceivedCount": "Viewers who received the picture: {count}",
   "screen.audienceSummary": "Picture received: {received}. Waiting for picture: {waiting}. Unavailable: {failed}.",
   "screen.audienceWaiting": "Waiting for picture",
+  "screen.audienceWaitingForCapacity": "Waiting for an open spot",
   "screen.audienceUnavailable": "Picture unavailable",
   "screen.audienceNotWatching": "In the room, not watching this",
   "screen.pictureReceived": "Picture received",

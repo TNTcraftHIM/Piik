@@ -297,6 +297,7 @@ export const ja = {
   "conversation.saveEdit": "変更を保存",
   "screen.audienceSummary": "映像を受信済み：{received} 人。映像待ち：{waiting} 人。映像を利用できない：{failed} 人。",
   "screen.audienceWaiting": "映像待ち",
+  "screen.audienceWaitingForCapacity": "空き待ち",
   "screen.audienceUnavailable": "映像を利用できません",
   "screen.audienceNotWatching": "ルームにいるが、この画面は未視聴",
   "screen.pictureReceived": "映像を受信済み",

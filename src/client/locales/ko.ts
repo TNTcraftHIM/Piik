@@ -297,6 +297,7 @@ export const ko = {
   "conversation.saveEdit": "변경 사항 저장",
   "screen.audienceSummary": "화면 받음: {received}명. 화면 대기 중: {waiting}명. 화면을 받을 수 없음: {failed}명.",
   "screen.audienceWaiting": "화면 대기 중",
+  "screen.audienceWaitingForCapacity": "빈자리 대기 중",
   "screen.audienceUnavailable": "화면을 받을 수 없음",
   "screen.audienceNotWatching": "방에 있지만 이 화면은 보지 않음",
   "screen.pictureReceived": "화면 받음",
