@@ -504,25 +504,18 @@ impl RemoteRoom {
             });
             view.subscriptions
                 .retain(|id| projection.publications.iter().any(|p| p.id == *id));
-            view.screen_helpers.retain(|id, &mut helper| {
-                reads && view.subscriptions.contains(id)
-                    && readable_sessions.contains(&helper)
-                    && view.helper_session_id == Some(helper)
-                    && local_helper_pair(*session, helper, endpoints)
-            });
         }
         projection.flows.retain_mut(|flow| {
+            let Some(publication) = projection.publications.iter().find(|p| p.id == flow.publication_id) else { return false };
             flow.presentation = projection.views.get(&flow.receiver)
-                .and_then(|view| view.screen_helpers.get(&flow.publication_id))
-                == Some(&flow.sender);
+                .and_then(|view| view.screen_helper(publication.id, publication.kind))
+                == Some(flow.sender);
             [flow.sender, flow.receiver]
                 .into_iter()
                 .all(|s| routable_sessions.contains(&s))
-                && projection.publications.iter().find(|p| p.id == flow.publication_id).is_some_and(|p| {
-                    // Only the source's own display can survive withdrawal of its required transit.
-                    policy.media(p.kind) != TransitMode::Required || service_current
-                        || flow.presentation && flow.input_flow_id.is_none() && flow.sender == p.session_id
-                })
+                // Only the source's own display can survive withdrawal of its required transit.
+                && (policy.media(publication.kind) != TransitMode::Required || service_current
+                    || flow.presentation && flow.input_flow_id.is_none() && flow.sender == publication.session_id)
         });
     }
 

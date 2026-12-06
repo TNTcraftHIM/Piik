@@ -1536,15 +1536,6 @@ impl Channel {
                     !ordinary || endpoints[recipient].helper_session_id != Some(helper)
                         || !local_helper_pair(*recipient, helper, &endpoints) || !participant(&helper)
                 })
-                || view.screen_helpers.iter().any(|(id, &helper)| {
-                    !ordinary || !view.subscriptions.contains(id)
-                        || view.helper_session_id != Some(helper)
-                        || !local_helper_pair(*recipient, helper, &endpoints)
-                        || !participant(&helper)
-                        || !projection.publications.iter().any(|p| {
-                            p.id == *id && p.kind == Kind::Screen && p.session_id != *recipient
-                        })
-                })
                 || (!ordinary
                     && (view.reading
                         || !view.watch_subscriptions.is_empty()
@@ -1753,7 +1744,7 @@ impl Channel {
             let (confirmed_or_retired, admitted) = current_pair(flow.sender, flow.receiver);
             (confirmed_or_retired || admitted && retained)
                 && publications.get(&flow.publication_id).is_some_and(|p| {
-                    let helper = projection.views.get(&flow.receiver).and_then(|v| v.screen_helpers.get(&p.id)).copied();
+                    let helper = projection.views.get(&flow.receiver).and_then(|v| v.screen_helper(p.id, p.kind));
                     policy.media(p.kind).path(service).permits(p.session_id, flow.sender, flow.receiver, helper)
                 })
                 && flow.sender != flow.receiver

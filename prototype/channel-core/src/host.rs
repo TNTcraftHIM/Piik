@@ -629,7 +629,7 @@ impl RoomProjection {
                 let Some(publication) = publishers.get(id) else {
                     continue;
                 };
-                let upstream_receiver = view.screen_helpers.get(id).copied().unwrap_or(receiver);
+                let upstream_receiver = view.screen_helper(*id, publication.kind).unwrap_or(receiver);
                 policy.media(publication.kind).path(service).request(publication.session_id, upstream_receiver,
                     !selected.contains(&(*id, upstream_receiver)), &mut request);
                 // A paired display consumes its helper's local connection directly.

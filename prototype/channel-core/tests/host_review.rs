@@ -1841,20 +1841,12 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
         .push(publication);
     output.projection.participant_session_ids = vec![source, viewer];
     output.projection.views.get_mut(&viewer).unwrap().helper_session_id = Some(helper);
-    output
-        .projection
-        .views
-        .get_mut(&viewer)
-        .unwrap()
-        .screen_helpers
-        .insert(publication, helper);
     // One publisher supplies more screens than twice the three connected sessions.
     for _ in 0..6 {
         let mut share = output.projection.publications[0].clone();
         share.id = Uuid::new_v4();
         let view = output.projection.views.get_mut(&viewer).unwrap();
         view.subscriptions.push(share.id);
-        view.screen_helpers.insert(share.id, helper);
         output.projection.publications.push(share);
     }
     let effects = review_host_turn(&mut core, writer, room, output.clone());
@@ -1890,13 +1882,7 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
     wrong_author.projection.publications.last_mut().unwrap().user_id = Uuid::new_v4();
     assert!(rejected(review_host_turn(&mut core, writer, room, wrong_author)));
     let mut wrong_helper = output.clone();
-    wrong_helper
-        .projection
-        .views
-        .get_mut(&viewer)
-        .unwrap()
-        .screen_helpers
-        .insert(publication, source);
+    wrong_helper.projection.views.get_mut(&viewer).unwrap().helper_session_id = Some(source);
     assert!(rejected(review_host_turn(
         &mut core,
         writer,
@@ -1950,7 +1936,6 @@ fn host_output_requires_current_pairs_for_new_media_and_scopes_screen_helpers() 
     new_share.id = Uuid::new_v4();
     let view = new_choice.projection.views.get_mut(&viewer).unwrap();
     view.subscriptions.push(new_share.id);
-    view.screen_helpers.insert(new_share.id, helper);
     new_choice.projection.publications.push(new_share);
     // A retained Domain binding may be named in metadata while its media still
     // requires a current pair; the changed live lease above remains rejected.
