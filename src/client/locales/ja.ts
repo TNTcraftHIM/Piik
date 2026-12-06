@@ -185,7 +185,6 @@ export const ja = {
   "invite.room.title": "{name}に招待",
   "invite.room.confirmReset": "招待のリセットを確認",
   "invite.room.generate": "パスワード不要の招待を作成",
-  "room.action.close": "閉じる",
   "invite.room.publicNote": "このサイトを利用できる人は誰でも、このリンクを開いて入室できます。",
   "invite.room.passwordNote": "非公開ルームです。招待またはパスワードで入室できます。",
   "invite.room.privateNote": "非公開ルームです。招待で入室できます。",

@@ -193,7 +193,6 @@ export const en: Record<CopyKey, string> = {
   "invite.room.title": "Invite to {name}",
   "invite.room.confirmReset": "Confirm invitation reset",
   "invite.room.generate": "Generate password-free invitation",
-  "room.action.close": "Close",
   "invite.room.publicNote": "Anyone who can use this site can open this link to enter.",
   "invite.room.passwordNote": "Private room. Enter with an invitation or password.",
   "invite.room.privateNote": "Private room. Enter with an invitation.",

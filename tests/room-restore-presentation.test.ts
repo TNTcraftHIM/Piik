@@ -8,7 +8,7 @@ import { say } from "../src/client/ui/copy";
 test("an unconfirmed room restore offers closing and checking the room list", () => {
   const html = renderToStaticMarkup(createElement(RoomRestoreResult, { message: say("channel.error.roomRestoreUnconfirmed"), unconfirmed: true, onClose() {} }));
   expect(html).toContain(say("channel.error.roomRestoreUnconfirmed"));
-  expect(html).toContain(say("room.action.close"));
+  expect(html).toContain(say("common.close"));
   expect(html.match(/<button\b/g)).toHaveLength(1);
   expect(html).not.toContain(say("room.create.reconnect"));
 });

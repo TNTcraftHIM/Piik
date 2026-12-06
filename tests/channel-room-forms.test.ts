@@ -171,7 +171,7 @@ test.each(["failed", "created", "interrupted"])("dismissed create hands off only
     await act(() => dispatch("change", Object.assign(name, { type: "text", value: "Garden" })));
     await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
     expect(createRoom).toHaveBeenCalledWith(expect.objectContaining({ name: "Garden" }));
-    const close = Array.from(container.getElementsByTagName("button")).find(button => button.textContent === say("room.action.close"));
+    const close = Array.from(container.getElementsByTagName("button")).find(button => button.textContent === say("common.close"));
     expect(close).toBeDefined();
     await act(() => dispatch("click", close));
     expect(onClose).toHaveBeenCalledOnce();
@@ -202,7 +202,7 @@ test("restoring into a dismissed form reports its archive result without selecti
     Object.assign(input, { type: "file", files: [file] });
     await act(() => dispatch("change", input));
     await act(() => dispatch("click", Array.from(section.getElementsByTagName("button")).find(x => x.textContent === say("channel.backupControls.restoreFullBackup"))));
-    await act(() => dispatch("click", Array.from(container.getElementsByTagName("form")[0]!.getElementsByTagName("button")).find(x => x.textContent === say("room.action.close"))));
+    await act(() => dispatch("click", Array.from(container.getElementsByTagName("form")[0]!.getElementsByTagName("button")).find(x => x.textContent === say("common.close"))));
     await act(async () => finish({ roomId: "garden", cached: false }));
     expect(onClosedOutcome).toHaveBeenCalledExactlyOnceWith("Garden.zip", undefined, "channel.backupControls.roomRestoredWithoutFiles");
     expect(onCreated).not.toHaveBeenCalled();
@@ -221,7 +221,7 @@ test("the backup result's Close dismisses an unconfirmed restore without submitt
     const button = (label: string) => Array.from(container.getElementsByTagName("button")).find(x => x.textContent === label);
     await act(() => dispatch("click", button(say("channel.backupControls.restoreFullBackup"))));
     expect(onClose).not.toHaveBeenCalled();
-    await act(() => dispatch("click", button(say("room.action.close"))));
+    await act(() => dispatch("click", button(say("common.close"))));
     expect(onClose).toHaveBeenCalledOnce();
     expect(onRestore).toHaveBeenCalledOnce();
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }

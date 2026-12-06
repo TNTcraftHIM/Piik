@@ -44,7 +44,7 @@ export function ChannelRoomInvitation({ channel, room, onManageAccess, openReque
         if (event.newState === "open" && openRequested) onOpened?.();
       }}>
       <header className="lr-anchored-dialog-heading"><h3>{room.name}</h3>
-        <ChannelAction icon="x" iconOnly quiet label={t("room.action.close")} onClick={close} />
+        <ChannelAction icon="x" iconOnly quiet label={t("common.close")} onClick={close} />
       </header>
       <div className="lr-anchored-dialog-body">
         <div ref={scrollContent} className="c3-room-invitation-content">

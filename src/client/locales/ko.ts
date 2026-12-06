@@ -185,7 +185,6 @@ export const ko = {
   "invite.room.title": "{name}에 초대",
   "invite.room.confirmReset": "초대 링크 초기화 확인",
   "invite.room.generate": "비밀번호 없는 초대 링크 생성",
-  "room.action.close": "닫기",
   "invite.room.publicNote": "이 사이트를 이용할 수 있는 사람은 누구나 이 링크를 열어 입장할 수 있어요.",
   "invite.room.passwordNote": "비공개 방이에요. 초대 링크나 비밀번호로 입장해요.",
   "invite.room.privateNote": "비공개 방이에요. 초대 링크로 입장해요.",

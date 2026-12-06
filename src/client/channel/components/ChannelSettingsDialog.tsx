@@ -65,7 +65,7 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
       {/* Start at the heading so automatic focus does not open an action's tooltip. */}
       <div>{caption && <p>{caption}</p>}<h2 id={titleId} tabIndex={-1}
         ref={element => { element?.setAttribute("autofocus", ""); }}>{title}</h2></div>
-      <ChannelAction icon="x" iconOnly quiet textTooltip disabled={closeDisabled} label={t("room.action.close")}
+      <ChannelAction icon="x" iconOnly quiet textTooltip disabled={closeDisabled} label={t("common.close")}
         onClick={() => dialog.current?.close()} />
     </header>
     <div className="c3-settings-content">{children}</div>

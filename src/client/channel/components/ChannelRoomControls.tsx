@@ -84,7 +84,7 @@ function RoomForm({ value, disabled, busy, imageBusy, onSave, onCancel, createLa
     void onSave().then(restore);
   }}>
     {children}
-    <div className="c3-form-actions"><ChannelAction icon="x" quiet label={t(busy || closeOnly ? "room.action.close" : "room.action.cancel")} onClick={onCancel} />
+    <div className="c3-form-actions"><ChannelAction icon="x" quiet label={t(busy || closeOnly ? "common.close" : "room.action.cancel")} onClick={onCancel} />
       <ChannelAction icon={createLabel ? "plus" : "check"} label={createLabel ?? t("room.action.save")}
         primary type="submit" disabled={!canSave} busy={busy} /></div>
   </form>;

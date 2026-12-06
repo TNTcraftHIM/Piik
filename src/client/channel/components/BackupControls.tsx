@@ -13,7 +13,7 @@ export function RoomRestoreResult({ message, unconfirmed = false, onClose }: {
   const { t } = useCopy();
   return <div className="c3-backup-confirm">
     <p role="status">{message}</p>
-    {onClose && <ChannelAction icon={unconfirmed ? "x" : "check"} primary label={t(unconfirmed ? "room.action.close" : "room.action.done")} onClick={onClose} />}
+    {onClose && <ChannelAction icon={unconfirmed ? "x" : "check"} primary label={t(unconfirmed ? "common.close" : "room.action.done")} onClick={onClose} />}
   </div>;
 }
 
