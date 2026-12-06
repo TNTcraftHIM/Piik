@@ -7592,7 +7592,8 @@ test("Domain extensions keep the active screen and settle only the matching topo
     } });
     const topology = await reading;
     expect(topology).toEqual(response);
-    expect(channelConnectionGraph(state, "first", "endpoint", topology, key => key).edges.map(edge => edge.ready)).toEqual([false, true]);
+    // The helper's display edge is inside one participant; the picture keeps the path whose proof this build does not know.
+    expect(channelConnectionGraph(state, "first", "endpoint", topology, key => key).edges.map(edge => edge.ready)).toEqual([false]);
 
     const nextRead = session.roomTopology("first", "screen");
     socket.receive({ type: "reply", roomId: "first", requestId: socket.sent.at(-1)!.requestId,

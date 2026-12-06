@@ -69,9 +69,8 @@ function linesThroughCards(drawing: ReturnType<typeof routeGraphDrawing>): numbe
   })).length;
 }
 
-const endpoint = (person: string, kind: "app" | "webpage" | undefined, number?: string): RouteGraphNode => ({
-  id: `${person}-${kind ?? "link"}${number ?? ""}`, label: person, identity: person, kind: "person", endpointKind: kind,
-  endpointLabel: kind === "app" ? "App" : kind === "webpage" ? "Webpage" : `Connection ${number}`, endpointNumber: number,
+const endpoint = (person: string, number: number): RouteGraphNode => ({
+  id: `${person}-${number}`, label: person, identity: person, kind: "person", endpointLabel: `Connection ${number}`,
 });
 const joined = (from: string, to: string, more: Partial<RouteGraphEdge> = {}): RouteGraphEdge => ({ from, to, selected: true, ready: true, ...more });
 
@@ -126,10 +125,10 @@ describe("RouteGraph", () => {
   it("lays out the selected parent while retaining both real candidate edges", () => {
     const nodes = [
       { id: "source", label: "Source" }, { id: "relay", label: "Relay" },
-      { id: "viewer", label: "Viewer" }, { id: "helper", label: "Viewer App" },
+      { id: "viewer", label: "Viewer" }, { id: "helper", label: "Other relay" },
     ];
     const edges = [
-      { from: "helper", to: "viewer", selected: false, ready: true, presentation: true },
+      { from: "helper", to: "viewer", selected: false, ready: true },
       { from: "source", to: "helper", selected: false, ready: false },
       { from: "source", to: "relay", selected: true, ready: true },
       { from: "relay", to: "viewer", selected: true, ready: true },
@@ -139,41 +138,40 @@ describe("RouteGraph", () => {
     expect(layout.points.get("helper")!.x).toBe(layout.points.get("relay")!.x);
     const html = renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "source", edges }));
     expect(html.match(/class="lr-route-edge /g)).toHaveLength(4);
-    expect(html).toContain('class="lr-route-edge is-p2p is-pending is-presentation"');
+    expect(html.match(/class="lr-route-edge is-p2p is-pending"/g)).toHaveLength(2);
     expect(html.match(/class="lr-route-edge is-p2p"/g)).toHaveLength(2);
     const viewerRoutes = accessibleRoutes(html).find(item => item.startsWith("Viewer ←"));
     expect(viewerRoutes).toContain("← Relay ·");
-    expect(viewerRoutes).toContain("← Viewer App ·");
+    expect(viewerRoutes).toContain("← Other relay ·");
     expect(html).not.toContain("SFU");
   });
 
   it("keeps distinct connection labels under one participant identity and color", () => {
     const nodes = [{ id: "source", label: "Source", host: true },
-      { id: "app", label: "Friend", identity: "friend-user", kind: "person" as const, endpointKind: "app" as const, endpointLabel: "App" },
-      { id: "page", label: "Friend", identity: "friend-user", kind: "person" as const, endpointKind: "webpage" as const, endpointLabel: "Webpage", you: true }];
-    const edges = [{ from: "source", to: "app", selected: true, ready: true },
-      { from: "app", to: "page", selected: true, ready: true, presentation: true }];
+      { id: "desk", label: "Friend", identity: "friend-user", kind: "person" as const, endpointLabel: "Connection 1" },
+      { id: "phone", label: "Friend", identity: "friend-user", kind: "person" as const, endpointLabel: "Connection 2", you: true }];
+    const edges = [{ from: "source", to: "desk", selected: true, ready: true },
+      { from: "desk", to: "phone", selected: true, ready: true }];
     const html = renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "source", edges }));
     expect(html.match(/class="c3-route-card"/g)).toHaveLength(2);
     expect(html.split(participantColor("friend-user"))).toHaveLength(2);
     expect(html.match(/class="lr-route-edge /g)).toHaveLength(1);
-    expect(html).toContain("Webpage");
+    expect(html).toContain("Connection 2");
     expect(html).toContain('tabindex="0"');
-    expect(html).not.toContain('class="lr-route-edge is-p2p is-presentation"');
   });
 
   it("keeps opposite directions and requires each selected picture hop in one direction to be ready", () => {
-    const nodes = [endpoint("ada", "app"), endpoint("ada", "webpage"), endpoint("bo", "app")];
+    const nodes = [endpoint("ada", 1), endpoint("ada", 2), endpoint("bo", 1)];
     const edges = [
-      joined("ada-app", "bo-app"),
-      joined("ada-webpage", "bo-app", { ready: false }),
-      joined("bo-app", "ada-app"),
+      joined("ada-1", "bo-1"),
+      joined("ada-2", "bo-1", { ready: false }),
+      joined("bo-1", "ada-1"),
     ];
-    const [outbound, inbound] = routeGraphDrawing([nodes[0], nodes[2]], "ada-app", [edges[0], edges[2]], 640).lines;
+    const [outbound, inbound] = routeGraphDrawing([nodes[0], nodes[2]], "ada-1", [edges[0], edges[2]], 640).lines;
     expect(outbound[0]).not.toEqual(inbound.at(-1));
     expect(outbound.at(-1)).not.toEqual(inbound[0]);
     for (const ordered of [edges, [...edges].reverse()]) {
-      const html = renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "ada-app", edges: ordered }));
+      const html = renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "ada-1", edges: ordered }));
       expect(html.match(/class="lr-route-edge /g)).toHaveLength(2);
       expect(html.match(/class="lr-route-edge is-p2p is-pending"/g)).toHaveLength(1);
     }
@@ -183,7 +181,7 @@ describe("RouteGraph", () => {
     const edges: RouteGraphEdge[] = nodes.slice(1).map((node, index) => ({ from: `${index}`, to: node.id, selected: true, ready: true }));
     nodes.push({ id: "helper", label: "New App" });
     edges.push({ from: "0", to: "helper", selected: false, ready: false },
-      { from: "helper", to: "20", selected: false, ready: false, presentation: true });
+      { from: "helper", to: "20", selected: false, ready: false });
     const layout = routeGraphLayout(nodes, "0", edges, 260);
     expect(layout.outline).toBe(true);
     expect(layout.width).toBe(260);

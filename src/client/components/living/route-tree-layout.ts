@@ -13,9 +13,7 @@ export interface RouteGraphNode {
   you?: boolean;
   host?: boolean;
   kind?: "person" | "endpoint" | "sfu";
-  endpointKind?: "app" | "webpage";
   endpointLabel?: string;
-  endpointNumber?: string;
 }
 
 export interface RouteGraphEdge {
@@ -24,8 +22,24 @@ export interface RouteGraphEdge {
   selected: boolean;
   ready: boolean;
   route?: "p2p" | "sfu";
-  /** The actual local App-to-Browser presentation hop. */
-  presentation?: boolean;
+}
+
+/** One line between two ends. A selected route wins; several selected routes are ready together, a room link when any is. */
+export function mergeRouteEdges(edges: readonly RouteGraphEdge[], undirected: boolean,
+  end: (id: string) => string | undefined): RouteGraphEdge[] {
+  const links = new Map<string, RouteGraphEdge>();
+  for (const edge of edges) {
+    const from = end(edge.from), to = end(edge.to);
+    if (from === undefined || to === undefined || from === to) continue;
+    const key = JSON.stringify(undirected && from > to ? [to, from] : [from, to]);
+    const previous = links.get(key);
+    if (!previous || edge.selected && !previous.selected) {
+      links.set(key, { ...edge, from, to });
+    } else if (edge.selected && previous.selected) {
+      previous.ready = undirected ? previous.ready || edge.ready : previous.ready && edge.ready;
+    }
+  }
+  return [...links.values()];
 }
 
 interface RoutePoint {
