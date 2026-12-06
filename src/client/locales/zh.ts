@@ -323,7 +323,7 @@ export const zh = {
   "screen.switchScreen": "切换画面",
   "screen.layout": "画面布局",
   "screen.gridView": "平铺画面",
-  "screen.grid": "网格",
+  "screen.grid": "平铺",
   "screen.focusView": "聚焦画面",
   "screen.focus": "聚焦",
   "watch.privatePreviewWaiting": "播放视频以检查能否同步分享。",

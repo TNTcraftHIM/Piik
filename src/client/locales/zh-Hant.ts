@@ -314,7 +314,7 @@ export const zhHant = {
   "screen.switchScreen": "切換畫面",
   "screen.layout": "畫面排列",
   "screen.gridView": "並排畫面",
-  "screen.grid": "網格",
+  "screen.grid": "並排",
   "screen.focusView": "聚焦畫面",
   "screen.focus": "聚焦",
   "watch.privatePreviewWaiting": "播放影片以檢查能否同步分享。",
