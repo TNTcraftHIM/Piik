@@ -1,12 +1,14 @@
 // What a page's own bandwidth estimate reads beside what its copies send: the Browser control for automatic
 // sender admission (ADR-0018, decision 5). One headless page on loopback holds every sender and receiver; no ICE
-// server is configured. DevTools shapes the page's traffic as ONE shared link for all its connections.
+// server is configured. A run's shape is the network conditions requested from DevTools for that page; the
+// driver does not establish that they act as one bottleneck shared by the page's connections.
 //
 //   npx tsx scripts/browser-estimate-probe.ts '<run>' ['<run>' ...]
 //
 // A run is a JSON object: copies, copyKbps (each sender's maximum), seconds; optional warm (seconds left out of
 // the summary, 15), hint (the track's contentHint), mime, askAt/askEnd/askKbps/askPair (raise one sender's
-// maximum for a while) and shape {kbps, latency, queue, loss}. Without shape the link is open.
+// maximum for a while) and shape {kbps, latency, queue, loss}. Without shape no condition is requested.
+// A run whose page reports an error is saved and ends the invocation as failed.
 //
 // It measures Chrome's encoder on a canvas track. It does not cover the product's pooled encoded frames, where
 // an output's own encoding parameters are the allocation, nor a real link. Results stay in build/.
@@ -37,7 +39,9 @@ const runs = texts.map(text => {
 });
 const median = (values: Series) => {
     const sorted = values.filter(value => value !== null).sort((x, y) => x - y);
-    return sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+    if (!sorted.length) return null;
+    const upper = sorted[Math.floor(sorted.length / 2)];
+    return sorted.length % 2 ? upper : (sorted[sorted.length / 2 - 1] + upper) / 2;
 };
 /** The pair's readings after the warm-up: medians, and in how many seconds the spare covered one more copy. */
 function summary(pair: PairReport, warm: number) {
@@ -86,6 +90,7 @@ try {
         const summaries = report.pairs.map(pair => summary(pair, run.warm ?? 15));
         (result.runs as unknown[]).push({ ...report, summaries });
         console.log(JSON.stringify({ run, error: report.error ?? null, routes: report.pairs.map(pair => pair.route), summaries }));
+        if (report.error) throw Error(`run ${index + 1}: ${report.error}`);
     }
 } catch (error) {
     result.error = String(error);

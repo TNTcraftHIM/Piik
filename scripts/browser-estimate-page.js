@@ -61,9 +61,9 @@ window.estimateProbe = async options => {
             }
             for (const pair of pairs) {
                 const sent = await pair.a.getStats(), got = await pair.b.getStats();
-                let link = null, media = 0, payload = 0, target = 0, fps = null, limited = null, received = 0;
+                let selected = null, media = 0, payload = 0, target = 0, fps = null, limited = null, received = 0;
                 for (const value of sent.values()) {
-                    if (value.type === 'candidate-pair' && value.nominated) link = value;
+                    if (value.type === 'transport' && value.selectedCandidatePairId) selected = value.selectedCandidatePairId;
                     if (value.type === 'outbound-rtp' && value.kind === 'video') {
                         media += value.bytesSent + (value.headerBytesSent ?? 0); payload += value.bytesSent;
                         target += value.targetBitrate ?? 0; fps = value.framesPerSecond ?? null;
@@ -73,6 +73,7 @@ window.estimateProbe = async options => {
                 for (const value of got.values()) if (value.type === 'inbound-rtp' && value.kind === 'video') {
                     received += value.bytesReceived; pair.freezes = value.freezeCount ?? 0; pair.lost = value.packetsLost ?? 0;
                 }
+                const link = selected ? sent.get(selected) ?? null : null;
                 if (link && !pair.route) {
                     const local = sent.get(link.localCandidateId), remote = sent.get(link.remoteCandidateId);
                     pair.route = `${local?.candidateType}/${local?.protocol} to ${remote?.candidateType}/${remote?.protocol}`;
