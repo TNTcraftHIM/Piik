@@ -13,7 +13,7 @@ import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { PlaybackSettings, PlaybackSettingsHeading } from "../../components/living/PlaybackSettings";
 import { RoomChatOverlay, RoomChatOverlaySettings, RoomChatToggle } from "../../components/living/RoomChatOverlay";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
-import { debugEvent } from "../../lib/debug";
+import { debugEvent, debugSample, registerDebugCollector } from "../../lib/debug";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { useVideoRotation } from "../../components/living/use-video-rotation";
 import { PlaybackControlsAttention, usePlaybackControlsVisibility } from "../../components/living/use-playback-controls-visibility";
@@ -24,7 +24,7 @@ import { toggleVideoFullscreen, videoFullscreenState } from "../../components/li
 import { ViewerAudio, type ViewerAudioSnapshot, type VoicePlaybackContext } from "../../media/viewer-audio";
 import { observeDebugPlayback } from "../../lib/debug-webrtc";
 import { observeCompositedVideoFrame, supportsVideoFrameCallbacks } from "../../media/video-frame-proof";
-import { elementPlaybackError, playbackFailure, type ScreenPlaybackError } from "../../media/viewer-playback";
+import { elementPlaybackError, playbackErrorFields, playbackFailure, type ScreenPlaybackError } from "../../media/viewer-playback";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import type { VideoFit, VideoRotation, VideoSize } from "../../media/video-geometry";
 import type { ChannelActions, ChannelScreenInput, ReceiveStage } from "../types";
@@ -396,8 +396,8 @@ export function observeChannelInputFrame(element: HTMLVideoElement, stream: Medi
   });
 }
 
-function ChannelVideoInput({ input, negotiatedFlowId, visible, held, interactive, label, fit, rotation, register, frame, issue, playing, fullscreen }: {
-  input: ChannelScreenInput; negotiatedFlowId?: string; visible: boolean; interactive: boolean; label: string; fit: VideoFit; rotation: VideoRotation;
+function ChannelVideoInput({ input, localSource, negotiatedFlowId, visible, held, interactive, label, fit, rotation, register, frame, issue, playing, fullscreen }: {
+  input: ChannelScreenInput; localSource: boolean; negotiatedFlowId?: string; visible: boolean; interactive: boolean; label: string; fit: VideoFit; rotation: VideoRotation;
   /** This layer left the live inputs and holds its last frame. */
   held: boolean;
   register(input: ChannelScreenInput, element: HTMLVideoElement | null): boolean;
@@ -432,13 +432,13 @@ function ChannelVideoInput({ input, negotiatedFlowId, visible, held, interactive
       setComposited(true); frame(input, element);
     });
     const stopDebug = observeDebugPlayback(element, () => ({
-      source: "screen", flowId: negotiatedFlowId, selected: element.dataset.selected === "true",
+      source: "screen", role: localSource ? "local-preview" : "remote-presentation", streamId: input.stream.id, flowId: negotiatedFlowId, selected: element.dataset.selected === "true",
       presentedFrame: element.dataset.composited === "true",
     }));
     let active = true;
     void element.play().catch(error => { if (active) issue(input, element, error); });
     return () => { active = false; stop(); stopDebug(); element.muted = true; element.pause(); element.srcObject = null; };
-  }, [input.flowId, input.stream, negotiatedFlowId, frame, issue]);
+  }, [input.flowId, input.stream, localSource, negotiatedFlowId, frame, issue]);
   return <video ref={attach} playsInline muted inert={!interactive} style={{ objectFit: fit, aspectRatio: heldSize && `${heldSize.width} / ${heldSize.height}` }} aria-label={visible ? label : undefined} aria-hidden={!visible}
     data-flow-id={input.flowId} data-selected={visible} data-composited={composited} data-switch-ready={input.switchReady} data-held-fit={heldSize && fit}
     tabIndex={visible ? 0 : -1} onResize={event => {
@@ -605,6 +605,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
     const displayed = state.displayed?.flowId === input.flowId && state.displayed.stream === input.stream;
     if (displayed) setBlocked(true);
     if (failure === "playback-failed" && state.inputs?.some(value => value.flowId === input.flowId && value.stream === input.stream)) {
+      debugEvent("channel", "flow-playback-failed", { flowId: input.flowId, ...playbackErrorFields(error, element.error) });
       state.onPresentation?.(input.flowId, input.stream, "failed", displayed ? playbackError : undefined);
     }
   }, []);
@@ -737,7 +738,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
     : sourcePaused ? "host-paused" : stage && screenStageComic(stage);
   const game = waitingGame && !blocked && !sourcePaused && !held && !ready && !failure;
   return <div className="c3-video c3-mini-player" data-tooltip-player data-screen-wait={game || undefined} data-controls-hidden={visibility.hidden} data-thumbnail={thumbnail || undefined} inert={presentation === "background"}>
-    {rendered.map(input => <ChannelVideoInput key={`${input.flowId}:${input.stream.id}`} input={input} visible={shown(input)} held={held && shown(input)}
+    {rendered.map(input => <ChannelVideoInput key={`${input.flowId}:${input.stream.id}`} input={input} localSource={localSource} visible={shown(input)} held={held && shown(input)}
       negotiatedFlowId={"localDisplayKey" in input ? undefined : input.flowId}
       interactive={interactive} label={label} fit={pictureFit} rotation={pictureRotation} register={register} frame={frame} issue={issue} playing={playing} fullscreen={fullscreenToggle} />)}
     <RoomChatOverlay session={interaction} visible={interactive && ready && !blocked && !paused && !sourcePaused} />
@@ -849,6 +850,10 @@ export function ChannelAudio({ publicationId, stream, muted, volume, voiceContex
       if (playing.current && !element.paused) onRendering(publicationId, stream, ready ? "playing" : "blocked");
     });
     playback.bind(stream);
+    const unregister = registerDebugCollector("voice-playback", () => debugSample("audio", "voice-player", () => ({
+      publicationId, streamId: stream.id, trackId: track?.id ?? null, playing: playing.current && !element.paused,
+      outputReady: outputReady.current, currentTime: element.currentTime, elementMuted: element.muted,
+    })));
     let current = true;
     setBlocked(false);
     void element.play().catch(error => {
@@ -860,6 +865,7 @@ export function ChannelAudio({ publicationId, stream, muted, volume, voiceContex
       current = false;
       playing.current = false;
       onRendering(publicationId, stream, undefined);
+      unregister();
       playback.dispose();
       output.current = null;
       element.pause();

@@ -16,6 +16,7 @@ use std::{future::Future, pin::Pin, sync::atomic::AtomicUsize};
 
 const SOURCE_SIZE: u64 = 1_000_000;
 const PANIC_OFFSET: u64 = 17_000;
+const ERROR_OFFSET: u64 = 18_000;
 const GATED_OFFSET: u64 = RANGE_BYTES as u64 + 99;
 
 fn source_bytes(offset: u64, length: usize) -> Vec<u8> {
@@ -37,6 +38,9 @@ impl Reader for Source {
     ) -> Pin<Box<dyn Future<Output = Result<ReadResult>> + Send + '_>> {
         Box::pin(async move {
             assert_ne!(offset, PANIC_OFFSET, "injected source read panic");
+            if offset == ERROR_OFFSET {
+                return Err(std::io::Error::from_raw_os_error(5)).context("injected origin read failure");
+            }
             self.calls.fetch_add(1, Ordering::SeqCst);
             if offset == GATED_OFFSET {
                 struct Guard(Arc<Notify>);
@@ -143,6 +147,7 @@ async fn within<T>(what: &'static str, future: impl Future<Output = Option<T>>) 
 #[tokio::test]
 async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> Result<()> {
     use support::{endpoint, open};
+    crate::diagnostics::install()?;
     let runtime = transport::Runtime::new(None);
     let (left, _left_events) = endpoint(&runtime, Uuid::new_v4()).await?;
     let (right, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
@@ -284,12 +289,27 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     ensure!(calls.load(Ordering::SeqCst) == 5);
 
     // The failed read settles through the same lane. The next pull uses the same registration.
-    let failed = Uuid::new_v4();
-    receiver.control(peer, token, control(&watch_key, failed, Ask::Pull(PANIC_OFFSET, 32))).await;
-    let ChannelEvent::Message(response) = within("panicking origin reader", remote_control.poll()).await? else {
-        anyhow::bail!("missing origin failure");
-    };
-    ensure!(error(&response)? == (failed, "source_failed".into()));
+    for offset in [PANIC_OFFSET, ERROR_OFFSET] {
+        let failed = Uuid::new_v4();
+        receiver.control(peer, token, control(&watch_key, failed, Ask::Pull(offset, 32))).await;
+        let ChannelEvent::Message(response) = within("failed origin reader", remote_control.poll()).await? else {
+            anyhow::bail!("missing origin failure");
+        };
+        ensure!(error(&response)? == (failed, "source_failed".into()));
+        let mut report = Vec::new();
+        crate::diagnostics::snapshot().write_archive(&mut report, "test", "revision", "fixture", crate::diagnostics::ExportOptions::default())?;
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(report))?;
+        let mut events = String::new();
+        std::io::Read::read_to_string(&mut archive.by_name("events.ndjson")?, &mut events)?;
+        // Core allocates source reads independently of the downstream wire request.
+        let phase = if offset == ERROR_OFFSET { "Native origin read failed:" } else { "Native origin read task failed:" };
+        let source = format!("source={resource}");
+        let line = events.lines().find(|line| line.contains(phase) && line.contains(&source)).context("origin failure missing from diagnostic export")?;
+        let read = line.split_whitespace().find_map(|field| field.strip_prefix("sourceRead=")).context("origin failure missing source read ID")?;
+        Uuid::parse_str(read).context("invalid source read ID")?;
+        ensure!(line.contains(if offset == ERROR_OFFSET { "os error 5" } else { "injected source read panic" }));
+        if offset == ERROR_OFFSET { ensure!(line.contains("injected origin read failure") && line.contains("offset=18000")); }
+    }
 
     let raw = Uuid::new_v4();
     let raw_length = 3 * RANGE_BYTES + 19;

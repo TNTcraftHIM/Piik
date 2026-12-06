@@ -109,8 +109,8 @@ impl Drop for Capture {
         if let Some(thread) = self.thread.take() {
             match thread.join() {
                 Ok(Ok(())) => {}
-                Ok(Err(error)) => eprintln!("Native WGC cleanup failed: {error:#}"),
-                Err(_) => eprintln!("Native WGC worker panicked"),
+                Ok(Err(error)) => log::warn!("Native WGC cleanup failed: {error:#}"),
+                Err(_) => log::warn!("Native WGC worker panicked"),
             }
         }
     }

@@ -3,6 +3,7 @@ package tv.piik.android;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.res.AssetManager;
+import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import java.io.File;
@@ -34,7 +35,8 @@ final class NativeRuntime implements AutoCloseable {
         new File(application.getFilesDir(), "channel-app").getAbsolutePath(),
         application.getCacheDir().getAbsolutePath(),
         frontend.getAbsolutePath(),
-        new File(application.getApplicationInfo().nativeLibraryDir, "libcloudflared.so").getAbsolutePath());
+        new File(application.getApplicationInfo().nativeLibraryDir, "libcloudflared.so").getAbsolutePath(),
+        Build.MANUFACTURER, Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT);
     runtime.entry = nativeEntryURL(runtime.handle);
     return runtime;
   }
@@ -124,7 +126,8 @@ final class NativeRuntime implements AutoCloseable {
     if (retired != 0) nativeStop(retired);
   }
 
-  private native long nativeStart(Context application, String data, String cache, String frontend, String helper);
+  private native long nativeStart(Context application, String data, String cache, String frontend,
+      String helper, String manufacturer, String model, String release, int sdk);
   private static native String nativeEntryURL(long handle);
   private static native void nativeStop(long handle);
 }

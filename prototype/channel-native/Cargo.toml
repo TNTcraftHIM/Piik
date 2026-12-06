@@ -26,7 +26,6 @@ capture = [
     "dep:gst-video",
     "dep:cidre",
     "dep:windows-capture",
-    "dep:windows-version",
     "dep:wasapi",
     "dep:scuffle-av1",
     "dep:rusty-opus",
@@ -85,6 +84,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 futures-util = { version = "0.3", features = ["sink"] }
 anyhow = "1"
 log = "0.4"
+# The existing Recorder consumes upstream tracing events through its log facade.
+tracing = { version = "0.1", default-features = false, features = ["std", "log"] }
+regex = "=1.13.1"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 uuid = { version = "=1.16.0", features = ["v4", "serde"] }
@@ -136,6 +138,6 @@ vpx-sys = { package = "libvpx-native-sys", version = "=5.0.17", optional = true 
 vigem-rust = { version = "=0.2.0", default-features = false, features = ["x360"] }
 wasapi = { version = "=0.27.0", optional = true }
 windows-capture = { version = "=2.0.1", optional = true }
-windows-version = { version = "=0.1.7", optional = true }
+windows-version = "=0.1.7"
 windows-core = "=0.62.2"
 windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Security"] }

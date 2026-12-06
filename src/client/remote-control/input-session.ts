@@ -1,5 +1,5 @@
 import type { InputTransport } from "./input-route";
-import { debugError, debugEvent } from "../lib/debug";
+import { debugError, debugEvent, debugSample, registerDebugCollector } from "../lib/debug";
 import { controlRequest, remoteInputStateSchema, remoteTextAvailable, remoteGamepadAvailable, type RemoteInputState, type RemoteGamepadReport } from "./protocol";
 export type { RemoteInputState } from "./protocol";
 const MAX_QUEUED_PLAINTEXT_BYTES = 8192;
@@ -26,9 +26,15 @@ export type RemoteInputInterruption = "request-not-approved" | "request-ended" |
 // Owns input intent and its exact Host grant. DOM capture and media routing
 // consume this session; neither can revive an old approval after cancellation.
 export class RemoteInputSession {
+  private static project(state: RemoteInputState | null) {
+    return state && { state: state.state, mode: state.mode, requestId: state.intent ?? null,
+      reason: state.reason ?? null, inputFailed: state.inputFailed === true };
+  }
+
   state: RemoteInputState | null = null;
   private intent: string | null = null;
   private disposed = false;
+  private readonly releaseDiagnostics?: () => void;
   private pointer: PointerInput | null = null;
   private pointerTimer: ReturnType<typeof setTimeout> | null = null;
   private nextPointerAt = 0;
@@ -37,6 +43,10 @@ export class RemoteInputSession {
 
   constructor(private readonly channel: InputTransport, private readonly changed: (state: RemoteInputState | null) => void,
     private readonly interrupted?: (interruption: RemoteInputInterruption) => void) {
+    const scope = channel.diagnosticScope;
+    if (scope) this.releaseDiagnostics = registerDebugCollector("remote-input", () => {
+      debugSample("remote-input", "control-snapshot", () => ({ ...scope, control: RemoteInputSession.project(this.state) }));
+    });
     channel.addEventListener("message", this.message);
     channel.addEventListener("close", this.closed);
     this.send({ type: "sync" });
@@ -50,6 +60,13 @@ export class RemoteInputSession {
       this.nextPointerAt = 0;
       this.wheelFraction = 0;
       this.heldInputs.clear();
+    }
+    const scope = this.channel.diagnosticScope;
+    if (scope && (this.state?.state !== state?.state || this.state?.mode !== state?.mode ||
+        this.state?.intent !== state?.intent || this.state?.reason !== state?.reason ||
+        Boolean(this.state?.inputFailed) !== Boolean(state?.inputFailed))) {
+      debugEvent("remote-input", "control-state", { ...scope,
+        control: RemoteInputSession.project(state), previous: RemoteInputSession.project(this.state) });
     }
     this.state = state;
     this.changed(state);
@@ -90,7 +107,6 @@ export class RemoteInputSession {
       this.intent = null;
       if (requested && !state.reason && state.state !== "failed") this.reportInterruption(state);
     }
-    if (state.state === "failed") debugEvent("remote-input", "host-failed", { previousState: this.state?.state, mode: state.mode });
     this.set(state);
   };
 
@@ -117,7 +133,7 @@ export class RemoteInputSession {
       this.channel.send(JSON.stringify(event));
       return true;
     } catch (error) {
-      debugError("remote-input", "send-failed", error, { state: this.state?.state, readyState: this.channel.readyState, bufferedAmount: this.channel.bufferedAmount });
+      debugError("remote-input", "send-failed", error, { ...this.channel.diagnosticScope, state: this.state?.state, readyState: this.channel.readyState, bufferedAmount: this.channel.bufferedAmount });
       this.set(this.state && { ...this.state, state: "failed", grant: undefined });
       this.channel.close();
       return false;
@@ -218,6 +234,7 @@ export class RemoteInputSession {
   dispose(): void {
     this.release();
     this.clearPointer();
+    this.releaseDiagnostics?.();
     this.disposed = true;
     this.channel.removeEventListener("message", this.message);
     this.channel.removeEventListener("close", this.closed);

@@ -32,6 +32,8 @@ public final class CapturePlatform implements CaptureRequest {
 
   private final String captureId;
   public String pickerId() { return captureId; }
+  private static native void nativeProjectionEvent(String capture, String event);
+  private void projectionEvent(String event) { nativeProjectionEvent(captureId, event); }
 
   public CapturePlatform(Context context, String captureId, boolean audioRequested) {
     this.captureId = captureId;
@@ -55,7 +57,11 @@ public final class CapturePlatform implements CaptureRequest {
   public synchronized void presented(MainActivity activity) { permissionActivity = new java.lang.ref.WeakReference<>(activity); }
   void grant(int result, Intent data) {
     synchronized (this) { permissionActivity = null; }
-    if (result != Activity.RESULT_OK || data == null) { close(); return; }
+    if (result != Activity.RESULT_OK || data == null) {
+      projectionEvent("consent not granted");
+      close();
+      return;
+    }
     synchronized (this) {
       if (closed) return;
       try {
@@ -63,11 +69,18 @@ public final class CapturePlatform implements CaptureRequest {
         service.projections++;
         foreground = true;
         service.foreground();
+        projectionEvent("foreground service promoted");
         projection = context.getSystemService(MediaProjectionManager.class).getMediaProjection(result, data);
         projection.registerCallback(new MediaProjection.Callback() {
-          @Override public void onStop() { close(); }
+          @Override public void onStop() {
+            synchronized (CapturePlatform.this) {
+              if (!closed) projectionEvent("stopped by platform");
+              close();
+            }
+          }
           @Override public void onCapturedContentResize(int w, int h) { size(w, h); }
         }, AppRuntimeService.main);
+        projectionEvent("consent granted");
         notifyAll();
       } catch (RuntimeException failure) { fail(failure.toString()); }
     }
@@ -97,6 +110,7 @@ public final class CapturePlatform implements CaptureRequest {
     display = projection.createVirtualDisplay("Piik", width, height, density,
         DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, AppRuntimeService.main);
     if (display == null) throw new IllegalStateException("VirtualDisplay unavailable");
+    projectionEvent("virtual display started");
   }
   /** One coalesced OS notification; Rust owns the latest immutable image. */
   public synchronized long nextFrame() throws InterruptedException {

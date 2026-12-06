@@ -1,4 +1,7 @@
 import { fileKeyString, type ChannelAttachment, type ChannelFileKey } from "./protocol";
+import { debugEvent, debugOperation, debugSample, registerDebugCollector } from "../lib/debug";
+
+const FILE_SCHEMA_VERSION = 2;
 
 export const sameContent = (a: ChannelAttachment, b: ChannelAttachment) => a.size === b.size && a.sha256.toLowerCase() === b.sha256.toLowerCase();
 
@@ -27,25 +30,41 @@ export class FileStore {
     mode: IDBTransactionMode,
     work: (transaction: IDBTransaction, result: (value: T) => void) => void,
   ): Promise<T> {
-    const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(this.name, 2);
-      request.onupgradeneeded = event => {
-        if (event.oldVersion === 0) request.result.createObjectStore("files", { keyPath: "id", autoIncrement: true }).createIndex("key", "fileKeyString", { unique: true });
-        request.result.createObjectStore("receipts");
-      };
-      request.onsuccess = () => { request.result.onversionchange = () => request.result.close(); resolve(request.result); };
-      request.onerror = () => reject(request.error);
+    const details = { backend: "indexeddb", pathRole: "participant-file-store", stores: tables, mode,
+      supportedSchemaVersion: FILE_SCHEMA_VERSION };
+    const complete = debugOperation("storage", "file-store", details);
+    let database: IDBDatabase | undefined;
+    let phase = "open";
+    const release = registerDebugCollector("file-store", () => {
+      debugSample("storage", "file-store-pending", () => ({ ...details, phase, schemaVersion: database?.version ?? null }));
     });
     try {
-      return await new Promise<T>((resolve, reject) => {
-        const transaction = database.transaction(tables, mode);
+      database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(this.name, FILE_SCHEMA_VERSION);
+        request.onupgradeneeded = event => {
+          if (event.oldVersion === 0) request.result.createObjectStore("files", { keyPath: "id", autoIncrement: true }).createIndex("key", "fileKeyString", { unique: true });
+          request.result.createObjectStore("receipts");
+        };
+        request.onsuccess = () => { request.result.onversionchange = () => request.result.close(); resolve(request.result); };
+        request.onerror = () => reject(request.error);
+        request.onblocked = () => debugEvent("storage", "file-store-blocked", details);
+      });
+      phase = "transaction";
+      const opened = database;
+      const value = await new Promise<T>((resolve, reject) => {
+        const transaction = opened.transaction(tables, mode);
         let value: T;
         transaction.oncomplete = () => resolve(value);
         transaction.onabort = () => reject(transaction.error ?? new Error("file_storage_failed"));
         try { work(transaction, result => { value = result; }); }
         catch (error) { transaction.abort(); reject(error); }
       });
-    } finally { database.close(); }
+      complete("completed", { phase: "commit", schemaVersion: database.version });
+      return value;
+    } catch (error) {
+      complete(error instanceof DOMException && error.name === "AbortError" ? "cancelled" : "failed", { phase }, error);
+      throw error;
+    } finally { release(); database?.close(); }
   }
 
   receipts(roomIds: readonly string[]): Promise<SavedReceipt[]> {

@@ -1,6 +1,10 @@
 export type InputIdentity = { endpointId: string; secret: string };
 export type InputPacket = { id?: string; epoch?: string; data?: string; closed?: boolean; ready?: boolean };
-export type InputTransport = Pick<RTCDataChannel, "readyState" | "bufferedAmount" | "close" | "addEventListener" | "removeEventListener"> & { send(data: string): void };
+type InputScope = { publicationId: string; pairId: string; flowId: string };
+export type InputTransport = Pick<RTCDataChannel, "readyState" | "bufferedAmount" | "close" | "addEventListener" | "removeEventListener"> & {
+  send(data: string): void;
+  diagnosticScope?: InputScope;
+};
 
 const MAX_QUEUED_BASE64_CHARS = 8192;
 
@@ -16,7 +20,7 @@ export class EncryptedInput extends EventTarget implements InputTransport {
   private inbound = Promise.resolve();
   private incomingBase64Chars = 0;
   constructor(private readonly identity: InputIdentity, private readonly counter: { sent: bigint }, private readonly transmit: (packet: InputPacket) => void,
-    epoch = crypto.randomUUID().replaceAll("-", "")) {
+    epoch = crypto.randomUUID().replaceAll("-", ""), readonly diagnosticScope?: InputScope) {
     super();
     this.epoch = epoch;
     this.key = crypto.subtle.importKey("raw", Uint8Array.from(identity.secret.match(/../g)!, b => parseInt(b, 16)), "AES-GCM", false, ["encrypt", "decrypt"]);

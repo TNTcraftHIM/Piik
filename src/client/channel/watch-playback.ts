@@ -1,4 +1,4 @@
-import { debugEvent } from "../lib/debug";
+import { debugError, debugEvent } from "../lib/debug";
 import { MAX_WATCH_RATE } from "../../shared/core-limits";
 import { watchPlaybackSchema, type WatchPlayback, type WatchMode } from "./protocol";
 import { watchSeekPosition, type WatchListening, type WatchMedia, type WatchMediaPatch, type WatchMediaState } from "./watch-media";
@@ -39,7 +39,7 @@ export class WatchPlayer {
   private updateFailed = false;
   get error(): string | null { return typeof this.failure === "number" ? "watch_media_unsupported"
     : this.failure === retiredSource ? "watch_source_unavailable" : this.failure ?? (this.updateFailed ? "watch_update_failed" : null); }
-  set error(value: string | null) { this.failure = value; }
+  set error(value: string | null) { this.setFailure(value); }
   private localState: WatchMediaState | null = null;
   get mediaState(): Readonly<WatchMediaState> | null { return this.localState; }
   private mediaListeners = new Set<() => void>();
@@ -56,10 +56,31 @@ export class WatchPlayer {
   private readonly startedAt = new Date().toISOString();
   private readyAt: string | null = null;
   get diagnosticState() {
+    const observed = this.localState, requested = this.playback, now = performance.now();
     return { route: this.diagnostic?.route, surface: this.presentation.kind,
-      phase: this.error ? "failed" : this.prepared ? "ready" : "preparing",
+      playerId: this.presentationKey, owner: this.owner,
+      phase: this.signal.aborted ? "retired" : this.error ? "failed" : this.prepared ? "ready" : "preparing",
       startedAt: this.startedAt, readyAt: this.readyAt, presentedFrame: this.presented,
-      readyState: this.video?.readyState ?? this.localState?.readyState ?? null };
+      readyState: this.video?.readyState ?? observed?.readyState ?? null,
+      error: this.error, blockedReason: this.blockedReason, updateFailed: this.updateFailed,
+      sourceUnavailable: this.failure === retiredSource, buffering: this.buffering, ownerWaiting: this.ownerWaiting,
+      stopRequested: this.stopRequested,
+      observed: observed ? { timeline: observed.live ? "program" : "media", position: observed.position,
+        paused: observed.paused, rate: observed.rate, ended: observed.ended, duration: observed.duration,
+        readyState: observed.readyState, ageMs: Math.max(0, now - this.observedAt) } : null,
+      requested: requested ? { timeline: requested.timeline, position: requested.position, paused: requested.paused,
+        rate: requested.rate, anchorTime: requested.anchorTime } : null,
+      targetPosition: requested && this.offset !== null ? Math.min(watchPosition(requested, now + this.offset),
+        requested.timeline === "program" ? Infinity : observed?.duration ?? Infinity) : null };
+  }
+  private setFailure(value: typeof this.failure, cause?: unknown): void {
+    if (this.failure === value) return;
+    this.failure = value;
+    if (!this.diagnostic || this.signal.aborted) return;
+    const details = { ...this.diagnostic, roomId: this.roomId, player: this.diagnosticState };
+    if (value === null) debugEvent("watch", "player-recovered", details);
+    else debugError("watch", value === retiredSource ? "source-unavailable" : "player-failed",
+      cause ?? this.error, details);
   }
   private presented = false;
   // Embedded and original-page players report samples instead of local frame callbacks.
@@ -81,7 +102,7 @@ export class WatchPlayer {
   presentFrame(): void {
     if (this.signal.aborted || this.presented) return;
     this.presented = true;
-    if (this.diagnostic) debugEvent("watch", "first-presented-frame", this.diagnostic);
+    if (this.diagnostic) debugEvent("watch", "first-presented-frame", { ...this.diagnostic, playerId: this.presentationKey, roomId: this.roomId });
     this.changed();
   }
   private lifetime = new AbortController();
@@ -100,7 +121,7 @@ export class WatchPlayer {
   constructor(readonly roomId: string, readonly owner: boolean, readonly media: WatchMedia,
     private changed: () => void, private closed: () => void = () => {},
     private readonly diagnostic?: { activityId: string; sourceKind: "website" | "media"; route: WatchMode | "original-page" | "app-resource" }) {
-    if (diagnostic) debugEvent("watch", "player-created", diagnostic);
+    if (diagnostic) debugEvent("watch", "player-created", { ...diagnostic, playerId: this.presentationKey, roomId, owner });
     this.unlisten = media.listen(event => {
       if (event === "closed") { this.close(); this.closed(); return; }
       if (event === "volumechange") {
@@ -151,7 +172,7 @@ export class WatchPlayer {
     if (this.signal.aborted) throw new DOMException("Cancelled", "AbortError");
     if (!this.prepared) {
       this.readyAt = new Date().toISOString();
-      if (this.diagnostic) debugEvent("watch", "media-ready", this.diagnostic);
+      if (this.diagnostic) debugEvent("watch", "media-ready", { ...this.diagnostic, playerId: this.presentationKey, roomId: this.roomId });
     }
     this.prepared = true;
     await this.align(true);
@@ -164,7 +185,7 @@ export class WatchPlayer {
     if (this.signal.aborted || this.failure === retiredSource) return;
     const failure = mediaFailure(error);
     if (this.failure === failure) return;
-    this.error = failure;
+    this.setFailure(failure, error ?? failure);
     this.changed();
   }
   sourceUnavailable(committedPause?: WatchMediaState): void {
@@ -175,7 +196,7 @@ export class WatchPlayer {
       const position = state.ended || this.ownerWaiting ? state.position : watchPosition({ ...state, anchorTime: this.observedAt }, performance.now());
       this.observe({ ...state, position: Math.min(position, state.duration ?? Infinity), paused: true, readyState: 0, buffered: [] });
     }
-    this.failure = retiredSource;
+    this.setFailure(retiredSource, "watch_source_unavailable");
     this.changed();
     if (this.publishPlayback && state) void this.publish(true).catch(() => {});
   }
@@ -295,11 +316,21 @@ export class WatchPlayer {
       try {
         await send(playback);
       } catch (error) {
-        if (!this.signal.aborted && !this.updateFailed) { this.updateFailed = true; this.changed(); }
+        if (!this.signal.aborted && !this.updateFailed) {
+          this.updateFailed = true;
+          if (this.diagnostic) debugError("watch", "update-failed", error,
+            { ...this.diagnostic, roomId: this.roomId, playback, player: this.diagnosticState });
+          this.changed();
+        }
         throw error;
       }
       this.lastPublished = playback;
-      if (!this.signal.aborted && this.updateFailed) { this.updateFailed = false; this.changed(); }
+      if (!this.signal.aborted && this.updateFailed) {
+        this.updateFailed = false;
+        if (this.diagnostic) debugEvent("watch", "update-recovered",
+          { ...this.diagnostic, roomId: this.roomId, player: this.diagnosticState });
+        this.changed();
+      }
     });
   }
   private align(force = false, explicit = false, seeked = false): Promise<boolean> {
@@ -409,11 +440,11 @@ export class WatchPlayer {
     const needsRate = state.rate !== playback.rate || force && prior && prior.rate !== playback.rate;
     const rates = this.media.playbackRates?.();
     if (needsRate && (rates ? !rates.includes(playback.rate) : this.failure === playback.rate)) {
-      if (this.failure === null) { this.failure = playback.rate; this.changed(); }
+      if (this.failure === null) { this.setFailure(playback.rate, "watch_media_unsupported"); this.changed(); }
       if ((force || playback.paused) && Object.keys(patch).length) await this.apply(patch);
       return false;
     }
-    if (typeof this.failure === "number") { this.failure = null; this.changed(); }
+    if (typeof this.failure === "number") { this.setFailure(null); this.changed(); }
     if (needsRate) patch.rate = playback.rate;
     if (!playback.paused && (state.paused || pauseChanged) && !this.blocked && !state.ended) patch.paused = false;
     // Rejoining while this patch is pending invalidates its clock alignment.
@@ -449,7 +480,7 @@ export class WatchPlayer {
         else if (!this.owner && patch.rate !== undefined && error instanceof Error &&
           (error.name === "NotSupportedError" || error.message === "invalid_watch_playback")) {
           // A media element rejects an unsupported rate; an App page refuses it in its patch reply.
-          if (this.failure === null) this.failure = patch.rate;
+          if (this.failure === null) this.setFailure(patch.rate, error);
         } else { this.failMedia(error); return; }
       }
     }
@@ -484,6 +515,8 @@ export class WatchPlayer {
     if (this.signal.aborted) return;
     this.alignmentRequest = null;
     this.lifetime.abort();
+    if (this.diagnostic) debugEvent("watch", "player-retired",
+      { ...this.diagnostic, roomId: this.roomId, player: this.diagnosticState });
     this.activate(null);
     clearInterval(this.timer);
     this.unlisten();

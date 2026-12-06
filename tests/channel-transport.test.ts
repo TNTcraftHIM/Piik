@@ -1,3 +1,4 @@
+import * as browserDiagnostics from "../src/client/lib/debug";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelTransport } from "../src/client/channel/transport";
 
@@ -35,7 +36,7 @@ function setup() {
     close() {}
   });
   const send = vi.fn(), failed = vi.fn(), outgoingFailed = vi.fn();
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warning = vi.spyOn(browserDiagnostics, "debugError");
   const transport = new ChannelTransport({ polite: true, iceServers: [], send, receive() {}, connected() {}, roomData() {}, failed, outgoingFailed });
   return { add, send, failed, outgoingFailed, warning, transport };
 }
@@ -51,6 +52,10 @@ test.each([["no picture", false], ["a live picture and its sound", true]] as con
     transport.setOutgoing(outputs);
     transport.signal({ exchangeId: "established", description: { type: "offer", sdp: "offer" } });
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "established" })));
+    const report = JSON.parse(await browserDiagnostics.exportBrowserDebug());
+    const applied = report.events.findLast((record: { event: string }) => record.event === "description-applied");
+    expect(applied.details).toMatchObject({ sdpType: "offer", exchangeId: "established",
+      transceivers: expect.arrayContaining([expect.objectContaining({ kind: "audio", currentDirection: "sendonly" })]) });
     const wrapper = add.mock.calls[0][1].streams![0];
     const established = transport.pc.getSenders().filter(sender => sender.track);
 
@@ -58,7 +63,7 @@ test.each([["no picture", false], ["a live picture and its sound", true]] as con
     source.addTrack(addition);
     transport.setOutgoing(outputs);
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("Channel local offer failed", { flows: ["screen"] }, expect.any(DOMException)));
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", expect.any(DOMException), expect.objectContaining({ flows: ["screen"] })));
 
     expect(transport.pc.getSenders().filter(sender => sender.track)).toEqual(establishedPicture ? established : []);
     expect(wrapper.getTracks()).toEqual(establishedPicture ? [picture, audio] : []);
@@ -79,6 +84,10 @@ test("a refused companion attach preserves the picture", async () => {
     source.addTrack(rejected);
     add.mockImplementationOnce(() => { throw new Error("attach refused"); });
     transport.setOutgoing(outputs);
+    const report = JSON.parse(await browserDiagnostics.exportBrowserDebug());
+    const applied = report.events.findLast((record: { event: string }) => record.event === "description-applied");
+    expect(applied.details).toMatchObject({ sdpType: "offer", exchangeId: "established",
+      transceivers: expect.arrayContaining([expect.objectContaining({ kind: "audio", currentDirection: "sendonly" })]) });
     const wrapper = add.mock.calls[0][1].streams![0];
     expect(wrapper.getTracks()).toEqual([picture]);
     expect(outgoingFailed).not.toHaveBeenCalled();

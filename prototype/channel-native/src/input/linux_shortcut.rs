@@ -67,7 +67,7 @@ impl Shortcut {
                         {
                             let bound = state.lock().unwrap().key.is_some();
                             publish(&state, &owner, View::default(), bound);
-                            eprintln!("Linux stop shortcut: {error:#}");
+                            log::warn!("Linux stop shortcut: {error:#}");
                         }
                     })
                     .ok()

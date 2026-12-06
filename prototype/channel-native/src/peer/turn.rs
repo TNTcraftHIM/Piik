@@ -61,7 +61,7 @@ where
                 .map(|addresses| (url.clone(), addresses))
                 .collect(),
             Err(error) => {
-                eprintln!("Native TURN resolution: {error}");
+                log::warn!("Native TURN resolution: {error}");
                 Vec::new()
             }
         };
@@ -77,7 +77,7 @@ where
                         match Endpoint::setup(url.clone(), address, handle.clone()).await {
                             Ok(endpoint) => endpoint,
                             Err(error) => {
-                                eprintln!("Native TURN endpoint setup: {error}");
+                                log::warn!("Native TURN endpoint setup: {error}");
                                 continue;
                             }
                         };
@@ -230,7 +230,7 @@ impl Endpoint {
             },
             message: bytes.into(),
         }) {
-            eprintln!("Native TURN input: {error}");
+            log::warn!("Native TURN input: {error}");
         }
     }
     pub fn timeout(&mut self, now: Instant) {
@@ -304,7 +304,7 @@ impl Endpoint {
                     });
                 }
                 ClientEvent::AllocateError(_, error) => {
-                    eprintln!("Native TURN allocation failed: {error}");
+                    log::warn!("Native TURN allocation failed: {error}");
                     return Some(Change::Failed);
                 }
                 ClientEvent::TransactionTimeout(transaction) => {

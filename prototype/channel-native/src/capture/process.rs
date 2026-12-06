@@ -258,8 +258,8 @@ impl Drop for Encoding {
         if let Some(thread) = self.thread.take() {
             match thread.join() {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) => eprintln!("Native encoding cleanup failed: {e:#}"),
-                Err(_) => eprintln!("Native encoding supervisor panicked"),
+                Ok(Err(e)) => log::warn!("Native encoding cleanup failed: {e:#}"),
+                Err(_) => log::warn!("Native encoding supervisor panicked"),
             }
         }
     }

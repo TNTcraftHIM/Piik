@@ -14,14 +14,18 @@ const CURRENT: &str = "current-session.json";
 const PREVIOUS: &str = "previous-session.json";
 const MAX_BYTES: usize = 128 * 1024;
 
-pub(super) fn previous(directory: &Path) -> Option<Vec<u8>> {
+pub(super) fn previous(directory: &Path) -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
-    fs::File::open(directory.join(PREVIOUS))
-        .ok()?
-        .take((MAX_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    (bytes.len() <= MAX_BYTES).then_some(bytes)
+    let file = match fs::File::open(directory.join(PREVIOUS)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    file.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "previous session exceeds checkpoint limit"));
+    }
+    Ok(Some(bytes))
 }
 
 struct Checkpoint {
@@ -29,6 +33,7 @@ struct Checkpoint {
     started_at_ms: u128,
     sequence: u64,
     events: Vec<diagnostics::SessionEvent>,
+    trimmed_events: usize,
 }
 
 impl Checkpoint {
@@ -46,6 +51,7 @@ impl Checkpoint {
                 .as_millis(),
             sequence: 0,
             events: Vec::new(),
+            trimmed_events: 0,
         };
         session.write("unconfirmed_exit", true)?;
         Ok(session)
@@ -54,26 +60,38 @@ impl Checkpoint {
     fn write(&mut self, status: &str, force: bool) -> io::Result<()> {
         if let Some(events) = diagnostics::session_tail(self.sequence) {
             self.events = events;
+            self.trimmed_events = 0;
         } else if !force {
             return Ok(());
         }
-        if status == "clean" && !self.events.iter().any(diagnostics::SessionEvent::is_webview_exit) {
+        if status == "clean" && !self.events.iter().any(|event| event.is_webview_exit() || event.is_failure()) {
             return fs::remove_file(self.directory.join(CURRENT));
         }
-        let bytes = serde_json::to_vec(&serde_json::json!({
+        let sequence = self.sequence.max(self.events.last().map_or(0, |event| event.sequence));
+        let mut record = serde_json::json!({
             "version": BUILD_VERSION, "revision": BUILD_REVISION, "packageTarget": PACKAGE_TARGET,
-            "startedAtMs": self.started_at_ms, "outcome": status, "events": self.events,
-        }))?;
-        if bytes.len() > MAX_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "App session checkpoint exceeded its limit",
-            ));
+            "startedAtMs": self.started_at_ms, "outcome": status, "events": [], "maxBytes":MAX_BYTES,
+            "trimmedEvents":self.trimmed_events,"partial":false
+        });
+        let mut sizes = self.events.iter().map(|event| serde_json::to_vec(event).map(|bytes| bytes.len()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut events_size = sizes.iter().sum::<usize>() + self.events.len().saturating_sub(1);
+        loop {
+            record["trimmedEvents"] = self.trimmed_events.into();
+            record["partial"] = (self.trimmed_events > 0 || self.events.iter().any(diagnostics::SessionEvent::message_truncated)).into();
+            if serde_json::to_vec(&record)?.len() + events_size <= MAX_BYTES { break; }
+            let oldest = diagnostics::session_tail_removal_index(&self.events)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Retained session failure exceeds checkpoint limit"))?;
+            events_size -= sizes.remove(oldest) + usize::from(self.events.len() > 1);
+            self.events.remove(oldest);
+            self.trimmed_events += 1;
         }
+        record["events"] = serde_json::to_value(&self.events)?;
+        let bytes = serde_json::to_vec(&record)?;
         let temporary = self.directory.join("current-session.tmp");
         fs::write(&temporary, bytes)?;
         fs::rename(temporary, self.directory.join(CURRENT))?;
-        self.sequence = self.events.last().map_or(0, |event| event.sequence);
+        self.sequence = sequence;
         Ok(())
     }
 }
@@ -149,6 +167,67 @@ impl Drop for Session {
 mod tests {
     use super::*;
 
+    #[test]
+    fn failed_clean_session_keeps_bounded_causes_for_restart_export() -> anyhow::Result<()> {
+        const PROFILE: &str = "PIIK_TEST_FAILURE_CHECKPOINT_PROFILE";
+        const STAGE: &str = "PIIK_TEST_FAILURE_CHECKPOINT_STAGE";
+        const CAUSE: &str = "safeErrorCause provider=synthetic_io errno=5";
+        if let Some(profile) = std::env::var_os(PROFILE) {
+            let profile = PathBuf::from(profile);
+            let records = profile.join("diagnostics");
+            diagnostics::install()?;
+            let session = Session::start(&profile)?;
+            if std::env::var(STAGE)?.as_str() == "failure" {
+                #[cfg(windows)]
+                diagnostics::webview_process_exited("workspace", "render_process_exited");
+                let padding = "p".repeat(MAX_BYTES / 32);
+                for index in 0..150 {
+                    log::warn!(target: "piik.capture", "checkpoint pressure {index}: {padding}");
+                }
+                log::error!(target: "piik.capture", "{CAUSE} token=checkpoint-private-value");
+                log::info!(target: "piik.capture", "ordinary lifecycle information {padding}");
+                session.finish("clean");
+                let bytes = fs::read(records.join(CURRENT))?;
+                assert!(bytes.len() <= MAX_BYTES);
+                let text = String::from_utf8_lossy(&bytes);
+                assert!(text.contains(CAUSE));
+                assert!(!text.contains("checkpoint-private-value"));
+                assert!(!text.contains("ordinary lifecycle information"));
+                let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+                assert!(value["trimmedEvents"].as_u64().unwrap() > 0);
+                assert_eq!(value["partial"], true);
+                return Ok(());
+            }
+            let expected = previous(&records)?.unwrap();
+            let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+            let report = runtime.block_on(super::super::diagnostics::export_to_directory(records.clone()))?;
+            let mut zip = zip::ZipArchive::new(fs::File::open(report)?)?;
+            let metadata: serde_json::Value = serde_json::from_reader(zip.by_name("metadata.json")?)?;
+            assert_eq!(metadata["partial"], true);
+            let mut bytes = Vec::new();
+            zip.by_name(PREVIOUS)?.read_to_end(&mut bytes)?;
+            assert_eq!(bytes, expected);
+            let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(value["outcome"], "clean");
+            assert!(value["trimmedEvents"].as_u64().unwrap() > 0);
+            assert!(String::from_utf8_lossy(&bytes).contains(CAUSE));
+            #[cfg(windows)]
+            assert!(value["events"].as_array().unwrap().iter().any(|event| event["detail"]["event"] == "webview_process_exited"));
+            session.finish("clean");
+            assert!(!records.join(CURRENT).exists());
+            assert_eq!(previous(&records)?, Some(expected));
+            return Ok(());
+        }
+        let directory = tempfile::tempdir()?;
+        for stage in ["failure", "recovery"] {
+            let output = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "app::session_history::tests::failed_clean_session_keeps_bounded_causes_for_restart_export", "--nocapture"])
+                .env(PROFILE, directory.path()).env(STAGE, stage).output()?;
+            assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        }
+        Ok(())
+    }
+
     #[cfg(windows)]
     #[test]
     fn clean_view_loss_survives_restart_in_export() -> anyhow::Result<()> {
@@ -178,9 +257,10 @@ mod tests {
         assert_eq!(record["outcome"], "clean");
         let events = record["events"].as_array().unwrap();
         assert_eq!(events.len(), 128);
-        assert_eq!(events[0]["detail"], serde_json::json!({
-            "event": "webview_process_exited", "role": "workspace", "kind": "render_process_exited"
-        }));
+        assert_eq!(events[0]["detail"]["event"], "webview_process_exited");
+        assert_eq!(events[0]["detail"]["role"], "workspace");
+        assert_eq!(events[0]["detail"]["kind"], "render_process_exited");
+        assert_eq!(events[0]["detail"]["level"], "WARN");
         session.finish("clean");
         Ok(())
     }
@@ -203,7 +283,7 @@ mod tests {
                 Some(uuid::Uuid::new_v4()),
                 "webview_process_exited",
             );
-            log::warn!(target: "piik.capture", "synthetic private detail: child-secret-938");
+            log::warn!(target: "piik.capture", "synthetic read failed errno=5 token=child-secret-938");
             // The first scheduled replacement cannot open the temporary path as a file.
             thread::sleep(Duration::from_millis(1300));
             let current = records.join(CURRENT);
@@ -234,6 +314,7 @@ mod tests {
         zip.by_name("previous-session.json")?
             .read_to_end(&mut bytes)?;
         assert!(!String::from_utf8_lossy(&bytes).contains("child-secret-938"));
+        assert!(String::from_utf8_lossy(&bytes).contains("synthetic read failed errno=5"));
         let record: serde_json::Value = serde_json::from_slice(&bytes)?;
         assert_eq!(record["outcome"], "unconfirmed_exit");
         let events = record["events"].as_array().unwrap();
@@ -242,7 +323,7 @@ mod tests {
         assert_eq!(events[127]["detail"]["component"], "piik.capture");
         session.finish("clean");
         let session = Session::start(directory.path())?;
-        assert_eq!(previous(&records), Some(bytes));
+        assert_eq!(previous(&records)?, Some(bytes));
         session.finish("clean");
         assert!(!records.join(CURRENT).exists());
         Ok(())

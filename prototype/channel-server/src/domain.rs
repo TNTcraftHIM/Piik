@@ -164,7 +164,8 @@ impl Hub {
                 Checkpoint::User(_) => self.storage.save_user(&self.authority, connection),
                 Checkpoint::Header(_) | Checkpoint::HostedSummary => self.storage.save_header(&self.authority),
             };
-            if saved.is_err() {
+            if let Err(error) = saved {
+                storage::report_storage_error("save-checkpoint", "domain-store", error.as_ref());
                 match checkpoint {
                     Checkpoint::User(rollback) | Checkpoint::Header(rollback) => {
                         rollback.restore(&mut self.authority, &mut effects, now());
@@ -685,6 +686,17 @@ impl Domain {
 
     pub(crate) fn has_online_rooms(&self) -> bool {
         self.hub.lock().unwrap().authority.has_online_rooms()
+    }
+
+    pub(crate) fn diagnostic_storage(&self) -> serde_json::Value {
+        let hub = self.hub.lock().unwrap();
+        let mut state = serde_json::json!({"backend":"sqlite","pathRole":"domain-store",
+            "supportedSchemaVersion":storage::DomainStorage::SCHEMA_VERSION});
+        match hub.storage.schema_version() {
+            Ok(version) => state["schemaVersion"] = serde_json::json!(version),
+            Err(error) => state["collectorError"] = storage::storage_error_details(error.as_ref()),
+        }
+        state
     }
 
     /// The channel and its owner's user ID; neither carries admission secrets.

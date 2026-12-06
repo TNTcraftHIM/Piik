@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { playbackFailure } from "../src/client/media/viewer-playback.ts";
+import { playbackErrorFields, playbackFailure } from "../src/client/media/viewer-playback.ts";
 import { ChannelVideo, ChannelWatchVideo, PictureComic } from "../src/client/channel/components/ChannelMedia";
 import type { WatchPlayer } from "../src/client/channel/watch-playback";
 import type { ComicKind } from "../src/client/components/living/Comic";
@@ -65,6 +65,12 @@ describe("Viewer playback binding", () => {
     expect(playbackFailure(new DOMException("Unsupported", "NotSupportedError"))).toBe("playback-failed");
     expect(playbackFailure(new Error("decode failed"))).toBe("playback-failed");
     expect(playbackFailure(null)).toBe("playback-failed");
+    const privateText = "https://private.example/stream?token=secret";
+    const elementError = { code: 3, message: privateText } as MediaError;
+    expect(playbackErrorFields(elementError, elementError)).toEqual({ mediaErrorCode: 3 });
+    expect(playbackErrorFields(new DOMException(privateText, "NotSupportedError"), null)).toEqual({ exceptionName: "NotSupportedError" });
+    expect(playbackErrorFields(new DOMException(privateText, "PrivateCustomerIdentifierError"), null)).toEqual({ exceptionName: "DOMException" });
+    expect(playbackErrorFields(new Error(privateText), null)).toEqual({});
   });
 
 });

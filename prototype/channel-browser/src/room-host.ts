@@ -1,4 +1,5 @@
 import init, { attachment_result, project_message, create_room_policy, edit_result, HistoryPage, history_page_size, message_retry_key, prepare_confirmation, reaction_result, RoomHost } from "../pkg/piik_channel_browser.js";
+import { debugEvent, debugOperation, debugSample, registerDebugCollector } from "../../../src/client/lib/debug";
 export { AttachmentHash, BackupHistoryImport, CopyHistoryImport, ByteDelivery, DomainArchiveCheck, ForwardingBudget, InputRouting, attachment_limits, attachment_media_type, backup_metadata, backup_record_bytes, decode_control, encode_control, verify_conversation } from "../pkg/piik_channel_browser.js";
 let initialization: Promise<void> | undefined;
 export function initializeRuntime(): Promise<void> {
@@ -61,6 +62,7 @@ type ConversationWork = { type: "history"; value: HistoryRequest } | { type: "im
 type ConversationResult = { type: "history"; value: HistoryResult } | { type: "immediate"; value: ConversationReply["record"] };
 
 const failure = (error: unknown): Error => error instanceof Error ? error : new Error(String(error));
+const ROOM_SCHEMA_VERSION = 10;
 function roomErrorCode(error: unknown): string {
   if (error instanceof DOMException) return error.name === "AbortError" ? error.name : "storage_failed";
   return failure(error).message || "storage_failed";
@@ -69,10 +71,15 @@ function read<T>(request: IDBRequest<T>, receive: (value: T) => void, abort: (er
   request.onsuccess = () => { try { receive(request.result); } catch (error) { abort(failure(error)); } };
 }
 function openDatabase(name: string): Promise<IDBDatabase> {
+  const complete = debugOperation("storage", "room-database-open", { backend: "indexeddb", supportedSchemaVersion: ROOM_SCHEMA_VERSION });
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(name, 10);
+    let request: IDBOpenDBRequest;
+    try { request = indexedDB.open(name, ROOM_SCHEMA_VERSION); }
+    catch (error) { complete("failed", {}, error); reject(error); return; }
     let unsupported = false;
+    let observedVersion: number | undefined;
     request.onupgradeneeded = event => {
+      observedVersion = event.oldVersion;
       if (event.oldVersion !== 0) { unsupported = true; request.transaction!.abort(); return; }
       const db = request.result;
       db.createObjectStore("rooms", { keyPath: "id" });
@@ -84,28 +91,56 @@ function openDatabase(name: string): Promise<IDBDatabase> {
       backup.createIndex("id", "id", { unique: true });
     };
     // VersionError: a newer build already raised the stored version past this one.
-    request.onerror = () => reject(unsupported || request.error?.name === "VersionError" ? new Error("unsupported_storage_version") : request.error);
-    request.onsuccess = () => { request.result.onversionchange = () => request.result.close(); resolve(request.result); };
+    request.onerror = () => {
+      const error = unsupported || request.error?.name === "VersionError" ? new Error("unsupported_storage_version", { cause: request.error }) : request.error;
+      complete("failed", { observedSchemaVersion: observedVersion ?? null }, error);
+      reject(error);
+    };
+    request.onblocked = () => debugEvent("storage", "room-database-blocked", { backend: "indexeddb", supportedSchemaVersion: ROOM_SCHEMA_VERSION });
+    request.onsuccess = () => {
+      request.result.onversionchange = () => {
+        debugEvent("storage", "room-database-version-changed", { backend: "indexeddb", schemaVersion: request.result.version });
+        request.result.close();
+      };
+      complete("completed", { schemaVersion: request.result.version });
+      resolve(request.result);
+    };
   });
 }
 
-interface RoomTransactionOptions extends IDBTransactionOptions { signal?: AbortSignal }
+interface RoomTransactionOptions extends IDBTransactionOptions { signal?: AbortSignal; roomId?: string }
 
 function transaction<T>(db: IDBDatabase, stores: string[], mode: IDBTransactionMode,
   start: (tx: IDBTransaction, abort: (error: Error) => void) => void,
-  complete: () => T, { signal, durability }: RoomTransactionOptions = {}): Promise<T> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) { reject(new DOMException("Cancelled", "AbortError")); return; }
-    const tx = db.transaction(stores, mode, { durability });
+  complete: () => T, { signal, durability, roomId }: RoomTransactionOptions = {}): Promise<T> {
+  const outcome = debugOperation("storage", "room-transaction", { backend: "indexeddb", roomId, stores, mode, schemaVersion: db.version });
+  let phase = "begin";
+  const release = registerDebugCollector("room-transaction", () => {
+    debugSample("storage", "room-transaction-pending", () => ({ backend: "indexeddb", roomId, stores, mode, phase, schemaVersion: db.version }));
+  });
+  return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) { outcome("cancelled"); reject(new DOMException("Cancelled", "AbortError")); return; }
+    let tx: IDBTransaction;
+    try { tx = db.transaction(stores, mode, { durability }); }
+    catch (error) { outcome("failed", { phase: "begin" }, error); reject(error); return; }
     let reason: Error | undefined;
+    phase = "transaction";
     const abort = (error: Error) => { reason = error; tx.abort(); };
     const cancelled = () => abort(new DOMException("Cancelled", "AbortError"));
     signal?.addEventListener("abort", cancelled, { once: true });
     const cleanup = () => signal?.removeEventListener("abort", cancelled);
-    tx.onabort = () => { cleanup(); reject(reason ?? tx.error ?? new Error("storage_failed")); };
-    tx.oncomplete = () => { cleanup(); try { resolve(complete()); } catch (error) { reject(failure(error)); } };
+    tx.onabort = () => {
+      cleanup(); const error = reason ?? tx.error ?? new Error("storage_failed");
+      outcome(error.name === "AbortError" ? "cancelled" : "failed", { phase: "transaction" }, error);
+      reject(error);
+    };
+    tx.oncomplete = () => {
+      cleanup();
+      try { const value = complete(); outcome("completed", { phase: "commit" }); resolve(value); }
+      catch (error) { outcome("failed", { phase: "completion" }, error); reject(failure(error)); }
+    };
     try { start(tx, abort); } catch (error) { abort(failure(error)); }
-  });
+  }).finally(release);
 }
 
 interface BackupMarker { seq: 0; stageId: string }
@@ -126,7 +161,7 @@ class RoomBackup implements BrowserRoomSnapshot, BrowserRoomStage {
         if (marker?.stageId !== this.stageId) throw new Error("stale_backup");
         start(tx, abort);
       }, abort);
-    }, complete, options);
+    }, complete, { ...options, roomId: this.roomId });
   }
 
   initialize(tx: IDBTransaction): void {
@@ -174,6 +209,7 @@ class RoomBackup implements BrowserRoomSnapshot, BrowserRoomStage {
   }
 
   private install(target: Pick<RoomRecord, "id" | "policy">, create: boolean, signal?: AbortSignal): Promise<void> {
+    const complete = debugOperation("storage", "room-install", { backend: "indexeddb", roomId: target.id, create });
     return this.turn(["backup", "rooms", "messages"], "readwrite", (tx, abort) => {
       const rooms = tx.objectStore("rooms"), messages = tx.objectStore("messages");
       read<RoomRecord | undefined>(rooms.get(target.id), record => {
@@ -198,7 +234,10 @@ class RoomBackup implements BrowserRoomSnapshot, BrowserRoomStage {
           cursor.continue();
         }, abort);
       }, abort);
-    }, () => {}, { signal, durability: "strict" });
+    }, () => {}, { signal, durability: "strict" }).then(() => complete("completed"), error => {
+      complete(error instanceof DOMException && error.name === "AbortError" ? "cancelled" : "failed", {}, error);
+      throw error;
+    });
   }
 
   close(): Promise<void> {
@@ -221,7 +260,18 @@ export class BrowserRoomHost implements HostedRoom {
   private closing = false;
   private bindingId: string | undefined;
   private storedBindingId: string | undefined;
-  private constructor(private db: IDBDatabase, private room: RoomHost, readonly installation: string) {}
+  private readonly releaseDebug: () => void;
+  private constructor(private db: IDBDatabase, private room: RoomHost, readonly installation: string) {
+    this.releaseDebug = registerDebugCollector("browser-room-store", () => {
+      debugSample("storage", "room-store", () => this.diagnosticState());
+    });
+  }
+
+  diagnosticState() {
+    return { backend: "indexeddb", roomId: this.roomId, schemaVersion: this.db.version,
+      supportedSchemaVersion: ROOM_SCHEMA_VERSION, bindingId: this.bindingId ?? null,
+      storedBindingId: this.storedBindingId ?? null, closing: this.closing };
+  }
 
   static async storedRoomIds(databaseName: string): Promise<string[]> {
     const db = await openDatabase(databaseName);
@@ -245,6 +295,7 @@ export class BrowserRoomHost implements HostedRoom {
   }
 
   private static async loadRoom(databaseName: string, id: string, room?: RoomHost, beforeCreate?: () => void): Promise<BrowserRoomHost> {
+    const complete = debugOperation("storage", "room-open", { backend: "indexeddb", roomId: id, create: !!room });
     let db: IDBDatabase | undefined;
     try {
       db = await openDatabase(databaseName);
@@ -261,14 +312,15 @@ export class BrowserRoomHost implements HostedRoom {
             rooms.add({ id, policy: room.policy(), historyLineage: installation } satisfies RoomRecord);
           }
         }, abort);
-      }, () => {}, { durability: room ? "strict" : undefined });
+      }, () => {}, { durability: room ? "strict" : undefined, roomId: id });
       if (saved) { const previous = room; room = savedRoom(saved, id); previous?.free(); }
       if (!room) throw new Error("room_not_found");
       if (!installation) throw new Error("invalid_room_installation");
       const host = new BrowserRoomHost(db, room, installation);
       host.storedBindingId = saved?.bindingId;
+      complete("completed", { schemaVersion: db.version });
       return host;
-    } catch (error) { room?.free(); db?.close(); throw error; }
+    } catch (error) { complete("failed", {}, error); room?.free(); db?.close(); throw error; }
   }
 
   get roomId(): string { return this.room.room_id(); }
@@ -279,6 +331,7 @@ export class BrowserRoomHost implements HostedRoom {
 
   /** Capture persisted policy and complete history at one IndexedDB commit. */
   snapshot(signal?: AbortSignal): Promise<BrowserRoomSnapshot> {
+    const complete = debugOperation("storage", "room-snapshot", { backend: "indexeddb", roomId: this.roomId });
     return this.enqueue(async () => {
       const db = await openDatabase(this.db.name);
       let snapshot: RoomBackup | undefined;
@@ -295,9 +348,12 @@ export class BrowserRoomHost implements HostedRoom {
               cursor.continue();
             }, abort);
           }, abort);
-        }, () => {}, { signal });
+        }, () => {}, { signal, roomId: this.roomId });
         return snapshot!;
       } catch (error) { db.close(); throw error; }
+    }).then(result => { complete("completed"); return result; }, error => {
+      complete(error instanceof DOMException && error.name === "AbortError" ? "cancelled" : "failed", {}, error);
+      throw error;
     });
   }
 
@@ -305,21 +361,25 @@ export class BrowserRoomHost implements HostedRoom {
   static async stage(databaseName: string, policy: string): Promise<BrowserRoomStage> {
     await initializeRuntime();
     const roomId: string = JSON.parse(policy).id;
-    const db = await openDatabase(databaseName);
+    const complete = debugOperation("storage", "room-stage", { backend: "indexeddb", roomId });
+    let db: IDBDatabase | undefined;
     let stage: RoomBackup | undefined;
     try {
-      await transaction(db, ["rooms", "backup"], "readwrite", (tx, abort) => {
+      const opened = db = await openDatabase(databaseName);
+      await transaction(opened, ["rooms", "backup"], "readwrite", (tx, abort) => {
         read<RoomRecord | undefined>(tx.objectStore("rooms").get(roomId), record => {
-          stage = new RoomBackup(db, policy, roomId, record?.bindingId);
+          stage = new RoomBackup(opened, policy, roomId, record?.bindingId);
           stage.initialize(tx);
         }, abort);
-      }, () => {});
+      }, () => {}, { roomId });
+      complete("completed");
       return stage!;
-    } catch (error) { db.close(); throw error; }
+    } catch (error) { complete("failed", {}, error); db?.close(); throw error; }
   }
 
   /** Claim only the stored owner observed by this instance, then reload its policy. */
   bind(bindingId: string): Promise<void> {
+    const complete = debugOperation("storage", "room-bind", { backend: "indexeddb", roomId: this.roomId, bindingId });
     return this.enqueue(async () => {
       let replacement: RoomHost | undefined;
       try {
@@ -351,7 +411,7 @@ export class BrowserRoomHost implements HostedRoom {
         replacement?.free();
         throw error;
       }
-    });
+    }).then(() => complete("completed"), error => { complete("failed", {}, error); throw error; });
   }
 
   private enqueue<T>(work: () => T | Promise<T>): Promise<T> {
@@ -364,7 +424,7 @@ export class BrowserRoomHost implements HostedRoom {
   private transaction<T>(stores: string[], mode: IDBTransactionMode,
     start: (tx: IDBTransaction, abort: (error: Error) => void) => void,
     complete: () => T, signal?: AbortSignal): Promise<T> {
-    return transaction(this.db, stores, mode, start, complete, { signal, durability: mode === "readwrite" ? "strict" : undefined });
+    return transaction(this.db, stores, mode, start, complete, { signal, roomId: this.roomId, durability: mode === "readwrite" ? "strict" : undefined });
   }
 
   /** Read the owner and execute all work in one transaction with a competing claim. */
@@ -572,8 +632,9 @@ export class BrowserRoomHost implements HostedRoom {
   async close(): Promise<void> {
     if (this.closing) return this.tail;
     this.closing = true;
-    await this.tail;
-    this.db.close();
-    this.room.free();
+    const complete = debugOperation("storage", "room-store-close", { backend: "indexeddb", roomId: this.roomId });
+    try { await this.tail; this.db.close(); this.room.free(); complete("completed"); }
+    catch (error) { complete("failed", {}, error); throw error; }
+    finally { this.releaseDebug(); }
   }
 }

@@ -429,7 +429,7 @@ pub async fn run() -> Result<serde_json::Value> {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let mut bytes = Vec::new();
-            crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "revision", "fixture", None)?;
+            crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "revision", "fixture", crate::diagnostics::ExportOptions::default())?;
             let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
             let mut records = String::new();
             std::io::Read::read_to_string(&mut archive.by_name("events.ndjson")?, &mut records)?;

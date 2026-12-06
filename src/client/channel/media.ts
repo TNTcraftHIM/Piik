@@ -13,7 +13,7 @@ import { applyCaptureProfile, screenAudioBitrate, screenContentHint, type Qualit
 import { automaticVideoCodecPreference, VP8_ONLY_VIDEO_CODEC, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import { preferredVideoCodecForTrack } from "../webrtc/video-codec-preflight";
 import { BrowserEncodingPool } from "../media/browser-encoding-pool";
-import { debugEvent } from "../lib/debug";
+import { debugError, debugEvent } from "../lib/debug";
 import { appendSenderRates, sampleSenderRates, type SenderRates, type SenderRateSample } from "./sender-rates";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 
@@ -180,7 +180,7 @@ export class ChannelMedia {
     } catch (error) {
       if (current()) {
         const restored = await Promise.allSettled(senders(previous));
-        for (const result of restored) if (result.status === "rejected") console.warn("Channel source audio rollback failed", result.reason);
+        for (const result of restored) if (result.status === "rejected") debugError("webrtc", "audio-rollback-failed", result.reason, { publicationId: id });
       }
       throw error;
     }
@@ -277,7 +277,8 @@ export class ChannelMedia {
           });
         } catch (error) {
           this.peers.set(plan.id, null);
-          console.warn("Channel peer connection could not be created", error);
+          debugError("webrtc", "peer-create-failed", error, { sessionId, pairId: plan.id, peerId: plan.peerId,
+            incoming: plan.incoming.map(flow => flow.id), outgoing: plan.outgoing.map(flow => flow.id) });
           this.send({ type: "link_state", pairId: plan.id, state: "failed" });
           continue;
         }
@@ -296,7 +297,7 @@ export class ChannelMedia {
           && state.publications.some(publication => publication.id === flow.publicationId && publication.kind === "screen")), probe);
       } catch (error) {
         // Browser RTC setup is a pair failure, not an invalid Domain frame.
-        console.warn("Channel peer data channels could not be created", error);
+        debugError("webrtc", "peer-channels-failed", error, { sessionId, pairId: plan.id, peerId: plan.peerId });
         released = this.closePeer(peer) || released;
         this.send({ type: "link_state", pairId: plan.id, state: "failed" });
         continue;
@@ -497,6 +498,12 @@ export class ChannelMedia {
         track?.removeEventListener("ended", changed);
       };
       if (!track && previous?.stream === stream && (previous.video || previous.audio)) {
+        const counts = (tracks: MediaStreamTrack[]) => ({
+          live: tracks.filter(track => track.readyState === "live").length,
+          ended: tracks.filter(track => track.readyState === "ended").length,
+        });
+        debugEvent("channel", "flow-track-lost", { flowId: id, expectedKind: kind === "screen" ? "video" : "audio",
+          video: counts(stream.getVideoTracks()), audio: counts(stream.getAudioTracks()) });
         input.failed = true;
         this.reportInput(peer, id, input);
       }
@@ -819,7 +826,7 @@ export class ChannelMedia {
       document.body.append(player);
       void player.play().catch(error => {
         if (this.relayMedia.get(id)?.player === player && error?.name !== "AbortError") {
-          console.warn("Channel relay media could not start", error);
+          debugError("webrtc", "relay-play-failed", error, { flowId: id, kind: video ? "video" : "audio" });
         }
       });
     }

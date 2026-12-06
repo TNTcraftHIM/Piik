@@ -80,7 +80,7 @@ impl Drop for Capture {
                 .map_err(|_| anyhow!("source worker panicked"))
                 .and_then(|result| result)
             {
-                eprintln!("Mac source cleanup: {error:#}");
+                log::warn!("Mac source cleanup: {error:#}");
             }
         }
     }

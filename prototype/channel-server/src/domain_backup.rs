@@ -137,7 +137,10 @@ fn accept_installation(domain: Domain, credential: OwnCredential) -> session::Ac
             .is_some_and(|user| user.id == credential.user_id) { return Err("forbidden".into()); }
         let mut candidate = hub.authority.clone();
         let effects = candidate.accept_room_installation(credential.user_id, id, installation, super::now())?;
-        hub.storage.save_header(&candidate).map_err(|_| "directory_storage_failed")?;
+        hub.storage.save_header(&candidate).map_err(|error| {
+            piik_channel_core::storage::report_storage_error("accept-installation", "domain-store", error.as_ref());
+            "directory_storage_failed"
+        })?;
         hub.authority = candidate;
         hub.apply(effects);
         Ok(())

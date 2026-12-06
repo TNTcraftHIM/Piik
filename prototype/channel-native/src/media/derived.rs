@@ -269,7 +269,7 @@ async fn run(
                     match Decoding::start(source, codec) {
                         Ok(decoder) => decoding = Some(decoder),
                         Err(error) => {
-                            eprintln!("Native derived decoder initialization failed: {error:#}");
+                            log::warn!("Native derived decoder initialization failed: {error:#}");
                             failed = failed_allocations(&current, &baseline);
                         }
                     }
@@ -281,7 +281,7 @@ async fn run(
                         .and_then(|d| d.source.as_ref())
                     {
                         if let Err(error) = decoder.input.select(source, false) {
-                            eprintln!("Native decoder input selection failed: {error:#}");
+                            log::warn!("Native decoder input selection failed: {error:#}");
                             break;
                         }
                     }
@@ -305,7 +305,7 @@ async fn run(
                 }
             }
             Wake::Decoded(result) => {
-                eprintln!("Native derived decoder ended: {result:?}");
+                log::log!(if matches!(&result, Ok(Ok(()))) { log::Level::Info } else { log::Level::Warn }, "Native derived decoder ended: {result:?}");
                 failed = decoding.take().unwrap().ended(&current, &baseline).await;
             }
             Wake::Selection => {}

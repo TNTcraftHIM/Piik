@@ -64,97 +64,100 @@ function retain(record: BrowserDebugEvent): void {
     evictOldest(heaviest);
   }
 }
-const secretKey = /(?:token|password|passwd|secret|credential|authorization|cookie|private.?key|ice.?pwd|ufrag|usernamefragment|sdp|grant)|^(?:candidate|title|displayName|text|deviceId|groupId)$/i;
+// Match a secret value's field, not technical metadata such as grantCount or sdpLineNumber.
+const privateField = /(?:token|password|passwd|passwordhash|secret|credential|credentials|cookie|cookies|authorization|privatekey|icepwd|ufrag|usernamefragment|sdp|grant)$|^(?:ownerkey|invitekey|candidate|username|title|displayname|imei|serialnumber|filename|filecontent|mediacontent|inputevents|serial|__proto__|constructor)$/i;
+const contentField = /^(?:text|chattext|clipboard|clipboardtext|body|payload|data)$/i;
+const endpointField = /^(?:(?:local|remote|related|server|endpoint|peer|ip)?(?:address|host|hostname|ip|port)|url|urls|localCandidateUrl|remoteCandidateUrl)$/i;
+const networkURL = /\b(?:(?:https?|wss?):\/\/|(?:stun|stuns|turn|turns):(?:\/\/)?)[^\s<>"')]+/gi;
+function endpointURL(text: string, includeAddress: boolean): string {
+  try {
+    const url = new URL(text.replace(/^((?:stun|turn)s?):(?:\/\/)?/i, "$1://"));
+    const ice = /^(?:stun|turn)s?:$/.test(url.protocol);
+    const transport = ice ? url.searchParams.get("transport") : null;
+    const suffix = transport === "udp" || transport === "tcp" ? `?transport=${transport}` : "";
+    return (includeAddress ? url.protocol + "//" + url.host : ice ? url.protocol : "[endpoint]") + suffix;
+  } catch { return "[redacted URL]"; }
+}
 
 function safeText(value: string): string {
   return value
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, "[redacted private key]")
     .replace(/\bv=0\r?\n[\s\S]*/g, "[redacted SDP]")
+    .replace(/(?:a=)?candidate:[^\r\n]+/gi, "[redacted ICE candidate]")
     .replace(/\b(?:set-cookie|cookie|authorization)\s*:[^\r\n]*/gi, "[redacted credential header]")
     .replace(/\b(?:Bearer|Basic)\s+[^\s,;"']+/gi, "[redacted authorization]")
-    .replace(/piik-client-v\d+\.[A-Za-z0-9_-]+/g, "[redacted Client capability]")
+    .replace(/piik-(?:client-v\d+|channel-rooms)\.[A-Za-z0-9_-]+/g, "[redacted App capability]")
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[redacted token]")
-    .replace(/\b(?:[a-z]*token|[a-z]*grant|password|passwd|secret|authorization|cookie|ice-pwd)["']?\s*[=:]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "[redacted credential]")
-    .replace(/(?:https?|wss?):\/\/[^\s<>"')]+/gi, (text) => {
-      try {
-        const url = new URL(text);
-        url.username = url.password = url.search = url.hash = "";
-        return url.toString();
-      } catch { return "[redacted URL]"; }
-    })
-    .replace(/data:[^\s]+/gi, "[redacted data URL]");
+    .replace(networkURL, text => endpointURL(text, true))
+    .replace(/\b(?:[a-z]*token|[a-z]*grant|password|passwd|secret|authorization|cookie|ice-pwd|ice-ufrag|credential)["']?\s*[=:]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "[redacted credential]")
+    .replace(/(?:blob|data|file):[^\s<>"')]+/gi, "[redacted resource]");
 }
 
 function sanitize(value: unknown): { value: DebugValue; truncated: boolean } {
-  let remaining = 32_768, nodes = 0, truncated = false;
+  let remaining = MAX_BYTES, truncated = false;
   const seen = new WeakSet<object>();
-  const visit = (input: unknown, depth: number): DebugValue => {
-    if (++nodes > 2_048 || depth > 6 || remaining <= 0) {
-      truncated = true;
-      return "[truncated]";
+  const encoder = new TextEncoder();
+  const cost = (value: string) => encoder.encode(JSON.stringify(value)).length;
+  const visit = (input: unknown): DebugValue => {
+    if (typeof input !== "object" || input === null) {
+      const primitive = typeof input === "string" ? safeText(input) : typeof input === "number" ? Number.isFinite(input) ? input : null
+        : input === null || typeof input === "boolean" ? input : `[${typeof input}]`;
+      remaining -= typeof primitive === "string" ? cost(primitive) : String(primitive).length;
+      if (remaining < 0) { truncated = true; return "[truncated]"; }
+      return primitive;
     }
-    if (input === null || typeof input === "boolean") return input;
-    if (typeof input === "number") return Number.isFinite(input) ? input : null;
-    if (typeof input === "string") {
-      const text = safeText(input);
-      const length = Math.min(text.length, 8_192, remaining);
-      remaining -= length;
-      if (length < text.length) truncated = true;
-      return text.slice(0, length);
-    }
-    if (typeof input !== "object") return `[${typeof input}]`;
-    if (seen.has(input)) return "[circular]";
+    if (seen.has(input)) { remaining -= 12; return "[circular]"; }
     seen.add(input);
+    remaining -= 2;
     try {
       if (Array.isArray(input)) {
-        if (input.length > 64) truncated = true;
-        return input.slice(0, 64).map((item) => visit(item, depth + 1));
+        const values: DebugValue[] = [];
+        for (const item of input) {
+          if (--remaining <= 0) { truncated = true; break; }
+          values.push(visit(item));
+        }
+        return values;
       }
       const output: { [key: string]: DebugValue } = {};
-      const keys = Object.keys(input);
-      if (keys.length > 128) truncated = true;
-      for (const key of keys.slice(0, 128)) {
-        // Codec fmtp parameters are not an SDP description or credential.
-        if ((key !== "sdpFmtpLine" && secretKey.test(key)) || /^(?:data|payload|body|__proto__|constructor)$/i.test(key)) continue;
-        const name = safeText(key).slice(0, 128);
-        remaining -= name.length;
-        try { output[name] = visit((input as Record<string, unknown>)[key], depth + 1); }
+      for (const key of Object.keys(input)) {
+        const field = key.replace(/[-_]/g, "");
+        if (key === "__proto__" || privateField.test(field) && !(/^has[A-Z]/.test(key) && typeof (input as Record<string, unknown>)[key] === "boolean")) continue;
+        const name = safeText(key);
+        remaining -= cost(name) + 2;
+        if (remaining <= 0) { truncated = true; break; }
+        try {
+          const value = (input as Record<string, unknown>)[key];
+          if (contentField.test(field) && (typeof value === "string" || ArrayBuffer.isView(value) || value instanceof ArrayBuffer
+            || Array.isArray(value) && value.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255))) continue;
+          output[name] = visit(value);
+        }
         catch { output[name] = "[unavailable]"; truncated = true; }
       }
       return output;
     } catch { truncated = true; return { unavailable: true }; }
+    finally { seen.delete(input); }
   };
-  return { value: visit(value, 0), truncated };
+  return { value: visit(value), truncated };
 }
 
-function errorDetails(error: unknown, depth = 0): object {
-  if (depth > 3) return { cause: "[truncated]" };
+function errorDetails(error: unknown, operation = true, seen = new WeakSet<object>()): object {
   try {
-    if (error instanceof Error || (typeof DOMException !== "undefined" && error instanceof DOMException)) {
-      return { name: error.name, message: error.message, stack: error.stack,
-        ...("cause" in error ? { cause: errorDetails(error.cause, depth + 1) } : {}) };
-    }
-    return { message: typeof error === "string" ? error : "Non-Error rejection", value: error };
-  } catch { return { message: "Error details unavailable" }; }
-}
-
-const nativeErrors = [TypeError, RangeError, ReferenceError, SyntaxError, URIError, EvalError, AggregateError];
-
-function errorCategory(error: unknown, operation: boolean): object {
-  try {
-    if (typeof DOMException !== "undefined" && error instanceof DOMException) {
-      const { name, code } = error;
-      return { name: /^[A-Z][a-zA-Z]{0,58}Error$/.test(name) ? name : "DOMException", ...(Number.isInteger(code) ? { code } : {}) };
-    }
-    if (typeof error === "object" && error !== null) {
-      // Piik operations reject with Error(protocolCode). A window rejection can carry arbitrary content.
-      const code = "code" in error ? error.code : operation && error instanceof Error ? error.message : undefined;
-      const name = error instanceof Error ? nativeErrors.find(type => error instanceof type)?.name ?? "Error" : "object";
-      if (typeof code === "string" && code.length <= 64 && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(code)) return { name, code };
-      return { name };
-    }
-  } catch { /* A rejection can carry any JavaScript value. */ }
-  return { name: error === null ? "null" : typeof error };
+    if (typeof error === "string" && operation) return { name: "string", message: error };
+    if (!error || typeof error !== "object") return { name: error === null ? "null" : typeof error };
+    if (seen.has(error)) return { cause: "[circular]" };
+    seen.add(error);
+    const nativeError = error instanceof Error || error instanceof DOMException;
+    const stack = nativeError ? scriptFrames(error.stack) : [];
+    const name = error instanceof DOMException ? error.name : error instanceof Error
+      ? [TypeError, RangeError, ReferenceError, SyntaxError, URIError, EvalError, AggregateError].find(type => error instanceof type)?.name ?? "Error" : "object";
+    const code = "code" in error ? error.code : nativeError && operation ? error.message : undefined;
+    const safeCode = typeof code === "number" || typeof code === "string" && /^(?:[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z][A-Z0-9_]+)$/.test(code);
+    return { name, ...(safeCode && { code }),
+      ...("errno" in error && (typeof error.errno === "number" || typeof error.errno === "string" && /^[A-Z0-9_]+$/.test(error.errno)) && { errno: error.errno }),
+      ...(nativeError && operation && (!safeCode || error.message !== code) && { message: error.message }),
+      ...(stack.length && { stack }),
+      ...(nativeError && "cause" in error && { cause: errorDetails(error.cause, operation, seen) }) };
+  } catch { return { name: "unavailable" }; }
 }
 
 function record(scope: string, event: string, details: DebugDetails, history: boolean): void {
@@ -192,7 +195,7 @@ export function debugSample(scope: string, event: string, details: () => DebugDe
 }
 
 export function debugError(scope: string, event: string, error: unknown, details: DebugDetails = {}): void {
-  debugEvent(scope, event, { ...details, error: browserDebugProbes ? errorDetails(error) : errorCategory(error, scope !== "window") });
+  debugEvent(scope, event, { ...details, error: errorDetails(error, scope !== "window") });
 }
 
 export function debugOperation(scope: string, event: string, details: DebugDetails = {}):
@@ -222,19 +225,31 @@ export function registerDebugCollector(name: string, collect: DebugCollector): (
   return () => { exportCollectors.delete(entry); };
 }
 
-let exporting: Promise<string> | null = null;
-/** One report at a time: a second request made meanwhile receives the first. */
-export function exportBrowserDebug(): Promise<string> {
-  return exporting ??= makeReport().finally(() => { exporting = null; });
+type ExportOptions = { includeNetworkAddresses?: boolean };
+let exporting: ReturnType<typeof makeReport> | null = null;
+
+export async function exportBrowserDebug({ includeNetworkAddresses = false }: ExportOptions = {}): Promise<string> {
+  const collection = exporting ??= makeReport().finally(() => { exporting = null; });
+  const report = await collection;
+  return JSON.stringify({ ...report, includeNetworkAddresses }, function(key, value) {
+    if (includeNetworkAddresses) return value;
+    if (key.toLowerCase() === "url" && typeof value === "string" && /^(?:stun|turn)s?:/i.test(value)) return endpointURL(value, false);
+    if (key.toLowerCase() === "urls" && Array.isArray(value) && value.every(url => typeof url === "string"))
+      return value.filter(url => /^(?:stun|turn)s?:/i.test(url)).map(url => endpointURL(url, false));
+    if (key.toLowerCase() === "host" && typeof value === "string" && typeof this.port !== "number" && !/^(?:https?|wss?|stuns?|turns?):/i.test(value)) return value;
+    if (endpointField.test(key) && (typeof value === "string" || typeof value === "number" && /port$/i.test(key))) return undefined;
+    if (typeof value === "string") return value.replace(networkURL, "[endpoint]");
+    return value;
+  }, 2);
 }
 
-async function makeReport(): Promise<string> {
+async function makeReport() {
   const state: BrowserDebugEvent[] = collecting = [];
   try { return await writeReport(state); }
   finally { collecting = null; }
 }
 
-async function writeReport(state: BrowserDebugEvent[]): Promise<string> {
+async function writeReport(state: BrowserDebugEvent[]) {
   const buildEnvironment = (import.meta as ImportMeta & { env?: Record<string, string> }).env;
   const collectorErrors: object[] = [];
   let environment: object = {};
@@ -247,28 +262,32 @@ async function writeReport(state: BrowserDebugEvent[]): Promise<string> {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const userAgentData = await Promise.race([
-          nav.userAgentData.getHighEntropyValues(["fullVersionList", "platformVersion", "architecture"]),
+          nav.userAgentData.getHighEntropyValues(["fullVersionList", "platformVersion", "architecture", "model"]),
           new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Browser version collection timed out")), 1_000); }),
         ]);
         environment = { ...environment, userAgentData };
       } finally { clearTimeout(timer); }
     }
   } catch (error) { collectorErrors.push({ collector: "environment", error: errorDetails(error) }); }
-  await Promise.all([...exportCollectors].map(async ({ name, collect }) => {
+  const collectors = [...exportCollectors];
+  const retiredCollectors: string[] = [];
+  await Promise.all(collectors.map(async entry => {
+    const { name, collect } = entry;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
         Promise.resolve().then(() => collect(() => timer !== undefined && collecting === state)),
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Diagnostic snapshot timed out")), 1_000); }),
       ]);
+      if (!exportCollectors.has(entry)) retiredCollectors.push(name);
     } catch (error) { collectorErrors.push({ collector: name, error: errorDetails(error) }); }
     finally { clearTimeout(timer); timer = undefined; }
   }));
   const history = snapshot();
-  for (const record of history) {
+  for (const record of state) {
     if (record.event === "collector-failed") collectorErrors.push({ at: record.at, ...record.details });
   }
-  return JSON.stringify({
+  return {
     capturedAt: new Date().toISOString(), startedAt,
     build: { version: buildEnvironment?.VITE_PIIK_VERSION ?? "development",
       revision: buildEnvironment?.VITE_PIIK_REVISION ?? "development" },
@@ -280,11 +299,13 @@ async function writeReport(state: BrowserDebugEvent[]): Promise<string> {
       firstAt: history[0]?.at ?? null, lastAt: history.at(-1)?.at ?? null },
     partial: evictedEvents > 0 || truncatedEvents > 0 || state.some(record => record.truncated) || collectorErrors.length > 0,
     collectorErrors: sanitize(collectorErrors).value,
+    collectors: { registered: collectors.map(entry => entry.name),
+      absent: retiredCollectors.map(collector => ({ collector, reason: "owner_retired_during_collection" })) },
     probes: browserDebugProbes,
     // What the live owners said of themselves while this report was made.
     state: structuredClone(state),
     events: history,
-  }, null, 2);
+  };
 }
 
 interface LongAnimationFrame extends PerformanceEntry {
@@ -329,18 +350,29 @@ function observeFrameGaps(): () => void {
 }
 
 // Browser ErrorEvent supplies the script location. Stack text can contain URLs from a media failure.
-function scriptLocation(event: ErrorEvent): object {
-  if (!event.filename || !(event.lineno > 0)) return {};
-  const entry = document.querySelector<HTMLScriptElement>('script[type="module"][src]');
-  if (!entry) return {};
+function scriptLocation(filename: string, line: number, column: number): { asset: string; line: number; column: number } | undefined {
+  if (!filename || !(line > 0)) return;
+  const entry = typeof document !== "undefined" && document.querySelector?.<HTMLScriptElement>('script[type="module"][src]');
+  if (!entry) return;
   try {
-    const script = new URL(event.filename);
+    const script = new URL(filename);
     const directory = new URL(".", entry.src);
-    if (script.origin !== window.location.origin || new URL(".", script).href !== directory.href) return {};
+    if (script.origin !== window.location.origin || new URL(".", script).href !== directory.href) return;
     const asset = script.pathname.slice(directory.pathname.length);
-    if (!/^[\w.-]{1,128}\.js$/.test(asset) && script.href !== entry.src) return {};
-    return { asset, line: event.lineno, column: event.colno };
-  } catch { return {}; }
+    if (!/^[\w.-]+\.js$/.test(asset) && script.href !== entry.src) return;
+    return { asset, line, column };
+  } catch { return; }
+}
+
+function scriptFrames(stack?: string) {
+  const frames = [];
+  for (const line of stack?.split("\n") ?? []) {
+    const match = /(?:^\s*at\s+(?:.*?\()?|^.*?@)(https?:\/\/[^\s()]+):(\d+):(\d+)\)?\s*$/.exec(line);
+    if (!match) continue;
+    const frame = scriptLocation(match[1], Number(match[2]), Number(match[3]));
+    if (frame) frames.push(frame);
+  }
+  return frames;
 }
 
 /**
@@ -358,7 +390,7 @@ export function installBrowserDebug(): () => void {
     export: exportBrowserDebug,
   };
   const reportError = (event: ErrorEvent) => debugError("window", "error",
-    event.error ?? (browserDebugProbes ? event.message : null), scriptLocation(event));
+    event.error ?? (browserDebugProbes ? event.message : null), scriptLocation(event.filename, event.lineno, event.colno));
   const reportRejection = (event: PromiseRejectionEvent) => debugError("window", "unhandled-rejection", event.reason);
   window.addEventListener("error", reportError);
   window.addEventListener("unhandledrejection", reportRejection);
@@ -382,7 +414,7 @@ declare global {
     __PIIK_DEBUG__?: {
       events: () => readonly BrowserDebugEvent[];
       clear: () => void;
-      export: () => Promise<string>;
+      export: (options?: ExportOptions) => Promise<string>;
     };
   }
 }

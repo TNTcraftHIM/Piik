@@ -1,7 +1,7 @@
 //! Bounded App diagnostics, with a small desktop session history. A report can always be made: it
 //! holds what each pair last said of itself, which is the state of the connections, and the
 //! recent history, which the App records from its start once it calls [`install`]. Both carry
-//! reviewed technical facts, never addresses, input content or SDK dumps. Active probes that cost
+//! reviewed technical facts without credentials or content; export controls network addresses. Active probes that cost
 //! work of their own run only when a developer asks for them ([`probes`]).
 use anyhow::{anyhow, Result};
 use log::{LevelFilter, Log, Metadata, Record};
@@ -15,6 +15,51 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
+
+mod report;
+pub use report::{project_report, ExportOptions};
+use report::technical_text;
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeEnvironment {
+    pub os_version: Option<String>,
+    pub device_manufacturer: Option<String>,
+    pub device_model: Option<String>,
+    pub api_level: Option<u32>,
+    pub abi: Option<String>,
+    pub kernel_release: Option<String>,
+    pub available_parallelism: Option<usize>,
+}
+
+impl RuntimeEnvironment {
+    fn at_export(mut self) -> Self {
+        self.available_parallelism = std::thread::available_parallelism().ok().map(|count| count.get());
+        #[cfg(windows)]
+        if self.os_version.is_none() {
+            let version = windows_version::OsVersion::current();
+            if version.major != 0 {
+                self.os_version = Some(format!("{}.{}.{}", version.major, version.minor, version.build));
+            }
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.kernel_release.is_none() {
+            let mut info = std::mem::MaybeUninit::<libc::utsname>::uninit();
+            // uname initializes the structure on success, including a NUL-terminated release.
+            if unsafe { libc::uname(info.as_mut_ptr()) } == 0 {
+                let info = unsafe { info.assume_init() };
+                self.kernel_release = unsafe { std::ffi::CStr::from_ptr(info.release.as_ptr()) }
+                    .to_str().ok().filter(|release| !release.is_empty()).map(str::to_owned);
+            }
+        }
+        self
+    }
+}
+
+pub fn set_runtime_environment(environment: RuntimeEnvironment) {
+    RECORDER.0.lock().unwrap().environment = Some(environment);
+}
+
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 #[cfg(all(feature = "capture", target_os = "android"))]
@@ -170,6 +215,10 @@ pub(crate) fn rtc_pair(pair: Uuid, event: RtcPairEvent) {
     RECORDER.rtc_pair(pair, event);
 }
 
+pub(crate) fn encoded_output_failure(pair: Uuid, output: Uuid, error: &anyhow::Error) -> serde_json::Value {
+    serde_json::json!({"event": "encoded_output_failed", "pairId": pair, "pair": pair_alias(pair), "output": output, "error": format!("{error:#}")})
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct VideoAdmission {
     pub pair: Uuid,
@@ -307,13 +356,20 @@ pub fn install() -> Result<()> {
     INSTALLED
         .get_or_init(|| {
             log::set_logger(&RECORDER)?;
-            log::set_max_level(LevelFilter::Warn);
+            log::set_max_level(LevelFilter::Info);
             Ok(())
         })
         .as_ref()
         .map_err(|error| anyhow!("App diagnostics could not start: {error}"))?;
     let mut state = RECORDER.0.lock().unwrap();
     state.buffer.get_or_insert_with(Buffer::new);
+    Ok(())
+}
+
+/// CLI entry points keep their terminal output through the same recorder.
+pub fn install_console() -> Result<()> {
+    install()?;
+    RECORDER.0.lock().unwrap().console_echo = true;
     Ok(())
 }
 
@@ -329,10 +385,13 @@ struct Event {
     at_ms: u64,
     elapsed_ms: u64,
     level: &'static str,
-    target: &'static str,
+    target: String,
+    module: Option<String>,
+    file: Option<String>,
+    line: Option<u32>,
     message: Box<str>,
 }
-/// A bounded tail of reviewed facts, independent of frame samples and free-form logs.
+/// A bounded tail of lifecycle facts and recorded failures for the next start.
 const SESSION_EVENTS: usize = 128;
 
 #[derive(Clone, Serialize)]
@@ -346,6 +405,17 @@ impl SessionEvent {
     pub fn is_webview_exit(&self) -> bool {
         self.detail["event"] == "webview_process_exited"
     }
+    pub fn is_failure(&self) -> bool {
+        matches!(self.detail["level"].as_str(), Some("WARN" | "ERROR"))
+    }
+    pub fn message_truncated(&self) -> bool { self.detail["truncated"] == true }
+}
+
+/// Both session limits retain the existing view-loss fact and the latest failure.
+pub fn session_tail_removal_index(events: &[SessionEvent]) -> Option<usize> {
+    let view = events.iter().position(SessionEvent::is_webview_exit);
+    let failure = events.iter().rposition(SessionEvent::is_failure);
+    (0..events.len()).find(|index| Some(*index) != view && Some(*index) != failure)
 }
 
 pub fn session_tail(after: u64) -> Option<Vec<SessionEvent>> {
@@ -381,8 +451,8 @@ impl Buffer {
     }
     fn note_session(&mut self, detail: serde_json::Value) {
         if self.session.len() == SESSION_EVENTS {
-            // Keep one observed view loss for export after a clean App shutdown.
-            let oldest = usize::from(self.session[0].is_webview_exit());
+            let oldest = session_tail_removal_index(self.session.make_contiguous())
+                .expect("the bounded session tail has unprotected events");
             self.session.remove(oldest);
         }
         self.session.push_back(SessionEvent { sequence: self.sequence + 1, at_ms: now_ms(), detail });
@@ -395,19 +465,34 @@ impl Buffer {
         self.video_samples.push_back((now_ms(), sample));
     }
 
-    fn push(&mut self, record: &Record<'_>, target: &'static str) {
+    fn push(&mut self, record: &Record<'_>, target: &str) {
         let mut text = LimitedText::default();
         let _ = write!(text, "{}", record.args());
         let mut clean = LimitedText::default();
         let _ = clean.write_str(&technical_text(&text.text));
         self.truncated += u64::from(text.truncated || clean.truncated);
+        if record.level() <= log::Level::Warn {
+            let detail = serde_json::json!({
+                "component":target,"level":record.level().as_str(),"module":record.module_path(),
+                "file":record.file().and_then(|name| std::path::Path::new(name).file_name()?.to_str()),"line":record.line(),
+                "message":&clean.text,"truncated":text.truncated || clean.truncated
+            });
+            let upcoming = self.sequence + 1;
+            if let Some(current) = self.session.back_mut().filter(|event| event.sequence == upcoming) {
+                let serde_json::Value::Object(fields) = detail else { unreachable!() };
+                current.detail.as_object_mut().expect("session facts are objects").extend(fields);
+            } else { self.note_session(detail); }
+        }
         self.sequence += 1;
         let event = Event {
             sequence: self.sequence,
             at_ms: now_ms(),
             elapsed_ms: self.started.elapsed().as_millis() as u64,
             level: record.level().as_str(),
-            target,
+            target: target.into(),
+            module: record.module_path().map(str::to_owned),
+            file: record.file().and_then(|name| std::path::Path::new(name).file_name()?.to_str()).map(str::to_owned),
+            line: record.line(),
             message: clean.text.into_boxed_str(),
         };
         self.bytes += event_bytes(&event);
@@ -419,7 +504,8 @@ impl Buffer {
     }
 }
 fn event_bytes(event: &Event) -> usize {
-    std::mem::size_of::<Event>() + event.message.len()
+    std::mem::size_of::<Event>() + event.message.len() + event.target.len()
+        + event.module.as_ref().map_or(0, String::len) + event.file.as_ref().map_or(0, String::len)
 }
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -427,15 +513,14 @@ fn now_ms() -> u64 {
         .unwrap_or_default()
         .as_millis() as u64
 }
-fn target(value: &str) -> Option<&'static str> {
-    match value {
-        "piik.app" => Some("piik.app"),
-        "piik.input" => Some("piik.input"),
-        "piik.capture" => Some("piik.capture"),
-        "piik.encoder" => Some("piik.encoder"),
-        "piik.rtc" => Some("piik.rtc"),
-        _ => None,
-    }
+fn own_target(value: &str) -> bool { value == "piik" || value.starts_with("piik.") || value.starts_with("piik_") }
+fn target(value: &str) -> Option<&str> {
+    let dependency = value.split("::").next().unwrap_or(value);
+    (own_target(value) || matches!(dependency, "str0m" | "is" | "dimpl" | "rtc_turn" | "rtc_stun" | "rtc_crypto" | "netwatch" | "portmapper" | "noq_udp" | "rustls" | "tungstenite" | "tokio_tungstenite" | "reqwest" | "hyper"))
+        .then_some(value)
+}
+fn enabled_target(value: &str, level: log::Level) -> bool {
+    target(value).is_some() && level <= if own_target(value) { log::Level::Info } else { log::Level::Warn }
 }
 /// The last fact of each stage for each pair this process has known, newest pairs kept. It is
 /// the answer to "how does this connection stand, and how did it get there": whether a
@@ -476,7 +561,9 @@ impl Pairs {
 
 struct RecorderState {
     buffer: Option<Buffer>,
+    console_echo: bool,
     pairs: Pairs,
+    environment: Option<RuntimeEnvironment>,
     #[cfg(all(feature = "capture", windows))]
     captures: capture_frames::Captures,
 }
@@ -488,6 +575,10 @@ impl Recorder {
         let buffer = state.buffer.as_ref();
         Snapshot {
             previous_session: None,
+            page_report: None,
+            collector_errors: Vec::new(),
+            app_state: None,
+            environment: state.environment.clone(),
             #[cfg(all(feature = "capture", windows))]
             capture_sources: state.captures.samples(),
             started_at_ms: buffer.map(|buffer| buffer.started_at_ms),
@@ -505,7 +596,9 @@ impl Recorder {
     const fn new() -> Self {
         Self(Mutex::new(RecorderState {
             buffer: None,
+            console_echo: false,
             pairs: Pairs::new(),
+            environment: None,
             #[cfg(all(feature = "capture", windows))]
             captures: capture_frames::Captures::new(),
         }))
@@ -521,7 +614,7 @@ impl Recorder {
         };
         // Fields are reviewed values, never an upstream error string, address, SDP or
         // preparation key.
-        let fact = serde_json::json!({"pair": pair_alias(pair), "event": event});
+        let fact = serde_json::json!({"pairId": pair, "pair": pair_alias(pair), "event": event});
         let message = fact.to_string();
         buffer.note_session(fact);
         buffer.push(
@@ -558,8 +651,7 @@ impl Recorder {
 }
 impl Log for Recorder {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        target(metadata.target()).is_some()
-            && metadata.level() <= log::Level::Warn
+        enabled_target(metadata.target(), metadata.level())
             && self.0.lock().unwrap().buffer.is_some()
     }
     fn log(&self, record: &Record<'_>) {
@@ -567,15 +659,23 @@ impl Log for Recorder {
         let Some(target) = target(record.target()) else {
             return;
         };
-        if record.level() > log::Level::Warn {
+        if !enabled_target(target, record.level()) {
             return;
         }
-        if let Some(buffer) = self.0.lock().unwrap().buffer.as_mut() {
-            let file = record.file_static().and_then(|name| std::path::Path::new(name).file_name()?.to_str());
-            buffer.note_session(serde_json::json!({
-                "component": target, "level": record.level().as_str(), "file": file, "line": record.line()
-            }));
-            buffer.push(record, target);
+        let echo = {
+            let mut state = self.0.lock().unwrap();
+            let console = state.console_echo;
+            state.buffer.as_mut().and_then(|buffer| {
+                let file = record.file_static().and_then(|name| std::path::Path::new(name).file_name()?.to_str());
+                buffer.note_session(serde_json::json!({
+                    "component": target, "level": record.level().as_str(), "file": file, "line": record.line()
+                }));
+                buffer.push(record, target);
+                if console { buffer.events.back().map(|event| event.message.clone()) } else { None }
+            })
+        };
+        if let Some(message) = echo {
+            let _ = writeln!(std::io::stderr().lock(), "{message}");
         }
     }
     fn flush(&self) {}
@@ -596,45 +696,12 @@ impl fmt::Write for LimitedText {
         Ok(())
     }
 }
-fn technical_text(text: &str) -> String {
-    // Technical error chains can include an upstream URL or credential suffix.
-    // Do not retain that detail, and never accept an SDP/candidate dump.
-    let lower = text.to_ascii_lowercase();
-    let private = [
-        "v=0",
-        "candidate:",
-        "a=ice-",
-        "password",
-        "passwd",
-        "token",
-        "secret",
-        "credential",
-        "authorization",
-        "cookie",
-        "ufrag",
-        "bearer",
-        "sdp",
-    ]
-    .into_iter()
-    .filter_map(|key| lower.find(key))
-    .min();
-    let (text, omitted) = private.map_or((text, false), |at| (&text[..at], true));
-    let mut result = String::new();
-    for word in text.split_inclusive(char::is_whitespace) {
-        if word.contains("://") || word.starts_with("stun:") || word.starts_with("turn:") {
-            result.push_str("[URL omitted] ");
-        } else {
-            result.push_str(word);
-        }
-    }
-    if omitted {
-        result.push_str("[private detail omitted]");
-    }
-    result
-}
-
 pub struct Snapshot {
-    previous_session: Option<Vec<u8>>,
+    previous_session: Option<serde_json::Value>,
+    page_report: Option<serde_json::Value>,
+    collector_errors: Vec<serde_json::Value>,
+    app_state: Option<serde_json::Value>,
+    environment: Option<RuntimeEnvironment>,
     #[cfg(all(feature = "capture", windows))]
     capture_sources: Vec<capture_frames::Sample>,
     started_at_ms: Option<u64>,
@@ -647,76 +714,71 @@ pub struct Snapshot {
 }
 impl Snapshot {
     pub fn with_previous_session(mut self, previous: Option<Vec<u8>>) -> Self {
-        self.previous_session = previous;
+        self.previous_session = previous.and_then(|bytes| match serde_json::from_slice(&bytes) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.collector_errors.push(serde_json::json!({
+                    "collector":"previous-session", "reason":"invalid_json", "error":error.to_string()
+                }));
+                None
+            }
+        });
         self
     }
+    pub fn with_page_report(mut self, page: serde_json::Value) -> Self { self.page_report = Some(page); self }
+    pub fn with_app_state(mut self, state: serde_json::Value) -> Self { self.app_state = Some(state); self }
+    pub fn with_collector_error(mut self, collector: &str, reason: &str) -> Self {
+        self.collector_errors.push(serde_json::json!({"collector":collector,"reason":reason}));
+        self
+    }
+    pub fn partial(&self) -> bool {
+        self.evicted > 0 || self.truncated > 0 || !self.collector_errors.is_empty()
+            || self.previous_session.as_ref().is_some_and(|v| v["partial"] == true)
+            || self.page_report.as_ref().is_some_and(|v| v["partial"] == true)
+            || self.app_state.as_ref().is_some_and(|v| v["partial"] == true)
+    }
 
-    /// Snapshot owns bounded data; compression/download never holds the logger.
-    pub fn write_archive(
-        self,
-        output: impl Write,
-        version: &str,
-        revision: &str,
-        package_target: &str,
-        page_report: Option<&[u8]>,
-    ) -> Result<()> {
-        let mut zip = ZipWriter::new_stream(output);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-        zip.start_file("metadata.json", options)?;
-        serde_json::to_writer(
-            &mut zip,
-            &serde_json::json!({
-                "version":version,"revision":revision,"packageTarget":package_target,
-                "os":std::env::consts::OS,"arch":std::env::consts::ARCH,
-                "probes":probes(),"pairs":self.pairs.len(),
-                "startedAtMs":self.started_at_ms,"exportedAtMs":now_ms(),
-                "maxRecords":MAX_RECORDS,"maxBytes":MAX_BYTES,"maxRecordBytes":MAX_RECORD_BYTES,
-                "retainedRecords":self.events.len(),"retainedBytes":self.retained_bytes,
-                "evicted":self.evicted,"truncated":self.truncated,
-            }),
-        )?;
-        #[cfg(all(feature = "capture", windows))]
-        if !self.capture_sources.is_empty() {
-            zip.start_file("capture-frames.json", options)?;
-            serde_json::to_writer(&mut zip, &self.capture_sources)?;
-        }
-        // The state of the connections: for each pair, by the alias both sides' reports share,
-        // the last fact of each stage.
-        zip.start_file("connections.json", options)?;
-        serde_json::to_writer(
-            &mut zip,
-            &self
-                .pairs
-                .iter()
-                .map(|(pair, facts)| serde_json::json!({"pair": pair_alias(*pair), "facts": facts}))
-                .collect::<Vec<_>>(),
-        )?;
+    /// All sections share one projection; the recorder lock is already released.
+    pub fn write_archive(self, output: impl Write, version: &str, revision: &str,
+        package_target: &str, options: ExportOptions) -> Result<()> {
+        use serde_json::{json, Map, Value};
+        let partial = self.partial();
+        let mut sections = Map::new();
+        sections.insert("metadata.json".into(), json!({
+            "version":version,"revision":revision,"packageTarget":package_target,
+            "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtimeEnvironment":self.environment.unwrap_or_default().at_export(),
+            "probes":probes(),"pairs":self.pairs.len(),"includeNetworkAddresses":options.include_network_addresses,
+            "startedAtMs":self.started_at_ms,"exportedAtMs":now_ms(),
+            "maxRecords":MAX_RECORDS,"maxBytes":MAX_BYTES,"maxRecordBytes":MAX_RECORD_BYTES,
+            "retainedRecords":self.events.len(),"retainedBytes":self.retained_bytes,
+            "firstRecordAtMs":self.events.first().map(|event|event.at_ms),"lastRecordAtMs":self.events.last().map(|event|event.at_ms),
+            "evicted":self.evicted,"truncated":self.truncated,"partial":partial,"collectorErrors":self.collector_errors
+        }));
+        sections.insert("connections.json".into(), json!(self.pairs.iter().map(|(pair, facts)|
+            json!({"pairId":pair,"pair":pair_alias(*pair),"facts":facts})).collect::<Vec<_>>()));
+        sections.insert("events.ndjson".into(), serde_json::to_value(self.events)?);
         if !self.video_samples.is_empty() {
-            zip.start_file("video-admission.ndjson", options)?;
-            for (at_ms, sample) in self.video_samples {
-                serde_json::to_writer(&mut zip, &serde_json::json!({
-                    "pair": pair_alias(sample.pair),
-                    "output": sample.output,
-                    "rid": technical_text(sample.rid.as_deref().unwrap_or("")),
-                    "at_ms": at_ms,
-                    "output_elapsed_ms": sample.output_elapsed_ms,
-                    "admitted_video_aus": sample.admitted_video_aus,
-                }))?;
-                zip.write_all(b"\n")?;
-            }
+            sections.insert("video-admission.ndjson".into(), json!(self.video_samples.into_iter().map(|(at_ms, sample)| json!({
+                "pairId":sample.pair,"pair":pair_alias(sample.pair),"output":sample.output,
+                "rid":sample.rid.as_deref().unwrap_or(""),"at_ms":at_ms,
+                "output_elapsed_ms":sample.output_elapsed_ms,"admitted_video_aus":sample.admitted_video_aus
+            })).collect::<Vec<_>>()));
         }
-        zip.start_file("events.ndjson", options)?;
-        for event in self.events {
-            serde_json::to_writer(&mut zip, &event)?;
-            zip.write_all(b"\n")?;
-        }
-        if let Some(previous) = self.previous_session {
-            zip.start_file("previous-session.json", options)?;
-            zip.write_all(&previous)?;
-        }
-        if let Some(report) = page_report {
-            zip.start_file("page-report.json", options)?;
-            zip.write_all(report)?;
+        #[cfg(all(feature = "capture", windows))]
+        if !self.capture_sources.is_empty() { sections.insert("capture-frames.json".into(), serde_json::to_value(self.capture_sources)?); }
+        if let Some(value) = self.previous_session { sections.insert("previous-session.json".into(), value); }
+        if let Some(value) = self.page_report { sections.insert("page-report.json".into(), value); }
+        if let Some(value) = self.app_state { sections.insert("app-state.json".into(), value); }
+        let projected = project_report(Value::Object(sections), options);
+        let mut zip = ZipWriter::new_stream(output);
+        let file_options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        for (name, value) in projected.as_object().expect("report sections") {
+            zip.start_file(name, file_options)?;
+            if name.ends_with(".ndjson") {
+                for record in value.as_array().expect("record array") {
+                    serde_json::to_writer(&mut zip, record)?; zip.write_all(b"\n")?;
+                }
+            } else { serde_json::to_writer(&mut zip, value)?; }
         }
         zip.finish()?;
         Ok(())
@@ -726,6 +788,56 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_tail_keeps_the_last_failure_without_persisting_long_info_messages() {
+        let recorder = Recorder::new();
+        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.log(&Record::builder().target("piik.capture").level(log::Level::Error)
+            .args(format_args!("safeErrorCause errno=5 token=session-private-value")).build());
+        for _ in 0..SESSION_EVENTS + 10 {
+            recorder.log(&Record::builder().target("piik.capture").level(log::Level::Info)
+                .args(format_args!("normal lifecycle information {}", "i".repeat(MAX_RECORD_BYTES))).build());
+        }
+        let state = recorder.0.lock().unwrap();
+        let events = &state.buffer.as_ref().unwrap().session;
+        assert_eq!(events.len(), SESSION_EVENTS);
+        let failure = events.iter().find(|event| event.is_failure()).unwrap();
+        assert!(failure.detail["message"].as_str().unwrap().contains("safeErrorCause errno=5"));
+        assert!(!failure.detail.to_string().contains("session-private-value"));
+        assert!(events.iter().filter(|event| !event.is_failure()).all(|event| event.detail.get("message").is_none()));
+    }
+
+    #[test]
+    fn cli_console_echo_keeps_the_same_error_in_the_report_and_app_silent() -> Result<()> {
+        const CHILD: &str = "PIIK_TEST_DIAGNOSTIC_CONSOLE";
+        const MESSAGE: &str = "Native CLI synthetic failure errno=5";
+        if let Ok(mode) = std::env::var(CHILD) {
+            match mode.as_str() {
+                "console" => install_console()?,
+                "silent" => install()?,
+                _ => panic!("unknown console test mode"),
+            }
+            log::error!(target: "piik.cli", "{MESSAGE}");
+            let mut bytes = Vec::new();
+            snapshot().write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions::default())?;
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+            let mut events = String::new();
+            std::io::Read::read_to_string(&mut zip.by_name("events.ndjson")?, &mut events)?;
+            assert_eq!(events.lines().filter(|line| line.contains(MESSAGE)).count(), 1);
+            return Ok(());
+        }
+        for mode in ["console", "silent"] {
+            let output = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "diagnostics::tests::cli_console_echo_keeps_the_same_error_in_the_report_and_app_silent", "--nocapture"])
+                .env(CHILD, mode)
+                .output()?;
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(String::from_utf8_lossy(&output.stderr).matches(MESSAGE).count(), usize::from(mode == "console"));
+            assert!(!String::from_utf8_lossy(&output.stdout).contains(MESSAGE));
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_pair_keeps_the_last_fact_of_each_stage_and_the_oldest_pair_gives_its_place() {
         let mut pairs = Pairs::new();
@@ -806,12 +918,21 @@ mod tests {
         rtc_pair(pair, RtcPairEvent::IceConnected);
         let mut bytes = Vec::new();
         snapshot()
-            .write_archive(&mut bytes, "test", "revision", "fixture", None)
+            .write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions::default())
             .unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let metadata: serde_json::Value =
             serde_json::from_reader(archive.by_name("metadata.json").unwrap()).unwrap();
         assert!(metadata["probes"].is_boolean());
+        let runtime = &metadata["runtimeEnvironment"];
+        assert!(runtime.is_object());
+        #[cfg(windows)]
+        assert!(runtime["osVersion"].as_str().is_some_and(|version| !version.is_empty()));
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        assert!(runtime["kernelRelease"].as_str().is_some_and(|release| !release.is_empty()));
+        if std::thread::available_parallelism().is_ok() {
+            assert!(runtime["availableParallelism"].as_u64().is_some_and(|count| count > 0));
+        }
         assert!(metadata.get("recording").is_none());
         assert!(metadata["pairs"].as_u64().unwrap() >= 1);
         let connections: serde_json::Value =
@@ -829,8 +950,7 @@ mod tests {
                 {"stage":"ice_connected"},
             ])
         );
-        // The alias is all that names the pair: its identifier is not in the report.
-        assert!(!connections.to_string().contains(&pair.to_string()));
+        assert_eq!(mine["pairId"], pair.to_string());
         assert!(archive.by_name("events.ndjson").is_ok());
     }
 
@@ -975,7 +1095,7 @@ mod tests {
         let mut bytes = Vec::new();
         recorder
             .snapshot()
-            .write_archive(&mut bytes, "test", "revision", "fixture", None)
+            .write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions::default())
             .unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let mut text = String::new();
@@ -1022,7 +1142,7 @@ mod tests {
         assert_eq!(details[8]["event"]["stage"], "preparation_finished");
         assert_eq!(
             details[9],
-            serde_json::json!({"pair":pair_alias(first),"event":{"stage":"retirement_started","reason":"projection_removed"}})
+            serde_json::json!({"pairId":first,"pair":pair_alias(first),"event":{"stage":"retirement_started","reason":"projection_removed"}})
         );
         for (record, reason) in details[10..].iter().zip([
             "send_consent_unavailable",
@@ -1033,11 +1153,11 @@ mod tests {
         ]) {
             assert_eq!(
                 *record,
-                serde_json::json!({"pair":pair_alias(first),"event":{"stage":"transport_failed","reason":reason}})
+                serde_json::json!({"pairId":first,"pair":pair_alias(first),"event":{"stage":"transport_failed","reason":reason}})
             );
         }
         for raw in [first.to_string(), second.to_string()] {
-            assert!(!text.contains(&raw));
+            assert!(text.contains(&raw));
         }
         assert!(
             !text.contains("address") && !text.contains("\"port\"") && !text.contains("secret")
@@ -1070,6 +1190,88 @@ mod tests {
     }
 
     #[test]
+    fn report_options_cover_history_live_page_and_environment_without_losing_context() {
+        let recorder = Recorder::new();
+        {
+            let mut state = recorder.0.lock().unwrap();
+            state.buffer = Some(Buffer::new());
+            state.environment = Some(RuntimeEnvironment { device_model: Some("Xiaomi 17 Ultra".into()),
+                os_version: Some("17".into()), api_level: Some(37), abi: Some("arm64-v8a".into()), ..Default::default() });
+        }
+        let pair = Uuid::new_v4();
+        recorder.rtc_pair(pair, RtcPairEvent::TransportConnected);
+        recorder.log(&Record::builder().target("piik_channel_native::room_owner").level(log::Level::Info)
+            .module_path(Some("piik_channel_native::room_owner")).file(Some("src/room_owner.rs")).line(Some(17))
+            .args(format_args!("store open schema=1 errno=0")).build());
+        recorder.log(&Record::builder().target("rtc_turn::client").level(log::Level::Warn)
+            .args(format_args!("refresh failed errno=10051")).build());
+        let previous = serde_json::json!({"events":[{"detail":{"localAddress":"192.0.2.8:4567","error":"connect to 192.0.2.8:4567 failed errno=10051"}}]});
+        let page = serde_json::json!({"partial":false,"state":{"deviceId":"origin-scoped", "sdpLineNumber":7,
+            "host":{"pending":0,"active":false}, "role":{"host":"native"},
+            "ownerKey":"private-owner-key", "inviteKey":"private-invite-key",
+            "content":{"chatText":"private-chat-text", "text":"private-message-text", "clipboard":"private-clipboard",
+                "body":"private-body", "payload":[117,118,119], "data":[120,121,122]},
+            "body":{"status":403}, "data":{"bytes":0}, "payload":96,
+            "ice":{"urls":["turn:relay.invalid:3478?transport=tcp&token=private-value"]},
+            "url":"https://relay.invalid/private?token=private-value", "cookie":"private-cookie"}});
+        for include_network_addresses in [false, true] {
+            let mut bytes = Vec::new();
+            let report = recorder.snapshot().with_previous_session(Some(previous.to_string().into_bytes()))
+                .with_page_report(page.clone())
+                .with_app_state(serde_json::json!({"pending":0,"credential":"private-credential"}));
+            let partial = report.partial();
+            report.write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions { include_network_addresses }).unwrap();
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            let metadata: serde_json::Value = serde_json::from_reader(zip.by_name("metadata.json").unwrap()).unwrap();
+            assert_eq!(metadata["runtimeEnvironment"]["deviceModel"], "Xiaomi 17 Ultra");
+            assert_eq!(metadata["includeNetworkAddresses"], include_network_addresses);
+            assert_eq!(metadata["partial"], partial);
+            let exported_page: serde_json::Value = serde_json::from_reader(zip.by_name("page-report.json").unwrap()).unwrap();
+            assert_eq!(exported_page["state"]["host"], page["state"]["host"]);
+            assert_eq!(exported_page["state"]["role"], page["state"]["role"]);
+            assert_eq!(exported_page["state"]["body"], page["state"]["body"]);
+            assert_eq!(exported_page["state"]["data"], page["state"]["data"]);
+            assert_eq!(exported_page["state"]["payload"], 96);
+            assert_eq!(exported_page["state"]["content"], serde_json::json!({}));
+            assert_eq!(exported_page["state"]["ice"]["urls"][0], if include_network_addresses {
+                "turn://relay.invalid:3478?transport=tcp"
+            } else { "turn:?transport=tcp" });
+            let mut all = String::new();
+            for name in ["connections.json", "events.ndjson", "previous-session.json", "page-report.json", "app-state.json"] {
+                std::io::Read::read_to_string(&mut zip.by_name(name).unwrap(), &mut all).unwrap();
+            }
+            for kept in ["store open schema=1 errno=0", "refresh failed errno=10051", "origin-scoped", "sdpLineNumber", "room_owner.rs"] { assert!(all.contains(kept), "lost {kept}"); }
+            assert!(all.contains(&pair.to_string()) && all.contains(&pair_alias(pair)));
+            for secret in ["private-value", "private-cookie", "private-credential", "private-owner-key", "private-invite-key",
+                "private-chat-text", "private-message-text", "private-clipboard", "private-body", "/private"] { assert!(!all.contains(secret), "retained {secret}"); }
+            assert_eq!(all.contains("192.0.2.8:4567"), include_network_addresses);
+            assert_eq!(all.contains("relay.invalid"), include_network_addresses);
+        }
+    }
+
+    #[test]
+    fn partial_uses_the_prepared_report_and_keeps_available_sections() {
+        let recorder = Recorder::new();
+        assert!(!recorder.snapshot().partial());
+        for report in [
+            recorder.snapshot().with_previous_session(Some(b"{".to_vec())),
+            recorder.snapshot().with_collector_error("previous-session", "access denied (os error 5)"),
+        ] {
+            let report = report.with_page_report(serde_json::json!({"partial":false,"state":{"pending":0}}));
+            assert!(report.partial());
+            let mut bytes = Vec::new();
+            report.write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions::default()).unwrap();
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            let metadata: serde_json::Value = serde_json::from_reader(zip.by_name("metadata.json").unwrap()).unwrap();
+            assert_eq!(metadata["partial"], true);
+            assert_eq!(metadata["collectorErrors"][0]["collector"], "previous-session");
+            assert!(zip.by_name("events.ndjson").is_ok());
+            assert!(zip.by_name("page-report.json").is_ok());
+            assert!(zip.by_name("previous-session.json").is_err());
+        }
+    }
+
+    #[test]
     fn history_bounds_targets_and_export() {
         let recorder = Recorder::new();
         let emit = |target: &str, args: fmt::Arguments<'_>| {
@@ -1082,8 +1284,8 @@ mod tests {
             );
         };
         recorder.0.lock().unwrap().buffer = Some(Buffer::new());
-        emit("piik.capture.extra", format_args!("not an accepted target"));
-        emit("str0m", format_args!("SDK body"));
+        emit("unrelated.module", format_args!("not an accepted target"));
+        recorder.log(&Record::builder().target("str0m").level(log::Level::Info).args(format_args!("packet trace not requested")).build());
         assert!(recorder
             .0
             .lock()
@@ -1107,8 +1309,15 @@ mod tests {
         }
         emit("piik.app", format_args!("App startup tunnel-start: https://synthetic-private.invalid/?invite=synthetic-invite#owner=synthetic-owner credential=synthetic-credential"));
         emit("piik.rtc", format_args!("UDP send failures: match_order=[selected,other,unknown] ipv4=count:2000 last_os_error:10051"));
+        let output = Uuid::new_v4();
+        let rejected = encoded_output_failure(Uuid::new_v4(), output, &anyhow!("encoded codec no longer negotiated"));
+        emit("piik.rtc", format_args!("{rejected}"));
+        emit("piik.rtc", format_args!("{}", serde_json::json!({"localAddress":"192.0.2.7:4567"})));
+        let unknown = encoded_output_failure(Uuid::new_v4(), output,
+            &anyhow!("unclassified source 192.0.2.7:4567 https://private.invalid cookie=private-cookie"));
+        emit("piik.rtc", format_args!("{unknown}"));
         emit(
-            "str0m",
+            "unrelated.module",
             format_args!("synthetic-chat-body synthetic-source-title"),
         );
         let state = recorder.0.lock().unwrap();
@@ -1120,13 +1329,13 @@ mod tests {
             .all(|e| e.message.len() <= MAX_RECORD_BYTES));
         assert_eq!(
             technical_text("codec failed: https://private.invalid/#key token=private"),
-            "codec failed: [URL omitted] [private detail omitted]"
+            "codec failed: https://private.invalid/ [redacted credential]"
         );
         drop(state);
         let mut bytes = Vec::new();
         recorder
             .snapshot()
-            .write_archive(&mut bytes, "test", "revision", "fixture", None)
+            .write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions::default())
             .unwrap();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         // The build, the connections' state and the history.
@@ -1145,7 +1354,10 @@ mod tests {
                 && events.contains("UDP send failures")
                 && events.contains("10051")
         );
-        assert!(events.contains("[URL omitted]"));
+        assert!(events.contains("encoded_output_failed") && events.contains("encoded codec no longer negotiated"));
+        assert!(events.contains(&output.to_string()));
+        assert!(!events.contains("192.0.2.7") && !events.contains("private-cookie"));
+        assert!(events.contains("[endpoint]"));
         for marker in [
             "synthetic-private",
             "synthetic-invite",

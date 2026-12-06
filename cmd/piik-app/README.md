@@ -178,11 +178,10 @@ For a codec-specific failure, use the [Windows H264 checks](../../docs/guide/tro
 
 ### Diagnostics
 
-Download the App report ZIP from **More options → App report** on the local
-launcher. On the affected page, download the Web report from
-**More options → Diagnostic report** before refreshing or closing it.
-
-Review private information before sharing reports from the same attempt.
+On the local launcher or the affected page, choose **More options → Diagnostic report**.
+A report from the affected page includes App records when the App responds. If it
+keeps you waiting, choose **Save page report only**. For connection problems, turn on
+**Include network addresses** in **Report options** before exporting.
 [Reporting steps](../../docs/guide/troubleshooting.md#reporting-a-problem)
 
 ## Configuration And Developer Reference

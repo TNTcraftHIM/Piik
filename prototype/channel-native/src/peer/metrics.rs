@@ -57,6 +57,7 @@ pub struct StreamCounters {
     pub age_ms: f64,
     pub bytes: u64,
     pub packets: u64,
+    pub send_bps: Option<u64>,
     pub rtt_ms: Option<f64>,
     pub loss_fraction: Option<f32>,
     pub jitter_ms: Option<f64>,

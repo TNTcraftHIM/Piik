@@ -61,7 +61,7 @@ impl Stream {
         let (outgoing, pending) = mpsc::channel(WRITE_FRAMES);
         let task = tokio::spawn(async move {
             if let Err(error) = drive(socket, pending, &handle, id).await {
-                eprintln!("Native TURN stream: {error}");
+                log::warn!("Native TURN stream: {error}");
             }
             // drive drops the receiver first. The pump notices the closed
             // queue even when no new media or timer is due on this pair.

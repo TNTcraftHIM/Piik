@@ -1735,7 +1735,7 @@ test("room interactions reuse their original acknowledgement and user identity w
 
 test.each(["unavailable", "rejected"])("%s peer construction keeps the site and conversation connected", async failure => {
   const error = new DOMException("Peer connection creation is disabled", "NotSupportedError");
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warning = vi.spyOn(browserDiagnostics, "debugError");
   RoomPeerConnection.instances = [];
   let attempts = 0;
   vi.stubGlobal("RTCPeerConnection", failure === "unavailable" ? undefined : class extends RoomPeerConnection {
@@ -1759,11 +1759,13 @@ test.each(["unavailable", "rejected"])("%s peer construction keeps the site and 
     expect(socket.readyState).toBe(ChannelSocket.OPEN);
     expect(session.getSnapshot()).toMatchObject({ connection: "connected", error: null });
     expect(socket.sent).toContainEqual({ type: "link_state", pairId: "failed", state: "failed" });
-    expect(warning).toHaveBeenCalledWith("Channel peer connection could not be created", failure === "rejected" ? error : expect.any(TypeError));
+    const report = JSON.parse(await browserDiagnostics.exportBrowserDebug());
+    expect(report.events.findLast((event: { event: string; details: { pairId?: string } }) => event.event === "peer-create-failed" && event.details.pairId === "failed")?.details)
+      .toMatchObject({ pairId: "failed", incoming: ["screen-flow"], error: { name: failure === "rejected" ? "NotSupportedError" : "TypeError" } });
     expect(RoomPeerConnection.instances).toHaveLength(failure === "rejected" ? 1 : 0);
     socket.receive({ type: "state", state });
     expect(RoomPeerConnection.instances).toHaveLength(failure === "rejected" ? 1 : 0);
-    expect(warning.mock.calls.filter(([message]) => message === "Channel peer connection could not be created"))
+    expect(warning.mock.calls.filter(([, event]) => event === "peer-create-failed"))
       .toHaveLength(failure === "rejected" ? 1 : 2);
     expect(socket.sent.filter(command => command.type === "link_state" && command.pairId === "failed"))
       .toEqual([{ type: "link_state", pairId: "failed", state: "failed" }]);
@@ -4162,7 +4164,9 @@ test("cancelling one native source picker during App admission leaves the other 
 
 test("a slow source catalog resolves for its readers and reports Native failures or a lost connection", async () => {
   const completed = vi.fn();
-  const operation = vi.spyOn(browserDiagnostics, "debugOperation").mockReturnValue(completed);
+  const original = browserDiagnostics.debugOperation;
+  const operation = vi.spyOn(browserDiagnostics, "debugOperation").mockImplementation((scope, name, details) =>
+    scope === "native" && name === "capture-targets" ? completed : original(scope, name, details));
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session } = await setup();
   const app = await startFixtureApp(session);
@@ -4194,7 +4198,7 @@ test("a slow source catalog resolves for its readers and reports Native failures
     app.close();
     await expect(disconnected).rejects.toThrow("app_disconnected");
     expect(session.getSnapshot().appConnected).toBe(false);
-    expect(operation.mock.calls).toEqual(Array(4).fill(["native", "capture-targets"]));
+    expect(operation.mock.calls.filter(([scope]) => scope === "native")).toEqual(Array(4).fill(["native", "capture-targets"]));
     expect(completed.mock.calls).toEqual([["ready"], ["native_error"], ["invalid_response"], ["app_disconnected"]]);
   } finally { session.close(); }
 });
@@ -7744,11 +7748,11 @@ test("automatic audio ceilings isolate room voice and tolerate a source sender r
     expect(pc.senders).toEqual(senders);
     expect(senders[0].replaceTrack).not.toHaveBeenCalled();
     expect(senders[1].getParameters().encodings[0].maxBitrate).toBe(192_000);
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warning = vi.spyOn(browserDiagnostics, "debugError");
     const rejected = new DOMException("Automatic audio settings rejected", "OperationError");
     vi.spyOn(senders[1], "setParameters").mockRejectedValueOnce(rejected);
     update(32_000, 96_000);
-    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("Channel audio bitrate could not be applied", { flowId: "screen" }, rejected));
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("webrtc", "audio-bitrate-failed", rejected, expect.objectContaining({ flowId: "screen" })));
     expect(senders.map(sender => sender.getParameters().encodings[0].maxBitrate)).toEqual([32_000, 192_000]);
     expect(pc.senders).toEqual(senders);
     expect(pc.close).not.toHaveBeenCalled();
@@ -7800,7 +7804,7 @@ test("authoritative sender pause retains tracks, layer choices and independent r
 test("screen audio waits for negotiated encodings and applies fresh bitrate and pause after retirement", async () => {
   RoomPeerConnection.instances = [];
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warning = vi.spyOn(browserDiagnostics, "debugError");
   const transport = new ChannelTransport({ polite: true, iceServers: [],
     send() {}, receive() {}, connected() {}, roomData() {}, failed() {} });
   const pc = RoomPeerConnection.instances[0];
@@ -9614,6 +9618,7 @@ test.each(["initial", "replacement", "proved replacement"])("an audio-first %s s
 });
 
 test.each(["ended", "removetrack"])("loss of video before its first decoded proof (%s) fails only its assigned flow", async ending => {
+  const event = vi.spyOn(browserDiagnostics, "debugEvent");
   const fixture = await screenFixture();
   const { media, session, state, pc, sent, changed } = fixture;
   const video = remoteTrack("video"), voice = remoteTrack("audio");
@@ -9643,6 +9648,8 @@ test.each(["ended", "removetrack"])("loss of video before its first decoded proo
     expect(sent.filter(command => command.type === "flow_state" && command.state === "failed")).toEqual([
       { type: "flow_state", pairId: "pair", flowId: "screen-flow", state: "failed" },
     ]);
+    expect(event).toHaveBeenCalledWith("channel", "flow-track-lost", { flowId: "screen-flow", expectedKind: "video",
+      video: { live: 0, ended: ending === "ended" ? 1 : 0 }, audio: { live: 1, ended: 0 } });
     expect(pc.close).not.toHaveBeenCalled(); expect(voice.stop).not.toHaveBeenCalled();
     expect(changed.mock.calls.at(-1)?.[0].get("sibling-voice")).toBe(sibling);
     expect(changed.mock.calls.at(-1)?.[0].has("screen")).toBe(false);
@@ -10359,7 +10366,7 @@ test("channel publications share one pool across Browser children, while Native 
   const { session, media, state, sent, pc } = await setupRoomMedia();
   const pool = channelEncodingFixture(), first = pool.source(), second = pool.source(), sound = remoteTrack("audio");
   const profile = QUALITY_PROFILES["1080p30"], disposed = vi.spyOn(BrowserEncodingPool.prototype, "dispose");
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warning = vi.spyOn(browserDiagnostics, "debugError");
   state.publications = ["first-screen", "second-screen"].map(id => ({ audience: [], id, roomId: "first", sessionId: "a", userId: "self",
     kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(profile), paused: false }));
   state.pairs[0].outgoing = state.publications.map(publication => ({ id: `${publication.id}-out`, publicationId: publication.id,
@@ -10397,7 +10404,7 @@ test("channel publications share one pool across Browser children, while Native 
     expect(pool.members).toHaveLength(3);
     expect(pool.claimed).toHaveLength(4);
     expect(pool.carriers[3].stop).toHaveBeenCalledOnce();
-    expect(warning).toHaveBeenCalledWith("Channel encoding pool unavailable for sender", { flowId: "ordinary-out" }, expect.any(DOMException));
+    expect(warning).toHaveBeenCalledWith("webrtc", "encoding-pool-attach-failed", expect.any(DOMException), expect.objectContaining({ flowId: "ordinary-out" }));
 
     const member = pool.members[0];
     await expect(member.configure()).resolves.toBe(true);
@@ -10502,7 +10509,7 @@ test("pooled carriers retain the logical source and pending offer across replace
     ["screen", { kind: "screen" as const, stream: remoteStream("first", [first]), profile }],
     ["voice", { kind: "voice" as const, stream: remoteStream("voice", [voice]), profile }],
   ]);
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warning = vi.spyOn(browserDiagnostics, "debugError");
   try {
     transport.setOutgoing(outputs);
     const [sender, audio] = pc.senders, initial = sender.track, firstMember = pool.members[0];
@@ -10850,7 +10857,7 @@ test.each([false, true])("source replacement rescales the retained video sender 
   RoomPeerConnection.instances = [];
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const failed = vi.fn(), outgoingFailed = vi.fn();
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warning = vi.spyOn(browserDiagnostics, "debugError");
   const transport = new ChannelTransport({ polite: true, iceServers: [], canReceiveVideoLayers: layered,
     send() {}, receive() {}, connected() {}, roomData() {}, failed, outgoingFailed });
   const pc = RoomPeerConnection.instances[0];
@@ -10888,7 +10895,7 @@ test.each([false, true])("source replacement rescales the retained video sender 
     vi.spyOn(sender, "setParameters").mockRejectedValueOnce(rejected);
     const video = track(3840, 2160);
     publish(video);
-    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("Channel source quality parameters could not be applied", { flowId: "screen-flow" }, rejected));
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("webrtc", "video-quality-failed", rejected, expect.objectContaining({ flowId: "screen-flow" })));
     await vi.waitFor(() => expect(binding.getTracks()).toEqual([video]));
     expect(sender.track).toBe(lastClone(video));
     expect(pc.senders).toEqual([sender]);
@@ -10905,7 +10912,7 @@ test.each(["new", "source", "audio", "ended"])("sender rejection retires only it
   const { session, media, state, sent, pc } = await setupRoomMedia();
   const oldVideo = remoteTrack("video"), video = mode === "audio" ? oldVideo : remoteTrack("video"), rejectedAudio = remoteTrack("audio");
   const kept = remoteTrack("audio"), following = remoteTrack("audio");
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warning = vi.spyOn(browserDiagnostics, "debugError");
   try {
     pc.connected(); pc.channels[0].open();
     state.publications = [
@@ -10945,8 +10952,8 @@ test.each(["new", "source", "audio", "ended"])("sender rejection retires only it
     expect(sent.filter(command => command.type === "flow_state")).toEqual(survives ? [] : [
       { type: "flow_state", flowId: "screen-output", pairId: "pair", state: "failed" },
     ]);
-    if (mode === "source" || mode === "ended") expect(warning).toHaveBeenCalledWith("Channel source replacement failed", { flowId: "screen-output" }, expect.any(DOMException));
-    else expect(warning).toHaveBeenCalledWith("Channel media sender attach failed", { flowId: "screen-output", kind: "audio" }, expect.any(DOMException));
+    if (mode === "source" || mode === "ended") expect(warning).toHaveBeenCalledWith("webrtc", "sender-replace-failed", expect.any(DOMException), expect.objectContaining({ flowId: "screen-output" }));
+    else expect(warning).toHaveBeenCalledWith("webrtc", "sender-attach-failed", expect.any(DOMException), expect.objectContaining({ flowId: "screen-output", kind: "audio" }));
     if (!survives) {
       const attempts = add.mock.calls.length;
       media.update("a", state); media.update("a", state);
@@ -11456,7 +11463,7 @@ test.each(["flow", "pair", "attach"])("cross-pair retirement permits one compani
   const { media, state, sent, pc, session } = await setupRoomMedia();
   const video = remoteTrack("video"), audio = remoteTrack("audio"), failedVideo = remoteTrack("video");
   const voices = [remoteTrack("audio"), remoteTrack("audio")];
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warning = vi.spyOn(browserDiagnostics, "debugError");
   const exchange = async (id: string, connection: RoomPeerConnection, trigger = true) => {
     const before = sent.length;
     if (trigger) connection.onnegotiationneeded?.();
@@ -11547,7 +11554,7 @@ test.each(["candidate", "audio", "source", "pending", "late", "channel", "initia
   const outputs = new Map<string, { kind: "screen" | "voice"; stream: MediaStream }>([
     ["screen", { kind: "screen", stream: screen }], ["voice", { kind: "voice", stream: audio }],
   ]);
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warning = vi.spyOn(browserDiagnostics, "debugError");
   const exchange = async (trigger = true) => {
     if (trigger) pc.onnegotiationneeded?.();
     await vi.waitFor(() => expect(sent[0].some(signal => signal.description?.type === "offer")).toBe(true));
@@ -18791,13 +18798,13 @@ test("capture stage diagnostics distinguish an unanswered picker and stop a late
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
   const starting = session.startScreen("first", fixtureAdd).catch(error => error);
   try {
-    expect(events).toEqual([{ stage: "display", outcome: "started" }]);
+    expect(events.map(({ stage, outcome }) => [stage, outcome])).toEqual([["source-selection", "started"], ["display", "started"]]);
     await session.cancelScreenSelection("first", fixtureAdd);
     expect(await starting).toMatchObject({ name: "AbortError" });
-    expect(events.map(({ stage, outcome }) => [stage, outcome])).toEqual([["display", "started"], ["display", "cancelled"]]);
+    expect(events.map(({ stage, outcome }) => [stage, outcome])).toEqual([["source-selection", "started"], ["display", "started"], ["source-selection", "cancelled"], ["display", "cancelled"]]);
     grant(source); await vi.waitFor(() => expect(video.stop).toHaveBeenCalledOnce());
     expect(codec).not.toHaveBeenCalled();
-    expect(events).toHaveLength(2);
+    expect(events).toHaveLength(4);
     expect(socket.sent.some(command => command.type === "publish")).toBe(false);
   } finally { session.close(); }
 });
@@ -18835,7 +18842,8 @@ test.each([true, false])("capture publishes after the picker answers (mixer resu
     const publish = await nextSocketCommand(socket, "publish");
     socket.receive({ type: "reply", requestId: publish.requestId, result: { type: "done" } });
     expect(await starting).toBeUndefined();
-    expect(events.at(-1)).toMatchObject({ stage: "audio-prepare", outcome: mixerResumed ? "resumed" : "fallback",
+    expect(events.at(-1)).toMatchObject({ stage: "source-selection", outcome: "selected" });
+    expect(events.findLast(event => event.stage === "audio-prepare")).toMatchObject({ stage: "audio-prepare", outcome: mixerResumed ? "resumed" : "fallback",
       details: { state: mixerResumed ? "running" : "suspended" } });
     const publication = publish.publication as { id: string };
     expect(session.getSnapshot().streams.get(publication.id)?.getAudioTracks()).toEqual(mixerResumed ? [audio] : []);
@@ -18849,7 +18857,7 @@ test.each([true, false])("capture publishes after the picker answers (mixer resu
 test.each(["remote-description", "local-answer", "room-channel", "input-channel"] as const)("rejoining after pair failure isolates %s from the live site and healthy sibling", async stage => {
   RoomPeerConnection.instances = [];
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warning = vi.spyOn(browserDiagnostics, "debugError");
   const { session, socket, peer } = await setup();
   try {
     const state = structuredClone(session.getSnapshot().state!);
@@ -18884,7 +18892,7 @@ test.each(["remote-description", "local-answer", "room-channel", "input-channel"
       const healthyInputs: import("../src/client/channel/protocol").ChannelPair["incoming"] = healthyPlan.incoming;
       healthyInputs.push({ id: "live-picture-flow", publicationId: "picture", selected: true, inputFlowId: null });
       socket.receive({ type: "state", state });
-      expect(warning).toHaveBeenCalledWith("Could not create the screen input channel", expect.any(DOMException));
+      expect(warning).toHaveBeenCalledWith("webrtc", "input-channel-create-failed", expect.any(DOMException), expect.any(Object));
       expect(socket.sent).not.toContainEqual({ type: "link_state", pairId: "healthy", state: "failed" });
       expect(healthy.close).not.toHaveBeenCalled();
       expect(session.getSnapshot().streams.get("healthy-voice")).toBe(retained);
@@ -18904,7 +18912,7 @@ test.each(["remote-description", "local-answer", "room-channel", "input-channel"
       vi.spyOn(rejoined, stage === "remote-description" ? "setRemoteDescription" : "setLocalDescription")
         .mockRejectedValueOnce(new DOMException("SDP unavailable after rejoin", "OperationError"));
       socket.receive({ type: "signal", pairId: "rejoined", payload: {
-        exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "owned rejoin offer" }, tracks: [],
+        exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "owned rejoin offer" }, tracks: [{ flowId: "rejoined-flow", streamId: "rejoined-stream" }],
       } });
     }
     if (install) expect(socket.readyState).toBe(ChannelSocket.OPEN);
@@ -18914,6 +18922,14 @@ test.each(["remote-description", "local-answer", "room-channel", "input-channel"
     expect(healthy.close).not.toHaveBeenCalled();
     expect(session.getSnapshot().streams.get("healthy-voice")).toBe(retained);
     expect(rejoined.close).toHaveBeenCalledOnce();
+    if (stage === "remote-description" || stage === "local-answer") {
+      const report = JSON.parse(await browserDiagnostics.exportBrowserDebug());
+      const failed = report.events.findLast((record: { event: string; details: { pairId?: string } }) =>
+        record.event === "negotiation-failed" && record.details.pairId === "rejoined");
+      expect(failed.details).toMatchObject({ operation: stage === "remote-description" ? "set-remote-description" : "set-local-answer",
+        sdpType: "offer", flows: ["rejoined-flow"], error: { name: "OperationError", code: 0, message: "SDP unavailable after rejoin" } });
+      expect(JSON.stringify(failed)).not.toContain("owned rejoin offer");
+    }
     // Unchanged authority does not construct an automatic retry or re-fail the pair.
     const peerCount = RoomPeerConnection.instances.length;
     const failedCount = socket.sent.filter(c => c.type === "link_state" && c.pairId === "rejoined" && c.state === "failed").length;
@@ -21738,6 +21754,13 @@ test.each(["ready", "stop", "deny"] as const)("owned Watch can %s with the same 
     const state = { ...base, sessions: base.sessions.map(value => ({ ...value, id: "fresh" })), channel: { ...base.channel, rooms } };
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, sessionId: "fresh", credential: "credential", state });
     const target = session.shareTargets("first").find(value => value.kind === "watch")!;
+    const diagnosticRows = async (event: string) => JSON.parse(await browserDiagnostics.exportBrowserDebug()).state
+      .find((entry: { event: string; details: { sessionId: string } }) => entry.event === event && entry.details.sessionId === "fresh").details;
+    const retained = (await diagnosticRows("session-snapshot")).retainedWatchPlayers;
+    expect(retained).toEqual([{ activityId: target.id, roomId: "first", phase: "awaiting-readmission", player: {
+      ...player.diagnosticState, observed: { ...player.diagnosticState.observed, ageMs: expect.any(Number) },
+    } }]);
+    expect(JSON.stringify(retained)).not.toContain("media.test");
     expect(target.id).not.toBe(id);
     expect(session.getSnapshot().watchPlayers.get(target.id)).toBe(player);
     expect(socket.sent.filter(command => command.type === "start_watch")).toHaveLength(1);
@@ -21755,6 +21778,8 @@ test.each(["ready", "stop", "deny"] as const)("owned Watch can %s with the same 
       if (outcome === "ready") {
         socket.receive({ type: "state", state: { ...state, channel: base.channel,
           watchActivities: [{ ...activity, id: target.id, sessionId: "fresh", playback: next.playback }] } });
+        expect((await diagnosticRows("session-snapshot")).retainedWatchPlayers).toEqual([]);
+        expect((await diagnosticRows("media-snapshot")).watchActivities.filter((row: { activityId: string }) => row.activityId === target.id)).toHaveLength(1);
         reply(next, { type: "watch_ready", serverTime: 2000 });
         expect(session.getSnapshot().watchPlayers.get(target.id)).toBe(player);
         expect(video.src).toBe("https://media.test/video.mp4");

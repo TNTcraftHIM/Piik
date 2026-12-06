@@ -325,7 +325,8 @@ impl Output {
             }
             .await;
             if let Err(error) = result {
-                eprintln!("Native encoded output failed: {error}");
+                let failure = crate::diagnostics::encoded_output_failure(pair, id, &error);
+                log::warn!(target: "piik.rtc", "{failure}");
                 let _ = events
                     .send(crate::peer::Event::OutputFailed {
                         pair,
@@ -519,6 +520,11 @@ impl Output {
                     .iter()
                     .any(|c| super::compatible(&c.matching_format(), &p.rtp_codec))
         });
+        if !viable {
+            log::warn!(target: "piik.rtc", "Native output negotiation rejected: output={} source={} negotiated={}",
+                self.id, diagnostic_format(original),
+                serde_json::Value::Array(codecs.iter().map(|format| diagnostic_format(&format.rtp_codec)).collect()));
+        }
         // Retain the full negotiated set for a later explicitly requested encoder change.
         let codecs = viable.then(|| {
             codecs
@@ -568,5 +574,34 @@ impl Output {
         for encoding in &self.encodings {
             reports.remove(&encoding.ssrc);
         }
+    }
+}
+
+// These formats come from the local AU parser or normalized SDK payloads,
+// not raw SDP. Retain only the AVC parameters relevant to the failed match.
+fn diagnostic_format(codec: &RtpCodec) -> serde_json::Value {
+    let profile = super::fmtp(codec, "profile-level-id")
+        .and_then(|value| u32::from_str_radix(value, 16).ok()).map(|value| format!("{value:06x}"));
+    let packetization = super::fmtp(codec, "packetization-mode").and_then(|value| value.parse::<u8>().ok());
+    serde_json::json!({"mime": codec.mime_type, "clock_rate": codec.clock_rate,
+        "profile_level_id": profile, "packetization_mode": packetization})
+}
+
+#[cfg(test)]
+mod diagnostics_tests {
+    use super::*;
+
+    #[test]
+    fn rejected_output_format_keeps_profile_without_sdp_or_extension_fields() {
+        let mut actual = RtpCodec::h264([0x4d, 0, 0x1f]);
+        actual.sdp_fmtp_line.push_str(";sprop-parameter-sets=private-bits;url=https://private.invalid;cookie=private-cookie");
+        assert_eq!(diagnostic_format(&actual), serde_json::json!({
+            "mime": "video/H264", "clock_rate": 90000,
+            "profile_level_id": "4d001f", "packetization_mode": 1,
+        }));
+        actual.sdp_fmtp_line = "profile-level-id=private-profile;packetization-mode=private-mode".into();
+        let text = diagnostic_format(&actual).to_string();
+        assert!(!text.contains("private"));
+        assert_eq!(diagnostic_format(&actual)["profile_level_id"], serde_json::Value::Null);
     }
 }

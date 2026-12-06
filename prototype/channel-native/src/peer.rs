@@ -669,6 +669,7 @@ enum Input {
     Resumed(oneshot::Sender<()>),
     Captures(oneshot::Sender<Vec<Uuid>>),
     ScreenCopy(Option<(PendingScreenCopy, oneshot::Sender<Option<bool>>)>),
+    LocalDiagnostics(oneshot::Sender<Result<serde_json::Value>>),
     ConnectionMetrics(
         String,
         Option<Uuid>,
@@ -829,7 +830,63 @@ struct PendingOffer {
     outputs: HashSet<Uuid>,
 }
 
+fn diagnostic_publication(info: &PublicationInfo) -> serde_json::Value {
+    serde_json::json!({
+        "publicationId": info.id, "roomId": info.room_id, "kind": info.kind,
+        "sourceSessionId": info.session_id, "paused": info.paused
+    })
+}
+
 impl Pair {
+    fn project_metrics(&self, measured: transport::TransportMetrics, scoped: impl Fn(Uuid) -> bool) -> PeerConnectionMetrics {
+        let mut streams = Vec::new();
+        for stream in measured.streams {
+            let flow_id = if stream.outgoing {
+                self.outputs
+                    .iter()
+                    .find(|((_, kind), output)| {
+                        *kind == stream.media && output.stream == stream.stream
+                    })
+                    .map(|((flow, _), _)| *flow)
+            } else {
+                self.remote.get(&stream.stream).copied()
+            };
+            let plan = if stream.outgoing {
+                &self.plan.outgoing
+            } else {
+                &self.plan.incoming
+            };
+            let Some(flow) = plan
+                .iter()
+                .find(|flow| Some(flow.id) == flow_id && scoped(flow.publication_id))
+            else {
+                continue;
+            };
+            streams.push(NativeStreamMetric {
+                flow_id: flow.id,
+                publication_id: flow.publication_id,
+                selected: flow.selected,
+                direction: if stream.outgoing { "send" } else { "receive" },
+                media: if stream.media == MediaKind::Video {
+                    "video"
+                } else {
+                    "audio"
+                },
+                counters: stream.counters,
+            });
+        }
+        PeerConnectionMetrics {
+            pair_id: self.plan.id,
+            connection_id: measured.connection_id,
+            peer_id: self.plan.peer_id,
+            sample_timestamp_ms: measured.sample_timestamp_ms,
+            age_ms: measured.age_ms,
+            rtt_ms: measured.rtt_ms,
+            bwe_bps: measured.bwe_bps,
+            streams,
+        }
+    }
+
     fn connected(&self) -> bool {
         self.state.load(Ordering::Acquire) == PeerState::Connected as u8
     }
@@ -1079,8 +1136,11 @@ impl NativePeers {
                                 pending, result, reference: None,
                             });
                         }
+                        Turn::Input(Input::LocalDiagnostics(done)) => {
+                            let _ = done.send(d.local_diagnostics().await);
+                        }
                         Turn::Input(Input::ConnectionMetrics(room, publication, done)) => {
-                            let _ = done.send(d.connection_metrics(&room, publication).await);
+                            let _ = done.send(d.collect_connection_metrics(Some(&room), publication).await);
                         }
                         #[cfg(feature = "capture")]
                         Turn::Input(Input::AttachRetained(retained, id, scope, done)) => {
@@ -1169,7 +1229,7 @@ impl NativePeers {
                         }
                         Turn::Input(Input::Signal(id, signal, done)) => {
                             if let Err(error) = d.signal(id, signal).await {
-                                eprintln!("Native pair signaling failed: {error}");
+                                log::warn!("Native pair signaling failed: {error}");
                                 d.fail(id, RetirementReason::SignalingFailed).await;
                             }
                             let _ = done.send(());
@@ -1199,7 +1259,7 @@ impl NativePeers {
                                 | Event::Bulk(id, ..) => Some(*id),
                             };
                             if let Err(error) = d.event(event).await {
-                                eprintln!("Native pair event failed: {error}");
+                                log::warn!("Native pair event failed: {error}");
                                 if let Some(id) = id.filter(|id| d.pairs.contains_key(id)) {
                                     d.fail(id, RetirementReason::EventFailed).await;
                                 }
@@ -1412,6 +1472,11 @@ impl NativePeers {
             .await?;
         reply.await?
     }
+    pub(crate) async fn diagnostic_connection_metrics(&self) -> Result<serde_json::Value> {
+        let (done, reply) = oneshot::channel();
+        self.input.send(Input::LocalDiagnostics(done)).await?;
+        reply.await?
+    }
     #[cfg(feature = "capture")]
     pub(crate) async fn attach_retained(&self, retained: RetainedCaptures, id: Uuid, scope: CaptureScope) -> Result<()> {
         let (done, result) = oneshot::channel();
@@ -1429,7 +1494,7 @@ impl NativePeers {
     pub(crate) async fn disconnect(&mut self) -> Result<()> {
         let _ = self.cancel.send(true);
         (&mut self.task).await?.inspect_err(|error| {
-            eprintln!("Native peer driver stopped: {error:#}");
+            log::warn!("Native peer driver stopped: {error:#}");
         })
     }
 }
@@ -1689,14 +1754,66 @@ impl Driver {
         Ok((rates, measured))
     }
 
+    #[cfg(test)]
     async fn connection_metrics(
         &self,
         room: &str,
         publication: Option<Uuid>,
     ) -> Result<Vec<PeerConnectionMetrics>> {
+        self.collect_connection_metrics(Some(room), publication).await
+    }
+
+    async fn local_diagnostics(&self) -> Result<serde_json::Value> {
+        let requested = self.pairs.iter().map(|(id, pair)| (*id, pair.pc.instance)).collect();
+        let mut connections = Vec::new();
+        for (id, measured, path) in self.transport.diagnostic_metrics(requested).await? {
+            let pair = &self.pairs[&id];
+            let mut connection = serde_json::to_value(pair.project_metrics(measured, |id| self.publications.contains_key(&id)))?;
+            connection["selectedPath"] = match path {
+                Some(path) => {
+                    let endpoint = |address: std::net::SocketAddr, kind: str0m::CandidateKind| serde_json::json!({
+                        "address":address.ip(), "port":address.port(), "family":if address.is_ipv4() {"ipv4"} else {"ipv6"},
+                        "candidateType":kind.to_string()
+                    });
+                    serde_json::json!({"protocol":path.protocol.to_string(),
+                        "local":endpoint(path.source, path.local_kind), "remote":endpoint(path.destination, path.remote_kind)})
+                }
+                None => {
+                    connection["selectedPathUnavailableReason"] = "no_consented_nomination".into();
+                    serde_json::Value::Null
+                }
+            };
+            connections.push(connection);
+        }
+        let publications: Vec<_> = self.publications.values().map(diagnostic_publication).collect();
+        let sources: Vec<_> = self.sources.values().map(|source| {
+            let (origin, pair, flow) = match &source.origin {
+                SourceOrigin::Incoming { pair, flow_id, .. } => ("incoming", Some(*pair), Some(*flow_id)),
+                #[cfg(any(feature = "capture", test))]
+                SourceOrigin::Local => ("local", None, None),
+                #[cfg(any(feature = "capture", test))]
+                SourceOrigin::Capture(_) => ("capture", None, None),
+            };
+            serde_json::json!({"sourceId":source.id, "publicationId":source.publication_id,
+                "origin":origin, "pairId":pair, "flowId":flow})
+        }).collect();
+        let outputs: Vec<_> = self.pairs.values().flat_map(|pair| {
+            pair.outputs.iter().map(|((flow, _), output)| (*flow, output))
+                .chain(pair.picture.iter().map(|picture| (picture.flow, &picture.output)))
+                .map(move |(flow, output)| serde_json::json!({
+                    "pairId":pair.plan.id, "flowId":flow, "outputId":output.id, "sourceId":output.source
+                }))
+        }).collect();
+        Ok(serde_json::json!({"connections": connections, "publications": publications,
+            "sources": sources, "outputs": outputs}))
+    }
+
+    async fn collect_connection_metrics(
+        &self, room: Option<&str>, publication: Option<Uuid>,
+    ) -> Result<Vec<PeerConnectionMetrics>> {
         let scoped = |id: Uuid| {
             self.publications.get(&id).is_some_and(|info| {
-                info.room_id == room
+                room.is_none_or(|room| info.room_id == room)
                     && publication.is_none_or(|selected| {
                         selected == id || info.kind == piik_channel_core::wire::Kind::Voice
                     })
@@ -1710,7 +1827,7 @@ impl Driver {
                 .iter()
                 .chain(&pair.plan.outgoing)
                 .any(|flow| scoped(flow.publication_id));
-            if !has_flow && (publication.is_some() || !pair.plan.rooms.iter().any(|id| id == room))
+            if !has_flow && (publication.is_some() || room.is_some_and(|room| !pair.plan.rooms.iter().any(|id| id == room)))
             {
                 continue;
             }
@@ -1719,52 +1836,7 @@ impl Driver {
         let mut connections = Vec::new();
         for (id, measured) in self.transport.connection_metrics(requested).await? {
             let pair = &self.pairs[&id];
-            let mut streams = Vec::new();
-            for stream in measured.streams {
-                let flow_id = if stream.outgoing {
-                    pair.outputs
-                        .iter()
-                        .find(|((_, kind), output)| {
-                            *kind == stream.media && output.stream == stream.stream
-                        })
-                        .map(|((flow, _), _)| *flow)
-                } else {
-                    pair.remote.get(&stream.stream).copied()
-                };
-                let plan = if stream.outgoing {
-                    &pair.plan.outgoing
-                } else {
-                    &pair.plan.incoming
-                };
-                let Some(flow) = plan
-                    .iter()
-                    .find(|flow| Some(flow.id) == flow_id && scoped(flow.publication_id))
-                else {
-                    continue;
-                };
-                streams.push(NativeStreamMetric {
-                    flow_id: flow.id,
-                    publication_id: flow.publication_id,
-                    selected: flow.selected,
-                    direction: if stream.outgoing { "send" } else { "receive" },
-                    media: if stream.media == MediaKind::Video {
-                        "video"
-                    } else {
-                        "audio"
-                    },
-                    counters: stream.counters,
-                });
-            }
-            connections.push(PeerConnectionMetrics {
-                pair_id: id,
-                connection_id: measured.connection_id,
-                peer_id: pair.plan.peer_id,
-                sample_timestamp_ms: measured.sample_timestamp_ms,
-                age_ms: measured.age_ms,
-                rtt_ms: measured.rtt_ms,
-                bwe_bps: measured.bwe_bps,
-                streams,
-            });
+            connections.push(pair.project_metrics(measured, &scoped));
         }
         Ok(connections)
     }
@@ -1843,7 +1915,7 @@ impl Driver {
             });
         if was_open && pair.connected() && screen_selected {
             if let Err(error) = self.ensure_input(id).await {
-                eprintln!("Native input channel could not reopen: {error}");
+                log::warn!("Native input channel could not reopen: {error}");
             }
         }
         messages
@@ -2195,7 +2267,7 @@ impl Driver {
                     .inputs
                     .source(publication, id, target.clone())
                     .unwrap_or_else(|error| {
-                        eprintln!("Native input unavailable: {error}");
+                        log::warn!("Native input unavailable: {error}");
                         None
                     });
                 (target.screen_source(), input)
@@ -2478,7 +2550,7 @@ impl Driver {
             }
             .await;
             if let Err(error) = result {
-                eprintln!("Native pair update failed: {error}");
+                log::warn!("Native pair update failed: {error}");
                 crate::diagnostics::rtc_pair(id, crate::diagnostics::RtcPairEvent::PairSetupFailed);
                 self.fail(id, RetirementReason::SetupFailed).await;
             }
@@ -3125,6 +3197,18 @@ impl Driver {
         };
         self.publish_preparation();
         let peer = pair.plan.peer_id;
+        if !matches!(reason, RetirementReason::ProjectionRemoved | RetirementReason::DriverShutdown) {
+            let publications: HashSet<_> = pair.plan.incoming.iter().chain(&pair.plan.outgoing)
+                .map(|flow| flow.publication_id).collect();
+            for id in publications {
+                if let Some(info) = self.publications.get(&id) {
+                    log::warn!(target: "piik.rtc", "{}", serde_json::json!({
+                        "event":"retired_publication_context", "pairId":pair.plan.id,
+                        "connectionId":pair.pc.instance, "publication":diagnostic_publication(info)
+                    }));
+                }
+            }
+        }
         // Cleanup progresses even when a detach queue is full. Shutdown joins the same task.
         self.retiring_pair = Some(tokio::spawn(close_pair(pair, reason)));
         for message in self.inputs.disconnected(id) {
@@ -3317,7 +3401,9 @@ impl Driver {
                     for p in self.pairs.values_mut() {
                         if p.picture.as_ref().is_some_and(|trial| trial.output.source == source &&
                             trial.output.encoding_failed(&video, retired_supply.as_ref())) {
-                            p.picture.take().unwrap().output.close(&p.pc).await;
+                            let trial = p.picture.take().unwrap();
+                            log::warn!(target: "piik.rtc", "encoding_supply_lost pair={} output={} trial=true", crate::diagnostics::pair_alias(p.plan.id), trial.output.id);
+                            trial.output.close(&p.pc).await;
                         }
                     }
                     let failed: Vec<_> = self
@@ -3332,6 +3418,7 @@ impl Driver {
                         })
                         .collect();
                     for (pair, key, output) in failed {
+                        log::warn!(target: "piik.rtc", "encoding_supply_lost pair={} output={output} trial=false", crate::diagnostics::pair_alias(pair));
                         self.output_failed(pair, key, source, output).await;
                     }
                 }
@@ -3472,7 +3559,7 @@ impl Driver {
                         }
                         if was_open && p.connected() && p.data.control_open() {
                             if let Err(error) = self.ensure_bulk(id).await {
-                                eprintln!("Native bulk channel could not reopen: {error}");
+                                log::warn!("Native bulk channel could not reopen: {error}");
                             }
                         }
                     }
@@ -3686,7 +3773,7 @@ impl Driver {
                                     &input_codec,
                                     next_time.clone(),
                                     changed.clone(),
-                                ){Ok(input)=>input,Err(error)=>{eprintln!("Native encoded input failed: {error}");break 'reading;}};
+                                ){Ok(input)=>input,Err(error)=>{log::warn!("Native encoded input failed: {error}");break 'reading;}};
                                 let requests = input.video().requests();
                                 if time.is_none() {
                                     time = Some(next_time);
@@ -3729,7 +3816,7 @@ impl Driver {
                                     }
                                     Ok(None) => break,
                                     Err(error) => {
-                                        eprintln!("Native encoded input failed: {error}");
+                                        log::warn!("Native encoded input failed: {error}");
                                         break 'reading;
                                     }
                                 }
@@ -4085,7 +4172,7 @@ impl Driver {
                         {
                             Ok(next) => next,
                             Err(error) => {
-                                eprintln!("Native encoded track attach failed: {error}");
+                                log::warn!("Native encoded track attach failed: {error}");
                                 p.rejected_outputs.insert(output_key, source.id);
                                 if Self::fails_flow(&self.publications, binding, source.kind) {
                                     failed.insert((binding.id, *id));
@@ -4154,6 +4241,31 @@ fn close_pair(mut pair: Pair, reason: RetirementReason) -> impl std::future::Fut
     async move {
         if let Some(mapping) = pair.mapping.as_mut() {
             mapping.close().await;
+        }
+        if !matches!(reason, RetirementReason::ProjectionRemoved | RetirementReason::DriverShutdown) {
+            match pair.pc.connection_metrics().await {
+                Ok(measured) => {
+                    let sample = pair.project_metrics(measured, |_| true);
+
+                    // One bounded record per stream keeps an active room's other streams readable.
+                    for stream in sample.streams {
+                        log::warn!(target: "piik.rtc", "{}", serde_json::json!({
+                            "event": "retired_stream_sample", "pairId": pair.plan.id,
+                            "connectionId": sample.connection_id, "stream": stream
+                        }));
+                    }
+                    log::warn!(target: "piik.rtc", "{}", serde_json::json!({
+                        "event": "retired_connection_sample", "reason": reason,
+                        "pairId": pair.plan.id, "connectionId": sample.connection_id, "peerId": sample.peer_id,
+                        "sampleTimestampMs": sample.sample_timestamp_ms, "ageMs": sample.age_ms,
+                        "rttMs": sample.rtt_ms, "bweBps": sample.bwe_bps
+                    }));
+                }
+                Err(error) => log::warn!(target: "piik.rtc", "{}", serde_json::json!({
+                    "event": "retired_connection_sample", "pairId": pair.plan.id, "connectionId": pair.pc.instance,
+                    "reason": reason, "sample": null, "error": format!("{error:#}")
+                })),
+            }
         }
         let _ = pair.pc.close().await;
         for (_, _, task) in [pair.dc.take(), pair.bulk.take(), pair.input.take()]

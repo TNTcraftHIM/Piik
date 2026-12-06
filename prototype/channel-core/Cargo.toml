@@ -7,13 +7,14 @@ publish = false
 
 [features]
 default = []
-sqlite = ["dep:rusqlite"]
+sqlite = ["dep:rusqlite", "dep:log"]
 
 [build-dependencies]
 semver = "1"
 serde_json = "1"
 
 [dependencies]
+log = { version = "0.4", optional = true }
 rusqlite = { version = "0.41", features = ["bundled", "backup", "fallible_uint"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_ignored = "=0.1.14"

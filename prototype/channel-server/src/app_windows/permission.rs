@@ -162,7 +162,9 @@ impl Permission {
 
     pub(super) fn complete(&mut self, allowed: bool, persist: bool) {
         if let Some(deferral) = self.deferral.take() {
-            let allowed = allowed && self.is_current();
+            let current = self.is_current();
+            let allowed = allowed && current;
+            log::info!(target: "piik.app", "{}", serde_json::json!({"event":"webview_permission","kind":if self.camera {"camera"} else {"microphone"},"allowed":allowed,"current":current,"persist":allowed && persist}));
             // SAFETY: Requests and decisions remain on the WebView UI thread.
             unsafe {
                 // Only an explicit Allow becomes an origin/kind grant. Cancellation and

@@ -10,7 +10,7 @@ pub(super) fn run(
         fn drop(&mut self) {
             if let Some(finish) = self.0.take() {
                 if let Err(error) = finish(Some("capture source thread panicked".into())) {
-                    eprintln!("Capture source cleanup: {error:#}");
+                    log::warn!("Capture source cleanup: {error:#}");
                 }
             }
         }

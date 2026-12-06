@@ -299,6 +299,17 @@ test("background downloads follow the removed message sequence and room", async 
     files.removeMessages(key.roomId, seq => seq === key.messageSeq);
     expect(await downloads[0]).toMatchObject({ name: "AbortError" });
     expect(keys.map(fileKey => files.status(fileKey).busy)).toEqual([false, true, true]);
+    const { debugSample, exportBrowserDebug, registerDebugCollector } = await import("../src/client/lib/debug");
+    const release = registerDebugCollector("attachments", () => debugSample("files", "live", () => ({ requests: files.diagnosticState() })));
+    try {
+      const report = JSON.parse(await exportBrowserDebug());
+      const live = report.state.find((event: { event: string }) => event.event === "live");
+      expect(live.details.requests.map((row: ChannelFileKey) => [row.roomId, row.messageSeq]))
+        .toEqual([sibling, other].map(row => [row.roomId, row.messageSeq]));
+      expect(report.events).toEqual(expect.arrayContaining([expect.objectContaining({
+        event: "receive-completed", details: expect.objectContaining({ ...key, outcome: "cancelled" }),
+      })]));
+    } finally { release(); }
     files.removeMessages(key.roomId, seq => seq <= sibling.messageSeq);
     expect(await downloads[1]).toMatchObject({ name: "AbortError" });
     expect(files.status(other).busy).toBe(true);

@@ -40,7 +40,7 @@ impl Pipeline {
 impl Drop for Pipeline {
     fn drop(&mut self) {
         if let Err(error) = self.0.set_state(gst::State::Null) {
-            eprintln!("GStreamer pipeline cleanup: {error}");
+            log::warn!("GStreamer pipeline cleanup: {error}");
         }
     }
 }

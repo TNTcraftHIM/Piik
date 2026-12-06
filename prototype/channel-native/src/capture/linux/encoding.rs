@@ -199,7 +199,7 @@ impl Drop for Encoding {
                 .map_err(|_| anyhow!("encoding worker panicked"))
                 .and_then(|result| result)
             {
-                eprintln!("Linux encoding cleanup: {error:#}");
+                log::warn!("Linux encoding cleanup: {error:#}");
             }
         }
     }
@@ -397,7 +397,7 @@ impl Codec {
                 .and_then(|parent| parent.downcast::<gst::Bin>().ok())
             {
                 if let Err(error) = parent.remove(sink) {
-                    eprintln!("Linux encoder sink cleanup: {error}");
+                    log::warn!("Linux encoder sink cleanup: {error}");
                 }
             }
         }

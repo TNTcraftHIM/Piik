@@ -100,7 +100,7 @@ impl Launch {
     pub async fn close(self) {
         self.stop.send_replace(true);
         if let Err(error) = self.task.await {
-            eprintln!("App domain task ended: {error}");
+            log::error!(target: "piik.app", "App domain task ended: {error}");
         }
     }
 }
@@ -196,7 +196,7 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
     state["sitePort"] = json!(port);
     state["siteAddress"] = json!(format!("http://127.0.0.1:{port}"));
     let addresses = web::lan_addresses().unwrap_or_else(|error| {
-        eprintln!("App LAN discovery failed: {error}");
+        log::warn!(target: "piik.app", "App LAN discovery failed: {error:#}");
         Vec::new()
     });
     let selected = addresses.first().map(|entry| entry.address.as_str()).unwrap_or("");
@@ -212,23 +212,41 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
         }
         // A temporary public address can be on its way, there, or gone while its site runs.
         if let Some(address) = &*launch.address.borrow() {
-            state["invitation"] = match address {
-                tunnel::Address::Published { origin, reachable } =>
-                    json!({"state":"published", "origin":origin, "reachable":reachable}),
-                tunnel::Address::Acquiring { last_failure } => {
-                    let mut state = json!({"state":"acquiring"});
-                    if let Some(ended) = last_failure { state["lastFailure"] = address_failure(*ended); }
-                    state
-                },
-                tunnel::Address::Unavailable(ended) => {
-                    let mut state = address_failure(*ended);
-                    state["state"] = json!("unavailable");
-                    state
-                }
-            };
+            state["invitation"] = address_value(address);
         }
     }
     Ok(())
+}
+
+fn address_value(address: &tunnel::Address) -> Value {
+    match address {
+        tunnel::Address::Published { origin, reachable } =>
+            json!({"state":"published", "origin":origin, "reachable":reachable}),
+        tunnel::Address::Acquiring { last_failure } => {
+            let mut state = json!({"state":"acquiring"});
+            if let Some(ended) = last_failure { state["lastFailure"] = address_failure(*ended); }
+            state
+        },
+        tunnel::Address::Unavailable(ended) => {
+            let mut state = address_failure(*ended);
+            state["state"] = json!("unavailable");
+            state
+        }
+    }
+}
+
+pub(super) async fn diagnostic_state(app: &App) -> Value {
+    let guard = app.launch.lock().await;
+    let Some(launch) = guard.as_ref() else { return json!({"state":"idle"}) };
+    let mut status = match &*launch.progress.borrow() {
+        Progress::Starting => json!({"state":"starting"}),
+        Progress::Ready(_) => json!({"state":"ready"}),
+        Progress::Failed(failure) => json!({"state":"failed","reason":failure.reason,"error":failure.detail}),
+    };
+    if let Some(address) = launch.address.borrow().as_ref() {
+        status["invitation"] = address_value(address);
+    }
+    status
 }
 
 /// Every request the launcher makes of this device's own site: one list for the App and its tests.
@@ -322,7 +340,7 @@ async fn publish(
     let delivery = match domain.set_invitation(invitation) {
         Ok(delivery) => Some(delivery),
         Err(error) => {
-            eprintln!("App public address: {error}");
+            log::warn!(target: "piik.app", "App public address: {error:#}");
             None
         }
     };
@@ -342,6 +360,7 @@ async fn publish(
     if !said {
         console.invitation(&address);
     }
+    log::info!(target: "piik.app", "{}", json!({"event":"public_address","addressState":address_value(&address)}));
     state.send_replace(Some(address));
     if let Some(delivery) = delivery { delivery.wait().await; }
 }
@@ -442,6 +461,7 @@ async fn begin_probing(
         let owner = app.clone();
         let task = tokio::spawn(async move {
             let console = Console::new(request.language.as_deref());
+            log::info!(target: "piik.app", "{}", json!({"event":"site_starting","mode":request.mode}));
             console.starting(!matches!(request.mode, Mode::Local));
             let port = owner.port;
             let link = (requests, address_state, acquiring);
@@ -608,6 +628,7 @@ async fn run(
     if let Some(link) = &link {
         publish(&app, &domain, console, &address_state, link.address()).await;
     }
+    log::info!(target: "piik.app", "{}", json!({"event":"site_ready","mode":request.mode}));
     progress.send_replace(Progress::Ready(ready));
     let (result, finished_service) = loop {
         tokio::select! {
@@ -630,6 +651,7 @@ async fn run(
                 if let Some(link) = link.as_mut() {
                     match request {
                         AddressRequest::Replace => {
+                            log::info!(target: "piik.app", "{}", json!({"event":"address_replace"}));
                             // The old address is gone before its replacement is known, and the
                             // request is taken once that is said.
                             publish(&app, &domain, console, &address_state, tunnel::Address::Acquiring { last_failure: None }).await;
@@ -638,6 +660,7 @@ async fn run(
                             publish(&app, &domain, console, &address_state, address).await;
                         }
                         AddressRequest::Cancel => {
+                            log::info!(target: "piik.app", "{}", json!({"event":"address_cancel"}));
                             let address = link.cancel().await;
                             publish(&app, &domain, console, &address_state, address).await;
                             let _ = taken.send(());
@@ -677,7 +700,7 @@ async fn run(
                         let permission = app.registry.lock().await.permission(&site).cloned();
                         if let Some(permission) = permission {
                             if let Err(error) = app.ensure_host(&site, &permission, domain, user, credential, "Piik App".into()).await {
-                                eprintln!("App hosting restart: {error}");
+                                log::warn!(target: "piik.app", "App hosting restart: {error:#}");
                             }
                         }
                     }
@@ -694,6 +717,7 @@ async fn run(
         registry.take_domain_hosts(&domain).map(|(_, host)| host).collect()
     };
     stop_hosts(hosts).await;
+    log::info!(target: "piik.app", "{}", json!({"event":"site_retiring","mode":request.mode}));
     stop_domain.send_replace(true);
     let domain_result = match finished_service {
         Some(result) => result,

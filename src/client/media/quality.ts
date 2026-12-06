@@ -231,13 +231,10 @@ function captureConstraints(profile: VideoCeiling): MediaTrackConstraints {
 }
 
 export async function captureDisplay(profile: QualityProfile, signal?: AbortSignal, excludeSystemAudio = false): Promise<MediaStream> {
-  if (!navigator.mediaDevices?.getDisplayMedia) {
-    throw new Error("getDisplayMedia unavailable");
-  }
-
-  const complete = debugOperation("capture", "display", { requested: profile });
+  const complete = debugOperation("capture", "display", { requested: captureConstraints(profile) });
   let stream: MediaStream;
   try {
+    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error("getDisplayMedia unavailable");
     stream = await acquireMediaStream(() => navigator.mediaDevices.getDisplayMedia(displayMediaOptions({
       ...captureConstraints(profile),
     }, excludeSystemAudio ? "exclude" : "include")), signal);
@@ -247,15 +244,14 @@ export async function captureDisplay(profile: QualityProfile, signal?: AbortSign
       complete("cancelled", {}, error);
       throw new DOMException("Capture cancelled", "AbortError");
     }
-    complete(signal?.aborted ? "cancelled" : "failed", {}, error);
+    complete(signal?.aborted || error instanceof DOMException && error.name === "AbortError" ? "cancelled" : "failed", {}, error);
     throw error;
   }
 
-  const videoTrack = stream.getVideoTracks()[0]!;
   for (const audioTrack of stream.getAudioTracks()) {
     audioTrack.contentHint = "music";
   }
-  complete("applied", { audio: stream.getAudioTracks().length > 0, trackId: videoTrack.id });
+  complete("applied", { audio: stream.getAudioTracks().length > 0, trackId: stream.getVideoTracks()[0]?.id });
   for (const track of stream.getTracks()) {
     debugTrack(track, { event: "started" });
     for (const event of ["mute", "unmute", "ended"]) track.addEventListener(event, () => debugTrack(track, { event }));
@@ -267,15 +263,22 @@ export type BrowserCaptureSource = "browser" | "camera";
 
 export async function captureBrowserSource(profile: QualityProfile, source: BrowserCaptureSource, deviceId = "", signal?: AbortSignal, excludeSystemAudio = false): Promise<MediaStream> {
   if (source !== "camera") return captureDisplay(profile, signal, excludeSystemAudio);
-  const stream = await acquireUserMedia({ audio: false,
-    video: cameraCaptureConstraints(profile.resolution, { ideal: profile.maxFramerate, max: profile.maxFramerate }, deviceId) }, signal);
-  const track = stream.getVideoTracks()[0];
-  if (!track || track.readyState === "ended") {
-    stream.getTracks().forEach((track) => track.stop());
-    throw new Error("Camera capture produced no live video track");
+  const video = cameraCaptureConstraints(profile.resolution, { ideal: profile.maxFramerate, max: profile.maxFramerate }, deviceId);
+  const complete = debugOperation("capture", "camera", { requested: video });
+  try {
+    const stream = await acquireUserMedia({ audio: false, video }, signal);
+    const track = stream.getVideoTracks()[0];
+    if (!track || track.readyState === "ended") {
+      stream.getTracks().forEach((track) => track.stop());
+      throw new Error("Camera capture produced no live video track");
+    }
+    track.contentHint = "motion";
+    complete("applied", { trackId: track.id });
+    return stream;
+  } catch (error) {
+    complete(signal?.aborted || error instanceof DOMException && error.name === "AbortError" ? "cancelled" : "failed", {}, error);
+    throw error;
   }
-  track.contentHint = "motion";
-  return stream;
 }
 
 export async function applyCaptureProfile(
@@ -296,7 +299,7 @@ export async function applyVideoCaptureProfile(
   if (!videoTrackOwnsCaptureConstraints(track)) {
     return;
   }
-  const complete = debugOperation("quality", "capture", { requested: profile, trackId: track.id });
+  const complete = debugOperation("quality", "capture", { requested: captureConstraints(profile), trackId: track.id });
   try {
     await applySenderCaptureConstraints(track, captureConstraints(profile));
     complete("applied", { trackId: track.id });

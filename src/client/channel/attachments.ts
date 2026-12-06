@@ -1,3 +1,4 @@
+import { debugOperation } from "../lib/debug";
 import { anySignal } from "../lib/abort-signal";
 import { z } from "zod";
 import { downloadBlob, type DownloadOutcome, type DownloadProgress } from "../lib/download";
@@ -130,6 +131,11 @@ export class ChannelAttachments implements FileOwner {
     }
     this.changed();
     if (result === "unavailable") await store.forgetReceipt(entry);
+  }
+  diagnosticState() {
+    return [...this.sinks.values()].filter(entry => entry.progress).map(({ key, consumers, progress }) => ({
+      ...key, consumers: consumers.size, progress,
+    }));
   }
   progress = (key: ChannelFileKey): AttachmentProgress | null => this.sinks.get(fileKeyString(key))?.progress ?? null;
   private changed() { for (const listener of this.listeners) listener(); }
@@ -622,6 +628,11 @@ export class ChannelAttachments implements FileOwner {
       entry = { key, attachment, consumers, ready: this.createSink(key, consumers),
         progress: { received: 0, total: attachment.size, state: plan ? this.transferState(plan, 0) : "waiting" } };
       this.sinks.set(id, entry);
+      const finish = debugOperation("files", "receive", { ...key, size: attachment.size });
+      void entry.ready.then(sink => sink.promise).then(
+        file => finish("completed", { ...key, bytes: file.size }),
+        error => finish(error instanceof DOMException && error.name === "AbortError" ? "cancelled" : "failed", key, error),
+      );
       this.requestReceive(entry);
     }
     const active = entry, consumer = Symbol();

@@ -170,7 +170,7 @@ async fn run(
     drop(readers);
     control.stop();
     let error = result.and(closed).err().map(|error| {
-        eprintln!("Native external input ended: {error:#}");
+        log::warn!("Native external input ended: {error:#}");
         failure_reason(&error).to_owned()
     });
     if let Some(ready) = ready {

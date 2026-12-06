@@ -45,6 +45,9 @@ dimensions, rates, timings, counters, platform error numbers and causal operatio
 results. Preserve relevant error context and cause chains. Do not replace a
 useful error with a generic label solely because it is free text; remove known
 credentials and content at the owner/serialization boundary instead.
+Already available origin-scoped media device IDs and group IDs may correlate
+selection and hotplug events; they are not hardware serial numbers. Export must
+not request new capture permission or enumerate otherwise inaccessible devices.
 
 The export offers one option, **Include network addresses**, off by default.
 Enabling it includes observed endpoint IPs, hostnames and ports used by Piik.

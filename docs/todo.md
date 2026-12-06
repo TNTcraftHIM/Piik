@@ -28,12 +28,12 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
-- [ ] **Complete diagnostic coverage.** Implement the [diagnostic contract](./standards/diagnostics.md)
-  through the existing Browser/App recorders and collectors. Preserve operation
-  failures after retirement, cover background media/files, authority, storage and
-  native platform lifecycles, and align ordinary/detailed network exports.
-  Verify actual combined and partial reports with multiple activities and seeded
-  secrets, including Android's true device/API and codec-output failure facts.
+- [ ] **Android diagnostic acceptance.** Verify the implemented
+  [diagnostic contract](./standards/diagnostics.md) in the matching APK's actual
+  combined export, including native device/API, encoder format and first-output
+  facts. Retest the reported Xiaomi self-preview failure with its retained
+  Native output error and negotiated format; the successful emulator preview
+  does not settle that device's report.
 - [ ] **Android self-preview loses its video track.** A beta.108 report on a
   Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
   phone. Its local ICE/DTLS connection succeeds,

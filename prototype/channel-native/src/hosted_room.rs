@@ -45,25 +45,38 @@ impl HostedRoom {
     }
 
     pub fn from_backup(path: &Path, backup: &RoomBackup, identity: (Uuid, Uuid)) -> Result<Self> {
-        backup_identity(backup, identity)?;
-        let file_owner = lock(path)?;
-        Self::install(path, file_owner, |staged| {
-            StoredRoomHost::from_backup(staged, backup)
-        })
+        Self::began("install-backup", &backup.metadata().policy.id);
+        let result = (|| {
+            backup_identity(backup, identity)?;
+            let file_owner = lock(path)?;
+            Self::install(path, file_owner, |staged| StoredRoomHost::from_backup(staged, backup))
+        })();
+        Self::record("install-backup", &backup.metadata().policy.id, &result);
+        result
     }
 
     /// The session serializes this operation and registers the room again with
     /// resume_binding=None. Its file lock remains held throughout replacement.
     pub fn replace(&mut self, backup: &RoomBackup, identity: (Uuid, Uuid)) -> Result<()> {
-        backup_identity(backup, identity)?;
-        self.host
-            .replace(backup)
-            .map_err(anyhow::Error::from_boxed)?;
-        self.binding.send_replace(None);
-        Ok(())
+        Self::began("replace-backup", &backup.metadata().policy.id);
+        let result = (|| {
+            backup_identity(backup, identity)?;
+            self.host.replace(backup).map_err(anyhow::Error::from_boxed)?;
+            self.binding.send_replace(None);
+            Ok(())
+        })();
+        Self::record("replace-backup", &backup.metadata().policy.id, &result);
+        result
     }
 
     pub fn open(path: &Path, room_id: &str, creator: Uuid) -> Result<Self> {
+        Self::began("open-room", room_id);
+        let result = Self::open_checked(path, room_id, creator);
+        Self::record("open-room", room_id, &result);
+        result
+    }
+
+    fn open_checked(path: &Path, room_id: &str, creator: Uuid) -> Result<Self> {
         let file_owner = lock(path)?;
         let host = StoredRoomHost::open(path).map_err(storage_error)?;
         if host.policy().id != room_id || host.policy().creator_id != creator {
@@ -78,10 +91,42 @@ impl HostedRoom {
     }
 
     pub fn create(path: &Path, policy: RoomState) -> Result<Self> {
-        let file_owner = lock(path)?;
-        Self::install(path, file_owner, |staged| {
-            StoredRoomHost::create(staged, policy)
-        })
+        let room_id = policy.id.clone();
+        Self::began("create-room", &room_id);
+        let result = (|| {
+            let file_owner = lock(path)?;
+            Self::install(path, file_owner, |staged| StoredRoomHost::create(staged, policy))
+        })();
+        Self::record("create-room", &room_id, &result);
+        result
+    }
+
+    fn record<T>(operation: &str, room_id: &str, result: &Result<T>) {
+        match result {
+            Ok(_) => log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","backend":"sqlite","operation":operation,"roomId":room_id,"outcome":"completed"})),
+            Err(error) => {
+                let code = if error.is::<RoomStorageInUse>() { Some("room_storage_in_use") } else { None };
+                log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","backend":"sqlite","operation":operation,"roomId":room_id,"outcome":"failed",
+                    "code":code,"error":piik_channel_core::storage::storage_error_details(error.as_ref())}));
+            }
+        }
+    }
+
+    fn began(operation: &str, room_id: &str) {
+        log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","backend":"sqlite","operation":operation,"roomId":room_id,"outcome":"started"}));
+    }
+
+    pub(crate) fn diagnostic_state(&self) -> serde_json::Value {
+        let schema = self.host.schema_version();
+        if let Err(error) = &schema {
+            piik_channel_core::storage::report_storage_error("schema-read", "room-store", error.as_ref());
+        }
+        let error = schema.as_ref().err().map(|error| piik_channel_core::storage::storage_error_details(error.as_ref()));
+        let mut state = serde_json::json!({"backend":"sqlite", "roomId":self.host.policy().id,
+            "bindingId":self.binding(),"installation":self.installation(),
+            "schemaVersion":schema.ok(),"supportedSchemaVersion":piik_channel_core::storage::Storage::SCHEMA_VERSION});
+        if let Some(error) = error { state["collectorError"] = error; }
+        state
     }
 
     fn install(
@@ -143,6 +188,7 @@ impl HostedRoom {
                 StoredRoomHost::open(&self.path).map_err(|error| anyhow!(error.to_string()))?;
         }
         self.binding.send_replace(Some(binding));
+        log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"bind-room","roomId":self.host.policy().id,"bindingId":binding,"outcome":"completed"}));
         Ok(())
     }
 
@@ -266,7 +312,10 @@ fn lock(path: &Path) -> Result<File> {
         .open(path.with_added_extension("lock"))?;
     match try_lock_file(&file) {
         Ok(()) => Ok(file),
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(RoomStorageInUse.into()),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+            piik_channel_core::storage::report_storage_error("lock-room", "room-store", &error);
+            Err(RoomStorageInUse.into())
+        }
         Err(error) => Err(error.into()),
     }
 }

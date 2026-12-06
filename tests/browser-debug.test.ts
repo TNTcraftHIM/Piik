@@ -146,10 +146,10 @@ describe("Browser diagnostics", () => {
       page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: error }));
       const records = page.__PIIK_DEBUG__!.events().filter(record => record.scope === "window");
       expect(records.map(record => record.details)).toEqual([
-        { error: { name: "TypeError" }, asset: "index-sample.js", line: 3, column: 4 },
-        { error: { name: "TypeError" }, asset: "ChannelPage-sample.js", line: 3, column: 4 },
-        { error: { name: "TypeError" } },
-        { error: { name: "TypeError" } }, { error: { name: "TypeError" } },
+        { error: { name: "TypeError", stack: [{ asset: "index-sample.js", line: 3, column: 4 }] }, asset: "index-sample.js", line: 3, column: 4 },
+        { error: { name: "TypeError", stack: [{ asset: "index-sample.js", line: 3, column: 4 }] }, asset: "ChannelPage-sample.js", line: 3, column: 4 },
+        { error: { name: "TypeError", stack: [{ asset: "index-sample.js", line: 3, column: 4 }] } },
+        { error: { name: "TypeError", stack: [{ asset: "index-sample.js", line: 3, column: 4 }] } }, { error: { name: "TypeError", stack: [{ asset: "index-sample.js", line: 3, column: 4 }] } },
       ]);
     } finally { stop(); }
   });
@@ -179,23 +179,26 @@ describe("Browser diagnostics", () => {
       debug.debugOperation("storage", "save")("failed", {}, new Error("file_storage_full"));
       connection.dispatchEvent(Object.assign(new Event("icecandidateerror"), {
         errorCode: 701, errorText: "SYNTH-ICE-ERROR", address: "192.0.2.45", port: 39451,
-        url: "stun:fixture-service.invalid:3478",
+        url: "turn:private-user:private-pass@fixture-service.invalid:3478?token=private-turn-token&transport=tcp",
       }));
       const { addRemoteIceCandidate } = await import("../src/client/webrtc/remote-ice-candidate");
       const rejected = Object.assign(connection, {
         addIceCandidate: async () => { throw new DOMException("SYNTH-REJECTED-CANDIDATE", "OperationError"); },
       });
       await addRemoteIceCandidate(rejected as unknown as RTCPeerConnection, null);
-      const records = page.__PIIK_DEBUG__!.events();
-      const history = JSON.stringify(records);
-      for (const marker of ["fixture-media.invalid", "SYNTH-MEDIA.mp4", "SYNTH-CUSTOM-NAME", "Synthetic stack",
-        "SYNTH-ICE-ERROR", "192.0.2.45", "39451", "SYNTH-REJECTED-CANDIDATE"]) {
-        if (probes) expect(history).toContain(marker);
-        else expect(history).not.toContain(marker);
+      const ordinary = await debug.exportBrowserDebug();
+      const detailed = await debug.exportBrowserDebug({ includeNetworkAddresses: true });
+      const records: ReturnType<NonNullable<Window["__PIIK_DEBUG__"]>["events"]> = JSON.parse(ordinary).events;
+      for (const marker of ["private-user", "private-pass", "private-turn-token", "SYNTH-MEDIA.mp4", "SYNTH-CUSTOM-NAME", "Synthetic stack", "SYNTH-TOKEN", "SYNTH-COOKIE", "SYNTH-FRAGMENT"]) {
+        expect(ordinary).not.toContain(marker);
+        expect(detailed).not.toContain(marker);
       }
-      for (const marker of ["SYNTH-TOKEN", "SYNTH-COOKIE", "SYNTH-FRAGMENT"]) expect(history).not.toContain(marker);
-      expect(records.find(record => record.event === "ice-candidate-error")).toMatchObject({ event: "ice-candidate-error",
-        details: { role: "receive", errorCode: 701, url: "stun:fixture-service.invalid:3478" } });
+      for (const marker of ["fixture-service.invalid", "192.0.2.45", "39451"]) {
+        expect(ordinary).not.toContain(marker);
+        expect(detailed).toContain(marker);
+      }
+      expect(records.find(record => record.event === "ice-candidate-error")).toMatchObject({ details: { role: "receive", errorCode: 701, url: "turn:?transport=tcp" } });
+      expect(detailed).toContain("turn://fixture-service.invalid:3478?transport=tcp");
       if (!probes) expect(records.filter(record => record.scope === "window").map(({ details }) => details)).toEqual([
         { error: { name: "Error" } },
         { error: { name: "object" } },
@@ -349,21 +352,21 @@ describe("Browser diagnostics", () => {
     });
     for (const [id, stats] of [["source", nativeStats], ["unsupported", undefined], ["unavailable", null]] as const) {
       const track = { id, kind: "video", readyState: "live", enabled: true, muted: false, contentHint: "motion",
-        getSettings: () => ({ width: 1920, height: 1080, frameRate: 30, deviceId: "synthetic-device" }),
+        getSettings: () => ({ width: 1920, height: 1080, frameRate: 30, deviceId: "synthetic-device", imei: "synthetic-imei", serialNumber: "synthetic-serial" }),
         getConstraints: () => ({ groupId: { exact: "synthetic-group" } }) };
       if (stats !== undefined) Object.defineProperty(track, "stats", { get: () => stats });
       debugTrack(track as unknown as MediaStreamTrack, { senderTrackId: "generated-track" });
     }
     const exported = await debug.exportBrowserDebug();
-    expect(exported).not.toMatch(/synthetic-(device|group)/);
+    expect(exported).not.toMatch(/synthetic-(imei|serial)/);
     const tracks = JSON.parse(exported).events.map((event: { details: object }) => event.details);
     expect(tracks).toEqual([
       expect.objectContaining({ trackId: "source", senderTrackId: "generated-track",
         videoFrameStats: { deliveredFrames: 40, discardedFrames: 2, totalFrames: 42 } }),
       expect.objectContaining({ trackId: "unsupported", senderTrackId: "generated-track", enabled: true,
-        settings: { width: 1920, height: 1080, frameRate: 30 } }),
+        settings: { width: 1920, height: 1080, frameRate: 30, deviceId: "synthetic-device" }, constraints: { groupId: { exact: "synthetic-group" } } }),
       expect.objectContaining({ trackId: "unavailable", senderTrackId: "generated-track", enabled: true,
-        settings: { width: 1920, height: 1080, frameRate: 30 } }),
+        settings: { width: 1920, height: 1080, frameRate: 30, deviceId: "synthetic-device" }, constraints: { groupId: { exact: "synthetic-group" } } }),
     ]);
     expect(tracks[1]).not.toHaveProperty("videoFrameStats");
     expect(tracks[2]).not.toHaveProperty("videoFrameStats");
@@ -373,7 +376,9 @@ describe("Browser diagnostics", () => {
     browser();
     const debug = await import("../src/client/lib/debug");
     const { RemoteInputSession } = await import("../src/client/remote-control/input-session");
+    const scope = { pairId: "input-pair", publicationId: "screen", flowId: "screen-flow" };
     class Channel extends EventTarget {
+      diagnosticScope = scope;
       readyState = "open";
       bufferedAmount = 0;
       sent: Record<string, unknown>[] = [];
@@ -401,11 +406,16 @@ describe("Browser diagnostics", () => {
     expect(channel.readyState).toBe("closed");
     const exported = await debug.exportBrowserDebug();
     const report = JSON.parse(exported);
-    expect(report.events).toEqual([
-      expect.objectContaining({ scope: "remote-input", event: "host-failed", details: { previousState: "active", mode: "room" } }),
-      expect.objectContaining({ scope: "remote-input", event: "send-failed", details: expect.objectContaining({ state: "active", readyState: "open", bufferedAmount: 8193 }) }),
+    const remoteFailures = report.events.filter((row: { event: string; details: { control?: { state: string } } }) =>
+      row.event === "send-failed" || row.event === "control-state" && row.details.control?.state === "failed");
+    expect(remoteFailures).toMatchObject([
+      { scope: "remote-input", event: "control-state", details: { ...scope, previous: { state: "active", mode: "room" },
+        control: { state: "failed", requestId: first } } },
+      { scope: "remote-input", event: "send-failed", details: { ...scope, state: "active", readyState: "open", bufferedAmount: 8193 } },
+      { scope: "remote-input", event: "control-state", details: { ...scope, previous: { state: "active" }, control: { state: "failed", requestId: second } } },
     ]);
-    for (const value of [grant, first, second, "private input content"]) expect(exported).not.toContain(value);
+    expect(first).not.toBe(second);
+    for (const value of [grant, "private input content"]) expect(exported).not.toContain(value);
     session.dispose();
   });
 
@@ -511,12 +521,17 @@ describe("Browser diagnostics", () => {
   });
 
   it("retains error causes, stacks and technical context while removing credentials and media", async () => {
-    const page = browser();
+    const page = browser("");
+    const entry = new URL("/assets/index.js", page.location.href).href;
+    vi.stubGlobal("document", { querySelector: () => ({ src: entry }) });
     const debug = await import("../src/client/lib/debug");
     const cleanup = debug.installBrowserDebug();
+    let cause = Object.assign(new Error("driver stopped"), { errno: -9876 }) as Error;
+    for (let i = 0; i < 6; i++) cause = new Error("SDK boundary", { cause });
     const error = new Error('Encoding failed: {"password":"secret-password"}', {
-      cause: new Error("fetch https://user:secret-auth@example.test/api?token=secret-query#secret-fragment failed; Bearer secret-bearer"),
+      cause: new Error("fetch https://user:secret-auth@example.test/api?token=secret-query#secret-fragment failed; Bearer secret-bearer", { cause }),
     });
+    error.stack = `Error: failed\n    at open (${entry}?cap=secret-stack:42:7)\nother@https://remote.invalid/secret-path/file.js:1:2`;
     debug.debugError("capture", "failed", error, {
       connectionId: "connection-123", address: "192.0.2.1", requested: { width: 1920, fps: 60 },
       hostToken: "secret-host", nested: { icePwd: "secret-ice", cookie: "secret-cookie", sdp: "secret-sdp", remoteSdp: "secret-remote-sdp" },
@@ -526,13 +541,80 @@ describe("Browser diagnostics", () => {
       transportError: "piik-client-v10.secret-capability Basic secret-basic\nCookie: session=secret-session; refresh=secret-refresh",
     });
     const report = await page.__PIIK_DEBUG__!.export();
-    for (const secret of ["secret-password", "secret-auth", "secret-query", "secret-fragment", "secret-bearer",
+    for (const secret of ["secret-stack", "secret-path", "secret-password", "secret-auth", "secret-query", "secret-fragment", "secret-bearer",
       "secret-host", "secret-ice", "secret-cookie", "secret-sdp", "secret-remote-sdp", "secret-pixels", "secret-audio", "private-grant",
       "secret-grant", "secret-hash", "secret-capability", "secret-basic", "secret-session", "secret-refresh", "private-chat-contents"])
       expect(report).not.toContain(secret);
-    for (const useful of ["Encoding failed", "fetch", "stack", "cause", "connection-123", "192.0.2.1", "1920"])
+    for (const useful of ["Encoding failed", "fetch", "index.js", "stack", "cause", "-9876", "connection-123", "1920"])
       expect(report).toContain(useful);
+    expect(JSON.parse(report).events.at(-1).details.error.stack).toEqual([{ asset: "index.js", line: 42, column: 7 }]);
     cleanup?.();
+  });
+
+  it("shares one collection but projects network detail separately for each export", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const cause = Object.assign(new Error("java.lang.IllegalStateException in MediaCodec.getOutputBuffer: c2.android.avc.encoder version 157.0.0.0"), { errno: -19 });
+    debug.debugError("capture", "retired", new Error("open failed", { cause }), {
+      roomId: "background-room", sdpType: "offer", sdpLineNumber: 2, grantCount: 1, accessToken: "seed-token",
+      url: "turn:alice:seed-password@relay.example:3478?transport=udp", port: 3478,
+    });
+    const collect = vi.fn(() => debug.debugSample("transport", "snapshot", () => ({
+      roomId: "background-room", address: "2001:db8::1", decoderImplementation: "hardware", codec: "AV1",
+    })));
+    const release = debug.registerDebugCollector("webrtc", collect);
+    try {
+      const [ordinary, detailed] = await Promise.all([debug.exportBrowserDebug(), debug.exportBrowserDebug({ includeNetworkAddresses: true })]);
+      expect(collect).toHaveBeenCalledOnce();
+      for (const result of [ordinary, detailed]) {
+        for (const kept of ["offer", "sdpLineNumber", "grantCount", "-19", "java.lang.IllegalStateException", "MediaCodec.getOutputBuffer", "c2.android.avc.encoder", "157.0.0.0", "background-room", "hardware", "AV1"]) expect(result).toContain(kept);
+        expect(result).not.toMatch(/alice|seed-password|seed-token/);
+      }
+      expect(ordinary).not.toMatch(/relay\.example|3478|2001:db8::1/);
+      expect(detailed).toContain("relay.example:3478");
+      expect(detailed).toContain("2001:db8::1");
+      expect(JSON.parse(ordinary).collectors).toEqual({ registered: ["webrtc"], absent: [] });
+    } finally { release(); }
+  });
+
+  it("keeps a twenty-participant multi-room snapshot and the cause of a retired operation", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const sessions = Array.from({ length: 20 }, (_, id) => ({ id: crypto.randomUUID(), userId: String(id), online: true }));
+    const rooms = Array.from({ length: 4 }, () => ({ roomId: crypto.randomUUID(), bindingId: crypto.randomUUID() }));
+    const publications = rooms.flatMap(({ roomId }) => sessions.map(({ id }) => ({ roomId, sessionId: id, id: crypto.randomUUID(), kind: "screen" })));
+    const pairs = sessions.slice(1).map(({ id }) => ({ pairId: crypto.randomUUID(), peerId: id, rooms: rooms.map(room => room.roomId),
+      incoming: publications.filter(p => p.sessionId === id).map(p => ({ id: crypto.randomUUID(), publicationId: p.id, selected: true })),
+      outgoing: publications.filter(p => p.sessionId === sessions[0].id).map(p => ({ id: crypto.randomUUID(), publicationId: p.id, selected: true })) }));
+    const state = { sessions, rooms, publications, pairs, subscriptions: publications.map(p => p.id) };
+    debug.registerDebugCollector("channel", () => debug.debugSample("channel", "media-snapshot", () => state));
+    debug.debugError("storage", "restore-failed", "quota exhausted; token=SECRET", { hasPassword: true, hasOwnerKey: true, hasInviteKey: false, ownerKey: "SECRET-owner", inviteKey: "SECRET-invite", password: "SECRET" });
+    const exported = await debug.exportBrowserDebug(), report = JSON.parse(exported);
+    expect(report.state[0].details).toEqual(state);
+    expect(report.partial).toBe(false);
+    expect(report.events[0].details).toMatchObject({ hasPassword: true, hasOwnerKey: true, hasInviteKey: false, error: { name: "string", message: "quota exhausted; [redacted credential]" } });
+    expect(exported).not.toContain("SECRET");
+  });
+
+  it("only marks the failed collection partial and preserves nested host state on recovery", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    let failed = true;
+    debug.registerDebugCollector("room", () => {
+      if (failed) debug.debugError("room", "collector-failed", new Error("host unavailable"), { collector: "room" });
+      else debug.debugSample("room", "status", () => ({ host: { ready: true, count: 2, address: "192.0.2.1" }, rooms: [{ host: true }, { host: "native" }, { host: "relay.example", port: 3478 }],
+        body: { status: "ready", ownerKey: "secret-owner" }, data: { bytes: 42 }, payload: [65, 66], text: "secret-chat" }));
+    });
+    const first = JSON.parse(await debug.exportBrowserDebug());
+    expect(first.partial).toBe(true);
+    expect(first.collectorErrors).toHaveLength(1);
+    failed = false;
+    const second = JSON.parse(await debug.exportBrowserDebug());
+    expect(second).toMatchObject({ partial: false, collectorErrors: [], state: [{ details: { host: { ready: true, count: 2 }, rooms: [{ host: true }, { host: "native" }, {}],
+      body: { status: "ready" }, data: { bytes: 42 } } }] });
+    expect(JSON.stringify(second.state)).not.toMatch(/secret-owner|secret-chat|relay\.example|3478|"payload"/);
+    expect(second.state[0].details.host).not.toHaveProperty("address");
+    expect(second.events).toEqual(first.events);
   });
 
   it("bounds history by kind and by size, and reports eviction, truncation, retained range and collector failure", async () => {
@@ -558,11 +640,12 @@ describe("Browser diagnostics", () => {
     expect(report.events.filter((event: { event: string }) => event.event === "route")).toHaveLength(512);
     expect(report.history.retainedEvents).toBe(report.events.length);
     expect(report.history.evictedEvents).toBeGreaterThan(8_300 - 512);
-    expect(report.history.truncatedEvents).toBe(1_100);
+    expect(report.history.truncatedEvents).toBe(0);
     expect(report.history.firstSequence).toBe(report.events[0].sequence);
     expect(report.history.lastAt).toBe(report.events.at(-1).at);
     expect(report.partial).toBe(true);
-    expect(report.collectorErrors).toContainEqual(expect.objectContaining({ collector: "getStats", connectionId: "edge" }));
+    expect(report.events).toContainEqual(expect.objectContaining({ event: "collector-failed", details: expect.objectContaining({ collector: "getStats", connectionId: "edge" }) }));
+    expect(report.collectorErrors).toEqual([]);
   });
 
   it("returns retained evidence when optional Browser metadata never completes", async () => {
@@ -658,7 +741,7 @@ describe("Browser diagnostics", () => {
     expect(again.events).toEqual(report.events);
   });
 
-  it.each(["", "?debug=1"])("marks truncated ICE samples partial while preserving selected evidence (%s)", async search => {
+  it.each(["", "?debug=1"])("keeps all ICE samples and their selected evidence (%s)", async search => {
     browser(search);
     const debug = await import("../src/client/lib/debug");
     const rtc = await import("../src/client/lib/debug-webrtc");
@@ -678,14 +761,14 @@ describe("Browser diagnostics", () => {
     rtc.debugRtcStats(peer, records as unknown as RTCStatsReport);
     const report = JSON.parse(await debug.exportBrowserDebug());
     const sample = (search ? report.events : report.state).find((entry: { event: string }) => entry.event === "stats");
-    expect(report.partial).toBe(true);
-    expect(sample.truncated).toBe(true);
+    expect(report.partial).toBe(false);
+    expect(sample.truncated).toBeUndefined();
     if (!search) expect(report.history.truncatedEvents).toBe(0);
-    expect(sample.details.stats).toHaveLength(64);
+    expect(sample.details.stats).toHaveLength(records.size);
     expect(sample.details.ice.pairs).toMatchObject({ total: 71, failed: 70, succeeded: 1 });
     expect(sample.details.ice.selected).toEqual([{
       state: "succeeded", dtlsState: null,
-      localType: "host", remoteType: "srflx", protocol: "udp", natTraversalPath: "ordinary",
+      localType: "host", remoteType: "srflx", protocol: "udp", localFamily: "IPv4", remoteFamily: "IPv4", natTraversalPath: "ordinary",
       requestsSent: 4, responsesReceived: 3, currentRoundTripTime: null,
     }]);
     expect(JSON.stringify(sample.details.ice)).not.toContain("192.0.2.");

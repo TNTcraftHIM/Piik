@@ -454,20 +454,18 @@ start with [site connection and hosting](#if-chat-or-history-wont-load).
 
 ## Reporting a problem
 
-Include the Piik version, OS/browser, time, expected result and reproduction steps.
-For capture problems, add the source type, codec, GPU/driver and whether another
-source or VP8 works. For network problems, add the network type.
+Before refreshing or closing the affected page, choose **More options → Diagnostic report**
+to save a report from the current attempt. The same button is available on the local
+App launcher. When a connected App responds, Piik includes its records in the ZIP.
+If no App is available, Piik can still save a page report. If the App is taking a
+while to respond, choose **Save page report only**.
 
-- Before refreshing or closing the affected room or site entry page, choose
-  **More options → Diagnostic report**. A linked App saves a combined ZIP in
-  Downloads. A Browser without a linked App downloads a page JSON. If the App
-  does not reply, use the same control to save the page report on its own.
-- To export from the local App launcher, choose **More options → Diagnostic report**.
-- **Room or connection failure:** include the room host's report and the affected participant's report from the same attempt. For Server-hosted rooms, ask its operator for the corresponding service error.
+For connection problems, open **Report options** beside the export button, turn on
+**Include network addresses**, then export. Leave it off for other reports. The
+standard report already includes system and device details, codecs, errors, and
+what Piik was doing. Reports exclude credentials, chat, and file contents and stay
+on your device until you share them.
 
-Reports stay on your device. Review private information before sharing them;
-[App diagnostics](../../prototype/channel-server/README.md#app-diagnostics)
-explains the report boundary. If reports are unavailable, send the complete
-visible error and reproduction steps.
-
-[Report the problem](https://github.com/TNTcraftHIM/Piik/issues) after reviewing the report.
+When you [report the problem](https://github.com/TNTcraftHIM/Piik/issues), describe
+what you were trying to do, what happened, and when. For a room connection failure,
+include reports from the host and the affected participant if available.

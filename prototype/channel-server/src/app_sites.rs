@@ -28,7 +28,7 @@ pub(super) enum StartupIntent {
 // Approval covers room hosting and device capture. A narrower saved consent
 // must be approved again; its room-data namespace remains the same.
 const APPROVAL_SCOPE: i64 = 2;
-const FORMAT_VERSION: u32 = 0;
+pub(super) const FORMAT_VERSION: u32 = 0;
 
 #[derive(Deserialize, Serialize)]
 struct LocalNamespace {
@@ -36,6 +36,9 @@ struct LocalNamespace {
 }
 
 impl Sites {
+    pub fn schema_version(&self) -> Result<u32> {
+        Ok(self.0.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+    }
     pub fn domain_port(&self) -> Result<Option<NonZeroU16>> {
         let saved: Option<String> = self
             .0

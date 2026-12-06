@@ -116,6 +116,7 @@ enum Command {
     SharedMapped(Weak<UdpIo>, Option<Candidate>),
     TurnReady(Uuid, Uuid),
     Adopt(Uuid, Uuid, super::preparation::Prepared, oneshot::Sender<Result<bool>>),
+    DiagnosticMetrics(Vec<(Uuid, Uuid)>, oneshot::Sender<Vec<(Uuid, TransportMetrics, Option<str0m::ConsentedSendPath>)>>),
     Metrics(Vec<(Uuid, Uuid)>, oneshot::Sender<Vec<(Uuid, TransportMetrics)>>),
     SendRates(Vec<(Uuid, Uuid)>, oneshot::Sender<Vec<(Uuid, TransportSendRates)>>),
     Run(Uuid, Uuid, Action),
@@ -515,6 +516,16 @@ impl Runtime {
         reply.await.context("transport metrics interrupted")
     }
 
+    pub(super) async fn diagnostic_metrics(
+        &self, requested: Vec<(Uuid, Uuid)>,
+    ) -> Result<Vec<(Uuid, TransportMetrics, Option<str0m::ConsentedSendPath>)>> {
+        if requested.is_empty() { return Ok(Vec::new()); }
+        let (done, reply) = oneshot::channel();
+        self.tx.send(Command::DiagnosticMetrics(requested, done)).await
+            .map_err(|_| anyhow!("transport closed"))?;
+        reply.await.context("transport diagnostics interrupted")
+    }
+
     pub(super) async fn sender_rates(
         &self,
         requested: Vec<(Uuid, Uuid)>,
@@ -651,7 +662,7 @@ impl Runtime {
                         }
                         Some(Command::TurnReady(id,instance))=>if let Some(engine)=engines.get_mut(&id).filter(|e|e.handle.instance==instance) {
                             while let Ok(mut endpoint)=engine.turn_setup.try_recv() {
-                                if let Err(error)=endpoint.allocate(){eprintln!("Native TURN allocation: {error}");continue;}
+                                if let Err(error)=endpoint.allocate(){log::warn!("Native TURN allocation: {error}");continue;}
                                 if let Some(socket)=endpoint.udp() {
                                     add_reader(&mut readers, &mut sockets,socket.clone(),Some((id,instance)),network.clone());
                                 }
@@ -681,6 +692,13 @@ impl Runtime {
                                 engine.drain();
                                 Ok(true)
                             })();
+                            let _ = done.send(result);
+                        }
+                        Some(Command::DiagnosticMetrics(requested, done)) => {
+                            let result = requested.into_iter().filter_map(|(id, instance)| {
+                                let engine = engines.get(&id).filter(|engine| engine.handle.instance == instance)?;
+                                Some((id, engine.connection_metrics(), engine.rtc.consented_send_path()))
+                            }).collect();
                             let _ = done.send(result);
                         }
                         Some(Command::Metrics(requested, done)) => {
@@ -946,7 +964,7 @@ impl Runtime {
             match self.interface_state().await.and_then(local_input_udp::bind) {
                 Ok(Some(socket)) => sockets.push(Arc::new(socket)),
                 Ok(None) => {}
-                Err(error) => eprintln!("Native local input interface candidate unavailable: {error}"),
+                Err(error) => log::warn!("Native local input interface candidate unavailable: {error}"),
             }
         } else if let Some(fixed) = &self.fixed {
             sockets = fixed.sockets.clone();
@@ -1356,7 +1374,6 @@ impl Transport {
             }
         }
     }
-    #[cfg(test)]
     pub(super) async fn connection_metrics(&self) -> Result<TransportMetrics> {
         self.call(|engine| Ok(engine.connection_metrics())).await
     }
@@ -2175,7 +2192,7 @@ impl Engine {
             return true;
         }
         if let Err(error) = self.rtc.handle_input(input) {
-            eprintln!("Native str0m input: {error}");
+            log::warn!("Native str0m input: {error}");
         }
         true
     }
@@ -2195,7 +2212,7 @@ impl Engine {
             self.source_error = Some(source);
         }
         if report {
-            eprintln!("Native str0m UDP send: {error}");
+            log::warn!("Native str0m UDP send: {error}");
         }
     }
 
@@ -2378,7 +2395,7 @@ impl Engine {
                         if let Err(error) =
                             endpoint.send(packet.destination, packet.contents.to_vec(), available, &mut self.udp_send_failures.turn)
                         {
-                            eprintln!("Native TURN output: {error}");
+                            log::warn!("Native TURN output: {error}");
                         }
                         continue;
                     }
@@ -2407,7 +2424,7 @@ impl Engine {
                 }
                 Ok(Output::Event(event)) => self.event(event),
                 Err(error) => {
-                    eprintln!("Native str0m output: {error}");
+                    log::warn!("Native str0m output: {error}");
                     self.fail(TransportFailure::RtcOutputFailed);
                     self.deadline = Instant::now() + Duration::from_secs(3600);
                     break;
@@ -2912,6 +2929,7 @@ impl Engine {
                 counters: StreamCounters {
                     output_id: None,
                     video_output: None,
+                    send_bps: None,
                     mid: stats.mid.to_string(),
                     rid: stats.rid.map(|rid| rid.to_string()),
                     codec: codec.as_ref().map(|codec| codec.mime_type.clone()),
@@ -2927,7 +2945,7 @@ impl Engine {
                 },
             });
         }
-        for EgressMetric { stats, codec, video_output, .. } in self.egress_stats.values() {
+        for EgressMetric { stats, codec, video_output, rate, .. } in self.egress_stats.values() {
             let Some((id, output)) = self.egress_owner(stats) else { continue };
             streams.push(TransportStreamMetric {
                 stream: output.stream.clone(),
@@ -2936,6 +2954,7 @@ impl Engine {
                 counters: StreamCounters {
                     output_id: Some(*id),
                     video_output: *video_output,
+                    send_bps: rate.map(|window| window.bps),
                     mid: stats.mid.to_string(),
                     rid: stats.rid.map(|rid| rid.to_string()),
                     codec: Some(codec.mime_type.clone()),

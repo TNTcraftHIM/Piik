@@ -1,9 +1,11 @@
+import { exportBrowserDebug } from "../src/client/lib/debug";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   applyCaptureProfile,
   applyVideoCaptureProfile,
   captureDisplay,
+  captureBrowserSource,
   captureFramerateCeiling,
   supportsCaptureProfile,
   configureAudioSender,
@@ -54,6 +56,34 @@ describe("realtime quality controls", () => {
     await expect(captureDisplay(QUALITY_PROFILES["1080p30"])).rejects.toMatchObject({ name: "AbortError" });
     await expect(captureDisplay(QUALITY_PROFILES["1080p30"])).rejects.toBe(denied);
   });
+  it("records camera refusal and cancellation with technical error details and safe track correlation", async () => {
+    const controller = new AbortController();
+    const getUserMedia = vi.fn().mockRejectedValueOnce(new DOMException("permission denied loading https://camera.example/private-title?token=credential", "NotAllowedError"))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    const profile = QUALITY_PROFILES["1080p30"];
+    await expect(captureBrowserSource(profile, "camera")).rejects.toMatchObject({ name: "NotAllowedError" });
+    const pending = captureBrowserSource(profile, "camera", "", controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+
+    const { stream, videoTrack } = createVideoStream();
+    Object.defineProperty(videoTrack, "id", { value: "captured-camera-track" });
+    getUserMedia.mockResolvedValueOnce(stream);
+    await expect(captureBrowserSource(profile, "camera")).resolves.toBe(stream);
+    const report = JSON.parse(await exportBrowserDebug());
+    const records = report.events.filter((event: { scope: string; event: string }) =>
+      event.scope === "capture" && event.event.startsWith("camera-"));
+    expect(records.map((record: { event: string }) => record.event)).toEqual([
+      "camera-started", "camera-completed", "camera-started", "camera-completed",
+      "camera-started", "camera-completed",
+    ]);
+    expect(records[1].details).toMatchObject({ operationId: records[0].details.operationId, outcome: "failed", error: { name: "NotAllowedError", message: expect.stringContaining("permission denied loading") } });
+    expect(records[3].details).toMatchObject({ operationId: records[2].details.operationId, outcome: "cancelled", error: { name: "AbortError" } });
+    expect(records[5].details).toMatchObject({ operationId: records[4].details.operationId, outcome: "applied", trackId: "captured-camera-track" });
+    expect(JSON.stringify(records)).not.toMatch(/private-title|token=credential/);
+  });
+
   it("validates resolution separately from the requested frame rate", () => {
     for (const size of [QUALITY_RESOLUTIONS["2160p"], { width: 2160, height: 3840 },
       { width: 5120, height: 1440 }, { width: 7680, height: 4320 }, { width: 8194, height: 100 },

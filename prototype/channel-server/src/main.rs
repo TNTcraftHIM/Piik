@@ -58,6 +58,7 @@ fn validate_server_startup(directory: &std::path::Path) -> anyhow::Result<()> {
 }
 
 fn main() -> anyhow::Result<std::process::ExitCode> {
+    piik_channel_native::diagnostics::install_console()?;
     #[cfg(all(feature = "capture", target_os = "windows"))]
     if piik_channel_native::capture::worker_entry()? {
         return Ok(std::process::ExitCode::SUCCESS);

@@ -99,7 +99,7 @@ remain available in connection details and diagnostic reports with their origina
 Selected-candidate addresses appear only on the Browser that owns that
 connection, under the [private media paths](../../AGENTS.md#invariants)
 invariant, and are not used for identity or route selection. Report export follows the
-[diagnostics owner](../../prototype/channel-server/README.md#app-diagnostics).
+[diagnostics owner](./diagnostics.md).
 
 Playback facts are typed and belong to their current media binding: a retired
 binding's result cannot overwrite the current one, and raw server errors are

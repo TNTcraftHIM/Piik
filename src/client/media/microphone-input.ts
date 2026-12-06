@@ -1,4 +1,4 @@
-import { debugTrackSample } from "../lib/debug-webrtc";
+import { debugTrack, debugTrackSample } from "../lib/debug-webrtc";
 import { debugSample, registerDebugCollector } from "../lib/debug";
 import gateWorkletURL from "./voice-gate-worklet.ts?worker&url";
 import { levelFromDbfs, SPEAKING_LEVEL, VOICE_GATE_PROCESSOR, type MicrophoneMode, type VoiceGateSettings } from "./voice-gate";
@@ -45,7 +45,7 @@ export class MicrophoneInput {
     this.source.connect(this.gain); this.gain.connect(destination); this.gain.connect(this.analyser);
     this.stream = destination.stream;
     this.stream.getAudioTracks()[0]!.contentHint = "speech";
-    captured.getAudioTracks()[0]!.onended = ended;
+    captured.getAudioTracks()[0]!.onended = this.captureEnded;
     this.releaseDebug = registerDebugCollector("microphone", () => {
       const input = this.captured.getAudioTracks()[0]!, output = this.stream.getAudioTracks()[0]!;
       debugTrackSample(input, { role: "microphone-input", outputTrackId: output.id });
@@ -58,6 +58,12 @@ export class MicrophoneInput {
         mode: this.gateNode ? this.gateSettings.mode : "open" }));
     });
   }
+
+  private readonly captureEnded = (): void => {
+    const track = this.captured.getAudioTracks()[0]!;
+    debugTrack(track, { role: "microphone-input", event: "ended" });
+    this.ended();
+  };
 
   /** Prepare before committing; the existing voice owner supplies the capture policy. */
   async configure(captured: MediaStream, enhanced: boolean): Promise<void> {
@@ -77,7 +83,7 @@ export class MicrophoneInput {
       if (prepared) prepared.connect(this.gain);
       const oldCapture = this.captured, previous = this.suppressor;
       this.source.disconnect(); this.source = source; this.captured = captured; this.suppressor = next;
-      captured.getAudioTracks()[0]!.onended = this.ended;
+      captured.getAudioTracks()[0]!.onended = this.captureEnded;
       if (next) next.onprocessorerror = () => { if (!this.signal.aborted && this.suppressor === next) this.onProcessingError?.('voice_noise_processing_failed'); };
       prepared = null;
       if (previous && previous !== next) retireWorklet(previous);

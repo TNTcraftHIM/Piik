@@ -287,7 +287,8 @@ impl Link {
 
     fn acquire(&mut self, last_failure: Option<Ended>) {
         let delay = last_failure.map(|_| self.retry);
-        if delay.is_some() {
+        if let Some(backoff) = delay {
+            log::info!(target: "piik.app", "{}", serde_json::json!({"event":"public_address_retry","delayMs":backoff.as_millis()}));
             self.retry = self.retry.saturating_mul(2).min(RETRY_MAX);
         }
         let (cancel, cancelled) = watch::channel(false);
@@ -402,6 +403,7 @@ pub async fn start(
     let job = piik_channel_native::windows_job::Job::new()
         .map_err(|error| Failure::new("tunnel-start", error))?;
     let mut child = command.spawn().map_err(|error| {
+        log::warn!(target: "piik.app", "{}", serde_json::json!({"event":"tunnel_spawn_failed","kind":format!("{:?}",error.kind()), "osError":error.raw_os_error()}));
         Failure::new(
             if matches!(
                 error.kind(),
@@ -526,12 +528,17 @@ async fn supervise(
                 origin = quick_origin(message);
             }
             registered |= message.contains("Registered tunnel connection");
+            let previous = progress;
             if registered {
                 progress = Progress::EdgeRegistered;
             } else if origin.is_some() {
                 progress = Progress::AwaitingEdgeRegistration;
             } else if let Some(observed) = Progress::allocation(message) {
                 progress = observed;
+            }
+            if progress != previous {
+                let provider = Ended { progress, ..Ended::of("tunnel-progress") }.provider();
+                log::info!(target: "piik.app", "{}", serde_json::json!({"event":"tunnel_progress","provider":provider}));
             }
             // Dependency output is consumed, not forwarded: it may include
             // credentials and private path identifiers as structured fields.
@@ -834,7 +841,7 @@ mod tests {
         assert_eq!(next(&mut link).await, published("recovered-address", true));
         link.close().await;
         let mut output = std::io::Cursor::new(Vec::new());
-        piik_channel_native::diagnostics::snapshot().write_archive(&mut output, "test", "test", "test", None).unwrap();
+        piik_channel_native::diagnostics::snapshot().write_archive(&mut output, "test", "test", "test", Default::default()).unwrap();
         let mut zip = zip::ZipArchive::new(output).unwrap();
         let mut events = String::new();
         zip.by_name("events.ndjson").unwrap().read_to_string(&mut events).unwrap();
