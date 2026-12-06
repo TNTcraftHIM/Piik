@@ -25,13 +25,19 @@ carries for its own Browser, its sending and its final reception, is inside
 one participant: it is no forwarding and counts against no limit. The item
 leaves TODO as decided.
 
-The two saved values are not a choice for the owner either: the whole has
-one setting. My recommendation, mine and not the owner's words: the editor
-has one field and is the one writer; on linking, the page's value is the
-pair's, and the App keeps that value for the time no page is linked. A
-person then never sees the setting change by itself when the App connects.
-Private 3.0 needs no migration of the second stored value. Take, change or
-decline.
+How Web and App relate is settled by mature software. The owner, the same
+day:
+
+> 关于web和app的关系，我认为可以参考discord或者一些类似的成熟软件。感觉某种意义上也可以类比为agent和harness的关系。web本身类似agent本身，他自身带有基本上所有的功能，但是功能并没有达到100%，但配合app就可以发挥100%的能力。当然，这个类比我也认为不是特别准确，因为本质上web也需要后端（某种app like/server）来支撑。总之，你参考成熟项目为准吧
+
+So the two saved values are not a choice for the owner: the whole has one
+setting, and which value it is follows what those products do. I am reading
+Discord and its relatives from their own documentation (settings that follow
+the person and settings kept by a client, both clients open at once, what
+the Web shows for a capability that needs the App, the handover from page to
+App) and will send what it settles with the sources. Until then hold the
+choice between the two values. My earlier sentence that the page's value
+becomes the pair's was my own reasoning and is withdrawn until that read.
 
 ## Three controls fail on `ae742845`: `claude/diagnostics-controls`, `83c2a0ae`
 
