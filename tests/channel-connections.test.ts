@@ -101,7 +101,7 @@ describe("channel connection presentation", () => {
     expect(names.get("self-user")).not.toBe(names.get("friend-user"));
     expect(connectionMemberNames(state.users, ["self-user", "self-user"]).get("self-user")).toBe("Ada");
     const graph = channelConnectionGraph(state, roomId, sessionId, topology, t);
-    for (const id of ["self", "app", "friend"]) {
+    for (const id of ["self", "friend"]) {
       const node = graph.nodes.find(node => node.id === id)!;
       expect(node.label).toBe(names.get(node.identity!));
     }
@@ -114,7 +114,7 @@ describe("channel connection presentation", () => {
     fixture.topology.transitSession = "app";
     const graph = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(graph.nodes.find(node => node.id === "app")).toMatchObject({ kind: "sfu", label: "connection.siteForwarding" });
-    expect(graph.nodes.find(node => node.id === "self")).toMatchObject({ kind: "person", endpointKind: "webpage", identity: "self-user", you: true });
+    expect(graph.nodes.find(node => node.id === "self")).toMatchObject({ kind: "person", identity: "self-user", you: true });
     const routed = channelConnectionPreview("app");
     routed.topology.transitSession = "app";
     const sample = routed.metrics.find(value => value.peerId === "app" && value.ownerSessionId === routed.sessionId)!;
@@ -168,15 +168,14 @@ describe("channel connection presentation", () => {
     const graph = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(graph.rootId).toBeNull();
     expect(graph.nodes.find(node => node.id === "unknown")).toMatchObject({ kind: "endpoint", label: "connection.endpoint" });
-    expect(graph.nodes.map(node => node.id)).toEqual(["app", "friend", "guest", "host", "self", "unknown"]);
+    // Nori's webpage works through an App: one participant, whose link is confirmed when either endpoint's is.
+    expect(graph.nodes.map(node => node.id)).toEqual(["self", "friend", "guest", "host", "unknown"]);
     expect(graph.edges.map(({ from, to, ready }) => [from, to, ready])).toEqual([
-      ["app", "host", false], ["friend", "host", true], ["friend", "self", true], ["host", "self", true],
+      ["self", "host", true], ["friend", "host", true], ["friend", "self", true],
     ]);
     expect(graph.nodes.filter(node => node.host).map(node => node.id)).toEqual(["host"]);
     const nori = graph.nodes.filter(node => node.identity === "self-user");
-    expect(nori.map(node => [node.id, node.endpointLabel])).toEqual([
-      ["app", "App"], ["self", "connection.webpage"],
-    ]);
+    expect(nori.map(node => [node.id, node.endpointLabel, node.you])).toEqual([["self", undefined, true]]);
     const html = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture));
     expect(html).toContain(say("connection.roomLinkLegend"));
     expect(html.match(/class="lr-person"/g)).toHaveLength(4);
@@ -196,71 +195,75 @@ describe("channel connection presentation", () => {
     expect(html).not.toContain("lr-connection-summary");
   });
 
-  it("retains the real App display edge and separates endpoints sharing a user identity", () => {
+  it("draws a webpage and its App as one participant and keeps their local display among the details", () => {
     const fixture = channelConnectionPreview("app");
     const graph = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
-    expect(graph.nodes.find(node => node.id === "app")).toMatchObject({ identity: "self-user", label: "Nori", endpointKind: "app", endpointLabel: "App" });
-    expect(graph.nodes.find(node => node.id === "self")).toMatchObject({ identity: "self-user", label: "Nori", endpointKind: "webpage", endpointLabel: "connection.webpage", you: true });
+    expect(graph.nodes.map(node => node.id)).toEqual(["host", "self", "friend"]);
+    const nori = graph.nodes.find(node => node.id === "self")!;
+    expect(nori).toMatchObject({ identity: "self-user", label: "Nori", you: true });
+    expect(nori.endpointLabel).toBeUndefined();
     expect(fixture.state.channel.rooms[0].participantSessionIds).not.toContain("app");
-    expect(graph.edges).toHaveLength(3);
-    expect(graph.edges[2]).toMatchObject({ selected: false, ready: false });
+    expect(graph.edges.map(({ from, to, selected, ready }) => [from, to, selected, ready])).toEqual([
+      ["host", "self", true, true], ["self", "friend", false, false],
+    ]);
     const rows = channelConnectionRows(fixture.state, fixture.sessionId, fixture.topology, fixture.metrics, t);
     expect(rows.filter(row => row.label === "connection.localDisplay")).toHaveLength(2);
     expect(rows.filter(row => row.label === "connection.localDisplay").every(row => row.detailOnly && !row.route)).toBe(true);
     expect(rows.find(row => row.key.startsWith("app/screen-host-receive"))?.detailOnly).toBeUndefined();
-    const html = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture));
-    expect(html).toContain(say("connection.localDisplayHint"));
-    expect(html).toContain(`← Nori (App) · ${say("connection.localDisplay")}`);
-    const voiceMetrics = fixture.metrics.filter(sample => sample.media === "audio");
-    const voiceOnly = renderToStaticMarkup(createElement(ChannelConnectionReport, { ...fixture, metrics: voiceMetrics }));
-    expect(voiceOnly).toContain('data-media="audio"');
-    expect(voiceOnly).toContain(say("connection.localDisplayHint"));
-    fixture.topology.screen!.edges.find(edge => edge.presentation)!.selected = false;
-    expect(renderToStaticMarkup(createElement(ChannelConnectionReport, fixture))).not.toContain(say("connection.localDisplayHint"));
+    // What the App sends of this page's own voice is sent, not forwarded.
+    const ownVoice = { ...fixture.metrics.find(sample => sample.publicationId === "voice-self")!, ownerSessionId: "app" };
+    expect(channelConnectionRows(fixture.state, fixture.sessionId, fixture.topology, [ownVoice], t)[0].label).toBe("voice.details.sendTo");
+    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('</summary><ul>')[1].split("</ul></details>")[0]
+      .replace(/<\/?span>/g, "");
+    expect(reader).toContain(`<li>Nori · ${say("channel.user.you")} ← Momo · ${say("state.route.p2p")}</li>`);
+    expect(reader).toContain(`<li>Kiki ← Nori · ${say("state.route.p2p")} · ${say("host.topology.pending")}</li>`);
+    expect(reader).not.toContain("App");
+    expect(reader).not.toContain(say("connection.localDisplay"));
   });
 
-  it("groups one person's endpoints without merging routes or making the site owner the room host", () => {
+  it("makes the participant whose App hosts the room its host, never the site owner, and keeps unlinked endpoints apart", () => {
     const fixture = channelConnectionPreview("host-endpoints");
     const graph = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(fixture.state.channel.ownerId).not.toBe(fixture.state.channel.rooms[0].creatorId);
-    expect(graph.nodes.map(node => node.id).sort()).toEqual(["app", "friend", "self"]);
-    expect(graph.edges).toHaveLength(2);
-    expect(graph.nodes.find(node => node.id === "app")).toMatchObject({ host: true, identity: "self-user", kind: "person", endpointLabel: "App" });
-    expect(graph.nodes.find(node => node.id === "self")).toMatchObject({ host: false, identity: "self-user", kind: "person", endpointLabel: "connection.webpage" });
+    expect(graph.nodes.map(node => node.id).sort()).toEqual(["friend", "self"]);
+    expect(graph.rootId).toBe("self");
+    expect(graph.edges.map(({ from, to }) => [from, to])).toEqual([["self", "friend"]]);
+    const nori = graph.nodes.find(node => node.id === "self")!;
+    expect(nori).toMatchObject({ host: true, you: true, identity: "self-user", kind: "person" });
+    expect(nori.endpointLabel).toBeUndefined();
     // A different participant's picture root never takes the room host's marker.
     fixture.topology.screen!.sourceSessionId = "friend";
     const otherSource = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(otherSource.rootId).toBe("friend");
-    expect(otherSource.nodes.find(node => node.id === "app")?.host).toBe(true);
+    expect(otherSource.nodes.find(node => node.id === "self")?.host).toBe(true);
     expect(otherSource.nodes.find(node => node.id === "friend")?.host).toBe(false);
     fixture.topology.screen!.edges.push({ ...fixture.topology.screen!.edges[0], sender: "friend", receiver: "app", presentation: false });
     const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('</summary><ul>')[1];
-    expect(reader.replace(/<\/?span>/g, "")).toContain(`<li>Nori<ul><li>App · ${say("common.host")} ← Kiki`);
+    expect(reader.replace(/<\/?span>/g, "")).toContain(`<li>Nori · ${say("common.host")} · ${say("channel.user.you")} ← Kiki`);
+    // Without a picture or a declared helper nothing links the two endpoints: they are one person's two connections.
     fixture.topology.screen = null;
-    const untyped = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
-    expect(untyped.nodes.find(node => node.id === "app")).toMatchObject({ label: "Nori", endpointLabel: "connection.endpoint" });
-    expect(untyped.nodes.find(node => node.id === "app")?.endpointKind).toBeUndefined();
-    expect(untyped.nodes.find(node => node.id === "self")?.endpointKind).toBe("webpage");
+    const unlinked = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
+    expect(unlinked.nodes.filter(node => node.identity === "self-user").map(node => [node.id, node.label, node.endpointLabel])).toEqual([
+      ["app", "Nori", "connection.endpoint"], ["self", "Nori", "connection.endpoint"],
+    ]);
   });
 
-  it("keeps each person's physical endpoints and only labels an App from its actual display hop", () => {
+  it("draws every linked pair as one participant and never merges people by name", () => {
     const fixture = channelConnectionPreview("multiple-endpoints");
     const graph = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
-    expect(graph.nodes).toHaveLength(5);
-    expect(graph.edges).toHaveLength(4);
-    expect(graph.nodes.filter(node => node.endpointLabel)).toHaveLength(4);
-    expect(graph.nodes.find(node => node.id === "friend-app")).toMatchObject({ label: "Kiki", endpointKind: "app" });
+    expect(graph.nodes.map(node => [node.id, node.label, node.endpointLabel])).toEqual([
+      ["host", "Momo", undefined], ["self", "Nori", undefined], ["friend", "Kiki", undefined],
+    ]);
+    expect(graph.edges.map(({ from, to }) => [from, to])).toEqual([["host", "self"], ["self", "friend"]]);
     const html = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture));
-    expect(html).toContain(say("connection.localDisplayHint"));
     expect(html.match(/class="lr-person"/g)).toHaveLength(3);
     expect(html.match(/class="lr-person-head lr-person-avatar" href="\/favicon\.png"/g)).toHaveLength(1);
     expect(html.match(/class="lr-route-edge /g)).toHaveLength(2);
     fixture.state.users.find(user => user.id === "friend-user")!.name = "Nori";
     fixture.topology.screen!.edges = fixture.topology.screen!.edges.map(edge => ({ ...edge, presentation: false }));
-    expect(renderToStaticMarkup(createElement(ChannelConnectionReport, fixture))).not.toContain(say("connection.localDisplayHint"));
-    const untyped = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
-    expect(new Set(untyped.nodes.map(node => node.label)).size).toBe(3); // Equal names do not merge people.
-    expect(untyped.nodes.some(node => node.endpointKind === "app")).toBe(false);
+    const unlinked = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
+    expect(unlinked.nodes).toHaveLength(5);
+    expect(new Set(unlinked.nodes.map(node => node.label)).size).toBe(3); // Equal names do not merge people.
   });
 
   it("scopes an unwatched picture's empty path to that share while room voice remains active", () => {

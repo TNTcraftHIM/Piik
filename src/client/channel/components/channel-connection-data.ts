@@ -3,7 +3,7 @@ import type { ChannelSnapshot, ChannelTopology, ChannelUser } from "../protocol"
 import { profileAvatar } from "../presentation";
 import type { ChannelConnectionSample } from "../types";
 import type { ConnectionDetail } from "../../components/living/ConnectionDetails";
-import type { RouteGraphEdge, RouteGraphNode } from "../../components/living/RouteGraph";
+import { mergeRouteEdges, type RouteGraphNode } from "../../components/living/route-tree-layout";
 import type { CopyKey } from "../../ui/copy";
 import { EMPTY_METRICS } from "../../types";
 
@@ -31,69 +31,69 @@ function connectionSessionName(state: ChannelSnapshot, sessionId: string, t: Tra
   return user ? memberName(user.id, user.name) : t("voice.participant");
 }
 
+/** A webpage and the App it works through are one participant: each linked endpoint gets the id that stands for its pair. */
+export function linkedParticipant(state: ChannelSnapshot, topology: ChannelTopology | null): (id: string) => string {
+  const whole = new Map<string, string>();
+  const link = (page: string, app: string) => {
+    // The site service stays infrastructure, also when one person's App provides it.
+    if (app === topology?.transitSession) return;
+    const id = whole.get(app) ?? whole.get(page) ?? page;
+    whole.set(app, id);
+    whole.set(page, id);
+  };
+  for (const session of state.sessions) if (session.helperSessionId) link(session.id, session.helperSessionId);
+  for (const edge of topology?.screen?.edges ?? []) if (edge.presentation) link(edge.receiver, edge.sender);
+  return id => whole.get(id) ?? id;
+}
+
 export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, sessionId: string,
-  topology: ChannelTopology, t: Translate, profiles?: ReadonlyMap<string, ChannelUser>,
-  metrics: readonly ChannelConnectionSample[] = []) {
+  topology: ChannelTopology, t: Translate, profiles?: ReadonlyMap<string, ChannelUser>) {
   const screen = topology.screen;
-  const rootId = screen?.sourceSessionId ?? null;
-  const edges: RouteGraphEdge[] = screen ? screen.edges.map(edge => ({
+  const whole = linkedParticipant(state, topology);
+  const edges = mergeRouteEdges(screen ? screen.edges.map(edge => ({
     from: edge.sender, to: edge.receiver, selected: edge.selected,
-    ready: edge.proof === "forwardable" || edge.proof === "decoded", presentation: edge.presentation,
-    route: edge.presentation ? undefined : hopRoute(topology, edge.sender, edge.receiver),
-  })) : topology.pairs.map(pair => ({ from: pair.first, to: pair.second, selected: true, ready: pair.confirmed }));
-  const apps = new Set(screen?.edges.filter(edge => edge.presentation).map(edge => edge.sender));
-  for (const sample of metrics) if (sample.ownerSessionId !== sessionId) apps.add(sample.ownerSessionId);
-  const display = new Set(screen?.edges.filter(edge => edge.presentation).map(edge => edge.receiver));
-  for (const session of state.sessions) {
-    if (session.helperSessionId) {
-      apps.add(session.helperSessionId);
-      display.add(session.id);
-    }
+    ready: edge.proof === "forwardable" || edge.proof === "decoded",
+    route: hopRoute(topology, edge.sender, edge.receiver),
+  })) : topology.pairs.map(pair => ({ from: pair.first, to: pair.second, selected: true, ready: pair.confirmed })),
+  !screen, whole);
+  const members = new Map<string, string[]>();
+  for (const id of screen ? [screen.sourceSessionId, ...screen.edges.flatMap(edge => [edge.sender, edge.receiver])]
+    : topology.sessionIds) {
+    const endpoints = members.get(whole(id)) ?? [];
+    if (!endpoints.includes(id)) members.set(whole(id), [...endpoints, id]);
   }
-  display.add(sessionId);
+  const ids = [...members.keys()];
   const room = state.channel.rooms.find(room => room.id === roomId);
-  const ids = screen ? [...new Set([screen.sourceSessionId, ...edges.flatMap(edge => [edge.from, edge.to])])]
-    : topology.sessionIds;
   const sessionUsers = new Map(state.sessions.map(session => [session.id, session.userId]));
-  const identity = (id: string) => sessionUsers.get(id) ?? id;
-  const people = ids.filter(id => id !== topology.transitSession && sessionUsers.has(id));
-  const userIds = [...new Set(people.map(identity))];
+  const identity = (id: string) => members.get(id)!.map(endpoint => sessionUsers.get(endpoint)).find(userId => userId);
+  const people = ids.filter(id => id !== topology.transitSession && identity(id));
+  const userIds = [...new Set(people.map(id => identity(id)!))];
   const names = connectionMemberNames(state.users, userIds);
   const users = new Map(state.users.map(user => [user.id, user]));
   const groups = new Map(userIds.map(userId => [userId, people.filter(id => identity(id) === userId).sort()]));
-  const endpointKind = (id: string) => apps.has(id) ? "app" as const
-    : display.has(id) ? "webpage" as const : undefined;
-  const endpoint = (id: string) => {
-    const kind = endpointKind(id);
-    const siblings = groups.get(identity(id)) ?? [];
-    const label = kind === "app" ? "App" : kind === "webpage" ? t("connection.webpage") : undefined;
-    const number = String(siblings.indexOf(id) + 1);
-    if (label && siblings.filter(sibling => endpointKind(sibling) === kind).length === 1) return { endpointLabel: label };
-    return { endpointLabel: label ? t("connection.typedEndpoint", { type: label, number }) : t("connection.endpoint", { number }),
-      endpointNumber: number };
-  };
   const roomMembers = new Set(room?.participantSessionIds);
   const nodes = ids.map((id, index): RouteGraphNode => {
     if (id === topology.transitSession) return { id, identity: id, kind: "sfu", label: t(screen ? "connection.siteForwarding" : "connection.siteService") };
-    const userId = sessionUsers.get(id);
-    if (!userId) return { id, kind: "endpoint", you: id === sessionId,
-      label: t("connection.endpoint", { number: String(index + 1) }) };
-    const name = names.get(userId) ?? t("voice.participant");
-    const multiple = groups.get(userId)!.length > 1;
-    const host = id === room?.delivery?.hostSessionId && userId === room?.creatorId;
-    const kind = endpointKind(id);
-    const showEndpoint = multiple || !!kind || !host && !roomMembers.has(id);
+    const endpoints = members.get(id)!;
+    const you = endpoints.includes(sessionId);
+    const userId = identity(id);
+    if (!userId) return { id, kind: "endpoint", you, label: t("connection.endpoint", { number: String(index + 1) }) };
+    const siblings = groups.get(userId)!;
+    const host = userId === room?.creatorId && endpoints.some(endpoint => endpoint === room?.delivery?.hostSessionId);
+    // A person's separate devices stay separate endpoints; so does one that carries for the room without being in it.
+    const showEndpoint = siblings.length > 1 || !host && !endpoints.some(endpoint => roomMembers.has(endpoint));
     const user = users.get(userId);
     return { id, identity: userId, avatar: user ? profileAvatar(user, profiles?.get(userId)) ?? undefined : undefined,
-      kind: "person", endpointKind: kind,
-      ...(showEndpoint ? endpoint(id) : {}),
-      you: id === sessionId, host, label: name };
+      kind: "person",
+      ...(showEndpoint ? { endpointLabel: t("connection.endpoint", { number: String(siblings.indexOf(id) + 1) }) } : {}),
+      you, host, label: names.get(userId) ?? t("voice.participant") };
   });
-  return { nodes, rootId, edges };
+  return { nodes, rootId: screen ? whole(screen.sourceSessionId) : null, edges };
 }
 
 export function channelConnectionRows(state: ChannelSnapshot, sessionId: string,
   topology: ChannelTopology | null, samples: readonly ChannelConnectionSample[], t: Translate): ConnectionDetail[] {
+  const whole = linkedParticipant(state, topology);
   return samples.flatMap(sample => {
     const publication = state.publications.find(publication => publication.id === sample.publicationId);
     if (!publication) return [];
@@ -119,7 +119,7 @@ export function channelConnectionRows(state: ChannelSnapshot, sessionId: string,
     const peer = sample.peerId === topology?.transitSession ? t("connection.siteForwarding") : connectionSessionName(state, sample.peerId, t);
     const label = localDisplay ? t("connection.localDisplay")
       : sample.direction === "receive" ? t("voice.details.receiveFrom", { name: peer })
-      : publication.sessionId !== sample.ownerSessionId ? t("voice.details.forwardTo", { source, name: peer })
+      : whole(publication.sessionId) !== whole(sample.ownerSessionId) ? t("voice.details.forwardTo", { source, name: peer })
       : t("voice.details.sendTo", { name: peer });
     // Without picture topology, a sample may be the App's local display hop.
     return [{ key: `${sample.ownerSessionId}/${sample.flowId}/${sample.metrics.rtpStatsId}`, connectionId: sample.connectionId,

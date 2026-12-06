@@ -55,14 +55,12 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
   metrics: readonly ChannelConnectionSample[]; profiles?: ReadonlyMap<string, ChannelUser>; showEmpty?: boolean; showGraph?: boolean;
 }) {
   const { t } = useCopy();
-  const graph = showGraph && topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles, metrics) : null;
+  const graph = showGraph && topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles) : null;
   const rows = channelConnectionRows(state, sessionId, topology, metrics, t);
   return <div className="c3-connection-report">
     {graph && <RouteGraph {...graph} label={topology?.screen ? undefined : t("connection.room")}
       emptyLabel={t(topology?.screen ? "connection.noScreenPath" : "connection.noRoomLinks")} />}
     {!!graph?.edges.length && <p className="c3-connection-note">{t(topology?.screen ? "connection.pathLegend" : "connection.roomLinkLegend")}</p>}
-    {hasSelectedLocalDisplay(topology, sessionId)
-      && <p className="c3-connection-note">{t("connection.localDisplayHint")}</p>}
     {metrics.some(sample => sample.ownerSessionId !== sessionId && sample.media === "video")
       && <p className="c3-connection-note">{t("connection.appMetricScope")}</p>}
     <ConnectionDetails rows={rows} />

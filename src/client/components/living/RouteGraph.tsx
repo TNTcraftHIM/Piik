@@ -5,7 +5,7 @@ import { Glyph } from "../../ui/icons";
 import { PawnSvg } from "./Pawn";
 import { participantColor } from "./participant-color";
 import { CARD_WIDTH, HEADER_HEIGHT, routeGraphDrawing, tracePath } from "./route-graph-drawing";
-import type { RouteGraphNode, RouteGraphEdge } from "./route-tree-layout";
+import { mergeRouteEdges, type RouteGraphNode, type RouteGraphEdge } from "./route-tree-layout";
 export type { RouteGraphNode, RouteGraphEdge } from "./route-tree-layout";
 
 function fullLabel(node: RouteGraphNode): string {
@@ -40,20 +40,8 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
     ...first, host: first.host || others.some(node => node.host),
     you: first.you || others.some(node => node.you),
   }));
-  const links = new Map<string, RouteGraphEdge>();
   const drawable = edges.filter(edge => edge.from !== edge.to && owner.has(edge.from) && owner.has(edge.to));
-  for (const edge of drawable) {
-    const from = owner.get(edge.from)!, to = owner.get(edge.to)!;
-    if (from === to) continue;
-    const key = JSON.stringify(undirected && from > to ? [to, from] : [from, to]);
-    const previous = links.get(key);
-    if (!previous || edge.selected && !previous.selected) {
-      links.set(key, { ...edge, from, to });
-    } else if (edge.selected && previous.selected) {
-      previous.ready = undirected ? previous.ready || edge.ready : previous.ready && edge.ready;
-    }
-  }
-  const visible = [...links.values()];
+  const visible = mergeRouteEdges(drawable, undirected, id => owner.get(id));
   const { width, height, cards, lines } = routeGraphDrawing(representatives,
     rootId && owner.get(rootId) || null, visible, containerWidth);
   const graphLabel = label ?? t("host.topology");
@@ -69,7 +57,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
       {cards.map(({ person, box }) => <rect key={person.id} className="c3-route-card"
         x={box.left} y={box.top} width={box.right - box.left} height={box.bottom - box.top} rx="8" />)}
       {visible.map((edge, index) => <path key={index} d={tracePath(lines[index])}
-        className={`lr-route-edge is-${edge.route ?? "p2p"}${edge.selected && edge.ready ? "" : " is-pending"}${edge.presentation ? " is-presentation" : ""}`}
+        className={`lr-route-edge is-${edge.route ?? "p2p"}${edge.selected && edge.ready ? "" : " is-pending"}`}
         markerEnd={undirected ? undefined : `url(#${arrowId})`} />)}
       {cards.map(({ person, x, box }) => <g key={person.id}>
         <foreignObject x={x - CARD_WIDTH / 2 + 2} y={box.top + 1} width={CARD_WIDTH - 4} height={HEADER_HEIGHT - 1}>
@@ -80,10 +68,6 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
             {person.kind === "sfu" && <Glyph name="server" size={20} />}
             {person.kind === "endpoint" && <Glyph name="link" size={17} />}
             <span title={person.label}>{person.label}</span>
-            {(["app", "webpage"] as const).map(kind => groups.get(
-              `person:${person.identity}`
-            )?.some(node => node.endpointKind === kind) &&
-              <Glyph key={kind} name={kind === "app" ? "display" : "globe"} size={12} />)}
           </div>
         </foreignObject>
       </g>)}
@@ -97,7 +81,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
           {drawable.filter(edge => edge.to === node.id || (undirected && edge.from === node.id)).map((edge, index) => <span key={index}>
             {index ? ", " : " "}{undirected ? "↔" : "←"} {fullLabel(byId.get(edge.to === node.id ? edge.from : edge.to)!)}
             {undirected ? (edge.ready ? ` · ${t("state.peer.connected")}` : "")
-              : ` · ${t(edge.presentation ? "connection.localDisplay" : edge.route === "sfu" ? "state.route.sfu" : "state.route.p2p")}`}
+              : ` · ${t(edge.route === "sfu" ? "state.route.sfu" : "state.route.p2p")}`}
             {edge.selected && edge.ready ? "" : ` · ${t("host.topology.pending")}`}
           </span>)}
         </>;
