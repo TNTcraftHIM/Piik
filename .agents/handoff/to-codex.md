@@ -222,7 +222,9 @@ splits the list: "如果链接是朋友发给你的：", "If your friend sent yo
 A bullet may say what its outcome tells: "…，然后看看能否打开。如果能，问题出在…".
 Steps are numbered only where a later one depends on an earlier one. The
 section ends by saying where to turn: "如果问题仍然存在，请[反馈问题]。", "If the
-problem continues, [report it]."
+problem continues, [report it]." Sections stand in the order of how often a
+person meets the condition; inside a section the cheapest thing to try
+comes first.
 
 **Tone and words.** "你" and "you"; the present tense; statements, with no
 question put to the reader and no exclamation; no "只需", "轻松", "just" or
@@ -234,7 +236,8 @@ for a choice from a list; "打开" and "关闭" for a switch; "输入" for text;
 "enter", and contractions as the models write them ("isn't", "won't",
 "here's"). A control is its exact visible name in bold.
 
-Two sections in that form, as the tone to match.
+Two sections in that form, as the tone to match. Their facts are the
+draft's and the network guide's, for you to confirm.
 
 ```markdown
 # 开始使用 Piik
@@ -303,50 +306,51 @@ chat history are kept.
 ```
 
 ```markdown
-### 如果朋友发来的链接无法打开
+### 如果画面一直连接不上
 
-朋友的 Piik App 已退出或电脑进入睡眠时，链接无法打开，页面可能显示 Error 1033。
+画面在你和朋友的设备之间直接传送。有些网络不允许这样连接，这时网页可以打开，
+画面却停在 **正在连接画面** 或 **画面不可用**。
 
-如果链接是朋友发给你的：
+如果你在观看：
 
-- 确保打开的是完整的链接。
-- 请朋友确认 Piik App 正在运行，电脑没有进入睡眠。
-- 请朋友重新复制房间链接并发给你。App 重新打开后，原来的链接可能已经更换。
+- 等待片刻。连接上后，画面会自动开始播放。
+- 如果出现 **重新连接画面**，请点击它。
+- 换用另一个浏览器打开同一个链接。
+- 暂时关闭 VPN 和隐私扩展，然后重新打开链接。
+- 换用另一个网络，例如手机热点，然后看看能否观看。如果可以，问题出在原来的网络。
 
-如果链接是你发出的：
+如果你在分享：
 
-- 确保电脑没有进入睡眠，Piik App 正在运行。
-- 在房间里点击房间标题旁的邀请按钮，点击 **复制房间链接**，然后把新链接发给朋友。
-- 在邀请窗口中点击 **在 Piik App 中管理公网地址**，然后点击 **检查**。
-  如果这台电脑也无法打开该地址，请点击 **换一个地址**，然后点击 **确认更换**。
+- 检查自己的预览。如果预览是黑的，请重新选择要分享的窗口或屏幕。
+- 如果只有一位朋友看不到，请这位朋友尝试上面的方法。
+- 如果所有朋友都看不到，而你是房主，请打开 **房间设置** 中的 **网络**。
+  如果其中有 **使用站点转发**，请打开它，然后点击 **保存**。
 
-**注：** 更换地址后，旧链接立即失效，房间里的朋友需要用新链接重新进入。
-
-如果问题仍然存在，请反馈问题。
+如果问题仍然存在，请参阅进阶网络排查，或反馈问题。
 ```
 
 ```markdown
-### If a friend's link won't open
+### If the picture never connects
 
-The link can't open while your friend's Piik App is closed or their computer is asleep.
-The page may show Error 1033.
+The picture travels directly between your device and your friend's. Some networks don't allow that,
+so the page opens but the picture stays on **Connecting picture** or **Picture unavailable**.
 
-If your friend sent you the link:
+If you're watching:
 
-- Make sure you opened the whole link.
-- Ask your friend to check that Piik App is running and their computer isn't asleep.
-- Ask your friend to copy the room link again and send it to you. The link may have changed after the App restarted.
+- Wait a moment. The picture starts playing by itself once it connects.
+- If **Retry picture** appears, select it.
+- Open the same link in another browser.
+- Turn off your VPN and privacy extensions for now, then open the link again.
+- Switch to another network, such as a phone hotspot, then see if you can watch. If you can, the problem is with the first network.
 
-If you sent the link:
+If you're sharing:
 
-- Make sure your computer isn't asleep and Piik App is running.
-- In the room, select the invitation button beside the room title, select **Copy room link**, then send the new link to your friend.
-- In the invitation, select **Manage the public address in Piik App**, then select **Check**.
-  If this computer can't open the address either, select **Get another address**, then select **Replace the address**.
+- Check your own preview. If it's black, choose the window or screen again.
+- If only one friend can't see the picture, ask that friend to try the suggestions above.
+- If none of your friends can see it and you own the room, open **Network** in **Room settings**.
+  If **Use site forwarding** is there, turn it on, then select **Save**.
 
-**Note:** After you replace the address, the old links stop working, and friends in the room need the new link to come back.
-
-If the problem continues, report it.
+If the problem continues, see the network guide, or report it.
 ```
 
 For you to judge: these forms are a rule for public help, and the
@@ -399,9 +403,23 @@ the draft except where a line below says otherwise.
   their own tasks.
 - **Troubleshooting.** Model: the 102203 article and "If you can't make or
   receive calls"; the Meet page for the split by who acts and for a heading
-  that quotes a message. Common problems stays first, as a list of the
-  conditions. Each section takes the form in item 8. The group for people
-  who run a site stays last and says who it is for.
+  that quotes a message. The owner's correction of 2026-12-06 to my first
+  example, a friend's link that will not open: that case nearly never
+  happens, and the order is by what an ordinary viewer meets. The reports
+  agree. Of the repository's issues that report a failure, the largest
+  group, eleven, is a page that opens and a picture that never arrives
+  between two networks (#443, #453, #467 among them); ten are a share that
+  will not start or is black on one platform; eight are a public invitation
+  that will not start, two of them a friend who cannot open what was sent;
+  sound, and colour or blur, have about four each. The ledger's field
+  reports of 3.0 have connection, picture quality and sound at the top as
+  well. Common problems therefore reads: the picture never connects; the
+  picture is blurry, stutters or stops; picture but no sound; you can't
+  hear your friends; sharing won't start, or the shared window is black;
+  the invitation link isn't ready, or a friend can't open it. The groups by
+  area follow the same order, watching before sharing before opening the
+  App. Each section takes the form in item 8. The group for people who run
+  a site stays last and says who it is for.
 - **Network.** It is for people who run a site or a network. Only its
   opening follows the sheet.
 
