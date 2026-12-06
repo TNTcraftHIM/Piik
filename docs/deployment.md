@@ -150,6 +150,7 @@ and binutils. The Server archive is static; Linux App builds use GNU/GStreamer.
 
 ```sh
 npm ci
+npm ci --prefix site/docs
 npm run check
 node scripts/package-server-release.mjs <output-directory-outside-repository>
 ```
@@ -376,7 +377,7 @@ Verify only the surfaces relevant to the release:
 
 - local and public `/healthz` return `piik-channel-prototype`;
 - the public HTML references the new immutable main asset;
-- Piik and nginx have expected active/restart state;
+- Piik and the selected proxy have expected active/restart state;
 - the selected media path completes the release's network smoke;
 - the current symlink and served revision match the descriptor;
 - site identity, room admission/hosting and selected media complete the scoped smoke; and
