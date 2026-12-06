@@ -4439,6 +4439,36 @@ test.each(["camera", "browser"] as const)("cancelled %s permission releases the 
   } finally { session.close(); }
 });
 
+test.each(["applied", "rejected"])("a replaced Browser source retires its pending codec outcome (%s)", async outcome => {
+  const { session, socket } = await setup();
+  const first = remoteStream("first", [remoteTrack("video")]), next = remoteStream("next", [remoteTrack("video")]);
+  vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => next } });
+  try {
+    const publishing = session.publish("screen", "first", first, { profile: QUALITY_PROFILES["720p30"] });
+    const request = socket.sent.at(-1)!;
+    const publication = request.publication as { id: string };
+    socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } });
+    await publishing;
+    const state = { ...session.getSnapshot().state!, publications: [{ audience: [], title: null, ...publication, paused: false, sessionId: "endpoint", userId: "self" }] };
+    socket.receive({ type: "state", state });
+    let settle!: () => void;
+    const configure = vi.spyOn(ChannelMedia.prototype, "configureLocalCodec").mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+      settle = outcome === "applied" ? resolve : () => reject(new Error("capture_codec_not_negotiated"));
+    }));
+    const changing = session.setScreenCodec(publication.id, "vp8").then(() => undefined, error => error);
+    await vi.waitFor(() => expect(configure).toHaveBeenCalledOnce());
+    const transfer = nextSocketCommand(socket, "transfer_source");
+    const replacing = session.startScreen("first", { kind: "screen", id: publication.id });
+    const change = await transfer;
+    socket.receive({ type: "reply", requestId: change.requestId, result: { type: "done" } });
+    await ackSourceUpdate(socket);
+    await replacing;
+    settle();
+    expect(await changing).toMatchObject({ name: "AbortError" });
+    expect(session.getSnapshot().streams.get(publication.id)).toBe(next);
+  } finally { session.close(); }
+});
+
 test("Browser source replacement keeps its publication, rejects only the candidate and fences late ended/grant events", async () => {
   const { session, socket } = await setup();
   const old = remoteTrack("video"), expired = remoteTrack("video"), next = remoteTrack("video"), cancelled = remoteTrack("video"), stopped = remoteTrack("video");
@@ -22208,3 +22238,55 @@ test.each(["Native failure", "Native cancel", "OBS reader failure"] as const)(
     }
   },
 );
+
+test("a late OBS transfer rejection leaves retired candidate feedback local and allows another selection", async () => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
+    service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved",
+  });
+  const { session, socket } = await setup();
+  const app = await startFixtureApp(session);
+  const video = remoteTrack("video"), stream = remoteStream("incumbent", [video]);
+  vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: vi.fn(async () => stream) } });
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+
+    const publishing = nextSocketCommand(socket, "publish");
+    const sharing = session.startScreen("first", fixtureAdd);
+    const publish = await publishing;
+    const { id: publicationId } = publish.publication as { id: string };
+    socket.receive({ type: "reply", requestId: publish.requestId, result: { type: "done" } });
+    await sharing;
+
+    const preparing = nextSocketCommand(app, "prepare_external_input");
+    const opening = session.startExternalScreen("first", fixtureScreen);
+    app.receive({ id: (await preparing).id, result: {
+      endpoint: "http://127.0.0.1:8793/whip/source", token: "synthetic",
+    } });
+    await opening;
+    const transferring = nextSocketCommand(socket, "transfer_source");
+    app.receive({ type: "external_input_state", publicationId, state: "prepared",
+      captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "vp8" });
+    const transfer = await transferring;
+    app.receive({ type: "external_input_state", publicationId, state: "error", error: "capture_unavailable" });
+    socket.receive({ type: "reply", requestId: transfer.requestId, result: { type: "error", code: "source_unavailable" } });
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has(sourceActionKey("first", fixtureScreen))).toBe(false));
+
+    expect.soft(session.getSnapshot().error).toBeNull();
+    expect(session.externalInput("first", fixtureScreen)).toMatchObject({ state: "error", error: "capture_unavailable" });
+    expect(session.getSnapshot().streams.get(publicationId)).toBe(stream);
+    expect(video.stop).not.toHaveBeenCalled();
+    expect(app.sent.some(command => command.type === "cancel_external_input")).toBe(false);
+
+    const reselecting = nextSocketCommand(app, "prepare_capture");
+    const replacement = session.startNativeScreen("first", fixtureScreen, {
+      target: { kind: "display", sourceId: "1", title: "Fixture" }, audio: false, showCaptureBorder: false,
+    });
+    const rejected = expect(replacement).rejects.toThrow("capture_failed");
+    app.receive({ id: (await reselecting).id, error: "capture_failed" });
+    await rejected;
+  } finally {
+    session.close();
+  }
+});

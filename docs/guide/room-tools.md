@@ -70,7 +70,7 @@ Use the controls for the room you joined to do one of the following:
 - **Listen without speaking:** Select the microphone button to turn it off. You stay in voice and can still hear your friends.
 - **Pause listening:** Select the headphones button. Select it again to hear the room.
 - **Leave the conversation:** Select **Leave voice**. You can still read chat and watch shares.
-- **Change microphone or voice volume:** Open **Voice settings** using the arrow beside the voice controls. Choose **Room voice microphone**, adjust its volume or change **Master voice volume**.
+- **Change microphone or voice volume:** Open **Voice settings** using the arrow beside the voice controls. Choose **Room voice microphone**, adjust its volume or change **Master voice volume**. You can also open **More options → Personal settings → Audio & voice**.
 - **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced microphone noise reduction** where it is available.
 - **Adjust one person's volume:** Open **Users**, then hover over their speaker button, or press and hold it on a touchscreen. Select that button to mute them for yourself.
 - **Choose where sound plays:** Open **Sound settings** beside your name, then choose a **Playback device**. If the page says it uses the system playback device, choose the output in your device's sound settings.
@@ -198,7 +198,7 @@ Making a room public keeps its private invitation. People who enter while it is 
 
 In **Room settings → Network**, change **Direct recipients** or **Room voice bitrate**, then select **Save**.
 
-To change what your own device forwards for others, open **More options → Forwarding for others**. Choose the limit for this webpage or the connected App. Screens, voice and files each have their own limit across all rooms.
+To change what your own device forwards for others, open **More options → Personal settings → Playback & connections**. Under **Forwarding for others**, choose the limit for this webpage or the connected App. Screens, voice and files each have their own limit across all rooms.
 
 </details>
 

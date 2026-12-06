@@ -5,7 +5,8 @@ import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { writeChannelWebLicenseNotices } from "./package-licenses.mjs";
 import { sha256 } from "./package-files.mjs";
-import { buildVersion } from "./release-version.mjs";
+import { assertCleanRevision } from "./build-workspace.mjs";
+import { buildVersion, isReleaseVersion } from "./release-version.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const browser = "prototype/channel-browser";
@@ -17,7 +18,9 @@ if (!npm) throw new Error("Run npm run package:text-participant");
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true }).trim();
 const revision = git("rev-parse", "HEAD");
 const productVersion = buildVersion(root, revision);
-const dirty = Boolean(git("status", "--porcelain"));
+const stable = isReleaseVersion(productVersion);
+if (stable) assertCleanRevision(root, revision);
+const dirty = !stable && Boolean(git("status", "--porcelain"));
 const version = productVersion === "development" ? `0.0.0-development.${revision}` : productVersion.slice(1);
 const { devDependencies, license } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const dependencies = { ws: devDependencies.ws, zod: devDependencies.zod };
@@ -82,6 +85,7 @@ try {
   });
   const artifact = `piik-text-participant-${version}.tgz`;
   const artifactSha256 = sha256(join(output, artifact));
+  if (stable) assertCleanRevision(root, revision);
   writeFileSync(join(output, `${artifact}.sha256`), `${artifactSha256}  ${artifact}\n`);
   writeFileSync(join(output, "text-participant.release.json"), JSON.stringify({
     schema: 2, version: productVersion, revision, target: "text-participant", artifact, artifactSha256,
