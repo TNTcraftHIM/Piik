@@ -57,7 +57,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   const keyboardDetached = Boolean(keyboardDocument && keyboardDocument !== document);
   const [touchSeen, setTouchSeen] = useState(false);
   const [pointer, setPointer] = useState<RemoteTouchpad | null>(null);
-  const touchControls = touchSeen || navigator.maxTouchPoints > 0 || window.matchMedia?.("(any-pointer: coarse)").matches;
+  const touchControls = touchSeen || navigator.maxTouchPoints > 0 || globalThis.matchMedia?.("(any-pointer: coarse)").matches;
   const touchPointer = touchControls ? pointer : null;
   const [releaseKey, setReleaseKey] = useState(() => readRoomPreferences("remoteReleaseKey"));
   const session = useRef<RemoteInputSession | null>(null);

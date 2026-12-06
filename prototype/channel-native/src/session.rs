@@ -2623,24 +2623,7 @@ impl Session {
             let _ = request.result.send(Err("publication_unavailable".into()));
             return Ok(());
         };
-        // Transfer preserves the incumbent source settings. Only a genuinely different
-        // prepared configuration needs the existing Publish upsert before commit.
-        if !request.retaining && request.video_settings != publication.video_settings {
-            let command = Command::Publish {
-                publication: PublicationInput {
-                    previous_id: None,
-                    source: None,
-                    id: publication_id,
-                    room_id: request.scope.room_id.clone(),
-                    kind: Kind::Screen,
-                    video_settings: request.video_settings,
-                },
-            };
-            let id = Uuid::new_v4().to_string();
-            self.pending_captures
-                .insert(id.clone(), PendingCapture::Commit(request));
-            return write(socket, &command, Some(&id)).await;
-        }
+        let video_settings = if request.retaining { publication.video_settings } else { request.video_settings };
         let result = live.await_peer(&self.pending_captures, socket, |peers| {
             peers.commit_capture(request.capture_id, request.lifetime)
         }).await;
@@ -2657,7 +2640,7 @@ impl Session {
                         id: publication_id,
                         room_id: request.scope.room_id,
                         kind: Kind::Screen,
-                        video_settings: publication.video_settings,
+                        video_settings,
                         source: Some(source),
                     },
                 },

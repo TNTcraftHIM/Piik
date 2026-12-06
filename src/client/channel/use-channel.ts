@@ -239,6 +239,7 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     browserCapturePreparation: session.browserCapturePreparation,
     cancelScreenSelection: session.cancelScreenSelection,
     stopScreen: session.stopScreen, watch: session.watch, unwatch: session.unwatch, retryPicture: session.retryPicture, screenPresentation: session.screenPresentation, screenPlaybackError: session.screenPlaybackError,
+    screenPreviewFailure: session.screenPreviewFailure, clearScreenPreviewFailure: session.clearScreenPreviewFailure,
     inputPolicy: session.inputPolicy, inputDecide: session.inputDecide, inputSimultaneous: session.inputSimultaneous, inputShortcut: session.inputShortcut,
     joinVoice: session.joinVoice, leaveVoice: session.leaveVoice, setMuted: session.setMuted, canUnmute: session.canUnmute,
     toggleVoiceShortcut: session.toggleVoiceShortcut, voiceMicrophonePending: session.voiceMicrophonePending, voiceBusy: session.voiceBusy, pendingVoiceReadmission: session.pendingVoiceReadmission,

@@ -602,13 +602,13 @@ async fn run(
         },
     ));
     console.ready(&origin, invitation.as_deref(), matches!(request.mode, Mode::External));
-    progress.send_replace(Progress::Ready(ready));
     // The site is up. Its temporary address is a carrier it outlives, acquired from here on.
     let mut link = matches!(request.mode, Mode::Link)
         .then(|| tunnel::Link::acquiring(app.config.cloudflared.clone(), origin.clone(), probe));
     if let Some(link) = &link {
         publish(&app, &domain, console, &address_state, link.address()).await;
     }
+    progress.send_replace(Progress::Ready(ready));
     let (result, finished_service) = loop {
         tokio::select! {
             _ = stopped.changed() => break (Ok(()), None),
@@ -951,9 +951,22 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = NonZeroU16::new(listener.local_addr().unwrap().port());
         drop(listener);
+        let probe = Arc::new(tokio::sync::Notify::new());
+        let release = probe.clone();
         let mut progress = begin_probing(&app, Request {
             mode: Mode::Link, port, lan_address: None, language: None, public_origin: None,
-        }, Arc::new(|_| Box::pin(async { true }))).await.unwrap();
+        }, Arc::new(move |_| {
+            let probe = probe.clone();
+            Box::pin(async move { probe.notified().await; true })
+        })).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10),
+            progress.wait_for(|state| !matches!(state, Progress::Starting)),
+        ).await.expect("site startup does not wait for the public probe").unwrap();
+        assert!(matches!(&*progress.borrow(), Progress::Ready(_)));
+        let mut ready = json!({});
+        describe(&app, &mut ready).await.unwrap();
+        assert_eq!(ready["invitation"], json!({"state":"acquiring"}));
+        release.notify_one();
         let mut address = app.launch.lock().await.as_ref().unwrap().address.clone();
         address.wait_for(|address| matches!(address, Some(tunnel::Address::Published { .. }))).await.unwrap();
         app.launch.lock().await.as_ref().unwrap().stop.send_replace(true);

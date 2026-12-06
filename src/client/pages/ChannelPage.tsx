@@ -584,7 +584,13 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     },
     clearError: target => shareStart.clearError(sourceActionKey(origin, target)),
   });
+  const pictureFailure = (id: string) => sourceAction.errors.get(`picture:${id}`)?.code ?? channel.screenPreviewFailure(id);
+  const clearPictureFailure = (id: string) => {
+    sourceAction.clearError(`picture:${id}`);
+    channel.clearScreenPreviewFailure(id);
+  };
   const attemptPicture = (id: string, operation: () => Promise<void>) => {
+    channel.clearScreenPreviewFailure(id);
     void sourceAction.run(`picture:${id}`, operation);
   };
   const stopped = useKeyedSettingsAction(JSON.stringify([state?.channel.id, sessionId]));
@@ -925,11 +931,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             const title = ended ? source.title : titles.get(shareTitleKey(watch ? "watch" : "screen", source.id))?.text ?? shareTitle(source, t);
             const viewing = !ended && !owned ? roomSessionViewing(watch ? [] : [source], watch ? confirmedWatches.filter(activity => activity.id === source.id) : [], state?.subscriptions ?? [], channel) : undefined;
             const appearance = viewingAppearance[viewing ?? "preparing"];
-            const failure = sourceAction.errors.get(`${watch ? "watch" : "picture"}:${source.id}`);
+            const failure = watch ? sourceAction.errors.get(`watch:${source.id}`)?.code : pictureFailure(source.id);
             return <div key={source.id} className="c3-other-activity"><Glyph name={owned ? "cast" : ended ? "eye" : appearance.icon} size={17} />
               <div className="c3-activity-description"><small>{ended ? t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title }) : owned ? t("channel.previewPage.stillSharing") : t(appearance.label)}</small>
                 <strong>{title}</strong><span className="c3-activity-room">{nameOfRoom(source.roomId)}</span>
-                {failure && <ChannelSettingsError error={failure.code} />}</div>
+                {failure && <ChannelSettingsError error={failure} />}</div>
               <Btn icon="arrowLeft" quiet size="dense" title={{ text: t("channel.previewPage.returnToRoom", { value: nameOfRoom(source.roomId) }) }}
                 cap={{ text: t("channel.previewPage.return") }} onClick={() => showSource(source.roomId, source.id)} />
               <Btn icon={owned ? "stop" : "x"} quiet size="dense" tone={owned ? "danger" : undefined}
@@ -1000,7 +1006,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             paused: publication.paused, pausePending: publication.sessionId !== sessionId && busy("pause", publication.id),
             pauseAvailable: publication.sessionId === sessionId || connected,
             deliveryFailed: screenDeliveryFailed(publication, sessionId),
-            pictureFailure: sourceAction.errors.get(`picture:${publication.id}`)?.code, clearPictureFailure: () => sourceAction.clearError(`picture:${publication.id}`),
+            pictureFailure: pictureFailure(publication.id), clearPictureFailure: () => clearPictureFailure(publication.id),
             playbackError: channel.screenPlaybackError(publication.id),
             roomAdmitted: rooms.some(value => value.id === publication.roomId && can(value, "read")),
             deliveryScope: JSON.stringify([roomId, sessionId, publication.sessionId,

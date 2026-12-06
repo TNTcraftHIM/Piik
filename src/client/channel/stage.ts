@@ -110,6 +110,7 @@ export interface ScreenShare {
   id: string;
   order: number;
   armedTarget?: SourceTarget;
+  previewFailure?: string;
   soundScope?: string;
   qualityEdit?: { current(): boolean; requested: QualityProfile; promise: Promise<void> };
   paused?: boolean;
@@ -735,6 +736,7 @@ export class Stage {
   }
 
   applyScreenSelection(share: ScreenShare, selection: SourceSelection, armedTarget?: SourceTarget): void {
+    delete share.previewFailure;
     share.soundScope = selection.soundScope;
     if (armedTarget) share.armedTarget = armedTarget;
     else delete share.armedTarget;

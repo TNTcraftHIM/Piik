@@ -285,6 +285,8 @@ export interface ChannelActions {
   retryPicture(publicationId: string): Promise<void>;
   screenPresentation(flowId: string, stream: MediaStream, state: ScreenPresentation, playbackError?: ScreenPlaybackError): void;
   screenPlaybackError(publicationId: string): ScreenPlaybackError | undefined;
+  screenPreviewFailure(publicationId: string): string | undefined;
+  clearScreenPreviewFailure(publicationId: string): void;
   inputPolicy(publicationId: string, mode: RemoteControlMode, password?: string): Promise<void>;
   inputDecide(publicationId: string, requestId: string, allow: boolean): Promise<void>;
   inputSimultaneous(publicationId: string, enabled: boolean): Promise<void>;
