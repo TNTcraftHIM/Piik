@@ -4837,7 +4837,7 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
     let room = network.create(host, RoomAccess::Public, false);
     join_room_interests(&mut network, viewer, &room);
     let original = pair(&network, viewer, host_session);
-    let observation = json!({"kind":"sequential","address":"203.0.113.5","port":42000,"step":2});
+    let observation = json!({"kind":"named","address":"203.0.113.5","windows":[{"first":42000,"step":2,"count":8}],"meet":42004});
     for udp in [
         json!({"type":"future_step","detail":42}),
         json!({"type":"offer","secret":vec![7u8;32],"observation":{"kind":"future_mapping","detail":42}}),
@@ -4863,17 +4863,17 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
         (initiator, answer, false),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"sequential","address":"203.0.113.5","port":42000,"step":-2}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"203.0.113.5","windows":[{"first":42000,"step":-2,"count":8}],"meet":41990}}}),
             true,
         ),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"sequential","address":"203.0.113.5","port":1024,"step":-1}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"203.0.113.5","windows":[{"first":1024,"step":-1,"count":2}],"meet":42004}}}),
             false,
         ),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"sequential","address":"203.0.113.5","port":42000,"step":-17}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"203.0.113.5","windows":[{"first":42000,"step":-17,"count":8}],"meet":42004}}}),
             false,
         ),
         (
@@ -4888,7 +4888,7 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
         ),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"sequential","address":"203.0.113.5","port":42000,"step":0}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"203.0.113.5","windows":[{"first":42000,"step":0,"count":8}],"meet":42004}}}),
             false,
         ),
         (initiator, json!({"udp":{"type":"ready"}}), true),
@@ -4904,12 +4904,12 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
         ),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"sequential","address":"127.0.0.1","port":42000,"step":0}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"127.0.0.1","windows":[{"first":42000,"step":2,"count":8}],"meet":42004}}}),
             false,
         ),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"sequential","address":"203.0.113.5","port":65530,"step":2}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"203.0.113.5","windows":[{"first":65530,"step":2,"count":4}],"meet":42004}}}),
             false,
         ),
     ] {
@@ -5205,24 +5205,32 @@ fn two_twenty_person_rooms_share_site_capacity_with_browser_app_and_bounded_prof
 
 #[test]
 fn udp_observation_preserves_port_bounds_in_both_directions() {
-    use piik_channel_core::wire::UdpObservation;
-    for (port, step, target) in [
-        (1088, -16, Some(1024)),
-        (1087, -16, None),
-        (65471, 16, Some(65535)),
-        (65472, 16, None),
-        (42000, 17, None),
-        (42000, -17, None),
-        (1024, 0, None),
-    ] {
-        let observation = UdpObservation::Sequential {
-            address: "203.0.113.5".parse().unwrap(),
-            port,
-            step,
-        };
-        assert_eq!(observation.target().map(|address| address.port()), target);
-    }
+    use piik_channel_core::wire::{UdpObservation, UdpWindow};
     let address = "203.0.113.5".parse().unwrap();
+    let named = |windows: &[(u16, i16, u16)], meet| UdpObservation::Named {
+        address,
+        windows: windows.iter().map(|&(first, step, count)| UdpWindow { first, step, count }).collect(),
+        meet,
+    };
+    for (first, step, count, valid) in [
+        (1088, -16, 5, true),
+        (1087, -16, 5, false),
+        (65471, 16, 5, true),
+        (65472, 16, 5, false),
+        (42000, 17, 2, false),
+        (42000, -17, 2, false),
+        (42000, 0, 2, false),
+        (42000, 1, 0, false),
+        (42000, 1, 256, true),
+        (42000, 1, 257, false),
+    ] {
+        let observation = named(&[(first, step, count)], 42000);
+        assert_eq!(observation.target().map(|address| address.port()), valid.then_some(42000), "{first} {step} {count}");
+    }
+    assert!(named(&[(42000, 1, 8); UdpObservation::NAMED_WINDOWS], 1024).valid());
+    assert!(!named(&[(42000, 1, 8); UdpObservation::NAMED_WINDOWS + 1], 1024).valid());
+    assert!(!named(&[], 1024).valid());
+    assert!(!named(&[(42000, 1, 8)], 1023).valid());
     assert_eq!(
         UdpObservation::Stable {
             address,
