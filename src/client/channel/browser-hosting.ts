@@ -3,6 +3,8 @@ import { loadRoomHosting, roomDatabaseName } from "./hosting";
 import type { ChannelCommand, ChannelSnapshot, RoomSummary } from "./protocol";
 import { roomOpenFailure, type ChannelView, type RoomOpenFailure } from "./types";
 
+type HostedWriter = { host: HostedRoom; bindingId?: string };
+
 /** What hosting uses from the session, which keeps the connection, the request correlator and the view. */
 export interface HostingSession {
   view(): ChannelView;
@@ -31,7 +33,7 @@ export async function browserRoomStorage(channelId: string, userId: string) {
  * opens rooms again.
  */
 export class BrowserHosting {
-  private readonly rooms = new Map<string, { host: HostedRoom; bindingId?: string }>();
+  private readonly rooms = new Map<string, HostedWriter>();
   private failed: ReadonlyMap<string, RoomOpenFailure> = new Map();
   private cleanup: Promise<void> = Promise.resolve();
 
@@ -161,15 +163,7 @@ export class BrowserHosting {
       if (!current()) return;
       if (this.rooms.get(id) !== hosted) continue;
       this.fail(id);
-      try { await this.session.request({ type: "host_register", installation: hosted.host.installation, room, resumeBinding: hosted.bindingId }); }
-      catch (error) {
-        if (!current()) return;
-        if (!(error instanceof Error) || !["room_not_in_domain", "room_already_hosted", "room_creation_restricted", "room_installation_mismatch"].includes(error.message)) throw error;
-        if (this.rooms.get(id) !== hosted) continue;
-        this.rooms.delete(id);
-        await hosted.host.close();
-        if (error.message === "room_installation_mismatch") this.fail(id, "installation_mismatch");
-      }
+      await this.requestRegistration(room, hosted);
     }
     if (!current()) return;
     for (const room of this.session.view().state?.channel.rooms ?? []) {
@@ -179,17 +173,35 @@ export class BrowserHosting {
     }
   }
 
+  /** A definitive refusal belongs to this writer. Recovery can still register its siblings. */
+  private async requestRegistration(room: RoomSummary, hosted: HostedWriter): Promise<Error | undefined> {
+    const socket = this.session.socket();
+    try {
+      await this.session.request({ type: "host_register", installation: hosted.host.installation, room, resumeBinding: hosted.bindingId });
+    } catch (error) {
+      if (!(error instanceof Error) || !["room_not_in_domain", "room_already_hosted", "room_creation_restricted", "room_installation_mismatch"].includes(error.message)) throw error;
+      if (this.rooms.get(room.id) === hosted && this.session.socket() === socket) {
+        this.rooms.delete(room.id);
+        if (error.message === "room_installation_mismatch") this.fail(room.id, "installation_mismatch");
+        await hosted.host.close();
+      }
+      return error;
+    }
+  }
+
   /** Holds a host the session just opened and registers it. `current` throws once the session that opened it is gone. */
   async register(roomId: string, host: HostedRoom, current: () => void): Promise<void> {
     try { current(); } catch (error) { await host.close(); throw error; }
     const replaced = this.rooms.get(roomId);
-    this.rooms.set(roomId, { host });
+    const hosted = { host };
+    this.rooms.set(roomId, hosted);
     if (replaced) this.retire(replaced.host);
     this.fail(roomId);
     const summary = await host.summary();
     current();
-    if (this.rooms.get(roomId)?.host !== host) throw new Error("disconnected");
-    await this.session.request({ type: "host_register", installation: host.installation, room: summary });
+    if (this.rooms.get(roomId) !== hosted) throw new Error("disconnected");
+    const refused = await this.requestRegistration(summary, hosted);
+    if (refused) throw refused;
   }
 
   /** Keeps this room's host serving until `commit` replaces its durable writer, then retires it unless it already left. */

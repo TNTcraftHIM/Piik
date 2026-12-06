@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { BrowserHosting } from "../src/client/channel/browser-hosting";
+import { BrowserHosting, type HostingSession } from "../src/client/channel/browser-hosting";
 import * as hosting from "../src/client/channel/hosting";
 import type { ChannelView } from "../src/client/channel/types";
 
@@ -103,4 +103,29 @@ test("reopening a superseded installation reports why this copy cannot host", as
   expect(host.close).toHaveBeenCalledOnce();
   expect(request).toHaveBeenCalledOnce();
   expect(request).toHaveBeenCalledWith({ type: "host_register", installation: host.installation, room, resumeBinding: undefined });
+});
+
+test("a refused installed writer is released so the next Welcome opens the current local installation", async () => {
+  const room = { id: "first", creatorId: "self" };
+  const host = () => ({ roomId: room.id, installation: crypto.randomUUID(), summary: async () => room, close: vi.fn(async () => {}) });
+  const previous = host(), current = host();
+  vi.stubGlobal("indexedDB", {});
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: {
+    storedRoomIds: async () => [room.id], openExisting: async () => current,
+  } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const request = vi.fn<HostingSession["request"]>(async command => {
+    if (command.type === "host_register" && command.installation !== current.installation) throw new Error("room_installation_mismatch");
+  });
+  const owner = new BrowserHosting({
+    view: () => ({ state: { channel: { id: "site", rooms: [room] } }, self: { id: "self" } }) as unknown as ChannelView,
+    socket: () => null, request, write: () => {}, report: () => {},
+    restoreChanged: () => {}, failures: () => {},
+  });
+
+  await expect(owner.register(room.id, previous as never, () => {})).rejects.toThrow("room_installation_mismatch");
+  expect(previous.close).toHaveBeenCalledOnce();
+  await owner.restore("resumed", () => true);
+  expect(owner.host(room.id)).toBe(current);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenLastCalledWith({ type: "host_register", installation: current.installation, room, resumeBinding: undefined });
 });
