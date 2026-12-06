@@ -16,7 +16,7 @@ services:
       PIIK_CHANNEL_DATA_DIR: /home/nonroot
       PIIK_CHANNEL_OWNER_KEY: ${PIIK_CHANNEL_OWNER_KEY:?Set a private stable owner key}
     ports:
-      - "127.0.0.1:8787:8787/tcp"
+      - "127.0.0.1:${PIIK_HOST_HTTP_PORT:-8787}:8787/tcp"
       - "${PIIK_CHANNEL_UDP_PORT:-8787}:${PIIK_CHANNEL_UDP_PORT:-8787}/udp"
     volumes:
       - piik3-data:/home/nonroot

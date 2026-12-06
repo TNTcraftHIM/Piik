@@ -262,8 +262,19 @@ since the writer's own library reads archives Explorer cannot.
 
 Retain the descriptor and successful deployment output as release metadata.
 
-Manual `app_checks=true` dispatch packages both Server architectures and all App
-candidates after validation. Once [automatic publication](./operations/github.md)
+For a local release rehearsal, set `PIIK_BUILD_VERSION` to the intended stable
+version before building the shared Web bundle and keep it identical across
+the registered Server, App and Node SDK package jobs. On each target host run
+the packager commands from the [CI matrix](../.github/workflows/repository-hygiene.yml),
+including `npm run check:container` for Linux Server images. Collect the archives
+and sidecars from all jobs in one directory and check the result with:
+
+```sh
+node scripts/publish-release.mjs /path/to/artifacts VERSION FULL_SOURCE_SHA --dry-run
+```
+
+Manual `app_checks=true` dispatch runs the Server and App target matrices after
+validation. Once [automatic publication](./operations/github.md)
 is explicitly enabled, accepted main merges run that same pipeline and publish
 the verified artifacts. Which other
 events run CI is owned by
@@ -306,7 +317,12 @@ Compose project is `piik3` and mounts its own volumes. The systemd example
 installs as `piik3.service`, with environment in `/etc/piik3/piik.env`, releases
 under `/opt/piik3`, and data under `/var/lib/piik3`. Both examples default to
 TCP port 8787, so stage on a separate host or choose nonconflicting ports if
-the 2.x service is still running. The atomic wrapper below updates an
+the 2.x service is still running. Set Compose's `PIIK_HOST_HTTP_PORT`, or set
+`PIIK_CHANNEL_PORT` in the systemd environment file, and point the 3.0 proxy
+at the selected port. Configure a free `PIIK_CHANNEL_UDP_PORT` and verify the
+public UDP address and firewall for that port. Use the documented 3.0 settings
+in a fresh environment file. Startup refuses recognized 2.x settings and a
+`rooms.sqlite` data marker. The atomic wrapper below updates an
 existing 3.0 systemd service after its first installation.
 
 ## Atomic Cutover

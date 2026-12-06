@@ -2,6 +2,8 @@
   --workspace-rail: 72px;
   --workspace-rail-heading-height: 46px;
   --workspace-rail-inset: calc((var(--workspace-rail) - var(--control-dense-size)) / 2);
+  --workspace-heading-gap: 6px;
+  --workspace-heading-label-start: calc(var(--workspace-rail-inset) + var(--control-dense-size) + var(--workspace-heading-gap));
 }
 .lr-workspace-shell {
   display: grid;
@@ -18,7 +20,7 @@
 }
 .lr-sidebar-heading.is-rail-heading {
   min-height: var(--workspace-rail-heading-height);
-  gap: 6px;
+  gap: var(--workspace-heading-gap);
   padding-inline: var(--workspace-rail-inset) 8px;
 }
 .lr-sidebar-heading {

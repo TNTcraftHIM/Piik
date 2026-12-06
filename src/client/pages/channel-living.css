@@ -653,7 +653,7 @@
   translate: 0;
   transition: translate var(--motion-surface) cubic-bezier(.2, 0, 0, 1), visibility var(--motion-surface);
 }
-[data-minimal]:not([data-sidebars="phone"]) .c3-room-list-heading { padding-inline-start: var(--workspace-rail); }
+[data-minimal]:not([data-sidebars="phone"]) .c3-room-list-heading { padding-inline-start: var(--workspace-heading-label-start); }
 .c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-personal { background: var(--surface-room); }
 [data-minimal][data-sidebars="rail"]:not([data-room-list-open], [data-room-list-peek]) .c3-site-identity {
   background: var(--surface-room);

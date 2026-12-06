@@ -23,7 +23,7 @@ const origin = "https://share.example.com";
 const ownerKey = randomUUID();
 let credential;
 const environment = { ...process.env, PIIK_IMAGE: image,
-  PIIK_CHANNEL_OWNER_KEY: ownerKey };
+  PIIK_CHANNEL_OWNER_KEY: ownerKey, PIIK_HOST_HTTP_PORT: "8787" };
 function docker(...args) {
   return execFileSync("docker", args, {
     cwd: workspace, env: environment, encoding: "utf8", timeout: 90_000,
