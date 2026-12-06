@@ -110,7 +110,7 @@ For voice activation, speak while watching the level meter and adjust the thresh
 
 Choose the control for the sound you want to change:
 
-- **The shared application or video:** Use that picture's playback bar. The sharing person chooses **Source sound** when selecting what to share.
+- **The shared application or video:** Use that picture's playback bar. The sharing person chooses **Share sound** when selecting what to share.
 - **The sharing person's commentary:** Use the picture's playback volume. [Microphone commentary](./sharing.md#add-your-microphone-to-a-share) is part of that picture's sound, so you hear it without joining voice.
 - **Friends in room voice:** Use the room's headphones button or **Master voice volume** in **Voice settings**.
 

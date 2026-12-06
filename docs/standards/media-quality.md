@@ -21,8 +21,8 @@ measured smoothness and delay.
 Room voice handles Host and Viewer conversation microphones, separate
 from source sound and optional Host source commentary. Its Browser capture owner supplies device selection, input
 gain and optional speech processing, including on App-backed pages. Settings
-remain local to the Browser origin; joining and microphone activation are never
-remembered. Stopping picture capture does not stop room voice. Source audio stays
+remain local to the Browser origin; saved settings do not restore room membership
+or activate a microphone. Stopping picture capture does not stop room voice. Source audio stays
 with the picture; room voice prioritizes interactive latency and is not promised
 to remain synchronized with a delayed picture.
 Microphone gain, master voice listening volume and each person's local volume
@@ -30,6 +30,12 @@ range from 0% to 200%, defaulting to 100%. Master and per-person listening gains
 multiply. Per-person levels belong to the current participant identity and retire
 with it. Listening gain, deafen and per-person mute affect only local playback,
 never forwarding or the picture's source audio.
+
+Losing microphone input retires its outgoing tracks, including tracks held for
+current-session recovery, without withdrawing confirmed room participation or
+listening. The selected input stays unchanged, and recovery must not turn an
+explicitly muted microphone on. This boundary follows the handling of application-owned tracks in
+[LiveKit](https://github.com/livekit/client-sdk-js/blob/15ca5f8180ab8939c3a5a4dfee1d5e44f62f71cf/src/room/participant/LocalParticipant.ts).
 
 Room voice has a 64 kbps default ceiling. That ceiling is room policy:
 someone who can manage the room sets it from 6 to 320 kbps in the voice

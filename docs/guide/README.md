@@ -44,11 +44,12 @@ Try searching for “can’t join”, “no sound”, or “remote control”.
 
 </header>
 
-- [When video will not connect](./troubleshooting.md#if-you-cant-watch-a-shared-picture)
-- [An invitation or password is rejected](./troubleshooting.md#if-an-invitation-or-password-is-rejected)
-- [Picture blurs, stutters or stops](./troubleshooting.md#if-the-picture-blurs-freezes-or-stops)
-- [Picture but no source sound](./troubleshooting.md#if-the-picture-has-no-sound)
-- [Cannot hear someone speaking](./troubleshooting.md#if-you-cant-hear-someone-speaking)
+- [Picture will not connect](./troubleshooting.md#if-you-cant-watch-a-shared-picture)
+- [Picture is blurry, stutters or stops](./troubleshooting.md#if-the-picture-blurs-freezes-or-stops)
+- [Picture has no sound](./troubleshooting.md#if-the-picture-has-no-sound)
+- [I cannot hear my friends](./troubleshooting.md#if-you-cant-hear-someone-speaking)
+- [Sharing will not start or the picture is black](./troubleshooting.md#if-sharing-doesnt-start-after-you-choose-a-source)
+- [Invitation is not ready or will not open](./troubleshooting.md#if-a-friends-link-wont-open)
 
 If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 

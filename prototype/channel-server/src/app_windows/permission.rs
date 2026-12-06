@@ -359,7 +359,7 @@ impl Prompt {
                 let _ = events.send_event(event);
             })
             .build(&window)?;
-        super::on_process_exit(&webview, move || {
+        super::on_process_exit(&webview, "permission", move || {
             let _ = failures.send_event(ServiceEvent::PermissionDecision(id, Decision::Deny));
         })?;
         super::disable_drag_regions(&webview);

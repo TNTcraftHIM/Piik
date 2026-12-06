@@ -45,10 +45,11 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 </header>
 
 - [画面连接不上](./troubleshooting.zh-CN.md#如果看不到分享的画面)
-- [邀请或密码被拒绝](./troubleshooting.zh-CN.md#如果邀请或密码被拒绝)
 - [画面模糊、卡顿或中断](./troubleshooting.zh-CN.md#如果画面模糊卡顿或中断)
-- [有画面但没有来源声音](./troubleshooting.zh-CN.md#如果有画面但没有声音)
-- [听不到说话声](./troubleshooting.zh-CN.md#如果听不到朋友说话)
+- [有画面但没有声音](./troubleshooting.zh-CN.md#如果有画面但没有声音)
+- [听不到朋友说话](./troubleshooting.zh-CN.md#如果听不到朋友说话)
+- [分享无法开始或画面黑屏](./troubleshooting.zh-CN.md#如果选好来源后无法开始分享)
+- [邀请链接还没生成或打不开](./troubleshooting.zh-CN.md#如果朋友的链接打不开)
 
 仍未解决时，请[反馈问题](./troubleshooting.zh-CN.md#反馈问题)。
 

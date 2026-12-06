@@ -194,7 +194,7 @@ fn process_ended_view(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> bool {
     )
 }
 
-fn on_process_exit(view: &WebView, ended: impl Fn() + 'static) -> Result<()> {
+fn on_process_exit(view: &WebView, role: &'static str, ended: impl Fn() + 'static) -> Result<()> {
     unsafe {
         view.webview().add_ProcessFailed(
             &ProcessFailedEventHandler::create(Box::new(move |_, args| {
@@ -202,6 +202,12 @@ fn on_process_exit(view: &WebView, ended: impl Fn() + 'static) -> Result<()> {
                     let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
                     args.ProcessFailedKind(&mut kind)?;
                     if process_ended_view(kind) {
+                        let failure = if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                            "browser_process_exited"
+                        } else {
+                            "render_process_exited"
+                        };
+                        piik_channel_native::diagnostics::webview_process_exited(role, failure);
                         ended();
                     }
                 }
@@ -255,7 +261,7 @@ enum ServiceEvent {
     OverlayAvailable(String, u64),
     VoiceOverlay(popup::Overlay, String, u64),
     Activity(WindowId),
-    ContentLoading(WindowId, String),
+    ContentChanged(WindowId, Option<String>),
     Mount(watch_mount::Request, String, u64),
     Finished,
     PopupClosed(WindowId),
@@ -680,7 +686,7 @@ impl PopupWindow {
             .with_on_page_load_handler(move |event, url| {
                 if matches!(event, PageLoadEvent::Started) {
                     loading_document.set(loading_document.get().wrapping_add(1));
-                    let _ = load_events.send_event(ServiceEvent::ContentLoading(id, url));
+                    let _ = load_events.send_event(ServiceEvent::ContentChanged(id, Some(url)));
                 } else {
                     let _ = load_events.send_event(ServiceEvent::PopupLoaded(id));
                 }
@@ -693,6 +699,10 @@ impl PopupWindow {
                 }
             })
             .build_as_child(window.as_ref())?;
+        let failures = events.clone();
+        on_process_exit(&webview, "popup", move || {
+            let _ = failures.send_event(ServiceEvent::PopupClosed(id));
+        })?;
         disable_drag_regions(&webview);
         let download_events = events.clone();
         workspace_navigation(&webview, origins)?;
@@ -877,7 +887,7 @@ impl MainWindow {
                 // Wry maps Started to top-level ContentLoading, after cancellation is resolved.
                 if matches!(event, PageLoadEvent::Started) {
                     loading_document.set(loading_document.get().wrapping_add(1));
-                    let _ = load_events.send_event(ServiceEvent::ContentLoading(id, url));
+                    let _ = load_events.send_event(ServiceEvent::ContentChanged(id, Some(url)));
                 } else {
                     let _ = load_events.send_event(ServiceEvent::OverlayAvailable(url, loading_document.get()));
                 }
@@ -940,6 +950,12 @@ impl MainWindow {
             })
             .with_bounds(wry::Rect { position: LogicalPosition::new(0.0, 0.0).into(), size: window.inner_size().into() })
             .build_as_child(window.as_ref())?;
+        let failed_document = document.clone();
+        let failures = events.clone();
+        on_process_exit(&content, "workspace", move || {
+            failed_document.set(failed_document.get().wrapping_add(1));
+            let _ = failures.send_event(ServiceEvent::ContentChanged(id, None));
+        })?;
         disable_drag_regions(&content);
         let download_events = events.clone();
         workspace_navigation(&content, origins.clone())?;
@@ -1270,7 +1286,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     activity::sync(&child.window, &child.content);
                 }
             }
-            Event::UserEvent(ServiceEvent::ContentLoading(id, url)) => {
+            Event::UserEvent(ServiceEvent::ContentChanged(id, url)) => {
                 if prompt.as_ref().is_some_and(Prompt::media_is_stale) {
                     prompt.take();
                 }
@@ -1278,7 +1294,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
                     pages.release_mounts();
                     if prompt.as_ref().is_some_and(|dialog| dialog.stale(main)) { prompt.take(); }
-                    let origin = url::Url::parse(&url).ok().map(|page| page.origin());
+                    let origin = url.as_deref().and_then(|address| url::Url::parse(address).ok()).map(|page| page.origin());
                     let mut origins = main.origins.borrow_mut();
                     let switch_site = origins.commit_opening(origin.as_ref());
                     if switch_site {

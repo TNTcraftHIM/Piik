@@ -91,6 +91,7 @@ impl Caption {
                 let _ = events.send_event(event);
             })
             .build_as_child(window)?;
+        super::on_process_exit(&view, "caption", || {})?;
         super::disable_drag_regions(&view);
         view.load_html(
             &CAPTION

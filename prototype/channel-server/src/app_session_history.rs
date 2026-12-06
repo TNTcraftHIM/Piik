@@ -57,6 +57,9 @@ impl Checkpoint {
         } else if !force {
             return Ok(());
         }
+        if status == "clean" && !self.events.iter().any(diagnostics::SessionEvent::is_webview_exit) {
+            return fs::remove_file(self.directory.join(CURRENT));
+        }
         let bytes = serde_json::to_vec(&serde_json::json!({
             "version": BUILD_VERSION, "revision": BUILD_REVISION, "packageTarget": PACKAGE_TARGET,
             "startedAtMs": self.started_at_ms, "outcome": status, "events": self.events,
@@ -95,7 +98,6 @@ impl Session {
             .name("piik-diagnostics".into())
             .spawn(move || loop {
                 match stop.recv_timeout(Duration::from_secs(1)) {
-                    Ok("clean") => return fs::remove_file(checkpoint.directory.join(CURRENT)),
                     Ok(outcome) => return checkpoint.write(outcome, true),
                     Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                     Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -146,6 +148,42 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn clean_view_loss_survives_restart_in_export() -> anyhow::Result<()> {
+        const CHILD: &str = "PIIK_TEST_CLEAN_VIEW_LOSS_PROFILE";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let profile = PathBuf::from(path);
+            diagnostics::install()?;
+            let session = Session::start(&profile)?;
+            diagnostics::webview_process_exited("workspace", "render_process_exited");
+            for _ in 0..150 {
+                diagnostics::app_retired(uuid::Uuid::new_v4(), None, "control_closed");
+            }
+            session.finish("clean");
+            return Ok(());
+        }
+        let directory = tempfile::tempdir()?;
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "app::session_history::tests::clean_view_loss_survives_restart_in_export"])
+            .env(CHILD, directory.path()).status()?;
+        assert!(status.success());
+        let session = Session::start(directory.path())?;
+        let records = directory.path().join("diagnostics");
+        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+        let report = runtime.block_on(super::super::diagnostics::export_to_directory(records.clone()))?;
+        let mut zip = zip::ZipArchive::new(fs::File::open(report)?)?;
+        let record: serde_json::Value = serde_json::from_reader(zip.by_name(PREVIOUS)?)?;
+        assert_eq!(record["outcome"], "clean");
+        let events = record["events"].as_array().unwrap();
+        assert_eq!(events.len(), 128);
+        assert_eq!(events[0]["detail"], serde_json::json!({
+            "event": "webview_process_exited", "role": "workspace", "kind": "render_process_exited"
+        }));
+        session.finish("clean");
+        Ok(())
+    }
 
     #[test]
     fn interrupted_session_survives_restart_and_clean_shutdown() -> anyhow::Result<()> {

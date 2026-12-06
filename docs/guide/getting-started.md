@@ -6,9 +6,11 @@ Open a friend's room in your browser, or share from a room of your own with Piik
 
 ## Join a friend's room
 
-1. Open the complete invitation in your browser. A room link takes you to that room. If your friend sent a site address, select a room from **Rooms**.
+1. Open your friend’s room link in your browser.
 2. If Piik asks for a room password, enter the password your friend gave you.
-3. When someone shares a picture, select **Watch** beside it. If the browser pauses playback, select **Play**.
+3. When someone shares a picture, select **Watch** beside it. If the browser pauses playback, select **Play on this device**.
+
+If your friend sent a site address, select a room from **Rooms**.
 
 You can type in the message box before anyone shares. To talk, select **Join voice**. Allow microphone access when your browser asks.
 
@@ -17,14 +19,16 @@ You can type in the message box before anyone shares. To talk, select **Join voi
 1. Get Piik App from the [Piik homepage](https://piik.tv/#download).
    - **Windows.** Extract the entire download, then open Piik App.
    - **Android.** Install the APK, then open Piik App.
-2. In Piik App, select **Start**. If your site is already running, select **Continue**.
-3. Select **Create your first room**. Piik opens its invitation. If you already have a room, open it and select the invitation button beside the room title.
-4. When the link appears, select **Copy room link**, send it to your friends, then close the invitation. For a private room, see [Invite friends](#invite-friends).
+2. In Piik App, select **Start**.
+3. Select **Create your first room**. Piik opens its invitation.
+4. When the link appears, select **Copy room link**, send it to your friends, then close the invitation.
 5. In the room, select **Start sharing**, then choose a window or screen. If the picker offers a sound option, you can include its sound.
 
 Friends can select **Watch** when they see your share in the room.
 
-**Note:** Keep Piik App running while friends use a room it hosts. On the next **Start**, your rooms and their chat history are there. If the public address has changed, send a new room link.
+**Note:** If your site is already running, select **Continue**. To invite people to a room you already use, open it and select the invitation button beside the room title.
+
+Keep Piik App open while friends are in the room. Your rooms and chat history are there when you start it again. If friends can’t get in with the old link, send them a fresh room link.
 
 ## Invite friends
 

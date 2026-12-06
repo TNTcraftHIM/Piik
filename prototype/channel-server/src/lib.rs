@@ -133,6 +133,7 @@ pub fn ice_servers_from_environment() -> anyhow::Result<Vec<serde_json::Value>> 
                 .map_err(|_| anyhow::anyhow!("PIIK_CHANNEL_ICE_SERVERS must be a JSON array"))?;
             for server in &servers {
                 native::ice_server(server.clone())
+                    .and_then(|server| server.validate_configuration())
                     .map_err(|error| error.context("Invalid PIIK_CHANNEL_ICE_SERVERS entry"))?;
             }
             Ok(servers)
