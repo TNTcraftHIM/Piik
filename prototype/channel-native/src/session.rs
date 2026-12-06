@@ -345,7 +345,7 @@ struct Session {
     turn: room_owner::Admission,
     local_slots: Option<Arc<tokio::sync::Semaphore>>,
     forwarding_limit: Option<u32>,
-    snapshot_job: Option<SnapshotJob>,
+    snapshot_jobs: Vec<SnapshotJob>,
     room_discovery: Option<tokio::task::JoinHandle<Result<WelcomeFiles>>>,
     config: Config,
     service_admission: Option<mpsc::Sender<ServiceAdmission>>,
@@ -496,15 +496,28 @@ pub struct SnapshotRoom {
 }
 
 struct SnapshotJob {
+    room_id: String,
     cancel: Arc<AtomicBool>,
     task: tokio::task::JoinHandle<()>,
 }
 impl SnapshotJob {
     async fn join(&mut self) {
-        if let Err(error) = (&mut self.task).await {
-            log::warn!(target: "piik.app", "Storage snapshot worker failed: {error}");
+        let result = (&mut self.task).await;
+        self.finished(result);
+    }
+
+    fn finished(&self, result: Result<(), tokio::task::JoinError>) {
+        if let Err(error) = result {
+            log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"snapshot",
+                "roomId":self.room_id,"snapshotId":self.task.id().to_string(),"outcome":"failed","error":error.to_string()}));
         }
     }
+}
+
+async fn next_snapshot(jobs: &mut [SnapshotJob]) -> (usize, Result<(), tokio::task::JoinError>) {
+    if jobs.is_empty() { return std::future::pending().await; }
+    let (result, index, _) = futures_util::future::select_all(jobs.iter_mut().map(|job| &mut job.task)).await;
+    (index, result)
 }
 impl Drop for SnapshotJob {
     fn drop(&mut self) {
@@ -932,7 +945,7 @@ pub async fn run_host(
         retained: Default::default(),
         pending_captures: BTreeMap::new(),
 
-        snapshot_job: None,
+        snapshot_jobs: Vec::new(),
 
         room_discovery: None,
     };
@@ -1072,7 +1085,7 @@ impl Session {
             live.room.disconnected();
         }
         self.hosting_unready();
-        if let Some(snapshot) = &self.snapshot_job {
+        for snapshot in &self.snapshot_jobs {
             snapshot.cancel.store(true, Ordering::Release);
         }
         self.fail_pending_requests("hosting_unavailable");
@@ -1113,10 +1126,10 @@ impl Session {
             }
         }
         self.live = None;
-        if let Some(snapshot) = &mut self.snapshot_job {
+        while let Some(snapshot) = self.snapshot_jobs.last_mut() {
             snapshot.join().await;
+            self.snapshot_jobs.pop();
         }
-        self.snapshot_job = None;
         if let Some(job) = self.room_discovery.as_mut() {
             if let Err(error) = job.await {
                 self.release_error.get_or_insert_with(|| error.into());
@@ -1209,6 +1222,9 @@ impl Session {
             tokio::select! {
                 _ = &mut *stop => return Ok(None),
                 result = &mut progress => return Ok(Some(result)),
+                (index, result) = next_snapshot(&mut self.snapshot_jobs) => {
+                    self.snapshot_jobs.swap_remove(index).finished(result);
+                },
                 _ = stopped_source => self.reap_stopped_captures().await,
                 Some(done) = recv_optional(rooms) => self.finish_room(done, None).await?,
                 event = next_peer_event(events) => self.offline_peer(event).await?,
@@ -1321,6 +1337,9 @@ impl Session {
                         None => (None, None, None),
                     };
                     tokio::select! {
+                        (index, result) = next_snapshot(&mut self.snapshot_jobs) => {
+                            self.snapshot_jobs.swap_remove(index).finished(result);
+                        },
                         _ = stopped_source => self.reap_stopped_captures().await,
                         Some(done) = recv_optional(room_events) => {self.finish_room(done,Some(socket)).await?;}
                         (request,permit) = async {let permit=local_slots.clone().acquire_owned().await.expect("local work capacity");(next_host_command(&mut self.hosting).await,permit)} => {
@@ -3056,9 +3075,10 @@ impl Session {
                 },
                 "localCommitted":matches!(&opening.work, OpeningWork::AcceptRestore { .. } | OpeningWork::Register { .. }),
             })).collect::<Vec<_>>(),
-            "snapshot":self.snapshot_job.as_ref().map(|job| serde_json::json!({
+            "snapshots":self.snapshot_jobs.iter().map(|job| serde_json::json!({
+                "roomId":job.room_id,"snapshotId":job.task.id().to_string(),
                 "finished":job.task.is_finished(),"cancelled":job.cancel.load(Ordering::Acquire),
-            })),
+            })).collect::<Vec<_>>(),
             "discovery":self.room_discovery.as_ref().map(|job| serde_json::json!({"finished":job.is_finished()})),
         });
         if let Some(live) = self.live.as_mut() {
@@ -3100,17 +3120,9 @@ impl Session {
         })
     }
 
-    async fn snapshot_room(&mut self, request: SnapshotRoom) {
+    async fn snapshot_room(&mut self, mut request: SnapshotRoom) {
         if request.result.is_closed() {
             return;
-        }
-        if let Some(snapshot) = &mut self.snapshot_job {
-            if !snapshot.task.is_finished() {
-                let _ = request.result.send(Err("room_busy".into()));
-                return;
-            }
-            snapshot.join().await;
-            self.snapshot_job = None;
         }
         let (Some(hosting), Some(live)) = (&self.hosting, &mut self.live) else {
             let _ = request.result.send(Err("hosting_unavailable".into()));
@@ -3151,36 +3163,67 @@ impl Session {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let stopped = cancel.clone();
+        let room_id = id;
+        let task_room = room_id.clone();
         let task = tokio::spawn(async move {
-            let Some((source, room, creator)) = source.await.ok().flatten() else {
-                let _ = request.result.send(Err("room_unavailable".into()));
-                return;
+            let snapshot_id = tokio::task::id().to_string();
+            let worker_id = snapshot_id.clone();
+            log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"snapshot",
+                "roomId":task_room,"snapshotId":snapshot_id,"phase":"source","outcome":"started"}));
+            let source = tokio::select! {
+                _ = request.result.closed() => {
+                    log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"snapshot",
+                        "roomId":task_room,"snapshotId":snapshot_id,"phase":"source","outcome":"cancelled"}));
+                    return;
+                }
+                source = source => source,
             };
-            let _ = tokio::task::spawn_blocking(move || {
+            let (source, source_room, creator) = match source {
+                Ok(Some(source)) => source,
+                unavailable => {
+                    log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"snapshot",
+                        "roomId":task_room,"snapshotId":snapshot_id,"phase":"source",
+                        "outcome":if stopped.load(Ordering::Acquire) || request.result.is_closed() {"cancelled"} else {"failed"},
+                        "code":"room_unavailable","error":unavailable.err().map(|error| error.to_string())}));
+                    let _ = request.result.send(Err("room_unavailable".into()));
+                    return;
+                }
+            };
+            if let Err(error) = tokio::task::spawn_blocking(move || {
                 if stopped.load(Ordering::Acquire) || request.result.is_closed() {
+                    log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"snapshot",
+                        "roomId":source_room,"snapshotId":snapshot_id,"outcome":"cancelled"}));
                     return;
                 }
                 let work = (|| -> Result<RoomSnapshot> {
                     let directory = tempfile::Builder::new().prefix("piik-backup-").tempdir()?;
-                    let room = piik_channel_core::RoomBackup::snapshot_readonly(
+                    let backup = piik_channel_core::RoomBackup::snapshot_readonly(
                         &source,
                         &directory.path().join("room.sqlite"),
                         domain,
-                        &room,
+                        &source_room,
                         creator,
                         request.own_credential,
                         || stopped.load(Ordering::Acquire) || request.result.is_closed(),
                     )
                     .map_err(anyhow::Error::from_boxed)?;
-                    Ok(RoomSnapshot { room, directory })
+                    Ok(RoomSnapshot { room: backup, directory })
                 })();
-                if !stopped.load(Ordering::Acquire) && !request.result.is_closed() {
+                let cancelled = stopped.load(Ordering::Acquire) || request.result.is_closed();
+                log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"snapshot",
+                    "roomId":source_room,"snapshotId":snapshot_id,"phase":"copy",
+                    "outcome":if cancelled {"cancelled"} else if work.is_ok() {"completed"} else {"failed"},
+                    "error":work.as_ref().err().map(|error| piik_channel_core::storage::storage_error_details(error.as_ref()))}));
+                if !cancelled {
                     let _ = request.result.send(work.map_err(|error| error.to_string()));
                 }
             })
-            .await;
+            .await {
+                log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"snapshot",
+                    "roomId":task_room,"snapshotId":worker_id,"outcome":"failed","error":error.to_string()}));
+            }
         });
-        self.snapshot_job = Some(SnapshotJob { cancel, task });
+        self.snapshot_jobs.push(SnapshotJob { room_id, cancel, task });
     }
 
     async fn restore_room(&mut self, request: RestoreRoom, socket: &mut Writer<'_>) -> Result<()> {

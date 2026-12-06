@@ -445,7 +445,106 @@ async fn backup_controls_only_expose_rooms_created_by_the_hosting_identity() {
     let (result, response) = oneshot::channel();
     session.snapshot_room(SnapshotRoom { room_id: "guest".into(), creator: None, own_credential: None, result }).await;
     assert_eq!(response.await.unwrap().err().unwrap(), "room_unavailable");
-    assert!(session.snapshot_job.is_none());
+    assert!(session.snapshot_jobs.is_empty());
+}
+
+#[tokio::test]
+async fn independent_room_snapshots_finish_while_another_waits_or_is_cancelled() -> Result<()> {
+    use piik_channel_core::{backup::HistoryRow, history::{HistoryRequest, MessageDraft}, storage::Storage};
+    for cancel_first in [false, true] {
+        let (mut session, mut socket, _remote, state) = capture_projection_session().await;
+        let directory = tempfile::tempdir()?;
+        let owner = Uuid::new_v4();
+        let (_commands, received) = mpsc::channel(2);
+        session.hosting = Some(Hosting {
+            preparation: None, directory: directory.path().into(), identity: (state.channel.id, owner),
+            commands: received, ready: watch::channel(None).0, desktop: None,
+        });
+        for id in ["first", "second"] {
+            let path = directory.path().join(format!("{id}.sqlite"));
+            let policy = RoomState::new(id.into(), id.into(), Default::default(), owner, RoomAccess::Private, true, None).unwrap();
+            drop(HostedRoom::create(&path, policy)?);
+            let mut store = Storage::open_existing(&path).map_err(storage_error)?;
+            store.history(&HistoryRequest::Send { room_id: id.into(), draft: MessageDraft::new(owner,
+                format!("{id}-nonce"), format!("{id}-stored-message"), vec![], BTreeMap::new(), vec![], None, 1).unwrap(),
+            }).map_err(anyhow::Error::msg)?;
+            drop(store);
+            let mut host = HostedRoom::open(&path, id, owner)?;
+            host.bind(Uuid::new_v4())?;
+            session.live.as_mut().unwrap().room.rooms.insert(id.into(), host);
+        }
+        let (release_first, held) = std::sync::mpsc::channel();
+        let (entered, waiting) = oneshot::channel();
+        session.live.as_mut().unwrap().room.rooms.post("first", true, true, move |_| {
+            let _ = entered.send(());
+            held.recv()?;
+            Ok(Box::new(|_, _| Ok(vec![])))
+        })?;
+        time::timeout(Duration::from_secs(3), waiting).await??;
+        let (first, first_result) = oneshot::channel();
+        session.snapshot_room(SnapshotRoom { room_id: "first".into(), creator: None, own_credential: None, result: first }).await;
+        let (second, second_result) = oneshot::channel();
+        session.snapshot_room(SnapshotRoom { room_id: "second".into(), creator: None, own_credential: None, result: second }).await;
+        let first_result = if cancel_first { drop(first_result); None } else { Some(first_result) };
+
+        // B must return a real consistent SQLite copy while A's source turn is
+        // still blocked. The old session-wide gate returned room_busy here.
+        let second = time::timeout(Duration::from_secs(3), second_result).await;
+        if !matches!(&second, Ok(Ok(Ok(_)))) {
+            let _ = release_first.send(());
+            session.release().await?;
+            return Err(anyhow!("second room snapshot failed while first remained pending"));
+        }
+        let second = second.unwrap().unwrap().map_err(anyhow::Error::msg)?;
+        release_first.send(())?;
+        let mut rows = Vec::new();
+        second.room.for_each_row(|row| { rows.push(row); Ok(()) }).map_err(storage_error)?;
+        assert_eq!(second.room.metadata().policy.id, "second");
+        assert!(matches!(&rows[..], [HistoryRow::Message(row)] if row.message.message.text == "second-stored-message"));
+        let second_directory = second.directory.path().to_owned();
+        assert!(second_directory.exists());
+        session.flush_tests(&mut socket).await;
+        if let Some(first_result) = first_result {
+            let first = time::timeout(Duration::from_secs(3), first_result).await??.map_err(anyhow::Error::msg)?;
+            let mut rows = Vec::new();
+            first.room.for_each_row(|row| { rows.push(row); Ok(()) }).map_err(storage_error)?;
+            assert_eq!(first.room.metadata().policy.id, "first");
+            assert!(matches!(&rows[..], [HistoryRow::Message(row)] if row.message.message.text == "first-stored-message"));
+            let first_directory = first.directory.path().to_owned();
+            drop(first);
+            assert!(!first_directory.exists());
+        }
+        time::timeout(Duration::from_secs(3), async {
+            while !session.snapshot_jobs.is_empty() {
+                let (index, result) = next_snapshot(&mut session.snapshot_jobs).await;
+                session.snapshot_jobs.swap_remove(index).finished(result);
+            }
+        }).await?;
+        assert!(second_directory.exists(), "retiring completed worker dropped the caller's snapshot");
+        drop(second);
+        assert!(!second_directory.exists());
+        if !cancel_first {
+            let (a, a_result) = oneshot::channel();
+            let (b, b_result) = oneshot::channel();
+            session.snapshot_room(SnapshotRoom { room_id: "second".into(), creator: None, own_credential: None, result: a }).await;
+            session.snapshot_room(SnapshotRoom { room_id: "second".into(), creator: None, own_credential: None, result: b }).await;
+            session.flush_tests(&mut socket).await;
+            let a = time::timeout(Duration::from_secs(3), a_result).await??.map_err(anyhow::Error::msg)?;
+            let b = time::timeout(Duration::from_secs(3), b_result).await??.map_err(anyhow::Error::msg)?;
+            assert_ne!(a.directory.path(), b.directory.path());
+            for copy in [&a, &b] {
+                let mut rows = Vec::new();
+                copy.room.for_each_row(|row| { rows.push(row); Ok(()) }).map_err(storage_error)?;
+                assert!(matches!(&rows[..], [HistoryRow::Message(row)] if row.message.message.text == "second-stored-message"));
+            }
+            let paths = [a.directory.path().to_owned(), b.directory.path().to_owned()];
+            drop(a); drop(b);
+            assert!(paths.iter().all(|path| !path.exists()));
+        }
+        session.release().await?;
+        assert!(session.snapshot_jobs.is_empty());
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -1176,7 +1275,7 @@ async fn capture_projection_session() -> (
         retained: Default::default(),
         pending_captures: BTreeMap::new(),
 
-        snapshot_job: None,
+        snapshot_jobs: Vec::new(),
 
         room_discovery: None,
     };
@@ -1527,7 +1626,7 @@ async fn capture_command_completes_only_on_the_correlated_room_reply() {
         retained: Default::default(),
         pending_captures: BTreeMap::new(),
 
-        snapshot_job: None,
+        snapshot_jobs: Vec::new(),
 
         room_discovery: None,
     };
@@ -1664,7 +1763,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
         retained: Default::default(),
         pending_captures: BTreeMap::new(),
 
-                snapshot_job: None,
+                snapshot_jobs: Vec::new(),
 
                 room_discovery:None,
             };

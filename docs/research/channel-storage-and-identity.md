@@ -551,8 +551,8 @@ individual originals. The user can explicitly export without those originals.
 
 Native room exports copy committed SQLite state on a blocking worker with its
 own read-only connection. Policy and history come from the completed snapshot.
-One copy runs per Native session; another export can retry after `room_busy`.
-Cancellation requests cooperative exit, and the worker retains its database
+Each requested copy owns its worker and cancellation; an export does not block
+an independent room's export. Cancellation requests cooperative exit, and the worker retains its database
 handles and temporary files until it finishes. SQLite write-lock contention
 remains separate from moving the copy off the session's message loop.
 
