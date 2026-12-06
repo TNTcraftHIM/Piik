@@ -810,12 +810,12 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
           title="screen.retryPicture" cap="screen.retryPicture" disabled={!retryAvailable} onClick={() => {
             picturePanel.current?.hidePopover(); pictureTrigger.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); onRetryPicture();
           }} /> : null} />}
-        {pictureOpen && !owned && !localSource && <Btn icon="clock" quiet size="dense"
+        {pictureOpen && !owned && !localSource && <footer className="lr-playback-settings-more"><Btn icon="branch" quiet size="dense"
           title="personal.openPlayback" cap="personal.openPlayback" hasPopup="dialog" onClick={() => {
             picturePanel.current?.hidePopover();
             const trigger = pictureTrigger.current?.querySelector<HTMLButtonElement>("button");
             if (trigger) onPlaybackSettings(trigger);
-          }} />}
+          }} /></footer>}
       </div>
       <PlaybackPictureButton {...windowControls} />
       {!thumbnail && <span className="c3-watch-wide-windows">

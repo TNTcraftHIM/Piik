@@ -44,6 +44,9 @@
 .lr-viewer-settings-heading .lr-btn { width: auto; }
 .lr-playback-settings-heading { position: sticky; top: calc(-1 * var(--playback-menu-padding)); z-index: 1; margin: calc(-1 * var(--playback-menu-padding)) calc(-1 * var(--playback-menu-padding)) 6px; padding: 8px var(--playback-menu-padding); background: var(--paper); border-bottom: 1px solid var(--line); }
 .lr-playback-settings-heading h3 { margin: 0; font-size: 14px; font-weight: 650; }
+/* The way to the wider settings stays in sight while the groups scroll. */
+.lr-playback-settings-more { position: sticky; bottom: calc(-1 * var(--playback-menu-padding)); z-index: 1; margin: 0 calc(-1 * var(--playback-menu-padding)) calc(-1 * var(--playback-menu-padding)); padding: 8px var(--playback-menu-padding); background: var(--paper); border-top: 1px solid var(--line); }
+.lr-playback-settings-more .lr-btn { width: auto; }
 .lr-viewer-settings .lr-row-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .lr-viewer-settings .lr-row-group > * { min-width: 0; }
 .lr-viewer-settings .lr-row-group:has(.lr-switch-item) { display: flex; align-items: center; }
