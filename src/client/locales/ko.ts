@@ -873,7 +873,7 @@ export const ko = {
   "playback.increaseBuffer": "재생 버퍼 늘리기",
   "voice.shortcuts.backgroundBindingUnavailable": "이 단축키는 Piik에서만 사용할 수 있어요.",
   "playback.bufferTarget": "총 목표 버퍼",
-  "playback.bufferHint": "늦게 도착하는 데이터를 기다릴 시간을 정해 짧은 네트워크 끊김을 줄여요. 실제 버퍼는 브라우저가 정해요. 목표가 높으면 영상·음성 동기화에 영향을 주고 중계된 영상이 늦어질 수 있어요.",
+  "playback.bufferHint": "이 페이지에서 수신하는 모든 화면과 함께 전송되는 오디오에 적용되며 설정은 저장됩니다. 버퍼를 늘리면 일시적인 끊김은 줄어들 수 있지만 내 화면과 중계받는 사람의 화면에 지연이 생깁니다.",
   "remote.hostStopKeyHelp": "이 컴퓨터의 어떤 앱에서든 제어를 중지해요. 설정은 현재 브라우저에 사이트별로 저장돼요.",
   "remote.releaseKey": "제어 종료 단축키",
   "remote.releaseKeyHelp": "이 페이지나 분리된 키보드에서 내 제어를 종료해요. 설정은 현재 브라우저에 사이트별로 저장돼요.",

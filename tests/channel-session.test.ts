@@ -6938,6 +6938,37 @@ test("a delayed Browser room open from the previous socket closes after same-ses
   } finally { session.close(); }
 });
 
+test("explicit offline room entry reopens only that Browser copy without reconnecting", async () => {
+  const room = { ...roomDefaults, id: "first", creatorId: "self", name: "Retained room", icon: "couch", access: "public", hidden: false, hasPassword: false };
+  const host = { roomId: room.id, installation: crypto.randomUUID(), summary: () => room, bind: vi.fn(async () => {}), close: vi.fn(async () => {}) };
+  const openExisting = vi.fn(async () => host);
+  vi.stubGlobal("indexedDB", {});
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: { storedRoomIds: async () => [], openExisting } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const { session, socket } = await setup();
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    state.channel.rooms = state.channel.rooms.map(room => ({ ...room, available: false, delivery: undefined }));
+    socket.receive({ type: "state", state });
+    session.browse("first");
+    await Promise.resolve();
+    expect(openExisting).not.toHaveBeenCalled();
+    const opening = session.reopenRoom("first");
+    await session.reopenRoom("first");
+    expect(session.getSnapshot().pending.has("reopen:first")).toBe(true);
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === "host_register")).toBe(true));
+    const registration = socket.sent.find(command => command.type === "host_register")!;
+    expect(registration.room).toEqual(room);
+    expect(openExisting).toHaveBeenCalledExactlyOnceWith(expect.any(String), "first");
+    socket.receive({ type: "host_bound", roomId: "first", bindingId: "reopened-binding" });
+    socket.receive({ type: "reply", requestId: registration.requestId, result: { type: "done" } });
+    await opening;
+    expect(host.bind).toHaveBeenCalledWith("reopened-binding");
+    expect(session.getSnapshot().pending.has("reopen:first")).toBe(false);
+    expect(socket.sent.filter(command => command.type === "join")).toHaveLength(1);
+    expect(socket.sent.filter(command => command.type === "host_register")).toHaveLength(1);
+  } finally { session.close(); }
+});
+
 test("same-session recovery retires its own host binding when the committed room policy is gone", async () => {
   const policy = JSON.stringify({ id: "first", creatorId: "self", name: "First", icon: "couch", access: "public", hidden: false });
   let ids = ["first"];

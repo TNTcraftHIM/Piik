@@ -226,6 +226,7 @@ export interface ChannelActions {
   sourceMicrophones(publicationId: string, signal?: AbortSignal): Promise<CaptureDevice[]>;
   activateApp(verifiedHealth?: unknown, signal?: AbortSignal): Promise<void>;
   browse(roomId: string): void;
+  reopenRoom(roomId: string): Promise<void>;
   roomTopology(roomId: string, publicationId?: string, signal?: AbortSignal): Promise<ChannelTopology>;
   connectionMetrics(roomId: string, publicationId?: string): Promise<ChannelMediaMetrics>;
   appConnectionMetrics(roomId: string, publicationId?: string, signal?: AbortSignal): Promise<NativeConnectionMetrics>;

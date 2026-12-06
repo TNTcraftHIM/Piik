@@ -604,7 +604,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     receiveStage: id => id === samplePictureId && omitSamplePicture && !unwatched.has(id) ? sampleStage
       : id === sampleVoiceId ? { step: voiceStep === "routing" ? "routing" : "connecting",
         peerId: query.get("voice-peer") === "friend" ? "sample-dora-session" : "sample-bo-session" } : undefined,
-    browse: () => {}, sendMessage: sample.onSend,
+    browse: () => {}, reopenRoom: async () => {}, sendMessage: sample.onSend,
     loadHistory: async () => sample.received(), loadLatestHistory: async () => sample.received(),
     historyByRoom: Object.fromEntries(state.channel.rooms.map(room => [room.id, { hasMore: false, atLatest: true }])),
     appConnectionMetrics: sample.channel.appConnectionMetrics,

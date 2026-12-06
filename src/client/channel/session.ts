@@ -1492,6 +1492,16 @@ export class ChannelSession {
     this.browseRooms();
   };
 
+  reopenRoom = async (roomId: string): Promise<void> => {
+    const { state, self, sessionId, connection } = this.view;
+    if (connection !== "connected" || !self || state?.channel.hostingMode !== "lightweight"
+      || !state.channel.rooms.some(room => room.id === roomId && room.creatorId === self.id && !room.available)
+      || this.pendingActions.has(`reopen:${roomId}`)) return;
+    const socket = this.socket;
+    await this.action(`reopen:${roomId}`, () => this.hosting.reopen(roomId,
+      () => !this.closed && this.socket === socket && this.view.connection === "connected" && this.view.sessionId === sessionId), () => this.roomId === roomId);
+  };
+
   private wantedReadings(): Set<string> {
     const state = this.view.state;
     const rooms = new Set(this.roomId ? [this.roomId] : []);

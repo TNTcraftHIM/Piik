@@ -215,7 +215,7 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     sourceMicrophone: session.sourceMicrophone, setSourceMicrophone: session.setSourceMicrophone,
     sourceMicrophones: session.sourceMicrophones,
     activateApp: session.activateApp,
-    browse: session.browse, sendMessage: session.sendMessage, discardMessageRetry: session.discardMessageRetry, updateProfile: session.updateProfile, updateDomain: session.updateDomain, setRoomCreationPolicy: session.setRoomCreationPolicy,
+    browse: session.browse, reopenRoom: session.reopenRoom, sendMessage: session.sendMessage, discardMessageRetry: session.discardMessageRetry, updateProfile: session.updateProfile, updateDomain: session.updateDomain, setRoomCreationPolicy: session.setRoomCreationPolicy,
     markRead: session.markRead, loadMessage: session.loadMessage, findUnreadMessage: session.findUnreadMessage,
     editMessage: session.editMessage, deleteMessage: session.deleteMessage, purgeRoomHistory: session.purgeRoomHistory,
     clearLocalRoomCache: session.clearLocalRoomCache,

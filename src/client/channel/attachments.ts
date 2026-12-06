@@ -349,7 +349,7 @@ export class ChannelAttachments implements FileOwner {
       if (this.store !== store) return null;
       for (const key of retained.evicted) {
         const source = this.sources.get(fileKeyString(key));
-        if (source?.storage === "retained") this.withdraw(source, false);
+        if (source?.storage === "retained") this.releaseCachedSource(source);
       }
       return allowed() ? retained.file : null;
     } catch { return null; } // Optional retention cannot fail a confirmed send/download.
@@ -378,7 +378,9 @@ export class ChannelAttachments implements FileOwner {
     for (const { key, attachment, file } of files) {
       if (!current()) return false;
       if (!this.cacheReadable(scope, key, revision) || this.messageRemoved(key)) { saved = false; continue; }
-      const source: Source = { key, attachment, file, status: idle, storage: "restored" };
+      const previous = this.sources.get(fileKeyString(key));
+      const selectedFile = previous && sameContent(previous.attachment, attachment) ? previous.selectedFile : undefined;
+      const source: Source = { key, attachment, file, selectedFile, status: idle, storage: "restored" };
       this.installSource(source);
       const retained = await this.retain(key, attachment, file, () => this.sources.get(fileKeyString(key)) === source);
       if (!current()) return false;

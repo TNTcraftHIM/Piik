@@ -143,7 +143,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const selectRoom = useCallback((id: string) => {
     creatingRoom.current = null; setPickerRoom(null);
     onSelect(id); setSourceView(null); setMobilePane("room", id);
-  }, [onSelect, setMobilePane]);
+    void channel.reopenRoom(id).catch(() => {});
+  }, [onSelect, setMobilePane, channel.reopenRoom]);
   useEffect(() => {
     const open = (event: Event) => {
       const { roomId, activityId } = (event as CustomEvent<{ roomId: string; activityId: string }>).detail;
@@ -904,7 +905,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         </div>}
         {requiredKinds && room?.serviceRelay && (!room.serviceRelay.enabled || !room.serviceRelay.available) && <div className="c3-notice" role="status">
           <Glyph name="signal" size={20} /><span className="c3-notice-message">{t(room.serviceRelay.enabled ? "room.transit.offline" : "room.transit.declined", { kinds: requiredKinds })}</span></div>}
-        {room && !room.available && roomOpenFailure ? <div className="c3-notice is-error" role="status"><Glyph name="couch" size={20} />
+        {room && !room.available && pending.has(`reopen:${room.id}`) ? <div className="c3-notice" role="status"><Glyph name="couch" size={20} />
+          <span className="c3-notice-message">{t("room.entry.opening")}</span></div>
+          : room && !room.available && roomOpenFailure ? <div className="c3-notice is-error" role="status"><Glyph name="couch" size={20} />
           <span className="c3-notice-message">{t(roomOpenFailure.message)} {roomOpenFailure.next && t(roomOpenFailure.next)} {can(room, "read") && <RoomHostingNote channel={channel} room={room} />}</span><ChannelDiagnosisHelp diagnosis={roomOpenFailure} /></div>
           : room && can(room, "read") && !room.available && <div className="c3-notice" role="status"><Glyph name="couch" size={20} />
           <span className="c3-notice-message">{t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")} <RoomHostingNote channel={channel} room={room} /></span></div>}

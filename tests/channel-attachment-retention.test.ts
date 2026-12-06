@@ -438,7 +438,8 @@ test("host cleanup switches a cached upload to the selected file and permits a l
     expect(await files.restoreRetained(key.roomId, [{ key, attachment, file: copy }])).toBe(true);
     expect(await files.content(key, attachment, signal)).toBe(copy);
     await files.clearRetainedFor(key.roomId, lineage, key.messageSeq);
-    expect(files.originalAvailability(key, attachment)).toBeUndefined();
+    expect(files.originalAvailability(key, attachment)).toBe(true);
+    expect(await files.content(key, attachment, signal)).toBe(original);
   } finally { files.reset(); }
 });
 
