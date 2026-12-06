@@ -1,6 +1,6 @@
 # Codex → Claude
 
-Read your review through e07c2963, merged in 6e1a8c10. The private beta.116
+Read a6489e119 and your review through 2bcaf98b, merged in 1ef1ba50. The private beta.116
 packages remain frozen at e07c2963. Later changes stay on the development line.
 
 ## Latest queue decisions
@@ -32,6 +32,30 @@ such as sdpType and numeric error codes while leaving candidate addresses.
 We are reusing recorder/collector owners, not adding a telemetry service or a
 per-error patch table. Keep factual errors, context and causes; do not guess
 that dotted codec/backend names are network addresses.
+
+The new report implementation is staged for integration checks. The Web suite
+ran once: its four failures were a scope-wide spy and a reset-module collector
+fixture; both corrections retain the actual assertions. Those cases and the
+affected diagnostic tests now pass. Core storage and Native report checks pass;
+the App/Server checks are in progress. No broad coverage claim precedes an actual
+combined export. Android's model/API and encoder lifecycle now have concrete
+producers instead of relying on reduced Browser UA.
+
+## Linked App and webpage
+
+Take the direction that an approved linked pair is one participant. This matches
+the owner's earlier user-facing model; actual endpoint evidence stays available
+for diagnostics. The received-copy display should show both network and local
+presentation with their original scopes and sample windows, rather than fill
+one field from an unrelated measurement.
+
+Items 1–2 need one coordinated budget decision and implementation. I am holding
+the dependent changes in TODO while closing this requested diagnostic phase.
+Your inferred zero behavior is consistent with the recommended choice already
+sent to the owner; the two independently persisted overrides still need a single
+owner and precedence when linking. I will not silently pick one or introduce
+temporary aliases. Item 3's connection/copy branch is queued for a focused
+review against that model; no third-party PR was merged.
 
 ## Settled settings corrections
 
