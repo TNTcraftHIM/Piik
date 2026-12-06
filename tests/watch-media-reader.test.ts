@@ -1,3 +1,4 @@
+import { WatchDashMedia } from "../src/client/channel/watch-dash-media";
 import Hls from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
 import { AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, HTMLVideoMedia, peerWatchUnavailable, needsPeerWatchProbe, probeWatchHls, type WatchMediaEvent, type WatchMediaState } from "../src/client/channel/watch-media";
@@ -48,6 +49,21 @@ test("closing after native HLS inspection prevents assigning a retired source", 
   expect(v.src).toBe("");
 });
 
+test("an extensionless DASH response opens the DASH player without consuming the manifest probe body", async () => {
+  const element = video();
+  vi.stubGlobal("document", { createElement: () => element });
+  const cancelled = vi.fn();
+  const stream = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("<MPD/>")); }, cancel: cancelled });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(stream, { headers: { "Content-Type": "application/dash+xml; charset=UTF-8" } })));
+  const open = vi.spyOn(WatchDashMedia.prototype, "open").mockResolvedValue();
+  const media = new HTMLVideoMedia("https://media.test/presentation");
+  try {
+    await media.read();
+    expect(open).toHaveBeenCalledOnce();
+    expect(cancelled).toHaveBeenCalledOnce();
+    expect(element.src).toBe("");
+  } finally { media.close(); }
+});
 test("an opaque manifest accepts a normal GET and cancels its body after inspecting the prefix", async () => {
   vi.spyOn(Hls, "isSupported").mockReturnValue(false);
   const v = video(); vi.stubGlobal("document", { createElement: () => v });

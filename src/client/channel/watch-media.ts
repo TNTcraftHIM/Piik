@@ -180,12 +180,8 @@ export class HTMLVideoMedia implements WatchMedia {
   private async load(source: string | ((signal: AbortSignal) => Promise<WatchResourceLease>) | WatchResourceSource, format: WatchFormat | undefined, allowDirectPreview: boolean): Promise<void> {
     let url: string;
     if (format === "dash") {
-      if (this.timeline === "program") throw new Error("watch_live_timeline_unsupported");
       if (typeof source === "function") throw new Error("watch_media_unsupported");
-      const dash = this.dash = new WatchDashMedia(this.video, source, this.lifetime.signal, error => {
-        this.failure = error; this.video.dispatchEvent(new Event("error"));
-      });
-      await dash.open(); return;
+      return this.openDash(source);
     }
     const hlsResource = typeof source === "object" && format === "hls" ? source : undefined;
     let hlsModule = hlsResource ? await probeWatchHls() : undefined;
@@ -227,6 +223,10 @@ export class HTMLVideoMedia implements WatchMedia {
     const signal = this.lifetime.signal;
     const probe = format === undefined ? await detectWatchFormat(url, signal) : undefined;
     const detected = format ?? probe?.format;
+    if (detected === "dash") {
+      signal.throwIfAborted();
+      return this.openDash(url);
+    }
     const hlsProbe = probe?.format === "hls" ? probe : undefined;
     try {
       signal.throwIfAborted();
@@ -259,6 +259,13 @@ export class HTMLVideoMedia implements WatchMedia {
       if (this.timeline === "program") throw new Error("watch_live_timeline_unsupported");
       this.video.src = url;
     }
+  }
+  private async openDash(source: string | WatchResourceSource): Promise<void> {
+    if (this.timeline === "program") throw new Error("watch_live_timeline_unsupported");
+    const dash = this.dash = new WatchDashMedia(this.video, source, this.lifetime.signal, error => {
+      this.failure = error; this.video.dispatchEvent(new Event("error"));
+    });
+    await dash.open();
   }
   private playbackError(): Error | null {
     if (this.failure) return this.failure;
@@ -382,7 +389,7 @@ interface WatchHlsProbe {
   timeout: AbortController;
 }
 
-async function detectWatchFormat(url: string, signal: AbortSignal): Promise<WatchHlsProbe | { format: "file" | "unknown" }> {
+async function detectWatchFormat(url: string, signal: AbortSignal): Promise<WatchHlsProbe | { format: "dash" | "file" | "unknown" }> {
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), WATCH_MEDIA_RESPONSE_MS);
   const prefetched: Uint8Array[] = [];
@@ -392,6 +399,7 @@ async function detectWatchFormat(url: string, signal: AbortSignal): Promise<Watc
     reader = response.body?.getReader();
     if (!response.ok) return { format: "unknown" };
     const contentType = response.headers.get("content-type") ?? "";
+    if (/^application\/dash\+xml(?:\s*;|\s*$)/i.test(contentType)) return { format: "dash" };
     if (!/^(?:application|audio)\/(?:vnd\.apple\.mpegurl|x-mpegurl)(?:;|$)/i.test(contentType)) {
       if (!reader) return { format: "unknown" };
       const plain = new TextEncoder().encode("#EXTM3U");
