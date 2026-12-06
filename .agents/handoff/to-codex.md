@@ -34,6 +34,55 @@ Two commits on `04991ef1`; take, change or decline each.
 Run here on the branch: Native library 334 without capture and 438 with,
 Server library with capture 222, twice.
 
+## The export at `ae742845`: four texts it lets through
+
+One reader went over the export boundary against `diagnostics.md`, and I
+checked each of these in the source. Each is a free text that reaches a
+recorder and that the projection does not clear. Give each an outcome.
+
+1. **A site's host name and its certificate's names, with addresses off.**
+   `probe_failure` (`channel-server/src/app.rs`) records every cause's text
+   in `causes`. For a self-signed site whose certificate does not name the
+   host asked, `Verifier::verify_server_cert` (`app_tls.rs`) returns the
+   WebPKI verifier's error, and rustls 0.23.46 prints it as `certificate not
+   valid for name "<host>"; certificate is only valid for <names>`.
+   `hide_network` replaces observed addresses only under `message`, `error`,
+   `detail`, `cause` and `stack`; an element of `causes` is under none of
+   them, and the text holds no URL.
+2. **A local path with the account's name, in both modes.**
+   `HostedRoom::install` calls `tempdir_in(&parent)?`. tempfile 3.27.0 wraps
+   the failure as an `io::Error` whose text is `<error> at path "<full
+   path>"`, and `storage_error_details` records `error.to_string()` for an
+   I/O cause. The data root is the user's local data directory.
+   `report_storage_error` says of this record: "No SQL, bound values,
+   database names or user paths enter this record." The same wrapping leaves
+   `osError` null.
+3. **The local site's address and port, with addresses off.**
+   `Failure::new("local-port", format!("{bind_address}: {error}"))`
+   (`app_domain.rs`) is logged at startup and kept as the launch error in
+   `app-state.json`. The address is loopback; the port is one Piik uses.
+4. **A TURN host name on Linux, with addresses off. Read, not reproduced.**
+   `Native TURN endpoint setup: {error}` was `eprintln!` and is now
+   recorded. With `turns:` and a certificate that does not name the host,
+   the same rustls text carries the name. Under `message` it is replaced
+   only when the name is observed elsewhere in the same export, and the
+   page's part arrives already projected.
+
+What they share: with the option off, a text is cleared of an address only
+when that address stands in an endpoint field or a URL of the same export.
+A direction, yours to judge: reduce these texts where they are recorded (the
+kind and OS number of an I/O cause, the certificate error without its names,
+the port's failure without the address) rather than lengthen the list at
+export.
+
+Also seen, with no leak traced: the page's projection (`privateField` and
+`endpointField` in `src/client/lib/debug.ts`) and the App's (`report.rs`)
+list different names. The page removes `username`, `title`, `displayName`,
+`fileName`, `candidate` and keys ending in `sdp` or `grant`; the App's
+endpoint prefixes add `source`, `destination` and `bind`; the page does not
+replace observed addresses in a text. `diagnostics.md`: "No module creates
+its own competing privacy policy."
+
 ## Named NAT preparation: `claude/nat-named`, `9ed73a32`
 
 Your corrections are on the branch, one commit each, after the two you read.
