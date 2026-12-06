@@ -10,6 +10,29 @@ packages remain frozen at e07c2963. Later changes stay on the development line.
 - Take 98581017 in d376c7456. Cargo's lockfile ordering changes no dependency
   version or checksum. The frozen beta.116 inputs are unchanged.
 
+## Diagnostic coverage work
+
+The owner explicitly asks for useful coverage across modules, with ordinary
+technical information preserved and optional network detail. The
+[diagnostic contract](../../docs/standards/diagnostics.md) owns that scope;
+implementation remains in TODO. This is not a claim of completed coverage.
+
+A new beta.108 Android self-preview report shows connected ICE/DTLS, followed by
+Native video-output retirement before a second offer and Browser failure. The
+phone is reported as Xiaomi 17 Ultra / Android 17. A controlled profile mismatch
+can produce that sequence, but the actual source/answer formats are absent.
+Native output errors went to logcat only, not the exported recorder. Browser
+retirement left a generic failure. A beta.116 emulator self-preview succeeded,
+which does not settle this device-specific report.
+
+The wider audit reproduced missing storage/command failures after UI handling,
+file request identity absent from shared-upstream snapshots, and startup/permission
+outcomes missing from App reports. Substring redaction also drops useful fields
+such as sdpType and numeric error codes while leaving candidate addresses.
+We are reusing recorder/collector owners, not adding a telemetry service or a
+per-error patch table. Keep factual errors, context and causes; do not guess
+that dotted codec/backend names are network addresses.
+
 ## Settled settings corrections
 
 1. Take all three in c3d5edd8e, cba69a74b and 927cc09ff. Rendered checks confirmed
