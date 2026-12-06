@@ -148,6 +148,8 @@ impl Packetizer {
                 super::incoming::vp8_keyframe_dimensions(&frame.bytes)
             } else if self.active_mime.eq_ignore_ascii_case("video/H264") {
                 super::h264::keyframe_dimensions(&frame.bytes)
+            } else if self.active_mime.eq_ignore_ascii_case("video/H265") {
+                super::hevc::independent_picture(&frame.bytes).ok().and_then(|(_, size)| size)
             } else { None };
         }
         // H264 can retain NAL slices in packets and in its parameter-set cache.

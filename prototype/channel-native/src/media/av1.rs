@@ -429,7 +429,7 @@ mod tests {
         control.test_output(3, frame(KEY.to_vec(), 3));
         let (failed, result) = tokio::time::timeout(Duration::from_secs(1), pool.pumps.next()).await?.unwrap();
         assert!(failed.same(&shared));
-        assert!(pool.retired_or_failed(&failed, result).unwrap().unwrap_err().to_string().contains("AV1 format changed"));
+        assert!(pool.retired_or_failed(&failed, result).unwrap().unwrap_err().to_string().contains("encoder format changed"));
         for input in [&waiting, &serving] {
             assert!(!input.failed(&failed));
             assert!(!input.wants_av1() && !input.is_closed());
