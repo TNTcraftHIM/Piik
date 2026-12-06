@@ -90,6 +90,27 @@ it("leaves a failed App entry available for manual retry", async () => {
   } finally { await page.close(); }
 });
 
+it("starts a first site with the form defaults and enters it", async () => {
+  const fetcher = vi.fn<typeof fetch>(async url => {
+    if (url === "/api/client-launcher") return Response.json(saved);
+    if (url === "/api/client-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/client-launcher/launch" || url === "/api/client-launcher/owner-entry") return Response.json({ target });
+    throw new Error("Unexpected request: " + url);
+  });
+  const page = mount(fetcher);
+  try {
+    await page.render();
+    const start = page.button("client.launch.startAgain");
+    expect(start.getAttribute("class")).toContain("is-primary");
+    expect(page.button("client.connect.openSite").getAttribute("class")).not.toContain("is-primary");
+    await act(() => page.dispatch("click", start));
+    const launches = fetcher.mock.calls.filter(([url]) => url === "/api/client-launcher/launch");
+    expect(launches).toHaveLength(1);
+    expect(JSON.parse(String(launches[0]![1]?.body))).toEqual({ mode: "link", port: saved.sitePort, language: "en" });
+    expect(page.location.replace).toHaveBeenCalledOnce();
+  } finally { await page.close(); }
+});
+
 it("keeps mode choices and the submit action available after a failed room start", () => {
   const html = renderToStaticMarkup(createElement(SiteStartControls, {
     mode: "link",

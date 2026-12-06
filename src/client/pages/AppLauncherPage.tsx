@@ -266,7 +266,8 @@ export function AppLauncherPage() {
     } finally { finish(); }
   }
 
-  // The form submits its draft.
+  // The form submits its draft; before a first start, one press submits its opening values and a
+  // failure opens the form.
   async function launch(event?: FormEvent<HTMLFormElement>): Promise<void> {
     event?.preventDefault();
     if (starting ||
@@ -274,18 +275,16 @@ export function AppLauncherPage() {
     const external = mode === "link" && publicEntry.existing;
     const publicOrigin = external ? publicSiteOrigin(publicEntry.origin) : null;
     if (external && !publicOrigin) { setPublicEntryError(true); return; }
-    await startSite("launch", {
+    const started = await startSite("launch", {
       mode: external ? "external" : mode,
       ...(external ? { publicOrigin } : {}),
       port: sitePort,
       language: chineseOrEnglish(lang),
       ...(mode === "local" && lan ? { lanAddress: lan.selected } : {}),
     });
+    if (!started) setPanel("launch");
   }
 
-  // One press starts the site as it last started. The record is the App's, so the App builds that
-  // start and this page names nothing. A start that fails returns to the form, where its reason
-  // and every remedy are.
   // Reload authoritative address status even when the command reply is lost.
   async function askAddress(action: "check" | "replace" | "cancel"): Promise<void> {
     const finish = beginStateChange();
@@ -298,6 +297,9 @@ export function AppLauncherPage() {
     }
   }
 
+  // One press starts the site as it last started. The record is the App's, so the App builds that
+  // start and this page names nothing. A start that fails returns to the form, where its reason
+  // and every remedy are.
   async function reopen(): Promise<void> {
     if (starting) return;
     if (!await startSite("reopen")) setPanel("launch");
@@ -451,12 +453,11 @@ export function AppLauncherPage() {
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
           localSiteAction={target ? <a className="lr-btn is-primary" href="/client?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
             <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>
-          </a> : published ? <span className="lr-launcher-host-actions">
+          </a> : <span className="lr-launcher-host-actions">
             <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" disabled={starting} onClick={() => setPanel("launch")} />
             <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" busy={starting} disabled={starting}
-              onClick={() => { void reopen(); }} />
-          </span> : <Btn icon="arrowRight" title="client.launch.configure" cap="client.launch.configure" busy={starting} disabled={starting}
-            onClick={() => setPanel("launch")} />}
+              onClick={() => { void (published ? reopen() : launch()); }} />
+          </span>}
           published={published && (published.mode === "external" && published.publicOrigin
             ? t("client.launcher.publishedExternal", { address: new URL(published.publicOrigin).host })
             : t(published.mode === "local" ? "client.launcher.publishedLocal" : "client.launcher.publishedLink"))}

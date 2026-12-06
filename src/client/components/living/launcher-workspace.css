@@ -30,21 +30,21 @@
 .lr-launcher-welcome > .lr-launcher-description { font-size: var(--type-body-size); line-height: var(--type-body-line); color: var(--muted); margin: 0; }
 .lr-launcher-welcome > .lr-welcome { margin-top: 10px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); text-align: start; }
 .lr-launcher-welcome-mark { float: right; color: var(--action-text); padding: 38px 0 0 18px; transform: rotate(8deg); }
-.lr-launcher-join { padding: 12px 0 18px; }
+.lr-launcher-join { border-top: 1px solid var(--line); padding-top: 16px; }
 .lr-launcher-host h2 { margin: 0 0 12px; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
 .lr-launcher-join form { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 10px; }
 .lr-launcher-join .lr-input { flex: 1; min-width: 0; background: var(--wall); }
 .lr-launcher-join input { min-width: 0; width: 100%; }
 .lr-launcher-join p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 12px 0 0; color: var(--muted); }
 .lr-launcher-join p[role=alert] { color: var(--danger-ink); }
-.lr-launcher-host { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
+.lr-launcher-host { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-block: 12px 18px; }
 .lr-launcher-host > div:nth-child(2) { flex: 1 0 min(100%, 12rem); }
 .lr-launcher-host-icon { color: var(--muted); }
 .lr-launcher-host h2 { margin-bottom: 8px; }
 .lr-launcher-host p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 0; color: var(--muted); }
 .lr-launcher-host .lr-btn { flex-shrink: 0; margin-inline-start: auto; }
 /* Changing the settings and starting go together: they wrap as one group, never one alone on a line. */
-.lr-launcher-host-actions { display: flex; flex: none; align-items: center; gap: 8px; margin-inline-start: auto; }
+.lr-launcher-host-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-inline-start: auto; }
 .lr-launcher-host-actions > .lr-btn { margin-inline-start: 0; }
 .lr-launcher-results { display: block; padding-top: 12px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .lr-launcher-results:empty { display: none; }
@@ -76,8 +76,8 @@
   .lr-launcher-eyebrow, .lr-launcher-welcome > .lr-welcome { display: none; }
   .lr-launcher-welcome-mark { padding: 12px 0 0 12px; }
   .lr-launcher-welcome-mark svg { width: 48px; height: 48px; }
-  .lr-launcher-join { padding-block: 8px 12px; }
-  .lr-launcher-host { padding-top: 12px; gap: 10px; }
+  .lr-launcher-host { padding-block: 8px 12px; gap: 10px; }
+  .lr-launcher-join { padding-top: 12px; }
   .lr-launcher-host-icon { display: none; }
   .lr-launcher-footer { padding-top: 8px; }
   /* The action keeps one place in every state of the site: under its text, at the end. */
@@ -96,6 +96,6 @@
   .lr-launcher-main { padding-top: 12px; padding-bottom: 12px; }
   .lr-launcher-welcome h1 { font-size: 28px; margin-bottom: 8px; }
   .lr-launcher-welcome { padding-bottom: 4px; }
-  .lr-launcher-join { padding-block: 8px 12px; }
-  .lr-launcher-host { padding-top: 10px; }
+  .lr-launcher-host { padding-block: 8px 12px; }
+  .lr-launcher-join { padding-top: 10px; }
 }
