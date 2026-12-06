@@ -1451,6 +1451,7 @@ export const ko = {
   "connection.appMetricsUnavailable": "App 측정값을 읽지 못했어요. 사용 가능한 데이터를 표시하고 있으며, 이 패널을 열어 두면 자동으로 다시 시도해요.",
   "connection.streamSampleAge": "샘플 지연: {ms}ms",
   "connection.appMetricScope": "App은 네트워크 측정값을 보고하고, 가능한 경우 보내는 영상의 크기와 프레임 레이트도 보고해요.",
+  "connection.displayMetricScope": "받는 영상의 해상도, 프레임 레이트, 재생 측정값은 이 기기에서 표시할 때 측정해요.",
   "connection.noRoomLinks": "아직 피어 연결이 없어요. 방 조작에는 사이트 시그널링을 사용해요.",
   "connection.roomLinkLegend": "실선은 확인된 피어 연결이고 점선은 연결 중인 경로예요.",
   "connection.noScreenPath": "이 공유에는 화면 전송 경로가 없어요.",

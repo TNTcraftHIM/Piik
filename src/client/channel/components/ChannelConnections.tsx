@@ -63,6 +63,9 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
     {!!graph?.edges.length && <p className="c3-connection-note">{t(topology?.screen ? "connection.pathLegend" : "connection.roomLinkLegend")}</p>}
     {metrics.some(sample => sample.ownerSessionId !== sessionId && sample.media === "video")
       && <p className="c3-connection-note">{t("connection.appMetricScope")}</p>}
+    {hasSelectedLocalDisplay(topology, sessionId) && metrics.some(sample => sample.ownerSessionId !== sessionId
+      && sample.media === "video" && sample.direction === "receive")
+      && <p className="c3-connection-note">{t("connection.displayMetricScope")}</p>}
     <ConnectionDetails rows={rows} />
     {showEmpty && !rows.length && <p className="c3-connection-note">{t("connection.noMedia")}</p>}
   </div>;

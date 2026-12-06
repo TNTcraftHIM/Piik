@@ -1436,6 +1436,7 @@ export const ja = {
   "connection.appMetricsUnavailable": "App の計測値を読み込めませんでした。利用可能なデータを表示しています。このパネルを開いている間は自動で再試行します。",
   "connection.streamSampleAge": "計測の遅延：{ms} ms",
   "connection.appMetricScope": "App はネットワークの計測値と、取得できる場合は送信映像の解像度とフレームレートを報告します。",
+  "connection.displayMetricScope": "受信映像の解像度、フレームレート、再生の計測値は、この端末で表示するときに測定します。",
   "connection.noRoomLinks": "ピア接続はまだありません。ルームの操作にはサイトとのシグナリングを使います。",
   "connection.roomLinkLegend": "実線は確認済みのピア接続、破線は確立中の接続です。",
   "connection.noScreenPath": "この共有には映像の配信経路がありません。",

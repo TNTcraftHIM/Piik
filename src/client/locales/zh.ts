@@ -1474,6 +1474,7 @@ export const zh = {
   "connection.appMetricsUnavailable": "未能读取 App 统计。已显示可用数据，保持此面板打开会自动重试。",
   "connection.streamSampleAge": "采样延迟：{ms} 毫秒",
   "connection.appMetricScope": "App 提供网络测量，并在有数据时报告发送画面的分辨率和帧率。",
+  "connection.displayMetricScope": "收到画面的分辨率、帧率和播放数据在本机显示时测得。",
   "host.details.hide": "隐藏连接详情",
   "host.topology": "连接拓扑",
   "host.topology.show": "显示连接拓扑",

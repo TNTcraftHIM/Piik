@@ -210,6 +210,13 @@ describe("channel connection presentation", () => {
     expect(rows.filter(row => row.label === "connection.localDisplay")).toHaveLength(2);
     expect(rows.filter(row => row.label === "connection.localDisplay").every(row => row.detailOnly && !row.route)).toBe(true);
     expect(rows.find(row => row.key.startsWith("app/screen-host-receive"))?.detailOnly).toBeUndefined();
+    // The pair's received picture: what the App's connection carries, and what the page decodes and shows.
+    const received = (samples = fixture.metrics) => channelConnectionRows(fixture.state, fixture.sessionId, fixture.topology, samples, t)
+      .find(row => row.key.startsWith("app/screen-host-receive"))!.metrics!;
+    fixture.metrics.find(sample => sample.ownerSessionId === "app" && sample.direction === "receive")!.metrics.bitrateKbps = 6400;
+    expect(received()).toMatchObject({ bitrateKbps: 6400, rttMs: 24, jitterMs: null, intervalPacketsReceived: null, codec: "video/h264",
+      resolution: "1920x1080", framesPerSecond: 59.8, intervalDecodeMs: 1.4, videoJitterBufferDelayMs: 12 });
+    expect(received(fixture.metrics.filter(sample => sample.peerId !== "app"))).toMatchObject({ bitrateKbps: 6400, resolution: null, framesPerSecond: null });
     // What the App sends of this page's own voice is sent, not forwarded.
     const ownVoice = { ...fixture.metrics.find(sample => sample.publicationId === "voice-self")!, ownerSessionId: "app" };
     expect(channelConnectionRows(fixture.state, fixture.sessionId, fixture.topology, [ownVoice], t)[0].label).toBe("voice.details.sendTo");

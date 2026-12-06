@@ -1436,6 +1436,7 @@ export const zhHant = {
   "connection.appMetricsUnavailable": "未能讀取 App 統計資料。已顯示可用的資料；此面板開啟期間會自動重試。",
   "connection.streamSampleAge": "取樣延遲：{ms} 毫秒",
   "connection.appMetricScope": "App 提供網路測量資料，並在有資料時回報傳送畫面的解析度和影格率。",
+  "connection.displayMetricScope": "收到畫面的解析度、影格率和播放資料在本機顯示時測得。",
   "connection.noRoomLinks": "暫時沒有點對點連線。房間操作透過站點信令進行。",
   "connection.roomLinkLegend": "實線表示已確認的點對點連線，虛線表示正在建立的連線。",
   "connection.noScreenPath": "此分享暫無畫面傳輸路徑。",

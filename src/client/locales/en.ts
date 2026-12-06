@@ -1476,6 +1476,7 @@ export const en: Record<CopyKey, string> = {
   "connection.appMetricsUnavailable": "The App measurements could not be read. Available data is shown; this panel will retry while it stays open.",
   "connection.streamSampleAge": "Sample delay: {ms} ms",
   "connection.appMetricScope": "The App reports network measurements and, when available, outgoing video size and frame rate.",
+  "connection.displayMetricScope": "A received picture’s resolution, frame rate and playback are measured where this device displays it.",
   "host.details.hide": "Hide connection details",
   "host.topology": "Connection topology",
   "host.topology.show": "Show connection topology",
