@@ -35,13 +35,7 @@ pub(super) struct IceServerUrl {
 }
 impl IceServerUrl {
     fn parse(raw: &str, server: &IceServer) -> Result<Option<Self>> {
-        ensure!(!raw.contains("//"), "invalid ICE URL");
-        // Preserve the existing explicit-UDP STUN spelling before URL parsing.
-        let raw = if raw.starts_with("stun:") {
-            raw.strip_suffix("?transport=udp").unwrap_or(raw)
-        } else {
-            raw
-        };
+        ensure!(!raw.contains(['/', '@', '#']), "invalid ICE URL");
         // STUN/TURN URIs omit `//`; url owns authority, IPv6, port and query parsing.
         let url = url::Url::parse(&raw.replacen(':', "://", 1))?;
         let host = url.host_str().context("ICE URL has no host")?;
@@ -880,15 +874,6 @@ mod tests {
             ("stun:127.0.0.1:0", false, "127.0.0.1", 0),
             ("stun:[::1]", false, "::1", 3478),
             ("stun:[2001:db8::1]:1234", false, "2001:db8::1", 1234),
-            ("stun:localhost?transport=udp", false, "localhost", 3478),
-            ("stun:localhost/path", false, "localhost", 3478),
-            (
-                "stun:fixture:dummy@localhost:1234",
-                false,
-                "localhost",
-                1234,
-            ),
-            ("stun:localhost#fragment", false, "localhost", 3478),
             ("turn:localhost", true, "localhost", 3478),
             ("turn:localhost?transport=tcp", true, "localhost", 3478),
             ("turns:localhost", true, "localhost", 5349),
@@ -900,12 +885,6 @@ mod tests {
                 65535,
             ),
             ("turn:[::1]?transport=udp", true, "::1", 3478),
-            (
-                "turn:fixture:dummy@[::1]:1234/path#fragment",
-                true,
-                "::1",
-                1234,
-            ),
         ] {
             let server = IceServer {
                 urls: vec![raw.into()],
@@ -925,7 +904,7 @@ mod tests {
             parsed.push(result.clone());
         }
         let stun = Config::new(Vec::new(), &parsed, String::new(), false, mpsc::channel(1).1);
-        assert_eq!(stun.urls.len(), 9);
+        assert_eq!(stun.urls.len(), parsed.iter().filter(|url| !url.is_turn).count());
         assert!(stun.urls.iter().all(|url| !url.is_turn));
         Ok(())
     }
@@ -957,6 +936,11 @@ mod tests {
             ("stun:localhost:abc", false),
             ("stun:localhost:65536", false),
             ("stun:[::1]:123:", false),
+            ("stun:localhost/path", false),
+            ("stun:fixture:dummy@localhost:1234", false),
+            ("stun:localhost#fragment", false),
+            ("turn:fixture:dummy@[::1]:1234/path#fragment", false),
+            ("stun:localhost?transport=udp", false),
             ("stun:localhost?transport=tcp", false),
             ("turn:localhost?trans=udp", false),
             ("turn:localhost?transport=ip", false),
