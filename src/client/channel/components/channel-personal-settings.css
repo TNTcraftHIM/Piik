@@ -11,6 +11,10 @@
 .c3-personal-settings .c3-personal-voice > section + section { padding-block-start: 18px; }
 .c3-personal-settings .c3-voice-mode > .lr-toggle { max-inline-size: none; }
 .c3-personal-settings .lr-viewer-settings { padding: 0; background: transparent; border: 0; box-shadow: none; }
+/* Inside the editor a playback group is headed like the groups beside it. */
+.c3-personal-settings .lr-viewer-settings h3 { font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
+.c3-personal-settings .lr-viewer-settings h3 > svg { display: none; }
+.c3-personal-settings .lr-viewer-settings h3 > .lr-cap { font: inherit; }
 .c3-personal-settings .c3-forwarding-form { display: grid; gap: 14px; }
 @media (max-width: 520px) {
   .c3-personal-setting-row { grid-template-columns: minmax(0, 1fr); justify-items: start; }
