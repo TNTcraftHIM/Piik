@@ -245,7 +245,12 @@ func (s *Session) UsesCaptureInput() bool { return s != nil && runtime.GOOS == "
 // Attach returns the transport-loss action for this exact input channel. It
 // invalidates queued deliveries and grants together, retaining SCTP for recovery.
 func (s *Session) Attach(edgeID string, channel *webrtc.DataChannel) func() {
-	s.route.AttachDown(edgeID, channel)
+	return s.AttachWithClose(edgeID, channel, nil)
+}
+
+// AttachWithClose lets the publication owner repair an individually closed stream.
+func (s *Session) AttachWithClose(edgeID string, channel *webrtc.DataChannel, closed func(bool)) func() {
+	s.route.AttachDownWithClose(edgeID, channel, closed)
 	return func() {
 		m := s.manager
 		m.mu.Lock()

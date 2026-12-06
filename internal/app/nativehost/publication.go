@@ -58,10 +58,9 @@ func (session *Session) PreparePublication(generation, connectionID string, serv
 	session.publications[key] = publication
 	session.mu.Unlock()
 	if session.remoteInput != nil {
-		channel, channelErr := publication.OpenDataChannel(remoteinput.ChannelLabel)
-		if channelErr == nil {
-			publication.OnInputTransportLost(session.remoteInput.Attach(connectionID, channel))
-		}
+		_ = publication.OpenRecoverableDataChannel(remoteinput.ChannelLabel, func(channel *webrtc.DataChannel, closed func(bool)) func() {
+			return session.remoteInput.AttachWithClose(connectionID, channel, closed)
+		})
 	}
 	offer, err := publication.CreateOffer()
 	if err != nil {

@@ -69,10 +69,13 @@ func send(channel *webrtc.DataChannel, p Packet) {
 
 func (r *Relay) AttachUp(channel *webrtc.DataChannel) {
 	r.mu.Lock()
-	if r.closed || r.up != nil || channel.Label() != Label {
+	if r.closed || (r.up != nil && r.up.ReadyState() != webrtc.DataChannelStateClosed) || channel.Label() != Label {
 		r.mu.Unlock()
 		_ = channel.Close()
 		return
+	}
+	if r.up != nil {
+		r.setUpUnavailable()
 	}
 	r.up = channel
 	r.mu.Unlock()
@@ -94,7 +97,15 @@ func (r *Relay) AttachUp(channel *webrtc.DataChannel) {
 			send(child.channel, p)
 		}
 	})
-	channel.OnClose(func() { r.SetUpAvailable(false) })
+	channel.OnClose(func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.up != channel {
+			return
+		}
+		r.up = nil
+		r.setUpUnavailable()
+	})
 }
 
 // ICE loss releases all descendant input even if SCTP has not closed yet.
@@ -105,6 +116,10 @@ func (r *Relay) SetUpAvailable(available bool) {
 		send(r.up, Packet{Ready: boolPointer(true)})
 		return
 	}
+	r.setUpUnavailable()
+}
+
+func (r *Relay) setUpUnavailable() {
 	r.ready = false
 	for _, child := range r.down {
 		send(child.channel, Packet{Ready: &r.ready})
@@ -113,6 +128,11 @@ func (r *Relay) SetUpAvailable(available bool) {
 
 // AttachDown returns transient-loss cleanup tied to this exact physical channel.
 func (r *Relay) AttachDown(edgeID string, channel *webrtc.DataChannel) func() {
+	return r.AttachDownWithClose(edgeID, channel, nil)
+}
+
+// AttachDownWithClose notifies the stream owner after retiring the exact leg.
+func (r *Relay) AttachDownWithClose(edgeID string, channel *webrtc.DataChannel, closed func(bool)) func() {
 	r.mu.Lock()
 	// SCTP can close before its OnClose callback retires the old binding.
 	if old := r.down[edgeID]; !r.closed && old != nil && old.channel.ReadyState() == webrtc.DataChannelStateClosed {
@@ -128,7 +148,13 @@ func (r *Relay) AttachDown(edgeID string, channel *webrtc.DataChannel) func() {
 	child := &leg{channel: channel, endpoints: make(map[string]map[string]struct{})}
 	r.down[edgeID] = child
 	r.mu.Unlock()
-	channel.OnOpen(func() { r.mu.Lock(); defer r.mu.Unlock(); send(channel, Packet{Ready: &r.ready}) })
+	opened := channel.ReadyState() == webrtc.DataChannelStateOpen
+	channel.OnOpen(func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		opened = true
+		send(channel, Packet{Ready: &r.ready})
+	})
 	channel.OnMessage(func(message webrtc.DataChannelMessage) {
 		p, ok := decode(message)
 		if !ok {
@@ -182,7 +208,15 @@ func (r *Relay) AttachDown(edgeID string, channel *webrtc.DataChannel) func() {
 			return !r.closed && r.down[edgeID] == child && channel.ReadyState() == webrtc.DataChannelStateOpen
 		})
 	})
-	channel.OnClose(func() { r.loseDown(edgeID, channel, true) })
+	channel.OnClose(func() {
+		r.mu.Lock()
+		repairable := opened && !r.closed && r.down[edgeID] != nil && r.down[edgeID].channel == channel
+		r.mu.Unlock()
+		r.loseDown(edgeID, channel, true)
+		if closed != nil {
+			closed(repairable)
+		}
+	})
 	return func() { r.loseDown(edgeID, channel, false) }
 }
 

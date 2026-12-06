@@ -519,6 +519,51 @@ func runMediaFanout(t *testing.T, codec string, layerCount int) {
 				t.Fatal("subscriber projection marker did not reach publisher")
 			}
 		}
+		// Use the same relay callbacks as the production upstream transport observer.
+		publication.input.SetUpAvailable(false)
+		waitInput(inputStates, `{"ready":false}`)
+		publication.input.SetUpAvailable(true)
+		waitInput(requests, `{"ready":true}`)
+		check(inputChannel.SendText(`{"ready":true}`))
+		waitInput(inputStates, `{"ready":true}`)
+		const fresh = `{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","epoch":"cccccccccccccccccccccccccccccccc","data":"fresh-request-after-recovery"}`
+		check(viewerChannel.SendText(fresh))
+		waitInput(requests, fresh)
+		// Control SCTP can be closed by itself while the generated picture advances.
+		beforeClose := videoPackets[0].Load()
+		check(inputChannel.Close())
+		waitInput(inputStates, `{"ready":false}`)
+		publication.input.SetUpAvailable(true)
+		for videoPackets[0].Load() < beforeClose+3 {
+			select {
+			case message := <-inputStates:
+				if message == `{"ready":true}` {
+					t.Fatal("closed input channel was reported ready")
+				}
+			case <-time.After(10 * time.Millisecond):
+			case <-ctx.Done():
+				t.Fatal("closing input SCTP interrupted the generated picture")
+			}
+		}
+		if publication.pc.ConnectionState() != webrtc.PeerConnectionStateConnected {
+			t.Fatal("closing input SCTP closed the whole publication")
+		}
+		// Negotiate a new SCTP stream on the established publisher PC.
+		replacement, replacementErr := publisher.CreateDataChannel(inputroute.Label, nil)
+		check(replacementErr)
+		replacement.OnMessage(func(message webrtc.DataChannelMessage) { requests <- string(message.Data) })
+		opened := make(chan struct{})
+		replacement.OnOpen(func() { close(opened) })
+		select {
+		case <-opened:
+		case <-ctx.Done():
+			t.Fatal("replacement SCTP channel did not open")
+		}
+		check(replacement.SendText(`{"ready":true}`))
+		waitInput(inputStates, `{"ready":true}`)
+		const replacementRequest = `{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","epoch":"dddddddddddddddddddddddddddddddd","data":"replacement-request"}`
+		check(viewerChannel.SendText(replacementRequest))
+		waitInput(requests, replacementRequest)
 	}
 	publication.mu.Lock()
 	bound := 0
