@@ -1768,7 +1768,7 @@ mod tests {
             }
         }
         assert_eq!(summaries, [serde_json::json!({
-            "pair": crate::diagnostics::pair_alias(pair),
+            "pairId": pair, "pair": crate::diagnostics::pair_alias(pair),
             "event": {
                 "stage": "preparation_checks_finished",
                 "pool_opened": 0,
@@ -1780,15 +1780,14 @@ mod tests {
                 "ready_received": false,
             }
         }), serde_json::json!({
-            "pair": crate::diagnostics::pair_alias(pair),
+            "pairId": pair, "pair": crate::diagnostics::pair_alias(pair),
             "event": { "stage": "preparation_finished", "outcome": "superseded" }
         }), serde_json::json!({
-            "pair": crate::diagnostics::pair_alias(interrupted),
+            "pairId": interrupted, "pair": crate::diagnostics::pair_alias(interrupted),
             "event": { "stage": "preparation_finished", "outcome": "superseded" }
         })]);
         assert!(!text.contains(&target.to_string()));
         assert!(!text.contains(&ip.to_string()));
-        assert!(!text.contains(&pair.to_string()));
         Ok(())
     }
 

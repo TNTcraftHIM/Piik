@@ -704,7 +704,7 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
         }
     }
     assert_eq!(retirements, [serde_json::json!({
-        "pair": alias, "event": {"stage": "retirement_started", "reason": "projection_removed"}
+        "pairId": id, "pair": alias, "event": {"stage": "retirement_started", "reason": "projection_removed"}
     })]);
     dropped.await?;
     assert!(observer.is_finished());
