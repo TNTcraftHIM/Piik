@@ -101,6 +101,7 @@ export function AppLauncherPage() {
   const [siteBusy, setSiteBusy] = useState(false);
   const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean }>();
   const [panel, setPanel] = useState<"launch">();
+  const startTrigger = useRef<HTMLButtonElement | null>(null);
   // Background reads cannot replace a newer command's result or optimistic state.
   const stateRead = useRef<AbortController | null>(null);
   const pendingStateChanges = useRef(0);
@@ -257,6 +258,7 @@ export function AppLauncherPage() {
         setLaunching(false);
         return false;
       }
+      startTrigger.current = null;
       await enterOwnedSite(windowNavigation);
       return true;
     } catch {
@@ -454,9 +456,9 @@ export function AppLauncherPage() {
           localSiteAction={target ? <a className="lr-btn is-primary" href="/client?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
             <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>
           </a> : <span className="lr-launcher-host-actions">
-            <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" disabled={starting} onClick={() => setPanel("launch")} />
+            <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" disabled={starting} onClick={() => { startTrigger.current = null; setPanel("launch"); }} />
             <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" busy={starting} disabled={starting}
-              onClick={() => { void (published ? reopen() : launch()); }} />
+              onClick={event => { startTrigger.current = event?.currentTarget ?? null; void (published ? reopen() : launch()); }} />
           </span>}
           published={published && (published.mode === "external" && published.publicOrigin
             ? t("client.launcher.publishedExternal", { address: new URL(published.publicOrigin).host })
@@ -479,7 +481,12 @@ export function AppLauncherPage() {
       </main>
       {!homeReady && !nativeBookmarkWindow && <footer className="lr-client-footer">{footer}</footer>}
       {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
-        onClose={() => { setPanel(undefined); if (serverState) openForm(serverState); }}>
+        onClose={() => {
+          setPanel(undefined);
+          if (serverState) openForm(serverState);
+          startTrigger.current?.focus({ preventScroll: true });
+          startTrigger.current = null;
+        }}>
         {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
           <SiteStartControls mode={mode} onModeChange={setMode} roomError={roomError}
             target={target && "/client?enter=1"} localCertificate={localCertificate}
