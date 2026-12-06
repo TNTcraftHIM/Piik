@@ -118,7 +118,7 @@ fn hide_network(value: &mut Value, field: &str, observed: &BTreeSet<String>) {
         Value::String(text) => {
             if let Some(mut value) = structured(text) { hide_network(&mut value, field, observed); *text = value.to_string(); return; }
             *text = URL.replace_all(text, |captures: &regex::Captures<'_>| endpoint_url(&captures[0], false)).into_owned();
-            if matches!(key(field).as_str(), "message" | "error" | "detail" | "cause" | "stack") {
+            if matches!(key(field).as_str(), "message" | "error" | "detail" | "cause" | "causes" | "stack") {
                 for address in observed.iter().rev() { *text = replace_endpoint(text, address); }
             }
         }

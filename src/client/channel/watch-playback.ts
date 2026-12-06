@@ -402,7 +402,8 @@ export class WatchPlayer {
     const seekChanged = force && prior && Math.abs(Math.min(watchPosition(prior, playback.anchorTime), end)
       - Math.min(playback.position, end)) > commandTolerance;
     const runningRefresh = prior && !prior.paused && !playback.paused && prior.rate === playback.rate && !seekChanged;
-    const tolerance = !force || !explicit && runningRefresh ? periodicTolerance : commandTolerance;
+    const positionCommand = force && (explicit || !runningRefresh);
+    const tolerance = positionCommand ? commandTolerance : periodicTolerance;
     // A running page can sample anywhere between sending the read and receiving its reply.
     const earliestTarget = state.paused ? target : Math.min(watchPosition(playback, readStart + this.offset), end);
     const displaced = state.position < earliestTarget - tolerance || state.position > target + tolerance;
@@ -435,7 +436,7 @@ export class WatchPlayer {
     }
     if (this.error === "watch_live_position_unavailable") { this.error = null; this.changed(); }
     // Automatic correction stays inside known buffered data, including when resuming from a wait.
-    if (seekChanged || followPosition && displaced && (force || rejoin || ready && buffered)) patch.position = target;
+    if (seekChanged || followPosition && displaced && (positionCommand || rejoin || ready && buffered)) patch.position = target;
     if (playback.paused && (!state.paused || pauseChanged)) patch.paused = true;
     const needsRate = state.rate !== playback.rate || force && prior && prior.rate !== playback.rate;
     const rates = this.media.playbackRates?.();

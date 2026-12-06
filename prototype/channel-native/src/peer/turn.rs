@@ -77,7 +77,13 @@ where
                         match Endpoint::setup(url.clone(), address, handle.clone()).await {
                             Ok(endpoint) => endpoint,
                             Err(error) => {
-                                log::warn!("Native TURN endpoint setup: {error}");
+                                let certificate = crate::diagnostics::tls_name_failure(error.as_ref());
+                                let causes: Vec<_> = error.chain().map(ToString::to_string).collect();
+                                log::warn!("{}", serde_json::json!({
+                                    "event":"turn_endpoint_setup_failed", "serverHost":url.host,
+                                    "remoteAddress":address.ip(), "remotePort":address.port(),
+                                    "causes":causes, "certificate":certificate
+                                }));
                                 continue;
                             }
                         };

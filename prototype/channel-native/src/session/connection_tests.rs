@@ -217,7 +217,7 @@ fn connection_session(url: String) -> Session {
         #[cfg(feature = "capture")]
         retained: Default::default(),
         pending_captures: BTreeMap::new(),
-        snapshot_job: None,
+        snapshot_jobs: Vec::new(),
         room_discovery: None,
     }
 }

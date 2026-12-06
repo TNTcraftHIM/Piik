@@ -3402,7 +3402,7 @@ impl Driver {
                         if p.picture.as_ref().is_some_and(|trial| trial.output.source == source &&
                             trial.output.encoding_failed(&video, retired_supply.as_ref())) {
                             let trial = p.picture.take().unwrap();
-                            log::warn!(target: "piik.rtc", "encoding_supply_lost pair={} output={} trial=true", crate::diagnostics::pair_alias(p.plan.id), trial.output.id);
+                            log::warn!(target: "piik.rtc", "encoding_supply_lost pair={} output={} trial=true", p.plan.id, trial.output.id);
                             trial.output.close(&p.pc).await;
                         }
                     }
@@ -3418,7 +3418,7 @@ impl Driver {
                         })
                         .collect();
                     for (pair, key, output) in failed {
-                        log::warn!(target: "piik.rtc", "encoding_supply_lost pair={} output={output} trial=false", crate::diagnostics::pair_alias(pair));
+                        log::warn!(target: "piik.rtc", "encoding_supply_lost pair={pair} output={output} trial=false");
                         self.output_failed(pair, key, source, output).await;
                     }
                 }

@@ -384,7 +384,7 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
         #[cfg(feature = "capture")]
         retained: Default::default(),
         pending_captures: BTreeMap::new(),
-        snapshot_job: None,
+        snapshot_jobs: Vec::new(),
         room_discovery: None,
     }
 }
@@ -432,19 +432,24 @@ async fn cancelled_release_keeps_snapshot_join_without_repolling_closed_peers() 
         ensure!(authority.borrow().is_none(), "room authority survived release while a room worker is held");
     }
     hold.send(())?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    let (release, blocked) = std::sync::mpsc::channel();
-    let (entered, started) = oneshot::channel();
-    // Control only the blocking I/O wait; Session release and NativePeers are real.
-    native.snapshot_job = Some(SnapshotJob {
-        cancel: cancel.clone(),
-        task: tokio::task::spawn_blocking(move || {
-            let directory = tempfile::tempdir().expect("snapshot directory");
-            let _ = entered.send(directory.path().to_owned());
-            let _ = blocked.recv();
-        }),
-    });
-    let directory = time::timeout(Duration::from_secs(2), started).await??;
+    let mut snapshots = Vec::new();
+    for room_id in ["first", "second"] {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (release, blocked) = std::sync::mpsc::channel();
+        let (entered, started) = oneshot::channel();
+        // Control only the blocking I/O wait; Session release and NativePeers are real.
+        native.snapshot_jobs.push(SnapshotJob {
+            room_id: room_id.into(),
+            cancel: cancel.clone(),
+            task: tokio::task::spawn_blocking(move || {
+                let directory = tempfile::tempdir().expect("snapshot directory");
+                let _ = entered.send(directory.path().to_owned());
+                let _ = blocked.recv();
+            }),
+        });
+        let directory = time::timeout(Duration::from_secs(2), started).await??;
+        snapshots.push((cancel, directory, release));
+    }
     time::timeout(Duration::from_secs(2), async {
         loop {
             {
@@ -460,16 +465,17 @@ async fn cancelled_release_keeps_snapshot_join_without_repolling_closed_peers() 
         Ok::<_, anyhow::Error>(())
     })
     .await??;
-    ensure!(cancel.load(Ordering::Acquire));
-    ensure!(directory.exists());
+    ensure!(snapshots.iter().all(|(cancel, directory, _)| cancel.load(Ordering::Acquire) && directory.exists()));
+    ensure!(native.snapshot_jobs.len() == 2);
     ensure!(native
-        .snapshot_job
-        .as_ref()
-        .is_some_and(|job| !job.task.is_finished()));
-    release.send(())?;
+        .snapshot_jobs
+        .iter()
+        .any(|job| !job.task.is_finished()));
+    let mut directories = Vec::new();
+    for (_, directory, release) in snapshots { directories.push(directory); release.send(())?; }
     time::timeout(Duration::from_secs(2), native.release()).await??;
-    ensure!(native.live.is_none() && native.snapshot_job.is_none());
-    ensure!(!directory.exists());
+    ensure!(native.live.is_none() && native.snapshot_jobs.is_empty());
+    ensure!(directories.iter().all(|directory| !directory.exists()));
     Ok(())
 }
 

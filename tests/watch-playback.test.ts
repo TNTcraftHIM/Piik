@@ -1159,3 +1159,45 @@ test("original-page listening reads the selected element and never publishes a r
     expect(publish).not.toHaveBeenCalled();
   } finally { player.close(); }
 });
+
+test('half-second running-anchor refreshes, brief waits and an explicit host seek keep their distinct meanings', async () => {
+  vi.useFakeTimers(); let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  let emit!: (event: WatchMediaEvent) => void;
+  const state: WatchMediaState = { position: 10, paused: false, rate: 1, duration: 180, readyState: 4, ended: false, buffered: [[0, 180]] };
+  const writes: { at: number; patch: Partial<Pick<WatchMediaState, "position" | "paused" | "rate">> }[] = [];
+  const media: WatchMedia = { read: async () => ({ ...state }), ready: async () => {}, close() {},
+    listen: listener => { emit = listener; return () => {}; },
+    patch: async patch => { writes.push({ at: now, patch }); Object.assign(state, patch); },
+  };
+  const player = new WatchPlayer('generated', false, media, () => {});
+  const host = (position = 10 + now / 1000, paused = false) => player.update({ timeline: 'media', position, paused, rate: 1, anchorTime: now });
+  try {
+    player.calibrate(0, 0, 0); host(); await player.ready();
+    // Same running clock, refreshed twice per second, while the viewer is 0.6 s behind.
+    for (let step = 1; step <= 20; step++) {
+      now = step * 500; state.position = 10 + now / 1000 - 0.6; host();
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    expect(writes).toEqual([]);
+    // A short read starvation makes the target unavailable. A host foreground refresh is not a seek.
+    const stalledAt = state.position;
+    state.readyState = 2; state.buffered = [[0, stalledAt + 0.2]]; emit('waiting');
+    now += 500; host(); await vi.advanceTimersByTimeAsync(500);
+    for (let step = 0; step < 2; step++) { now += 500; await vi.advanceTimersByTimeAsync(500); }
+    expect(writes).toEqual([]);
+    // Data recovered but still lacks the shared target: play what is locally available.
+    state.readyState = 4; emit('playing'); await player.serialize(async () => {});
+    expect(writes).toEqual([]);
+    // Once the target is in the buffer, the existing owner aligns exactly once.
+    state.buffered = [[0, 180]]; now += 1000; await vi.advanceTimersByTimeAsync(1000);
+    expect(writes.filter(value => value.patch.position !== undefined)).toEqual([{ at: 12500, patch: { position: 22.5 } }]);
+    for (let step = 0; step < 4; step++) { now += 500; state.position = 10 + now / 1000; host(); await vi.advanceTimersByTimeAsync(500); }
+    expect(writes).toHaveLength(1);
+    // A real owner seek remains immediate even outside the old range.
+    state.buffered = [[20, 25]]; host(70, true); await player.serialize(async () => {});
+    expect(writes.at(-1)?.patch).toEqual({ position: 70, paused: true });
+    const committed = writes.length; await vi.advanceTimersByTimeAsync(3000);
+    expect(writes).toHaveLength(committed);
+  } finally { player.close(); }
+});

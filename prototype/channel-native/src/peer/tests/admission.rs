@@ -424,7 +424,7 @@ pub async fn run() -> Result<serde_json::Value> {
         ensure!(mid.is_some() && new.mid == mid && new.video_outputs.is_empty());
         Ok(())
     }).await?;
-    let alias = crate::diagnostics::pair_alias(pair);
+    let pair_id = pair.to_string();
     let sibling = sibling_id.to_string();
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -433,14 +433,14 @@ pub async fn run() -> Result<serde_json::Value> {
             let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
             let mut records = String::new();
             std::io::Read::read_to_string(&mut archive.by_name("events.ndjson")?, &mut records)?;
-            let retired = format!("pair={alias} output={output_id} rid=q ");
+            let retired = format!("pair={pair} output={output_id} rid=q ");
             ensure!(records.lines().any(|line| line.contains(&retired) && line.contains("admitted_video_aus=1 retired=true")));
             ensure!(!records.contains("retired=false"));
             if let Ok(file) = archive.by_name("video-admission.ndjson") {
                 let samples = serde_json::Deserializer::from_reader(file).into_iter::<serde_json::Value>();
                 for sample in samples {
                     let sample = sample?;
-                    if sample["pair"] == alias && sample["output"] == sibling
+                    if sample["pairId"] == pair_id && sample["output"] == sibling
                         && sample["rid"] == "" && sample["admitted_video_aus"] == 2
                     {
                         return Ok::<_, anyhow::Error>(());

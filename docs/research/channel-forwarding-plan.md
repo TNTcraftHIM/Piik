@@ -188,7 +188,11 @@ Affected rooms seek a new path for their waiting receivers.
 Changes are sent through the existing room capacity command for each current
 binding. A rejected update can be retried on the next projection; reconnecting
 does not preserve an unconfirmed write. This contribution cap does not limit
-one's own voice or original byte source.
+one's own voice or original byte source. For contribution accounting, a
+Browser and its explicitly approved, linked App are one participant. When
+the App carries that Browser's own sending or final reception, the linked
+leg uses no contribution slot and remains available at Off (0).
+Forwarding for other participants still uses the applicable contribution limit.
 
 The accepted room default is Auto: use current eligible downstream demand.
 A manager may set a positive manual count. Zero remains invalid for the room.

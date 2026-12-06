@@ -607,7 +607,7 @@ async function progressing(index, publicationId, observe, minimumFrames = 1) {
 const publishScreen = (index, roomId) => action(index,
   `publish('screen', ${JSON.stringify(roomId)}, await navigator.mediaDevices.getDisplayMedia({video:true}))`);
 async function capturedScreen(index, roomId) {
-  await action(index, `startScreen(${JSON.stringify(roomId)})`);
+  await action(index, `startScreen(${JSON.stringify(roomId)}, {kind:'add', id:crypto.randomUUID()})`);
   const current = await until("captured screen is admitted", () => view(index), value => value.state.publications.some(publication =>
     publication.sessionId === value.sessionId && publication.roomId === roomId && publication.kind === "screen"));
   return current.state.publications.find(publication => publication.sessionId === current.sessionId && publication.roomId === roomId && publication.kind === "screen").id;
