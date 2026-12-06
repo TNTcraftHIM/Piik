@@ -12,12 +12,12 @@ If you have trouble using Piik, try the suggestions below.
 
 <div class="guide-task-index">
 
-- [The room page will not open on a public address](#if-a-friends-link-wont-open)
-- [A local invitation will not open](#if-a-local-invitation-wont-open)
-- [I joined the room but cannot see a shared picture](#if-you-cant-watch-a-shared-picture)
-- [I cannot find the screen or window to share](#if-piik-app-doesnt-list-a-window-or-screen)
-- [I see the picture but cannot hear its sound](#if-the-picture-has-no-sound)
-- [The picture is blurry or keeps freezing](#if-the-picture-blurs-freezes-or-stops)
+- [Picture will not connect](#if-you-cant-watch-a-shared-picture)
+- [Picture is blurry, stutters or stops](#if-the-picture-blurs-freezes-or-stops)
+- [Picture has no sound](#if-the-picture-has-no-sound)
+- [I cannot hear my friends](#if-you-cant-hear-someone-speaking)
+- [Sharing will not start or the picture is black](#if-sharing-doesnt-start-after-you-choose-a-source)
+- [Invitation is not ready or will not open](#if-a-friends-link-wont-open)
 
 </div>
 
@@ -35,6 +35,234 @@ If you have trouble using Piik, try the suggestions below.
 </details>
 
 [Report a problem](#reporting-a-problem)
+
+## Picture and playback
+
+[No connection](#if-you-cant-watch-a-shared-picture) · [Blur / stutter](#if-the-picture-blurs-freezes-or-stops) ·
+[Black game capture](#if-a-game-appears-black-or-stops-sharing) · [Washed-out HDR](#if-an-hdr-picture-looks-too-bright-or-washed-out) ·
+[Capture border](#if-windows-shows-a-yellow-capture-border) · [Fullscreen / sleep](#if-playback-stops-after-sleep-or-in-fullscreen)
+
+### If you can’t watch a shared picture
+
+Wait a moment. If **Retry picture** appears, select it.
+
+If you’re watching:
+
+- Open the link in another supported browser.
+- Try another network, such as a phone hotspot, if the invitation can be reached there. Keep the VPN or virtual LAN connected if your friend’s invitation uses it.
+
+If you’re sharing:
+
+- Check your preview. If it’s black, choose the window or screen again.
+- If only one friend can’t see the picture, ask them to try the steps above.
+- If no one can watch and you own the room, open **Room settings → Network**. If **Use site forwarding** appears, turn it on and select **Save**.
+
+If it still won’t connect, see [Advanced network checks](./network.md) or [report the problem](#reporting-a-problem).
+
+### If the picture blurs, freezes or stops
+
+If you’re watching:
+
+- Give the picture a few seconds to recover.
+- Pause other downloads or video streams using the same network.
+- Try another network if it can reach the room.
+
+If you’re sharing:
+
+- Choose a lower resolution or frame rate in **Share settings → Picture**.
+- Close other programs that are putting the computer under load.
+- If it happens only with a particular source, try sharing the window or screen another way.
+
+If the problem continues, [report it](#reporting-a-problem).
+
+### If a game appears black or stops sharing
+
+Check that you selected the game's window or the screen displaying it, then try
+the game's borderless window mode. Compare an ordinary window, and try both App
+capture and the **Browser** source picker. Protected content may be unavailable
+for capture.
+
+If Piik stops that share after you enter a game, read the page's error notice and follow [sharing startup checks](#if-sharing-doesnt-start-after-you-choose-a-source).
+Include the game and window mode in your [report](#reporting-a-problem).
+
+### If an HDR picture looks too bright or washed out
+
+Windows App capture through **Apps / Windows** or **Screens** converts HDR to SDR
+for viewers. The **Browser** picker uses browser capture instead; some HDR sources
+can look overexposed. Try the App categories above,
+or temporarily turn off HDR in Windows display settings and select the source again.
+Higher resolution or bitrate cannot restore clipped highlights.
+
+If it persists, report the HDR setting and GPU/display model with source/viewer
+comparison pictures. See [HDR capture notes](../research/media-fidelity.md#hdr-to-sdr) for background.
+
+### If Windows shows a yellow capture border
+
+Windows draws this outline to identify the window or display being captured.
+When the App's capture runtime supports it, the source picker offers **Show capture border**,
+off by default. Windows permissions or another active capture can still require
+the border. Windows 10 does not provide this control for its capture API.
+
+#### Windows 11: the border is still visible
+
+1. Select **Apps / Windows** or **Screens** in Piik and leave **Show capture border**
+   off. A Browser-selected source uses the browser's own capture indicator.
+2. Stop other apps or tabs capturing the same window/display, then restart sharing.
+3. If Windows denied borderless capture, review **Screenshot borders** in Windows
+   privacy settings. Its settings page can also be opened with
+   `ms-settings:privacy-graphicscapturewithoutborder` from **Win+R**, when available.
+
+Windows requires consent and can retain the border when another capture requests
+it ([Microsoft's API documentation](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.isborderrequired)).
+If it persists, include the Windows version and an [App report](#reporting-a-problem).
+
+<details>
+<summary>Advanced: optional Windows 10 workaround</summary>
+
+#### Optional Windows 10 workaround
+
+[DWM Custom Projection Border](https://windhawk.net/mods/dwm-custom-projection-border)
+is a third-party Windhawk mod for x64 Windows that can hide the border while keeping the same
+capture method. It changes Windows' desktop compositor and affects other apps'
+capture indicators too. Follow the [mod author's instructions](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/dwm-custom-projection-border.wh.cpp),
+then restart sharing in Piik. To undo it, disable the mod and restart sharing.
+If you added `dwm.exe` to Windhawk's global **Process inclusion list** only for
+this mod, remove that entry too.
+
+</details>
+
+### If playback stops after sleep or in fullscreen
+
+- **Playback controls are hidden:** tap the picture to bring them back. Use the controls on the affected picture, not another share's tile.
+- **Fullscreen is missing or rejected:** open the invitation in a standalone
+  browser, such as Chrome on Android or Safari on iPhone, instead of a chat app's
+  embedded browser. **Theater mode** expands playback within the page when the
+  browser does not offer screen fullscreen.
+- **Piik controls disappear in fullscreen:** the browser has opened its native
+  video player. Exit fullscreen and use **Theater mode** to keep Piik's playback
+  controls, chat overlay and remote input on the page.
+- **Phone fullscreen has black bars:** video preserves its proportions. Try
+  landscape, or use **Switch picture fit** on the playback bar to select **Fill**
+  or **Stretch**. Exit the browser's native video player to use Piik's picture-fit
+  controls. See [viewing controls](./getting-started.md#join-a-friends-room).
+- **Sharing stops after sleep or suspension:** wake the device and return to the
+  sharing tab. Start sharing again if needed; browser and OS suspension can
+  interrupt capture or playback.
+
+## Sound and microphone
+
+[Source sound](#if-the-picture-has-no-sound) · [Room voice](#if-you-cant-hear-someone-speaking) ·
+[Echo / unwanted sound](#if-you-hear-an-echo-or-another-app) · [Microphone / control permissions](#if-you-cant-use-your-microphone-or-remote-control)
+
+### If the picture has no sound
+
+If you’re watching:
+
+- Unmute the picture on its playback bar and turn up its volume.
+- Check the volume on your device.
+
+If you’re sharing:
+
+- Turn on **Share sound** when selecting what to share, if the option is available.
+- If you share a camera, see [how to add an audio input](./sharing.md#share-a-camera-or-virtual-audio-input).
+
+If a virtual mixer is involved, check that it is sending the intended audio to the selected device. If the problem continues, [report it](#reporting-a-problem).
+
+### If you can’t hear someone speaking
+
+If you can’t hear a friend:
+
+- Check that both of you selected **Join voice** in the same room.
+- Check that **Listen to voice** is on and that you haven’t muted your friend in **Users**.
+- In **Sound settings**, check the **Playback device**.
+
+If friends can’t hear you:
+
+- Turn on your microphone in the room voice controls. If the browser asks for permission, allow it.
+- Choose the microphone you want in **Voice settings**.
+
+If voice still won’t connect, see the [network guide](./network.md) or [report the problem](#reporting-a-problem).
+
+### If you hear an echo or another app
+
+If a viewer hears their own voice coming back through the stream, keep room voice on for this check.
+
+1. Ask the viewer to turn just that stream's playback volume to zero and speak. If the echo stops, turn the volume back up and continue to step 2. If it persists, check the microphones and monitoring settings below.
+2. Have the host temporarily turn off the source audio, labeled **System sound** for a full-screen share. If the echo stops while the host can still hear the viewer in the call, the share is capturing room voices.
+
+To keep both game audio and the conversation, select the game under **Apps / Windows** in the Windows App. For a full-screen share, use **Exclude application audio** and choose the window playing the call. In a desktop browser, share the game tab with tab audio and keep the call in a separate tab. Window or full-screen audio can pick up the call. [Sharing sound settings](./sharing.md#exclude-a-voice-app-from-screen-audio)
+
+On a phone, first turn off the **share microphone** and keep room voice on, so the microphone is not sent through both the stream and the call. If source audio is available and turning it off removes the echo, share only the picture; use another device for the call when you also need content sound. Headphones can reduce speaker sound picked up by a microphone, but cannot prevent system recording from capturing the call directly.
+
+If muting source sound leaves the echo audible, try turning off the host's **share microphone**, then have anyone using speakers switch to headphones. Check a virtual mixer's playback and monitoring outputs if one is in use.
+
+### If you can’t use your microphone or remote control
+
+1. Open the complete HTTPS invitation generated by the current App. For a local
+   invitation, [confirm its certificate](#if-the-page-shows-a-local-https-certificate-warning) first.
+   Browsers allow screen, microphone and camera capture and the remote-control
+   APIs only on an HTTPS or `localhost` page (a secure context). A plain HTTP LAN
+   page can still play video, chat and listen to voice. Changing only the
+   URL scheme does not enable HTTPS; `localhost` means the current device.
+2. For a microphone, review this site's browser permission and selected input.
+3. For remote control, update the sharer's App and the site, then refresh the watching
+   page. Check that the share is one that [can receive control](./remote-control.md#allow-a-friend-to-control-your-computer)
+   and follow the [authorization steps](./room-tools.md#let-a-friend-control-your-shared-screen).
+
+If your browser cannot accept the local certificate, use a reachable **public address** or another HTTPS address
+with a trusted certificate.
+
+## Starting a share
+
+[No picker](#if-the-screen-picker-doesnt-open) · [Missing windows](#if-piik-app-doesnt-list-a-window-or-screen) ·
+[Source selected, sharing fails](#if-sharing-doesnt-start-after-you-choose-a-source) · [H264 failure](#if-h264-sharing-fails-on-windows)
+
+When sharing fails, read the error notice at the top of the page. Keep its
+wording and the selected source type before retrying. Current report steps are
+under [Reporting a problem](#reporting-a-problem).
+
+### If the screen picker doesn’t open
+
+Allow screen recording when your OS asks. Browser screen capture needs a
+[secure page](#if-you-cant-use-your-microphone-or-remote-control); try sharing from a desktop computer. In the source picker, choose
+**Browser → Share a screen** to open the browser's screen, window or tab
+chooser. Missing App sources are covered below.
+
+### If Piik App doesn’t list a window or screen
+
+- If an App source tab is empty, open the window you want to share and check that capture has permission.
+- If the list does not load, select **Refresh sharing sources**. If it still fails, [report the problem](#reporting-a-problem).
+
+### If sharing doesn’t start after you choose a source
+
+- Allow screen recording if your system asks.
+- If the source list did not load, select **Refresh sharing sources**.
+- Choose the window again, or try sharing the screen it’s on.
+- If a game goes black in fullscreen, try its borderless window mode.
+- If only a protected video is black, try sharing an ordinary window to check whether capture is working.
+
+If sharing still won’t start, [report the problem](#reporting-a-problem) and include the exact message shown.
+
+### If H264 sharing fails on Windows
+
+1. **Compare codecs on the same source.** In **Share settings → Picture → Fine-tune picture**, change the
+   video codec from **H264** to **Auto** or **VP8**, then start sharing again.
+   If VP8 works, you can keep using it while checking the H264 path.
+2. **Update and restart.** Update Piik App and Chrome, and install the appropriate
+   graphics driver from your computer or GPU manufacturer's official support
+   page. On laptops with two GPUs, check both drivers. Restart after installation.
+3. **For Chrome, check graphics acceleration and GPU preference.** In Chrome's
+   **Settings → System**, enable graphics acceleration if it was disabled, then
+   restart Chrome ([Google's setting instructions](https://support.google.com/meet/answer/10058482?hl=en)).
+   On a multi-GPU Windows PC, open **Settings → System → Display → Graphics**,
+   select or add Chrome (`chrome.exe`), and choose **Options → High performance → Save**.
+   Completely quit and reopen Chrome before retrying. If it does not help, restore
+   **Let Windows decide** ([Microsoft's graphics settings](https://support.microsoft.com/en-us/windows/hardware/display-graphics/optimizations-for-windowed-games-in-windows-11)).
+
+Chrome's graphics preference applies to browser capture. Piik App selects its
+native encoder separately. If it still fails, [save reports](#reporting-a-problem)
+with the codec comparison. If both codecs fail, also check
+[WebRTC restrictions](./network.md#browser-webrtc-restrictions).
 
 ## Opening App and joining a room
 
@@ -202,229 +430,6 @@ or start the desktop App or Server with a fresh data directory. The [saved-data 
 
 For attachment cleanup, use **Room settings → Records → Clear local room cache**.
 See [Manage a room](./room-tools.md#manage-a-room).
-
-## Starting a share
-
-[No picker](#if-the-screen-picker-doesnt-open) · [Missing windows](#if-piik-app-doesnt-list-a-window-or-screen) ·
-[Source selected, sharing fails](#if-sharing-doesnt-start-after-you-choose-a-source) · [H264 failure](#if-h264-sharing-fails-on-windows)
-
-When sharing fails, read the error notice at the top of the page. Keep its
-wording and the selected source type before retrying. Current report steps are
-under [Reporting a problem](#reporting-a-problem).
-
-### If the screen picker doesn’t open
-
-Allow screen recording when your OS asks. Browser screen capture needs a
-[secure page](#if-you-cant-use-your-microphone-or-remote-control); try sharing from a desktop computer. In the source picker, choose
-**Browser → Share a screen** to open the browser's screen, window or tab
-chooser. Missing App sources are covered below.
-
-### If Piik App doesn’t list a window or screen
-
-- If an App source tab is empty, open the window you want to share and check that capture has permission.
-- If the list does not load, select **Refresh sharing sources**. If it still fails, [report the problem](#reporting-a-problem).
-
-### If sharing doesn’t start after you choose a source
-
-Read the page's error notice, then compare the affected source:
-
-- **App disconnected or request timed out:** keep App running and connect it with **App** in the page header. Allow local-network access when asked.
-- **App could not start the source:** try an ordinary window or screen, then the **Browser** picker. Select Auto or VP8 before sharing if the H264 path fails.
-- **Device permission was declined:** allow the relevant OS/browser screen or camera permission, keep the source open and select it again. Check whether another app holds the camera.
-- **Picture starts but cannot reach a viewer:** use [picture connection checks](#if-you-cant-watch-a-shared-picture).
-
-If it still fails, [collect reports](#reporting-a-problem) from the same attempt.
-
-### If H264 sharing fails on Windows
-
-1. **Compare codecs on the same source.** In **Share settings → Picture → Fine-tune picture**, change the
-   video codec from **H264** to **Auto** or **VP8**, then start sharing again.
-   If VP8 works, you can keep using it while checking the H264 path.
-2. **Update and restart.** Update Piik App and Chrome, and install the appropriate
-   graphics driver from your computer or GPU manufacturer's official support
-   page. On laptops with two GPUs, check both drivers. Restart after installation.
-3. **For Chrome, check graphics acceleration and GPU preference.** In Chrome's
-   **Settings → System**, enable graphics acceleration if it was disabled, then
-   restart Chrome ([Google's setting instructions](https://support.google.com/meet/answer/10058482?hl=en)).
-   On a multi-GPU Windows PC, open **Settings → System → Display → Graphics**,
-   select or add Chrome (`chrome.exe`), and choose **Options → High performance → Save**.
-   Completely quit and reopen Chrome before retrying. If it does not help, restore
-   **Let Windows decide** ([Microsoft's graphics settings](https://support.microsoft.com/en-us/windows/hardware/display-graphics/optimizations-for-windowed-games-in-windows-11)).
-
-Chrome's graphics preference applies to browser capture. Piik App selects its
-native encoder separately. If it still fails, [save reports](#reporting-a-problem)
-with the codec comparison. If both codecs fail, also check
-[WebRTC restrictions](./network.md#browser-webrtc-restrictions).
-
-## Picture and playback
-
-[No connection](#if-you-cant-watch-a-shared-picture) · [Blur / stutter](#if-the-picture-blurs-freezes-or-stops) ·
-[Black game capture](#if-a-game-appears-black-or-stops-sharing) · [Washed-out HDR](#if-an-hdr-picture-looks-too-bright-or-washed-out) ·
-[Capture border](#if-windows-shows-a-yellow-capture-border) · [Fullscreen / sleep](#if-playback-stops-after-sleep-or-in-fullscreen)
-
-### If you can’t watch a shared picture
-
-1. Ask the person sharing to check their preview. If it is blank, check the selected window or screen and start sharing again.
-2. If the preview plays, keep the viewer's **Waiting for picture** screen open. The picture starts when it becomes available. Select **Retry picture** if it appears. If the browser says it cannot play the picture, try opening the same link in another browser.
-3. If you joined through a public address, reconnect from another network, such as a phone hotspot. If the site offers forwarding and you manage the room, open **Room settings → Network**, turn on **Use site forwarding**, and choose **Save**.
-4. If you're using a local invitation, keep both devices on the same local or virtual network and check that the host firewall allows Piik's media traffic. If friends are in different places, try [setting up a virtual LAN with UU or Oray](./network.md#optional-a-virtual-lan). Follow the steps there to create a local invitation using the host's virtual address.
-
-If the preview still plays and viewers cannot watch, open **Picture help** if it appears. For persistent problems see [advanced network checks](./network.md) or [report the problem](#reporting-a-problem).
-
-### If the picture blurs, freezes or stops
-
-Brief blur can result from automatic adjustments to network or encoding load.
-If it recurs or never recovers, compare the following:
-
-1. **Identify who is affected.** Is it the sharer's preview, every viewer or just
-   one viewer? Note the time and whether it recovers on its own.
-2. **Change one thing at a time.** The sharer can try a lower resolution or frame
-   rate under **Share settings → Picture**, and check CPU/GPU load while the game runs.
-   An affected viewer can compare another browser or a phone hotspot. Increasing
-   bitrate does not necessarily help.
-3. **Compare capture paths.** Stop this share, then try Auto or VP8 before starting again. Compare App window/screen capture with Browser capture on the same source. Software encoding can compete with a game for CPU; App hardware encoding and Browser settings are separate.
-4. **Save evidence while it happens.** Collect the sharer's and affected watcher's [reports](#reporting-a-problem), including an App report for App capture. Note whether the picture recovers before retrying.
-
-If sharing stopped altogether, read the page's error notice and follow
-[sharing startup checks](#if-sharing-doesnt-start-after-you-choose-a-source). If the
-sharer is still sharing but viewers cannot receive video, follow [connection checks](#if-you-cant-watch-a-shared-picture).
-
-### If a game appears black or stops sharing
-
-Check that you selected the game's window or the screen displaying it, then try
-the game's borderless window mode. Compare an ordinary window, and try both App
-capture and the **Browser** source picker. Protected content may be unavailable
-for capture.
-
-If Piik stops that share after you enter a game, read the page's error notice and follow [sharing startup checks](#if-sharing-doesnt-start-after-you-choose-a-source).
-Include the game and window mode in your [report](#reporting-a-problem).
-
-### If an HDR picture looks too bright or washed out
-
-Windows App capture through **Apps / Windows** or **Screens** converts HDR to SDR
-for viewers. The **Browser** picker uses browser capture instead; some HDR sources
-can look overexposed. Try the App categories above,
-or temporarily turn off HDR in Windows display settings and select the source again.
-Higher resolution or bitrate cannot restore clipped highlights.
-
-If it persists, report the HDR setting and GPU/display model with source/viewer
-comparison pictures. See [HDR capture notes](../research/media-fidelity.md#hdr-to-sdr) for background.
-
-### If Windows shows a yellow capture border
-
-Windows draws this outline to identify the window or display being captured.
-When the App's capture runtime supports it, the source picker offers **Show capture border**,
-off by default. Windows permissions or another active capture can still require
-the border. Windows 10 does not provide this control for its capture API.
-
-#### Windows 11: the border is still visible
-
-1. Select **Apps / Windows** or **Screens** in Piik and leave **Show capture border**
-   off. A Browser-selected source uses the browser's own capture indicator.
-2. Stop other apps or tabs capturing the same window/display, then restart sharing.
-3. If Windows denied borderless capture, review **Screenshot borders** in Windows
-   privacy settings. Its settings page can also be opened with
-   `ms-settings:privacy-graphicscapturewithoutborder` from **Win+R**, when available.
-
-Windows requires consent and can retain the border when another capture requests
-it ([Microsoft's API documentation](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.isborderrequired)).
-If it persists, include the Windows version and an [App report](#reporting-a-problem).
-
-<details>
-<summary>Advanced: optional Windows 10 workaround</summary>
-
-#### Optional Windows 10 workaround
-
-[DWM Custom Projection Border](https://windhawk.net/mods/dwm-custom-projection-border)
-is a third-party Windhawk mod for x64 Windows that can hide the border while keeping the same
-capture method. It changes Windows' desktop compositor and affects other apps'
-capture indicators too. Follow the [mod author's instructions](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/dwm-custom-projection-border.wh.cpp),
-then restart sharing in Piik. To undo it, disable the mod and restart sharing.
-If you added `dwm.exe` to Windhawk's global **Process inclusion list** only for
-this mod, remove that entry too.
-
-</details>
-
-### If playback stops after sleep or in fullscreen
-
-- **Playback controls are hidden:** tap the picture to bring them back. Use the controls on the affected picture, not another share's tile.
-- **Fullscreen is missing or rejected:** open the invitation in a standalone
-  browser, such as Chrome on Android or Safari on iPhone, instead of a chat app's
-  embedded browser. **Theater mode** expands playback within the page when the
-  browser does not offer screen fullscreen.
-- **Piik controls disappear in fullscreen:** the browser has opened its native
-  video player. Exit fullscreen and use **Theater mode** to keep Piik's playback
-  controls, chat overlay and remote input on the page.
-- **Phone fullscreen has black bars:** video preserves its proportions. Try
-  landscape, or use **Switch picture fit** on the playback bar to select **Fill**
-  or **Stretch**. Exit the browser's native video player to use Piik's picture-fit
-  controls. See [viewing controls](./getting-started.md#join-a-friends-room).
-- **Sharing stops after sleep or suspension:** wake the device and return to the
-  sharing tab. Start sharing again if needed; browser and OS suspension can
-  interrupt capture or playback.
-
-## Sound and microphone
-
-[Source sound](#if-the-picture-has-no-sound) · [Room voice](#if-you-cant-hear-someone-speaking) ·
-[Echo / unwanted sound](#if-you-hear-an-echo-or-another-app) · [Microphone / control permissions](#if-you-cant-use-your-microphone-or-remote-control)
-
-### If the picture has no sound
-
-1. Unmute the video and check your playback volume.
-2. The sharer should select a source with shareable audio and enable its sound in
-   the source picker. Available sound depends on the source and platform.
-3. Camera video and microphone inputs are selected separately. For a built-in
-   camera microphone or OBS audio, see [camera and audio inputs](./sharing.md#share-a-camera-or-virtual-audio-input).
-
-With a virtual mixer or several output devices, check where the app sends its
-sound. Without application exclusion, Windows App screen capture reads the
-default playback device. Select the app's window to capture its process audio,
-or route its sound to that default
-device before restarting screen sharing.
-
-### If you can’t hear someone speaking
-
-For [microphone commentary](./sharing.md#add-your-microphone-to-a-share), check the picture's
-[source sound](#if-the-picture-has-no-sound) and the sharer's **Share settings → Sound**.
-For room voice, follow these steps:
-
-1. Both people use **Join voice** in the same room and allow microphone access. In that room's voice controls, check that the microphone is on.
-2. The speaker checks browser microphone permission, input device and input volume
-   in **Voice settings**. Microphone access needs a [secure page](#if-you-cant-use-your-microphone-or-remote-control).
-3. Check whether you turned off **Listen to voice** or muted that person locally. These controls
-   are separate from video mute; turning off listening leaves your microphone on.
-
-If voice reports a connection failure, compare [WebRTC settings](./network.md#browser-webrtc-restrictions)
-and another network. See [room voice](./room-tools.md#join-and-control-room-voice) for its controls.
-
-### If you hear an echo or another app
-
-If a viewer hears their own voice coming back through the stream, keep room voice on for this check.
-
-1. Ask the viewer to turn just that stream's playback volume to zero and speak. If the echo stops, turn the volume back up and continue to step 2. If it persists, check the microphones and monitoring settings below.
-2. Have the host temporarily turn off the source audio, labeled **System sound** for a full-screen share. If the echo stops while the host can still hear the viewer in the call, the share is capturing room voices.
-
-To keep both game audio and the conversation, select the game under **Apps / Windows** in the Windows App. For a full-screen share, use **Exclude application audio** and choose the window playing the call. In a desktop browser, share the game tab with tab audio and keep the call in a separate tab. Window or full-screen audio can pick up the call. [Sharing sound settings](./sharing.md#exclude-a-voice-app-from-screen-audio)
-
-On a phone, first turn off the **share microphone** and keep room voice on, so the microphone is not sent through both the stream and the call. If source audio is available and turning it off removes the echo, share only the picture; use another device for the call when you also need content sound. Headphones can reduce speaker sound picked up by a microphone, but cannot prevent system recording from capturing the call directly.
-
-If muting source sound leaves the echo audible, try turning off the host's **share microphone**, then have anyone using speakers switch to headphones. Check a virtual mixer's playback and monitoring outputs if one is in use.
-
-### If you can’t use your microphone or remote control
-
-1. Open the complete HTTPS invitation generated by the current App. For a local
-   invitation, [confirm its certificate](#if-the-page-shows-a-local-https-certificate-warning) first.
-   Browsers allow screen, microphone and camera capture and the remote-control
-   APIs only on an HTTPS or `localhost` page (a secure context). A plain HTTP LAN
-   page can still play video, chat and listen to voice. Changing only the
-   URL scheme does not enable HTTPS; `localhost` means the current device.
-2. For a microphone, review this site's browser permission and selected input.
-3. For remote control, update the sharer's App and the site, then refresh the watching
-   page. Check that the share is one that [can receive control](./remote-control.md#allow-a-friend-to-control-your-computer)
-   and follow the [authorization steps](./room-tools.md#let-a-friend-control-your-shared-screen).
-
-If your browser cannot accept the local certificate, use a reachable **public address** or another HTTPS address
-with a trusted certificate.
 
 ## Gamepads
 
