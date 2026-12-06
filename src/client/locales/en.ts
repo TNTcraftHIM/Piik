@@ -205,6 +205,7 @@ export const en: Record<CopyKey, string> = {
   "invite.room.askOwner": "Ask the room owner for a password-free invitation.",
   "invite.room.addressRetrying": "The public address request failed. Piik App will try again automatically.",
   "invite.room.addressPreparing": "Getting a public address. Your invitation link will appear here.",
+  "invite.room.connectAppForAddress": "Use the App button at the top of the page to connect this device, then manage its public address.",
   "invite.room.noAddress": "No invitation link is available. Ask the person hosting this site to get a public address.",
   "invite.room.unavailable": "To copy a password-free invitation, you need a connection to the site and the room must be online.",
   "invite.room.loading": "Looking for the invitation link…",

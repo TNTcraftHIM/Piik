@@ -203,6 +203,7 @@ export const zh = {
   "invite.room.askOwner": "请向房主索取免密邀请链接。",
   "invite.room.addressRetrying": "公网地址申请失败，Piik App 稍后会自动重试。",
   "invite.room.addressPreparing": "正在获取公网地址，邀请链接就绪后会显示在这里。",
+  "invite.room.connectAppForAddress": "请点页面顶部的 App 按钮连接本机 App，再管理公网地址。",
   "invite.room.noAddress": "暂时没有邀请链接。请联系运行此站点的人获取公网地址。",
   "invite.room.unavailable": "连上站点、等房间上线后，才能复制免密邀请链接。",
   "invite.room.loading": "正在查找邀请链接…",

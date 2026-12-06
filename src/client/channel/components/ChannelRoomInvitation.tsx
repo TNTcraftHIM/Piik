@@ -4,7 +4,8 @@ import { useAnchoredPopover } from "../../components/living/use-anchored-popover
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { currentThemePreference } from "../../ui/theme";
-import { clientLaunchURL } from "../../lib/app-launch";
+import { clientLaunchURL, clientRuntimePort } from "../../lib/app-launch";
+import { isLoopbackPage } from "../../native/discovery";
 import { channelErrorPresentation } from "../../ui/error-presentation";
 import type { ChannelRoom, RoomInvitationState } from "../protocol";
 import type { ChannelController } from "../types";
@@ -73,12 +74,15 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     : can(room, "manage") && available && !busy && invitation.state === "available" ? invitation.url : "";
   const { message } = channelErrorPresentation(error, t);
   let manageAddress;
-  if (channel.canManageSiteAddress && channel.appPort) {
-    const url = new URL(`http://127.0.0.1:${channel.appPort}/client`);
+  const reconnectApp = !channel.appConnected && isLoopbackPage();
+  const addressPort = channel.canManageSiteAddress ? channel.appPort
+    : reconnectApp ? clientRuntimePort() : null;
+  if (addressPort) {
+    const url = new URL(`http://127.0.0.1:${addressPort}/client`);
     url.searchParams.set("bookmarks", "1");
     url.hash = new URLSearchParams({ address: window.location.origin }).toString();
     const applying = channel.state?.invitationStatus === "preparing" || channel.state?.invitationStatus === "retrying";
-    const addressLabel = roomURL ? "invite.room.manageSiteAddress" : applying ? "invite.room.viewAddressRequest" : "invite.room.openAddressRecovery";
+    const addressLabel = !channel.canManageSiteAddress ? "client.connect.open" : roomURL ? "invite.room.manageSiteAddress" : applying ? "invite.room.viewAddressRequest" : "invite.room.openAddressRecovery";
     manageAddress = <a className="lr-btn is-compact is-quiet" target="_blank" rel="noopener noreferrer"
       href={clientLaunchURL(url.href, { lang, theme: currentThemePreference() })}>
       <Glyph name="globe" size={16} /><span className="lr-cap">{t(addressLabel)}</span>
@@ -93,8 +97,9 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     const status = channel.state?.invitationStatus;
     return <><p role="status">{t(status === "preparing" ? "invite.room.addressPreparing"
       : status === "retrying" ? "invite.room.addressRetrying"
-      : manageAddress ? "client.launch.address.unavailable" : "invite.room.noAddress")}</p>
-      {manageAddress}</>;
+      : manageAddress || reconnectApp ? "client.launch.address.unavailable" : "invite.room.noAddress")}</p>
+      {manageAddress}
+      {!manageAddress && reconnectApp && <p>{t("invite.room.connectAppForAddress")}</p>}</>;
   }
   return <>
     <p>{room.access === "public" ? t("invite.room.publicNote")
