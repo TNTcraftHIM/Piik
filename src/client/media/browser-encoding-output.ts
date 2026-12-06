@@ -36,7 +36,7 @@ function copyFrame(frame: RTCEncodedVideoFrame, rtpTimestamp?: number): RTCEncod
   return new Frame(frame, rtpTimestamp === undefined ? undefined : { metadata: { ...frame.getMetadata(), rtpTimestamp } });
 }
 
-/** One connection-lifetime encoded stream, including ordinary fallback. */
+/** One sender's encoded stream for pooled or passthrough output. Its owner calls dispose(). */
 export class BrowserEncodingOutput {
   private readonly clock = document.createElement("canvas");
   private readonly clockContext: CanvasRenderingContext2D;

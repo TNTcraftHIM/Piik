@@ -481,6 +481,24 @@ On Windows, the Driver at `ebe92f57` kept selected outputs decoding at injected
 100 kbps feedback and admitted optional video and audio together at 180 kbps;
 these measure admission and decoded delivery under injected feedback.
 
+With the `fb1029f7` Native runtime and pinned SDK, a separate control sent two
+real packet streams over one shaped uplink. The nominal 3/6-Mbit/s arms
+calibrated at 2.889/5.781 Mbit/s UDP payload; each existing copy cost about
+1.255 Mbit/s. Raising only one active pair's desired rate by one measured copy
+was followed by actual Exponential probe clusters at 4.637/4.711 Mbit/s.
+No Allocation-kind event was logged, and those targets exceeded the requested
+2.556/2.609 Mbit/s: this did not prove an exact probe at the requested rate.
+
+After probing, that pair's estimate minus its own actual rate left less than
+one copy in all eleven aligned low-cap windows and more than one in all twelve
+high-cap windows. Taking the highest pair estimate and subtracting total
+endpoint traffic rejected both arms, including the calibrated higher-capacity
+case. Those windows belong to one run per arm, not independent trials. Both
+receivers continued receiving RTP markers; sub-second continuity, decoding and
+an actual third delivery were not established. The result supports using the
+active-path observation and correcting overly conservative aggregate arithmetic,
+without treating either expression as an exact device ceiling.
+
 At `9e359a52`, coarse Windows system ticks delayed RTC pump deadlines and
 suppressed bandwidth estimation; a machine with about 1 ms timer resolution
 admitted optional media. One high-resolution timer and stopping event per pump
