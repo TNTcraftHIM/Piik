@@ -10,8 +10,6 @@ export const en: Record<CopyKey, string> = {
   "personal.layout": "Room view",
   "personal.layoutHint": "Full keeps chat close. Minimal puts the picture first.",
   "personal.openPlayback": "Playback & connection settings",
-  "personal.webForwardingScope": "For your webpage identity at {site}.",
-  "personal.appForwardingScope": "For the connected App, saved with its current hosting data.",
   "waitingGame.play": "Play while waiting",
   "waitingGame.jump": "Tap or press Space to jump",
   "waitingGame.score": "Cleared {count}",

@@ -57,13 +57,11 @@ export function ChannelForwardingSettingsForm({ channel }: { channel: ChannelCon
     <section aria-label={t("room.relay.webpage")}><ForwardingLimit name="browser-forwarding-limit" label={t("room.relay.webpage")}
       value={channel.forwardingLimit === -1 ? null : channel.forwardingLimit}
       onChange={value => channel.setForwardingLimit(value ?? -1)} />
-      <p>{t("personal.webForwardingScope", { site: channel.state?.channel.name ?? "Piik" })}</p>
     </section>
     {channel.appConnected && <section aria-label={t("room.relay.app")}>{app ? <ForwardingLimit name="app-forwarding-limit" label={t("room.relay.app")} value={app.relayOverride}
       disabled={channel.pending.has("app-relay")} onChange={value => {
         void run(() => channel.setAppRelayOverride(app, value), setApp);
       }} /> : <p role="status">{t(failed ? "room.relay.appUnavailable" : "common.loading")}</p>}
-      <p>{t("personal.appForwardingScope")}</p>
     </section>}
     <ChannelSettingsError error={error} />
   </div>;

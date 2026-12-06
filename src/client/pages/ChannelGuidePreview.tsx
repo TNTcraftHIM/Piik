@@ -12,8 +12,8 @@ import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitati
 import { ChannelShareControl, WatchSourceDialog } from "../channel/components/ChannelShareControl";
 import { useSettingsAction } from "../ui/use-settings-action";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
-import { ChannelVoiceSettingsForm } from "../channel/components/ChannelVoiceSettings";
-import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
+import { ChannelPersonalSettings, type PersonalSettingsEntry } from "../channel/components/ChannelPersonalSettings";
+import type { RoomLayout } from "../lib/room-preferences";
 import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
 import { snapshotSchema, viewSourceKey, type ChannelMessage, type ChannelSnapshot, type ChannelTopology, type ChannelUser, type DomainSettings, type ProfileUpdate, type RoomSettings, type SourceReactionSnapshot } from "../channel/protocol";
 import { messageRemoved, type ChannelController } from "../channel/types";
@@ -75,6 +75,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
   const [site, setSite] = useState<DomainSettings>({ name: "Friends", icon: "couch", askUnnamedMemberName: unnamedGuest });
   const [settingsByRoom, setSettingsByRoom] = useState<Record<string, Partial<RoomSettings>>>({});
   const [forwardingLimit, setForwardingLimit] = useState(-1);
+  const [screenBufferTargetMs, setScreenBufferTarget] = useState<ChannelController["screenBufferTargetMs"]>(null);
   const [appRelayLimit, setAppRelayLimit] = useState<number | null>(null);
   const appRelayCapacity = useCallback<ChannelController["appRelayCapacity"]>(async signal => {
     signal?.throwIfAborted();
@@ -247,6 +248,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     updateRoom: async (roomId: string, next: Partial<RoomSettings>) => { setSettingsByRoom(previous => ({ ...previous, [roomId]: { ...previous[roomId], ...next } })); received(); },
     deleteRoom: async () => { received(); return { dataRemoved: false }; },
     forwardingLimit, setForwardingLimit, appRelayCapacity,
+    screenBufferTargetMs, screenBufferStatus: null, setScreenBufferTarget,
     setAppRelayOverride: async (previous, capacity) => {
       setAppRelayLimit(capacity);
       return { ...previous, relayOverride: capacity };
@@ -291,15 +293,15 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
 
 /** Guide images use these production controls with local sample props. */
 export function ChannelGuidePreview({ shareVariant }: { shareVariant?: ComponentProps<typeof ChannelShareControl>["variant"] }) {
-  const { lang, t } = useCopy(), zh = lang === "zh";
+  const { lang } = useCopy(), zh = lang === "zh";
   const voiceView = new URLSearchParams(location.search).get("voice");
   const voiceRooms = voiceView === "rooms" || voiceView === "rail";
   const { channel, roomName, notice, received, onSend } = useChannelGuideSample({
     multiRoom: voiceRooms, multiVoice: voiceRooms, showSampleAttachment: true,
   });
   const shortcuts = useChannelVoiceShortcuts(channel);
-  const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false);
-  const voiceSettings = useSettingsAction(voiceSettingsOpen);
+  const [personalSettings, setPersonalSettings] = useState<PersonalSettingsEntry>();
+  const [layout, setLayout] = useState<RoomLayout>("full");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [watchTarget, setWatchTarget] = useState<import("../channel/types").SourceTarget>();
   const shareStart = useSettingsAction();
@@ -356,16 +358,12 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
         interaction={channel.interactionsByRoom.get("friday") ?? null} onSend={onSend}
         onEditMessage={(id, message, text, mentions) => channel.editMessage(id, message.seq, message.id, text, mentions)} />
       <ChannelVoiceDock channel={channel} shortcuts={shortcuts} browsingRoomId="friday"
-        onSettings={() => setVoiceSettingsOpen(true)}
+        onSettings={trigger => setPersonalSettings({ section: "audio", microphone: true, trigger })}
         renderingBySpeaker={new Map()} density={voiceView === "rail" ? "rail" : "rows"} onBrowse={received} />
       </div>
     </div>
-    {voiceSettingsOpen && <ChannelSettingsDialog title={t("voice.settings")} compact dismissOnBackdrop
-      error={voiceSettings.error} onClose={() => setVoiceSettingsOpen(false)}>
-      <div className="c3-settings-panels c3-audio-settings">
-        <ChannelVoiceSettingsForm channel={channel} available shortcuts={shortcuts} run={voiceSettings.run} />
-      </div>
-    </ChannelSettingsDialog>}
+    {personalSettings && <ChannelPersonalSettings channel={channel} layout={layout} onLayout={setLayout}
+      shortcuts={shortcuts} entry={personalSettings} onClose={() => setPersonalSettings(undefined)} />}
     {settingsOpen && <ChannelRoomSettingsDialog channel={channel} room={state.channel.rooms[0]} onClose={() => setSettingsOpen(false)}
       deleteError={roomRemoval.error} onDelete={deleteData => roomRemoval.run(async signal => {
         const result = await channel.deleteRoom("friday", deleteData, signal);

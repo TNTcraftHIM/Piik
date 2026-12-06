@@ -8,8 +8,6 @@ export const zh = {
   "personal.layout": "房间视图",
   "personal.layoutHint": "完整视图方便聊天，极简视图突出画面。",
   "personal.openPlayback": "播放与连接设置",
-  "personal.webForwardingScope": "适用于你在 {site} 的网页身份。",
-  "personal.appForwardingScope": "适用于当前连接的 App，随它的当前托管资料保存。",
   "waitingGame.play": "玩一会儿",
   "waitingGame.jump": "点一下或按空格跳",
   "waitingGame.score": "越过 {count} 个",
