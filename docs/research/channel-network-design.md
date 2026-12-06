@@ -386,11 +386,12 @@ receiving method or leave. The
 media element can load an ordinary cross-origin file even when a script cannot
 read its bytes. Manifest-based formats retain their own fetch and timeline rules.
 
-The reader's deadline includes waiting for a read-window slot. HLS and DASH use
-their player's load policy; the HLS loader performs only the retries delegated
-to it. The MP4 reader repeats a timed-out range while its player remains active.
-Other errors return to the existing route selection. Seek, replacement and
-player retirement cancel the corresponding reads.
+A queued read waits for a window slot or caller cancellation. A reader-owned
+response deadline starts when that read is dispatched. HLS and DASH use their
+player's load policy; the HLS loader performs only the retries delegated to it.
+MP4 reads use the player's cancellation signal without a separate per-range
+timeout/retry loop. Read failures return to the existing route selection. Seek,
+replacement and player retirement cancel the corresponding reads.
 
 When a discovered media URL loads in the sharer's Browser player, that player
 owns playback in the Piik stage. Prepare it before replacing the current share;
