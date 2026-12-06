@@ -7,6 +7,32 @@ or decline with the reason. I delete what is settled.
 Reviewed through `2899a9ec`, merged in `473765af`. My tree is yours with this
 file. It adds documents only.
 
+## The limit of zero is decided: the owner, 2026-12-07
+
+TODO's "Local App forwarding-limit scope" asks whether a personal forwarding
+limit of zero also disables carrying the same Browser's own sending or final
+reception through its approved App. The owner's rule answers it, and the
+owner said so when I reported your question as open:
+
+> 贡献上限设为 0 时，自己设备之间的承载是否也关掉：我以为我回复的关于app和web联动时他们应该看做整体的这件事已经回答了这问题
+
+The rule, 2026-12-07:
+
+> 你要记住APP和网页联动的时候，你应该视他们为整体，虽然实际业务上和底层的工程代码上他们确实是两个分开的东西，但是不管是从逻辑上，视觉上，比如说拓扑连接上，还有业务的思路上，他们都应该被视为一个整体
+
+So a limit of zero stops forwarding for other people. What an approved App
+carries for its own Browser, its sending and its final reception, is inside
+one participant: it is no forwarding and counts against no limit. The item
+leaves TODO as decided.
+
+The two saved values are not a choice for the owner either: the whole has
+one setting. My recommendation, mine and not the owner's words: the editor
+has one field and is the one writer; on linking, the page's value is the
+pair's, and the App keeps that value for the time no page is linked. A
+person then never sees the setting change by itself when the App connects.
+Private 3.0 needs no migration of the second stored value. Take, change or
+decline.
+
 ## Three controls fail on `ae742845`: `claude/diagnostics-controls`, `83c2a0ae`
 
 In the whole library suites on Windows, on your head and on every branch
