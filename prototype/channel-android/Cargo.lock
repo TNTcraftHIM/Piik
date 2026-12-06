@@ -3946,6 +3946,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "piik-channel-core",
+ "piik-nat",
  "portmapper",
  "regex",
  "reis",
@@ -4035,6 +4036,10 @@ dependencies = [
  "wry",
  "zip",
 ]
+
+[[package]]
+name = "piik-nat"
+version = "0.5.5"
 
 [[package]]
 name = "pin-project"

@@ -831,7 +831,15 @@ impl UdpSignal {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+/// `count` ports of one address from `first` on, `step` apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct UdpWindow {
+    pub first: u16,
+    pub step: i16,
+    pub count: u16,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UdpObservation {
     Observed {
@@ -842,10 +850,12 @@ pub enum UdpObservation {
         address: std::net::Ipv4Addr,
         port: u16,
     },
-    Sequential {
+    /// A new socket takes a port that can be named: where a peer with one port searches first,
+    /// and the one port to meet on when the peer has none to give either.
+    Named {
         address: std::net::Ipv4Addr,
-        port: u16,
-        step: i16,
+        windows: Vec<UdpWindow>,
+        meet: u16,
     },
     Irregular {
         address: std::net::Ipv4Addr,
@@ -854,6 +864,9 @@ pub enum UdpObservation {
     Unknown,
 }
 impl UdpObservation {
+    pub const NAMED_WINDOWS: usize = 8;
+    pub const NAMED_PORTS: usize = 256;
+
     fn valid_step(step: i32) -> bool {
         step != 0 && (-16..=16).contains(&step)
     }
@@ -868,7 +881,7 @@ impl UdpObservation {
         match *self {
             Self::Observed { address, .. }
             | Self::Stable { address, .. }
-            | Self::Sequential { address, .. }
+            | Self::Named { address, .. }
             | Self::Irregular { address } => Some(address),
             Self::Unknown => None,
         }
@@ -886,10 +899,17 @@ impl UdpObservation {
         }
         match *self {
             Self::Observed { port, .. } | Self::Stable { port, .. } => port >= 1024,
-            Self::Sequential { port, step, .. } => {
-                port >= 1024
-                    && Self::valid_step(i32::from(step))
-                    && (1024..=65535).contains(&(i32::from(port) + 4 * i32::from(step)))
+            Self::Named { ref windows, meet, .. } => {
+                meet >= 1024
+                    && (1..=Self::NAMED_WINDOWS).contains(&windows.len())
+                    && windows.iter().map(|window| usize::from(window.count)).sum::<usize>() <= Self::NAMED_PORTS
+                    && windows.iter().all(|window| {
+                        let last = i32::from(window.first) + i32::from(window.step) * (i32::from(window.count) - 1);
+                        window.count > 0
+                            && window.first >= 1024
+                            && Self::valid_step(i32::from(window.step))
+                            && (1024..=65535).contains(&last)
+                    })
             }
             Self::Irregular { .. } => true,
             Self::Unknown => false,
@@ -901,7 +921,7 @@ impl UdpObservation {
         }
         let port = match *self {
             Self::Observed { port, .. } | Self::Stable { port, .. } => port,
-            Self::Sequential { port, step, .. } => (i32::from(port) + 4 * i32::from(step)) as u16,
+            Self::Named { meet, .. } => meet,
             Self::Irregular { .. } | Self::Unknown => return None,
         };
         Some(std::net::SocketAddrV4::new(self.address()?, port))

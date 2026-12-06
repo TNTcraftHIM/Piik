@@ -319,6 +319,7 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
       await watchChannel.prepareWatchPage(roomId, target, url);
       return "choosing";
     },
+    startPageWatch: async () => received(),
     selectWatchPage: async (_roomId, _target, candidateId, mode) => {
       const candidate = watchPage?.candidates.find(item => item.id === candidateId);
       if (!watchPage || !candidate) throw new Error("watch_page_unavailable");

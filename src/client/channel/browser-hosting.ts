@@ -173,7 +173,7 @@ export class BrowserHosting {
     await this.cleanup;
     if (!current()) return;
     const { state, self } = this.session.view();
-    if (!state || !self) return;
+    if (!state || !self || state.channel.hostingMode === "hosted") return;
     const storage = await browserRoomStorage(state.channel.id, self.id);
     const retained = new Set(await storage.storedRoomIds());
     if (!current()) return;

@@ -7,7 +7,11 @@ use futures_util::{
     stream::{self, FuturesUnordered},
     Stream, StreamExt,
 };
-use piik_channel_core::wire::UdpObservation as Observation;
+use piik_channel_core::wire::{UdpObservation as Observation, UdpWindow};
+use piik_nat::{
+    mapping::{Sample, Unusable, Window},
+    plan::{part, tell, Part, Told, MEET_SOCKETS, READY_SOCKETS, SURVEY_EVERY_MS, SURVEY_SOCKETS},
+};
 use piik_channel_core::{
     udp::StunServer,
     wire::{Command, PairInfo, Signal, UdpSignal},
@@ -40,13 +44,20 @@ const RANDOM_PORTS: usize = 256;
 // The searching side spends its requests on distinct ports: a repeated target
 // adds no coverage, and coverage is what the hit probability depends on.
 const RANDOM_TARGETS: usize = RANDOM_PORTS * 4;
-const RANDOM_REQUEST_BUDGET: usize = RANDOM_TARGETS + 8;
+// The checks a pool or a search sends in answer to requests that reach it.
+const RANDOM_TRIGGERED: usize = 8;
 const RANDOM_REPLY_BUDGET: usize = 16;
 // The mean spacing of a schedule, not a sleep per packet: a timer that wakes on a
 // coarser tick (15.6 ms on Windows) sends what is due and the rate holds.
 const RANDOM_PACKET_INTERVAL: Duration = Duration::from_millis(2);
 // New mappings use the 5 ms baseline discussed in RFC 8445 Appendix B.1.
 const POOL_PRIMING_INTERVAL: Duration = Duration::from_millis(5);
+// One socket's answers, and then the other sockets', are each waited for this long.
+const SURVEY_BOUND: Duration = Duration::from_millis(1500);
+// Sockets toward the peer open about this long after the survey: the observations cross first.
+const OPENING_LEAD: Duration = Duration::from_millis(300);
+// Every socket of a check toward one port sends in each of these rounds, 100 ms apart.
+const CHECK_ROUNDS: u64 = 7;
 // Pools reserve socket descriptors until their checks end.
 static POOL_SOCKETS: Semaphore = Semaphore::const_new(2 * RANDOM_PORTS);
 // Counts active observation/negotiation or search work, never a permit wait.
@@ -209,7 +220,7 @@ async fn exchange_observations(
             pair,
             UdpSignal::Offer {
                 secret,
-                observation,
+                observation: observation.clone(),
             },
         )
         .await?;
@@ -241,7 +252,7 @@ async fn exchange_observations(
             &commands,
             pair,
             UdpSignal::Answer {
-                observation,
+                observation: observation.clone(),
             },
         )
         .await?;
@@ -360,12 +371,13 @@ async fn observe(
             step: PreparationStep::Survey,
         },
     );
-    let deadline = expires
-        .min(Instant::now() + Duration::from_millis(1500));
+    let began = Instant::now();
+    let deadline = expires.min(began + SURVEY_BOUND);
     let socket = UdpSocket::bind((local, 0)).await?;
     let mut observations = [None; 3];
+    let mut asked = Vec::with_capacity(observations.len());
     let destinations = stream::iter([first]).chain(servers);
-    match timeout_at(deadline.into(), bindings(&socket, destinations, &mut observations)).await {
+    match timeout_at(deadline.into(), bindings(&socket, destinations, &mut asked, &mut observations)).await {
         Ok(result) => result?,
         Err(elapsed) if observations.iter().all(Option::is_none) => return Err(elapsed.into()),
         Err(_) => {}
@@ -379,32 +391,89 @@ async fn observe(
         });
         let first = replies.next().ok_or_else(|| anyhow::anyhow!("no usable observed endpoint"))?;
         if replies.any(|other| other.port() != first.port()) {
-            return Ok((local, Observation::Irregular { address: *first.ip() }, None));
+            return Ok((local, varying(local, &socket, &asked, &observations, began, expires).await?, None));
         }
         let observed = Observation::Observed { address: *first.ip(), port: first.port() };
         return Ok((local, observed, Some(socket)));
     };
-    let observation = if a == b && b == c {
-        Observation::Stable {
-            address: *c.ip(),
-            port: c.port(),
-        }
-    } else if let Some(step) = Observation::sequential_step(a.port(), b.port(), c.port()) {
-        Observation::Sequential {
-            address: *c.ip(),
-            port: c.port(),
-            step,
-        }
-    } else {
-        Observation::Irregular { address: *c.ip() }
-    };
     // The public peer target is checked when supplied by signaling.
-    Ok((local, observation, matches!(observation, Observation::Stable { .. }).then_some(socket)))
+    if a == b && b == c {
+        return Ok((local, Observation::Stable { address: *c.ip(), port: c.port() }, Some(socket)));
+    }
+    Ok((local, varying(local, &socket, &asked, &observations, began, expires).await?, None))
+}
+
+/// The survey's socket showed another port to another destination, so every new socket takes a
+/// port of its own. More sockets ask the destinations that answered, one socket after another,
+/// and the mappings of all of them say whether a new socket's port can be named.
+async fn varying(
+    local: Ipv4Addr,
+    socket: &UdpSocket,
+    asked: &[(SocketAddrV4, Instant)],
+    observations: &[Option<SocketAddrV4>; 3],
+    began: Instant,
+    expires: Instant,
+) -> Result<Observation> {
+    let SocketAddr::V4(own) = socket.local_addr()? else { bail!("IPv4 survey socket required") };
+    let answered: Vec<SocketAddrV4> =
+        asked.iter().zip(observations).filter_map(|((remote, _), seen)| seen.map(|_| *remote)).collect();
+    let address = *observations.iter().flatten().next().ok_or_else(|| anyhow::anyhow!("no observed endpoint"))?.ip();
+    let wider = Instant::now();
+    // Of each further socket: its local port, when it asked each destination, and the answers.
+    let mut more: [(u16, Vec<(SocketAddrV4, Instant)>, [Option<SocketAddrV4>; 3]); SURVEY_SOCKETS as usize - 1] = Default::default();
+    let answered = &answered;
+    let asking: FuturesUnordered<_> = more.iter_mut().enumerate().map(|(index, (port, sent, seen))| async move {
+        sleep_until((wider + Duration::from_millis(u64::from(SURVEY_EVERY_MS)) * index as u32).into()).await;
+        let socket = UdpSocket::bind((local, 0)).await?;
+        *port = socket.local_addr()?.port();
+        bindings(&socket, stream::iter(answered.iter().copied()), sent, seen).await
+    }).collect();
+    // What answered in time is read, and a socket that could not ask adds nothing: with too few
+    // mappings the ports are not named.
+    let _ = timeout_at(expires.min(wider + SURVEY_BOUND).into(), asking.for_each(|_| async {})).await;
+    let read = |socket: usize, local_port: u16, sent: &[(SocketAddrV4, Instant)], seen: &[Option<SocketAddrV4>; 3]| {
+        sent.iter().zip(seen).filter_map(|(&(observer, at), mapped)| Some(Sample {
+            socket: socket as u16,
+            local_port,
+            observer,
+            sent_ms: at.saturating_duration_since(began).as_millis() as u32,
+            mapped: (*mapped)?,
+        })).collect::<Vec<_>>()
+    };
+    let mut samples = read(0, own.port(), asked, observations);
+    for (index, (port, sent, seen)) in more.iter().enumerate() {
+        samples.extend(read(index + 1, *port, sent, seen));
+    }
+    let named = match tell(&samples, (began.elapsed() + OPENING_LEAD).as_millis() as u32) {
+        Ok(Told::Named { windows, meet }) => Some(Observation::Named {
+            address,
+            windows: windows.iter().take(Observation::NAMED_WINDOWS)
+                .map(|window| UdpWindow { first: window.first, step: window.step, count: window.count }).collect(),
+            meet,
+        }),
+        Err(Unusable::AddressesDiffer) => bail!("mapping addresses differ"),
+        _ => None,
+    };
+    // The model's bounds meet the wire's here: what the wire would refuse is not said.
+    Ok(named.filter(Observation::valid).unwrap_or(Observation::Irregular { address }))
+}
+
+/// An observation in the terms the two sides' parts are read from.
+fn told(observation: &Observation) -> Told {
+    match observation {
+        Observation::Observed { port, .. } | Observation::Stable { port, .. } => Told::Point(*port),
+        Observation::Named { windows, meet, .. } => Told::Named {
+            windows: windows.iter().map(|window| Window { first: window.first, step: window.step, count: window.count }).collect(),
+            meet: *meet,
+        },
+        Observation::Irregular { .. } | Observation::Unknown => Told::Unnamed,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RandomRole {
-    Pool,
+    /// Says Ready when it has made mappings from this many of its sockets.
+    Pool { ready_after: usize },
     Search,
 }
 
@@ -413,39 +482,25 @@ struct ProbePlan {
     random: Option<RandomRole>,
 }
 impl ProbePlan {
-    fn new(local: Observation, remote: Observation) -> Result<Self> {
-        ensure!(remote.valid(), "unsupported peer mapping address");
-        match (local, remote) {
-            (Observation::Observed { .. } | Observation::Stable { .. }, Observation::Irregular { address }) => Ok(Self {
-                targets: search_targets(address)?,
+    /// The sockets and targets of this side's part toward its peer.
+    fn new(local: &Observation, remote: &Observation) -> Result<Self> {
+        let Some(address) = remote.address().filter(|_| remote.valid()) else { bail!("unsupported peer mapping address") };
+        let at = |port| SocketAddrV4::new(address, port);
+        Ok(match part(&told(local), &told(remote)) {
+            Some(Part::Send { port } | Part::Meet { port }) => Self { targets: vec![at(port)], random: None },
+            Some(Part::Search { named }) => Self {
+                targets: named.iter().flat_map(Window::ports).map(at).chain(search_targets(address)?).collect(),
                 random: Some(RandomRole::Search),
-            }),
-            (Observation::Irregular { .. }, Observation::Observed { .. } | Observation::Stable { .. }) => Ok(Self {
-                targets: vec![remote.target().unwrap()],
-                random: Some(RandomRole::Pool),
-            }),
-            (Observation::Irregular { .. }, _) | (_, Observation::Irregular { .. }) => {
-                bail!("unsupported mapping observations")
-            }
-            _ => {
-                let target = remote.target().unwrap();
-                let alternate =
-                    if let (Observation::Observed { .. } | Observation::Stable { .. }, Observation::Sequential { step, .. }) =
-                        (local, remote)
-                    {
-                        u16::try_from(i32::from(target.port()) + 4 * i32::from(step))
-                            .ok()
-                            .filter(|port| *port >= 1024)
-                            .map(|port| SocketAddrV4::new(*target.ip(), port))
-                    } else {
-                        None
-                    };
-                Ok(Self {
-                    targets: std::iter::once(target).chain(alternate).collect(),
-                    random: None,
-                })
-            }
-        }
+            },
+            Some(Part::Pool { port }) => Self {
+                targets: vec![at(port)],
+                random: Some(RandomRole::Pool {
+                    // A pool whose ports were named is searched while it opens.
+                    ready_after: if matches!(local, Observation::Named { .. }) { usize::from(READY_SOCKETS) } else { RANDOM_PORTS },
+                }),
+            },
+            None => bail!("unsupported mapping observations"),
+        })
     }
 }
 
@@ -468,24 +523,11 @@ fn search_targets(address: Ipv4Addr) -> Result<Vec<SocketAddrV4>> {
 fn stratified_targets(
     address: Ipv4Addr,
     start: u16,
-    mut draw: impl FnMut() -> Result<u16>,
+    draw: impl FnMut() -> Result<u16>,
 ) -> Result<Vec<SocketAddrV4>> {
-    const FIRST_PORT: usize = 1024;
-    const PORT_COUNT: usize = u16::MAX as usize + 1 - FIRST_PORT;
-    const _: () = assert!(RANDOM_TARGETS.is_power_of_two() && RANDOM_TARGETS <= PORT_COUNT);
-    let shift = usize::BITS - RANDOM_TARGETS.ilog2();
-    (0..RANDOM_TARGETS).map(|index| {
-        // Spread strata first; independent offsets avoid locking guesses to a port residue.
-        let stratum = ((index.reverse_bits() >> shift) + usize::from(start)) % RANDOM_TARGETS;
-        let lower = FIRST_PORT + PORT_COUNT * stratum / RANDOM_TARGETS;
-        let width = PORT_COUNT * (stratum + 1) / RANDOM_TARGETS - (lower - FIRST_PORT);
-        let limit = (usize::from(u16::MAX) + 1) / width * width;
-        let offset = loop {
-            let value = usize::from(draw()?);
-            if value < limit { break value % width; }
-        };
-        Ok(SocketAddrV4::new(address, (lower + offset) as u16))
-    }).collect()
+    piik_nat::search::order(RANDOM_TARGETS as u32, start, draw)
+        .map(|port| port.map(|port| SocketAddrV4::new(address, port)))
+        .collect()
 }
 
 struct CheckDiagnostics {
@@ -509,21 +551,21 @@ impl Survey {
         commands: &mpsc::Sender<NativeEvent>,
         incoming: &mut mpsc::Receiver<UdpSignal>,
     ) -> Result<Prepared> {
-        let kind = |observation| match observation {
+        let kind = |observation: &Observation| match observation {
             Observation::Observed { .. } => MappingKind::Observed,
             Observation::Stable { .. } => MappingKind::Stable,
-            Observation::Sequential { .. } => MappingKind::Sequential,
+            Observation::Named { .. } => MappingKind::Named,
             Observation::Irregular { .. } => MappingKind::Irregular,
             Observation::Unknown => unreachable!(),
         };
         rtc_pair(
             self.preparation.pair,
             RtcPairEvent::Mappings {
-                local: kind(self.observation),
-                remote: kind(remote),
+                local: kind(&self.observation),
+                remote: kind(&remote),
             },
         );
-        let plan = ProbePlan::new(self.observation, remote)?;
+        let plan = ProbePlan::new(&self.observation, &remote)?;
         rtc_pair(
             self.preparation.pair,
             RtcPairEvent::Hypotheses {
@@ -568,6 +610,21 @@ impl Survey {
         commands: &mpsc::Sender<NativeEvent>,
         incoming: &mut mpsc::Receiver<UdpSignal>,
     ) -> Result<Prepared> {
+        let ordinary_deadline = plan.random.is_none().then_some(self.preparation.expires);
+        let checks = self.run_checks(plan, commands, incoming);
+        if let Some(deadline) = ordinary_deadline {
+            ensure!(Instant::now() < deadline, "pair preparation retired");
+            return timeout_at(deadline.into(), checks).await?;
+        }
+        checks.await
+    }
+
+    async fn run_checks(
+        self,
+        plan: ProbePlan,
+        commands: &mpsc::Sender<NativeEvent>,
+        incoming: &mut mpsc::Receiver<UdpSignal>,
+    ) -> Result<Prepared> {
         let Survey {
             preparation,
             retained,
@@ -579,7 +636,11 @@ impl Survey {
                 step: PreparationStep::Checks,
             },
         );
-        let is_pool = plan.random == Some(RandomRole::Pool);
+        let ready_after = match plan.random {
+            Some(RandomRole::Pool { ready_after }) => Some(ready_after),
+            _ => None,
+        };
+        let is_pool = ready_after.is_some();
         let is_search = plan.random == Some(RandomRole::Search);
         let mut diagnostics = CheckDiagnostics {
             pair: preparation.pair,
@@ -590,16 +651,17 @@ impl Survey {
         // retirement, including cancellation of this entire future.
         let mut _budget = None;
         // The bound of the phase this preparation is in. A pool has none.
-        let mut deadline = (!is_pool).then_some(preparation.expires);
+        let mut deadline = None;
         if is_pool {
             _budget = Some(reserve_pool(incoming).await?);
         }
         let random = plan.random.is_some();
         let mut selected = (plan.targets.len() == 1).then_some(plan.targets[0]);
         let mut sockets = Vec::new();
+        let retained_socket = retained.is_some();
         if let Some(socket) = retained { sockets.push(socket); }
         else {
-            for _ in 0..if random { RANDOM_PORTS } else { 8 } {
+            for _ in 0..if random { RANDOM_PORTS } else { usize::from(MEET_SOCKETS) } {
                 let socket = UdpSocket::bind((preparation.local, 0)).await
                     .inspect_err(|error| checks.bind_os_error = error.raw_os_error())?;
                 sockets.push(socket);
@@ -616,21 +678,41 @@ impl Survey {
             integrity.add_to(&mut request)?; FINGERPRINT.add_to(&mut request)?;
             requests.push(request);
         }
-        let mut requests_left = if random { RANDOM_REQUEST_BUDGET } else { CHECK_PACKET_BUDGET };
+        // A search sends to each target once and a pool twice from each socket. Toward one port,
+        // every socket has a request for its new mapping, one for each round and one for a check
+        // that reaches it.
+        let mut requests_left = if is_search {
+            plan.targets.len() + RANDOM_TRIGGERED
+        } else if is_pool {
+            2 * sockets.len() + RANDOM_TRIGGERED
+        } else {
+            CHECK_PACKET_BUDGET.max(sockets.len() * (CHECK_ROUNDS as usize + 2))
+        };
+        // New mappings are made one at a time: a pool's toward the one measured tuple before the
+        // peer's guesses, and those of a side that meets its peer on one named port. The survey's
+        // socket has its mapping.
+        let prime_first = match ready_after {
+            Some(ready_after) => ready_after.min(sockets.len()),
+            None if retained_socket => 0,
+            None => sockets.len(),
+        };
+        let mut pacer = if prime_first > 0 { Some(Deadline::new()?) } else { None };
+        let mut next_prime = Instant::now();
+        let mut primed = 0;
+        while primed < prime_first {
+            pacer.as_mut().unwrap().wait(next_prime).await?;
+            // A delayed pacing wake can coincide with the outer timeout.
+            ensure!(random || Instant::now() < preparation.expires, "pair preparation retired");
+            sockets[primed].send_to(&requests[primed].raw, plan.targets[0]).await?;
+            // A late send shifts the next wait, so missed time cannot become a burst.
+            next_prime = Instant::now() + POOL_PRIMING_INTERVAL;
+            primed += 1;
+            checks.pool_primed += usize::from(is_pool);
+            checks.checks_sent += 1;
+            requests_left -= 1;
+        }
+        if primed == sockets.len() { pacer = None; }
         if is_pool {
-            let mut pacer = Deadline::new()?;
-            let mut next_send = Instant::now();
-            // M mappings share one measured remote tuple before its N guesses.
-            for (socket, request) in sockets.iter().zip(&requests) {
-                pacer.wait(next_send).await?;
-                socket.send_to(&request.raw, plan.targets[0]).await?;
-                // A late send shifts the next wait, so missed time cannot become a burst.
-                next_send = Instant::now() + POOL_PRIMING_INTERVAL;
-                checks.pool_primed += 1;
-                checks.checks_sent += 1;
-                requests_left -= 1;
-            }
-            drop(pacer);
             send(commands, preparation.pair, UdpSignal::Ready {}).await?;
             checks.ready_sent = true;
         } else if is_search {
@@ -647,7 +729,7 @@ impl Survey {
         let mut probe = 0;
         let probe_limit = if is_search { plan.targets.len() } else { RANDOM_PORTS };
         let mut replies_left = if random { RANDOM_REPLY_BUDGET } else { CHECK_PACKET_BUDGET };
-        let mut triggered_left = if random { 8 } else { CHECK_PACKET_BUDGET };
+        let mut triggered_left = if random { RANDOM_TRIGGERED } else { CHECK_PACKET_BUDGET };
         let mut outgoing = VecDeque::new();
         // Search retains one peer transaction per planned port until it knows which socket to answer.
         let mut pending_replies = HashMap::new();
@@ -660,9 +742,21 @@ impl Survey {
             Ok::<_, anyhow::Error>(loop {
                 if peer_complete { if let Some(index) = winner { break index; } }
                 let random_probe = random && winner.is_none() && probe < probe_limit && requests_left > 0
-                    && (is_pool || selected.is_none());
+                    && if is_pool { probe < primed } else { selected.is_none() };
                 tokio::select! {
-                    _ = sleep_until((start + Duration::from_millis(round * 100)).into()), if !random && round < 7 && requests_left > 0 => {
+                    // The rest of a pool that said Ready early, at the pace of its first sockets.
+                    waited = async { pacer.as_mut().unwrap().wait(next_prime).await },
+                        if is_pool && primed < sockets.len() && winner.is_none() && requests_left > 0 => {
+                        waited?;
+                        sockets[primed].send_to(&requests[primed].raw, plan.targets[0]).await?;
+                        next_prime = Instant::now() + POOL_PRIMING_INTERVAL;
+                        primed += 1;
+                        checks.pool_primed += 1;
+                        checks.checks_sent += 1;
+                        requests_left -= 1;
+                        if primed == sockets.len() { pacer = None; }
+                    },
+                    _ = sleep_until((start + Duration::from_millis(round * 100)).into()), if !random && round < CHECK_ROUNDS && requests_left > 0 => {
                         let target = selected.unwrap_or(plan.targets[round as usize % plan.targets.len()]);
                         for (index, request) in requests.iter().enumerate().take(requests_left) {
                             outgoing.push_back((index, target, request.raw.clone(), true));
@@ -757,7 +851,8 @@ impl Survey {
             Some(deadline) => timeout_at(deadline.into(), run).await??,
             None => run.await?,
         };
-        ensure!(deadline.is_none_or(|deadline| Instant::now() < deadline), "pair preparation retired");
+        let expires = if random { deadline } else { Some(preparation.expires) };
+        ensure!(expires.is_none_or(|deadline| Instant::now() < deadline), "pair preparation retired");
         drop(reads);
         let socket = sockets.swap_remove(index);
         drop(sockets);
@@ -811,6 +906,8 @@ async fn recv_datagram(socket: &UdpSocket, bytes: &mut [u8]) -> std::io::Result<
 async fn bindings(
     socket: &UdpSocket,
     mut servers: impl Stream<Item = SocketAddrV4> + Unpin,
+    // The destinations asked and when, in the order of their observations.
+    asked: &mut Vec<(SocketAddrV4, Instant)>,
     observations: &mut [Option<SocketAddrV4>; 3],
 ) -> Result<()> {
     let local = socket.local_addr()?;
@@ -858,6 +955,7 @@ async fn bindings(
                 request.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
                 client.handle_write(TaggedMessage { now, message: request })?;
                 clients.push((remote, Some(client)));
+                asked.push((remote, now));
                 servers_done = clients.len() == observations.len();
             },
             _ = async { sleep_until(next_timeout.unwrap().into()).await }, if next_timeout.is_some() => {
@@ -1115,25 +1213,34 @@ mod tests {
     /// Starts a search from `socket`, or a pool without one. The first phase's bound
     /// has passed already: neither role is on that clock.
     fn random_side(pair: Uuid, socket: Option<UdpSocket>, targets: Vec<SocketAddrV4>) -> Result<Side> {
+        let random = Some(if socket.is_some() { RandomRole::Search } else { RandomRole::Pool { ready_after: RANDOM_PORTS } });
+        side(pair, socket, ProbePlan { targets, random }, Instant::now())
+    }
+
+    /// Starts one side's checks from `socket`, or from the sockets its plan opens.
+    fn side(pair: Uuid, socket: Option<UdpSocket>, plan: ProbePlan, expires: Instant) -> Result<Side> {
         let (commands, events) = mpsc::channel(4);
         let (input, mut incoming) = mpsc::channel(4);
-        let random = Some(if socket.is_some() { RandomRole::Search } else { RandomRole::Pool });
         let survey = Survey {
-            preparation: Preparation::new(pair, [81; 32], Ipv4Addr::LOCALHOST, Instant::now())?,
+            preparation: Preparation::new(pair, [81; 32], Ipv4Addr::LOCALHOST, expires)?,
             observation: Observation::Unknown,
             retained: socket,
         };
-        let task = tokio::spawn(async move {
-            survey.check_plan(ProbePlan { targets, random }, &commands, &mut incoming).await
-        });
+        let task = tokio::spawn(async move { survey.check_plan(plan, &commands, &mut incoming).await });
         Ok((task, events, input))
     }
 
     /// Opens a pool toward the socket of its search and returns it at its Ready
     /// with the sources it primed from.
     async fn open_pool(pair: Uuid, search: &UdpSocket) -> Result<(Side, Vec<SocketAddrV4>)> {
+        open_pool_ready_after(pair, search, RANDOM_PORTS).await
+    }
+
+    /// The same for a pool that says Ready when `ready_after` of its sockets made mappings.
+    async fn open_pool_ready_after(pair: Uuid, search: &UdpSocket, ready_after: usize) -> Result<(Side, Vec<SocketAddrV4>)> {
         let SocketAddr::V4(target) = search.local_addr()? else { unreachable!() };
-        let mut pool = random_side(pair, None, vec![target])?;
+        let plan = ProbePlan { targets: vec![target], random: Some(RandomRole::Pool { ready_after }) };
+        let mut pool = side(pair, None, plan, Instant::now())?;
         let mut sources = HashSet::new();
         let mut bytes = [0; 1024];
         loop {
@@ -1661,7 +1768,7 @@ mod tests {
             }
         }
         assert_eq!(summaries, [serde_json::json!({
-            "pair": crate::diagnostics::pair_alias(pair),
+            "pairId": pair, "pair": crate::diagnostics::pair_alias(pair),
             "event": {
                 "stage": "preparation_checks_finished",
                 "pool_opened": 0,
@@ -1673,15 +1780,14 @@ mod tests {
                 "ready_received": false,
             }
         }), serde_json::json!({
-            "pair": crate::diagnostics::pair_alias(pair),
+            "pairId": pair, "pair": crate::diagnostics::pair_alias(pair),
             "event": { "stage": "preparation_finished", "outcome": "superseded" }
         }), serde_json::json!({
-            "pair": crate::diagnostics::pair_alias(interrupted),
+            "pairId": interrupted, "pair": crate::diagnostics::pair_alias(interrupted),
             "event": { "stage": "preparation_finished", "outcome": "superseded" }
         })]);
         assert!(!text.contains(&target.to_string()));
         assert!(!text.contains(&ip.to_string()));
-        assert!(!text.contains(&pair.to_string()));
         Ok(())
     }
 
@@ -2361,6 +2467,22 @@ mod tests {
     }
 
     #[test]
+    fn search_targets_match_the_shared_port_prefix() -> Result<()> {
+        let mut state = 7u64;
+        let mut draw = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u16
+        };
+        let start = draw();
+        let expected = [29691, 61978, 45868, 13587, 37813, 5503, 53896, 21646];
+        let targets = stratified_targets(Ipv4Addr::LOCALHOST, start, || Ok(draw()))?;
+        assert!(targets.iter().take(expected.len()).map(SocketAddrV4::port).eq(expected));
+        Ok(())
+    }
+
+    #[test]
     fn search_reaches_regular_mapping_pools_without_a_fixed_residue() -> Result<()> {
         use sha2::Digest;
         let mut counter = 0u64;
@@ -2386,7 +2508,7 @@ mod tests {
         let irregular = Observation::Irregular {
             address: "203.0.113.2".parse()?,
         };
-        let generated = ProbePlan::new(stable, irregular)?;
+        let generated = ProbePlan::new(&stable, &irregular)?;
         // Every request of the search reaches a different port.
         assert_eq!(generated.targets.len(), RANDOM_TARGETS);
         assert_eq!(
@@ -2409,7 +2531,7 @@ mod tests {
             .windows(2)
             .all(|ports| ports[1] - ports[0] < RANDOM_PORTS));
         assert!(
-            ProbePlan::new(irregular, irregular).is_err(),
+            ProbePlan::new(&irregular, &irregular).is_err(),
             "two irregular mappings cannot select birthday search"
         );
         let pair = Uuid::new_v4();
@@ -2435,7 +2557,7 @@ mod tests {
             .check_plan(
                 ProbePlan {
                     targets: vec![easy_address],
-                    random: Some(RandomRole::Pool),
+                    random: Some(RandomRole::Pool { ready_after: RANDOM_PORTS }),
                 },
                 &hard_commands,
                 &mut hard_input,
@@ -2504,7 +2626,7 @@ mod tests {
         let mut third = Box::pin(third.check_plan(
             ProbePlan {
                 targets: vec![quiet_address],
-                random: Some(RandomRole::Pool),
+                random: Some(RandomRole::Pool { ready_after: RANDOM_PORTS }),
             },
             &third_commands,
             &mut third_input,
@@ -2717,10 +2839,12 @@ mod tests {
             }
         });
         let started = Instant::now();
-        let (_, observation, retained) = observe(Uuid::new_v4(),
-            destinations, started + Duration::from_secs(5)).await?;
-        assert!(matches!(observation, Observation::Sequential { port: 42004, step: 2, .. }));
-        assert!(retained.is_none());
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let (mut asked, mut observations) = (Vec::new(), [None; 3]);
+        tokio::pin!(destinations);
+        tokio::time::timeout(Duration::from_secs(5), bindings(&socket, destinations, &mut asked, &mut observations)).await??;
+        assert_eq!(asked.iter().map(|(destination, _)| *destination).collect::<Vec<_>>(), addresses);
+        assert_eq!(observations.map(|seen| seen.map(|seen| seen.port())), [Some(42000), Some(42002), Some(42004)]);
         let first = seen_sources.recv().await.context("first observation source")?;
         for _ in 0..2 { assert_eq!(seen_sources.recv().await, Some(first)); }
         while let Some(result) = servers.join_next().await { result??; }
@@ -2729,17 +2853,38 @@ mod tests {
     }
 
     #[test]
-    fn measured_target_selects_the_complementary_random_roles() -> Result<()> {
+    fn what_each_side_observed_selects_the_complementary_parts() -> Result<()> {
         let public = Ipv4Addr::new(203, 0, 113, 5);
+        let other = Ipv4Addr::new(198, 51, 100, 2);
         let observed = Observation::Observed { address: public, port: 42000 };
-        let irregular = Observation::Irregular { address: Ipv4Addr::new(198, 51, 100, 2) };
-        let search = ProbePlan::new(observed, irregular)?;
+        let irregular = Observation::Irregular { address: other };
+        let named = Observation::Named {
+            address: other,
+            windows: vec![UdpWindow { first: 43000, step: 2, count: 3 }, UdpWindow { first: 51000, step: -1, count: 2 }],
+            meet: 43010,
+        };
+        let search = ProbePlan::new(&observed, &irregular)?;
         assert!(matches!(search.random, Some(RandomRole::Search)));
         assert_eq!(search.targets.len(), RANDOM_TARGETS);
-        let pool = ProbePlan::new(irregular, observed)?;
-        assert!(matches!(pool.random, Some(RandomRole::Pool)));
-        assert_eq!(pool.targets, [SocketAddrV4::new(public, 42000)]);
-        assert!(ProbePlan::new(irregular, irregular).is_err());
+        // Named ports are searched before the range, in the order they were named.
+        let search = ProbePlan::new(&observed, &named)?;
+        assert!(matches!(search.random, Some(RandomRole::Search)));
+        assert_eq!(search.targets.len(), 5 + RANDOM_TARGETS);
+        assert_eq!(search.targets[..5], [43000, 43002, 43004, 51000, 50999].map(|port| SocketAddrV4::new(other, port)));
+        // A pool whose ports were named is searched while it opens.
+        for (local, ready_after) in [(&irregular, RANDOM_PORTS), (&named, usize::from(READY_SOCKETS))] {
+            let pool = ProbePlan::new(local, &observed)?;
+            assert!(matches!(pool.random, Some(RandomRole::Pool { ready_after: after }) if after == ready_after));
+            assert_eq!(pool.targets, [SocketAddrV4::new(public, 42000)]);
+        }
+        // Two sides that named their ports send to the one port the other gave.
+        let meet = ProbePlan::new(&named, &named)?;
+        assert!(meet.random.is_none());
+        assert_eq!(meet.targets, [SocketAddrV4::new(other, 43010)]);
+        // A side that named nothing can only be searched for from one port.
+        for (local, remote) in [(&irregular, &irregular), (&irregular, &named), (&named, &irregular)] {
+            assert!(ProbePlan::new(local, remote).is_err());
+        }
         Ok(())
     }
 
@@ -2810,15 +2955,9 @@ mod tests {
             while let Some(result) = responders.join_next().await { assert_eq!(result??, client); }
             drop(socket);
             std::net::UdpSocket::bind(client)?;
-            let sequential = Observation::Sequential { address: public, port: 43000, step: 2 };
-            for (local, remote) in [(observation, observation), (sequential, observation)] {
-                let plan = ProbePlan::new(local, remote)?;
-                assert_eq!(plan.targets, [remote.target().unwrap()]);
-                assert!(plan.random.is_none());
-            }
-            let plan = ProbePlan::new(observation, sequential)?;
+            let plan = ProbePlan::new(&observation, &observation)?;
+            assert_eq!(plan.targets, [observation.target().unwrap()]);
             assert!(plan.random.is_none());
-            assert_eq!(plan.targets, [SocketAddrV4::new(public, 43008), SocketAddrV4::new(public, 43016)]);
         }
         Ok(())
     }
@@ -2891,9 +3030,26 @@ mod tests {
         let destinations = [3478, 3479].map(|port| SocketAddrV4::new(Ipv4Addr::BROADCAST, port));
         let mut observations = [None; 3];
         tokio::time::timeout(Duration::from_secs(1), bindings(
-            &socket, stream::iter(destinations), &mut observations,
+            &socket, stream::iter(destinations), &mut Vec::new(), &mut observations,
         )).await??;
         assert_eq!(observations, [None; 3]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn expired_meet_does_not_prime_its_sockets() -> Result<()> {
+        let peer = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(target) = peer.local_addr()? else { unreachable!() };
+        let (commands, _events) = mpsc::channel(2);
+        let (_input, mut incoming) = mpsc::channel(2);
+        let survey = Survey {
+            preparation: Preparation::new(Uuid::new_v4(), [1; 32], Ipv4Addr::LOCALHOST, Instant::now())?,
+            observation: Observation::Irregular { address: Ipv4Addr::LOCALHOST },
+            retained: None,
+        };
+        assert!(survey.check_target(target, &commands, &mut incoming).await.is_err());
+        let err = peer.into_std()?.recv_from(&mut [0; 1024]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
         Ok(())
     }
 
@@ -2937,8 +3093,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn partial_dns_results_reach_peer_exchange_and_late_dns_can_change_classification() -> Result<()> {
-        for (ready, third_is_late, buffered) in [(1, false, false), (2, false, false), (2, true, false), (2, true, true)] {
+    async fn partial_dns_results_reach_peer_exchange_without_waiting_for_late_dns() -> Result<()> {
+        for (ready, third_is_late) in [(1, false), (2, false), (2, true)] {
             let mut addresses = Vec::new();
             let mut responders = tokio::task::JoinSet::new();
             for index in 0..3 {
@@ -2968,15 +3124,7 @@ mod tests {
             let (commands, mut events) = mpsc::channel(1);
             let (answers, mut incoming) = mpsc::channel(1);
             let deadline = Instant::now() + Duration::from_secs(5);
-            let exchange = async {
-                if buffered {
-                    // Model the previous scheduling by waiting for DNS before starting the survey.
-                    let addresses = destinations.collect::<Vec<_>>().await;
-                    exchange_observations(pair, true, stream::iter(addresses), &commands, &mut incoming, deadline).await
-                } else {
-                    exchange_observations(pair, true, destinations, &commands, &mut incoming, deadline).await
-                }
-            };
+            let exchange = exchange_observations(pair, true, destinations, &commands, &mut incoming, deadline);
             let answer = async {
                 let Some(NativeEvent::Command(Command::Signal { pair_id, payload })) = events.recv().await else {
                     bail!("expected preparation offer");
@@ -2985,19 +3133,16 @@ mod tests {
                 let Some(UdpSignal::Offer { observation, .. }) = payload.udp else {
                     bail!("expected observation in offer");
                 };
-                match (third_is_late, buffered, observation) {
-                    (false, false, Observation::Observed { port: 42000, .. })
-                    | (true, false, Observation::Irregular { .. })
-                    | (true, true, Observation::Sequential { port: 42004, step: 2, .. }) => {}
+                match (third_is_late, &observation) {
+                    (false, Observation::Observed { port: 42000, .. }) | (true, Observation::Irregular { .. }) => {}
                     _ => panic!("unexpected observation for the DNS timing: {observation:?}"),
                 }
                 answers.send(UdpSignal::Answer { observation }).await?;
                 Ok(())
             };
             let ((survey, _), ()) = timeout_at(deadline.into(), async { tokio::try_join!(exchange, answer) }).await??;
-            let expected_replies = if buffered { 3 } else { ready };
             let client = responders.join_next().await.context("missing STUN response")???;
-            for _ in 1..expected_replies {
+            for _ in 1..ready {
                 assert_eq!(responders.join_next().await.context("missing STUN response")???, client);
             }
             responders.shutdown().await;
@@ -3011,38 +3156,162 @@ mod tests {
         Ok(())
     }
 
+    /// Three destinations at three addresses, reached through a NAT of one kind: every request is
+    /// answered with the port that NAT gave the asking socket toward the destination. `port` is
+    /// given the destination and how many mappings were made before this one, in all and toward
+    /// that destination.
+    async fn behind_nat(port: fn(usize, usize, usize) -> u16, mapped_ip: fn(u16) -> Ipv4Addr) -> Result<(Vec<SocketAddrV4>, tokio::task::JoinSet<Result<()>>)> {
+        let made = Arc::new(std::sync::Mutex::new((HashMap::new(), [0; 3])));
+        let mut addresses = Vec::new();
+        let mut destinations = tokio::task::JoinSet::new();
+        for destination in 0..3 {
+            let socket = UdpSocket::bind((Ipv4Addr::new(127, 0, 0, 1 + destination as u8), 0)).await?;
+            let SocketAddr::V4(address) = socket.local_addr()? else { unreachable!() };
+            addresses.push(address);
+            let made = made.clone();
+            destinations.spawn(async move {
+                let mut bytes = [0; 1024];
+                loop {
+                    let (n, asking) = recv_datagram(&socket, &mut bytes).await?;
+                    let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
+                    request.decode()?;
+                    let mapped = {
+                        let mut made = made.lock().unwrap();
+                        let (all, toward) = (made.0.len(), made.1[destination]);
+                        match made.0.get(&(asking, destination)) {
+                            Some(mapped) => *mapped,
+                            None => {
+                                made.0.insert((asking, destination), port(destination, all, toward));
+                                made.1[destination] += 1;
+                                port(destination, all, toward)
+                            }
+                        }
+                    };
+                    let mut response = Message::new();
+                    response.build(&[Box::new(BINDING_SUCCESS), Box::new(request.transaction_id),
+                        Box::new(XorMappedAddress { ip: mapped_ip(mapped).into(), port: mapped })])?;
+                    socket.send_to(&response.raw, asking).await?;
+                }
+            });
+        }
+        Ok((addresses, destinations))
+    }
+
     #[tokio::test]
-    async fn mapping_surveys_keep_stable_sequential_and_irregular_observations_distinct(
-    ) -> Result<()> {
-        for (name, ports) in [
-            ("increasing", [42000u16, 42002, 42004]),
-            ("decreasing", [42004, 42002, 42000]),
-            ("irregular", [42000, 42003, 42004]),
-            ("stable", [42000, 42000, 42000]),
-        ] {
-            let mut addresses = Vec::new();
-            let mut tasks = Vec::new();
-            for port in ports {
-                let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-                let SocketAddr::V4(address) = socket.local_addr()? else {
-                    unreachable!()
-                };
-                addresses.push(address);
-                tasks.push(tokio::spawn(reply_with_mapping(socket, port)));
-            }
+    async fn mapping_surveys_keep_stable_named_and_irregular_observations_distinct() -> Result<()> {
+        let kinds: [(&str, fn(usize, usize, usize) -> u16); 5] = [
+            ("one port", |_, _, _| 42000),
+            ("one counter", |_, all, _| 42000 + 2 * all as u16),
+            ("one counter, counting down", |_, all, _| 42000 - 2 * all as u16),
+            ("a counter for each destination", |destination, _, toward| 42000 + 5000 * destination as u16 + toward as u16),
+            ("draws", |_, all, _| 1024 + (all * 40503 % 64000) as u16),
+        ];
+        for (name, port) in kinds {
+            let (addresses, _destinations) = behind_nat(port, |_| Ipv4Addr::new(203, 0, 113, 5)).await?;
             let (_, observation, retained) = observe(Uuid::new_v4(), stream::iter(addresses),
                 Instant::now() + Duration::from_secs(3)).await?;
-            match (name, observation) {
-                ("increasing", Observation::Sequential { step: 2, .. })
-                | ("decreasing", Observation::Sequential { step: -2, .. })
-                | ("stable", Observation::Stable { .. })
-                | ("irregular", Observation::Irregular { .. }) => {}
-                _ => panic!("observation changed meaning"),
+            // The survey's sockets made 24 mappings: the next takes the 25th port of a counter,
+            // and the sockets opened toward a peer take that port and the ones after it.
+            let next = |step: i32| (42000 + step * 24) as u16;
+            let reach = |step: i32| (42000 + step * (24 + i32::from(MEET_SOCKETS) - 1)) as u16;
+            match (name, &observation, told(&observation)) {
+                ("one port", Observation::Stable { port: 42000, .. }, _) => {}
+                ("one counter", _, Told::Named { windows, meet }) => {
+                    assert!(windows.iter().any(|window| window.holds(next(2))), "{windows:?}");
+                    assert!((next(2)..=reach(2)).contains(&meet), "{meet}");
+                }
+                ("one counter, counting down", _, Told::Named { windows, meet }) => {
+                    assert!(windows.iter().any(|window| window.holds(next(-2))), "{windows:?}");
+                    assert!((reach(-2)..=next(-2)).contains(&meet), "{meet}");
+                }
+                ("a counter for each destination" | "draws", Observation::Irregular { .. }, _) => {}
+                _ => panic!("{name}: {observation:?}"),
             }
-            assert_eq!(retained.is_some(), name == "stable");
-            for task in tasks {
-                task.await??;
+            assert_eq!(retained.is_some(), name == "one port");
+        }
+        // All three first-socket mappings agree on the address; only the wider survey sees the change.
+        let (addresses, _destinations) = behind_nat(
+            |_, all, _| 42000 + all as u16,
+            |port| Ipv4Addr::new(203, 0, 113, if port < 42003 { 5 } else { 6 }),
+        ).await?;
+        let result = observe(Uuid::new_v4(), stream::iter(addresses), Instant::now() + Duration::from_secs(3)).await;
+        assert_eq!(result.err().expect("mixed addresses must end preparation").to_string(), "mapping addresses differ");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_pool_that_named_its_ports_is_ready_after_its_first_sockets_and_opens_the_rest() -> Result<()> {
+        let _alone = BUDGETS.lock().await;
+        // Searched at once among the ports it named, it is found before it has opened many more.
+        let pair = Uuid::new_v4();
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let (pool, first) = open_pool_ready_after(pair, &socket, usize::from(READY_SOCKETS)).await?;
+        ensure!((1..=usize::from(READY_SOCKETS)).contains(&first.len()), "{} sockets before Ready", first.len());
+        let search = random_side(pair, Some(socket), first)?;
+        search.2.send(UdpSignal::Ready {}).await?;
+        let [pool, _] = complete(pool, search).await?;
+        assert!(pool.checks.pool_primed < RANDOM_PORTS / 2, "{} sockets made mappings", pool.checks.pool_primed);
+
+        // Not searched yet, it goes on opening, and a socket opened after Ready can be the one found.
+        let pair = Uuid::new_v4();
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let (pool, first) = open_pool_ready_after(pair, &socket, usize::from(READY_SOCKETS)).await?;
+        let mut later = Vec::new();
+        let mut bytes = [0; 1024];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while later.len() < 2 {
+                let (_, SocketAddr::V4(source)) = socket.recv_from(&mut bytes).await? else { unreachable!() };
+                if !first.contains(&source) && !later.contains(&source) { later.push(source); }
             }
+            Ok::<_, std::io::Error>(())
+        }).await.context("the pool opened nothing after Ready")??;
+        let search = random_side(pair, Some(socket), later.clone())?;
+        search.2.send(UdpSignal::Ready {}).await?;
+        let [pool, search] = complete(pool, search).await?;
+        assert!(pool.checks.pool_primed > usize::from(READY_SOCKETS));
+        assert!(later.contains(&search.commit()?.1));
+        drop(pool);
+        assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_side_meeting_on_one_port_makes_its_mappings_one_at_a_time_and_adopts_the_answered_socket() -> Result<()> {
+        let peer = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(target) = peer.local_addr()? else { unreachable!() };
+        let plan = ProbePlan { targets: vec![target], random: None };
+        let (task, mut events, input) = side(Uuid::new_v4(), None, plan, Instant::now() + PHASE_BOUND)?;
+        let started = Instant::now();
+        let mut sources = Vec::new();
+        let mut bytes = [0; 1024];
+        // Every socket's first request is its new mapping. The last socket's is answered.
+        let (answered, request) = loop {
+            let (n, SocketAddr::V4(source)) = peer.recv_from(&mut bytes).await? else { unreachable!() };
+            ensure!(!sources.contains(&source), "a socket sent again before every mapping was made");
+            sources.push(source);
+            if sources.len() == usize::from(MEET_SOCKETS) { break (source, bytes[..n].to_vec()); }
+        };
+        ensure!(started.elapsed() >= POOL_PRIMING_INTERVAL * (u32::from(MEET_SOCKETS) - 1), "the mappings were made in a burst");
+        let mut request = Message { raw: request, ..Default::default() };
+        request.decode()?;
+        let provider = rtc_crypto::default_provider()?;
+        let integrity = MessageIntegrity::new_short_term_integrity_with_provider("51".repeat(32), provider.crypto());
+        let mut response = Message::new();
+        response.build(&[Box::new(BINDING_SUCCESS), Box::new(request.transaction_id)])?;
+        integrity.add_to(&mut response)?;
+        peer.send_to(&response.raw, answered).await?;
+        ensure!(matches!(udp(events.recv().await), Some(UdpSignal::Complete)), "the answered socket did not complete");
+        input.send(UdpSignal::Complete).await?;
+        let prepared = task.await??;
+        // Every socket sent in each round until the answer, and no more than its share.
+        let mut sent = sources.len();
+        while peer.try_recv_from(&mut bytes).is_ok() { sent += 1; }
+        assert!(sent <= sources.len() * (CHECK_ROUNDS as usize + 2), "{sent} requests");
+        let (socket, remote) = prepared.commit()?;
+        assert_eq!((socket.local_addr()?, remote), (SocketAddr::V4(answered), target));
+        // The other sockets are released.
+        for source in sources {
+            if source != answered { UdpSocket::bind(source).await?; }
         }
         Ok(())
     }

@@ -1024,6 +1024,12 @@ test("unsupported peer signals preserve the socket and its pending command throu
     const request = socket.sent.at(-1)!;
     const signal = (payload: unknown) => socket.receive({ type: "signal", pairId: "pair", requestId: request.requestId, payload });
     const delivered = vi.spyOn(ChannelMedia.prototype, "signal");
+    const named = { kind: "named", address: "203.0.113.5", windows: [{ first: 42000, step: 2, count: 8 }], meet: 42004 };
+    const nativeOnly = [
+      { udp: { type: "offer", secret: Array(32).fill(7), observation: named } },
+      { udp: { type: "answer", observation: named } },
+    ];
+    for (const payload of nativeOnly) signal(payload);
     signal({ udp: { type: "ready" } });
     signal({ udp: null });
     signal({ udp: { type: "future", futureNativeField: true }, extension: 1 });
@@ -1045,6 +1051,14 @@ test("unsupported peer signals preserve the socket and its pending command throu
     signal({ exchangeId, description: { type: "offer", sdp: "test offer" }, candidate: hint });
     await vi.waitFor(() => expect(pc.addIceCandidate).toHaveBeenCalledTimes(1));
     expect(pc.addIceCandidate).toHaveBeenCalledWith({ candidate: "ordinary" });
+    expect(pc.remoteDescription?.sdp).toBe("test offer");
+    delivered.mockClear();
+    for (const payload of nativeOnly) signal(payload);
+    await Promise.resolve();
+    expect(delivered).not.toHaveBeenCalled();
+    expect(socket.readyState).toBe(ChannelSocket.OPEN);
+    expect(session.getSnapshot().connection).toBe("connected");
+    expect(session.getSnapshot().error).toBeNull();
     expect(pc.remoteDescription?.sdp).toBe("test offer");
     expect(pc.close).not.toHaveBeenCalled();
     expect(settled).toBe(false);

@@ -268,11 +268,37 @@ mod tests {
     #[test]
     fn interrupted_session_survives_restart_and_clean_shutdown() -> anyhow::Result<()> {
         const PROFILE: &str = "PIIK_TEST_INTERRUPTED_SESSION_CHILD_PROFILE";
+        const STAGE: &str = "PIIK_TEST_INTERRUPTED_SESSION_STAGE";
         if let Some(directory) = std::env::var_os(PROFILE) {
             let directory = PathBuf::from(directory);
+            let records = directory.join("diagnostics");
+            if std::env::var(STAGE)?.as_str() == "restart" {
+                let session = Session::start(&directory)?;
+                let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+                let report = runtime.block_on(super::super::diagnostics::export_to_directory(
+                    records.clone(),
+                ))?;
+                let mut zip = zip::ZipArchive::new(fs::File::open(report)?)?;
+                let mut bytes = Vec::new();
+                zip.by_name("previous-session.json")?
+                    .read_to_end(&mut bytes)?;
+                assert!(!String::from_utf8_lossy(&bytes).contains("child-secret-938"));
+                assert!(String::from_utf8_lossy(&bytes).contains("synthetic read failed errno=5"));
+                let record: serde_json::Value = serde_json::from_slice(&bytes)?;
+                assert_eq!(record["outcome"], "unconfirmed_exit");
+                let events = record["events"].as_array().unwrap();
+                assert_eq!(events.len(), 128);
+                assert_eq!(events[126]["detail"]["reason"], "webview_process_exited");
+                assert_eq!(events[127]["detail"]["component"], "piik.capture");
+                session.finish("clean");
+                let session = Session::start(&directory)?;
+                assert_eq!(previous(&records)?, Some(bytes));
+                session.finish("clean");
+                assert!(!records.join(CURRENT).exists());
+                return Ok(());
+            }
             diagnostics::install()?;
             let _session = Session::start(&directory)?;
-            let records = directory.join("diagnostics");
             let blocked = records.join("current-session.tmp");
             fs::create_dir(&blocked)?;
             for _ in 0..150 {
@@ -298,34 +324,14 @@ mod tests {
             anyhow::bail!("session events were never checkpointed");
         }
 
+        // Each half is a process of its own. A clean session that recorded a failure keeps its
+        // record, and this binary's other tests record failures in the recorder they share.
         let directory = tempfile::tempdir()?;
-        let status = std::process::Command::new(std::env::current_exe()?)
+        let stage = |stage: &str| std::process::Command::new(std::env::current_exe()?)
             .args(["--exact", "app::session_history::tests::interrupted_session_survives_restart_and_clean_shutdown"])
-            .env(PROFILE, directory.path()).status()?;
-        assert_eq!(status.code(), Some(43));
-        let session = Session::start(directory.path())?;
-        let records = directory.path().join("diagnostics");
-        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
-        let report = runtime.block_on(super::super::diagnostics::export_to_directory(
-            records.clone(),
-        ))?;
-        let mut zip = zip::ZipArchive::new(fs::File::open(report)?)?;
-        let mut bytes = Vec::new();
-        zip.by_name("previous-session.json")?
-            .read_to_end(&mut bytes)?;
-        assert!(!String::from_utf8_lossy(&bytes).contains("child-secret-938"));
-        assert!(String::from_utf8_lossy(&bytes).contains("synthetic read failed errno=5"));
-        let record: serde_json::Value = serde_json::from_slice(&bytes)?;
-        assert_eq!(record["outcome"], "unconfirmed_exit");
-        let events = record["events"].as_array().unwrap();
-        assert_eq!(events.len(), 128);
-        assert_eq!(events[126]["detail"]["reason"], "webview_process_exited");
-        assert_eq!(events[127]["detail"]["component"], "piik.capture");
-        session.finish("clean");
-        let session = Session::start(directory.path())?;
-        assert_eq!(previous(&records)?, Some(bytes));
-        session.finish("clean");
-        assert!(!records.join(CURRENT).exists());
+            .env(PROFILE, directory.path()).env(STAGE, stage).status();
+        assert_eq!(stage("interrupt")?.code(), Some(43));
+        assert!(stage("restart")?.success());
         Ok(())
     }
 }

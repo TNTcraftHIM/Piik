@@ -792,7 +792,7 @@ observations in original send order supplies the batch. Discovery uses existing
 sockets and probes. Native emission and Browser admission require the current
 ICE generation and end at the first ICE connection. The SDK continues
 processing ordinary and IPv6 candidates. Fixed Server listeners and coordinated
-Native preparation omit predictions, and Native receivers ignore them. The
+Native preparation omit these Browser hypotheses, and Native receivers ignore them. The
 16-target budget applies to signaled hypotheses.
 
 Coordinated UDP preparation starts beside ordinary ICE on one authorized physical
@@ -802,12 +802,20 @@ destination starts the observation window. Up to three destinations use the
 same socket, with samples ordered by the original sends. A target-specific send
 failure preserves other replies. One reply or equal partial replies retain the
 socket and an unclassified measured endpoint. Two differing ports on one mapped
-IP qualify for the irregular role. Sequential prediction requires three complete
-observations. Conflicting public addresses end preparation.
+IP trigger a wider survey across additional sockets and the destinations that
+answered. The pure [mapping model](../../prototype/nat/src/mapping.rs) reads these
+samples; [the plan](../../prototype/nat/src/plan.rs) tests predictions against
+held-out observer addresses before naming port windows and a meeting port.
+Insufficient predictive evidence stays irregular. Conflicting public addresses
+end preparation. These observations guide attempts; they do not establish
+filtering behavior or reachability.
 
-An irregular side can pool toward a peer's retained stable or unclassified
-endpoint. Other named endpoints use the target check and the sequential peer's
-bounded alternate. The Offer owns the shared secret. The responder publishes its
+The same plan selects each side's work: retained endpoints send to each other;
+a retained endpoint searches a varying peer's named windows first, then the
+stratified range, while that peer opens a pool toward the retained tuple.
+Two peers with named ports open sockets toward each other's meeting port.
+Unsupported combinations leave ordinary ICE and route fallback in charge.
+The Offer owns the shared secret. The responder publishes its
 observations in the Answer. After authenticated mutual completion, the
 Runtime admits the socket, reader and candidates together before polling the
 original RTC. The pair retains its ICE credentials, DTLS certificate and logical
@@ -824,15 +832,14 @@ their grants remain current. Room media operations own their delivery deadlines.
 An ordinary connection ends preparation when the SDK confirms send consent on
 its current ICE generation's nominated UDP path and both candidates are host or
 server-reflexive. Otherwise preparation follows its own outcome and pair lifetime.
-When the local survey is stable and the remote survey is sequential, the retained
-socket alternates between two predicted targets, `last + 4*step` and
-`last + 8*step`. Authenticated traffic fixes one
-target before replies; both peers complete within the preparation's shared limits.
-One retained endpoint and one irregular observation can use random-port preparation.
-The irregular side primes a socket pool toward the retained tuple; the search
-spreads its checks across the authorized peer's port range in stratified order.
+Named predictions are hints, not proof of a usable path. Authenticated checks,
+RTC nomination and delivered media remain the success criteria. Prediction,
+random-source or preparation errors retain the ordinary fallback path.
+The [shared search order](../../prototype/nat/src/search.rs) spreads checks across
+the authorized peer's port range with an independent uniform draw per stratum.
 The pool waits for process socket capacity before allocation and signals Ready
-after priming. The active search clock starts when the search receives Ready.
+after priming; a named pool can signal after its initial sockets and continue
+opening the remainder. The active search clock starts when the search receives Ready.
 Queue waiting and the pool's socket ownership follow the pair and its
 counterpart's outcome.
 An unfinished pool can learn a new peer address from a Binding request
@@ -843,8 +850,10 @@ target. Ordinary checks remain eligible until a path wins. This uses the
 mutual completion and current-instance admission still govern RTC adoption.
 Session resume retires old preparations before applying the new Welcome.
 The Driver delivers terminal notices after releasing the task's resources.
-The [implementation](../../prototype/channel-native/src/peer/preparation.rs) owns
-current budgets and pacing; the
+The [Native implementation](../../prototype/channel-native/src/peer/preparation.rs)
+executes the shared plan and owns socket resources, authentication, pacing,
+deadlines and admission to the original RTC. The model and search constants
+belong to `prototype/nat`; the
 [matched control](./nat-traversal.md#random-mapping-collision-control) owns the
 coverage measurements. Their resource and timing basis remains
 [active work](../todo.md#active-work).

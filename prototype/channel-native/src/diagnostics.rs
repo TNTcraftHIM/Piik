@@ -115,7 +115,7 @@ pub(crate) enum PreparationStep {
 pub(crate) enum MappingKind {
     Observed,
     Stable,
-    Sequential,
+    Named,
     Irregular,
 }
 #[derive(Clone, Copy, Serialize)]
@@ -912,7 +912,7 @@ mod tests {
             pair,
             RtcPairEvent::Mappings {
                 local: MappingKind::Observed,
-                remote: MappingKind::Sequential,
+                remote: MappingKind::Named,
             },
         );
         rtc_pair(pair, RtcPairEvent::IceConnected);
@@ -946,7 +946,7 @@ mod tests {
         assert_eq!(
             mine["facts"],
             serde_json::json!([
-                {"stage":"mappings","local":"observed","remote":"sequential"},
+                {"stage":"mappings","local":"observed","remote":"named"},
                 {"stage":"ice_connected"},
             ])
         );
