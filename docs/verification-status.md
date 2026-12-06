@@ -164,8 +164,11 @@ a cancelled file transfer and another continuing download. Both export modes
 retained their activity relationships and outcomes; actual network addresses
 appeared only when requested, and seeded credentials and content were excluded.
 Process-restart controls retained recorded failure causes and the existing
-WebView-exit fact in the previous-session export. Matching Android report
-acceptance remains in [TODO](./todo.md#now).
+WebView-exit fact in the previous-session export. A matching API 35 x86_64
+Android App exported both report modes during actual MediaProjection capture.
+Its model, OS and API matched the device; capture identity joined the MediaCodec
+provider, actual format, first keyframe and local decoding. These emulator
+results do not settle the [Xiaomi field report](./todo.md#now).
 
 ### Windows And Android
 
