@@ -77,7 +77,11 @@ export const playbackOutput = {
           changed.push(output);
         }
         for (const output of changed) output.applied();
-        deviceMissing = deviceMissing && selected === id;
+        if (deviceMissing && selected === id && devices) {
+          // Reapplying the same sink ID may resolve without checking the device.
+          const available = await devices.enumerateDevices();
+          deviceMissing = !available.some(device => device.kind === "audiooutput" && device.deviceId === id);
+        } else if (selected !== id) deviceMissing = false;
         selected = id;
         changeFailed = false;
       } catch (error) {

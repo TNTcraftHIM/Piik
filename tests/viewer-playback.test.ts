@@ -80,7 +80,7 @@ describe("Playback audio controls", () => {
     const render = (hidden: boolean) => renderToStaticMarkup(createElement(ChannelStage, {
       companion: "none", theaterMode: [false, vi.fn()], sources: [{ ...source, hidden }], focusedId: null, canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
     }));
     expect(render(false)).toContain('id="share-settings"');
     const background = render(true);
@@ -99,7 +99,7 @@ describe("Playback audio controls", () => {
     const render = (sound = sourceAudio) => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
       sources: [{ ...source, sourceAudio: sound }], focusedId: null, canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
     }));
     const html = render();
     expect(html).toContain('aria-label="Own screen的分享控制"');
@@ -194,7 +194,7 @@ describe("Local source playback", () => {
     setCopy({ lang: "en" });
     const stream = { id: "same-machine", getAudioTracks: () => [{ readyState: "live" }] } as unknown as MediaStream;
     const html = renderToStaticMarkup(createElement(ChannelVideo, {
-      stream, owned: false, localSource: true, label: "Local source", theaterMode: false, onToggleTheater: vi.fn(),
+      stream, owned: false, localSource: true, label: "Local source", onPlaybackSettings: vi.fn(), theaterMode: false, onToggleTheater: vi.fn(),
     }));
     expect(html).toContain("<video");
     expect(html).not.toContain('class="c3-mini-volume"');
@@ -203,7 +203,7 @@ describe("Local source playback", () => {
       title: null, owned: false, localSource: true, audience: [], subscribed: true, paused: false, stream };
     const props: ChannelStageProps = { companion: "none", theaterMode: [false, vi.fn()], sources: [source], focusedId: null, canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
     const local = renderToStaticMarkup(createElement(ChannelStage, props));
     expect(local).toContain('aria-label="Shared screen / Me / Room / Local preview"');
     expect(local).toContain('aria-label="Stop watching Shared screen"');
@@ -224,7 +224,7 @@ describe("Screen delivery result", () => {
       subscribed: true, paused: false, deliveryFailed: true };
     const props: ChannelStageProps = { companion: "none", theaterMode: [false, vi.fn()], sources: [source], focusedId: null, canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
     const failed = renderToStaticMarkup(createElement(ChannelStage, props));
     expect(failed).toContain("Picture delivery failed. Retrying.");
     expect(failed).toContain('aria-label="Picture help"');
@@ -273,7 +273,7 @@ describe("Picture surface between flows", () => {
   const render = (patch: Partial<ChannelStageProps["sources"][number]>) => renderToStaticMarkup(createElement(ChannelStage, {
     companion: "none", theaterMode: [false, vi.fn()], sources: [{ ...source, ...patch } as ChannelStageProps["sources"][number]], focusedId: null, canSubscribe: true,
     onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onRetryPicture: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-    onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
+    onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
   }));
 
   it("keeps the surface and its candidate while no flow is selected", () => {
@@ -326,18 +326,18 @@ describe("Picture surface between flows", () => {
     const html = renderToStaticMarkup(createElement(ChannelStage, {
       companion: "none", theaterMode: [false, vi.fn()], sources: [source, other] as ChannelStageProps["sources"], focusedId: "other", canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onRetryPicture: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
     }));
     expect(html).toContain(en["screen.connectingPicture"]);
     expect(html).toContain(comicOf("connecting-p2p"));
   });
 });
 
-it("defers buffering controls until playback settings opens", () => {
+it("keeps the global buffer editor out of an individual player's initial controls", () => {
   setCopy({ lang: "en" });
   const stream = { id: "buffer-ui", getAudioTracks: () => [] } as unknown as MediaStream;
   const props = { stream, owned: false, localSource: false, label: "Screen", theaterMode: false, onToggleTheater: vi.fn(),
-    buffering: { target: 725, status: "unsupported" as const, onChange: vi.fn() } };
+    onPlaybackSettings: vi.fn() };
   const remote = renderToStaticMarkup(createElement(ChannelVideo, props));
   expect(remote).toContain('aria-label="Playback settings"');
   expect(remote).not.toContain('aria-label="Playback buffering"');

@@ -1,64 +1,24 @@
-import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
+import { useCallback, useId } from "react";
 import { MicrophoneSettings } from "../../components/living/MicrophoneSettings";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { WrappingSegmentedControl } from "../../components/living/WrappingSegmentedControl";
 import { supportsStrongerSuppression } from "../../media/microphone-input";
 import { dbfsFromLevel, microphoneModes, VOICE_ACTIVATION_RANGE_DBFS, type MicrophoneMode } from "../../media/voice-gate";
-import { Btn, SwitchItem } from "../../components/living/primitives";
+import { SwitchItem } from "../../components/living/primitives";
 import { useVoiceLevels } from "../../room-voice/use-voice-levels";
 import { useCopy } from "../../ui/copy";
-import { SurfaceDocument, useSurfaceDocument } from "../../ui/panel-window";
 import type { ChannelController } from "../types";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import { voiceShortcutLabel, type VoiceShortcutBinding } from "../voice-shortcut-binding";
 import { ChannelVoiceShortcutSettings } from "./ChannelVoiceShortcutSettings";
-import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
-import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
+import type { SettingsAction } from "../../ui/use-settings-action";
 import "./channel-voice-settings.css";
 
 type VoiceSettingsProps = {
   channel: ChannelController; available: boolean; shortcuts: ReturnType<typeof useVoiceShortcuts>;
 };
 
-export function ChannelVoiceSettings({ attached, triggerDocument, renderTrigger, ...props }: VoiceSettingsProps & {
-  attached: boolean;
-  triggerDocument?: Document; renderTrigger: (trigger: ReactNode) => ReactNode;
-}) {
-  const { t } = useCopy();
-  const triggerId = useId();
-  const surface = useSurfaceDocument();
-  const [openDocument, setOpenDocument] = useState<Document | null>(null);
-  const { error, run } = useSettingsAction(!!openDocument, props.channel.sessionId);
-  useEffect(() => {
-    const view = openDocument?.defaultView;
-    const close = () => setOpenDocument(null);
-    view?.addEventListener("pagehide", close);
-    return () => view?.removeEventListener("pagehide", close);
-  }, [openDocument]);
-  const trigger = <Btn id={triggerId} icon="chevron" title="voice.settings" textTooltip quiet={!attached}
-    size={attached ? "compact" : "dense"} className={attached ? "is-tonal c3-voice-options" : undefined}
-    hasPopup="dialog" expanded={!!openDocument} onClick={() => setOpenDocument(triggerDocument ?? surface)} />;
-  return <>
-    {renderTrigger(trigger)}
-    {openDocument && <SurfaceDocument.Provider value={openDocument}>
-      <ChannelSettingsDialog connection={props.channel.connection} title={t("voice.settings")} error={error} compact dismissOnBackdrop onClose={() => {
-        setOpenDocument(null);
-        openDocument.defaultView?.requestAnimationFrame(() => {
-          // A layout change can replace the button that the browser would restore.
-          if (openDocument.activeElement !== openDocument.body) return;
-          const currentTrigger = openDocument.getElementById(triggerId);
-          if (currentTrigger?.getClientRects().length) currentTrigger.focus({ preventScroll: true });
-        });
-      }}>
-        <div className="c3-settings-panels c3-audio-settings">
-          <ChannelVoiceSettingsForm {...props} run={run} />
-        </div>
-      </ChannelSettingsDialog>
-    </SurfaceDocument.Provider>}
-  </>;
-}
-
-export function ChannelVoiceSettingsForm({ channel, available, shortcuts, run }: VoiceSettingsProps & { run: SettingsAction }) {
+export function ChannelVoiceSettingsForm({ channel, available, shortcuts, run, active = true }: VoiceSettingsProps & { run: SettingsAction; active?: boolean }) {
   const { t } = useCopy();
   const id = useId();
   const busy = channel.voiceBusy();
@@ -70,7 +30,7 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, run }:
   return <>
     <section aria-labelledby={id}>
       <h3 id={id}>{t("host.device.microphone")}</h3>
-      <MicrophoneModeSettings channel={channel} disabled={busy} captured={enabled}
+      <MicrophoneModeSettings channel={channel} disabled={busy} captured={enabled && active}
         talk={shortcuts.bindings.talk} mac={shortcuts.mac}
         onChange={mode => { void run(() => channel.setMicrophoneMode(mode, false)); }} />
       <MicrophoneSettings host={false} enabled={enabled} disabled={!available || busy}

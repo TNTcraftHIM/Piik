@@ -151,6 +151,7 @@ enum ContentMessage {
     /// The second press of a double click there.
     Maximize,
     SystemMenu,
+    Present,
     Sharing { active: bool },
 }
 
@@ -1380,6 +1381,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             }
             Event::UserEvent(ServiceEvent::Content(ContentMessage::Maximize)) => {
                 if let Some(main) = &window { caption::apply(&main.window, &WindowAction::Maximize); }
+            }
+            Event::UserEvent(ServiceEvent::Content(ContentMessage::Present)) => {
+                if let Some(main) = &window { main.present(); }
             }
             Event::UserEvent(ServiceEvent::Content(ContentMessage::Header { slot: next })) => {
                 slot = next;

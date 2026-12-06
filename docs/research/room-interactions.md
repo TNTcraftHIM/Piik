@@ -107,6 +107,16 @@ Piik keeps its independent sharing lifecycle and couch rather than making a
 voice call a prerequisite for watching or sharing; view changes and detached
 tools present existing activities rather than creating another session.
 
+Personal preferences use one settings editor; contextual shortcuts open its
+relevant section. Frequent actions and room or source policy remain beside
+their objects. Opening personal settings from a small room tool presents the
+editor in the main workspace without resizing that tool or acquiring media.
+The editor reuses each setting's existing scope, writer and lifetime rather
+than introducing a combined configuration store. This follows the separation
+of general settings and task-specific options in
+[Apple's settings guidance](https://developer.apple.com/design/human-interface-guidelines/settings)
+(reviewed 2026-12-06).
+
 Room voice from the same source endpoint plays once locally across joined
 rooms; mute and deafen apply per room. Different endpoints stay separate,
 including those of one user.

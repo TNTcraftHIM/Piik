@@ -4,6 +4,7 @@ import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preference
 import { panelWindowAPI, useSurfaceDocument } from "../ui/panel-window";
 import { isComposingOrAltGraph } from "../ui/shortcut-key";
 import type { BackgroundVoiceShortcuts } from "./app-link";
+import type { ChannelController } from "./types";
 import { useBackgroundVoiceShortcuts } from "./use-background-voice-shortcuts";
 import {
   matchesVoiceShortcut, releasesVoiceShortcut, voiceShortcutDefaults, voiceShortcutFromEvent, voiceShortcutsWithDefaults,
@@ -53,6 +54,15 @@ function observeInputFocus(changed: () => void) {
 }
 
 const idle = () => () => {};
+
+/** Room composition owns one set of handlers; docks and settings share these bindings. */
+export function useChannelVoiceShortcuts(channel: ChannelController, ownerDocument?: Document) {
+  const joined = channel.state?.voice.some(member => member.sessionId === channel.sessionId) ?? false;
+  const sessionId = joined || channel.voiceMicrophonePending() ? channel.sessionId ?? undefined : undefined;
+  return useVoiceShortcuts(sessionId, channel.toggleVoiceShortcut,
+    joined && channel.connection === "connected" ? channel.backgroundVoiceShortcuts : undefined,
+    joined && channel.voiceTransmission.mode === "push" ? channel.talk : undefined, ownerDocument);
+}
 
 /**
  * Page shortcuts for the voice dock. `talk` is given only in push-to-talk mode: the talk chord then
