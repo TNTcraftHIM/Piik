@@ -65,7 +65,7 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
       {/* Start at the heading so automatic focus does not open an action's tooltip. */}
       <div>{caption && <p>{caption}</p>}<h2 id={titleId} tabIndex={-1}
         ref={element => { element?.setAttribute("autofocus", ""); }}>{title}</h2></div>
-      <ChannelAction icon="x" iconOnly quiet textTooltip disabled={closeDisabled} label={t("room.action.close")}
+      <ChannelAction icon="x" iconOnly quiet textTooltip disabled={closeDisabled} label={t("common.close")}
         onClick={() => dialog.current?.close()} />
     </header>
     <div className="c3-settings-content">{children}</div>
@@ -87,7 +87,7 @@ export function ChannelConfirmDialog({ title, question, label, icon, danger, dis
     <div className="c3-settings-panels c3-confirm-dialog">
       <p>{question}</p>
       <div className="c3-form-actions">
-        <ChannelAction icon="x" quiet label={t("room.action.cancel")} disabled={busy} onClick={onClose} />
+        <ChannelAction icon="x" quiet label={t("common.cancel")} disabled={busy} onClick={onClose} />
         <ChannelAction icon={icon} danger={danger} primary={!danger} label={label} disabled={disabled} busy={busy}
           onClick={() => {
             setBusy(true);

@@ -21624,7 +21624,7 @@ test.each(["exit", "reconnect"])("Browser creation does not submit its room reco
   } finally { continueOpen(); session.close(); }
 });
 
-test("Browser Auto gates a real copy until its current stats window completes", async () => {
+test.each([false, true])("Browser Auto gates a real copy until its current stats window completes (previous copy sent before idle: %s)", async idleSent => {
   const { session, socket } = await setup(1000, false, "");
   const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
   vi.spyOn(ChannelConversation.prototype, "forwardingBudget").mockImplementation(() => new core.ForwardingBudget());
@@ -21656,8 +21656,9 @@ test("Browser Auto gates a real copy until its current stats window completes", 
     const publish = (...pairs: typeof state.pairs) => { state.pairs = pairs; socket.receive({ type: "state", state }); };
     const measured = {
       paths: { [first.id]: { availableBps: 4_000_000, sentBps: 1_000_000 } },
-      outputs: { [first.outgoing[0].id]: 1_000_000 }, copyCosts: {},
+      outputs: { [first.outgoing[0].id]: 1_000_000 }, copyCosts: {}, sentOutputs: [],
     };
+    const startup = vi.spyOn(ChannelMedia.prototype, "screenCopyStartupCost").mockReturnValue(1_000_000);
     let finishWithdrawn!: (value: typeof measured) => void;
     senderRates.mockReturnValueOnce(new Promise(resolve => { finishWithdrawn = resolve; })).mockResolvedValue(measured);
     state.pairs = [first, second, withdrawn];
@@ -21674,9 +21675,16 @@ test("Browser Auto gates a real copy until its current stats window completes", 
     await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
     expect(active()).toEqual(ids(first, second, third));
     expect(session.getSnapshot().state?.pairs.flatMap(value => value.outgoing.map(flow => flow.id))).toEqual(ids(first, second, third, fourth));
+    if (idleSent) senderRates.mockResolvedValue({
+      paths: { [first.id]: { availableBps: 4_000_000, sentBps: 0 } },
+      outputs: Object.fromEntries(ids(first, second, third).map(id => [id, 0])), copyCosts: {},
+      sentOutputs: ids(first, second, third),
+    });
     await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
-    expect(active()).toEqual(ids(first, second, third));
-    expect(socket.sent).toContainEqual({ type: "flow_state", pairId: fourth.id, flowId: fourth.outgoing[0].id, state: "capacity_unavailable" });
+    expect(active()).toEqual(idleSent ? ids(first, second, third, fourth) : ids(first, second, third));
+    expect(socket.sent.some(command => command.type === "flow_state" && command.pairId === fourth.id
+      && command.flowId === fourth.outgoing[0].id && command.state === "capacity_unavailable")).toBe(!idleSent);
+    expect(startup).toHaveBeenCalledTimes(idleSent ? 1 : 0);
     publish(first, second, third, fourth);
     expect(senderRates).toHaveBeenCalledTimes(5);
     expect(socket.sent.some(command => command.type === "relay_capacity" || command.type === "set_screen_direct_limit")).toBe(false);
@@ -21717,7 +21725,7 @@ test.each([true, false])("Browser Auto costs the first copy from its configured 
     // Two active layers at 800 and 200 kbps plus 64 kbps of source audio.
     senderRates.mockImplementation(async () => ({
       paths: { [first.id]: { availableBps: 2_064_000 - (fits ? 0 : 1), sentBps: 1_000_000 }, [pending.id]: {} },
-      outputs: { [first.outgoing[0].id]: 900_000 }, copyCosts: {},
+      outputs: { [first.outgoing[0].id]: 900_000 }, copyCosts: {}, sentOutputs: [],
     }));
     state.pairs = [first, second, pending];
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
@@ -21785,19 +21793,19 @@ test("Browser sender rates use the same external paths and leased output tracks 
     const videoStats = vi.fn(async () => rtc(0, outbound(0).slice(0, 2)));
     Object.assign(video, { getStats: videoStats });
     Object.assign(audio, { getStats: vi.fn(async () => rtc(0, outbound(0).slice(2))) });
-    let step = 1, selectedGeneration = 1, available = 4_000_000, bulk = 0;
-    const mainReport = () => rtc(1000 * step, [...path(125_000 * step + bulk, available, selectedGeneration), ...outbound(step),
-      { id: "voice", type: "outbound-rtp", transportId: "transport", ssrc: 5, kind: "audio", bytesSent: 4_000 * step, headerBytesSent: 300 * step },
+    let step = 1, selectedGeneration = 1, available = 4_000_000, bulk = 0, fixedRtp: number | undefined;
+    const mainReport = () => rtc(1000 * step, [...path(125_000 * step + bulk, available, selectedGeneration), ...outbound(fixedRtp ?? step),
+      { id: "voice", type: "outbound-rtp", transportId: "transport", ssrc: 5, kind: "audio", bytesSent: 4_000 * (fixedRtp ?? step), headerBytesSent: 300 * (fixedRtp ?? step) },
       { id: "sctp", type: "data-channel", bytesSent: bulk }]);
     main.getStats.mockImplementation(async () => mainReport());
     file.getStats.mockImplementation(async () => rtc(1000 * step, [...path(62_500 * step),
       { id: "bulk", type: "data-channel", bytesSent: 62_500 * step }]));
     app.getStats.mockImplementation(async () => rtc(1000 * step, path(125_000 * step, 88_000_000)));
     const fits = (rates: unknown) => JSON.parse(budget.screen_copy_fits(
-      JSON.stringify(state), JSON.stringify(rates), publicationId, pairId));
+      JSON.stringify(state), JSON.stringify(rates), JSON.stringify({ pairId: pendingPair, flowId: pendingId, publicationId }), pairId));
     const baseline = await rates();
     expect(baseline).toEqual({
-      paths: { [pairId]: { availableBps: 4_000_000 }, [filePair]: {}, [pendingPair]: {} }, outputs: {}, copyCosts: {},
+      paths: { [pairId]: { availableBps: 4_000_000 }, [filePair]: {}, [pendingPair]: {} }, outputs: {}, copyCosts: {}, sentOutputs: [],
     });
     expect(fits(baseline)).toBeNull();
     step++;
@@ -21805,7 +21813,7 @@ test("Browser sender rates use the same external paths and leased output tracks 
     expect(measured).toEqual({
       paths: { [pairId]: { availableBps: 4_000_000, sentBps: 758_400 }, [filePair]: {},
         [pendingPair]: {} },
-      outputs: { [flowId]: 724_000 }, copyCosts: {},
+      outputs: { [flowId]: 724_000 }, copyCosts: {}, sentOutputs: [flowId],
     });
     expect(fits(measured)).toBe(true);
     expect(app.getStats).not.toHaveBeenCalled();
@@ -21824,6 +21832,12 @@ test("Browser sender rates use the same external paths and leased output tracks 
     expect(narrow?.paths[pairId]).toEqual({ availableBps: 1_500_000, sentBps: 758_400 });
     expect(fits(narrow)).toBe(true);
     available = 4_000_000;
+    fixedRtp = step++;
+    const idle = await rates();
+    expect(idle?.paths[pairId].sentBps).toBe(0);
+    expect(idle?.outputs).toEqual({ [flowId]: 0 });
+    expect(idle?.sentOutputs).toEqual([flowId]);
+    fixedRtp = undefined;
 
     step++;
     selectedGeneration++;

@@ -97,7 +97,7 @@ function SourceSound({ sound, title, resultHost }: { sound: SourceAudioControl; 
       <Btn icon={!sound.hasAudio || silent ? "speakerOff" : "speaker"} quiet size="dense"
         title={!sound.hasAudio ? "playback.noAudio" : !sound.available ? "host.shareVolume.unavailable"
           : silent ? "host.shareVolume.unmute" : "host.shareVolume.mute"}
-        disabled={!available || sound.busy && !(sound.canMute && !silent)} tone={silent ? "on" : undefined}
+        disabled={!available || sound.busy && !(sound.canMute && !silent)}
         onClick={() => void action.run(() => sound.onChange({ level: sound.level || 1, muted: !silent }))} />
     </AudioVolumeMenu>
   </span>{action.feedback}</>;

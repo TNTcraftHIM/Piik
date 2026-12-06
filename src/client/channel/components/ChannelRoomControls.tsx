@@ -84,7 +84,7 @@ function RoomForm({ value, disabled, busy, imageBusy, onSave, onCancel, createLa
     void onSave().then(restore);
   }}>
     {children}
-    <div className="c3-form-actions"><ChannelAction icon="x" quiet label={t(busy || closeOnly ? "room.action.close" : "room.action.cancel")} onClick={onCancel} />
+    <div className="c3-form-actions"><ChannelAction icon="x" quiet label={t(busy || closeOnly ? "common.close" : "common.cancel")} onClick={onCancel} />
       <ChannelAction icon={createLabel ? "plus" : "check"} label={createLabel ?? t("room.action.save")}
         primary type="submit" disabled={!canSave} busy={busy} /></div>
   </form>;
@@ -230,7 +230,7 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
         : <>
         {creationPolicy === "owner_only" ? !restoreStarted && <div className="c3-backup-confirm">
           <p role="status">{t("channel.previewPage.ownerCreatesRooms")}</p>
-          <ChannelAction icon="x" quiet label={t("room.action.cancel")} onClick={onClose} />
+          <ChannelAction icon="x" quiet label={t("common.cancel")} onClick={onClose} />
         </div> : <RoomCreationForm key={owner} channel={channel} inviteOnly={inviteOnly}
           closeOnly={restoreStarted} onClose={formResult.close} run={run} onSave={(settings, file) => run(async () => {
             try {

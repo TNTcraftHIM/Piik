@@ -390,7 +390,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       <header>
         <div className="lr-anchored-dialog-heading">
           <h3>{watching ? t("watch.forward.title") : settingsLabel}</h3>
-          <ChannelAction icon="x" iconOnly quiet textTooltip label={t("room.action.close")}
+          <ChannelAction icon="x" iconOnly quiet textTooltip label={t("common.close")}
             onClick={() => settingsPanel.current?.hidePopover()} />
         </div>
         <ChannelSettingsError error={shareSettings.error} />

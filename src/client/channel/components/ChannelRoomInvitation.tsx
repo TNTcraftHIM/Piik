@@ -44,7 +44,7 @@ export function ChannelRoomInvitation({ channel, room, onManageAccess, openReque
         if (event.newState === "open" && openRequested) onOpened?.();
       }}>
       <header className="lr-anchored-dialog-heading"><h3>{room.name}</h3>
-        <ChannelAction icon="x" iconOnly quiet label={t("room.action.close")} onClick={close} />
+        <ChannelAction icon="x" iconOnly quiet label={t("common.close")} onClick={close} />
       </header>
       <div className="lr-anchored-dialog-body">
         <div ref={scrollContent} className="c3-room-invitation-content">
@@ -129,7 +129,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
         : <>
           {invitation.state === "loading" && <p role="status">{t("invite.room.loading")}</p>}
           {invitation.state === "failed" && <><p role="status">{t("invite.room.failed")}</p>
-            <ChannelAction icon="refresh" quiet label={t("room.action.retry")} onClick={() => setRetry(value => value + 1)} /></>}
+            <ChannelAction icon="refresh" quiet label={t("common.retry")} onClick={() => setRetry(value => value + 1)} /></>}
           {invitation.state === "missing" && generate()}
         </>)}
     {invite && <InvitationLink url={invite} label={passwordLink ? t("invite.room.passwordLink")

@@ -660,7 +660,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       <div role="status">
         <div>{t("conversation.filesUnavailable")}</div>
       </div>
-      <ChannelAction icon="refresh" quiet label={t("conversation.retry")} onClick={() => setLimitsRetry(value => value + 1)} /></div>}
+      <ChannelAction icon="refresh" quiet label={t("common.retry")} onClick={() => setLimitsRetry(value => value + 1)} /></div>}
     {roomId && <form ref={composer} className="c3-composer" onSubmit={event => { void send(event); }}>
       {edit && <div className="c3-compose-reply">
         <span><strong>{t("conversation.editingMessage")}</strong></span>

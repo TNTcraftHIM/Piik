@@ -4,6 +4,8 @@ export interface SenderRates {
   paths: Record<string, { availableBps?: number; sentBps?: number }>;
   outputs: Record<string, number>;
   copyCosts: Record<string, number>;
+  /** Live output generations with RTP already sent on this counter generation. */
+  sentOutputs: string[];
 }
 
 export interface RateSender {
@@ -137,6 +139,8 @@ export function appendSenderRates(rates: SenderRates, pairId: string, current: S
     const before = previous?.outputs.get(id);
     if (sentBps === undefined || !before || !sameSenders(before.senders, senders)) continue;
     const bps = counterRate(next.counters, before.counters);
-    if (bps !== undefined) rates.outputs[id] = bps;
+    if (bps === undefined) continue;
+    rates.outputs[id] = bps;
+    if ([...next.counters.values()].some(counter => (counter.bytes ?? 0) > 0)) rates.sentOutputs.push(id);
   }
 }

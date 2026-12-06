@@ -474,13 +474,12 @@ impl ForwardingBudget {
         &self,
         snapshot: &str,
         rates: &str,
-        publication_id: &str,
+        pending: &str,
         reference_pair: &str,
     ) -> Result<String, JsValue> {
         let rates: piik_channel_core::forwarding::SenderRates = parse(rates)?;
-        let publication = Uuid::parse_str(publication_id).map_err(|_| error("invalid_publication"))?;
         let reference_pair = Uuid::parse_str(reference_pair).map_err(|_| error("invalid_pair"))?;
-        encode(&rates.screen_copy_fits(&parse(snapshot)?, publication, reference_pair))
+        encode(&rates.screen_copy_fits(&parse(snapshot)?, parse(pending)?, reference_pair))
     }
 
     pub fn set_local_screen_peers(&mut self, peers: &str) -> Result<(), JsValue> {

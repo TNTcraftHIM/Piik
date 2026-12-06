@@ -9,7 +9,7 @@ export function InvitationLink({ url, label, copyLabel, disabled = false }: { ur
   const { t } = useCopy();
   const clipboard = useClipboardResult(url);
   const copied = clipboard.status === "copied", failed = clipboard.status === "failed";
-  const action = copied ? t("channel.invitationLink.copied") : copyLabel ?? t("channel.invitationLink.copyInvitation");
+  const action = copied ? t("common.copied") : copyLabel ?? t("channel.invitationLink.copyInvitation");
   return <div className="c3-invitation-link">
     <Btn icon={copied ? "check" : failed ? "alert" : "copy"} tone="primary" size="compact"
       title={{ text: action }} cap={{ text: action }} hint={failed ? "copy-failed" : "hint-copy-invite"}

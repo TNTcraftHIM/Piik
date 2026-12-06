@@ -90,7 +90,7 @@ export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: Cha
                 {t("channel.siteSettings.askUnnamedMemberName")}
               </label></div>
               <div className="c3-form-actions">
-                <ChannelAction icon="x" quiet label={t(busy && submittedForm ? "room.action.close" : "channel.siteSettings.cancel")} onClick={formResult.close} />
+                <ChannelAction icon="x" quiet label={t(busy && submittedForm ? "common.close" : "common.cancel")} onClick={formResult.close} />
                 <ChannelAction icon="check" primary type="submit" label={t("channel.siteSettings.save")} busy={busy && submittedForm === "site"} disabled={!canSaveSite} />
               </div>
               {siteSaved && <p role="status">{t("common.saved")}</p>}
@@ -112,7 +112,7 @@ export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: Cha
               </fieldset>
               <p>{t(`channel.siteSettings.creationNote.${policy}`)}</p>
               <div className="c3-form-actions">
-                <ChannelAction icon="x" quiet label={t(busy && submittedForm ? "room.action.close" : "channel.siteSettings.cancel")} onClick={formResult.close} />
+                <ChannelAction icon="x" quiet label={t(busy && submittedForm ? "common.close" : "common.cancel")} onClick={formResult.close} />
                 <ChannelAction icon="check" primary type="submit" label={t("channel.siteSettings.save")} busy={busy && submittedForm === "rooms"}
                   disabled={!canSaveRooms} />
               </div>
