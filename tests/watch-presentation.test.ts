@@ -681,15 +681,15 @@ it("groups a screen's people in delivery order and says each state once, in its 
   const buttons = html.match(/<button\b.*?<\/button>/gs) ?? [];
   expect(buttons).toHaveLength(1);
   const [trigger] = buttons;
-  expect(trigger).toContain('aria-label="Picture received: 2. Connecting: 1. Unavailable: 1."');
+  expect(trigger).toContain('aria-label="Picture received: 2. Waiting for picture: 1. Unavailable: 1."');
   expect(trigger).toContain(renderToStaticMarkup(createElement(Glyph, { name: "eye" })) + '<span aria-hidden="true">2</span>');
   expect(trigger?.replace(/<[^>]+>/g, "")).toBe("211");
   expect(html.split('role="dialog"')[0]).toContain('role="tooltip"');
   expect(audienceGroups(html)).toEqual([
-    ["Picture received", 2, "first", "second"], ["Connecting", 1, "pending"],
+    ["Picture received", 2, "first", "second"], ["Waiting for picture", 1, "pending"],
     ["Picture unavailable", 1, "failed"], ["In the room, not watching this", 1, "idle"],
   ]);
-  for (const [name, label] of [["eye", "Picture received"], ["loader", "Connecting"],
+  for (const [name, label] of [["eye", "Picture received"], ["loader", "Waiting for picture"],
     ["alert", "Picture unavailable"], ["eyeOff", "In the room, not watching this"]] as const) {
     const glyph = renderToStaticMarkup(createElement(Glyph, { name, size: 14, className: name === "loader" ? "lr-spin" : undefined }));
     expect(html).toContain(glyph + label);
@@ -698,8 +698,8 @@ it("groups a screen's people in delivery order and says each state once, in its 
 });
 
 it.each([
-  ["en", "Picture received: 0. Connecting: 1. Unavailable: 0.", "Picture received: 0. Connecting: 0. Unavailable: 1."],
-  ["zh", "已收到画面：0 人；正在连接：1 人；画面不可用：0 人", "已收到画面：0 人；正在连接：0 人；画面不可用：1 人"],
+  ["en", "Picture received: 0. Waiting for picture: 1. Unavailable: 0.", "Picture received: 0. Waiting for picture: 0. Unavailable: 1."],
+  ["zh", "已收到画面：0 人；等待画面：1 人；画面不可用：0 人", "已收到画面：0 人；等待画面：0 人；画面不可用：1 人"],
 ] as const)("names all delivery counts in %s and only shows nonzero extra counts", (lang, preparing, failed) => {
   setCopy({ lang });
   for (const [state, title] of [["preparing", preparing], ["failed", failed], ["active", t(lang, "screen.pictureReceivedCount", { count: "1" })]] as const) {

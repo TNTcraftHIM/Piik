@@ -6,6 +6,8 @@ import { packetLossPercentFromDeltas } from "../../shared/packet-loss";
 import { debugRtcFailure, debugRtcStats } from "../lib/debug-webrtc";
 import { senderCaptureTrack } from "../media/sender-video-track";
 
+export const RTC_STATS_SAMPLE_MS = 1_000;
+
 type StatsRecord = Record<string, unknown> & {
   id: string;
   type: string;

@@ -361,6 +361,7 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
         },
         files: vec![],
         live: Some(Live {
+            screen_copy: None,
             room_open_failures: Default::default(),
             forwarding_budget: Default::default(),
             session: core.session,
@@ -1267,4 +1268,73 @@ async fn a_resumed_session_ends_what_its_lost_connection_carried_before_applying
     ensure!(told == [carried], "told {told:?}, carried {carried}, planned {planned}");
     native.live.as_mut().unwrap().peers.close().await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn native_service_welcome_keeps_forwarded_screens_on_auto() -> Result<()> {
+    use piik_channel_core::wire::{FlowBinding, PairInfo, PublicationInfo};
+
+    let (core, mut native, _directory, _ready, mut welcome) = room_review_session()?;
+    native.release_network().await?;
+    let (admission, mut admitted) = mpsc::channel(1);
+    native.service_admission = Some(admission);
+    let Event::Welcome { connection_id, state, .. } = &mut welcome else {
+        anyhow::bail!("missing real Core Welcome");
+    };
+    let connection = *connection_id;
+    let publication = Uuid::new_v4();
+    let room = core.room_ids[0].clone();
+    let upstream = Uuid::new_v4();
+    state.publications.push(PublicationInfo {
+        id: publication,
+        session_id: Uuid::new_v4(),
+        user_id: Uuid::new_v4(),
+        room_id: room.clone(),
+        kind: Kind::Screen,
+        screen: None,
+        paused: false,
+        audience: vec![],
+        video_settings: None,
+    });
+    state.pairs = (1..=3).map(|n| PairInfo {
+        id: Uuid::from_u128(n),
+        peer_id: Uuid::new_v4(),
+        outgoing: vec![FlowBinding {
+            id: Uuid::from_u128(n + 10),
+            publication_id: publication,
+            input_flow_id: Some(upstream),
+            selected: true,
+            presentation: false,
+        }],
+        incoming: vec![],
+        rooms: vec![],
+        udp_preparation: None,
+        can_receive_video_layers: false,
+    }).collect();
+
+    // The service can carry the grant without becoming a private-room reader.
+    let mut public_state = state.clone();
+    let summary = public_state.channel.rooms.iter_mut().find(|r| r.id == room)
+        .context("missing owned room")?;
+    summary.relay_capacity = Some(1);
+    state.channel.rooms.clear();
+    let register = async {
+        let (service, ack) = admitted.recv().await.context("missing registered service")?;
+        ensure!(service.session_id == core.session && service.connection_id == connection);
+        ack.send(()).map_err(|_| anyhow!("Native service registration canceled"))
+    };
+    let mut writer = RecordedSink::default();
+    let (state_result, register_result) =
+        tokio::join!(native.route_event(welcome, &mut writer), register);
+    state_result?;
+    register_result?;
+    let budget = &native.live.as_ref().context("missing Native service")?.forwarding_budget;
+    let pending = budget.pending_screen_copy().context("service private projection bypassed Auto")?;
+    assert_eq!(pending.flow_id, Uuid::from_u128(13));
+
+    native.route_event(Event::State { state: public_state }, &mut writer).await?;
+    let budget = &native.live.as_ref().context("missing Native service")?.forwarding_budget;
+    assert_eq!(budget.pending_screen_copy(), Some(pending),
+        "a room manual default must not replace the site's existing Auto demand");
+    native.release().await
 }

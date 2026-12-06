@@ -31,6 +31,10 @@ test("the slow line follows the current step across a player mount and clears on
     expect(container.textContent).toBe(t("en", "screen.connectingPicture"));
     await advance(1);
     expect(container.textContent).toBe(t("en", "screen.connectingPicture") + t("en", "screen.stage.slow"));
+    await render({ step: "routing", since: connecting.since, waitingForCapacity: true }, "player");
+    expect(container.textContent).toBe(t("en", "screen.waitingForCapacity"));
+    await advance(LONG_WAIT_MS);
+    expect(container.textContent).toBe(t("en", "screen.waitingForCapacity"));
     await render({ step: "connected", since: performance.now() }, "player");
     expect(container.textContent).toBe(t("en", "screen.stage.connected"));
     await advance(LONG_WAIT_MS - 1);

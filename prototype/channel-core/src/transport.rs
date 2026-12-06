@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Interest {
+    Idle,
     Recovering,
     Channel,
     Room,
@@ -108,6 +109,54 @@ impl TransportBook {
 
     pub(crate) fn pending_edges(&self) -> impl Iterator<Item = &DiscoveryEdge> {
         self.discovery.values().map(|pending| &pending.edge)
+    }
+
+    fn idle_attempts(&self) -> impl Iterator<Item = &DiscoveryEdge> {
+        self.pending_edges().filter(|edge| self.pairs[&edge.endpoints].interest == Interest::Idle)
+    }
+
+    // Run after ordinary discovery and repair have decided which physical attempts they need.
+    pub(crate) fn grow_idle(
+        &mut self,
+        online: &BTreeSet<Uuid>,
+        identity: &crate::identity::Identity,
+        changed: &mut BTreeSet<PairKey>,
+    ) {
+        let mut free = online.clone();
+        for (&(a, b), pair) in &self.pairs {
+            if !online.contains(&a) || !online.contains(&b) { continue; }
+            let established = DiscoveryEdge::current((a,b), identity).is_some_and(|edge|
+                pair.confirmed_by == [Some(edge.sockets.0), Some(edge.sockets.1)]
+                    && pair.disconnected_by == [None, None]);
+            if pair.interest != Interest::Idle && !established {
+                free.remove(&a);
+                free.remove(&b);
+            }
+        }
+        let attempts: Vec<_> = self.idle_attempts().map(|edge| edge.endpoints).collect();
+        for key @ (a, b) in attempts {
+            if free.contains(&a) && free.contains(&b) {
+                free.remove(&a);
+                free.remove(&b);
+            } else {
+                self.release(key);
+                changed.insert(key);
+            }
+        }
+        while let Some(a) = free.pop_first() {
+            let next = free.iter().copied().find_map(|b| {
+                let key = pair(a, b);
+                if self.has_pair(key) { return None; }
+                let edge = DiscoveryEdge::current(key, identity)?;
+                (!self.rejected(&edge)).then_some((b, edge))
+            });
+            if let Some((b, edge)) = next {
+                free.remove(&b);
+                self.insert_pair(edge.endpoints, Interest::Idle, Directions::default());
+                self.start_discovery(&edge);
+                changed.insert(edge.endpoints);
+            }
+        }
     }
 
     pub(crate) fn failures(&self) -> impl Iterator<Item = &DiscoveryEdge> {
@@ -1276,5 +1325,37 @@ mod tests {
         assert!(book.pending(&other));
         assert!(book.pending(&first));
         assert!(book.pending(&second));
+    }
+    #[test]
+    fn idle_yields_to_business_and_repair_without_rejecting_cancelled_edges() {
+        let mut book = TransportBook::default();
+        let [ab, cd, ef] = [edge(1,2),edge(3,4),edge(5,6)];
+        let mut identity = identity_for(&ab);
+        identity.sessions.extend(identity_for(&cd).sessions);
+        identity.sessions.extend(identity_for(&ef).sessions);
+        let online = identity.sessions.keys().copied().collect();
+        let mut changed = BTreeSet::new();
+        book.grow_idle(&online,&identity,&mut changed);
+        assert_eq!(changed, [ab.endpoints,cd.endpoints,ef.endpoints].into());
+        let ab_id = book.pairs[&ab.endpoints].id;
+        let mut interests: BTreeMap<_,_> = book.idle_attempts().map(|e| (e.clone(), Interest::Idle)).collect();
+        interests.insert(ab.clone(),Interest::Activity);
+        book.reconcile_with_standby([],[],&interests,&[],&Default::default(),&Default::default(),0);
+        let ce = edge(3,5);
+        assert!(book.try_completion(&ce,&Default::default(),0,&mut changed));
+        book.grow_idle(&online,&identity,&mut changed);
+        assert!(book.pending(&ce));
+        assert_eq!(book.pairs[&ab.endpoints].id,ab_id);
+        assert!(book.pairs[&ab.endpoints].interest == Interest::Activity);
+        assert!(!book.has_pair(cd.endpoints) && !book.rejected(&cd));
+        assert!(!book.has_pair(ef.endpoints) && !book.rejected(&ef));
+        assert!(book.pending(&edge(4,6)));
+        confirm(&mut book, &ab);
+        book.grow_idle(&online,&identity,&mut changed);
+        // A healthy active transport continues to carry traffic while its endpoints fill other gaps.
+        confirm(&mut book, &ce);
+        book.grow_idle(&online,&identity,&mut changed);
+        assert!(book.pending(&edge(1,3)));
+        assert_eq!(book.pairs[&ab.endpoints].id,ab_id);
     }
 }

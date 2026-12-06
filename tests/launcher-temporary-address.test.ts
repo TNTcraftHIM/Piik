@@ -93,26 +93,66 @@ test("checking asks at once, and replacing a working address asks only after it 
   }
 });
 
-test("a request the App did not take is said beside the address, until the next request", async () => {
+test("an unconfirmed request is shown beside the address until the next request", async () => {
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
-  const onCheck = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("address_request_refused")).mockResolvedValue();
+  const onCheck = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("Response lost")).mockResolvedValue();
   const check = () => Array.from(dom.container.getElementsByTagName("button"))
     .find(candidate => candidate.textContent === t("en", "client.launch.address.check"))!;
-  const refused = t("en", "client.launch.address.refused");
+  const unconfirmed = "Could not confirm the request. Check the current address status before trying again.";
   try {
     await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
       address: { state: "published", origin, reachable: true }, onCheck, onReplace: async () => {}, onCancel: async () => {},
     })));
-    expect(dom.container.textContent).not.toContain(refused);
+    expect(dom.container.textContent).not.toContain(unconfirmed);
     await act(async () => dom.dispatch("click", check()));
-    expect(dom.container.textContent).toContain(refused);
+    expect(dom.container.textContent).toContain(unconfirmed);
     // The address is still the address, with what was last found about it.
     expect(dom.container.textContent).toContain(t("en", "client.launch.address.reachable"));
     await act(async () => dom.dispatch("click", check()));
-    expect(dom.container.textContent).not.toContain(refused);
+    expect(dom.container.textContent).not.toContain(unconfirmed);
   } finally {
     await act(() => dom.root.unmount());
+  }
+});
+
+test("a lost address command reply still reloads the current address", async () => {
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const localSite = "http://127.0.0.1:8787";
+  const page = new URL("http://127.0.0.1:39731/client");
+  page.searchParams.set("bookmarks", "1");
+  page.hash = new URLSearchParams({ address: localSite }).toString();
+  Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.stubGlobal("location", page);
+  const replacement = "https://replacement.example";
+  const state = { sites: [], startupSite: "", localSite, siteAddress: localSite, sitePort: 8787, revision: "test" };
+  const fetch = vi.fn(async (url: string) => {
+    if (url === "/api/client-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/client-launcher/address/replace") throw new Error("Response lost");
+    return Response.json({ ...state, invitation: {
+      state: "published",
+      origin: fetch.mock.calls.some(([requested]) => requested === "/api/client-launcher/address/replace") ? replacement : origin,
+      reachable: true,
+    } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const { AppLauncherPage } = await import("../src/client/pages/AppLauncherPage");
+    await act(async () => dom.root.render(createElement(AppLauncherPage)));
+    const click = (key: "client.launch.address.replace" | "client.launch.address.confirmReplace") =>
+      act(async () => dom.dispatch("click", Array.from(dom.container.getElementsByTagName("button"))
+        .find(candidate => candidate.textContent === t("en", key))!));
+    await click("client.launch.address.replace");
+    await click("client.launch.address.confirmReplace");
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/client-launcher", "/api/client-launcher/bookmarks", "/api/client-launcher/address/replace", "/api/client-launcher",
+    ]);
+    expect(dom.container.textContent).toContain(replacement);
+    expect(dom.container.textContent).toContain(t("en", "client.launch.address.unconfirmed"));
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.unstubAllGlobals();
   }
 });
 

@@ -163,9 +163,14 @@ describe("Local source playback", () => {
       expect(video.paused).toBe(false);
       if (owned) {
         expect(previewHooks.setState).toHaveBeenLastCalledWith(false);
+        // The native pause event is queued after paused changes synchronously.
+        video.pause.mockImplementationOnce(() => { video.paused = true; });
         video.pause();
         owner.pictureInPictureElement = null;
         video.dispatchEvent(new Event("leavepictureinpicture"));
+        expect(previewHooks.setState).toHaveBeenLastCalledWith(false);
+        video.dispatchEvent(new Event("pause"));
+        expect(previewHooks.setState).toHaveBeenLastCalledWith(false);
         view.piikNativeActive = true;
         owner.visibilityState = "visible";
         owner.dispatchEvent(new Event("visibilitychange"));

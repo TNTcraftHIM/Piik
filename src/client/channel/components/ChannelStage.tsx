@@ -223,7 +223,7 @@ function SourceOfferAction({ source, disabled, onWatch }: {
 
 const audienceHeadings = [
   ["active", "screen.pictureReceived"],
-  ["preparing", "screen.audienceConnecting"],
+  ["preparing", "screen.audienceWaiting"],
   ["failed", "screen.audienceUnavailable"],
   ["joined", "watch.joined"],
   ["notWatching", "screen.audienceNotWatching"],
@@ -239,7 +239,7 @@ export function SourceAudience({ people, joined = false }: { people: readonly Au
   for (const person of people) groups[person.state].push(person);
   const count = joined ? people.length - groups.notWatching.length : groups.active.length;
   const title = !joined && (groups.preparing.length || groups.failed.length)
-    ? t("screen.audienceSummary", { received: String(count), connecting: String(groups.preparing.length), failed: String(groups.failed.length) })
+    ? t("screen.audienceSummary", { received: String(count), waiting: String(groups.preparing.length), failed: String(groups.failed.length) })
     : t(joined ? "watch.viewersCount" : "screen.pictureReceivedCount", { count: String(count) });
   const label = t(joined ? "watch.joined" : "screen.viewers");
   return <span ref={trigger} className="c3-screen-audience">

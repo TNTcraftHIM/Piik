@@ -1176,7 +1176,7 @@ impl Channel {
         state: FlowState,
     ) -> Option<Flow> {
         let flow = self.transports.flow(pair, flow_id)?;
-        (flow.receiver == reporter || (state == FlowState::Failed && flow.sender == reporter))
+        state.permits_report(reporter, flow.sender, flow.receiver)
             .then_some(flow)
     }
 

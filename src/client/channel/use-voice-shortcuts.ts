@@ -59,8 +59,9 @@ const idle = () => () => {};
  * holds it while down, and any key-up of the chord, lost focus, a hidden or frozen page releases it.
  */
 export function useVoiceShortcuts(sessionId: string | undefined, toggle: (action: VoiceToggleAction) => boolean,
-  native?: BackgroundVoiceShortcuts, talk?: (pressed: boolean) => void) {
-  const surface = useSurfaceDocument();
+  native?: BackgroundVoiceShortcuts, talk?: (pressed: boolean) => void, shortcutDocument?: Document) {
+  const displayed = useSurfaceDocument();
+  const surface = shortcutDocument ?? displayed;
   const mac = typeof navigator !== "undefined" && navigator.platform.startsWith("Mac");
   const [bindings, setBindings] = useState<VoiceShortcuts>(() => voiceShortcutsWithDefaults(mac, readRoomPreferences("voiceShortcuts")));
   const [recording, setRecording] = useState<VoiceShortcutAction | null>(null);

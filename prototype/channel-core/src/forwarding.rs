@@ -3,6 +3,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+mod screen_capacity;
+pub use screen_capacity::{PathRate, SenderRates};
+
+// Auto's accepted startup allowance before a sender has capacity evidence.
+const AUTO_SCREEN_STARTUP_COPIES: usize = 2;
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum ForwardingKind {
@@ -11,20 +17,59 @@ pub enum ForwardingKind {
     Screen,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingScreenCopy {
+    pub pair_id: Uuid,
+    pub flow_id: Uuid,
+    pub publication_id: Uuid,
+    pub previous_flow_id: Option<Uuid>,
+}
+
 /// One owner per sending runtime. Callers supply every current or preparing
 /// third-party assignment across rooms, coalesced by kind and downstream peer.
 #[derive(Default)]
 pub struct ForwardingBudget {
+    service: bool,
     admitted: BTreeSet<(ForwardingKind, Uuid)>,
     refused: BTreeSet<(Uuid, Uuid)>,
     refused_bytes: BTreeSet<(String, ByteBranchTarget, Uuid)>,
     limited_rooms: BTreeSet<(String, ForwardingKind)>,
     previous_limit: Option<u32>,
+    screen_copies: BTreeSet<(Uuid, Uuid)>,
+    pending_screen: Option<PendingScreenCopy>,
+    screen_reply: Option<bool>,
+    previous_extra: Option<Uuid>,
+    declined_screen: BTreeSet<(Uuid, Uuid)>,
+    local_screen_peers: BTreeSet<Uuid>,
     pending_capacity: BTreeMap<Uuid, (Uuid, Option<u32>)>,
 }
 
 impl ForwardingBudget {
+    pub fn new(service: bool) -> Self {
+        Self { service, ..Self::default() }
+    }
+
+    pub fn pending_screen_copy(&self) -> Option<PendingScreenCopy> {
+        self.pending_screen.filter(|_| self.screen_reply.is_none())
+    }
+
+    pub fn resolve_screen_copy(&mut self, pending: PendingScreenCopy, fits: bool) -> bool {
+        if self.pending_screen_copy() != Some(pending) {
+            return false;
+        }
+        self.screen_reply = Some(fits);
+        true
+    }
+
+    pub fn set_local_screen_peers(&mut self, peers: BTreeSet<Uuid>) {
+        self.local_screen_peers = peers;
+    }
+
     pub fn reconnected(&mut self) {
+        self.pending_screen = None;
+        self.screen_reply = None;
+        self.declined_screen.clear();
         self.pending_capacity.clear();
         self.refused.clear();
         self.refused_bytes.clear();
@@ -232,10 +277,10 @@ impl ForwardingBudget {
                 }
             }
         }
+        let mut commands = self.screen_admission(limit, snapshot, current);
         if !current {
             return Vec::new();
         }
-        let mut commands = Vec::new();
         commands.extend(
             refused
                 .difference(&self.refused)
@@ -256,6 +301,99 @@ impl ForwardingBudget {
             wake.into_iter()
                 .map(|(room_id, kind)| Command::ForwardingAvailable { room_id, kind }),
         );
+        commands
+    }
+
+    fn screen_admission(
+        &mut self,
+        personal_limit: Option<u32>,
+        snapshot: &mut Snapshot,
+        current: bool,
+    ) -> Vec<Command> {
+        let mut proposed = BTreeMap::new();
+        for pair in &snapshot.pairs {
+            if self.local_screen_peers.contains(&pair.peer_id) {
+                continue;
+            }
+            for flow in pair.outgoing.iter().filter(|flow| !flow.presentation) {
+                let Some(publication) = snapshot.publications.iter()
+                    .find(|p| p.id == flow.publication_id && p.kind == Kind::Screen) else { continue };
+                let manual = if self.service && flow.input_flow_id.is_some() {
+                    // The service may carry a private publication without a readable room.
+                    personal_limit.is_some()
+                } else {
+                    let Some(room) = snapshot.channel.rooms.iter().find(|r| r.id == publication.room_id)
+                        else { continue };
+                    if flow.input_flow_id.is_some() {
+                        personal_limit
+                    } else {
+                        publication.screen.as_ref().and_then(|s| s.direct_limit)
+                    }.or(room.relay_capacity).is_some()
+                };
+                proposed.insert((pair.id, flow.id), (publication.id, publication.room_id.as_str(), manual));
+            }
+        }
+        let previously_used = self.screen_copies.len();
+        self.screen_copies.retain(|key| proposed.contains_key(key));
+        self.declined_screen.retain(|key| proposed.contains_key(key));
+        self.previous_extra = self.previous_extra.filter(|id| self.screen_copies.iter().any(|(_, flow)| flow == id));
+        if current {
+            self.screen_copies.extend(proposed.iter().filter_map(|(&key, (_, _, manual))| manual.then_some(key)));
+        }
+        let mut commands = Vec::new();
+        if current && self.screen_copies.len() < previously_used {
+            self.limited_rooms.retain(|(room, kind)| {
+                if *kind == ForwardingKind::Screen {
+                    commands.push(Command::ForwardingAvailable { room_id: room.clone(), kind: Some(*kind) });
+                    return false;
+                }
+                true
+            });
+        }
+        if let Some(pending) = self.pending_screen {
+            let key = (pending.pair_id, pending.flow_id);
+            if !current || !proposed.contains_key(&key) || self.screen_copies.contains(&key) {
+                self.pending_screen = None;
+                self.screen_reply = None;
+            } else if pending.previous_flow_id != self.previous_extra {
+                self.pending_screen = Some(PendingScreenCopy { previous_flow_id: self.previous_extra, ..pending });
+                self.screen_reply = None;
+            } else if let Some(fits) = self.screen_reply.take() {
+                self.pending_screen = None;
+                if fits || self.screen_copies.len() < AUTO_SCREEN_STARTUP_COPIES {
+                    self.screen_copies.insert(key);
+                    self.previous_extra = Some(key.1);
+                } else {
+                    self.declined_screen.insert(key);
+                    let (_, room, _) = proposed[&key];
+                    self.limited_rooms.insert((room.to_owned(), ForwardingKind::Screen));
+                    commands.push(Command::FlowState { pair_id: key.0, flow_id: key.1, state: FlowState::CapacityUnavailable });
+                }
+            }
+        }
+        if current {
+            for (&key, &(publication_id, _, _)) in &proposed {
+                if self.screen_copies.contains(&key) || self.declined_screen.contains(&key) {
+                    continue;
+                }
+                if self.screen_copies.len() < AUTO_SCREEN_STARTUP_COPIES {
+                    self.screen_copies.insert(key);
+                    if self.pending_screen.is_some_and(|p| (p.pair_id,p.flow_id) == key) {
+                        self.pending_screen = None;
+                    }
+                } else if self.pending_screen.is_none() {
+                    self.pending_screen = Some(PendingScreenCopy {
+                        pair_id: key.0, flow_id: key.1, publication_id, previous_flow_id: self.previous_extra,
+                    });
+                }
+            }
+        }
+        for pair in &mut snapshot.pairs {
+            pair.outgoing.retain(|flow| {
+                let key = (pair.id, flow.id);
+                !proposed.contains_key(&key) || self.screen_copies.contains(&key)
+            });
+        }
         commands
     }
 

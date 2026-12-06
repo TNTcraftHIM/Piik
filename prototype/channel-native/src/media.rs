@@ -437,9 +437,15 @@ struct RelaySource {
 }
 struct Rate<const N: usize = 1> {
     start: Option<Instant>,
-    bytes: [Option<u64>; N],
-    bps: Option<[Option<u64>; N]>,
+    bytes: [Option<RateBin>; N],
+    bps: Option<[Option<RateBin>; N]>,
 }
+#[derive(Clone, Copy, Default)]
+struct RateBin {
+    with_headers: u64,
+    payload: u64,
+}
+
 impl<const N: usize> Default for Rate<N> {
     fn default() -> Self {
         Self {
@@ -458,41 +464,50 @@ impl<const N: usize> Rate<N> {
             // not a sustainable rate. Preserve the last complete sample.
             self.sample_bins(now);
             self.start = None;
-            self.bytes = self.bytes.map(|bytes| bytes.map(|_| 0));
+            self.bytes = self.bytes.map(|bytes| bytes.map(|_| RateBin::default()));
         }
     }
-    fn observe_bin(&mut self, now: Instant, bin: usize, bytes: usize) {
+    fn observe_bin(&mut self, now: Instant, bin: usize, payload: usize, headers: usize) {
         if self
             .bps
-            .is_some_and(|bins| bins.into_iter().flatten().all(|bps| bps == 0))
+            .is_some_and(|bins| bins.into_iter().flatten().all(|bps| bps.with_headers == 0))
         {
             self.start = Some(now);
             self.bps = None;
         }
         self.start.get_or_insert(now);
-        *self.bytes[bin].get_or_insert(0) += bytes as u64;
+        let observed = self.bytes[bin].get_or_insert_with(RateBin::default);
+        observed.with_headers += (payload + headers) as u64;
+        observed.payload += payload as u64;
     }
-    fn sample_bins(&mut self, now: Instant) -> Option<[Option<u64>; N]> {
+    fn sample_bins(&mut self, now: Instant) -> Option<[Option<RateBin>; N]> {
         let Some(start) = self.start else {
             return self.bps;
         };
         let elapsed = now.duration_since(start);
         if elapsed >= Duration::from_secs(1) {
             self.bps = Some(self.bytes.map(|bytes| {
-                bytes.map(|bytes| (bytes as f64 * 8.0 / elapsed.as_secs_f64()) as u64)
+                bytes.map(|bytes| {
+                    let per_second = |bytes| (bytes as f64 * 8.0 / elapsed.as_secs_f64()) as u64;
+                    RateBin {
+                        with_headers: per_second(bytes.with_headers),
+                        payload: per_second(bytes.payload),
+                    }
+                })
             }));
             self.start = Some(now);
-            self.bytes = self.bytes.map(|bytes| bytes.map(|_| 0));
+            self.bytes = self.bytes.map(|bytes| bytes.map(|_| RateBin::default()));
         }
         self.bps
     }
 }
 impl Rate {
+    #[cfg(test)]
     fn observe(&mut self, now: Instant, bytes: usize) {
-        self.observe_bin(now, 0, bytes);
+        self.observe_bin(now, 0, bytes, 0);
     }
     fn sample(&mut self, now: Instant) -> Option<u64> {
-        self.sample_bins(now)?[0]
+        Some(self.sample_bins(now)?[0]?.with_headers)
     }
 }
 impl Relay {
@@ -510,7 +525,7 @@ impl Relay {
         if let Some(source) = routes.get_mut(&source) {
             source
                 .rate
-                .observe(Instant::now(), packet.payload.len() + 12);
+                .observe_bin(Instant::now(), 0, packet.payload.len(), 12);
             for target in &source.targets {
                 let _ = target.try_send(packet.clone());
             }
@@ -518,6 +533,11 @@ impl Relay {
     }
     pub fn bitrate(&self, source: Uuid, now: Instant) -> Option<u64> {
         self.0.lock().unwrap().get_mut(&source)?.rate.sample(now)
+    }
+
+    pub fn payload_bitrate(&self, source: Uuid, now: Instant) -> Option<u64> {
+        let mut routes = self.0.lock().unwrap();
+        Some(routes.get_mut(&source)?.rate.sample_bins(now)?[0]?.payload)
     }
 }
 
@@ -569,6 +589,7 @@ mod tests {
             relay.bitrate(source, start + Duration::from_secs(1)),
             Some(1600)
         );
+        assert_eq!(relay.payload_bitrate(source, start + Duration::from_secs(1)), Some(1408));
         relay.set(source, vec![]);
         assert_eq!(
             relay.bitrate(source, start + Duration::from_secs(2)),

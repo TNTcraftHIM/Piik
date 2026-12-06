@@ -1,11 +1,11 @@
 //! One owned sans-I/O pump. Room/flow policy and bounded producers remain outside it.
-use super::metrics::{StreamCounters, VideoOutput};
+use super::metrics::{SendRate, StreamCounters, TransportSendRates, VideoOutput};
 use super::{server_udp::ServerUdp, Event};
 use crate::diagnostics::{rtc_pair, RtcPairEvent, TransportFailure};
 use crate::media::{MediaKind, RtpCodec, RtpCodecParameters, SourceClockReport};
 use crate::peer::{IceServer, PeerState};
 use anyhow::{anyhow, ensure, Context, Result};
-use piik_channel_core::wire::Description;
+use piik_channel_core::{forwarding::PathRate, wire::Description};
 use rtc_rtp as rtp;
 use std::{
     collections::{HashMap, HashSet},
@@ -117,6 +117,7 @@ enum Command {
     TurnReady(Uuid, Uuid),
     Adopt(Uuid, Uuid, super::preparation::Prepared, oneshot::Sender<Result<bool>>),
     Metrics(Vec<(Uuid, Uuid)>, oneshot::Sender<Vec<(Uuid, TransportMetrics)>>),
+    SendRates(Vec<(Uuid, Uuid)>, oneshot::Sender<Vec<(Uuid, TransportSendRates)>>),
     Run(Uuid, Uuid, Action),
     Remove(Uuid, Uuid, oneshot::Sender<()>),
     Stop,
@@ -409,6 +410,13 @@ pub(super) struct TransportStreamMetric {
     pub media: MediaKind,
     pub counters: StreamCounters,
 }
+struct EgressMetric {
+    stats: MediaEgressStats,
+    codec: RtpCodec,
+    video_output: Option<VideoOutput>,
+    rate: Option<SendRate>,
+}
+
 pub(super) struct TransportMetrics {
     pub connection_id: Uuid,
     pub sample_timestamp_ms: Option<f64>,
@@ -451,8 +459,10 @@ pub(crate) struct Engine {
     prepared_path: Option<(SocketAddr, SocketAddr)>,
     prepared_selected_reported: bool,
     peer_stats: Option<PeerStats>,
+    send_window: Option<SendRate>,
+    send_since: Instant,
     ingress_stats: HashMap<(Mid, Option<Rid>), MediaIngressStats>,
-    egress_stats: HashMap<(Mid, Option<Rid>), (MediaEgressStats, RtpCodec, Option<VideoOutput>)>,
+    egress_stats: HashMap<(Mid, Option<Rid>), EgressMetric>,
     rtc: Rtc,
     handle: Transport,
     sockets: Vec<Arc<UdpIo>>,
@@ -499,6 +509,19 @@ impl Runtime {
         self.tx.send(Command::Metrics(requested, done)).await
             .map_err(|_| anyhow!("transport closed"))?;
         reply.await.context("transport metrics interrupted")
+    }
+
+    pub(super) async fn sender_rates(
+        &self,
+        requested: Vec<(Uuid, Uuid)>,
+    ) -> Result<Vec<(Uuid, TransportSendRates)>> {
+        if requested.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (done, reply) = oneshot::channel();
+        self.tx.send(Command::SendRates(requested, done)).await
+            .map_err(|_| anyhow!("transport closed"))?;
+        reply.await.context("transport rates interrupted")
     }
 
     pub fn new(fixed: Option<Arc<ServerUdp>>) -> Self {
@@ -662,6 +685,16 @@ impl Runtime {
                                 (engine.handle.instance == instance).then(|| (id, engine.connection_metrics()))
                             }).collect();
                             let _ = done.send(metrics);
+                        }
+                        Some(Command::SendRates(requested, done)) => {
+                            let rates = requested.into_iter().filter_map(|(id, instance)| {
+                                let engine = engines.get(&id)?;
+                                if engine.handle.instance != instance || engine.events.local() {
+                                    return None;
+                                }
+                                Some((id, engine.sender_rates()))
+                            }).collect();
+                            let _ = done.send(rates);
                         }
                         Some(Command::Run(id,instance,action))=>if let Some(engine)=engines.get_mut(&id).filter(|e|e.handle.instance==instance) { action(engine);engine.drain(); },
                         Some(Command::Remove(id,instance,done))=> {
@@ -1080,6 +1113,8 @@ impl Runtime {
             prepared_path: None,
             prepared_selected_reported: false,
             peer_stats: None,
+            send_window: None,
+            send_since: stats_origin,
             ingress_stats: HashMap::new(),
             egress_stats: HashMap::new(),
             rtc,
@@ -2185,6 +2220,10 @@ impl Engine {
         if self.state.swap(state as u8, Ordering::AcqRel) == state as u8 {
             return;
         }
+        if state != PeerState::Connected {
+            self.send_since = Instant::now();
+            self.send_window = None;
+        }
         if !self.emit(Event::State(self.handle.pair, state)) {
             self.fail(TransportFailure::ConnectionEventUnavailable);
         }
@@ -2502,7 +2541,19 @@ impl Engine {
                         .map(|pair| (pair.protocol, pair.local.addr, pair.remote.addr))
                 };
                 let selected = path(&stats);
-                if self.peer_stats.as_ref().and_then(path) != selected {
+                let previous_path = self.peer_stats.as_ref().and_then(path);
+                self.send_window = self.peer_stats.as_ref()
+                    .filter(|previous| {
+                        previous.timestamp >= self.send_since
+                            && selected.is_some()
+                            && previous_path == selected
+                    })
+                    .and_then(|previous| SendRate::between(
+                        (previous.timestamp, previous.bytes_tx),
+                        (stats.timestamp, stats.bytes_tx),
+                    ));
+                if previous_path != selected {
+                    self.send_since = stats.timestamp;
                     self.source_error = None;
                     if let Some((_, local, _)) = selected {
                         self.trace_pair(RtcPairEvent::SelectedPair {
@@ -2546,7 +2597,20 @@ impl Engine {
                         });
                         video
                     });
-                    self.egress_stats.insert((stats.mid, stats.rid), (stats, out.codec.clone(), video_output));
+                    let key = (stats.mid, stats.rid);
+                    let rate = self.egress_stats.get(&key)
+                        .map(|previous| &previous.stats)
+                        .filter(|previous| previous.timestamp >= out.since)
+                        .and_then(|previous| {
+                            // str0m estimates and samples egress in RTP payload bytes.
+                            SendRate::between(
+                                (previous.timestamp, previous.bytes),
+                                (stats.timestamp, stats.bytes),
+                            )
+                        });
+                    self.egress_stats.insert(key, EgressMetric {
+                        stats, codec: out.codec.clone(), video_output, rate,
+                    });
                 }
             }
             RtcEvent::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
@@ -2757,7 +2821,7 @@ impl Engine {
         let egress: Vec<_> = self
             .egress_stats
             .iter()
-            .filter_map(|(key, (stats, _, _))| self.egress_owner(stats).is_none().then_some(*key))
+            .filter_map(|(key, metric)| self.egress_owner(&metric.stats).is_none().then_some(*key))
             .collect();
         for key in ingress {
             self.ingress_stats.remove(&key);
@@ -2766,6 +2830,43 @@ impl Engine {
             self.egress_stats.remove(&key);
         }
     }
+
+    fn sender_rates(&self) -> TransportSendRates {
+        let connected = self.state.load(Ordering::Acquire) == PeerState::Connected as u8;
+        let window = self.send_window.filter(|_| connected);
+        // PeerStats owns the current estimate even when TWCC emits no change event.
+        let available_bps = window
+            .filter(|_| self.reported)
+            .and_then(|_| self.peer_stats.as_ref()?.bwe_tx)
+            .map(|estimate| estimate.as_f64())
+            .filter(|bps| bps.is_finite() && *bps > 0.0)
+            .map(|bps| bps as u64);
+        let mut outputs = HashMap::new();
+        if let Some(window) = window {
+            for (id, output) in self.outputs.iter().filter(|(_, out)| !out.retired) {
+                let Some(mid) = output.mid else { continue };
+                let total = output.rids.iter().try_fold(0u64, |sum, rid| {
+                    let rid = (!rid.is_empty()).then(|| Rid::from(rid.as_str()));
+                    let rate = self.egress_stats.get(&(mid, rid))?.rate
+                        .filter(|rate| rate.from >= output.since && rate.within(window))?;
+                    Some(sum.saturating_add(rate.bps))
+                });
+                if let Some(total) = total.filter(|_| !output.rids.is_empty()) {
+                    outputs.insert(*id, total);
+                }
+            }
+        }
+        TransportSendRates {
+            path: PathRate {
+                available_bps,
+                sent_bps: window.map(|sample| sample.bps),
+            },
+            path_since: self.send_since,
+            window,
+            outputs,
+        }
+    }
+
     fn connection_metrics(&self) -> TransportMetrics {
         let now = Instant::now();
         let time = |at: Instant| {
@@ -2810,7 +2911,7 @@ impl Engine {
                 },
             });
         }
-        for (stats, codec, video_output) in self.egress_stats.values() {
+        for EgressMetric { stats, codec, video_output, .. } in self.egress_stats.values() {
             let Some((id, output)) = self.egress_owner(stats) else { continue };
             streams.push(TransportStreamMetric {
                 stream: output.stream.clone(),
@@ -2845,7 +2946,11 @@ impl Engine {
             rtt_ms: self
                 .peer_stats
                 .as_ref()
-                .and_then(|stats| stats.rtt)
+                .and_then(|stats| {
+                    stats.rtt.or_else(|| {
+                        stats.selected_candidate_pair.as_ref()?.current_round_trip_time
+                    })
+                })
                 .map(|rtt| rtt.as_secs_f64() * 1000.0),
             bwe_bps: self.bandwidth.borrow().feedback(),
             streams,

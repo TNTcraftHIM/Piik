@@ -63,12 +63,12 @@ function key(type: "keydown" | "keyup", value: string, { repeat = false, path = 
   });
 }
 
-async function dock(props: { room?: string; talk?: (pressed: boolean) => void }) {
+async function dock(props: { room?: string; talk?: (pressed: boolean) => void; shortcutDocument?: Document }) {
   const { view, doc } = page();
   const toggle = vi.fn(() => true);
   let shortcuts!: ReturnType<typeof useVoiceShortcuts>;
-  function Dock({ room = "room", talk }: { room?: string; talk?: (pressed: boolean) => void }) {
-    shortcuts = useVoiceShortcuts(room, toggle, undefined, talk);
+  function Dock({ room = "room", talk, shortcutDocument }: typeof props) {
+    shortcuts = useVoiceShortcuts(room, toggle, undefined, talk, shortcutDocument);
     return null;
   }
   const root = createRoot(Object.assign(new EventTarget(), { nodeType: 1, tagName: "DIV", ownerDocument: doc }) as unknown as HTMLElement);
@@ -80,6 +80,31 @@ async function dock(props: { room?: string; talk?: (pressed: boolean) => void })
 }
 
 describe("push-to-talk shortcut", () => {
+  it("uses the speaking overlay's document while controls remain on the page and releases it on return", async () => {
+    const overlayView = new EventTarget();
+    const overlay = Object.assign(new EventTarget(), { nodeType: 9, defaultView: overlayView, hidden: false, hasFocus: () => true, activeElement: null });
+    const talk = vi.fn();
+    const fixture = await dock({ talk, shortcutDocument: overlay as unknown as Document });
+    const pressOverlay = (event: Event) => act(async () => { overlay.dispatchEvent(event); });
+    try {
+      await pressOverlay(key("keydown", "M"));
+      expect(fixture.toggle.mock.calls).toEqual([["microphone"]]);
+      await fixture.press(key("keydown", "D"));
+      expect(fixture.toggle.mock.calls).toEqual([["microphone"], ["listening"]]);
+      await pressOverlay(key("keydown", "V"));
+      expect(talk.mock.calls).toEqual([[true]]);
+      await act(async () => { overlayView.dispatchEvent(new Event("blur")); });
+      expect(talk.mock.calls).toEqual([[true], [false]]);
+      await pressOverlay(key("keydown", "V"));
+      await fixture.render({ talk });
+      expect(talk.mock.calls).toEqual([[true], [false], [true], [false]]);
+      await pressOverlay(key("keydown", "M"));
+      expect(fixture.toggle).toHaveBeenCalledTimes(2);
+      await fixture.press(key("keydown", "M"));
+      expect(fixture.toggle).toHaveBeenCalledTimes(3);
+    } finally { await fixture.unmount(); }
+  });
+
   it("holds from key down to key up and ignores repeats", async () => {
     const talk = vi.fn();
     const { press, toggle, current, unmount } = await dock({ talk });

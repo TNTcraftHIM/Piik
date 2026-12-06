@@ -469,7 +469,7 @@ export function PictureFailure({ error, onDismiss }: { error: string; onDismiss?
   </div>;
 }
 
-export type ScreenStageStatus = ReceiveStage & { peer?: StagePeer; udpPreparation?: keyof typeof udpPreparationCopy };
+export type ScreenStageStatus = ReceiveStage & { peer?: StagePeer; udpPreparation?: keyof typeof udpPreparationCopy; waitingForCapacity?: boolean };
 
 /** The one illustration of a picture box that has no picture. The stylesheet shows it where the box is wide enough, in place of the glyph that follows it. */
 export function PictureComic({ kind }: { kind: ComicKind }) {
@@ -493,7 +493,9 @@ export function screenStageHoldsGame(stage?: ScreenStageStatus): boolean {
 
 export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   const { t } = useCopy();
-  const slow = useLongWait(useMemo(() => stage.since ?? performance.now(), [stage.step, stage.since]));
+  const since = useMemo(() => stage.since ?? performance.now(), [stage.step, stage.since]);
+  const slow = useLongWait(stage.waitingForCapacity ? undefined : since);
+  if (stage.waitingForCapacity) return <span className="c3-screen-stage-caption">{t("screen.waitingForCapacity")}</span>;
   let label: string;
   switch (stage.step) {
     case "requesting": case "routing": label = t("screen.connectingPicture"); break;

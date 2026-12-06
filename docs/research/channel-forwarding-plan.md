@@ -256,6 +256,9 @@ copies are already competing during that observation; their traffic is not
 subtracted again. A positive observation admits one copy, not a batch of
 independent grants spending the same headroom. Native expresses the extra
 demand through its RTC controller; Browser reads its normal controller.
+Before a publication has an outgoing sample, its encoded input or existing
+send configuration supplies the startup cost. Observed output takes priority;
+no extra encoder is started merely to measure admission.
 When a sender cannot admit the copy, the room tries another eligible upstream
 or its forwarding service. If none has room, the watch remains requested and
 connects automatically when capacity becomes available. An estimate alone

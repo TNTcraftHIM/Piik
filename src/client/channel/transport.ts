@@ -34,6 +34,20 @@ export interface OutgoingMedia {
   codec?: BrowserVideoCodecPreference;
 }
 
+function screenSenderEncodings(profile: VideoSenderProfile, source: MediaStreamTrack, layered: boolean) {
+  const count = layered ? 2 : 1;
+  return screenShareEncodings(profile, source.getSettings(), count, count);
+}
+
+export function configuredScreenCopyCost(stream: MediaStream, profile: VideoSenderProfile, audioBitrate: number | undefined, layered: boolean): number | undefined {
+  const picture = stream.getVideoTracks().find(track => track.readyState === "live");
+  if (!picture) return;
+  const video = screenSenderEncodings(profile, picture, layered)
+    .reduce((sum, layer) => sum + (layer.active ? layer.maxBitrate! : 0), 0);
+  const sound = stream.getAudioTracks().filter(track => track.readyState === "live").length * screenAudioBitrate(audioBitrate);
+  return video > 0 ? video + sound : undefined;
+}
+
 interface SenderBinding {
   sender: RTCRtpSender;
   transceiver: RTCRtpTransceiver;
@@ -113,6 +127,14 @@ export class ChannelTransport {
   private writers = new Map<"control" | "chunk", ChannelWriter>();
   private dataLifetime = new AbortController();
   private roomDataFailed = false;
+
+  outgoingRateSenders(flowId: string) {
+    const output = this.sending.get(flowId);
+    if (this.closed || !output || output.failed || output.paused) return [];
+    const main = output.kind === "screen" ? "video" : "audio";
+    if (!output.senders.some(({ source }) => source.kind === main && source.readyState === "live")) return [];
+    return output.senders.map(({ sender, source, lifetime }) => ({ sender, source, track: sender.track, lifetime: lifetime.signal }));
+  }
 
   outgoingMetrics(report: RTCStatsReport, flowIds: ReadonlySet<string>): Array<{ flowId: string; metrics: ConnectionMetrics }> {
     return [...this.sending].flatMap(([flowId, binding]) => {
@@ -599,9 +621,9 @@ export class ChannelTransport {
   private addSender(id: string, owner: OutgoingBinding, source: MediaStreamTrack, codec?: BrowserVideoCodecPreference, allowPool = true): SenderBinding {
     const video = owner.kind === "screen" && source.kind === "video";
     const profile = owner.profile;
-    const layered = this.options.canReceiveVideoLayers, count = layered ? 2 : 1;
+    const layered = !!this.options.canReceiveVideoLayers;
     const pooled = video && allowPool && !layered && profile && this.options.videoPool && supportsBrowserEncoding();
-    const encodings = video && profile ? screenShareEncodings(profile, source.getSettings(), count, count)
+    const encodings = video && profile ? screenSenderEncodings(profile, source, layered)
       : layered ? [{ rid: "q", scaleResolutionDownBy: 2 }, { rid: "h", scaleResolutionDownBy: 1 }] : [{}];
     if (!layered) delete encodings[0].rid;
     const switchable = video && codec

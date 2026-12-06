@@ -476,6 +476,7 @@ pub(super) fn driver() -> (
     let (stop, cancel) = watch::channel(false);
     (
         Driver {
+            screen_copy: None,
             transport: transport::Runtime::new(None),
             session: Uuid::nil(),
             ice: vec![],

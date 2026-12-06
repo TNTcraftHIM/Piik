@@ -162,7 +162,7 @@ interface LocalWatchPresentation {
 export const viewingAppearance = {
   joined: { icon: "clapperboard", label: "watch.joined", rank: 0 },
   failed: { icon: "alert", label: "screen.pictureFailed", rank: 1 },
-  preparing: { icon: "loader", label: "screen.connectingPicture", rank: 2 },
+  preparing: { icon: "loader", label: "screen.waitingPicture", rank: 2 },
   active: { icon: "eye", label: "screen.pictureReceived", rank: 3 },
 } as const satisfies Record<ParticipantViewing, { icon: GlyphName; label: CopyKey; rank: number }>;
 

@@ -470,6 +470,28 @@ impl ForwardingBudget {
         self.0.reconnected();
     }
 
+    pub fn screen_copy_fits(
+        &self,
+        snapshot: &str,
+        rates: &str,
+        publication_id: &str,
+        reference_pair: &str,
+    ) -> Result<String, JsValue> {
+        let rates: piik_channel_core::forwarding::SenderRates = parse(rates)?;
+        let publication = Uuid::parse_str(publication_id).map_err(|_| error("invalid_publication"))?;
+        let reference_pair = Uuid::parse_str(reference_pair).map_err(|_| error("invalid_pair"))?;
+        encode(&rates.screen_copy_fits(&parse(snapshot)?, publication, reference_pair))
+    }
+
+    pub fn set_local_screen_peers(&mut self, peers: &str) -> Result<(), JsValue> {
+        self.0.set_local_screen_peers(parse(peers)?);
+        Ok(())
+    }
+
+    pub fn resolve_screen_copy(&mut self, pending: &str, fits: bool) -> Result<bool, JsValue> {
+        Ok(self.0.resolve_screen_copy(parse(pending)?, fits))
+    }
+
     pub fn apply(
         &mut self,
         limit: Option<u32>,
@@ -495,6 +517,7 @@ impl ForwardingBudget {
             },
             "commands": commands,
             "capacity": capacity,
+            "pending": self.0.pending_screen_copy(),
         }))
     }
 }

@@ -439,6 +439,7 @@ impl RoomRuntime {
                                 Some((session, *helper))
                             })
                             .map(|(session, helper_session_id)| PublicationAudience {
+                                waiting_reason: publication.waiting_for_capacity(*session).then_some(crate::wire::WaitingReason::Capacity),
                                 session_id: *session,
                                 helper_session_id,
                                 state: if publication.delivery_failed(*session) {
@@ -3772,6 +3773,175 @@ mod tests {
         );
     }
 
+    fn service_screen_budget(readable: bool) {
+        use crate::forwarding::ForwardingBudget;
+        use crate::wire::{FlowBinding, PairInfo};
+        let id = Uuid::from_u128;
+        let (room, endpoints) = screen_room();
+        let service = id(2);
+        let view = room.snapshot(endpoints[&service].member, service).unwrap();
+        let mut raw = crate::channel::Channel::new("owner".into(), vec![]).snapshot(service);
+        if readable {
+            let mut room = view.room;
+            room.relay_capacity = Some(1);
+            raw.channel.rooms.push(room);
+        }
+        raw.publications = view.publications;
+        raw.pairs = (1..=3).map(|n| PairInfo {
+            id: id(20 + n), peer_id: id(40 + n), udp_preparation: None,
+            can_receive_video_layers: false, rooms: vec!["friends".into()], incoming: vec![],
+            outgoing: vec![FlowBinding { id: id(30 + n), publication_id: id(10),
+                input_flow_id: Some(id(11)), selected: true, presentation: false }],
+        }).collect();
+        for (limit, expected) in [(None, 2), (Some(3), 3)] {
+            let mut budget = ForwardingBudget::new(true);
+            let mut projected = raw.clone();
+            assert!(budget.apply(limit, service, &mut projected).is_empty());
+            assert_eq!(projected.pairs.iter().map(|p| p.outgoing.len()).sum::<usize>(), expected);
+            assert_eq!(budget.pending_screen_copy().map(|p| p.flow_id), limit.is_none().then(|| id(33)));
+        }
+    }
+
+    #[test]
+    fn service_screen_auto_uses_its_own_allowance_in_a_manual_room() {
+        service_screen_budget(true);
+    }
+
+    #[test]
+    fn service_screen_auto_applies_with_only_a_transit_publication() {
+        service_screen_budget(false);
+    }
+
+    #[test]
+    fn auto_screen_capacity_counts_own_and_forwarded_copies_across_rooms() {
+        use crate::forwarding::ForwardingBudget;
+        use crate::wire::{FlowBinding, PairInfo};
+        let id = Uuid::from_u128;
+        let (room, endpoints) = screen_room();
+        let sender = id(3);
+        let view = room.snapshot(endpoints[&sender].member, sender).unwrap();
+        let mut raw = crate::channel::Channel::new("owner".into(), vec![]).snapshot(sender);
+        raw.channel.rooms.push(view.room.clone());
+        let mut other = view.room;
+        other.id = "other".into();
+        raw.channel.rooms.push(other);
+        let own = view.publications.into_iter().find(|p| p.id == id(10)).unwrap();
+        let mut relay = own.clone();
+        relay.id = id(11);
+        relay.session_id = id(2);
+        relay.room_id = "other".into();
+        raw.publications = vec![own, relay];
+        let flow = |n, publication, input| FlowBinding {
+            id: id(n), publication_id: id(publication), input_flow_id: input,
+            selected: true, presentation: false,
+        };
+        // One physical connection carries a local screen and a forwarded screen.
+        raw.pairs = vec![
+            PairInfo { id: id(30), peer_id: id(4), udp_preparation: None, can_receive_video_layers: false,
+                rooms: vec!["friends".into(),"other".into()], incoming: vec![],
+                outgoing: vec![flow(20, 10, None), flow(21, 11, Some(id(40)))] },
+            PairInfo { id: id(31), peer_id: id(5), udp_preparation: None, can_receive_video_layers: false,
+                rooms: vec!["friends".into()], incoming: vec![], outgoing: vec![flow(22, 10, None)] },
+            PairInfo { id: id(32), peer_id: id(6), udp_preparation: None, can_receive_video_layers: false,
+                rooms: vec!["friends".into()], incoming: vec![], outgoing: vec![flow(23, 10, None)] },
+        ];
+        let mut budget = ForwardingBudget::default();
+        let apply = |budget: &mut ForwardingBudget, raw: &crate::wire::Snapshot| {
+            let mut projected = raw.clone();
+            assert!(budget.apply(None, sender, &mut projected).is_empty());
+            projected.pairs.iter().map(|p| p.outgoing.len()).sum::<usize>()
+        };
+        assert_eq!(apply(&mut budget, &raw), 2);
+        let third = budget.pending_screen_copy().unwrap();
+        assert_eq!(third.flow_id, id(22));
+        assert!(budget.resolve_screen_copy(third, true));
+        assert_eq!(apply(&mut budget, &raw), 3);
+        let fourth = budget.pending_screen_copy().unwrap();
+        assert_eq!(fourth.flow_id, id(23));
+        assert_eq!(fourth.previous_flow_id, Some(third.flow_id));
+        assert!(!budget.resolve_screen_copy(third, true));
+        let mut withdrawn = raw.clone();
+        withdrawn.pairs.retain(|pair| pair.id != third.pair_id);
+        assert!(budget.resolve_screen_copy(fourth, false));
+        assert_eq!(apply(&mut budget, &withdrawn), 2);
+        let refreshed = budget.pending_screen_copy().unwrap();
+        assert_eq!(refreshed.flow_id, fourth.flow_id);
+        assert_eq!(refreshed.previous_flow_id, None);
+        assert!(!budget.resolve_screen_copy(fourth, true));
+        assert!(budget.resolve_screen_copy(refreshed, true));
+        assert_eq!(apply(&mut budget, &withdrawn), 3);
+        raw.publications[0].screen.as_mut().unwrap().direct_limit = Some(4);
+        assert_eq!(apply(&mut budget, &raw), 4);
+        assert!(budget.pending_screen_copy().is_none());
+    }
+
+    #[test]
+    fn auto_screen_capacity_retries_a_waiting_watch_without_releasing_a_slot() {
+        use crate::forwarding::ForwardingBudget;
+        use crate::wire::{Command, FlowBinding, PairInfo, WaitingReason};
+        let id = Uuid::from_u128;
+        let (mut room, endpoints) = screen_room();
+        let source = id(3);
+        let publication = id(10);
+        for receiver in [id(1), id(2)] {
+            room.subscribe(endpoints[&receiver].member, receiver, publication, true, None).unwrap();
+        }
+        room.publications.get_mut(&publication).unwrap().reset_routes();
+        let pairs = confirmed_pairs(&[(1, 3), (2, 3), (3, 4)]);
+        let snapshot = |room: &RoomRuntime| {
+            let view = room.snapshot(endpoints[&source].member, source).unwrap();
+            let mut snapshot = crate::channel::Channel::new("owner".into(), vec![]).snapshot(source);
+            snapshot.channel.rooms.push(view.room);
+            snapshot.publications = view.publications;
+            snapshot.pairs = room.flows().filter(|f| f.sender == source).map(|f| PairInfo {
+                id: f.receiver, peer_id: f.receiver, udp_preparation: None,
+                can_receive_video_layers: false, rooms: vec!["friends".into()], incoming: vec![],
+                outgoing: vec![FlowBinding { id: f.id, publication_id: f.publication_id,
+                    input_flow_id: f.input_flow_id, selected: f.selected, presentation: f.presentation }],
+            }).collect();
+            snapshot
+        };
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        let mut budget = ForwardingBudget::default();
+        let mut projected = snapshot(&room);
+        assert!(budget.apply(None, source, &mut projected).is_empty());
+        let live: Vec<_> = projected.pairs.iter().flat_map(|pair| pair.outgoing.iter().map(|f| (pair.peer_id, f.id))).collect();
+        assert_eq!(live.len(), 2);
+        for &(viewer, flow) in &live {
+            room.flow_state(flow, viewer, source, FlowState::Decoded, 1, &BTreeSet::new()).unwrap();
+        }
+        let pending = budget.pending_screen_copy().unwrap();
+        assert!(budget.resolve_screen_copy(pending, false));
+        let commands = budget.apply(None, source, &mut snapshot(&room));
+        assert!(matches!(commands.as_slice(), [Command::FlowState { state: FlowState::CapacityUnavailable, .. }]));
+        room.flow_state(pending.flow_id, pending.pair_id, source, FlowState::CapacityUnavailable, 2, &BTreeSet::new()).unwrap();
+        room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        let audience = |room: &RoomRuntime| room.snapshot(endpoints[&source].member, source).unwrap().publications
+            .into_iter().find(|p| p.id == publication).unwrap().audience.into_iter().find(|a| a.session_id == pending.pair_id).unwrap();
+        assert_eq!(audience(&room).state, AudienceState::Preparing);
+        assert_eq!(audience(&room).waiting_reason, Some(WaitingReason::Capacity));
+        let deadline = room.next_route_deadline().unwrap();
+        room.reconcile_with_pairs(&endpoints, deadline - 1, &pairs);
+        budget.apply(None, source, &mut snapshot(&room));
+        assert!(budget.pending_screen_copy().is_none());
+        room.reconcile_with_pairs(&endpoints, deadline, &pairs);
+        budget.apply(None, source, &mut snapshot(&room));
+        let retry = budget.pending_screen_copy().unwrap();
+        assert_eq!(retry.pair_id, pending.pair_id);
+        assert_ne!(retry.flow_id, pending.flow_id);
+        assert!(!budget.resolve_screen_copy(pending, true));
+        assert!(budget.resolve_screen_copy(retry, true));
+        let mut admitted = snapshot(&room);
+        assert!(budget.apply(None, source, &mut admitted).is_empty());
+        assert_eq!(admitted.pairs.iter().map(|pair| pair.outgoing.len()).sum::<usize>(), 3);
+        for (peer, flow) in live {
+            assert!(room.flows().any(|f| f.receiver == peer && f.id == flow && f.proof == Some(FlowState::Decoded)));
+        }
+        room.flow_state(retry.flow_id, retry.pair_id, source, FlowState::Decoded, deadline, &BTreeSet::new()).unwrap();
+        assert_eq!(audience(&room).state, AudienceState::Active);
+        assert_eq!(audience(&room).waiting_reason, None);
+    }
+
     #[test]
     fn failed_picture_delivery_follows_the_watch_until_current_decoded_proof() {
         let id = Uuid::from_u128;
@@ -3787,6 +3957,7 @@ mod tests {
         // Screens whose delivery failed, as the receiver's own audience entry in its own snapshot.
         let failures = |room: &RoomRuntime, receiver| {
             let own = PublicationAudience {
+                waiting_reason: None,
                 session_id: receiver,
                 helper_session_id: None,
                 state: AudienceState::Failed,
@@ -5215,6 +5386,7 @@ mod tests {
                 .audience
         };
         let preparing = vec![PublicationAudience {
+            waiting_reason: None,
             session_id: id(4),
             helper_session_id: None,
             state: AudienceState::Preparing,
@@ -5244,6 +5416,7 @@ mod tests {
         )
         .unwrap();
         let active = vec![PublicationAudience {
+            waiting_reason: None,
             session_id: id(4),
             helper_session_id: None,
             state: AudienceState::Active,
@@ -5264,6 +5437,7 @@ mod tests {
         assert_eq!(audience(&room, id(3))[0].state, AudienceState::Failed);
         // The viewer reads its own delivery failure from its own entry, by session.
         assert!(audience(&room, id(4)).contains(&PublicationAudience {
+            waiting_reason: None,
             session_id: id(4),
             helper_session_id: None,
             state: AudienceState::Failed,
@@ -5273,11 +5447,13 @@ mod tests {
         let viewer = endpoints[&id(4)].member;
         let expected = vec![
             PublicationAudience {
+                waiting_reason: None,
                 session_id: id(1),
                 helper_session_id: None,
                 state: AudienceState::Active,
             },
             PublicationAudience {
+                waiting_reason: None,
                 session_id: id(4),
                 helper_session_id: None,
                 state: AudienceState::Active,
@@ -5664,6 +5840,7 @@ mod tests {
                 .unwrap()
                 .audience,
             vec![PublicationAudience {
+                waiting_reason: None,
                 session_id: viewer_session,
                 helper_session_id: None,
                 state: AudienceState::Preparing

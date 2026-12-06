@@ -1533,7 +1533,7 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 
 /* channel 1: fine-pointer hover */
 @media (hover: hover) and (pointer: fine) {
-  .lr-comic-tip-wrap.is-hover-open .lr-comic-tip { opacity: 1; pointer-events: auto; transform: translate(var(--tooltip-offset-x, 0px), 0); }
+  .lr-comic-tip-wrap.is-hover-open .lr-comic-tip { opacity: 1; pointer-events: auto; transform: translate(0, 0); }
   .lr-comic-tip-wrap.is-hover-open .lr-comic-tip { animation-play-state: running; }
 
   /* A tooltip held by keyboard focus hides neighboring hover tips.
@@ -1551,7 +1551,7 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 .lr-comic-tip-wrap.is-focus-open .lr-comic-tip,
 .lr-comic-tip-wrap.is-tip-open .lr-comic-tip {
   opacity: 1;
-  transform: translate(var(--tooltip-offset-x, 0px), 0);
+  transform: translate(0, 0);
 }
 .lr-comic-tip-wrap.is-focus-open .lr-comic-tip,
 .lr-comic-tip-wrap.is-tip-open .lr-comic-tip {

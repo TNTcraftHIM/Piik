@@ -2702,3 +2702,117 @@ async fn peer_stats_confirm_feedback_without_replacing_the_twcc_rate() -> Result
         Ok(())
     }).await
 }
+
+#[tokio::test]
+async fn sender_rates_require_the_current_path_and_every_output_layer() -> Result<()> {
+    use str0m::stats::{CandidatePairStats, CandidateStats};
+
+    let (runtime, _) = Runtime::fixed_loopback()?;
+    let (events, _received) = mpsc::channel(16);
+    let (_demand, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired_bps: Some(0) });
+    let (transport, bandwidth) = runtime.add(
+        Uuid::new_v4(), None, events, Arc::default(),
+        Arc::new(AtomicU8::new(PeerState::New as u8)), demand, Arc::default(), &[],
+    ).await?;
+    transport.call(move |engine| {
+        engine.report_connection(PeerState::Connected);
+        let now = Instant::now();
+        let output_id = Uuid::new_v4();
+        let mid = Mid::from("v");
+        let (feedback, _) = mpsc::channel(1);
+        engine.outputs.insert(output_id, Outgoing {
+            picture: None,
+            since: now,
+            codec: RtpCodec::h264([0x42, 0xe0, 0x1f]),
+            kind: MediaKind::Video,
+            stream: "fixture".into(),
+            rids: vec!["lo".into(), "hi".into()],
+            mid: Some(mid),
+            retired: false,
+            reusable: false,
+            feedback,
+            seq: HashMap::new(),
+            video_outputs: HashMap::new(),
+            writable: Arc::default(),
+            waiting: HashSet::new(),
+        });
+        let sample = |time, bytes, port, feedback| RtcEvent::PeerStats(PeerStats {
+            timestamp: now + Duration::from_millis(time),
+            peer_bytes_rx: 0,
+            peer_bytes_tx: bytes * 10,
+            bytes_rx: 0,
+            bytes_tx: bytes,
+            bwe_tx: Some(Bitrate::bps(6_000_000)),
+            egress_loss_fraction: feedback,
+            ingress_loss_fraction: None,
+            rtt: None,
+            selected_candidate_pair: Some(CandidatePairStats {
+                protocol: Protocol::Udp,
+                local: CandidateStats { addr: ([127, 0, 0, 1], 30000).into() },
+                remote: CandidateStats { addr: ([127, 0, 0, 1], port).into() },
+                current_round_trip_time: Some(Duration::from_micros(12_500)),
+                total_round_trip_time: Duration::from_micros(12_500),
+                responses_received: 1,
+            }),
+        });
+        let layer = |rid, time, bytes, packets| RtcEvent::MediaEgressStats(MediaEgressStats {
+            mid,
+            rid: Some(Rid::from(rid)),
+            bytes,
+            packets,
+            firs: 0,
+            plis: 0,
+            nacks: 0,
+            rtt: None,
+            loss: None,
+            timestamp: now + Duration::from_millis(time),
+            remote: None,
+        });
+        engine.event(sample(0, 100, 30001, None));
+        assert_eq!(engine.connection_metrics().rtt_ms, Some(12.5));
+        engine.event(layer("lo", 0, 100, 1));
+        engine.event(layer("hi", 0, 100, 1));
+        assert!(engine.sender_rates().path.available_bps.is_none());
+        engine.event(sample(250, 600, 30001, None));
+        assert_eq!(engine.sender_rates().path.sent_bps, Some(16_000));
+        assert!(engine.sender_rates().path.available_bps.is_none());
+        engine.event(layer("lo", 250, 150, 1));
+        engine.event(layer("hi", 250, 150, 1));
+        engine.event(RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
+            estimate: Bitrate::bps(2_000_000), can_probe: true,
+        }));
+        engine.event(sample(500, 1_100, 30001, Some(0.0)));
+        engine.event(layer("lo", 500, 200, 2));
+        assert!(engine.sender_rates().outputs.is_empty());
+        engine.event(layer("hi", 500, 300, 3));
+        assert_eq!(*bandwidth.borrow(), Estimate::Feedback(2_000_000.0));
+        let measured = engine.sender_rates();
+        assert_eq!(measured.path.available_bps, Some(6_000_000));
+        assert_eq!(measured.path_since, now);
+        assert_eq!(measured.window.map(|window| window.from), Some(now + Duration::from_millis(250)));
+        assert_eq!(measured.path.sent_bps, Some(16_000));
+        assert_eq!(measured.outputs[&output_id], 6_400);
+        // Identical current SDK estimate, a new physical window, no estimate-change event.
+        engine.event(sample(750, 1_600, 30001, None));
+        engine.event(layer("lo", 750, 250, 3));
+        engine.event(layer("hi", 750, 350, 4));
+        assert_eq!(engine.sender_rates().path.available_bps, Some(6_000_000));
+        assert_eq!(engine.sender_rates().outputs[&output_id], 3_200);
+        engine.outputs.get_mut(&output_id).unwrap().since = now + Duration::from_millis(750);
+        assert!(engine.sender_rates().outputs.is_empty());
+        engine.event(RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
+            estimate: Bitrate::bps(2_000_000), can_probe: false,
+        }));
+        assert_eq!(engine.sender_rates().path.available_bps, Some(6_000_000));
+        engine.event(sample(1000, 2_100, 30002, None));
+        assert_eq!(engine.sender_rates().path_since, now + Duration::from_secs(1));
+        assert!(engine.sender_rates().path.available_bps.is_none());
+        assert!(engine.sender_rates().path.sent_bps.is_none());
+        engine.event(sample(1500, 2_900, 30002, None));
+        assert_eq!(engine.sender_rates().path.sent_bps, Some(12_800));
+        assert!(engine.sender_rates().outputs.is_empty());
+        engine.peer_stats.as_mut().unwrap().rtt = Some(Duration::from_micros(7_500));
+        assert_eq!(engine.connection_metrics().rtt_ms, Some(7.5));
+        Ok(())
+    }).await
+}
