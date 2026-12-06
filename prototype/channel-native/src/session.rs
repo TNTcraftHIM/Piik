@@ -3196,7 +3196,8 @@ impl Session {
                     return;
                 }
                 let work = (|| -> Result<RoomSnapshot> {
-                    let directory = tempfile::Builder::new().prefix("piik-backup-").tempdir()?;
+                    let directory = tempfile::Builder::new().prefix("piik-backup-").tempdir()
+                        .map_err(crate::hosted_room::without_temp_path)?;
                     let backup = piik_channel_core::RoomBackup::snapshot_readonly(
                         &source,
                         &directory.path().join("room.sqlite"),
