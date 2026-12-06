@@ -21,7 +21,7 @@
 
 ### 桌面 App
 
-- 使用 **3.0 内测版**时，在 Piik 启动页选择 **公网邀请 → 使用已有地址**，填入隧道的公网 HTTPS 地址。在樱花映射的 TCP 隧道设置里，把 **本机转发目标** 显示的 IP 和端口分别填入对应字段。回到 Piik，点 **进入 Piik**。
+- 使用 **3.0 内测版**时，在 Piik 启动页选择 **公网地址 → 使用已有地址**，填入隧道的公网 HTTPS 地址。在樱花映射的 TCP 隧道设置里，把 **本机转发目标** 显示的 IP 和端口分别填入对应字段。回到 Piik，点 **进入 Piik**。
 - 使用 **2.8 或之后的 2.x 版本**时，在解压后的 App 目录打开 PowerShell，运行下面的命令。把示例 HTTPS 地址替换为隧道日志里的公网地址，把 `8787` 换成 TCP 隧道设置里的本地端口。v2.7.0 如需使用固定地址，可采用下方的 Server 方式。
 
 ```powershell
@@ -52,6 +52,6 @@
 另建一条 UDP 隧道，记录服务商分配的公网 IP 和 UDP 端口。网页隧道继续使用原来的地址。
 
 - **2.x Server** 将隧道的本地端口和 `SFU_UDP_PORT` 都设为分配的公网 UDP 端口，`SFU_PUBLIC_IP` 填该节点的公网 IPv4。[2.x 媒体转发配置](../operations/self-hosting.zh-CN.md#使用托管-frp-服务)
-- **3.0 Server** 将隧道转发到 `PIIK_CHANNEL_UDP_PORT`，`PIIK_CHANNEL_UDP_PUBLIC_ADDRESS` 填实际的公网 `IP:端口`。服务端启用 `PIIK_CHANNEL_SERVICE_TRANSIT=true` 后，房主可在房间设置中开启 **允许站点转发**。
+- **3.0 Server** 将隧道转发到 `PIIK_CHANNEL_UDP_PORT`，`PIIK_CHANNEL_UDP_PUBLIC_ADDRESS` 填实际的公网 `IP:端口`。然后在 Server 上启用[站点转发](https://github.com/TNTcraftHIM/Piik/blob/9b8190734d8f5d95cdf1c4cd85785526a90c8eab/prototype/channel-server/README.md#site-forwarding)。
 
 </details>
