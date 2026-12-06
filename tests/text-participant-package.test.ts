@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import { tarExecutable } from "../scripts/archive-tool.mjs";
 
 const project = fileURLToPath(new URL("..", import.meta.url));
 const npm = process.env.npm_execpath ?? join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
@@ -62,7 +63,7 @@ if(process.env.PIIK_SDK_FIXTURE_CHANGE) appendFileSync(${JSON.stringify(source)}
       expect(built.status, built.stderr).toBe(0);
       const descriptor = JSON.parse(readFileSync(join(built.output, "text-participant.release.json"), "utf8"));
       expect(descriptor).toMatchObject({ schema: 2, version, revision, target: "text-participant" });
-      const metadata = JSON.parse(execFileSync("tar", ["-xOf", join(built.output, descriptor.artifact), "package/package.json"], { encoding: "utf8", windowsHide: true }));
+      const metadata = JSON.parse(execFileSync(tarExecutable(), ["-xOf", join(built.output, descriptor.artifact), "package/package.json"], { encoding: "utf8", windowsHide: true }));
       expect(metadata.piikBuild).toEqual({ version, revision, dirty: true });
     }
 
@@ -70,7 +71,7 @@ if(process.env.PIIK_SDK_FIXTURE_CHANGE) appendFileSync(${JSON.stringify(source)}
     const clean = run("v3.0.0", "clean-stable");
     expect(clean.status, clean.stderr).toBe(0);
     const descriptor = JSON.parse(readFileSync(join(clean.output, "text-participant.release.json"), "utf8"));
-    const metadata = JSON.parse(execFileSync("tar", ["-xOf", join(clean.output, descriptor.artifact), "package/package.json"], { encoding: "utf8", windowsHide: true }));
+    const metadata = JSON.parse(execFileSync(tarExecutable(), ["-xOf", join(clean.output, descriptor.artifact), "package/package.json"], { encoding: "utf8", windowsHide: true }));
     expect(metadata.piikBuild).toEqual({ version: "v3.0.0", revision, dirty: false });
     expect(readFileSync(join(clean.output, descriptor.artifact + ".sha256"), "utf8").trim()).toBe(`${descriptor.artifactSha256}  ${descriptor.artifact}`);
 
