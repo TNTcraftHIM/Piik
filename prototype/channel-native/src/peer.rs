@@ -232,6 +232,8 @@ pub enum NativeEvent {
 }
 /// The controlling page owns cancellation; the Driver owns and joins the worker.
 pub struct CaptureLease {
+    #[cfg(feature = "capture")]
+    stage_system_audio: bool,
     pub id: Uuid,
     pub session_id: Uuid,
     pub scope: CaptureScope,
@@ -409,6 +411,7 @@ struct CaptureProducer {
     show_cursor: Option<bool>,
     producer: crate::media::local::Producer,
     pending_audio: Option<(Uuid, crate::media::local::AudioLeaseControl)>,
+    stage_system_audio: bool,
 }
 #[cfg(feature = "capture")]
 impl LocalProducer {
@@ -570,6 +573,12 @@ impl CaptureLease {
             audio
                 .await
                 .context("source audio stopped before startup")??;
+        }
+        anyhow::ensure!(!self.is_stopped(), "capture_unavailable");
+        #[cfg(feature = "capture")]
+        if self.stage_system_audio {
+            self.mixer.commit_system(&self.system_audio).await?;
+            anyhow::ensure!(!self.is_stopped(), "capture_unavailable");
         }
         Ok(())
     }
@@ -1002,6 +1011,7 @@ impl NativePeers {
                 Authority,
                 Input(Input),
                 Reply(Uuid, crate::input::Reply),
+                InputPresence(Uuid),
                 Event(Event),
                 SourceReady(SourceReady),
                 Prepared(
@@ -1022,6 +1032,7 @@ impl NativePeers {
                     Some(source)=ready_rx.recv()=>Turn::SourceReady(source),
                     Some((id, result))=preparation::next(&mut d.preparings)=>Turn::Prepared(d.preparings.remove(&id), result),
                     Some((video,reply))=d.inputs.replies.next()=>Turn::Reply(video,reply),
+                    Some(publication)=d.inputs.presence.next()=>Turn::InputPresence(publication),
                     _=bandwidth_changed.notified()=>Turn::Bandwidth,
                     _=tick.tick()=>Turn::Tick,
                 };
@@ -1043,6 +1054,9 @@ impl NativePeers {
                             if let Some(outgoing) = d.inputs.reply(video, reply) {
                                 d.send_input(outgoing).await;
                             }
+                        }
+                        Turn::InputPresence(publication) => {
+                            if let Some(command) = d.inputs.presence(publication) { d.send(command).await; }
                         }
                         Turn::Authority => {},
                         Turn::Input(Input::ObservePreparation(updates)) => d.preparation_updates = Some(updates),
@@ -2012,6 +2026,7 @@ impl Driver {
             let id = Uuid::new_v4();
             capture.pending_audio = Some((id, control.clone()));
             return Ok(CaptureLease {
+                stage_system_audio: false,
                 id,
                 binding: None,
                 session_id: self.session,
@@ -2053,7 +2068,12 @@ impl Driver {
         let id = producer.video;
         let (ended, completion) = oneshot::channel();
         let (binding, updates) = watch::channel(None);
+        let stage_system_audio = replaces.is_none()
+            && self.publications.get(&publication).is_some_and(|current| {
+                current.session_id != self.session && current.kind == Kind::Screen
+            });
         let lease = CaptureLease {
+            stage_system_audio,
             id,
             binding: Some(updates),
             session_id: self.session,
@@ -2084,6 +2104,7 @@ impl Driver {
                     show_cursor,
                     producer,
                     pending_audio: None,
+                    stage_system_audio,
                 }),
                 selected: false,
                 prepared: Vec::new(),
@@ -2163,11 +2184,13 @@ impl Driver {
             );
             let (source, input) = if let Some(details) = capture.producer.capture() {
                 let target = details.target.clone();
-                self.capture_audio[&publication]
-                    .1
-                    .control
-                    .commit_system(details.producer.system_audio())
-                    .await?;
+                if !details.stage_system_audio {
+                    self.capture_audio[&publication]
+                        .1
+                        .control
+                        .commit_system(details.producer.system_audio())
+                        .await?;
+                }
                 let input = self
                     .inputs
                     .source(publication, id, target.clone())
@@ -2641,6 +2664,7 @@ impl Driver {
     /// granted pair ends its own and tells the peer; a peer with nothing pending
     /// ignores the notice, and the site ignores a pair it no longer has.
     async fn resumed(&mut self) {
+        for command in self.inputs.current_presence() { self.send(command).await; }
         let granted: Vec<_> = self.pairs.iter()
             .filter(|(_, pair)| pair.plan.udp_preparation.is_some())
             .map(|(id, _)| *id)
@@ -3812,6 +3836,16 @@ impl Driver {
                     .is_some_and(|(_, audio)| {
                         !audio.control.is_stopped() && audio.source() == Some(ready.source.id)
                     });
+            if captured_audio {
+                if let Some(capture) = self.local_producers.values_mut().find(|capture| {
+                    !capture.selected
+                        && capture.scope.publication_id == ready.source.publication_id
+                        && capture.producer.capture().is_some_and(|raw| raw.stage_system_audio)
+                }) {
+                    capture.prepared.push(ready);
+                    return;
+                }
+            }
             if !captured_audio {
                 let Some(capture) = self.local_producers.values_mut().find(|capture| {
                     capture.scope.publication_id == ready.source.publication_id
@@ -4138,7 +4172,7 @@ fn close_pair(mut pair: Pair, reason: RetirementReason) -> impl std::future::Fut
 mod bandwidth;
 mod input;
 #[cfg(test)]
-pub(crate) use input::tests::share_pause_projection;
+pub(crate) use input::tests::{presence_fixture, share_pause_projection};
 mod mapping;
 mod preparation;
 #[cfg(all(test, feature = "capture"))]

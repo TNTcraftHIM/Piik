@@ -250,6 +250,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     },
     shareTargets: () => [], soundCarrier: () => undefined,
     nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined,
+    screenPreviewFailure: () => undefined, clearScreenPreviewFailure: () => {},
     sourceSelectionCommitting: () => false,
     browserCapturePreparation: () => undefined,
     pagePlayer: false, externalScreenInputAvailable: false, watchPage: () => undefined, watchPreview: () => undefined,

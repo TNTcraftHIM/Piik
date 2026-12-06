@@ -873,7 +873,7 @@ export const zhHant = {
   "playback.increaseBuffer": "增加播放緩衝",
   "voice.shortcuts.backgroundBindingUnavailable": "此快速鍵只能在 Piik 中使用。",
   "playback.bufferTarget": "總緩衝目標",
-  "playback.bufferHint": "設定接收端等待延遲資料的目標時間，以減少短暫的網路卡頓。實際緩衝由瀏覽器決定；目標過高可能影響影音同步，也可能延後轉傳的畫面。",
+  "playback.bufferHint": "套用至本頁接收的所有畫面及其隨附音訊，設定會保留。增加緩衝有助於減少短暫停頓，也會增加自己和轉送接收方的延遲。",
   "remote.hostStopKeyHelp": "在本機任何應用程式中按下即可停止控制。快速鍵儲存在目前的瀏覽器中，僅用於此站點。",
   "remote.releaseKey": "退出控制快速鍵",
   "remote.releaseKeyHelp": "在目前頁面或獨立鍵盤視窗中退出控制。快速鍵儲存在目前的瀏覽器中，僅用於此站點。",

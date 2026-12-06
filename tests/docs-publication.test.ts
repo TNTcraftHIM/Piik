@@ -57,15 +57,15 @@ describe("reader documentation publication", () => {
     expect(githubSlug("2. Enable HTTPS")).toBe("2-enable-https");
     expect(githubSlug("可选：启用媒体兜底")).toBe("可选启用媒体兜底");
     expect(githubSlug("Piik &amp; **friends**")).toBe("piik-friends");
-    expect(githubSlug("The beta App reports `unsupported_storage_version`"))
-      .toBe("the-beta-app-reports-unsupported_storage_version");
+    expect(githubSlug("The App reports `unsupported_storage_version`"))
+      .toBe("the-app-reports-unsupported_storage_version");
   });
 
   it("maps bilingual storage troubleshooting links to the existing public section ID", () => {
     const publicLink = "./troubleshooting.html#the-beta-app-reports-unsupportedstorageversion";
-    expect(documentLink("./troubleshooting.md#the-beta-app-reports-unsupported_storage_version",
+    expect(documentLink("./troubleshooting.md#the-app-reports-unsupported_storage_version",
       "docs/guide/getting-started.md")).toBe(publicLink);
-    expect(documentLink("./troubleshooting.zh-CN.md#内测-app-提示-unsupported_storage_version",
+    expect(documentLink("./troubleshooting.zh-CN.md#app-提示-unsupported_storage_version",
       "docs/guide/getting-started.zh-CN.md")).toBe(publicLink);
   });
 

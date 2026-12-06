@@ -18,6 +18,15 @@ pub struct InputRegistration {
     pub secret: [u8; 32],
 }
 
+/// Public participation reported by the source that owns the input grant.
+/// Flow identity retires it with its existing encrypted input registration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputParticipant {
+    pub controller_session_id: Uuid,
+    pub flow_id: Uuid,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InputFrame {

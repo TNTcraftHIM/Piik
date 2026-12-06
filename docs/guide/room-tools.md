@@ -1,251 +1,238 @@
-# Chat, voice and remote control
-
-This guide covers the 3.0 internal test. For the published version, use the [room tools guide](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/room-tools.md).
+# Chat and talk with friends
 
 English · [简体中文](./room-tools.zh-CN.md) · [Documentation](./README.md)
 
-Choose a room you can enter from the sidebar to read chat, join voice, share your screen or watch a friend.
-The site owner decides who can create rooms and can remove rooms from the site. Each room owner manages that room’s settings and invitations. The site owner needs access to open a private room in Piik. The site operator can read the chat text and inline images the site forwards. A Server-hosted room also stores its records on the operator's machine.
+In a Piik room, you can send messages and files, talk with friends and keep the conversation beside what you're watching or playing.
 
-- **The couch** shows who is in the current room, including people who are just reading chat. Select a person to open their reaction palette. Their headset shows their voice state.
-- **People in a room** appear beside its name in the room list. Expand the arrow to see their names, including people who are reading chat.
-- **Users** opens the site-wide list on the right. It groups people into **This room**, **Online** and **Offline**. Select **More people** to see more offline members, or type `@` in chat to search by name.
+## Send messages and reactions
 
-Use **Edit profile** beside your name to change your nickname or picture.
-The same picture appears in chat, room lists, voice and the couch.
-Choose **Remove picture** to return to the plain coloured person.
-Leave the nickname blank to use a guest label. If the site asks you to choose
-a nickname, you can select **Skip** and edit your profile later.
+In a room's conversation, do one of the following:
 
-## Choose your interface
+- **Send a message:** Enter your message, then select **Send**. Select the attachment button to add an image or file.
+- **Reply to someone:** Move the pointer over a message, or tap it on a touchscreen, then select **Reply to this message**. The message appears above your draft. Turn off **Notify reply recipient** to quote it without notifying its author.
+- **Mention someone:** Enter `@`, then choose a person. You can also select **@** on a message to add its author to your draft.
+- **Add a reaction:** Select a reaction below a message, or open its reaction menu to choose another. Each selection adds one to the count.
+- **Read unread messages:** Select **Jump to new messages** to go to the first unread message from someone else. A dot beside the room marks unread messages.
+- **Read earlier messages:** Select **Earlier messages**. To return to the current conversation, select **Latest messages**.
 
-**Full** is the default. Choose **Minimal** in the room overview to keep the picture central.
-Use **Start sharing** from the site overview, select a source, then open the
-invitation beside the room name. The room list and chat open on demand.
-Both layouts keep controls for joined voice and the room tool.
-Several people can share at once: select **Watch** on each picture you want,
-then choose grid or focus. The grid arranges separate screens to fit the window;
-focus keeps the other pictures available. Stopping one picture keeps the others playing.
+On a computer, Enter sends your message and Shift+Enter adds a line. On a touchscreen keyboard, Return adds a line and **Send** sends it. Ctrl+Enter or Command+Enter also sends.
 
-Changing interfaces keeps current shares, watches, drafts and joined voice.
-Joined voice retains its controls and leave action. In either view, open **Rooms**
-to create or select a room. **Invitation → Access settings**
-opens the existing room settings in either view. The browser remembers your choice.
+**Tip:** Select a reply in the conversation to open its original message. Cancelling a reply while writing keeps the rest of your draft.
 
-## Manage a room
+<details>
+<summary>Format a message or share code</summary>
 
-Open the room list (**Rooms** on a narrow screen), then select the settings
-button beside that room. This leaves your current conversation and activities
-in place. The tabs show the tasks available to you:
+Messages support Markdown emphasis, lists, quotes, links and code. Use backticks for inline code, or put a code block between two lines of three backticks. After sending, select **Copy code** to copy the code block.
 
-- **Room:** Change the name, image or access, then **Save**. **Hide from users
-  without access** hides a private room from people who have not been admitted.
-  Under **Users with access**, **Remove room access** ends that user's access and
-  activities in this room. Someone who still has the room's invitation link or
-  password can enter again. To prevent re-entry with those credentials, first
-  reset the invitation and change or remove any room password, then remove the
-  person's access.
-- **Network:** Set the **Room direct recipient limit** and voice bitrate. If you see
-  **Use site forwarding**, choose whether this room allows it. **Save** applies changes
-  from both **Room** and **Network**.
-- From **Records**, export loaded chat text or select **Clear local room cache**
-  to remove this identity's cached attachments on this device. Room history and
-  saved downloads are kept. Save any file this device holds as the only copy
-  before clearing its cache.
+A message can contain up to 2,000 characters. Code is displayed as text; HTML in a message isn't run.
 
-Use **More options → Forwarding for others** to set a limit for this webpage or
-for the connected App. Screens, voice and files each count separately across
-all rooms.
+</details>
 
-Invitations open beside the room title. Copy the link there or use the QR button
-below the copy action. Public rooms share a direct link; private invitations
-grant access only to their room. Switching to public keeps an existing private
-key, but ordinary public access does not grant later private access. Resetting
-a private invitation invalidates its old links without revoking admitted users. To replace
-its link, expand **Reset room invitation**, then select **Confirm invitation reset**.
-For a room with a password, its owner chooses **Password-free invitation** or
-**Password-required link**. New visitors on the password-required link enter
-that password; people who already have access can enter directly.
-The site owner opens **Site settings** by selecting the site name above the room
-list. The option **Ask members without a nickname to choose one** is off by default.
+To download a file, select **Download** on its card. For an image, select the thumbnail to enlarge it, **View original** to open the full-size image or animation, or **Download original** to save it. After a download in a supported desktop App, **Reveal in folder** opens its location.
 
-Use **More options → Clear images and file cache…**, select the location and confirm the
-cleanup. This clears chat images, thumbnails and cached files for rooms hosted
-there. The chat text, attachment details and saved downloads stay available.
+**Note:** An original file needs someone who can provide it. If it isn't available, ask the sender to come online or send it again. An existing thumbnail can still be opened. See [An attachment will not open or download](./troubleshooting.md#if-an-attachment-wont-open-or-download).
 
-### Back up or copy a room
+To interact with a person on the couch, select them and choose an expression or prop. These effects appear live; they aren't added to the chat history.
 
-The room owner selects **Room settings → Records → Export room backup**. The ZIP
-keeps the room's identity, owner, access settings and full chat history, including
-images stored in messages. **Include file originals from this device** adds
-originals the current device can read locally. A room's history is kept by
-whoever hosts the room, and restoring a backup replaces it with what the backup
-holds.
+<details>
+<summary>Show new messages over a picture</summary>
 
-- To replace the saved data in an available room, select **Restore room backup**
-  under **Room settings → Records**. Choose the ZIP and confirm the replacement.
-  A Server-hosted room remains available while its Server runs, even when its
-  creator is offline.
-- In a lightweight site that allows you to create rooms, open **Create room** and
-  expand **Restore a room backup**. Select **Restore room backup**, choose the ZIP
-  and confirm to recover the original room and saved account.
+While watching, select **Show chat on screen** on the playback bar. To change the text size, opacity or speed, open **Playback settings → On-screen chat**. The changes affect only your picture.
 
-To give someone a copy, choose **Export room copy**, optionally including room
-information. They select **Create room → Load a room copy**, choose the new name
-and access settings, then create it. Messages, reaction counts and available
-files remain; their own account manages the new room.
+Earlier messages aren't replayed over the picture. System video fullscreen and video picture in picture don't show these messages.
 
-A **site backup** contains site data and the room directory. Each room owner
-backs up their own rooms, without centralizing everyone's records at the site operator.
+To react to a picture, select an existing reaction beside its viewer count, or select **React to this picture** to choose another. Those counts belong to that share and disappear when it stops.
 
-## Chat and reactions
+</details>
 
-1. Select a room and send a message in its conversation. Use the attachment
-   button to add an image or file; you can include text with it.
-2. Hover over a message, focus it with the keyboard, or tap it to reveal its
-   reaction, **@** and reply actions. Existing reaction counts stay
-   visible; each confirmed click adds one, including another click on the same
-   reaction after the brief cooldown.
-3. To read back, select **Earlier messages**. **Latest messages** returns to
-   the current conversation.
+<details>
+<summary>Turn on message alerts and interaction sounds</summary>
 
-An unread dot beside a room means it has messages beyond your last reading
-position. Select **Jump to new messages** to go to the first message someone
-else sent after you last read the room. If the jump button is unavailable, use **Earlier messages**. Reading to the bottom of the latest messages
-clears the dot. This browser remembers your position.
+1. Beside your name, open **Sound settings**.
+2. Turn on **Feedback sounds**.
+3. Adjust the volume, then use a sound's preview button to listen to it.
 
-Messages allow up to 2,000 characters and support Markdown emphasis, lists, quotes,
-links and code. Wrap inline code in backticks, or put a code block between lines
-of three backticks; its
-**Copy code** action copies the code without those fences. Code stays literal;
-message HTML is not executed.
+Message alerts play while the page is in the background. Throw sounds accompany tomatoes and poop while the page is in front. Feedback sounds start off.
 
-Type `@` and choose a person to mention them, or use a message's **@**
-action to insert that author at the draft's current cursor or selected text.
-The highlighted name stays linked to that user even if their nickname changes.
-Use **Reply to this message** beside a message to quote it above the composer;
-cancel the quote without losing your draft, or turn off **Notify reply recipient**
-for that reply. Select a sent quote to jump
-to its original message, then **Latest messages** to return.
+To use your own sound, select **Choose file** beside the sound you want to replace. You can preview it or restore the built-in sound. Custom sounds stay in this browser and aren't shared with the room.
 
-On a desktop, Enter sends and Shift+Enter adds a line. On a touchscreen, Return
-adds a line and **Send** sends the message. Ctrl+Enter or Command+Enter also sends.
+</details>
 
-In a lightweight site, the room creator’s device saves messages and reactions.
-In a hosted site, the server saves them. Reopen the room to read its history while
-its hosting page, App or Server is serving it. Chat uses the site connection.
+**Note:** Chat history is kept on the device or server hosting the room. Keep that host running so friends can read the history. The site administrator can read chat text and inline images sent through the site.
 
-On an attachment card, select **Download** for a file or **Download original**
-for an image. Piik uses a readable local copy or receives the original from
-someone offering it in the room. Where supported, the desktop App offers
-**Reveal in folder** after saving the file.
+## Join and control room voice
 
-Select an image thumbnail to enlarge it, then choose **View original** for the
-full resolution or animation. With no thumbnail, choose **View image** to load
-the original. If the original is unavailable, you can still open an existing
-thumbnail. Ask the sender to come online or send the file again.
-Selecting a user's profile picture also opens the image viewer. Press Escape
-or select the close button to return to the room.
+In the room, select **Join voice**. When the browser asks to use your microphone, allow it. Each friend joins separately; nobody needs to start a call for everyone.
 
-Selecting a person in the room opens their interaction menu. Expressions and
-thrown props are live effects; they are not saved as message reactions.
-Beside the viewer count on each picture, reactions use the same controls as
-messages. Click an existing reaction to add another, or use **React to this screen**
-to choose a different one. Counts last for that share; loading counts does not replay animations.
 
-Open **Sound settings** next to your name to turn on **Feedback sounds**.
-Sounds start off. New messages alert you while the page is in the
-background; sending or receiving a tomato or poop plays a short cue in the foreground.
-Use the volume control and each sound's preview button to adjust it.
+Use the controls for the room you joined to do one of the following:
 
-While watching a picture, **On screen** in its playback bar shows that room's
-new messages over the picture. **Playback settings → On-screen chat** adjusts
-their appearance. Loading earlier history does not replay these effects.
-System video fullscreen and video picture in picture do not show chat overlays.
+- **Listen without speaking:** Select the microphone button to turn it off. You stay in voice and can still hear your friends.
+- **Pause listening:** Select the headphones button. Select it again to hear the room.
+- **Leave the conversation:** Select **Leave voice**. You can still read chat and watch shares.
+- **Change microphone or voice volume:** Open **Voice settings** using the arrow beside the voice controls. Choose **Room voice microphone**, adjust its volume or change **Master voice volume**.
+- **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced microphone noise reduction** where it is available.
+- **Adjust one person's volume:** Open **Users**, then hover over their speaker button, or press and hold it on a touchscreen. Select that button to mute them for yourself.
+- **Choose where sound plays:** Open **Sound settings** beside your name, then choose a **Playback device**. If the page says it uses the system playback device, choose the output in your device's sound settings.
 
-For each cue, use **Choose file** to select a short local sound. Preview it
-or restore the built-in sound. Custom sounds stay in this
-browser's site storage and are not sent to the room.
+Switching rooms, stopping a share or closing the room's small window keeps voice connected. You can join voice in several rooms; each has its own microphone, listening and **Leave voice** controls. On a narrow screen, the headphones button with a count opens the other joined rooms.
 
-## Room voice
+**Note:** Keep the Piik page open for voice to continue when you switch to another application. Closing or refreshing the page ends that page's voice; join again when you return. If the connection is interrupted, keep the page open while Piik reconnects. You can still select **Leave voice** while it is connecting.
 
-1. In the lower-left personal area, select **Join voice** and allow microphone
-   access when asked. No one needs to open a room-wide call first.
-2. Use the persistent voice controls to mute your microphone, pause listening
-   or **Leave voice**. **Voice settings** selects the input and noise/echo processing.
+**Tip:** While a microphone request is pending, the microphone shortcut cancels that request and continues with listening only. See the shortcuts below. If your microphone isn't available, see [Microphone or remote controls are unavailable](./troubleshooting.md#if-you-cant-use-your-microphone-or-remote-control).
 
-![The room list and voice controls on the left, the conversation and couch in the middle, and the site-wide people list on the right.](../assets/guide/channel-room.en.png#gh-light-mode-only)
-![The room list and voice controls on the left, the conversation and couch in the middle, and the site-wide people list on the right.](../assets/guide/channel-room.en.dark.png#gh-dark-mode-only)
+<details>
+<summary>Use keyboard shortcuts for voice</summary>
 
-Hover over a microphone, headphones or a person's speaker to adjust its volume;
-on a touchscreen, press and hold. Muting a person changes only what you hear.
-Microphone and listening controls do not change the shared picture's sound.
-The room owner can change **Room voice bitrate** under **Room settings → Network**.
-The microphone's green fill follows your voice level. Friends' microphone booms
-light up as their voices arrive; an unfolded boom by itself means the microphone is on.
+- **Toggle your microphone:** Press Ctrl+Shift+M.
+- **Toggle listening:** Press Ctrl+Shift+D.
+- **Change a shortcut:** Open **Voice settings → Keyboard shortcuts**, select the keyboard button beside the action, then press the new combination. Press Esc to cancel, or select the clear button to remove a shortcut.
 
-You can join voice in more than one room. Each joined room has its own
-microphone, listening and leave controls. On a narrow screen, open the
-headphones button with a count to see the other joined rooms. Switching the
-conversation or stopping a picture does not leave those voice rooms.
+On macOS, use Command instead of Ctrl. With voice joined in several rooms, the shortcuts turn off all active microphones or listening; press again to restore them. Use a room's own buttons to change only that room.
 
-**Ctrl+Shift+M** toggles your microphone; **Ctrl+Shift+D** toggles listening.
-On macOS, use **Command** instead of Ctrl. With several voice rooms joined,
-the key turns off the microphones or listening that are on; press again to
-restore them. Use a room's own buttons to change only that room.
-Muting during the microphone prompt continues joining with listening only.
-Change or clear a binding in **Voice settings → Keyboard shortcuts**;
-press Esc to cancel recording. Page shortcuts work while Piik or its room tool
-has focus. Text entry and remote keyboard control take priority.
-With a supported Windows App connected, enable **Allow shortcuts in other apps**.
-Each binding shows whether Windows registered it.
+**Note:** Page shortcuts work while Piik or its room window has focus. With a supported Windows App connected, turn on **Use shortcuts outside Piik** to use the microphone and listening shortcuts in other applications. Each shortcut shows whether it is available there. Typing and remote keyboard control take priority over page shortcuts.
 
-**Voice settings → Microphone mode** also offers **Push to talk** and
-**Voice activation**. Push to talk uses **Ctrl+Shift+V** by default while Piik
-or its room tool has focus; change the combination under Keyboard shortcuts.
-Voice activation sends sound above the level you choose. Use its live meter
-to adjust the threshold. Microphone mute still silences every mode.
+</details>
 
-Browser microphone access requires a secure context, such as accepted HTTPS
-or localhost. The [App reference](../../prototype/channel-server/README.md#local-app-link)
-explains local access; [Native media setup](../../prototype/channel-native/README.md)
-owns platform requirements.
+<details>
+<summary>Use push to talk or voice activation</summary>
 
-### Source sound, commentary and room voice
+1. Open **Voice settings**.
+2. Under **Microphone mode**, choose **Push to talk** or **Voice activation**.
 
-- **Source sound** comes from the shared tab, application or screen and follows
-  the picture's playback controls.
-- [**Microphone commentary**](./sharing.md#include-your-microphone) follows your
-  picture. Viewers hear it without joining room voice. It ends when the share stops.
-- **Room voice** is a separate conversation with its own membership and listening controls.
+For push to talk, hold Ctrl+Shift+V while speaking, or Command+Shift+V on macOS. Change the combination under **Keyboard shortcuts**. This key works while Piik or its room window has focus.
 
-Use headphones; system-sound capture can also recapture voices playing in your
-browser. See [sharing sound controls](./sharing.md#exclude-a-voice-app-from-screen-audio).
+For voice activation, speak while watching the level meter and adjust the threshold. Sound is sent when it reaches the level you choose. Turning the microphone off stops your sound in either mode.
+
+</details>
+
+### Control voice and a picture's sound separately
+
+Choose the control for the sound you want to change:
+
+- **The shared application or video:** Use that picture's playback bar. The sharing person chooses **Source sound** when selecting what to share.
+- **The sharing person's commentary:** Use the picture's playback volume. [Microphone commentary](./sharing.md#add-your-microphone-to-a-share) is part of that picture's sound, so you hear it without joining voice.
+- **Friends in room voice:** Use the room's headphones button or **Master voice volume** in **Voice settings**.
+
+Muting room voice doesn't mute a picture. Stopping a share ends its source sound and commentary, while joined room voice continues.
+
+**Tip:** Use headphones to reduce echo. If friends hear their voices again through a share, see [Exclude a voice app from screen audio](./sharing.md#exclude-a-voice-app-from-screen-audio).
 
 ## Keep the room beside a picture or game
 
-In either layout, select **Pop out room** in the room toolbar to move its conversation, people and
-voice controls directly into an always-on-top window. Other browsers use the
-movable **Room panel** inside the page. Keep the original page open; closing
-the small window, or pressing the same room-window button again, returns its
-controls and drafts to the page.
+To keep chat and voice within reach, select **Pop out room** in the room toolbar. The room moves into a small window that stays on top. Closing that window returns its controls and your draft to the page.
 
-On a site hosted by your own Windows Piik App, join voice in the App and choose
-**Open voice overlay** in the voice controls. The compact overlay stays on top,
-shows who is speaking and lets clicks reach the app beneath it. To show another
-joined voice room, select its name in the voice controls.
-Choose **Adjust voice overlay** in Piik to drag or resize the overlay, then choose
-**Pin voice overlay** or press Esc. To dismiss it while pinned, choose **Close**
-in Piik’s voice controls. While adjusting, you can also close it from its title bar.
+**Note:** Keep the original page open. In a browser that doesn't offer a separate window, **Room panel** opens a movable panel inside the page instead.
 
-Your voice call continues when you close either window. A windowed or borderless
-game lets you keep the window visible. Exclusive fullscreen may cover it.
+If your Windows Piik App offers **Pin room panel** at the bottom of the small window, select it to make the panel translucent and let clicks pass through to the application underneath. To interact with it again, return to Piik and select **Unlock room window**.
+
+To show only the people speaking:
+
+1. Join voice, then open **Pop out room**.
+2. At the bottom of the small window, select **Show active speakers**.
+3. Move or resize the overlay, then select **Pin translucent overlay** or press Esc.
+
+The pinned overlay is translucent and lets clicks pass through it. Select **Adjust voice overlay** in Piik to move it again. To close it, select **Close** in the voice controls; this keeps the voice conversation connected.
+
+**Note:** The speaker overlay is available when your Windows Piik App is hosting the site. A windowed or borderless game lets you keep it visible; exclusive fullscreen may cover it. To show another joined voice room, select that room's name in the voice controls.
 
 ## Let a friend control your shared screen
 
-Share an App window or screen, enable **Remote control** on that share and
-approve the friend's request. Room admission alone does not permit control.
-The viewer requests control from that picture's playback bar and can select
-**End control** when finished. The sharer can withdraw permission or stop that share.
+To share control of your computer, share a window or screen through Piik App, turn on **Remote control** for that share, then approve your friend's request. Your friend requests control from the picture's playback bar.
 
-For supported computers and step-by-step instructions for both players, see [Remote control and playing together](./remote-control.md).
+To finish, your friend selects **End control**. You can also withdraw permission or stop the share at any time. See [Remote control and playing together](./remote-control.md) for the steps and gamepad controls.
+
+## Change your name and picture, and see who's here
+
+Beside your name, select **Edit profile** to change your nickname or picture. Select **Remove** to return to the plain coloured person. A blank nickname gives you a guest name; if the site asks for a nickname, you can select **Skip** and change it later.
+
+Choose where to look for people:
+
+- **In the current room:** Look at the couch. It includes people reading chat, and each person's headset shows their voice state.
+- **In another room:** Look beside its name in the room list. Expand its arrow to see the people's names and activities.
+- **Across the site:** Select **Users**. The list groups people into **This room**, **Online** and **Offline**. Select **More people** to show more offline members.
+
+## Choose your interface
+
+Expand the room list, then open **Interface** and choose one of the following:
+
+- **Full:** Keep rooms, chat and sharing visible together. This is the default.
+- **Minimal:** Keep the picture central, with the room list and chat available when you need them.
+
+Changing the interface keeps your shares, viewing, voice and draft. Both interfaces offer the room window and voice controls. Piik remembers your choice in this browser.
+
+## Manage a room
+
+Room owners can change the room's information, access and records. Open the room list and select the settings button beside your room, or open **Access settings** from its invitation.
+
+Do one of the following:
+
+- **Change the room's name, image or access:** Make the changes under **Room**, then select **Save**.
+- **Hide a private room:** Under **Room**, turn on **Hide from users without access**, then select **Save**.
+- **Allow site forwarding:** If **Use site forwarding** appears under **Network**, turn it on and select **Save**. This lets the site help deliver this room's pictures, voice and files.
+- **Export chat text:** Under **Records**, select **Export chat text (TXT)** to save the messages currently loaded on the page.
+- **Clear this device's attachment cache:** Under **Records**, select **Clear local room cache**. Chat history and saved downloads are kept.
+
+**Note:** Before clearing a cache, save any file for which this device holds the only copy.
+
+To remove a person's room access and prevent re-entry with an old invitation:
+
+1. Make the room private, reset its invitation and change or remove its password.
+2. Under **Room → Users with access**, select **Remove room access** for that person.
+
+Their access and activities in this room end. For invitation options, see [Invite friends](./getting-started.md#invite-friends).
+
+<details>
+<summary>Replace a room invitation</summary>
+
+In the room's invitation, expand **Reset room invitation**, then select **Confirm invitation reset**. Old invitation links stop working; people already admitted keep their access.
+
+For a password-protected room, choose **Password-free invitation** or **Password-required link**. A new visitor using the latter enters the room password.
+
+Making a room public keeps its private invitation. People who enter while it is public don't automatically gain access if it becomes private again.
+
+</details>
+
+<details>
+<summary>Change forwarding limits</summary>
+
+In **Room settings → Network**, change **Direct recipients** or **Room voice bitrate**, then select **Save**.
+
+To change what your own device forwards for others, open **More options → Forwarding for others**. Choose the limit for this webpage or the connected App. Screens, voice and files each have their own limit across all rooms.
+
+</details>
+
+<details>
+<summary>Clear images and files hosted on a device</summary>
+
+Open **More options → Clear images and file cache…**, choose the location, then confirm. This removes chat images, thumbnails and cached files hosted there. Chat text, attachment details and saved downloads are kept.
+
+</details>
+
+<details>
+<summary>Change site settings</summary>
+
+If you own the site, select its name above the room list to open **Site settings**. You can decide who creates rooms and remove rooms from the site. Opening a private room still requires access to that room.
+
+Turn on **Ask members without a nickname to choose one** if you want visitors to be prompted for a name. This option starts off.
+
+</details>
+
+### Back up or copy a room
+
+In **Room settings → Records**, do one of the following:
+
+- **Back up your room:** Select **Export room backup** and save the ZIP. It contains the room's information, access settings and full chat history, including images in messages. Turn on **Include file originals from this device** to add file originals available here.
+- **Restore the room:** Select **Restore room backup**, choose the ZIP, then confirm the replacement. If the room no longer exists and the site allows room creation, open **Create room → Restore a room backup** instead.
+- **Give someone a copy:** Select **Export room copy**. They open **Create room → Load a room copy**, choose the ZIP, then create a room with their own name and access settings.
+
+**Note:** Restoring a backup replaces the room's current records with the backup's contents and may restore the saved account that owns it. Export a backup before replacing data you want to keep. A room copy creates a separate room managed by its recipient.
+
+A site backup keeps the site's settings and room directory; back up each room separately to keep its history. A server-hosted room stays available while its server runs, even when its creator is offline.
+
+**See also**
+
+- [Get started with Piik](./getting-started.md)
+- [Share and watch pictures](./sharing.md)
+- [Remote control and playing together](./remote-control.md)
+- [Troubleshooting](./troubleshooting.md)

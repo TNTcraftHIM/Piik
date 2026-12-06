@@ -20,7 +20,7 @@ Piik App 可以运行你们的站点、在网页关闭后继续托管房间，
 Windows 默认在 Piik 窗口中打开启动页，Android、Linux 和 macOS 使用系统浏览器。
 Windows 运行 `.\piik-app.exe --browser` 可选择浏览器；系统 WebView 不可用时也会改用浏览器。
 电脑上的浏览器没有自动打开时，手动打开终端显示的 **App 启动页** 地址。
-使用服务期间保持 App 运行。macOS 拦截相应测试包时，按 [Mac 打开说明](../../docs/guide/troubleshooting.zh-CN.md#macos-提示已损坏或无法验证开发者)处理。
+使用服务期间保持 App 运行。macOS 拦截相应测试包时，按 [Mac 打开说明](../../docs/guide/troubleshooting.zh-CN.md#如果-macos-阻止打开-piik-app)处理。
 
 ## 运行模式
 
@@ -36,7 +36,7 @@ Windows 运行 `.\piik-app.exe --browser` 可选择浏览器；系统 WebView �
 朋友能通过同一局域网或[虚拟局域网](../../docs/guide/network.zh-CN.md#可选虚拟局域网)访问你的设备时，使用此模式。
 列出多个地址时，选择与朋友相同网络上的地址。
 
-朋友使用该地址下的 HTTPS 站点或房间链接。首次访问时，按[本地证书说明](../../docs/guide/troubleshooting.zh-CN.md#本地-https-证书提示)，
+朋友使用该地址下的 HTTPS 站点或房间链接。首次访问时，按[本地证书说明](../../docs/guide/troubleshooting.zh-CN.md#如果页面显示本地-https-证书警告)，
 与启动页 **继续** 下方的 **局域网连接详情** 核对，也可对照电脑终端中的 **Certificate SHA-256**。
 给朋友发送所选站点地址或房间链接，不要发送 `localhost` 地址。
 
@@ -113,14 +113,14 @@ Browser 托管房间使用该浏览器的站点存储，清除它可能删除房
 ## 升级
 
 使用本次 3.0 内测提供的新版程序包，保留内附的网页界面。
-如果提示更新，请参阅[版本排障指南](../../docs/guide/troubleshooting.zh-CN.md#app-与页面版本不兼容)。
+如果提示更新，请参阅[版本排障指南](../../docs/guide/troubleshooting.zh-CN.md#如果-app-和网页版本不兼容)。
 
 1. 保存需要的备份，结束传输和个人活动。
 2. 正常关闭 App。电脑上把完整新版解压到新目录，让旧版仍可打开它保存的数据；Android 使用同一测试渠道的新版覆盖安装。
 3. 使用原应用数据目录启动；邀请地址变化后，再发送当前链接。
 
 提示 `unsupported_storage_version` 或 `unsupported_domain_checkpoint` 时，
-按[存储格式排查](../../docs/guide/troubleshooting.zh-CN.md#内测-app-提示-unsupported_storage_version)
+按[存储格式排查](../../docs/guide/troubleshooting.zh-CN.md#app-提示-unsupported_storage_version)
 及该内测包附带的说明处理。
 
 启动页会检查已发布版本并链接版本说明。当前内测应按收到的测试包与说明升级，不要改装成另一个公开渠道。
@@ -133,7 +133,7 @@ Browser 托管房间使用该浏览器的站点存储，清除它可能删除房
 ### Chromium WebRTC 连接
 
 聊天正常、点对点传输不通时，对照[浏览器 WebRTC 设置](../../docs/guide/network.zh-CN.md#浏览器限制了-webrtc)。
-特定编码失败时，按 [Windows H264 检查](../../docs/guide/troubleshooting.zh-CN.md#windows-上-h264-分享失败)处理。
+特定编码失败时，按 [Windows H264 检查](../../docs/guide/troubleshooting.zh-CN.md#如果-windows-上-h264-分享失败)处理。
 
 ### 诊断
 

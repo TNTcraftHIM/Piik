@@ -873,7 +873,7 @@ export const ja = {
   "playback.increaseBuffer": "再生バッファーを増やす",
   "voice.shortcuts.backgroundBindingUnavailable": "このショートカットは Piik 内でのみ使えます。",
   "playback.bufferTarget": "バッファーの合計目標値",
-  "playback.bufferHint": "遅れて届くデータを待つ時間を設定し、短時間のネットワークの途切れを抑えます。実際のバッファーはブラウザーが決めます。目標値が大きいと、映像と音声の同期に影響したり、転送する映像が遅れたりする場合があります。",
+  "playback.bufferHint": "このページで受信するすべての画面とその音声に適用され、設定は保存されます。バッファを増やすと一時的な途切れを抑えられますが、自分と中継先での再生が遅れます。",
   "remote.hostStopKeyHelp": "このパソコンのどのアプリからでも操作を停止できます。設定はサイトごとに、このブラウザーに保存されます。",
   "remote.releaseKey": "操作終了のショートカット",
   "remote.releaseKeyHelp": "このページまたは切り離したキーボードから自分の操作を終了します。設定はサイトごとに、このブラウザーに保存されます。",

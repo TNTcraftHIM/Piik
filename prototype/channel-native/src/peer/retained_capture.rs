@@ -168,6 +168,7 @@ impl Driver {
                     binding,
                     producer,
                     pending_audio: None,
+                    stage_system_audio: false,
                     show_capture_border: false,
                     show_cursor: None,
                 }),

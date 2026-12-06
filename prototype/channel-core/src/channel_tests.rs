@@ -211,6 +211,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
                         .iter()
                         .filter(|viewer| *viewer != session)
                         .map(|viewer| PublicationAudience {
+                            controlling: false,
                             waiting_reason: None,
                             session_id: *viewer,
                             helper_session_id: None,

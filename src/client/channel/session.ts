@@ -411,6 +411,13 @@ export class ChannelSession {
     return ids.flatMap(id => this.profileFresh(id) ? [this.view.profiles.get(id)!] : []);
   };
   screenPlaybackError = (id: string): ScreenPlaybackError | undefined => this.watching.get(id)?.playbackError;
+  screenPreviewFailure = (id: string): string | undefined => this.screenStage(id)?.screens.get(id)?.previewFailure;
+  clearScreenPreviewFailure = (id: string): void => {
+    const share = this.screenStage(id)?.screens.get(id);
+    if (!share?.previewFailure) return;
+    delete share.previewFailure;
+    this.patch({});
+  };
   screenPresentation: ChannelActions["screenPresentation"] = (flowId, stream, state, playbackError) => {
     this.media.screenPresentation(flowId, stream, state, playbackError === undefined ? undefined : id => {
       const watch = this.watching.get(id);
@@ -1490,6 +1497,16 @@ export class ChannelSession {
     const wanted = this.wantedReadings();
     for (const [id, { reader }] of this.readings) if (!wanted.has(id)) reader.close();
     this.browseRooms();
+  };
+
+  reopenRoom = async (roomId: string): Promise<void> => {
+    const { state, self, sessionId, connection } = this.view;
+    if (connection !== "connected" || !self || state?.channel.hostingMode !== "lightweight"
+      || !state.channel.rooms.some(room => room.id === roomId && room.creatorId === self.id && !room.available)
+      || this.pendingActions.has(`reopen:${roomId}`)) return;
+    const socket = this.socket;
+    await this.action(`reopen:${roomId}`, () => this.hosting.reopen(roomId,
+      () => !this.closed && this.socket === socket && this.view.connection === "connected" && this.view.sessionId === sessionId), () => this.roomId === roomId);
   };
 
   private wantedReadings(): Set<string> {
@@ -3605,12 +3622,21 @@ export class ChannelSession {
   }
 
   private async previewCommittedCapture(roomId: string, id: string, current: () => boolean, selection: SourceSelection): Promise<void> {
-    // Room confirmation replaces the shared video even if the local preview fails.
-    const retirement = this.finishScreenSelection(roomId, id, selection);
-    const preview = this.watching.has(id) ? undefined : this.watch(id, roomId, selection.controller.signal);
-    const results = await Promise.allSettled([retirement, preview]);
+    const share = this.stages.get(roomId)?.screens.get(id);
+    const [retirement, preview] = await Promise.allSettled([
+      this.finishScreenSelection(roomId, id, selection),
+      this.watching.has(id) ? undefined : this.watch(id, roomId, selection.controller.signal),
+    ]);
     if (!current()) throw new DOMException("Capture stopped", "AbortError");
-    for (const result of results) if (result.status === "rejected") throw result.reason;
+    if (retirement.status === "rejected") throw retirement.reason;
+    if (share && preview.status === "rejected" && !this.watching.has(id)) {
+      const error: unknown = preview.reason;
+      const code = error instanceof DOMException ? error.name : error instanceof Error ? error.message : "operation_failed";
+      if (code !== "AbortError") {
+        share.previewFailure = code;
+        this.patch({});
+      }
+    }
   }
   setWatchPlayback = (id: string, patch: Partial<Pick<WatchPlayback, "paused" | "position" | "rate">>): Promise<void> => {
     const player = this.watchPlayer(id);

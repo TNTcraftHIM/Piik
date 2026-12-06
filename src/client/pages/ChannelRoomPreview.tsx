@@ -604,7 +604,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     receiveStage: id => id === samplePictureId && omitSamplePicture && !unwatched.has(id) ? sampleStage
       : id === sampleVoiceId ? { step: voiceStep === "routing" ? "routing" : "connecting",
         peerId: query.get("voice-peer") === "friend" ? "sample-dora-session" : "sample-bo-session" } : undefined,
-    browse: () => {}, sendMessage: sample.onSend,
+    browse: () => {}, reopenRoom: async () => {}, sendMessage: sample.onSend,
     loadHistory: async () => sample.received(), loadLatestHistory: async () => sample.received(),
     historyByRoom: Object.fromEntries(state.channel.rooms.map(room => [room.id, { hasMore: false, atLatest: true }])),
     appConnectionMetrics: sample.channel.appConnectionMetrics,
@@ -648,7 +648,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     setScreenTitle: async (id, title) => { if (ownedScreens.has(id)) setTitles(previous => ({ ...previous, [id]: title })); },
     inputPolicy: async () => sample.received(), inputDecide: async () => sample.received(), inputSimultaneous: async () => sample.received(),
     inputShortcut: async () => { throw new Error("No input device in this preview"); },
-    screenPresentation: () => {}, screenPlaybackError: () => undefined, reconnect: sample.received,
+    screenPresentation: () => {}, screenPlaybackError: () => undefined,
+    screenPreviewFailure: () => undefined, clearScreenPreviewFailure: () => {}, reconnect: sample.received,
     ...(query.get("connection") === "reconnecting" ? { connection: "reconnecting" as const } : {}),
     setMuted: async (roomId, muted) => { actionFails("voice"); await sample.channel.setMuted(roomId, muted); },
     setDeafened: async (roomId, deafened) => { actionFails("voice"); await sample.channel.setDeafened(roomId, deafened); },

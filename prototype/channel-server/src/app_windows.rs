@@ -288,6 +288,63 @@ impl WindowControls {
     }
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum QuitRequest {
+    #[default]
+    Idle,
+    Pending,
+    Checking,
+}
+
+impl QuitRequest {
+    fn request(&mut self, showing_quit: bool) {
+        if !showing_quit && *self == Self::Idle {
+            *self = Self::Pending;
+        }
+    }
+
+    fn begin_check(&mut self, showing_prompt: bool) -> bool {
+        if showing_prompt || *self != Self::Pending {
+            return false;
+        }
+        *self = Self::Checking;
+        true
+    }
+
+    fn accept_impact(&mut self, showing_prompt: bool) -> bool {
+        if showing_prompt {
+            // The active prompt can outlive this activity snapshot.
+            *self = Self::Pending;
+            return false;
+        }
+        *self = Self::Idle;
+        true
+    }
+}
+
+#[test]
+fn quit_waits_for_current_prompt_and_rechecks_if_another_prompt_opens() {
+    let mut quit = QuitRequest::default();
+    quit.request(false);
+    quit.request(false);
+    assert!(!quit.begin_check(true));
+    assert!(quit.begin_check(false));
+    quit.request(false);
+    assert!(!quit.begin_check(false));
+    assert!(!quit.accept_impact(true));
+    assert!(!quit.begin_check(true));
+    assert!(quit.begin_check(false));
+    assert!(quit.accept_impact(false));
+    assert!(!quit.begin_check(false));
+}
+
+#[test]
+fn reopening_quit_confirmation_does_not_queue_another_check() {
+    let mut quit = QuitRequest::default();
+    quit.request(true);
+    assert!(!quit.begin_check(false));
+}
+
 struct Core {
     quit: app::QuitCheck,
     stop: Option<oneshot::Sender<()>>,
@@ -1109,7 +1166,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     let permission_events = events.create_proxy();
     let page_events = events.create_proxy();
     let mut samples = window_loop::Samples::default();
-    let mut asking_quit = false;
+    let mut quit = QuitRequest::default();
     let mut sharing_document = None;
     events.run_return(|event, target, flow| {
         *flow = ControlFlow::Wait;
@@ -1126,11 +1183,10 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
         let had_prompt = prompt.is_some();
         match event {
             Event::UserEvent(ServiceEvent::AskQuit) => {
-                if !asking_quit && prompt.is_none() && core.stop.is_some() {
-                    asking_quit = true;
-                    let events = permission_events.clone();
-                    core.quit.ask(move |impact| { let _ = events.send_event(ServiceEvent::QuitImpact(impact)); });
-                } else if let Some(dialog) = &prompt { dialog.show(); }
+                if let Some(dialog) = &prompt {
+                    dialog.show();
+                }
+                quit.request(prompt.as_ref().is_some_and(Prompt::is_quit));
             }
             Event::UserEvent(ServiceEvent::PageSharing(active, source, generation)) => {
                 if let Some(main) = &window {
@@ -1142,11 +1198,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 }
             }
             Event::UserEvent(ServiceEvent::QuitImpact(mut impact)) => {
-                asking_quit = false;
-                if let Some(main) = &window {
+                let current = quit.accept_impact(prompt.is_some());
+                if let Some(main) = window.as_ref().filter(|_| current) {
                     impact.sharing |= sharing_document == Some(main.document.get()) || pages.sharing();
                     if !impact.rooms && !impact.sharing { core.stop(); }
-                    else if prompt.is_none() {
+                    else {
                         match Prompt::new(target, permission_events.clone(), &mut context, permission::Action::Quit(impact),
                             main.window.clone(), &theme, language) {
                             Ok(next) => prompt = Some(next),
@@ -1336,7 +1392,12 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 }
             }
             Event::UserEvent(ServiceEvent::CaptionReady(id)) => {
-                if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) { main.caption.ready(&theme, language); }
+                if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
+                    main.caption.ready(&theme, language);
+                    let _ = main.caption.view.evaluate_script(&format!(
+                        "window.updateMaximized({})", main.window.is_maximized()
+                    ));
+                }
                 else if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
                     child.caption.ready(&theme, language);
                     child.caption.layout(&child.window, &child.content, &controls);
@@ -1591,6 +1652,10 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             prompt.take();
             pending.borrow_mut().clear();
         } else {
+            if quit.begin_check(prompt.is_some()) {
+                let events = permission_events.clone();
+                core.quit.ask(move |impact| { let _ = events.send_event(ServiceEvent::QuitImpact(impact)); });
+            }
             // Building a WebView during the previous decision can stall its controller creation.
             if had_prompt && prompt.is_none() && !pending.borrow().is_empty() {
                 let _ = permission_events.send_event(ServiceEvent::Permission);

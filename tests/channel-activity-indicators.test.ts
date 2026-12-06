@@ -97,7 +97,7 @@ test.each([
   setCopy({ lang: "en" });
   const html = renderToStaticMarkup(createElement(ChannelCouch, {
     people: [{ userId: "owned-person", name: "A friend", voice: { microphone: true, deafened: true, level: 0.5 },
-      collaboration, sharing, viewing: "preparing", sendingFiles, receivingFiles: sendingFiles }],
+      controlling: collaboration, sharing, viewing: "preparing", sendingFiles, receivingFiles: sendingFiles }],
     selfUserId: "owned-person", session: null, compact: true,
   }));
   expect(html).toContain('class="lr-person-headset"');

@@ -273,6 +273,7 @@ impl RoomNetwork {
     #[allow(dead_code)]
     pub fn failed_screens(&self, connection: Uuid) -> Vec<Uuid> {
         let failed = PublicationAudience {
+            controlling: false,
             waiting_reason: None,
             session_id: self.sessions[&connection],
             helper_session_id: None,

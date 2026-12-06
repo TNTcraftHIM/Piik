@@ -144,6 +144,53 @@ async fn publication_audio_settings_belong_to_the_mixer_until_it_stops() -> Resu
     Ok(())
 }
 
+#[cfg(feature = "capture")]
+#[tokio::test]
+async fn browser_handoff_ready_waits_for_native_audio_installation_and_rejects_cancelled_lease() -> Result<()> {
+    let (driver, _events, _commands, _stop) = driver();
+    let publication_id = Uuid::new_v4();
+    let mut audio = crate::media::local::AudioProducer::start(
+        publication_id,
+        driver.ready_sources.clone(),
+        driver.events.clone(),
+        driver.relay.clone(),
+        driver.cancel.clone(),
+    );
+    for cancel in [false, true] {
+        let (system_audio, prepared, _) = audio.control.prepare_system(None).await?;
+        prepared.await??;
+        let (first_frame, ready) = oneshot::channel();
+        let mut capture = CaptureLease {
+            stage_system_audio: true,
+            binding: None,
+            id: Uuid::new_v4(),
+            session_id: driver.session,
+            scope: CaptureScope { publication_id, room_id: "fixture".into(), binding_id: Uuid::new_v4() },
+            ready,
+            encoding: watch::channel(None).1,
+            required_audio: None,
+            audio: None,
+            audio_error: None,
+            ended: None,
+            remote: None,
+            input_state: None,
+            control: None,
+            mixer: audio.control.clone(),
+            system_audio,
+            producer: Uuid::new_v4(),
+        };
+        assert!(first_frame.send(Ok(())).is_ok());
+        if cancel {
+            capture.system_audio.stop();
+            assert_eq!(capture.ready().await.unwrap_err().to_string(), "capture_unavailable");
+        } else {
+            capture.ready().await?;
+        }
+    }
+    audio.close().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn retained_capture_transfers_its_single_completion_to_the_new_lease() {
     fn lease(producer: Uuid) -> CaptureLease {
@@ -151,6 +198,8 @@ async fn retained_capture_transfers_its_single_completion_to_the_new_lease() {
         #[cfg(feature = "capture")]
         let (mixer, system_audio) = crate::media::local::AudioControl::fixture();
         CaptureLease {
+            #[cfg(feature = "capture")]
+            stage_system_audio: false,
             binding: None,
             id: Uuid::new_v4(),
             session_id: Uuid::new_v4(),

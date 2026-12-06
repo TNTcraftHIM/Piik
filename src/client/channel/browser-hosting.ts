@@ -112,6 +112,21 @@ export class BrowserHosting {
     }
   }
 
+  /** An explicit room entry may reopen its local copy after another hosting tab leaves. */
+  async reopen(roomId: string, current: () => boolean): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    await this.cleanup;
+    if (!current()) return;
+    const { state, self } = this.session.view();
+    if (!state || !self || state.channel.hostingMode !== "lightweight"
+      || !state.channel.rooms.some(room => room.id === roomId && room.creatorId === self.id && !room.available)) return;
+    const storage = await browserRoomStorage(state.channel.id, self.id);
+    const room = this.session.view().state?.channel.rooms.find(room => room.id === roomId);
+    if (!current() || !room || room.creatorId !== self.id || room.available) return;
+    const refused = await this.restoreRoom(roomId, storage, self.id, current);
+    if (refused) throw refused;
+  }
+
   private setRestoreFailure(failure?: string): void {
     if (failure === this.restoreFailure) return;
     this.restoreFailure = failure;
@@ -137,33 +152,7 @@ export class BrowserHosting {
       if (!current()) return;
       if (id === skipRoom) continue;
       if (!this.session.view().state?.channel.rooms.some(room => room.id === id && room.creatorId === self.id)) continue;
-      let hosted = this.rooms.get(id);
-      let room: RoomSummary;
-      try {
-        if (!hosted) {
-          const host = await storage.openExisting(id);
-          if (!current()) { await host.close(); return; }
-          // A room has one host: another writer took the slot while the store opened, and it registers its own.
-          if (this.rooms.has(id)) { await host.close(); continue; }
-          hosted = { host };
-          this.rooms.set(id, hosted);
-        }
-        room = await hosted.host.summary();
-        if (room.creatorId !== self.id) throw new Error("owner_mismatch");
-      } catch (error) {
-        if (!current()) return;
-        if (this.rooms.get(id) !== hosted) continue;
-        if (hosted) {
-          this.rooms.delete(id);
-          await hosted.host.close();
-        }
-        this.fail(id, error instanceof Error && error.message === "room_not_found" ? undefined : roomOpenFailure(error));
-        continue;
-      }
-      if (!current()) return;
-      if (this.rooms.get(id) !== hosted) continue;
-      this.fail(id);
-      await this.requestRegistration(room, hosted);
+      await this.restoreRoom(id, storage, self.id, current);
     }
     if (!current()) return;
     for (const room of this.session.view().state?.channel.rooms ?? []) {
@@ -171,6 +160,36 @@ export class BrowserHosting {
         this.session.write({ type: "host_stop", roomId: room.id, bindingId: room.delivery.bindingId });
       }
     }
+  }
+
+  private async restoreRoom(id: string, storage: Awaited<ReturnType<typeof browserRoomStorage>>, userId: string,
+    current: () => boolean): Promise<Error | undefined> {
+    if (!current()) return;
+    let hosted = this.rooms.get(id);
+    let room: RoomSummary;
+    try {
+      if (!hosted) {
+        const host = await storage.openExisting(id);
+        if (!current()) { await host.close(); return; }
+        // A writer installed while the store opened registers its own instance.
+        if (this.rooms.has(id)) { await host.close(); return; }
+        hosted = { host };
+        this.rooms.set(id, hosted);
+      }
+      room = await hosted.host.summary();
+      if (room.creatorId !== userId) throw new Error("owner_mismatch");
+    } catch (error) {
+      if (!current() || this.rooms.get(id) !== hosted) return;
+      if (hosted) {
+        this.rooms.delete(id);
+        await hosted.host.close();
+      }
+      this.fail(id, error instanceof Error && error.message === "room_not_found" ? undefined : roomOpenFailure(error));
+      return;
+    }
+    if (!current() || this.rooms.get(id) !== hosted) return;
+    this.fail(id);
+    return this.requestRegistration(room, hosted);
   }
 
   /** A definitive refusal belongs to this writer. Recovery can still register its siblings. */

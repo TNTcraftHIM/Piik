@@ -31,7 +31,7 @@ App, sibling `web/` tree, `REVISION`, licenses and the optional pinned
 `Piik App.app/Contents/MacOS`; move the whole bundle when installing it.
 
 App packages contain no optional input SDKs or drivers; the
-[gamepad setup guide](../../docs/guide/remote-control.md#gamepads) and the
+[gamepad setup guide](../../docs/guide/remote-control.md#use-a-gamepad) and the
 [Native platform owner](../../prototype/channel-native/README.md) cover their
 installation.
 

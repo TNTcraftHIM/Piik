@@ -129,3 +129,50 @@ test("a refused installed writer is released so the next Welcome opens the curre
   expect(request).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenLastCalledWith({ type: "host_register", installation: current.installation, room, resumeBinding: undefined });
 });
+
+test("entering a local offline room reopens only that copy after its previous tab leaves", async () => {
+  const room = { id: "first", creatorId: "self", available: true };
+  const sibling = { ...room, id: "second", available: false };
+  let view = { state: { channel: { id: "site", hostingMode: "lightweight", rooms: [room, sibling] } }, self: { id: "self" } } as unknown as ChannelView;
+  const host = () => ({ roomId: room.id, installation: crypto.randomUUID(), summary: () => room, close: vi.fn(async () => {}) });
+  const previous = host(), reopened = host();
+  const openExisting = vi.fn().mockResolvedValueOnce(previous).mockResolvedValueOnce(reopened);
+  vi.stubGlobal("indexedDB", {});
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: {
+    storedRoomIds: async () => [room.id], openExisting,
+  } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const request = vi.fn().mockRejectedValueOnce(new Error("room_already_hosted")).mockResolvedValue(undefined);
+  const owner = new BrowserHosting({ view: () => view, socket: () => null, request,
+    write: vi.fn(), report: vi.fn(), restoreChanged: vi.fn(), failures: vi.fn() });
+  await owner.restore("second-tab", () => true);
+  expect(previous.close).toHaveBeenCalledOnce();
+  expect(owner.host(room.id)).toBeUndefined();
+  await owner.reopen(room.id, () => true);
+  expect(openExisting).toHaveBeenCalledOnce();
+  view = { ...view, state: { ...view.state!, channel: { ...view.state!.channel, rooms: [{ ...room, available: false }, sibling] } } } as ChannelView;
+  owner.update(view.state!);
+  expect(openExisting).toHaveBeenCalledOnce();
+  await owner.reopen(room.id, () => true);
+  expect(owner.host(room.id)).toBe(reopened);
+  expect(openExisting.mock.calls.map(([, id]) => id)).toEqual([room.id, room.id]);
+  expect(request).toHaveBeenLastCalledWith({ type: "host_register", room, installation: reopened.installation, resumeBinding: undefined });
+  owner.release();
+});
+
+test.each(["missing", "damaged", "other-user", "hosted"])("offline room entry preserves the storage owner when %s", async mode => {
+  const room = { id: "first", creatorId: mode === "other-user" ? "another" : "self", available: false };
+  const openExisting = vi.fn().mockRejectedValue(new Error(mode === "missing" ? "room_not_found" : "unsupported_storage_version"));
+  vi.stubGlobal("indexedDB", {});
+  const runtime = vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: { openExisting } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const request = vi.fn(), failures = vi.fn();
+  const owner = new BrowserHosting({
+    view: () => ({ state: { channel: { id: "site", hostingMode: mode === "hosted" ? "hosted" : "lightweight", rooms: [room] } }, self: { id: "self" } }) as unknown as ChannelView,
+    socket: () => null, request, write: vi.fn(), report: vi.fn(), restoreChanged: vi.fn(), failures,
+  });
+  await owner.reopen(room.id, () => true);
+  expect(request).not.toHaveBeenCalled();
+  expect(owner.host(room.id)).toBeUndefined();
+  if (mode === "damaged") expect(failures).toHaveBeenLastCalledWith(new Map([[room.id, "unsupported_version"]]));
+  else expect(failures).not.toHaveBeenCalled();
+  expect(runtime).toHaveBeenCalledTimes(mode === "missing" || mode === "damaged" ? 1 : 0);
+});

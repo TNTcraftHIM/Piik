@@ -268,6 +268,10 @@ pub enum Command {
         flow_id: Uuid,
         secret: [u8; 32],
     },
+    InputPresence {
+        publication_id: Uuid,
+        controllers: Vec<crate::input::InputParticipant>,
+    },
     Voice {
         room_id: String,
         joined: bool,
@@ -1203,6 +1207,8 @@ pub struct PublicationInfo {
 #[serde(rename_all = "camelCase")]
 pub struct PublicationAudience {
     pub session_id: Uuid,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub controlling: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub helper_session_id: Option<Uuid>,
     pub state: AudienceState,
