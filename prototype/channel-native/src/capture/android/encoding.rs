@@ -2,6 +2,7 @@
 use super::{
     frames::{Clock, Frames, RawFrame},
     graphics::Graphics,
+    platform::Platform,
 };
 pub use crate::capture::encoding::{Encoding, EncodingControl};
 use crate::{
@@ -20,9 +21,18 @@ use ndk::media::{
 };
 use std::time::Duration;
 
+pub(super) fn mime(codec: VideoCodec) -> &'static str {
+    match codec {
+        VideoCodec::H264 => "video/avc",
+        VideoCodec::Vp8 => "video/x-vnd.on2.vp8",
+        VideoCodec::Hevc { .. } => "video/hevc",
+        VideoCodec::Av1 => "video/av01",
+    }
+}
+
 impl Encoding {
     pub(super) fn start(
-        frames: Frames, settings: Settings, codec: VideoCodec, capture_id: uuid::Uuid,
+        frames: Frames, platform: Platform, settings: Settings, codec: VideoCodec, capture_id: uuid::Uuid,
     ) -> Result<Self> {
         settings.validate()?;
         ensure!(settings.fps <= i32::MAX as u32, "invalid encoder FPS");
@@ -33,7 +43,7 @@ impl Encoding {
         let runtime = tokio::runtime::Handle::try_current()?;
         Self::spawn("piik-android-encoding", move |shared| {
             log::info!(target: "piik.encoder", "Android encoder requested capture={capture_id} tid={} codec={codec:?}", unsafe { libc::gettid() });
-            let result = run(shared, frames, settings, codec, &runtime);
+            let result = run(shared, frames, platform, settings, codec, &runtime);
             match &result {
                 Ok(()) => log::info!(target: "piik.encoder", "Android encoder finished tid={} codec={codec:?}", unsafe { libc::gettid() }),
                 Err(error) => log::warn!(target: "piik.encoder", "Android encoder failed tid={} codec={codec:?}: {error:#}", unsafe { libc::gettid() }),
@@ -53,15 +63,20 @@ struct Codec {
     size: (u32, u32),
     config: Vec<u8>,
     qp: qp::H264,
+    av1: crate::media::av1::Sequence,
     first_output: bool,
 }
 impl Codec {
-    fn new(frames: &Frames, settings: Settings, video_codec: VideoCodec) -> Result<Self> {
-        let mime = match video_codec {
-            VideoCodec::H264 => "video/avc",
-            VideoCodec::Vp8 => "video/x-vnd.on2.vp8",
-        };
-        let codec = MediaCodec::from_encoder_type(mime)
+    fn new(frames: &Frames, platform: &Platform, settings: Settings, video_codec: VideoCodec) -> Result<Self> {
+        let mime = mime(video_codec);
+        let codec = match video_codec {
+            VideoCodec::Hevc { .. } | VideoCodec::Av1 => {
+                let name = platform.surface_encoder(mime, Some(settings))?
+                    .ok_or_else(|| anyhow!("{video_codec:?} Surface encoder unavailable for requested format"))?;
+                MediaCodec::from_codec_name(&name)
+            }
+            _ => MediaCodec::from_encoder_type(mime),
+        }
             .ok_or_else(|| anyhow!("{video_codec:?} encoder unavailable"))?;
         let name = codec.name().context("read Android encoder name")?;
         let cbr = super::platform::supports_cbr(&name, mime)?;
@@ -92,7 +107,7 @@ impl Codec {
         if cbr {
             format.set_i32("bitrate-mode", 2);
         }
-        if video_codec == VideoCodec::H264 {
+        if matches!(video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {
             format.set_i32("max-bframes", 0);
         }
         codec.configure(&format, None, MediaCodecDirection::Encoder)
@@ -109,6 +124,7 @@ impl Codec {
             size: (settings.width, settings.height),
             config: Vec::new(),
             qp: qp::H264::default(),
+            av1: Default::default(),
             first_output: true,
         })
     }
@@ -148,11 +164,17 @@ impl Codec {
                         unsafe { libc::gettid() }, self.video_codec, format.i32("width"),
                         format.i32("height"), format.i32("profile"), format.i32("level"), format.i32("bitrate-mode"));
                     self.config.clear();
-                    if self.video_codec == VideoCodec::H264 {
+                    if matches!(self.video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {
                         for key in ["csd-0", "csd-1"] {
                             if let Some(data) = format.buffer(key) {
+                                ensure!(data.len() <= crate::media::MAX_AU - self.config.len(), "Android codec configuration exceeds source limit");
                                 self.config.extend_from_slice(data);
                             }
+                        }
+                    } else if self.video_codec == VideoCodec::Av1 {
+                        self.av1 = Default::default();
+                        if let Some(data) = format.buffer("csd-0") {
+                            av1_config(&mut self.av1, data)?;
                         }
                     }
                 }
@@ -167,10 +189,14 @@ impl Codec {
                         .get(..length)
                         .ok_or_else(|| anyhow!("invalid codec buffer range"))?;
                     if flags & 2 != 0 {
-                        if self.video_codec == VideoCodec::H264 {
+                        ensure!(data.len() <= crate::media::MAX_AU, "Android codec configuration exceeds source limit");
+                        if matches!(self.video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {
                             self.config = data.to_vec();
+                        } else if self.video_codec == VideoCodec::Av1 {
+                            av1_config(&mut self.av1, data)?;
                         }
                     } else {
+                        ensure!(data.len() <= crate::media::MAX_AU - bytes.len(), "Video access unit exceeds source limit");
                         bytes.extend_from_slice(data);
                         keyframe |= flags & 1 != 0;
                     }
@@ -187,16 +213,19 @@ impl Codec {
                     if bytes.is_empty() {
                         return Ok(None);
                     }
-                    if self.video_codec == VideoCodec::H264 {
+                    if matches!(self.video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {
                         ensure!(
                             bytes.starts_with(&[0, 0, 1]) || bytes.starts_with(&[0, 0, 0, 1]),
-                            "encoder did not produce Annex B H264"
+                            "encoder did not produce Annex B video"
                         );
                         if keyframe && !self.config.is_empty() {
                             let mut complete = self.config.clone();
                             complete.extend(bytes);
                             bytes = complete;
                         }
+                    }
+                    if self.video_codec == VideoCodec::Av1 {
+                        keyframe = self.av1.prepare(&mut bytes, keyframe)?;
                     }
                     if std::mem::take(&mut self.first_output) {
                         log::info!(target: "piik.encoder",
@@ -217,6 +246,7 @@ impl Codec {
                     let qp = match self.video_codec {
                         VideoCodec::H264 => self.qp.parse(&bytes),
                         VideoCodec::Vp8 => qp::vp8(&bytes),
+                        VideoCodec::Av1 | VideoCodec::Hevc { .. } => None,
                     };
                     return Ok(Some((
                         EncodedFrame {
@@ -245,9 +275,21 @@ impl Drop for Codec {
     }
 }
 
+fn av1_config(sequence: &mut crate::media::av1::Sequence, data: &[u8]) -> Result<()> {
+    ensure!(data.len() <= crate::media::MAX_AU, "Android AV1 configuration exceeds source limit");
+    let obus = if data.first().is_some_and(|byte| byte & 0x80 != 0) {
+        ensure!(data.len() >= 4 && data[0] == 0x81, "invalid Android AV1 configuration record");
+        &data[4..]
+    } else {
+        data
+    };
+    sequence.configure(obus).context("read Android AV1 sequence configuration")
+}
+
 fn run(
     shared: &Shared,
     frames: Frames,
+    platform: Platform,
     settings: Settings,
     video_codec: VideoCodec,
     runtime: &tokio::runtime::Handle,
@@ -323,7 +365,7 @@ fn run(
             .is_none_or(|codec| codec.size != (fitted.width, fitted.height))
         {
             drop(codec.take());
-            codec = Some(Codec::new(&frames, fitted, video_codec)?);
+            codec = Some(Codec::new(&frames, &platform, fitted, video_codec)?);
             force = true;
         }
         let mut nanos = raw.nanos;

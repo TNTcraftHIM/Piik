@@ -289,3 +289,23 @@ async fn static_refresh_preserves_the_next_due_capture() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a Mac with a VideoToolbox HEVC Main encoder"]
+async fn hevc_capture_emits_independent_main_picture() -> Result<()> {
+    let codec = VideoCodec::Hevc { main_tier_ceiling: 153 };
+    ensure!(super::encoding::available(codec, crate::capture::EncodingExecution::Auto));
+    let frames = Frames::new(FrameTiming::Capture)?;
+    let mut encoding = frames.encode(Settings {
+        degradation_preference: DegradationPreference::Balanced,
+        width: 320, height: 180, fps: 10, bitrate: 1_000_000,
+    }, codec)?;
+    frames.publish(image(0)?, Instant::now());
+    let first = tokio::time::timeout(Duration::from_secs(3), encoding.recv()).await?
+        .context("HEVC encoding ended before first picture")??;
+    let actual = crate::media::encodings::first_codec(codec, &first)?;
+    ensure!(actual.mime_type.eq_ignore_ascii_case("video/H265"));
+    frames.finish(None);
+    tokio::task::spawn_blocking(move || encoding.stop()).await??;
+    Ok(())
+}

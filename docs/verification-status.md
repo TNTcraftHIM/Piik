@@ -246,6 +246,11 @@ verified synthetic VideoToolbox H264 encode/decode and quality feedback. [Build 
 [Feedback control](https://github.com/TNTcraftHIM/Piik/actions/runs/42697708222)
 A synthetic control covered static refresh, distinct RTP timestamps and
 source-time round-trip decoding. [Capture timing and roundtrip run](https://github.com/TNTcraftHIM/Piik/actions/runs/45926487008)
+The later native-codec candidate built on macOS and executed the HEVC test
+explicitly. VideoToolbox produced an independent HEVC Main picture accepted
+by the production parameter-set and negotiated-level check. The same run
+decoded its H264 control; it did not decode HEVC or establish hardware execution.
+[HEVC first-frame check](https://github.com/TNTcraftHIM/Piik/actions/runs/47775216743)
 Earlier checks exercised LaunchServices
 startup and startup-error cleanup. System Quit, Dock/Finder return,
 permissions, physical capture, sound and input require device acceptance.
@@ -259,6 +264,14 @@ Flathub OBS Studio 33.0.1 with libnice passed picture, sound and stop/restart
 checks on repeated local WHIP input, with synthetic sources and Firefox in a
 separate network namespace. Hardware encoding, physical sound, other desktop
 configurations and cross-NAT OBS delivery remain open.
+Generated Linux frames also passed the actual x264/x265 encoding owners,
+independent-first-frame checks, live bitrate writes and forced keyframes;
+an independent decoder read both outputs. The short control does not measure
+bitrate convergence. A separate pinned libaom prototype produced NV12/I420 AV1,
+which passed the existing RTP roundtrip and independent decoded-frame comparison;
+that prototype is not yet a packaged software backend. Headless Native AV1
+controls additionally forwarded Main8 and Main10, restored a late reader's
+sequence header and retained the negotiated tier restriction.
 [Platform findings](./research/channel-network-design.md#implementation-boundary) ·
 [Local OBS input](../prototype/channel-server/README.md#local-obs-input)
 

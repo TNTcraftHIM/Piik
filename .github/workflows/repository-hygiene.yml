@@ -232,7 +232,7 @@ jobs:
         run: >-
           cargo +1.91.0 test --locked --manifest-path prototype/channel-native/Cargo.toml
           --features capture --lib capture::macos::tests::
-          -- --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/synthetic-h264.log"
+          -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/synthetic-h264.log"
       - name: Save macOS build and codec logs
         if: always() && runner.os == 'macOS'
         uses: actions/upload-artifact@v7

@@ -159,6 +159,26 @@ impl Platform {
             vm,
         })
     }
+    pub(super) fn surface_encoder(
+        &self, mime: &str, settings: Option<crate::capture::Settings>,
+    ) -> Result<Option<String>> {
+        let (width, height, fps, bitrate) = settings
+            .map(|s| (s.width as i32, s.height as i32, s.fps as i32, s.bitrate as i32))
+            .unwrap_or_default();
+        self.with(|env, object| {
+            let mime = JString::from_str(env, mime)?;
+            let name = env.call_method(
+                object, jni_str!("surfaceEncoder"),
+                jni_sig!((java.lang.String, int, int, int, int) -> java.lang.String),
+                &[(&mime).into(), width.into(), height.into(), fps.into(), bitrate.into()],
+            )?.l()?;
+            if name.is_null() {
+                return Ok(None);
+            }
+            Ok(Some(JString::cast_local(env, name)?.mutf8_chars(env)?.to_string()))
+        })
+    }
+
     pub fn with<T>(
         &self,
         f: impl FnOnce(&mut Env, &Global<JObject<'static>>) -> Result<T>,

@@ -910,10 +910,10 @@ impl Pair {
             let Some(codec) = self.pc.confirm(output.id).await? else {
                 continue;
             };
-            #[cfg(all(windows,feature="capture"))]
+            #[cfg(feature = "capture")]
             let previous = (output.trial_attempt.is_some() || output.wants_av1()).then(|| output.av1_receive_points());
             let available = output.confirm(codec, capture_source(output.source).as_ref());
-            #[cfg(all(windows, feature = "capture"))]
+            #[cfg(feature = "capture")]
             if let Some(old)=previous {
                 let current=output.av1_receive_points();
                 if old!=current {
@@ -2518,7 +2518,7 @@ impl Driver {
             })
             .map(|p| p.id)
             .collect();
-        #[cfg(all(windows, feature = "capture"))]
+        #[cfg(feature = "capture")]
         for info in &publications {
             if self.publications.get(&info.id).is_some_and(|old| old.video_settings != info.video_settings) {
                 for pair in self.pairs.values_mut() {
@@ -3026,7 +3026,7 @@ impl Driver {
             if collision {
                 p.pc.rollback().await?;
                 if let Some(trial)=p.picture.take(){
-                    #[cfg(all(windows,feature="capture"))]
+                    #[cfg(feature = "capture")]
                     p.clear_trial_attempt(&trial);
                     trial.output.close(&p.pc).await;
                 }

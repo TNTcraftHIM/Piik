@@ -1,5 +1,5 @@
 use super::{checked, encoding::Encoding, Control, Frames, ImageCopy};
-use crate::capture::{FrameTiming, FramerateRequest, Settings, Target, TargetKind, VideoCodec};
+use crate::capture::{EncodingExecution, FrameTiming, FramerateRequest, Settings, Target, TargetKind, VideoCodec};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use cidre::sc::stream::{Delegate as _, Output as _};
 use cidre::{arc, cf, cg, cm, cv, define_obj_type, dispatch, ns, objc, sc};
@@ -46,6 +46,12 @@ impl Capture {
     }
     pub fn encode(&self, settings: Settings, codec: VideoCodec) -> Result<Encoding> {
         self.frames.encode(settings, codec)
+    }
+    pub fn has_encoder(&self, codec: VideoCodec) -> bool {
+        super::encoding::available(codec, EncodingExecution::Auto)
+    }
+    pub fn encode_with_execution(&self, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
+        Encoding::start(self.frames.clone(), settings, codec, execution)
     }
     pub fn control(&self) -> Control {
         self.frames.control()

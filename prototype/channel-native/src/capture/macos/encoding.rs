@@ -6,7 +6,7 @@ use crate::capture::{
     cadence::{AdmissionRate, Cadence},
     encoding::{Shared, Work},
     frame_dropper::FrameDropper,
-    qp, FrameTiming, Settings, VideoCodec,
+    qp, EncodingExecution, FrameTiming, Settings, VideoCodec,
 };
 use crate::{media::clock::VIDEO_RTP_TICK_NS, EncodedFrame};
 use anyhow::{anyhow, ensure, Result};
@@ -16,14 +16,48 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn vt_codec(codec: VideoCodec) -> Result<cm::VideoCodec> {
+    match codec {
+        VideoCodec::H264 => Ok(cm::VideoCodec::H264),
+        VideoCodec::Hevc { .. } => Ok(cm::VideoCodec::HEVC),
+        _ => anyhow::bail!("capture_codec_unsupported"),
+    }
+}
+
+fn specification(execution: EncodingExecution) -> Result<arc::R<cf::Dictionary>> {
+    let hardware = match execution {
+        EncodingExecution::Auto => cf::Boolean::value_true(),
+        EncodingExecution::Software => cf::Boolean::value_false(),
+    };
+    cf::Dictionary::with_keys_values(
+        &[vt::compression::encoder_spec_keys::enable_hw_accelerated_video_encoder()],
+        &[hardware],
+    ).ok_or_else(|| anyhow!("encoder specification allocation failed"))
+}
+
+pub(super) fn available(codec: VideoCodec, execution: EncodingExecution) -> bool {
+    let (Ok(kind), Ok(spec)) = (vt_codec(codec), specification(execution)) else { return false };
+    let mut id = None;
+    let mut properties = None;
+    vt::video_encoder_list::supported_props_for_encoder(
+        640, 360, kind, Some(&spec), &mut id, &mut properties,
+    ).is_ok() && id.is_some()
+}
+
+pub fn software_video_codecs() -> Result<Vec<VideoCodec>> {
+    Ok([VideoCodec::H264, VideoCodec::Hevc { main_tier_ceiling: 30 }]
+        .into_iter().filter(|codec| available(*codec, EncodingExecution::Software)).collect())
+}
+
 impl Encoding {
-    pub fn start(frames: Frames, settings: Settings) -> Result<Self> {
+    pub fn start(frames: Frames, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Self> {
+        vt_codec(codec)?;
         settings.validate()?;
         ensure!(settings.fps <= i32::MAX as u32, "invalid encoder FPS");
         let runtime = tokio::runtime::Handle::try_current()?;
         Self::spawn("piik-mac-encoding", move |shared| {
             let mut result = Ok(());
-            objc::ar_pool(|| result = run(shared, frames, settings, &runtime));
+            objc::ar_pool(|| result = run(shared, frames, settings, codec, execution, &runtime));
             result
         })
     }
@@ -53,11 +87,12 @@ struct Codec {
     session: arc::R<vt::CompressionSession>,
     transfer: arc::R<vt::PixelTransferSession>,
     size: (u32, u32),
+    format: VideoCodec,
     qp: qp::H264,
 }
 impl Codec {
-    fn new(settings: Settings) -> Result<Self> {
-        use vt::compression::{encoder_spec_keys as spec, keys, profile_level};
+    fn new(settings: Settings, format: VideoCodec, execution: EncodingExecution) -> Result<Self> {
+        use vt::compression::{keys, profile_level};
         let attrs = cf::Dictionary::with_keys_values(
             &[
                 cv::pixel_buffer_keys::pixel_format(),
@@ -70,15 +105,11 @@ impl Codec {
         )
         .ok_or_else(|| anyhow!("image attributes allocation failed"))?;
         let transfer = checked(vt::PixelTransferSession::new())?;
-        let hardware = cf::Dictionary::with_keys_values(
-            &[spec::require_hw_accelerated_video_encoder()],
-            &[cf::Boolean::value_true()],
-        )
-        .ok_or_else(|| anyhow!("hardware specification allocation failed"))?;
+        let hardware = specification(execution)?;
         let session = checked(vt::CompressionSession::new::<()>(
             settings.width,
             settings.height,
-            cm::VideoCodec::H264,
+            vt_codec(format)?,
             Some(&hardware),
             Some(&attrs),
             None,
@@ -91,6 +122,7 @@ impl Codec {
             session,
             transfer,
             size: (settings.width, settings.height),
+            format,
             qp: qp::H264::default(),
         };
         checked(codec.transfer.set_scaling_normal())?;
@@ -105,7 +137,11 @@ impl Codec {
         ))?;
         checked(codec.session.set_prop(
             keys::profile_lvl(),
-            Some(profile_level::h264::constrained_baseline_auto_lvl()),
+            Some(match format {
+                VideoCodec::H264 => profile_level::h264::constrained_baseline_auto_lvl(),
+                VideoCodec::Hevc { .. } => profile_level::hevc::main_auto_lvl(),
+                _ => anyhow::bail!("capture_codec_unsupported"),
+            }),
         ))?;
         checked(codec.session.set_prop(
             keys::expected_frame_rate(),
@@ -152,6 +188,7 @@ impl Codec {
             None
         };
         let pts = clock.timestamp(time);
+        let format = self.format;
         let (reply, result) = mpsc::sync_channel(1);
         checked(self.session.enc_frame_with_output_handler(
             &destination,
@@ -164,7 +201,7 @@ impl Codec {
                     if flags.contains(vt::EncodeInfoFlags::FRAME_DROPPED) {
                         return Ok(None);
                     }
-                    sample.map(|sample| access_unit(sample, clock)).transpose()
+                    sample.map(|sample| access_unit(sample, clock, format)).transpose()
                 });
                 let _ = reply.send(output);
             },
@@ -192,34 +229,39 @@ impl Drop for Codec {
         self.transfer.invalidate();
     }
 }
-fn access_unit(sample: &cm::SampleBuf, clock: Clock) -> Result<EncodedFrame> {
+fn access_unit(sample: &cm::SampleBuf, clock: Clock, codec: VideoCodec) -> Result<EncodedFrame> {
     let keyframe = sample.is_key_frame();
     let format = sample
         .format_desc()
-        .ok_or_else(|| anyhow!("missing H264 format"))?;
-    let (count, header) = checked(format.h264_params_count_and_header_len())?;
-    ensure!((1..=4).contains(&header), "invalid H264 length header");
+        .ok_or_else(|| anyhow!("missing VT output format"))?;
+    let hevc = matches!(codec, VideoCodec::Hevc { .. });
+    let (count, header) = checked(if hevc {
+        format.hevc_params_count_and_header_len()
+    } else {
+        format.h264_params_count_and_header_len()
+    })?;
+    ensure!((1..=4).contains(&header), "invalid VT length header");
     let mut bytes = Vec::new();
     if keyframe {
         for index in 0..count {
             bytes.extend_from_slice(&[0, 0, 0, 1]);
-            bytes.extend_from_slice(checked(format.h264_param_set_at(index))?);
+            bytes.extend_from_slice(checked(if hevc { format.hevc_param_set_at(index) } else { format.h264_param_set_at(index) })?);
         }
     }
     let block = sample
         .data_buf()
-        .ok_or_else(|| anyhow!("missing H264 data"))?;
+        .ok_or_else(|| anyhow!("missing VT data"))?;
     let data = checked(Vec::<u8>::try_from(block))?;
-    ensure!(!data.is_empty(), "empty H264 output");
+    ensure!(!data.is_empty(), "empty VT output");
     let mut data = data.as_slice();
     while !data.is_empty() {
         let header = header as usize;
-        ensure!(data.len() >= header, "truncated H264 length");
+        ensure!(data.len() >= header, "truncated VT length");
         let length = data[..header]
             .iter()
             .fold(0usize, |size, byte| (size << 8) | usize::from(*byte));
         data = &data[header..];
-        ensure!(length > 0 && length <= data.len(), "truncated H264 NAL");
+        ensure!(length > 0 && length <= data.len(), "truncated VT NAL");
         bytes.extend_from_slice(&[0, 0, 0, 1]);
         bytes.extend_from_slice(&data[..length]);
         data = &data[length..];
@@ -236,11 +278,13 @@ fn run(
     shared: &Shared,
     frames: Frames,
     settings: Settings,
+    format: VideoCodec,
+    execution: EncodingExecution,
     runtime: &tokio::runtime::Handle,
 ) -> Result<()> {
     let clock = frames.clock();
     let started = Instant::now();
-    let mut policy = QualityPolicy::new(VideoCodec::H264, settings.degradation_preference, 0);
+    let mut policy = QualityPolicy::new(format, settings.degradation_preference, 0);
     let requested_max = (frames.timing() == FrameTiming::Capture).then_some(settings.fps);
     let mut frame_limit = requested_max;
     let mut cadence = Cadence::new(requested_max.unwrap_or(settings.fps));
@@ -284,7 +328,7 @@ fn run(
             }
             let restrictions = policy.restrictions();
             let fitted = restrictions.apply(fitted, requested_max);
-            let (fitted, codec_limit) = VideoCodec::H264.encoding_settings(fitted, requested_max);
+            let (fitted, codec_limit) = format.encoding_settings(fitted, requested_max);
             let next_limit = restrictions.frame_rate_limit(codec_limit);
             if next_limit != frame_limit {
                 frame_limit = next_limit;
@@ -307,7 +351,7 @@ fn run(
                 // Each encode returns only after its one callback; no old AU is
                 // in flight when this session is invalidated on a size change.
                 drop(codec.take());
-                codec = Some(Codec::new(fitted)?);
+                codec = Some(Codec::new(fitted, format, execution)?);
                 force = true;
             }
             // ExpectedFrameRate is only VT's startup hint. Actual admission and
@@ -336,7 +380,7 @@ fn run(
                 continue;
             };
             policy.report_encoded(
-                codec.qp.parse(&frame.bytes),
+                if format == VideoCodec::H264 { codec.qp.parse(&frame.bytes) } else { None },
                 started.elapsed().as_micros() as u64,
             );
             dropper.fill(frame.bytes.len(), !frame.keyframe);

@@ -7,6 +7,18 @@ mod source;
 
 pub use audio::{audio_capabilities, microphones, AudioCapture, AudioControl};
 pub(super) use encoding::encoding_available;
+
+pub(super) fn software_video_codecs() -> anyhow::Result<Vec<super::VideoCodec>> {
+    let execution = super::EncodingExecution::Software;
+    use super::VideoCodec;
+    let mut available = Vec::new();
+    for codec in [VideoCodec::H264, VideoCodec::Hevc { main_tier_ceiling: 30 }] {
+        if encoding::available(codec, execution)? {
+            available.push(codec);
+        }
+    }
+    Ok(available)
+}
 pub use encoding::{Encoding, EncodingControl};
 pub use frames::{Clock, Frames, RawFrame};
 pub use source::{targets, Capture, Control};

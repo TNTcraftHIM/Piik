@@ -136,12 +136,17 @@ impl Frames {
     pub(crate) fn encode(
         &self,
         settings: Settings,
-        _: crate::capture::VideoCodec,
+        codec: crate::capture::VideoCodec,
+    ) -> Result<super::Encoding> {
+        self.encode_with_execution(settings, codec, crate::capture::EncodingExecution::Auto)
+    }
+    pub(super) fn encode_with_execution(
+        &self, settings: Settings, codec: crate::capture::VideoCodec, execution: crate::capture::EncodingExecution,
     ) -> Result<super::Encoding> {
         if let State::Stopped(error) = &*self.control.0.borrow() {
             return Err(anyhow!("{}", error.as_deref().unwrap_or("capture stopped")));
         }
-        super::Encoding::start(self.clone(), settings)
+        super::Encoding::start(self.clone(), settings, codec, execution)
     }
     pub fn finish(&self, error: Option<String>) {
         self.control.finish(error);

@@ -49,7 +49,6 @@ trait AuCodec: Depacketizer + Default {
     }
 }
 impl AuCodec for H264Packet {}
-#[cfg(all(windows, feature = "capture"))]
 impl AuCodec for rtc_rtp::codec::av1::Av1Depacketizer {
     fn chain_valid(&self, previous: Option<bool>, marker: bool) -> bool {
         self.z == previous.unwrap_or(false) && !(marker && self.y)
@@ -297,7 +296,6 @@ impl H264 {
 }
 
 pub(crate) enum Incoming {
-    #[cfg(all(windows, feature = "capture"))]
     Av1(Av1),
     H264(H264),
     Hevc(Box<hevc::Hevc>),
@@ -314,7 +312,6 @@ impl Incoming {
     }
 
     pub fn supported_format(codec: &super::RtpCodec, kind: super::MediaKind) -> bool {
-        #[cfg(all(windows, feature = "capture"))]
         if codec.mime_type.eq_ignore_ascii_case("video/AV1") {
             return kind == super::MediaKind::Video
                 && codec.clock_rate == 90000
@@ -328,7 +325,6 @@ impl Incoming {
         time: SourceTime,
         changed: Arc<Notify>,
     ) -> Result<Self> {
-        #[cfg(all(windows, feature = "capture"))]
         if codec.mime_type.eq_ignore_ascii_case("video/AV1") {
             ensure!(codec.clock_rate == 90000, "AV1 clock");
             let max = super::av1::OperatingPoint::receive(codec)
@@ -349,7 +345,6 @@ impl Incoming {
         Ok(Self::with_time(&codec.mime_type, time, changed))
     }
     pub fn supports(mime: &str) -> bool {
-        #[cfg(all(windows, feature = "capture"))]
         if mime.eq_ignore_ascii_case("video/AV1") {
             return true;
         }
@@ -369,7 +364,6 @@ impl Incoming {
     }
     pub fn video(&self) -> &Video {
         match self {
-            #[cfg(all(windows, feature = "capture"))]
             Self::Av1(input) => &input.video,
             Self::H264(input) => &input.video,
             Self::Hevc(input) => &input.video,
@@ -378,7 +372,6 @@ impl Incoming {
     }
     pub fn waiting_for_keyframe(&self) -> bool {
         match self {
-            #[cfg(all(windows, feature = "capture"))]
             Self::Av1(input) => input.waiting,
             Self::H264(input) => input.waiting,
             Self::Hevc(input) => input.waiting,
@@ -387,7 +380,6 @@ impl Incoming {
     }
     pub fn push(&mut self, sequence: u64, time: u64, packet: Packet) {
         match self {
-            #[cfg(all(windows, feature = "capture"))]
             Self::Av1(input) => input.builder.push(sequence, time, packet),
             Self::H264(input) => input.push(sequence, time, packet),
             Self::Hevc(input) => input.builder.push(sequence, time, packet),
@@ -396,7 +388,6 @@ impl Incoming {
     }
     pub fn pop(&mut self) -> Result<Option<EncodedFrame>> {
         match self {
-            #[cfg(all(windows, feature = "capture"))]
             Self::Av1(input) => input.pop(),
             Self::H264(input) => input.pop(),
             Self::Hevc(input) => input.pop(),
@@ -405,7 +396,6 @@ impl Incoming {
     }
 }
 
-#[cfg(all(windows, feature = "capture"))]
 pub(crate) struct Av1 {
     video: Video,
     builder: AccessUnit<rtc_rtp::codec::av1::Av1Depacketizer>,
@@ -413,7 +403,6 @@ pub(crate) struct Av1 {
     max: super::av1::OperatingPoint,
     waiting: bool,
 }
-#[cfg(all(windows, feature = "capture"))]
 impl Av1 {
     fn pop(&mut self) -> Result<Option<EncodedFrame>> {
         while let Some(mut sample) = self.builder.pop()? {
@@ -1058,5 +1047,5 @@ mod window_tests {
     }
 }
 
-#[cfg(all(test, windows, feature = "capture"))]
+#[cfg(test)]
 mod av1_forward;

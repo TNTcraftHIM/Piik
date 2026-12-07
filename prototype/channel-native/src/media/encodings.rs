@@ -76,7 +76,7 @@ pub(crate) fn demands(
         (!directed || codec.mime_type.eq_ignore_ascii_case("video/AV1")) && codecs.iter().any(|negotiated| super::compatible(codec, &negotiated.rtp_codec))
     };
     let target = source.encoder_target(accepts);
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     let target = target.and_then(|codec| match codec {
         VideoCodec::Hevc { .. } => codecs.iter()
             .filter_map(|p| super::hevc::main_tier_level(&p.rtp_codec))
@@ -477,19 +477,19 @@ pub(crate) async fn stop(encoding: Encoding) -> Result<()> {
     encoding.control().stop();
     tokio::task::spawn_blocking(move || encoding.stop()).await?
 }
-pub(super) fn first_codec(codec: VideoCodec, frame: &crate::EncodedFrame) -> Result<RtpCodec> {
+pub(crate) fn first_codec(codec: VideoCodec, frame: &crate::EncodedFrame) -> Result<RtpCodec> {
     anyhow::ensure!(
         frame.keyframe,
         "capture encoding did not start independently"
     );
     match codec {
-        #[cfg(all(windows, feature = "capture"))]
+        #[cfg(feature = "capture")]
         VideoCodec::Hevc { .. } => {
             let actual = super::hevc::independent_format(&frame.bytes)?;
             anyhow::ensure!(codec.accepts_actual(&actual), "actual HEVC format exceeds negotiated receiver limits");
             Ok(actual)
         }
-        #[cfg(all(windows, feature = "capture"))]
+        #[cfg(feature = "capture")]
         VideoCodec::Av1 => Ok(super::av1::independent_format(&frame.bytes)?.rtp()),
         VideoCodec::H264 => H264Sps::initial_codec(&frame.bytes),
         VideoCodec::Vp8 => {

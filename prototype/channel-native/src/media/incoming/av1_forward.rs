@@ -11,11 +11,11 @@ async fn received_av1_reuses_sequence_and_forwards_real_payload() -> Result<()> 
     let dir = std::path::PathBuf::from(std::env::var("PIIK_AV1_INPUT")?);
     let data = std::fs::read(dir.join("source.obu"))?;
     let lengths: Vec<usize> = serde_json::from_slice(&std::fs::read(dir.join("source.json"))?)?;
-    let point = OperatingPoint {
-        profile: 0,
-        level: 9,
-        tier: 1,
-    };
+    let first = *lengths.first().context("missing initial AV1 frame")?;
+    let mut initial = data.get(..first).context("truncated initial AV1 frame")?.to_vec();
+    let mut sequence = crate::media::av1::Sequence::default();
+    ensure!(sequence.receive(&mut initial)? == Some(true), "initial AV1 frame is not independent");
+    let point = sequence.point().context("missing AV1 operating point")?;
     let codec = point.rtp();
     let epoch = Instant::now();
     let clock = SourceTime::local(epoch, SystemInstant::now(epoch));
@@ -44,7 +44,7 @@ async fn received_av1_reuses_sequence_and_forwards_real_payload() -> Result<()> 
     for (i, n) in lengths.iter().enumerate() {
         let mut bytes = data[offset..offset + n].to_vec();
         offset += n;
-        let key = crate::media::av1::independent_format(&bytes).is_ok();
+        let key = crate::media::av1::Sequence::default().receive(&mut bytes)? == Some(true);
         if i > 0 && key && primed.is_none() {
             // Remove one sequence OBU from a known real key AU, retaining its frame bytes.
             let mut pos = 0;
@@ -82,8 +82,8 @@ async fn received_av1_reuses_sequence_and_forwards_real_payload() -> Result<()> 
         }
         if i == 0 {
             assert!(
-                denied.pop().is_err(),
-                "actual tier1 exceeds negotiated tier0"
+                denied.pop().is_err() == (point.tier > 0),
+                "receiver tier must cover the actual operating point"
             );
         }
         let frame = fresh.context("complete AV1 AU omitted")?;

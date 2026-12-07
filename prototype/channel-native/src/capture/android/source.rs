@@ -86,7 +86,17 @@ impl Capture {
         AudioCapture::start(self.platform.clone(), self.frames.clock)
     }
     pub fn encode(&self, settings: Settings, codec: VideoCodec) -> Result<Encoding> {
-        Encoding::start(self.frames.clone(), settings, codec, self.capture_id)
+        Encoding::start(self.frames.clone(), self.platform.clone(), settings, codec, self.capture_id)
+    }
+    pub(crate) fn has_encoder(&self, codec: VideoCodec) -> bool {
+        self.platform.surface_encoder(super::encoding::mime(codec), None)
+            .is_ok_and(|name| name.is_some())
+    }
+    pub(crate) fn encode_with_execution(
+        &self, settings: Settings, codec: VideoCodec, execution: crate::capture::EncodingExecution,
+    ) -> Result<Encoding> {
+        ensure!(execution == crate::capture::EncodingExecution::Auto, "unsupported_encoding_execution");
+        self.encode(settings, codec)
     }
     pub(crate) async fn wait_for_input(&self) -> Result<()> {
         self.frames

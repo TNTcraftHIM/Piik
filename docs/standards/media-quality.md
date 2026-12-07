@@ -313,21 +313,26 @@ output and reports failure. Successful startup reuses the encoder and its first
 frame as the shared source and preview. Individual outputs can use another
 negotiated representation.
 
-Windows automatic capture can try hardware AV1 for an output when the capture
+Native automatic capture can try AV1 for an output when the capture
 adapter supplies it and bandwidth is available. The compatible video remains
 until that receiver decodes and presents the candidate. Manual codec changes
 use the MID's retained negotiated formats; a new representation cannot borrow
 an old candidate's proof. Software execution and manual H264/VP8 keep their
 chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 
-Windows Auto can also nominate hardware HEVC for a compatible ordinary peer.
+Native Auto can also nominate platform-provided HEVC for a compatible ordinary peer.
 The negotiated Main-tier level limits what that peer can receive. Capture and
 forwarding identify the actual format from the VPS and SPS used by an
 independent picture. An incoming format change replaces the encoded feed for
 that layer while preserving source identity and timing. An incompatible
 downstream output can resume on a later compatible independent picture.
 External local input still negotiates H.264. HEVC forwarding uses encoded
-pictures directly.
+pictures directly. Android uses available MediaCodec providers, Linux uses
+installed GStreamer encoders and parsers, and macOS uses VideoToolbox for HEVC.
+Enumeration only nominates a candidate; actual startup and receiver evidence
+decide whether it can be used. Pure Server forwarding is independent of these
+capture adapters and can carry compatible AV1 Main 8/10-bit and HEVC media
+without decoding. Local AV1 capture still requires its expected 8-bit format.
 
 A live Native change proves the candidate's independent frame and checks its
 actual format against the current outputs' negotiated formats, including

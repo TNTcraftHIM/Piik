@@ -79,7 +79,7 @@ impl Packetizer {
             let mut payloader = rtc_rtp::codec::vp8::Vp8Payloader::default();
             payloader.enable_picture_id = true;
             Box::new(payloader)
-        } else if cfg!(all(windows, feature = "capture")) && codec.mime_type.eq_ignore_ascii_case("video/AV1") {
+        } else if codec.mime_type.eq_ignore_ascii_case("video/AV1") {
             Box::<rtc_rtp::codec::av1::Av1Payloader>::default()
         } else if codec.mime_type.eq_ignore_ascii_case("video/H265") {
             Box::new(rtc_rtp::codec::h265::HevcPayloader)

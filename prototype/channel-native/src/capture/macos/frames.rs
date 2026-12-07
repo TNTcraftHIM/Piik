@@ -200,8 +200,7 @@ impl Frames {
         settings: Settings,
         codec: crate::capture::VideoCodec,
     ) -> Result<super::Encoding> {
-        anyhow::ensure!(codec.supported(), "capture_codec_unsupported");
-        super::Encoding::start(self.clone(), settings)
+        super::Encoding::start(self.clone(), settings, codec, crate::capture::EncodingExecution::Auto)
     }
     pub fn clock(&self) -> Clock {
         self.clock

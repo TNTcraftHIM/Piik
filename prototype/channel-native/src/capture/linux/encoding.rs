@@ -3,6 +3,7 @@ use super::{message_error, Clock, Frames, Pipeline, RawFrame};
 use crate::capture::{
     adaptation::{Input, QualityPolicy},
     cadence::{AdmissionRate, Cadence},
+    EncodingExecution,
     frame_dropper::FrameDropper,
     qp, FrameTiming, Settings, VideoCodec, KEYFRAME_INTERVAL_FRAMES,
 };
@@ -100,8 +101,8 @@ pub struct Encoding {
     thread: Option<thread::JoinHandle<Result<()>>>,
 }
 impl Encoding {
-    pub fn start(frames: Frames, settings: Settings) -> Result<Self> {
-        Self::start_inner(frames, settings, None)
+    pub fn start(frames: Frames, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Self> {
+        Self::start_inner(frames, settings, codec, execution, None)
     }
     /// An explicit encoder keeps finite tests independent of GPU availability.
     #[cfg(test)]
@@ -110,11 +111,13 @@ impl Encoding {
         settings: Settings,
         encoder: gst::Element,
     ) -> Result<Self> {
-        Self::start_inner(frames, settings, Some(encoder))
+        Self::start_inner(frames, settings, VideoCodec::H264, EncodingExecution::Auto, Some(encoder))
     }
     fn start_inner(
         frames: Frames,
         settings: Settings,
+        codec: VideoCodec,
+        execution: EncodingExecution,
         encoder: Option<gst::Element>,
     ) -> Result<Self> {
         settings.validate()?;
@@ -124,7 +127,7 @@ impl Encoding {
         // This is the only encoded queue. A full sink blocks this encoding's
         // streaming thread; appsrc's async sink remains cancellable by its owner.
         let sink = gst_app::AppSink::builder()
-            .caps(&h264_caps())
+            .caps(&encoded_caps(codec))
             .max_buffers(2)
             .drop(false)
             .sync(false)
@@ -143,7 +146,7 @@ impl Encoding {
         let thread = thread::Builder::new()
             .name("piik-linux-encoding".into())
             .spawn(move || {
-                worker.supervise(|| runtime.block_on(run(&worker, frames, settings, sink, encoder)))
+                worker.supervise(|| runtime.block_on(run(&worker, frames, settings, codec, execution, sink, encoder)))
             })?;
         Ok(Self {
             shared,
@@ -205,12 +208,30 @@ impl Drop for Encoding {
     }
 }
 
-fn h264_caps() -> gst::Caps {
-    gst::Caps::builder("video/x-h264")
-        .field("profile", "constrained-baseline")
-        .field("stream-format", "byte-stream")
-        .field("alignment", "au")
-        .build()
+fn encoded_caps(codec: VideoCodec) -> gst::Caps {
+    let (media, profile) = codec_profile(codec);
+    let caps = gst::Caps::builder(media).field("profile", profile);
+    if codec == VideoCodec::Av1 {
+        caps.field("stream-format", "obu-stream").field("alignment", "tu").build()
+    } else {
+        caps.field("stream-format", "byte-stream").field("alignment", "au").build()
+    }
+}
+
+fn codec_profile(codec: VideoCodec) -> (&'static str, &'static str) {
+    match codec {
+        VideoCodec::Hevc { .. } => ("video/x-h265", "main"),
+        VideoCodec::Av1 => ("video/x-av1", "main"),
+        _ => ("video/x-h264", "constrained-baseline"),
+    }
+}
+
+fn parser_factory(codec: VideoCodec) -> &'static str {
+    match codec {
+        VideoCodec::Hevc { .. } => "h265parse",
+        VideoCodec::Av1 => "av1parse",
+        _ => "h264parse",
+    }
 }
 fn access_unit(sample: &gst::Sample, clock: &Clock) -> Result<EncodedFrame> {
     let buffer = sample.buffer().context("missing encoded AU")?;
@@ -296,7 +317,7 @@ fn supports_live_kbps(encoder: &gst::Element) -> bool {
     };
     let supported = matches!(
         factory.plugin_name().as_deref(),
-        Some("va" | "nvcodec" | "msdk" | "qsv" | "vaapi" | "x264")
+        Some("va" | "nvcodec" | "msdk" | "qsv" | "vaapi" | "x264" | "x265")
     );
     supported
         && encoder.find_property("bitrate").is_some_and(|property| {
@@ -312,33 +333,44 @@ fn supports_live_kbps(encoder: &gst::Element) -> bool {
                 .contains(&property.value_type())
         })
 }
-fn encoder_factories() -> Vec<gst::ElementFactory> {
-    let required = gst::Caps::builder("video/x-h264")
-        .field("profile", "constrained-baseline")
-        .build();
+fn encoder_factories(codec: VideoCodec, execution: EncodingExecution) -> Vec<gst::ElementFactory> {
+    if codec == VideoCodec::Vp8 || gst::ElementFactory::find(parser_factory(codec)).is_none() {
+        return Vec::new();
+    }
+    let (media, profile) = codec_profile(codec);
+    let required = gst::Caps::builder(media).field("profile", profile).build();
     let mut factories: Vec<_> = gst::ElementFactory::factories_with_type(
         gst::ElementFactoryType::VIDEO_ENCODER,
         gst::Rank::NONE,
     )
     .into_iter()
     .filter(|factory| {
-        factory
-            .metadata("klass")
+        execution == EncodingExecution::Auto
+            && factory.metadata("klass")
             .is_some_and(|class| class.split('/').any(|part| part == "Hardware"))
             && factory.static_pad_templates().iter().any(|pad| {
                 pad.direction() == gst::PadDirection::Src && pad.caps().can_intersect(&required)
             })
     })
     .collect();
-    if let Some(software) = gst::ElementFactory::find("x264enc") {
+    let software = match codec {
+        VideoCodec::H264 => gst::ElementFactory::find("x264enc"),
+        VideoCodec::Hevc { .. } => gst::ElementFactory::find("x265enc"),
+        _ => None,
+    };
+    if let Some(software) = software {
         factories.push(software);
     }
     factories
 }
 
 pub(crate) fn encoding_available() -> Result<bool> {
+    available(VideoCodec::H264, EncodingExecution::Auto)
+}
+
+pub(super) fn available(codec: VideoCodec, execution: EncodingExecution) -> Result<bool> {
     gst::init()?;
-    Ok(encoder_factories().into_iter().any(|factory| {
+    Ok(encoder_factories(codec, execution).into_iter().any(|factory| {
         factory
             .create()
             .build()
@@ -356,14 +388,16 @@ impl Codec {
     fn new(
         clock: &Clock,
         settings: Settings,
+        codec: VideoCodec,
+        execution: EncodingExecution,
         sink: gst_app::AppSink,
         encoder: Option<gst::Element>,
     ) -> Result<(Self, gst::bus::BusStream)> {
         if let Some(encoder) = encoder {
-            return Self::attempt(clock, settings, &sink, encoder);
+            return Self::attempt(clock, settings, codec, &sink, encoder);
         }
         let mut error = None::<anyhow::Error>;
-        for factory in encoder_factories() {
+        for factory in encoder_factories(codec, execution) {
             if let Some(previous) = error.take() {
                 log::info!(target: "piik.encoder", "Linux encoder initialization skipped: {previous:#}");
             }
@@ -371,7 +405,7 @@ impl Codec {
                 .create()
                 .build()
                 .map_err(anyhow::Error::from)
-                .and_then(|encoder| Self::attempt(clock, settings, &sink, encoder));
+                .and_then(|encoder| Self::attempt(clock, settings, codec, &sink, encoder));
             match attempt {
                 Ok(codec) => return Ok(codec),
                 Err(failure) => {
@@ -380,15 +414,16 @@ impl Codec {
                 }
             }
         }
-        Err(error.unwrap_or_else(|| anyhow!("no H264 encoder with live bitrate control")))
+        Err(error.unwrap_or_else(|| anyhow!("no {codec:?} encoder with live bitrate control")))
     }
     fn attempt(
         clock: &Clock,
         settings: Settings,
+        codec: VideoCodec,
         sink: &gst_app::AppSink,
         encoder: gst::Element,
     ) -> Result<(Self, gst::bus::BusStream)> {
-        let result = Self::with_encoder(clock, settings, sink, encoder);
+        let result = Self::with_encoder(clock, settings, codec, sink, encoder);
         if result.is_err() {
             // with_encoder's Pipeline RAII has already moved the failed
             // pipeline to NULL. Remove its sink before the next device attempt.
@@ -406,6 +441,7 @@ impl Codec {
     fn with_encoder(
         clock: &Clock,
         settings: Settings,
+        codec: VideoCodec,
         sink: &gst_app::AppSink,
         encoder: gst::Element,
     ) -> Result<(Self, gst::bus::BusStream)> {
@@ -415,10 +451,13 @@ impl Codec {
         );
         if encoder
             .factory()
-            .is_some_and(|factory| factory.name() == "x264enc")
+            .is_some_and(|factory| factory.name() == "x264enc" || factory.name() == "x265enc")
         {
             encoder.set_property_from_str("tune", "zerolatency");
             encoder.set_property_from_str("speed-preset", "ultrafast");
+            if matches!(codec, VideoCodec::Hevc { .. }) {
+                encoder.set_property("option-string", "bframes=0:open-gop=0:scenecut=0");
+            }
         }
         let pipeline = Pipeline(gst::Pipeline::with_name("video-encoding"));
         clock.pipeline(&pipeline.0);
@@ -431,17 +470,13 @@ impl Codec {
         let convert = gst::ElementFactory::make("videoconvert").build()?;
         let scale = gst::ElementFactory::make("videoscale").build()?;
         let fitted = gst::ElementFactory::make("capsfilter").build()?;
+        let (media, codec_profile) = codec_profile(codec);
         let profile = gst::ElementFactory::make("capsfilter")
-            .property(
-                "caps",
-                gst::Caps::builder("video/x-h264")
-                    .field("profile", "constrained-baseline")
-                    .build(),
-            )
+            .property("caps", gst::Caps::builder(media).field("profile", codec_profile).build())
             .build()?;
-        let parser = gst::ElementFactory::make("h264parse")
-            .property("config-interval", -1i32)
-            .build()?;
+        let parser = gst::ElementFactory::make(parser_factory(codec));
+        let parser = if codec == VideoCodec::Av1 { parser } else { parser.property("config-interval", -1i32) };
+        let parser = parser.build()?;
         let elements: [&gst::Element; 8] = [
             input.upcast_ref(),
             &convert,
@@ -552,13 +587,15 @@ impl Codec {
 struct Feedback {
     policy: QualityPolicy,
     dropper: FrameDropper,
-    qp: qp::H264,
+    qp: Option<qp::H264>,
 }
 
 async fn run(
     shared: &Shared,
     frames: Frames,
     settings: Settings,
+    family: VideoCodec,
+    execution: EncodingExecution,
     sink: gst_app::AppSink,
     encoder: Option<gst::Element>,
 ) -> Result<()> {
@@ -569,14 +606,14 @@ async fn run(
     let output_pad = sink
         .static_pad("sink")
         .context("encoded sink pad missing")?;
-    let (codec, messages) = Codec::new(&clock, settings, sink, encoder)?;
+    let (codec, messages) = Codec::new(&clock, settings, family, execution, sink, encoder)?;
     let started = Instant::now();
     let mut dropper = FrameDropper::new();
     dropper.set_rates(settings.bitrate as f32 / 1_000.0, 0.0);
     let feedback = Arc::new(Mutex::new(Feedback {
-        policy: QualityPolicy::new(VideoCodec::H264, settings.degradation_preference, 0),
+        policy: QualityPolicy::new(family, settings.degradation_preference, 0),
         dropper,
-        qp: qp::H264::default(),
+        qp: (family == VideoCodec::H264).then(qp::H264::default),
     }));
     let completed = feedback.clone();
     output_pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
@@ -586,7 +623,7 @@ async fn run(
             let mut feedback = completed.lock().unwrap();
             let qp = bytes
                 .as_ref()
-                .and_then(|bytes| feedback.qp.parse(bytes.as_slice()));
+                .and_then(|bytes| feedback.qp.as_mut()?.parse(bytes.as_slice()));
             feedback.policy.report_encoded(qp, time);
             feedback.dropper.fill(
                 buffer.size(),
@@ -689,7 +726,7 @@ async fn run(
             requested_max,
         );
 
-        let (next, codec_limit) = VideoCodec::H264.encoding_settings(next, requested_max);
+        let (next, codec_limit) = family.encoding_settings(next, requested_max);
         let next_limit = restrictions.frame_rate_limit(codec_limit);
         if next_limit != frame_limit {
             frame_limit = next_limit;
@@ -862,7 +899,7 @@ mod tests {
     // dimension arithmetic in the test or trust the requested raw caps.
     fn dimensions(frame: &EncodedFrame) -> Result<(i32, i32)> {
         let pipeline = Pipeline(gst::Pipeline::new());
-        let input = gst_app::AppSrc::builder().caps(&h264_caps()).build();
+        let input = gst_app::AppSrc::builder().caps(&encoded_caps(VideoCodec::H264)).build();
         let parser = gst::ElementFactory::make("h264parse").build()?;
         let output = gst_app::AppSink::builder()
             .sync(false)

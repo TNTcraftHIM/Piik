@@ -27,7 +27,6 @@ capture = [
     "dep:cidre",
     "dep:windows-capture",
     "dep:wasapi",
-    "dep:scuffle-av1",
     "dep:rusty-opus",
     "dep:ndk",
     "dep:ndk-context",
@@ -57,6 +56,7 @@ capture = [
 ]
 
 [dependencies]
+scuffle-av1 = { version = "=0.1.4", default-features = false }
 h264-reader = "=0.9.0"
 bytes = "=1.12.1"
 piik-channel-core = { path = "../channel-core", features = ["sqlite"] }
@@ -133,7 +133,6 @@ rusty-opus = { version = "=1.0.2", optional = true }
 rtc-turn = { path = "../../native/third_party/rtc-turn" }
 
 [target.'cfg(windows)'.dependencies]
-scuffle-av1 = { version = "=0.1.4", optional = true, default-features = false }
 hyper-util = { version = "=0.1.21", features = ["client-proxy-system"] }
 vpx-sys = { package = "libvpx-native-sys", version = "=5.0.17", optional = true }
 vigem-rust = { version = "=0.2.0", default-features = false, features = ["x360"] }

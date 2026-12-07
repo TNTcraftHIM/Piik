@@ -463,7 +463,7 @@ impl Input {
     pub(crate) fn mark_trial(&self) {
         self.state.lock().unwrap().trial = Some(Av1Trial::Pending(None));
     }
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     pub(crate) fn presented_feed(&self) -> Option<Video> {
         match &self.state.lock().unwrap().trial {
             Some(Av1Trial::Presented(feed, _)) => Some(feed.clone()),
@@ -1122,7 +1122,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     #[tokio::test]
     async fn presented_frames_follow_the_live_receiver_envelope() -> Result<()> {
         let epoch = Instant::now();
@@ -1153,7 +1153,7 @@ mod tests {
         assert!(!input.accepts_trial_packet(&video, &actual, &RtpCodec::h264([0x42, 0xe0, 0x1f])));
         Ok(())
     }
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     #[tokio::test]
     async fn proved_av1_output_adopts_same_format_pool_worker_at_its_keyframe() -> Result<()> {
         let epoch = Instant::now();

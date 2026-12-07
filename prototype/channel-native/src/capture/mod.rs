@@ -279,12 +279,12 @@ pub enum TargetKind {
 pub enum VideoCodec {
     H264,
     Vp8,
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     Av1,
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     Hevc { main_tier_ceiling: u8 },
 }
-#[cfg(all(windows, feature = "capture"))]
+#[cfg(feature = "capture")]
 // ITU-T H.265 Annex A, Tables A.8 and A.9: Main tier, Main profile.
 // (level_idc, MaxLumaPs, MaxLumaSr, MaxBR in kbit/s).
 const HEVC_LEVEL_LIMITS: &[(u8, u64, u64, u32)] = &[
@@ -300,7 +300,7 @@ const HEVC_LEVEL_LIMITS: &[(u8, u64, u64, u32)] = &[
 fn hevc_max_bitrate(level: u8) -> Option<u32> {
     HEVC_LEVEL_LIMITS.iter().find(|row| row.0 == level).map(|row| row.3 * 1000)
 }
-#[cfg(all(windows, feature = "capture"))]
+#[cfg(feature = "capture")]
 fn hevc_level(settings: Settings, ceiling: u8) -> Option<u8> {
     let area = u64::from(settings.width) * u64::from(settings.height);
     let edge = u64::from(settings.width.max(settings.height));
@@ -311,7 +311,7 @@ fn hevc_level(settings: Settings, ceiling: u8) -> Option<u8> {
     })
 }
 
-#[cfg(all(windows, feature = "capture"))]
+#[cfg(feature = "capture")]
 pub(crate) fn hevc_worker_codec(codec: VideoCodec, source: Settings) -> VideoCodec {
     match codec {
         VideoCodec::Hevc { main_tier_ceiling } => VideoCodec::Hevc {
@@ -321,7 +321,7 @@ pub(crate) fn hevc_worker_codec(codec: VideoCodec, source: Settings) -> VideoCod
     }
 }
 
-#[cfg(all(test, windows, feature = "capture"))]
+#[cfg(all(test, feature = "capture"))]
 #[test]
 fn hevc_worker_level_covers_later_source_grants() {
     let source = Settings {
@@ -338,8 +338,8 @@ fn hevc_worker_level_covers_later_source_grants() {
 
 impl VideoCodec {
     pub const fn supported(self) -> bool {
-        #[cfg(all(windows, feature = "capture"))]
-        if matches!(self, Self::Av1 | Self::Hevc { .. }) {return false;} // Hardware-only codecs require adapter-bound enumeration.
+        #[cfg(feature = "capture")]
+        if matches!(self, Self::Av1 | Self::Hevc { .. }) {return false;} // Optional formats require platform encoder discovery.
         cfg!(feature = "capture")
             && (matches!(self, Self::H264)
                 || cfg!(any(target_os = "windows", target_os = "android")))
@@ -432,11 +432,16 @@ pub enum EncodingExecution {
 }
 
 impl EncodingExecution {
-    pub fn validate(self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self == Self::Auto || cfg!(all(feature = "capture", target_os = "windows")),
-            "unsupported_encoding_execution"
-        );
+    pub fn validate(self, mode: VideoCodecMode) -> anyhow::Result<()> {
+        if self == Self::Software {
+            let available = software_video_codecs()?;
+            let supported = match mode {
+                VideoCodecMode::Auto => available.contains(&VideoCodec::H264) || available.contains(&VideoCodec::Vp8),
+                VideoCodecMode::H264 => available.contains(&VideoCodec::H264),
+                VideoCodecMode::Vp8 => available.contains(&VideoCodec::Vp8),
+            };
+            anyhow::ensure!(supported, "unsupported_encoding_execution");
+        }
         Ok(())
     }
 }
@@ -447,7 +452,13 @@ pub fn software_video_codecs() -> anyhow::Result<Vec<VideoCodec>> {
     {
         return Ok(windows_software_codecs(mf_software::available()));
     }
-    #[cfg(not(all(feature = "capture", target_os = "windows")))]
+    #[cfg(all(feature = "capture", target_os = "linux"))]
+    return linux::software_video_codecs();
+    #[cfg(all(feature = "capture", target_os = "android"))]
+    return android::software_video_codecs();
+    #[cfg(all(feature = "capture", target_os = "macos"))]
+    return macos::software_video_codecs();
+    #[cfg(not(all(feature = "capture", any(target_os = "windows", target_os = "linux", target_os = "android", target_os = "macos"))))]
     Ok(Vec::new())
 }
 
