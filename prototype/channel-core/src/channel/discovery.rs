@@ -934,6 +934,7 @@ mod tests {
                 .admit(
                     &Default::default(),
                     Admission {
+                        app_forwarding_limit: None,
                         version: crate::PRODUCT_VERSION,
                         snapshot_form: Default::default(),
                         name,

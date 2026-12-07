@@ -2504,18 +2504,24 @@ export class ChannelSession {
   appRelayCapacity = async (signal?: AbortSignal): Promise<NativeRelayCapacity> => {
     signal?.throwIfAborted();
     const app = this.app;
+    const owner = this.roomSnapshot?.linkedForwarding?.appSessionId;
     if (!app?.connected) throw new Error("app_disconnected");
     const result = await app.relayCapacity(signal);
     signal?.throwIfAborted();
     if (this.app !== app || !app.connected) throw new Error("app_disconnected");
+    if (this.roomSnapshot?.linkedForwarding?.appSessionId !== owner
+        || owner !== undefined && result.sessionId !== owner) throw new Error("app_context_changed");
     return result;
   };
   setAppRelayOverride = (previous: NativeRelayCapacity, capacity: number | null): Promise<NativeRelayCapacity> =>
     this.action("app-relay", async () => {
       const app = this.app;
+      const owner = this.roomSnapshot?.linkedForwarding?.appSessionId;
       if (!app?.connected) throw new Error("app_disconnected");
+      if (owner !== undefined && previous.sessionId !== owner) throw new Error("app_context_changed");
       const result = await app.setRelayCapacity(previous, capacity);
       if (this.app !== app || !app.connected || result.sessionId !== previous.sessionId) throw new Error("app_disconnected");
+      if (this.roomSnapshot?.linkedForwarding?.appSessionId !== owner) throw new Error("app_context_changed");
       return result;
     }, false);
   deleteRoom = (roomId: string, deleteData: boolean, localResult?: AbortSignal): Promise<{ dataRemoved: boolean }> => this.action(`delete:${roomId}`, async () => {

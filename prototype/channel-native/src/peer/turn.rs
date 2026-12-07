@@ -589,6 +589,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn proxy_stream_allocate_and_permission_data() -> Result<()> {
+        // The production proxy matcher reads process environment. Isolate it from sibling tests.
+        const FIXTURE: &str = "PIIK_TEST_TURN_CONNECT";
+        if std::env::var_os(FIXTURE).is_none() {
+            let output = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "peer::transport::turn::tests::proxy_stream_allocate_and_permission_data"])
+                .env(FIXTURE, "1").output()?;
+            ensure!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "fixture failed: {} {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            return Ok(());
+        }
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let proxy_url = format!("http://test:fixture@{}", proxy.local_addr()?);
+        for key in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+            std::env::set_var(key, &proxy_url);
+        }
+        for key in ["NO_PROXY", "no_proxy"] { std::env::remove_var(key); }
+        // One resolved address with no TCP listener. Only the test proxy reaches the TURN fixture.
+        let server = "192.0.2.20:3478".parse::<SocketAddr>()?;
+        let turn = UdpSocket::bind("127.0.0.1:0").await?;
+        let frames = UdpSocket::bind("127.0.0.1:0").await?;
+        frames.connect(turn.local_addr()?).await?;
+        let bridge = tokio::spawn(async move {
+            let (mut stream, _) = proxy.accept().await?;
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") { request.push(stream.read_u8().await?); }
+            let request = String::from_utf8(request)?;
+            ensure!(request.starts_with(&format!("CONNECT {server} HTTP/1.1\r\n")));
+            ensure!(request.contains("Proxy-Authorization: Basic dGVzdDpmaXh0dXJl\r\n"));
+            stream.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
+            let mut decoder = rtc_shared::turn_framing::TurnStreamDecoder::new();
+            let (mut tcp_buf, mut udp_buf) = ([0; 4096], [0; 4096]);
+            loop {
+                tokio::select! {
+                    n = stream.read(&mut tcp_buf) => {
+                        let n = n?;
+                        if n == 0 { break; }
+                        decoder.extend_from_slice(&tcp_buf[..n]);
+                        while let Some(frame) = decoder.next_message()? { frames.send(&frame).await?; }
+                    }
+                    n = frames.recv(&mut udp_buf) => { stream.write_all(&udp_buf[..n?]).await?; }
+                }
+            }
+            Ok::<(), anyhow::Error>(())
+        });
+        let runtime = Runtime::new(Some(ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?));
+        let (peer, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let (ready, receiver) = mpsc::channel(1);
+        peer.call(move |engine| { engine.turn_setup = receiver; Ok(()) }).await?;
+        let ice = IceServer { urls: vec!["turn:test.invalid:3478?transport=tcp".into()],
+            username: USERNAME.into(), credential: PASSWORD.into() };
+        let config = Setup { ready, urls: super::super::discovery::urls(&[ice]) };
+        let setup = setup_with(peer.clone(), config, |_, _| std::future::ready(Ok([server])));
+        let relay = "127.0.0.2:55002".parse()?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let serve = async {
+                allocation(&turn, Some(relay)).await?;
+                while let Some(event) = events.recv().await {
+                    if matches!(event, Event::Candidate(_, c, None) if c.addr() == relay && c.kind() == str0m::CandidateKind::Relayed) {
+                        return Ok::<_, anyhow::Error>(());
+                    }
+                }
+                anyhow::bail!("candidate stream closed")
+            };
+            let ((), result) = tokio::join!(setup, serve);
+            result
+        }).await??;
+        tokio::time::timeout(Duration::from_secs(60), permission_io(&peer, &turn, relay)).await??;
+        peer.close().await?;
+        runtime.close().await;
+        tokio::time::timeout(Duration::from_secs(2), bridge).await???;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn same_family_alternative_requires_a_successful_allocate() -> Result<()> {
         let first = UdpSocket::bind("127.0.0.1:0").await?;
         let second = UdpSocket::bind(("127.0.0.2", first.local_addr()?.port())).await?;

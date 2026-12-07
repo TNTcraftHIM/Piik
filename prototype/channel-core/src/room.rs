@@ -275,7 +275,7 @@ impl RoomRuntime {
     #[cfg(test)]
     pub(crate) fn snapshot(&self, member: Member, session: Uuid) -> Option<RoomSnapshot> {
         let view = self.recipient(member, session, true, Uuid::nil(), |_| false)?;
-        self.project(BTreeMap::from([(session, view)]))
+        self.project(BTreeMap::from([(session, view)]), &self.relay_limits(&BTreeMap::new()))
             .snapshot(session, true)
     }
 
@@ -284,7 +284,7 @@ impl RoomRuntime {
         endpoints: &BTreeMap<Uuid, Endpoint>,
         site_owner: Uuid,
     ) -> crate::host::RoomProjection {
-        let limits = self.relay_limits();
+        let limits = self.relay_limits(endpoints);
         let mut projection = self.project(
             endpoints
                 .iter()
@@ -295,6 +295,7 @@ impl RoomRuntime {
                     .map(|view| (*session, view))
                 })
                 .collect(),
+            &limits,
         );
         projection.relay_session_ids.retain(|id| endpoints.get(id).is_some_and(|e| e.can_use_peer_transport));
         projection
@@ -376,8 +377,8 @@ impl RoomRuntime {
         })
     }
 
-    fn project(&self, views: BTreeMap<Uuid, RoomRecipient>) -> crate::host::RoomProjection {
-        let (relay_session_ids, _) = self.relay_sessions();
+    fn project(&self, views: BTreeMap<Uuid, RoomRecipient>, limits: &RelayLimits) -> crate::host::RoomProjection {
+        let (relay_session_ids, _) = self.relay_sessions(limits);
         let mut projection = crate::host::RoomProjection {
             delivery_frontiers: Vec::new(),
             relay_session_ids,
@@ -487,7 +488,7 @@ impl RoomRuntime {
         Ok(())
     }
 
-    fn relay_limits(&self) -> RelayLimits<'static> {
+    fn relay_limits(&self, endpoints: &BTreeMap<Uuid, Endpoint>) -> RelayLimits<'static> {
         RelayLimits {
             activity_path: Default::default(),
             activity_scope: Default::default(),
@@ -496,15 +497,14 @@ impl RoomRuntime {
             source_direct_limit: None,
             source_contributes: false,
             default: self.policy.relay_capacity.map(|n| n as usize),
-            overrides: self
-                .activity
-                .iter()
-                .filter_map(|(session, activity)| {
-                    activity
-                        .relay_capacity
-                        .map(|capacity| (*session, capacity as usize))
-                })
-                .collect(),
+            overrides: self.activity.iter().filter_map(|(&session, activity)| {
+                if endpoints.get(&session).is_some_and(|endpoint| endpoint.linked_forwarding_limit.is_some()) {
+                    return None;
+                }
+                activity.relay_capacity.map(|capacity| (session, capacity as usize))
+            }).chain(endpoints.iter().filter_map(|(&session, endpoint)| {
+                endpoint.linked_forwarding_limit.flatten().map(|limit| (session, limit as usize))
+            })).collect(),
         }
     }
 
@@ -611,7 +611,7 @@ impl RoomRuntime {
 
     // Active participants can finish a bounded handoff after lowering their limit.
     // A new third-party output always requires a positive effective allowance.
-    fn relay_sessions(&self) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
+    fn relay_sessions(&self, limits: &RelayLimits) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
         use crate::wire::HostingMode;
         let mut active = self.forwarding_participants();
         active.extend(self.helpers.values().copied());
@@ -632,13 +632,7 @@ impl RoomRuntime {
                 candidates.remove(&writer);
             }
         }
-        candidates.retain(|id| {
-            self.activity
-                .get(id)
-                .and_then(|state| state.relay_capacity)
-                .or(self.policy.relay_capacity)
-                != Some(0)
-        });
+        candidates.retain(|id| limits.relay_limit(*id) != Some(0));
         (candidates, active)
     }
 
@@ -1530,7 +1524,8 @@ impl RoomRuntime {
             .keys()
             .map(|session| (*session, self.subscriptions(*session)))
             .collect();
-        let (mut new_relays, active) = self.relay_sessions();
+        let limits = self.relay_limits(endpoints);
+        let (mut new_relays, active) = self.relay_sessions(&limits);
         let mut routable = peers;
         if let Some(endpoint) = transit_endpoint {
             let session = endpoint.session_id;
@@ -1550,7 +1545,6 @@ impl RoomRuntime {
             })
             .collect();
         self.delivery_frontiers.clear();
-        let limits = self.relay_limits();
         let mut neighbors = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
         for &(a, b) in confirmed_pairs {
             if connected.contains(&a) && connected.contains(&b) {
@@ -1826,6 +1820,7 @@ mod tests {
                     id(value),
                     Endpoint {
                         helper_session_id: None,
+                        linked_forwarding_limit: None,
                         member: Member {
                             user_id: id(if value == 4 { 1 } else { value }),
                         },
@@ -2003,6 +1998,7 @@ mod tests {
             id(5),
             Endpoint {
                 helper_session_id: None,
+                linked_forwarding_limit: None,
                 member: viewer,
                 can_use_peer_transport: true,
                 connected: true,
@@ -2140,6 +2136,7 @@ mod tests {
                 id(5),
                 Endpoint {
                     helper_session_id: None,
+                    linked_forwarding_limit: None,
                     member: viewer,
                     can_use_peer_transport: true,
                     connected: true,
@@ -2249,6 +2246,7 @@ mod tests {
                 id(5),
                 Endpoint {
                     helper_session_id: None,
+                    linked_forwarding_limit: None,
                     member: viewer,
                     can_use_peer_transport: true,
                     connected: true,
@@ -2314,6 +2312,7 @@ mod tests {
                 id(5),
                 Endpoint {
                     helper_session_id: None,
+                    linked_forwarding_limit: None,
                     member: viewer,
                     can_use_peer_transport: true,
                     connected: true,
@@ -2381,7 +2380,7 @@ mod tests {
         let id = Uuid::from_u128;
         let (mut room, mut endpoints) = screen_room();
         let viewer = endpoints[&id(2)].member;
-        endpoints.insert(id(5), Endpoint { member: viewer, can_use_peer_transport: true, connected: true, helper_session_id: None });
+        endpoints.insert(id(5), Endpoint { member: viewer, can_use_peer_transport: true, connected: true, helper_session_id: None, linked_forwarding_limit: None });
         endpoints.get_mut(&id(2)).unwrap().helper_session_id = Some(id(5));
         room.subscribe(viewer, id(2), id(10), true).unwrap();
         let pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (3, 5), (2, 5)]);
@@ -2406,14 +2405,14 @@ mod tests {
         endpoints.remove(&id(5));
         room.reconcile_with_pairs(&endpoints, 5, &pairs);
         assert!(!room.helpers.contains_key(&id(2)));
-        endpoints.insert(id(5), Endpoint { member: viewer, can_use_peer_transport: true, connected: true, helper_session_id: None });
+        endpoints.insert(id(5), Endpoint { member: viewer, can_use_peer_transport: true, connected: true, helper_session_id: None, linked_forwarding_limit: None });
         room.reconcile_with_pairs(&endpoints, 6, &pairs);
         room.policy.access = RoomAccess::Private;
         room.policy.grants.insert(viewer.user_id);
         room.revoke(endpoints[&id(1)].member, viewer).unwrap();
         room.reconcile_with_pairs(&endpoints, 7, &pairs);
         assert!(!room.helpers.contains_key(&id(2)));
-        assert!(!room.relay_sessions().0.contains(&id(5)));
+        assert!(!room.relay_sessions(&room.relay_limits(&endpoints)).0.contains(&id(5)));
     }
 
     mod screen_direct_limit;
@@ -2430,6 +2429,7 @@ mod tests {
                 reader,
                 Endpoint {
                     helper_session_id: None,
+                    linked_forwarding_limit: None,
                     member,
                     can_use_peer_transport: true,
                     connected: true,
@@ -2439,6 +2439,7 @@ mod tests {
                 holder,
                 Endpoint {
                     helper_session_id: None,
+                    linked_forwarding_limit: None,
                     member: Member { user_id: holder },
                     can_use_peer_transport: true,
                     connected: true,
@@ -2566,6 +2567,7 @@ mod tests {
                     id(value),
                     Endpoint {
                         helper_session_id: None,
+                        linked_forwarding_limit: None,
                         member: Member { user_id: id(value) },
                         can_use_peer_transport: true,
                         connected: true,
@@ -2659,6 +2661,7 @@ mod tests {
                     session,
                     Endpoint {
                         helper_session_id: None,
+                        linked_forwarding_limit: None,
                         member,
                         can_use_peer_transport: true,
                         connected: true,
@@ -3034,6 +3037,7 @@ mod tests {
                 id(number),
                 Endpoint {
                     helper_session_id: None,
+                    linked_forwarding_limit: None,
                     member: Member {
                         user_id: id(number),
                     },
@@ -3323,6 +3327,7 @@ mod tests {
                     id(value),
                     Endpoint {
                         helper_session_id: None,
+                        linked_forwarding_limit: None,
                         member: Member { user_id: id(value) },
                         can_use_peer_transport: true,
                         connected: true,
@@ -3465,6 +3470,7 @@ mod tests {
                     id(value),
                     Endpoint {
                         helper_session_id: None,
+                        linked_forwarding_limit: None,
                         member: Member { user_id: id(value) },
                         can_use_peer_transport: true,
                         connected: true,
@@ -4239,6 +4245,7 @@ mod tests {
                     id(value),
                     Endpoint {
                         helper_session_id: None,
+                        linked_forwarding_limit: None,
                         member: Member {
                             user_id: id(match value { 2 => 1, 6 => 5, other => other }),
                         },
@@ -4440,6 +4447,7 @@ mod tests {
             .map(|value| {
                 let endpoint = Endpoint {
                     helper_session_id: None,
+                    linked_forwarding_limit: None,
                     member: Member { user_id: id(value) },
                     can_use_peer_transport: true,
                     connected: true,
@@ -4754,6 +4762,7 @@ mod tests {
                         id(n),
                         Endpoint {
                             helper_session_id: None,
+                            linked_forwarding_limit: None,
                             member: crate::Member { user_id: id(n) },
                             can_use_peer_transport: true,
                             connected: true,
@@ -5751,7 +5760,7 @@ mod tests {
         let projection = room.project(BTreeMap::from([(
             viewer_session,
             room.recipient(viewer, viewer_session, true, Uuid::nil(), |_| false).unwrap(),
-        )]));
+        )]), &room.relay_limits(&BTreeMap::new()));
         assert!(
             projection
                 .snapshot(viewer_session, false)
@@ -5804,6 +5813,7 @@ mod tests {
                         session,
                         Endpoint {
                             helper_session_id: None,
+                            linked_forwarding_limit: None,
                             member,
                             can_use_peer_transport: true,
                             connected: true,

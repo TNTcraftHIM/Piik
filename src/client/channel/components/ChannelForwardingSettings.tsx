@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useCopy } from "../../ui/copy";
 import { U32_MAX } from "../../../shared/core-limits";
 import { NumberControl } from "../../components/living/NumberControl";
@@ -37,32 +37,53 @@ export function ForwardingLimit({ name, label, value, min = 0, roomDefault, disa
 
 export function ChannelForwardingSettingsForm({ channel }: { channel: ChannelController }) {
   const { t } = useCopy();
-  const [app, setApp] = useState<NativeRelayCapacity | null>(null);
-  const [failed, setFailed] = useState(false);
-  const { error, run } = useSettingsAction(true, channel.sessionId);
-  const read = channel.appRelayCapacity;
-  const siteConnected = channel.connection === "connected";
-  useEffect(() => {
-    setApp(null);
-    setFailed(false);
-    if (!channel.appConnected) return;
-    const lifetime = new AbortController();
-    void read(lifetime.signal).then(value => { if (!lifetime.signal.aborted) setApp(value); },
-      () => { if (!lifetime.signal.aborted) setFailed(true); });
-    return () => lifetime.abort();
-  }, [siteConnected, channel.appConnected, channel.sessionId, read]);
+  const linked = channel.state?.linkedForwarding;
   if (!channel.self) return null;
   return <div className="c3-forwarding-settings c3-forwarding-form">
     <p>{t("channel.forwarding.note")}</p>
-    <section aria-label={t("room.relay.webpage")}><ForwardingLimit name="browser-forwarding-limit" label={t("room.relay.webpage")}
-      value={channel.forwardingLimit === -1 ? null : channel.forwardingLimit}
-      onChange={value => channel.setForwardingLimit(value ?? -1)} />
-    </section>
-    {channel.appConnected && <section aria-label={t("room.relay.app")}>{app ? <ForwardingLimit name="app-forwarding-limit" label={t("room.relay.app")} value={app.relayOverride}
-      disabled={channel.pending.has("app-relay")} onChange={value => {
-        void run(() => channel.setAppRelayOverride(app, value), setApp);
-      }} /> : <p role="status">{t(failed ? "room.relay.appUnavailable" : "common.loading")}</p>}
-    </section>}
-    <ChannelSettingsError error={error} />
+    {linked ? <LinkedForwardingLimit key={JSON.stringify([channel.state?.channel.id, channel.sessionId,
+      linked.appSessionId, channel.appConnected])} channel={channel} linked={linked} />
+      : <section aria-label={t("room.relay.webpage")}><ForwardingLimit name="browser-forwarding-limit" label={t("room.relay.webpage")}
+        value={channel.forwardingLimit === -1 ? null : channel.forwardingLimit}
+        onChange={value => channel.setForwardingLimit(value ?? -1)} /></section>}
   </div>;
+}
+
+function LinkedForwardingLimit({ channel, linked }: {
+  channel: ChannelController; linked: NonNullable<NonNullable<ChannelController["state"]>["linkedForwarding"]>;
+}) {
+  const { t } = useCopy();
+  const [app, setApp] = useState<NativeRelayCapacity | null>(null);
+  const [failed, setFailed] = useState(false);
+  const { error, run } = useSettingsAction();
+  const pendingRead = useRef<AbortController | null>(null);
+  const read = channel.appRelayCapacity;
+  const available = channel.appConnected;
+  useEffect(() => {
+    if (!available) return;
+    const lifetime = pendingRead.current = new AbortController();
+    setFailed(false);
+    void read(lifetime.signal).then(result => {
+      if (lifetime.signal.aborted) return;
+      setFailed(result.sessionId !== linked.appSessionId);
+      setApp(result.sessionId === linked.appSessionId ? result : null);
+    }, () => { if (!lifetime.signal.aborted) setFailed(true); });
+    return () => lifetime.abort();
+  }, [read, available, linked.appSessionId, linked.limit]);
+  const label = t("room.relay.linked");
+  return <section aria-label={label}>
+    {available && !failed && app
+      ? <ForwardingLimit name="app-forwarding-limit" label={label} value={app.relayOverride}
+        disabled={channel.pending.has("app-relay")} onChange={value => {
+          pendingRead.current?.abort();
+          void run(async () => {
+            const result = await channel.setAppRelayOverride(app, value);
+            if (result.sessionId !== linked.appSessionId) throw new Error("app_context_changed");
+            return result;
+          }, setApp);
+        }} />
+      : <p role="status">{t(available && !failed ? "common.loading" : "room.relay.appUnavailable")}</p>}
+    {available && !failed && app && app.relayOverride !== linked.limit && <p role="status">{t("room.relay.awaitingSite")}</p>}
+    <ChannelSettingsError error={error} />
+  </section>;
 }

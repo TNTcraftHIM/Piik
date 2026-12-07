@@ -337,7 +337,7 @@ async fn resumed_endpoint_retires_its_missing_host_after_a_deleted_output_cannot
         endpoints: [(
             native,
             Endpoint {
-                helper_session_id: None,
+                helper_session_id: None, linked_forwarding_limit: None,
                 member: Member { user_id: user },
                 can_use_peer_transport: true,
                 connected: true,
@@ -1099,7 +1099,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
                             endpoints: [(
                                 native,
                                 Endpoint {
-                                    helper_session_id: None,
+                                    helper_session_id: None, linked_forwarding_limit: None,
                                     member: Member { user_id: user },
                                     can_use_peer_transport: true,
                                     connected: true,
@@ -1898,6 +1898,9 @@ async fn app_forwarding_limit_follows_the_admitted_identity_across_rooms_and_res
         session.relay_capacity(RelayCapacityRequest::Set { session_id, capacity }, answer, Some(&mut socket)).await.unwrap();
         assert_eq!(response.await.unwrap().unwrap().relay_override, capacity);
         assert_eq!(Hosting::forwarding_limit(&session.hosting.as_ref().unwrap().directory).unwrap(), capacity);
+        let frame = tokio::time::timeout(Duration::from_secs(2), remote.next()).await.unwrap().unwrap().unwrap();
+        let request = piik_channel_core::wire::Request::parse(frame.to_text().unwrap()).unwrap();
+        assert!(matches!(request.command, Command::SetAppForwardingLimit { limit } if limit == capacity));
         let frame = tokio::time::timeout(Duration::from_secs(2), remote.next()).await.unwrap().unwrap().unwrap();
         let request = piik_channel_core::wire::Request::parse(frame.to_text().unwrap()).unwrap();
         assert!(matches!(request.command, Command::RelayCapacity { room_id, capacity: sent }

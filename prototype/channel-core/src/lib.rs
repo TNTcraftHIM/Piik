@@ -737,6 +737,7 @@ impl Authority {
             can_use_peer_transport,
             can_prepare_udp,
             can_receive_video_layers,
+            app_forwarding_limit,
         } = request.command
         else {
             effects.events.push((
@@ -758,6 +759,7 @@ impl Authority {
             .then(|| Rollback::new(&self.channel, effects, connection, None, None));
         match self.channel.join(
             Admission {
+                app_forwarding_limit,
                 version,
                 snapshot_form,
                 name: &name,

@@ -3,7 +3,6 @@ use super::*;
 use bytes::BytesMut;
 use rtc_shared::turn_framing::TurnStreamDecoder;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 use tokio_tungstenite::MaybeTlsStream;
 
 // Complete TURN frames only. Partial writes stay with this connection's writer.
@@ -47,9 +46,7 @@ impl Stream {
         server: SocketAddr,
         handle: Transport,
     ) -> Result<(Self, SocketAddr)> {
-        let tcp = TcpStream::connect(server).await?;
-        tcp.set_nodelay(true)?;
-        let local = tcp.local_addr()?;
+        let (tcp, local) = crate::proxy::turn_stream(&url.host, server, url.transport == IceTransport::Tls).await?;
         let socket = if url.transport == IceTransport::Tls {
             let name = rustls::pki_types::ServerName::try_from(url.host.clone())?;
             let tls = tokio_rustls::TlsConnector::from(tls_config().await?);
@@ -72,7 +69,7 @@ impl Stream {
 }
 
 async fn drive(
-    socket: MaybeTlsStream<TcpStream>,
+    socket: MaybeTlsStream<crate::proxy::Transport>,
     mut writes: mpsc::Receiver<BytesMut>,
     handle: &Transport,
     id: Uuid,

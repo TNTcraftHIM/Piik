@@ -89,6 +89,8 @@ export const ja = {
   "room.chat.export": "チャットをテキストで書き出す（TXT）",
   "room.chat.purgeHistory": "部屋の履歴を消去",
   "room.chat.confirmPurgeHistory": "「{name}」のメッセージと添付ファイルをすべて完全に削除しますか？ダウンロード済みのファイルは残ります。",
+  "room.relay.awaitingSite": "App に保存しました。サイトの確認を待っています。",
+  "room.relay.linked": "このウェブページと App",
   "room.relay.webpage": "このページ",
   "room.relay.app": "接続中の App",
   "channel.forwarding.title": "ほかの人の転送を手伝う",

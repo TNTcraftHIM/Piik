@@ -16,7 +16,7 @@ use tokio_tungstenite::{
 };
 use tower_service::Service;
 
-type Transport = TokioIo<MaybeHttpsStream<TokioIo<TcpStream>>>;
+pub(crate) type Transport = TokioIo<MaybeHttpsStream<TokioIo<TcpStream>>>;
 type Socket = WebSocketStream<MaybeTlsStream<Transport>>;
 
 /// Classify the URL host before DNS so names cannot accidentally bypass a proxy.
@@ -110,24 +110,7 @@ impl Signaling {
     ) -> Result<Socket> {
         let stream = match &self.proxy {
             Some(proxy) => {
-                let scheme = proxy.uri().scheme_str();
-                let mut tcp = HttpConnector::new();
-                tcp.set_nodelay(true);
-                tcp.enforce_http(scheme == Some("http"));
-                let transport = if scheme == Some("https") {
-                    if self.proxy_tls.is_none() {
-                        self.proxy_tls = Some(platform_tls().await?);
-                    }
-                    let connector = HttpsConnectorBuilder::new()
-                        .with_tls_config(self.proxy_tls.as_ref().unwrap().clone())
-                        .https_only()
-                        .enable_http1()
-                        .wrap_connector(tcp);
-                    tunnel(proxy, connector, &self.destination).await?
-                } else {
-                    MaybeHttpsStream::Http(tunnel(proxy, tcp, &self.destination).await?)
-                };
-                TokioIo::new(transport)
+                connect_proxy(proxy, &self.destination, &mut self.proxy_tls).await?
             }
             None => {
                 let stream =
@@ -142,6 +125,61 @@ impl Signaling {
                 .0,
         )
     }
+}
+
+/// Select the configured proxy using the original TURN hostname (including NO_PROXY).
+/// CONNECT the selected resolved endpoint: the TURN client uses this same address for its allocation.
+pub(crate) async fn turn_stream(host: &str, server: std::net::SocketAddr, secure: bool) -> Result<(Transport, std::net::SocketAddr)> {
+    let scheme = if secure { "https" } else { "http" };
+    let mut target = url::Url::parse(&format!("{scheme}://{server}/"))?;
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        target.set_ip_host(ip).map_err(|_| anyhow!("invalid TURN host"))?;
+    } else {
+        target.set_host(Some(host))?;
+    }
+    let matcher = (!is_loopback(&target)).then(Matcher::from_system);
+    turn_stream_with_matcher(&target, server, matcher.as_ref(), &mut None).await
+}
+
+async fn turn_stream_with_matcher(target: &url::Url, server: std::net::SocketAddr, matcher: Option<&Matcher>,
+    proxy_tls: &mut Option<rustls::ClientConfig>) -> Result<(Transport, std::net::SocketAddr)> {
+    let selection: Uri = target.as_str().parse()?;
+    if let Some(proxy) = matcher.and_then(|m| m.intercept(&selection)) {
+        let destination = Uri::builder().scheme(target.scheme()).authority(server.to_string()).path_and_query("/").build()?;
+        let stream = connect_proxy(&proxy, &destination, proxy_tls).await?;
+        let tcp = match stream.inner() {
+            MaybeHttpsStream::Http(tcp) => tcp.inner(),
+            MaybeHttpsStream::Https(tls) => tls.inner().get_ref().0.inner().inner(),
+        };
+        let local = tcp.local_addr()?;
+        return Ok((stream, local));
+    }
+    let stream = TcpStream::connect(server).await?;
+    stream.set_nodelay(true)?;
+    let local = stream.local_addr()?;
+    Ok((TokioIo::new(MaybeHttpsStream::Http(TokioIo::new(stream))), local))
+}
+
+async fn connect_proxy(proxy: &Intercept, destination: &Uri, proxy_tls: &mut Option<rustls::ClientConfig>) -> Result<Transport> {
+    ensure!(matches!(proxy.uri().scheme_str(), Some("http" | "https")), "unsupported proxy scheme");
+    let scheme = proxy.uri().scheme_str();
+    let mut tcp = HttpConnector::new();
+    tcp.set_nodelay(true);
+    tcp.enforce_http(scheme == Some("http"));
+    let transport = if scheme == Some("https") {
+        if proxy_tls.is_none() {
+            *proxy_tls = Some(platform_tls().await?);
+        }
+        let connector = HttpsConnectorBuilder::new()
+            .with_tls_config(proxy_tls.as_ref().unwrap().clone())
+            .https_only()
+            .enable_http1()
+            .wrap_connector(tcp);
+        tunnel(proxy, connector, destination).await?
+    } else {
+        MaybeHttpsStream::Http(tunnel(proxy, tcp, destination).await?)
+    };
+    Ok(TokioIo::new(transport))
 }
 
 async fn tunnel<C>(proxy: &Intercept, connector: C, destination: &Uri) -> Result<C::Response>
@@ -300,6 +338,65 @@ mod tests {
             tokio::try_join!(client, target_task, proxy_task)
         })
         .await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn turns_through_https_proxy_keeps_target_identity_and_rejects_refusal() -> Result<()> {
+        let (target_tls, target_trust) = fixture_tls(vec!["turn.invalid".into()])?;
+        let (proxy_tls, proxy_trust) = fixture_tls(vec!["127.0.0.1".into()])?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let relay = TcpListener::bind("127.0.0.1:0").await?;
+        let destination = relay.local_addr()?;
+        let target = url::Url::parse(&format!("https://turn.invalid:{}/", destination.port()))?;
+        let matcher = Matcher::builder().https(format!("https://{address}")).build();
+        let mut trust = Some(proxy_trust);
+        let clients = async {
+            for accepted in [true, false] {
+                let stream = turn_stream_with_matcher(&target, destination, Some(&matcher), &mut trust).await;
+                if accepted {
+                    let (stream, local) = stream?;
+                    assert!(local.ip().is_loopback() && local.port() != 0);
+                    let mut tls = tokio_rustls::TlsConnector::from(Arc::new(target_trust.clone()))
+                        .connect(rustls::pki_types::ServerName::try_from("turn.invalid")?, stream).await?;
+                    tls.write_all(b"test").await?;
+                    assert_eq!(tls.read_u8().await?, 1);
+                } else {
+                    assert!(stream.is_err());
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let proxy = async {
+            for accepted in [true, false] {
+                let (tcp, _) = listener.accept().await?;
+                let mut socket = proxy_tls.accept(tcp).await?;
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") { head.push(socket.read_u8().await?); }
+                assert!(String::from_utf8(head)?.starts_with(&format!("CONNECT {destination} HTTP/1.1\r\n")));
+                if accepted {
+                    let mut upstream = TcpStream::connect(destination).await?;
+                    socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?;
+                    let _ = tokio::io::copy_bidirectional(&mut socket, &mut upstream).await;
+                } else {
+                    socket.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n").await?;
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let server = async {
+            let (tcp, _) = relay.accept().await?;
+            let mut tls = target_tls.accept(tcp).await?;
+            assert_eq!(tls.get_ref().1.server_name(), Some("turn.invalid"));
+            let mut data = [0; 4];
+            tls.read_exact(&mut data).await?;
+            assert_eq!(&data, b"test");
+            tls.write_u8(1).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        timeout(Duration::from_secs(5), async { tokio::try_join!(clients, proxy, server) }).await??;
+        assert!(timeout(Duration::from_millis(25), relay.accept()).await.is_err());
         Ok(())
     }
 

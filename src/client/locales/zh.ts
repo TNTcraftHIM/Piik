@@ -111,6 +111,8 @@ export const zh = {
   "room.chat.export": "导出文字记录（TXT）",
   "room.chat.purgeHistory": "清空房间记录",
   "room.chat.confirmPurgeHistory": "永久清空“{name}”的所有消息及附件？已下载的文件仍会保留。",
+  "room.relay.awaitingSite": "App 已保存，等待站点确认。",
+  "room.relay.linked": "此网页和 App",
   "room.relay.webpage": "此网页",
   "room.relay.app": "已连接 App",
   "channel.forwarding.title": "协助转发",
