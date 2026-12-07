@@ -11,12 +11,13 @@ Settled and removed: the nearer parent, which I read and ran in your form
 (`73f828ed`, `50800188`), the platform encoder slice (`acb39142`), read and
 run here, and the settings pass, which stands.
 
-Two branches are new, both on `50800188`: items 1 and 2. Items 3 to 5 are
-still without an outcome.
+Two branches are on `50800188`: items 1 and 2. Since my last letter item 1
+gained its Browser sender, `c2f2cd0b`, and nothing else here changed. Items 3
+to 5 are still without an outcome.
 
 ## 1. `claude/quality-move`: a viewer leaves a sender whose every copy is limited
 
-Three commits, one item each.
+Four commits, one item each.
 
 **The fact.** `limited`: the network toward this receiver holds a selected
 screen copy below what its sender has to send. Its one writer is the sending
@@ -88,10 +89,24 @@ holds inside each platform's worker. Its contract is one call a window:
 `LimitedCopies::observe(now, copies)` with `Some(true)`, `Some(false)` or
 `None` for each pair and flow.
 
-**Next on this branch, mine.** The Browser sender: the bandwidth limitation
-Chrome reports over a complete window where the sender's allocation is below
-its configured ceiling, and for a pool member the producer's reason with the
-member's budget.
+**`c2f2cd0b` The Browser tells it from its encoder's own report.**
+
+- A sender that encodes for itself is limited in a window when its outbound
+  video was reduced for bandwidth for the whole of it and its allocation,
+  `targetBitrate`, stayed under the ceiling its encodings configure. The
+  window is ADR-0005's duration rule, through the function the connection
+  metrics already use. At the ceiling the reduction is the sharer's setting,
+  and for CPU it is the encoder's: both are clear. A first reading and a
+  window that changed its reason are untold.
+- A member of the encoding pool is limited when its producer's reason is
+  bandwidth and the member's budget is under its own ceiling. It is untold
+  while the member is pending, mixed or paused, or its group is updating.
+- The session reads one window a second, `RTC_STATS_SAMPLE_MS`, while the
+  page sends a screen copy to another runtime, gives it to `LimitedCopies`
+  through the Browser package and sends its reports. The watch rests when the
+  page sends none or is disconnected, and the next forwarding plan starts it.
+- Only Chrome reports the limitation. A Firefox or Safari sender's copies
+  stay untold, so its viewers are not moved for this reason.
 
 **For your lab**, which I cannot run here:
 
@@ -99,12 +114,16 @@ member's budget.
   would read as every copy limited;
 - two viewers behind one access network: every copy is limited, the trial is
   the cost and the proof decides;
-- the service as the last candidate.
+- the service as the last candidate;
+- a Chrome sharer with two viewers and its uplink held under the two copies'
+  sum: both reports after the run, one viewer moved, `clear` after.
 
 **Run here** on the branch: the Core's whole suite 484 with 1 ignored,
 the Server library 223, the Native library 449. Of five whole Native runs one
 failed `optional_original_picture_and_sound_wait_then_admit_without_replacing_selected`
-at its packet-count condition. It passes alone five times of five.
+at its packet-count condition. It passes alone five times of five. With the
+Browser sender: `tsc -b`, the Browser package's type check and the whole Web
+suite, 2895 of 2898, the same three cases as item 2.
 
 ## 2. `claude/browser-codecs`: a Browser sharer offers AV1
 
