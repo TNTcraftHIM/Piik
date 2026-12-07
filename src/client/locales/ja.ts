@@ -92,7 +92,6 @@ export const ja = {
   "room.relay.awaitingSite": "App に保存しました。サイトの確認を待っています。",
   "room.relay.linked": "このウェブページと App",
   "room.relay.webpage": "このページ",
-  "room.relay.app": "接続中の App",
   "channel.forwarding.title": "ほかの人の転送を手伝う",
   "channel.forwarding.note": "受信側の送信先は、全ルームを通じて1件と数えます。画面・音声・ファイルの上限はそれぞれ別です。0 を入力すると転送がオフになります。",
   "channel.forwarding.auto": "自動",

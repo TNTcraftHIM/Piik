@@ -93,7 +93,6 @@ export const ko = {
   "room.relay.awaitingSite": "앱에 저장했습니다. 사이트 확인을 기다리는 중입니다.",
   "room.relay.linked": "이 웹페이지와 앱",
   "room.relay.webpage": "이 웹페이지",
-  "room.relay.app": "연결된 App",
   "channel.forwarding.title": "다른 참가자를 위한 중계",
   "channel.forwarding.note": "받는 전송 대상은 모든 방을 통틀어 한 번만 셉니다. 화면, 음성, 파일에는 각각 별도의 한도가 적용됩니다. 0을 입력하면 중계가 꺼집니다.",
   "channel.forwarding.auto": "자동",

@@ -114,7 +114,6 @@ export const zh = {
   "room.relay.awaitingSite": "App 已保存，等待站点确认。",
   "room.relay.linked": "此网页和 App",
   "room.relay.webpage": "此网页",
-  "room.relay.app": "已连接 App",
   "channel.forwarding.title": "协助转发",
   "channel.forwarding.note": "每个接收端在所有房间里只计一次。画面、语音和文件分别计数。输入 0 可关闭转发。",
   "channel.forwarding.auto": "自动",

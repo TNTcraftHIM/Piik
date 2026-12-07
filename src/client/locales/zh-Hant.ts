@@ -92,7 +92,6 @@ export const zhHant = {
   "room.relay.awaitingSite": "App 已儲存，等待網站確認。",
   "room.relay.linked": "此網頁和 App",
   "room.relay.webpage": "此網頁",
-  "room.relay.app": "已連線的 App",
   "channel.forwarding.title": "協助轉傳",
   "channel.forwarding.note": "每個接收端在所有房間中只計一次。畫面、語音和檔案分開計算。輸入 0 可關閉轉傳。",
   "channel.forwarding.auto": "自動",
