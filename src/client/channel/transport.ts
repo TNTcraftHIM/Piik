@@ -15,6 +15,7 @@ import { samePictureAttempt } from "./picture-proof";
 import { DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
 import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
 import { BrowserEncodingOutput, supportsBrowserEncoding } from "../media/browser-encoding-output";
+import { nativeVideoBudget, videoOutbound } from "../media/browser-encoding-stats";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../media/browser-encoding-pool";
 import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "../media/sender-video-track";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
@@ -48,12 +49,15 @@ function screenSenderEncodings(profile: VideoSenderProfile, source: MediaStreamT
 }
 
 /**
- * The settings of a candidate still on trial: the flow's, under its screen's low layer ceiling. The floor and the
- * candidate share the pair's estimate while the trial lasts, and the SDK grants a sender no more than its ceiling,
- * so this ceiling is what leaves the floor the larger part. The viewer's proof needs frames, not the whole picture.
+ * The settings of a candidate still on trial: the flow's, under the low layer ceiling of a screen sent at what its
+ * floor is granted. The floor and the candidate share the pair's estimate while the trial lasts. The SDK grants a
+ * sender no more than its ceiling and splits what a pair cannot carry evenly between senders of one priority, so a
+ * ceiling taken from the flow's settings leaves the floor the larger part only on a pair that carries them. The
+ * viewer's proof needs frames, not the whole picture.
  */
-function trialProfile(profile: VideoSenderProfile): VideoSenderProfile {
-  return { ...profile, maxBitrate: screenShareEncodings(profile, undefined, 2, 2)[0]!.maxBitrate! };
+function trialProfile(profile: VideoSenderProfile, granted: number): VideoSenderProfile {
+  const floor = { ...profile, maxBitrate: Math.min(profile.maxBitrate, granted) };
+  return { ...profile, maxBitrate: screenShareEncodings(floor, undefined, 2, 2)[0]!.maxBitrate! };
 }
 
 export function configuredScreenCopyCost(stream: MediaStream, profile: VideoSenderProfile, audioBitrate: number | undefined, layered: boolean): number | undefined {
@@ -106,6 +110,8 @@ interface PictureTrial {
   floor: SenderBinding;
   candidate: SenderBinding;
   family: BetterVideoCodec;
+  /** What the floor was granted when the candidate was made. The candidate's ceiling follows it for the whole trial. */
+  granted: number;
   /** What the latest offer said of it. The viewer's receipts name the same exchange. */
   offered?: PictureSignal;
   accepted: boolean;
@@ -749,14 +755,25 @@ export class ChannelTransport {
     if (!this.dueFloor()) return;
     // Offered from the queue, where no offer of this side is being made: the next one carries the candidate whole.
     this.enqueue(async () => {
+      const [, owner, floor] = this.dueFloor() ?? [];
+      if (!owner || !floor) return;
+      const granted = await this.granted(floor, owner.profile!);
       const due = !this.pendingOffer && this.pc.signalingState === "stable" && this.dueFloor();
-      if (due) this.offerPicture(...due);
+      // The reading is that floor's. Another floor due by now is offered from its own.
+      if (due && due[2] !== floor) this.reviewPicture();
+      else if (due) this.offerPicture(...due, granted);
     });
+  }
+
+  /** What the SDK grants this floor now, no more than the flow's ceiling, and that ceiling where its report does not say. */
+  private async granted(floor: SenderBinding, profile: VideoSenderProfile): Promise<number> {
+    const report = await waitForConnectionOperation(floor.lifetime.signal, () => floor.sender.getStats()).catch(() => undefined);
+    return (report && nativeVideoBudget(videoOutbound(report), profile.maxBitrate)) || profile.maxBitrate;
   }
 
   /** The settings a sender is held to: the flow's, or the trial's for a candidate that is not the flow's picture yet. */
   private held(binding: SenderBinding, profile: VideoSenderProfile): VideoSenderProfile {
-    return this.trial?.candidate === binding ? trialProfile(profile) : profile;
+    return this.trial?.candidate === binding ? trialProfile(profile, this.trial.granted) : profile;
   }
 
   /** The first flow that may be offered a better picture now, with the family and the formats its candidate would carry. */
@@ -776,10 +793,10 @@ export class ChannelTransport {
     }
   }
 
-  private offerPicture(id: string, owner: OutgoingBinding, floor: SenderBinding, family: BetterVideoCodec, codecs: RTCRtpCodec[]): void {
+  private offerPicture(id: string, owner: OutgoingBinding, floor: SenderBinding, family: BetterVideoCodec, codecs: RTCRtpCodec[], granted: number): void {
     let transceiver: RTCRtpTransceiver | undefined;
     try {
-      const encodings = screenSenderEncodings(trialProfile(owner.profile!), floor.source, false);
+      const encodings = screenSenderEncodings(trialProfile(owner.profile!, granted), floor.source, false);
       delete encodings[0].rid;
       Object.assign(encodings[0], { codec: codecs[0] });
       const stream = new MediaStream();
@@ -794,7 +811,7 @@ export class ChannelTransport {
         if (this.ownsSender(id, owner, candidate)) this.failSender(id, owner, candidate);
       }, { flowId: id });
       owner.senders.push(candidate);
-      this.trial = { flowId: id, owner, floor, candidate, family, accepted: false, started: false,
+      this.trial = { flowId: id, owner, floor, candidate, family, granted, accepted: false, started: false,
         deadline: setTimeout(() => { if (this.trial?.candidate === candidate) this.endTrial(this.trial, true); }, SCREEN_PREPARE_MS) };
     } catch (error) {
       transceiver?.stop();

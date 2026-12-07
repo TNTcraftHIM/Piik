@@ -329,6 +329,26 @@ test("a sender that makes H265 offers it first, and AV1 once the viewer's answer
   } finally { transport.close(); }
 });
 
+test("a candidate is held to a quarter of what its floor is granted where the pair carries less than the flow's settings", async () => {
+  const { add, transport, profile, publish, offer, answer } = sharedScreen();
+  try {
+    publish();
+    // The pair grants the floor 1.2 Mbps of the flow's 4 Mbps.
+    Object.assign(add.mock.results[0].value.sender, { getStats: async () => new Map([["floor",
+      { id: "floor", type: "outbound-rtp", kind: "video", targetBitrate: 1_200_000 }]]) });
+    answer(await offer());
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    const candidate = add.mock.results[2].value, offered = await offer();
+    expect(add.mock.calls[2][1].sendEncodings![0].maxBitrate).toBe(300_000);
+
+    // The trial keeps that ceiling when a setting is edited meanwhile.
+    answer(offered, { ...offered.picture!, state: "accepted" });
+    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    await transport.configureVideo("screen", profile());
+    expect(candidate.sender.getParameters().encodings[0].maxBitrate).toBe(300_000);
+  } finally { transport.close(); }
+});
+
 // The candidate is withdrawn and the screen stays as it was. A source the viewer judged, or that ran out its wait,
 // is not offered again while the viewer goes on with the flow at the same settings; one the sharer's side withdrew is.
 test.each([
