@@ -564,14 +564,23 @@ events and the latest stages of up to 256 connection pairs.
 Desktop Apps keep a checkpoint under the profile's `diagnostics` directory.
 It contains the build, start time and most recent 128 connection stages, capture
 configuration changes, capture catalog failures, encoder process exit codes,
-page/control retirements and component warning locations.
+page/control retirements and sanitized warning/error causes with their source locations.
 Updates run once a second when these facts change. Each checkpoint fits in
-128 KiB. A clean service shutdown removes the current checkpoint. After an
-interrupted service, the next start keeps its checkpoint as `previous-session.json`
-and includes it in manually exported ZIPs until a later interruption replaces it.
+128 KiB; older entries are trimmed with an explicit count while the retained
+WebView exit and latest failure remain. Clean shutdown removes the current
+checkpoint only when no warning/error or WebView exit was recorded. The next
+start in the same profile rotates a retained checkpoint to `previous-session.json`
+and includes it in manual ZIP exports. A later retained session replaces it;
+exporting does not delete it. Changing `PIIK_CHANNEL_APP_DATA_DIR` selects an
+independent history: return to the original profile to export its record.
 The recorded outcome distinguishes a service or window error, an observed
 panic that unwound, and an unconfirmed exit. An abrupt process exit can lose the
-events since the last write. WebView player exits appear as page events.
+events since the last write. Recording begins after the profile lock is acquired;
+configuration and capture-runtime failures before that point have no checkpoint.
+If startup cannot reach the launcher, retain the displayed startup error and the
+profile's existing diagnostic files; the export controls require a running App.
+Android retains in-process history but does not write desktop session checkpoints.
+WebView player exits appear as page events.
 
 UDP send failures are summarized against the most recent ICE path observation,
 separating other candidates and unresolved paths without retaining endpoint addresses.

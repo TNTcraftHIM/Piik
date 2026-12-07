@@ -624,6 +624,9 @@ pub async fn serve_with_quit_check(
     #[cfg(not(target_os = "android"))]
     if let Some(session) = session {
         let result = service.await;
+        if let Err(error) = &result {
+            log::error!(target: "piik.app", "App service ended: {error:#}");
+        }
         session.finish(if result.is_ok() { "clean" } else { "service_error" });
         return result;
     }
@@ -2471,6 +2474,44 @@ async fn capture_targets() -> Result<Value> {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[tokio::test]
+    async fn startup_service_failure_is_exportable_after_reopening_its_profile() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let database = rusqlite::Connection::open(directory.path().join("app.sqlite"))?;
+        database.pragma_update(None, "user_version", sites::FORMAT_VERSION + 1)?;
+        drop(database);
+        let config = Config {
+            data_root: directory.path().into(), assets: directory.path().into(),
+            open_browser: false, terminal_notice: None, page_player: None,
+            website_permission_reset: None, window_navigation: None,
+            cloudflared: PathBuf::new(), ice_servers: vec![],
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let error = serve(listener, config, std::future::pending(), None).await.unwrap_err();
+        assert_eq!(error.to_string(), "unsupported_storage_version");
+        let records = directory.path().join("diagnostics");
+        let current = std::fs::read(records.join("current-session.json"))?;
+
+        // A different profile has no previous session from this one and leaves it intact.
+        let other = tempfile::tempdir()?;
+        let report = diagnostics::export_to_directory(other.path().join("diagnostics")).await?;
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(report)?)?;
+        assert!(archive.by_name("previous-session.json").is_err());
+        assert_eq!(std::fs::read(records.join("current-session.json"))?, current);
+
+        let restarted = session_history::Session::start(directory.path())?;
+        let report = diagnostics::export_to_directory(records).await?;
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(report)?)?;
+        let previous: Value = serde_json::from_reader(archive.by_name("previous-session.json")?)?;
+        assert_eq!(previous["outcome"], "service_error");
+        assert!(previous["events"].as_array().unwrap().iter().any(|event| {
+            event["detail"]["message"] == "App service ended: unsupported_storage_version"
+        }));
+        restarted.finish("clean");
+        Ok(())
+    }
 
     #[tokio::test]
     async fn pending_preview_survives_a_cancelled_reply_poll() {

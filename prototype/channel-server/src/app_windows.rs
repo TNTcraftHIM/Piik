@@ -414,7 +414,11 @@ fn window_failure_keeps_checkpoint_after_service_exits_cleanly() -> Result<()> {
     });
     assert!(result.is_err());
     let record = std::fs::read(current)?;
-    assert_eq!(serde_json::from_slice::<serde_json::Value>(&record)?["outcome"], "window_error");
+    let record: serde_json::Value = serde_json::from_slice(&record)?;
+    assert_eq!(record["outcome"], "window_error");
+    assert!(record["events"].as_array().unwrap().iter().any(|event| {
+        event["detail"]["message"] == "App window runtime ended: test window error"
+    }));
     Ok(())
 }
 
@@ -1106,6 +1110,9 @@ fn with_session(profile: &std::path::Path, run: impl FnOnce(&mut &'static str) -
     let session = app::session_history::Session::for_profile(profile);
     let mut failure = "window_error";
     let result = run(&mut failure);
+    if let Err(error) = &result {
+        log::error!(target: "piik.app", "App window runtime ended: {error:#}");
+    }
     if let Some(session) = session {
         session.finish(if result.is_ok() { "clean" } else { failure });
     }

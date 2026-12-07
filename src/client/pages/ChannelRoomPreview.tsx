@@ -473,7 +473,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       publishedPreview.current = { activityId: id, media: pending.media };
       samplePreview.current = undefined;
       setWatchMode("owner");
-      setWatchActivity({ id, roomId, viewers: [], source: { kind: "website", url: pageSample.url, mediaUrl: pending.mediaUrl },
+      setWatchActivity({ id, roomId, viewers: [], predecessor: target.kind === "watch" ? { kind: "watch", id: target.id } : undefined,
+        source: { kind: "website", url: pageSample.url, mediaUrl: pending.mediaUrl },
         userId: "sample-ada", sessionId: "sample-ada-session", playback: { timeline: "media", position: media.presentation?.kind === "video" ? media.presentation.element.currentTime : 0, paused: true, rate: 1, anchorTime: 0 } });
       setPageSample(undefined);
     },
