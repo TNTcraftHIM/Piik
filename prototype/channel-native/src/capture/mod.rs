@@ -75,11 +75,11 @@ mod process;
 mod qp;
 #[cfg(all(feature = "capture", target_os = "windows"))]
 mod sdr;
-#[cfg(all(feature = "capture", target_os = "windows"))]
+#[cfg(all(feature = "capture", any(target_os = "windows", target_os = "macos")))]
 mod aom_software;
 #[cfg(all(feature = "capture", target_os = "windows"))]
 mod software;
-#[cfg(all(feature = "capture", target_os = "windows"))]
+#[cfg(all(feature = "capture", any(windows, target_os = "macos")))]
 mod software_usage;
 #[cfg(all(feature = "capture", target_os = "windows"))]
 mod vp8;

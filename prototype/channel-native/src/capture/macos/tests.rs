@@ -309,3 +309,84 @@ async fn hevc_capture_emits_independent_main_picture() -> Result<()> {
     tokio::task::spawn_blocking(move || encoding.stop()).await??;
     Ok(())
 }
+
+fn decode_first_rgb(frame: &EncodedFrame) -> Result<Vec<u8>> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-c:v", "libdav1d", "-f", "obu", "-i", "pipe:0",
+            "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    child.stdin.take().unwrap().write_all(&frame.bytes)?;
+    let output = child.wait_with_output()?;
+    ensure!(output.status.success(), "AV1 decode: {}", String::from_utf8_lossy(&output.stderr));
+    Ok(output.stdout)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn software_av1_converts_color_and_rebuilds_after_resize() -> Result<()> {
+    let frames = Frames::new(FrameTiming::Capture)?;
+    let mut encoding = super::Encoding::start(frames.clone(), Settings {
+        degradation_preference: DegradationPreference::Balanced,
+        width: 320, height: 180, fps: 10, bitrate: 1_000_000,
+    }, VideoCodec::Av1, crate::capture::EncodingExecution::Software)?;
+    let start = Instant::now();
+    for (n, index, width, height) in [(0, 0, 320, 180), (1, 1, 320, 180), (2, 20, 160, 90)] {
+        tokio::time::sleep_until(tokio::time::Instant::from_std(start + Duration::from_millis(n * 200))).await;
+        let time = Instant::now();
+        if n == 1 { encoding.control().set_bitrate(800_000)?; }
+
+        frames.publish(image(index)?, time);
+        let frame = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let frame = encoding.recv().await.context("encoder ended")??;
+                if frame.presentation_time >= time { return Ok::<_, anyhow::Error>(frame); }
+            }
+        }).await??;
+        ensure!(frame.presentation_time == time);
+        let frame = if n == 1 {
+            encoding.control().force_keyframe()?;
+            let refresh = tokio::time::timeout(Duration::from_secs(3), encoding.recv()).await?.context("missing forced refresh")??;
+            ensure!(refresh.presentation_time > time); refresh
+        } else { frame };
+        ensure!(frame.keyframe);
+        crate::media::encodings::first_codec(VideoCodec::Av1, &frame)?;
+        let rgb = decode_first_rgb(&frame)?;
+        ensure!(rgb.len() == width * height * 3);
+        let x = index * 7 % (width - 40) + 12;
+        let pixel = &rgb[(4 * width + x) * 3..][..3];
+        ensure!(pixel[1] > 195 && pixel[0] < 185 && pixel[2] < 185, "unexpected decoded green patch {pixel:?}");
+    }
+    frames.finish(None);
+    tokio::task::spawn_blocking(move || encoding.stop()).await??;
+    Ok(())
+}
+
+#[test]
+fn software_av1_accepts_independent_padded_nv12_planes() -> Result<()> {
+    const W: usize = 128;
+    const H: usize = 64;
+    let (ys, uvs) = (W + 32, W + 64);
+    let mut y = vec![0; ys * H];
+    let mut uv = vec![0; uvs * H / 2];
+    for row in y.chunks_mut(ys) { row[..W].fill(81); }
+    for row in uv.chunks_mut(uvs) {
+        for pixel in row[..W].chunks_exact_mut(2) { pixel.copy_from_slice(&[90, 240]); }
+    }
+    let mut encoder = crate::capture::aom_software::Encoder::new(Settings {
+        width: W as u32, height: H as u32, fps: 30, bitrate: 500_000,
+        degradation_preference: DegradationPreference::Balanced,
+    })?;
+    // SAFETY: each independent allocation contains all visible rows at its own stride.
+    let unit = unsafe { encoder.encode_planes(y.as_ptr(), ys, uv.as_ptr(), uvs, 0, 333_333, true) }?
+        .context("missing NV12 frame")?;
+    ensure!(unit.keyframe);
+    let rgb = decode_first_rgb(&EncodedFrame { bytes: unit.bytes, keyframe: true, vp8: None,
+        presentation_time: Instant::now() })?;
+    ensure!(rgb.len() == W * H * 3);
+    for row in [1, H / 2, H - 2] {
+        let pixel = &rgb[(row * W + W / 2) * 3..][..3];
+        ensure!(pixel[0] > 210 && pixel[1] < 45 && pixel[2] < 45, "bad independent-stride row {row}: {pixel:?}");
+    }
+    Ok(())
+}

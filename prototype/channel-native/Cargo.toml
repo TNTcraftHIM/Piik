@@ -133,8 +133,11 @@ rusty-opus = { version = "=1.0.2", optional = true }
 [patch.crates-io]
 rtc-turn = { path = "../../native/third_party/rtc-turn" }
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 libaom-sys = { version = "=0.18.1", default-features = false, features = ["av1_encoder"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+
 hyper-util = { version = "=0.1.21", features = ["client-proxy-system"] }
 vpx-sys = { package = "libvpx-native-sys", version = "=5.0.17", optional = true }
 vigem-rust = { version = "=0.2.0", default-features = false, features = ["x360"] }

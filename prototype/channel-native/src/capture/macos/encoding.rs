@@ -16,6 +16,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "software_av1.rs"]
+mod software_av1;
+use software_av1::SoftwareAv1;
+
 fn vt_codec(codec: VideoCodec) -> Result<cm::VideoCodec> {
     match codec {
         VideoCodec::H264 => Ok(cm::VideoCodec::H264),
@@ -36,6 +40,7 @@ fn specification(execution: EncodingExecution) -> Result<arc::R<cf::Dictionary>>
 }
 
 pub(super) fn available(codec: VideoCodec, execution: EncodingExecution) -> bool {
+    if codec == VideoCodec::Av1 { return true; }
     let (Ok(kind), Ok(spec)) = (vt_codec(codec), specification(execution)) else { return false };
     let mut id = None;
     let mut properties = None;
@@ -45,13 +50,13 @@ pub(super) fn available(codec: VideoCodec, execution: EncodingExecution) -> bool
 }
 
 pub fn software_video_codecs() -> Result<Vec<VideoCodec>> {
-    Ok([VideoCodec::H264, VideoCodec::Hevc { main_tier_ceiling: 30 }]
+    Ok([VideoCodec::H264, VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 30 }]
         .into_iter().filter(|codec| available(*codec, EncodingExecution::Software)).collect())
 }
 
 impl Encoding {
     pub fn start(frames: Frames, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Self> {
-        vt_codec(codec)?;
+        if codec != VideoCodec::Av1 { vt_codec(codec)?; }
         settings.validate()?;
         ensure!(settings.fps <= i32::MAX as u32, "invalid encoder FPS");
         let runtime = tokio::runtime::Handle::try_current()?;
@@ -86,7 +91,7 @@ async fn next(
 struct Codec {
     session: arc::R<vt::CompressionSession>,
     transfer: arc::R<vt::PixelTransferSession>,
-    size: (u32, u32),
+
     format: VideoCodec,
     qp: qp::H264,
 }
@@ -121,7 +126,7 @@ impl Codec {
         let mut codec = Self {
             session,
             transfer,
-            size: (settings.width, settings.height),
+
             format,
             qp: qp::H264::default(),
         };
@@ -150,9 +155,6 @@ impl Codec {
         codec.bitrate(settings.bitrate)?;
         checked(codec.session.prepare())?;
         Ok(codec)
-    }
-    fn fits(&self, settings: Settings) -> bool {
-        self.size == (settings.width, settings.height)
     }
     fn bitrate(&mut self, bitrate: u32) -> Result<()> {
         checked(self.session.set_prop(
@@ -274,6 +276,11 @@ fn access_unit(sample: &cm::SampleBuf, clock: Clock, codec: VideoCodec) -> Resul
     })
 }
 
+enum WorkerCodec {
+    VideoToolbox(Codec),
+    Av1(SoftwareAv1),
+}
+
 fn run(
     shared: &Shared,
     frames: Frames,
@@ -286,12 +293,14 @@ fn run(
     let started = Instant::now();
     let mut policy = QualityPolicy::new(format, settings.degradation_preference, 0);
     let requested_max = (frames.timing() == FrameTiming::Capture).then_some(settings.fps);
+    let mut usage = crate::capture::software_usage::SoftwareUsage::new(requested_max.unwrap_or(30), 0);
     let mut frame_limit = requested_max;
     let mut cadence = Cadence::new(requested_max.unwrap_or(settings.fps));
     let mut admission_rate = AdmissionRate::default();
     let mut dropper = FrameDropper::new();
     dropper.set_rates(settings.bitrate as f32 / 1000.0, 0.0);
-    let mut codec: Option<Codec> = None;
+    let mut codec: Option<WorkerCodec> = None;
+    let mut size = (0, 0);
     let mut bitrate = settings.bitrate;
     let mut previous_raw = None;
     let mut submitted: Option<(Instant, Instant)> = None;
@@ -302,7 +311,7 @@ fn run(
                 Work::Bitrate(next) => {
                     bitrate = next;
                     if let Some(codec) = &mut codec {
-                        codec.bitrate(bitrate)?;
+                        match codec { WorkerCodec::VideoToolbox(vt) => vt.bitrate(bitrate)?, WorkerCodec::Av1(aom) => aom.set_bitrate(bitrate)? }
                     }
                     dropper.set_rates(bitrate as f32 / 1000.0, admission_rate.fps.unwrap_or(0.0));
                     continue;
@@ -317,11 +326,11 @@ fn run(
                 bitrate,
                 ..settings.fitted(width, height)
             };
-            if let Some(codec) = &codec {
+            if codec.is_some() {
                 policy.tick(
                     started.elapsed().as_millis() as u64,
                     Input {
-                        pixels: codec.size.0 * codec.size.1,
+                        pixels: size.0 * size.1,
                         fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
                     },
                 );
@@ -332,6 +341,7 @@ fn run(
             let next_limit = restrictions.frame_rate_limit(codec_limit);
             if next_limit != frame_limit {
                 frame_limit = next_limit;
+                usage.target_frame_rate(frame_limit.unwrap_or(30));
                 cadence = Cadence::new(frame_limit.unwrap_or(settings.fps));
                 admission_rate = AdmissionRate::default();
             }
@@ -347,11 +357,12 @@ fn run(
                     }
                 }
             }
-            if codec.as_ref().is_none_or(|codec| !codec.fits(fitted)) {
+            if codec.is_none() || size != (fitted.width, fitted.height) {
                 // Each encode returns only after its one callback; no old AU is
                 // in flight when this session is invalidated on a size change.
                 drop(codec.take());
-                codec = Some(Codec::new(fitted, format, execution)?);
+                codec = Some(match format { VideoCodec::Av1 => WorkerCodec::Av1(SoftwareAv1::new(fitted)?), _ => WorkerCodec::VideoToolbox(Codec::new(fitted, format, execution)?) });
+                size = (fitted.width, fitted.height);
                 force = true;
             }
             // ExpectedFrameRate is only VT's startup hint. Actual admission and
@@ -372,7 +383,25 @@ fn run(
                     time = time.max(last_pts + Duration::from_nanos(VIDEO_RTP_TICK_NS));
                 }
             }
-            let frame = codec.encode(&raw.image, time, duration, force, clock)?;
+            let frame = match codec {
+                WorkerCodec::VideoToolbox(vt) => vt.encode(&raw.image, time, duration, force, clock)?,
+                WorkerCodec::Av1(aom) => {
+                    let pts = clock.timestamp(time).value / 100;
+                    let duration = if duration.is_numeric() {
+                        (duration.value as f64 * 10_000_000.0 / f64::from(duration.scale)).round() as u32
+                    } else { 10_000_000 / fitted.fps.max(1) };
+                    aom.with_planes(raw.image.pixels(), |encoder, y, ys, uv, uvs| {
+                        let input = Input { pixels: fitted.width * fitted.height, fps: admission_rate.fps.unwrap_or(0.0).round() as u32 };
+                        let id = usage.started(input, started.elapsed().as_micros() as i64, &mut policy);
+                        // Both planes are validated and remain locked throughout this call.
+                        let unit = unsafe { encoder.encode_planes(y, ys, uv, uvs, pts, duration.max(1), force) }?;
+                        if unit.is_some() { usage.completed(id, input, started.elapsed().as_micros() as i64, &mut policy); }
+                        Ok(unit)
+                    })?.map(|unit| EncodedFrame {
+                        bytes: unit.bytes, presentation_time: time, keyframe: unit.keyframe, vp8: None,
+                    })
+                }
+            };
             submitted = Some((raw.time, time));
             let Some(frame) = frame else {
                 policy.report_drop();
@@ -380,7 +409,7 @@ fn run(
                 continue;
             };
             policy.report_encoded(
-                if format == VideoCodec::H264 { codec.qp.parse(&frame.bytes) } else { None },
+                match codec { WorkerCodec::VideoToolbox(vt) if format == VideoCodec::H264 => vt.qp.parse(&frame.bytes), _ => None },
                 started.elapsed().as_micros() as u64,
             );
             dropper.fill(frame.bytes.len(), !frame.keyframe);
@@ -395,7 +424,7 @@ fn run(
     // A failure retires only this encoding; Frames/source/audio remain untouched.
     let completed = codec
         .as_ref()
-        .map_or(Ok(()), |codec| checked(codec.session.complete_all()));
+        .map_or(Ok(()), |codec| match codec { WorkerCodec::VideoToolbox(vt) => checked(vt.session.complete_all()), WorkerCodec::Av1(_) => Ok(()) });
     drop(codec);
     result.and(completed)
 }
