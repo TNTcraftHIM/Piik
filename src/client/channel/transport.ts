@@ -5,7 +5,7 @@ import { control_queue_frames, data_frame_bytes } from "../../../prototype/chann
 import { inputFrameFits } from "../remote-control/protocol";
 import { candidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
-import { collectTrackConnectionMetrics, decodedVideoFrameSamples, type StatsAccumulator } from "../webrtc/stats";
+import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSamples, type LimitedWindow, type OutboundLimitation, type StatsAccumulator } from "../webrtc/stats";
 import { debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
@@ -70,6 +70,8 @@ interface SenderBinding {
   stream?: MediaStream;
   /** The source and settings whose better picture this floor's viewer refused, failed or left unanswered. It is not offered those again. */
   tried?: { source: MediaStreamTrack; profile: VideoSenderProfile };
+  /** The reading its next window's limitation is measured from, while the sender encodes for itself. */
+  limitation?: OutboundLimitation;
 }
 
 interface OutgoingBinding {
@@ -164,6 +166,33 @@ export class ChannelTransport {
     return output.senders.map(({ sender, source, lifetime }) => ({ sender, source, track: sender.track, lifetime: lifetime.signal }));
   }
 
+  /** The window this screen's sender vouches for since its last reading, for the route owner, or null where it can vouch for none. */
+  async screenLimited(flowId: string): Promise<LimitedWindow | null> {
+    const owner = this.sending.get(flowId);
+    const binding = owner?.senders.find(binding => binding.source.kind === "video");
+    if (!owner || !binding) return null;
+    if (owner.paused || this.pc.connectionState !== "connected" || !this.ownsSender(flowId, owner, binding)) {
+      binding.limitation = undefined;
+      return null;
+    }
+    const pooled = binding.pooled?.limited();
+    if (pooled !== undefined) {
+      binding.limitation = undefined;
+      return pooled;
+    }
+    const source = binding.source, track = binding.sender.track, profile = owner.profile, previous = binding.limitation;
+    const report = await waitForConnectionOperation(binding.lifetime.signal, () => binding.sender.getStats()).catch(() => null);
+    if (!this.ownsSender(flowId, owner, binding) || owner.paused || this.pc.connectionState !== "connected"
+      || binding.source !== source || binding.sender.track !== track || owner.profile !== profile || binding.limitation !== previous) return null;
+    if (!report) { binding.limitation = undefined; return null; }
+    const ceiling = binding.sender.getParameters().encodings
+      .reduce((sum, encoding) => sum + (encoding.active === false ? 0 : encoding.maxBitrate ?? Infinity), 0);
+    const { window, sample } = bandwidthLimited(report, binding.limitation,
+      target => Number.isNaN(target) ? null : target < ceiling);
+    binding.limitation = sample;
+    return window;
+  }
+
   outgoingMetrics(report: RTCStatsReport, flowIds: ReadonlySet<string>): Array<{ flowId: string; metrics: ConnectionMetrics }> {
     return [...this.sending].flatMap(([flowId, binding]) => {
       if (!flowIds.has(flowId)) return [];
@@ -205,6 +234,9 @@ export class ChannelTransport {
       if (["connected", "completed"].includes(this.pc.iceConnectionState)) this.linearCandidates = null;
     };
     this.pc.onconnectionstatechange = () => {
+      if (this.pc.connectionState !== "connected") {
+        for (const owner of this.sending.values()) for (const binding of owner.senders) binding.limitation = undefined;
+      }
       if (this.pc.connectionState === "connected") {
         this.established = true;
         if (this.inputEnabled) {
@@ -466,6 +498,7 @@ export class ChannelTransport {
         output.profile = profile;
         const owner = output;
         for (const sender of owner.senders) if (sender.source.kind === "video") {
+          sender.limitation = undefined;
           sender.startup?.controller.abort();
           this.enqueue(() => this.applyVideoProfile(id, owner, sender, profile));
         }
@@ -474,6 +507,8 @@ export class ChannelTransport {
         output.paused = paused;
         const owner = output;
         for (const sender of owner.senders) {
+          // A limited window covers only time the copy was sent.
+          sender.limitation = undefined;
           if (sender.sender.track && sender.sender.track !== sender.source) sender.sender.track.enabled = !paused;
           if (paused && sender.startup && !sender.startup.controller.signal.aborted) {
             sender.startup.controller.abort();
@@ -646,6 +681,7 @@ export class ChannelTransport {
       binding.pooled = undefined;
       binding.startup?.controller.abort();
       binding.source = source;
+      binding.limitation = undefined;
       retained = true;
       pooled?.dispose();
       if (isolated && next.readyState === "ended") throw new Error("Replacement video track ended");
@@ -979,6 +1015,7 @@ export class ChannelTransport {
     return this.senderOperation(async () => {
       if (this.closed || !owner || this.sending.get(id) !== owner || owner.failed) return;
       for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
+        binding.limitation = undefined;
         binding.startup?.controller.abort();
         const applied = await waitForConnectionOperation(binding.lifetime.signal,
           () => configureVideoSender(binding.sender, profile, binding.pooled?.carrierScale()));

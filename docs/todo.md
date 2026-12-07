@@ -75,11 +75,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
-- [ ] **3.0 playable-route improvement.** Implement the accepted first-release
-  quality-driven improvement through the existing Switch, beyond the implemented
-  nearer-parent comparison. Complete the sender observation lifecycle across
-  pause, source replacement and incomplete measurement windows before accepting
-  the quality-triggered candidate. Complete the Native encoder-side limitation
+- [ ] **3.0 playable-route improvement.** Complete the accepted first-release
+  behavior beyond the implemented nearer-parent and sustained-limitation
+  comparisons. Establish source-uplink relief and the effect of overlap where
+  the alternate inherits the same constrained supply. Complete the Native encoder-side limitation
   fact through its existing worker and selected-output owners. Define the
   sustained opportunity and proof of benefit, accounting for harm
   during a rejected trial, receiver-side limits and delayed natural recovery.

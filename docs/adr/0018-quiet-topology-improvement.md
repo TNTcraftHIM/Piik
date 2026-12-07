@@ -10,8 +10,8 @@ improving by itself, judged by how playback goes, until every node has its
 best upstream and downstream, and that it never disturb what works.
 
 The [network model](../research/channel-network-design.md) owns current
-placement and its retry rule. A parent that plays badly is not replaced until
-it fails. See
+placement, measured quality comparisons and retry rules. Availability repair
+and optional improvement keep distinct reasons under the same operation. See
 the [topology research](../research/topology-improvement-design.md) and
 [network measurements](../research/network-lab.md#playable-route-improvement).
 

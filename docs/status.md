@@ -29,8 +29,10 @@ rooms. Approved linked runtimes share startup copies and one additional-copy
 check, using an active member's reference when the sender has none.
 The shared connection pool grows after business and repair
 requests and retains confirmed pairs for reuse. A playing branch can compare
-an admitted nearer parent and move after receiver proof. Quality-driven
-changes beyond those shorter paths remain unfinished.
+an admitted nearer parent and move after receiver proof. Sustained sender-side
+limitation can also open a comparison with another participant. A controlled
+intermediate-relay bottleneck improved after such a move; source-uplink relief
+and broader Native encoder observations still need completion and acceptance.
 [Topology decision](./adr/0018-quiet-topology-improvement.md)
 
 Browser rooms are stored in IndexedDB through WASM and Native rooms in SQLite.
