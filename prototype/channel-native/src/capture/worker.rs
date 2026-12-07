@@ -34,6 +34,7 @@ pub(super) enum Command {
 pub(super) enum Reply {
     NeedFrame {
         after: Option<i64>,
+        limitation: super::adaptation::LimitationDurations,
     },
     Au {
         qpc: i64,
@@ -177,7 +178,8 @@ async fn serve(
                     _ => bail!("duplicate encoding Start"),
                 },
                 Some(after) = frames.recv() => {
-                    write_json(stdout, &Reply::NeedFrame { after }).await?;
+                    let limitation = encoding.shared.state.lock().unwrap().limitation;
+                    write_json(stdout, &Reply::NeedFrame { after, limitation }).await?;
                     stdout.flush().await?;
                 },
                 frame = encoding.recv(), if read => match frame {
@@ -223,6 +225,35 @@ fn joined_result(result: Result<()>, joined: Result<()>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn limitation_record_crosses_worker_ipc_without_access_unit() -> Result<()> {
+        let (requests, frames) = mpsc::channel(1);
+        let clock = CaptureClock::new()?;
+        let at = clock.now()?;
+        let record = super::super::adaptation::LimitationDurations { none: 40, bandwidth: 900, cpu: 0 };
+        let (encoding, ended) = output::Encoding::spawn(requests.clone(), move |worker| {
+            worker.state.lock().unwrap().limitation = record;
+            requests.blocking_send(Some(at))?;
+            let mut state = worker.state.lock().unwrap();
+            while !state.stop { state = worker.changed.wait(state).unwrap(); }
+            Ok(())
+        })?;
+        let (commands, mut receiver) = mpsc::channel(1);
+        let (mut wire, mut writer) = tokio::io::duplex(4096);
+        let run = serve(&mut receiver, &mut writer, frames, encoding, ended, clock);
+        let read = async {
+            let reply: Reply = read_json(&mut wire).await?;
+            let Reply::NeedFrame { after, limitation } = reply else { anyhow::bail!("expected frame request without AU"); };
+            assert_eq!((after, limitation), (Some(at), record));
+            commands.send(Command::Stop).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            tokio::try_join!(run, read)
+        }).await??;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn encoder_exit_wakes_idle_ipc_and_preserves_the_worker_cause() -> Result<()> {

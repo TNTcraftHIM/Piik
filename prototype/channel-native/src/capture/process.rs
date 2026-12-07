@@ -32,6 +32,9 @@ struct State {
     restart: Option<HRESULT>,
     independent: bool,
     last_qpc: Option<i64>,
+    /// Which child this is, counting every one begun, and its record as of its last reply.
+    child: u64,
+    limitation: Option<super::adaptation::LimitationDurations>,
 }
 impl State {
     fn terminal_work(&self, stopped: bool) -> Option<Work> {
@@ -47,6 +50,8 @@ impl State {
         self.read_sent = false;
         self.frame = None;
         self.independent = false;
+        self.child += 1;
+        self.limitation = None;
         self.keyframe = true;
         self.restart = None;
     }
@@ -128,6 +133,17 @@ impl Shared {
 #[derive(Clone)]
 pub struct EncodingControl(Arc<Shared>);
 impl EncodingControl {
+    /// Reads what has held this encoding's picture down and which child counted it, while the
+    /// encoding lives.
+    pub(crate) fn limitation_reader(&self) -> impl Fn() -> Option<super::adaptation::LimitationReading> + Send + Sync {
+        let worker = Arc::downgrade(&self.0);
+        move || {
+            let worker = worker.upgrade()?;
+            if worker.stopped() { return None; }
+            let state = worker.state.lock().ok()?;
+            Some(super::adaptation::LimitationReading { encoder: state.child, durations: state.limitation? })
+        }
+    }
     pub fn is_stopped(&self) -> bool {
         self.0.stopped()
     }
@@ -475,9 +491,10 @@ async fn child(
         let result = async {
             loop {
                 match worker::read_json(&mut output).await? {
-                    Reply::NeedFrame { after } => {
+                    Reply::NeedFrame { after, limitation } => {
                         let mut s = reader_shared.state.lock().unwrap();
                         s.credit = Some(after);
+                        s.limitation = Some(limitation);
                         drop(s);
                         reader_shared.changed.notify_one();
                     }
@@ -684,6 +701,23 @@ mod tests {
             let qpc = clock.qpc + delta;
             assert_eq!(clock.presentation_qpc(clock.instant(qpc)), qpc);
         }
+    }
+    #[test]
+    fn a_child_that_replaces_another_is_read_as_another_encoder() {
+        let encoding = proxy();
+        let read = encoding.control().limitation_reader();
+        let record = super::super::adaptation::LimitationDurations { none: 0, bandwidth: 900, cpu: 0 };
+        let state = || encoding.shared.state.lock().unwrap();
+        state().begin_child();
+        state().limitation = Some(record);
+        let first = read().unwrap();
+        // The next child has no record until its first reply. One that has caught up is still its own.
+        state().begin_child();
+        assert_eq!(read(), None);
+        state().limitation = Some(record);
+        let next = read().unwrap();
+        assert_eq!((first.durations, next.durations), (record, record));
+        assert_ne!(first.encoder, next.encoder);
     }
     #[tokio::test]
     async fn child_replacement_retains_demand_clock_and_requires_a_fresh_independent_au() {

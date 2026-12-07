@@ -107,6 +107,11 @@ impl TransportBook {
             .is_some_and(|pending| pending.edge == *edge)
     }
 
+    pub(crate) fn pending_spare(&self, edge: &DiscoveryEdge) -> bool {
+        self.pending(edge)
+            && self.pairs.get(&edge.endpoints).is_some_and(|pair| pair.interest == Interest::Spare)
+    }
+
     pub(crate) fn pending_edges(&self) -> impl Iterator<Item = &DiscoveryEdge> {
         self.discovery.values().map(|pending| &pending.edge)
     }
@@ -368,6 +373,7 @@ impl TransportBook {
         &mut self,
         edge: &DiscoveryEdge,
         prefix: &BTreeSet<PairKey>,
+        interest: Interest,
         now: u64,
         changed: &mut BTreeSet<PairKey>,
     ) -> bool {
@@ -382,12 +388,12 @@ impl TransportBook {
             if self.has_pair(edge.endpoints) {
                 return false;
             }
-            self.insert_pair(edge.endpoints, Interest::Activity, Directions::default());
+            self.insert_pair(edge.endpoints, interest, Directions::default());
             self.start_discovery(edge);
             changed.insert(edge.endpoints);
         }
         if let Some(pair) = self.pairs.get_mut(&edge.endpoints) {
-            pair.interest = pair.interest.max(Interest::Activity);
+            pair.interest = pair.interest.max(interest);
         }
         self.retain_path(prefix);
         true
@@ -1350,7 +1356,7 @@ mod tests {
         interests.insert(ab.clone(),Interest::Activity);
         book.reconcile_with_standby([],[],&interests,&[],&Default::default(),&Default::default(),0);
         let ce = edge(3,5);
-        assert!(book.try_completion(&ce,&Default::default(),0,&mut changed));
+        assert!(book.try_completion(&ce,&Default::default(),Interest::Activity,0,&mut changed));
         book.grow_idle(&online,&identity,&mut changed);
         assert!(book.pending(&ce));
         assert_eq!(book.pairs[&ab.endpoints].id,ab_id);
