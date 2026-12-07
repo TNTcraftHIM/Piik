@@ -70,10 +70,10 @@ impl Repair {
 
 type Pair = (Uuid, Uuid);
 // A crossing is a missing pair from a reached forwarder to an unreached node.
-// Freshness first: confirmed, then pending, then never failed, then the oldest
-// failure. Among equals the shallowest offered parent, so that a pair worth
-// trying is also a short path. The endpoints only make the order total.
-type CrossingRank = (bool, bool, Option<u64>, usize, Pair);
+// Confirmed first, then an in-progress delivery spare, then other pending or fresh
+// candidates. A newly connected tail must not replace that spare with another
+// waiter's still-unproved direct leg. Depth and endpoints break the remaining ties.
+type CrossingRank = (bool, bool, bool, Option<u64>, usize, Pair);
 fn path_segments(
     prefix: &BTreeSet<Pair>,
     mut at: Uuid,
@@ -170,7 +170,7 @@ impl DiscoveryPlan {
             choices.sort_by_key(|entry| entry.0);
             for (_, edge, index, prefix, to) in choices {
                 let prefix = path_segments(&prefix, to, &tails[index]);
-                if book.try_completion(&edge, &prefix, now, changed) {
+                if book.try_completion(&edge, &prefix, Interest::Activity, now, changed) {
                     repair.trial = Some(edge);
                     repair.segments = prefix
                         .into_iter()
@@ -231,6 +231,7 @@ impl Discovery<'_> {
     fn rank(&self, edge: &DiscoveryEdge, depth: usize) -> CrossingRank {
         (
             !self.confirmed.contains(&edge.endpoints),
+            !self.transports.pending_spare(edge),
             !self.transports.pending(edge),
             self.transports.retry_after(edge),
             depth,
@@ -789,7 +790,7 @@ impl Channel {
             if self.transports.pending(&direct) && !self.transports.has_pair(missing.endpoints) {
                 let confirmed = self.transports.confirmed_pairs(&self.identity).collect();
                 if segments.is_subset(&confirmed) {
-                    self.transports.try_completion(&missing, &segments, now, &mut changed);
+                    self.transports.try_completion(&missing, &segments, Interest::Spare, now, &mut changed);
                 }
             }
         }
@@ -928,6 +929,85 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_confirmed_waiter_tail_keeps_a_live_delivery_spare() {
+        use crate::{access::RoomState, room::RoomRuntime, wire::{HostingMode, Kind, RoomAccess}};
+        let mut ch = Channel::new(String::new(), vec![]);
+        let mut peers = join(&mut ch.identity, ["host", "source", "reader", "viewer"]);
+        peers.sort();
+        let [host, source, reader, viewer] = peers;
+        let ep = ch.identity.endpoints();
+        let mut policy = RoomState::new("r".into(), "Room".into(), Default::default(),
+            ep[&host].member.user_id, RoomAccess::Public, false, None).unwrap();
+        policy.grants.extend(ep.values().map(|endpoint| endpoint.member.user_id));
+        let mut room = RoomRuntime::new(policy);
+        room.set_writer(host, HostingMode::Lightweight);
+        for id in peers { room.browse(ep[&id].member, id, true).unwrap(); }
+        for id in [source, reader, viewer] { room.set_voice(ep[&id].member, id, true, id != source, false).unwrap(); }
+        room.publish(ep[&source].member, source, Uuid::new_v4(), Kind::Voice, None, None, None).unwrap();
+        let row = |ch: &Channel, (a,b)| ch.transports.snapshot(a, |_| false, |_| false)
+            .into_iter().find(|p| p.peer_id == b).map(|p| p.id);
+        let supply = pair(source, host);
+        let edge = DiscoveryEdge::current(supply, &ch.identity).unwrap();
+        ch.transports.reconcile_with_standby([], [], &[(edge.clone(), Interest::Activity)].into(), &[],
+            &Default::default(), &Default::default(), 0);
+        let id = row(&ch, supply).unwrap();
+        ch.transports.connected(supply.0, edge.sockets.0, Some(edge.sockets.1), id);
+        ch.transports.connected(supply.1, edge.sockets.1, Some(edge.sockets.0), id);
+        room.reconcile_with_pairs(&ep, 0, &ch.transports.confirmed_pairs(&ch.identity).collect());
+        ch.remote.insert("r".into(), RemoteRoom::hosted_for_test(
+            crate::remote::Binding::for_test(Uuid::new_v4(), host, ch.identity.sessions[&host].connection.unwrap(), 1, 1),
+            room.projection(&ep, Uuid::nil())));
+        let turn = |ch: &mut Channel, room: &mut RoomRuntime, now| {
+            room.reconcile_with_pairs(&ep, now, &ch.transports.confirmed_pairs(&ch.identity).collect());
+            ch.remote.get_mut("r").unwrap().replace_projection(room.projection(&ep, Uuid::nil()));
+            ch.reconcile_transports(&ep, now);
+        };
+        turn(&mut ch, &mut room, 1);
+        let direct_reader = row(&ch, pair(source, reader)).unwrap();
+        let direct_viewer = row(&ch, pair(source, viewer)).unwrap();
+        let spare = pair(host, reader);
+        let spare_id = row(&ch, spare).expect("the established source prefix offers a spare");
+        let tail = pair(reader, viewer);
+        let tail_id = row(&ch, tail).expect("the two waiting participants have a normal pending pair");
+        let tail_edge = DiscoveryEdge::current(tail, &ch.identity).unwrap();
+        ch.transports.connected(tail.0, tail_edge.sockets.0, Some(tail_edge.sockets.1), tail_id);
+        ch.transports.connected(tail.1, tail_edge.sockets.1, Some(tail_edge.sockets.0), tail_id);
+        turn(&mut ch, &mut room, 2);
+        assert_eq!(row(&ch, spare), Some(spare_id), "a new confirmed tail must not replace the live spare with another unproved source leg");
+        assert_eq!(row(&ch, pair(source, reader)), Some(direct_reader));
+        assert_eq!(row(&ch, pair(source, viewer)), Some(direct_viewer));
+        assert!(ch.transports.pending(&DiscoveryEdge::current(spare, &ch.identity).unwrap()));
+
+        // A former spare has no special lease after failure, lost forwarding scope or demand.
+        let spare_edge = DiscoveryEdge::current(spare, &ch.identity).unwrap();
+        assert!(ch.transports.pending_spare(&spare_edge));
+        let mut failed = ch.clone();
+        failed.transports.retire(spare_id, &failed.identity, 3);
+        let mut failed_room = room.clone();
+        turn(&mut failed, &mut failed_room, 3);
+        assert!(!failed.transports.pending_spare(&spare_edge));
+        let mut revoked = ch.clone();
+        let mut revoked_room = room.clone();
+        revoked_room.set_relay_capacity(ep[&host].member, host, Some(0)).unwrap();
+        turn(&mut revoked, &mut revoked_room, 3);
+        assert!(!revoked.transports.pending_spare(&spare_edge));
+        let mut stopped = ch.clone();
+        let mut stopped_room = room.clone();
+        for id in [reader, viewer] { stopped_room.set_voice(ep[&id].member, id, false, true, false).unwrap(); }
+        turn(&mut stopped, &mut stopped_room, 3);
+        assert!(!stopped.transports.pending_spare(&spare_edge));
+
+        // A real completed delivery wins over the spare; preserving work is not pinning it.
+        let direct = pair(source, reader);
+        let edge = DiscoveryEdge::current(direct, &ch.identity).unwrap();
+        ch.transports.connected(direct.0, edge.sockets.0, Some(edge.sockets.1), direct_reader);
+        ch.transports.connected(direct.1, edge.sockets.1, Some(edge.sockets.0), direct_reader);
+        turn(&mut ch, &mut room, 3);
+        assert!(room.flows().any(|flow| flow.sender == source && flow.receiver == reader && flow.selected));
+        assert!(room.flows().any(|flow| flow.receiver == viewer && flow.selected));
+        assert!(room.projection(&ep, Uuid::nil()).delivery_frontiers.is_empty());
+    }
     fn join<const N: usize>(identity: &mut Identity, names: [&str; N]) -> [Uuid; N] {
         names.map(|name| {
             identity
