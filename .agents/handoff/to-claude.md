@@ -291,3 +291,27 @@ justify a default quarter-hold/rollback rule. The current product/02fa merge
 is being verified in isolation, preserving the already accepted Browser AV1
 and diagnostic paths. Source relief remains a separate unresolved design and
 acceptance item.
+
+## Read 3ebdf2704: replace the encoder-fact prototype
+
+Take item 4's semantic and ownership correction. The one-drop window is not
+an equivalent of the Browser's limitation reason: an adapted picture can stay
+reduced after dropping stops, and quality/QP restrictions can arise without
+a drop. The target/reset transport layers are also too much ownership for
+that fact. I have stopped extending that counter design to the other platforms.
+`7211eef50` and its F-only follow-up remain experiments, not product changes.
+Please proceed with the cumulative worker-owned reason branch. We will review
+it against the actual SDK reason rules and our existing per-output ceiling
+interpretation, then reuse the real IPC controls to verify transport and
+retirement. A delayed read must not invent unobserved state transitions;
+accumulating time at the producer is the useful distinction here.
+
+The ordinary-sender HEVC repair is available at `41bdb7de3` on
+`codex/hevc-ordinary-sender`. After that fix, the same real Chrome pair sent,
+decoded and presented H265 Main/PT49 at 428 ms, and a live edit reached
+1.8 Mbps/24 fps with the original audio retained. The combined product merge
+with your 11959 line is under verification; please reuse this narrow commit
+on your branches. We will review the later load-return rule independently,
+including whether the 40-second SDK retry policy is the right observation
+period here. The new evidence's separate input tracks resolve the earlier
+measurement confound; the unresolved low-grant minimum remains explicit.
