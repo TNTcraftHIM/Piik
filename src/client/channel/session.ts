@@ -977,7 +977,6 @@ export class ChannelSession {
   private applyForwarding(sessionId: string, state: ChannelSnapshot, userId: string | undefined): void {
     const limit = this.view.forwardingLimit;
     const budget = this.forwardingBudget;
-    budget?.set_local_screen_peers(JSON.stringify([...this.localNativeEndpoints]));
     const result = userId && budget
       ? JSON.parse(budget.apply(limit < 0 ? undefined : limit, sessionId, userId, JSON.stringify(state),
         this.view.connection === "connected")) as {
@@ -1012,22 +1011,23 @@ export class ChannelSession {
     const controller = new AbortController();
     this.screenCopyRead = { pending, controller };
     const signal = controller.signal;
+    const localOutputs = new Set(this.roomSnapshot?.linkedOutputs?.localMedia);
     const read = async (): Promise<SenderRates | null> => {
-      await this.media.senderRates(this.localNativeEndpoints, signal);
+      await this.media.senderRates(localOutputs, signal);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await waitForConnectionOperation(signal, () => new Promise<void>(resolve => {
           timer = setTimeout(resolve, RTC_STATS_SAMPLE_MS);
         }));
       } finally { clearTimeout(timer); }
-      return this.media.senderRates(this.localNativeEndpoints, signal);
+      return this.media.senderRates(localOutputs, signal);
     };
     void read().catch(() => null).then(rates => {
       const state = this.roomSnapshot, userId = this.view.self?.id;
       if (signal.aborted || this.forwardingBudget !== budget || this.view.sessionId !== sessionId
         || this.view.connection !== "connected" || !state || !userId) return;
       this.screenCopyRead = undefined;
-      const target = state.pairs.find(pair => pair.id === pending.pairId && !this.localNativeEndpoints.has(pair.peerId));
+      const target = state.pairs.find(pair => pair.id === pending.pairId);
       const request = target?.outgoing.find(flow => flow.id === pending.flowId && flow.publicationId === pending.publicationId);
       if (!target || !request) return;
       const activePairs = rates ? state.pairs.filter(pair => {

@@ -862,11 +862,12 @@ export class ChannelMedia {
     return levels;
   }
 
-  async senderRates(localAppEndpoints: ReadonlySet<string>, signal?: AbortSignal): Promise<SenderRates | null> {
+  async senderRates(localOutputs: ReadonlySet<string>, signal?: AbortSignal): Promise<SenderRates | null> {
+    const isInternal = (plan: ChannelPair) => plan.outgoing.length > 0 && plan.outgoing.every(flow => localOutputs.has(flow.id));
     const externalPeers = [...this.peerRuntimes()].filter(({ plan, transport }) =>
-      !localAppEndpoints.has(plan.peerId) && transport.pc.connectionState === "connected");
+      !isInternal(plan) && transport.pc.connectionState === "connected");
     const screenIds = new Set(this.publications.filter(publication => publication.kind === "screen").map(publication => publication.id));
-    const senders = ({ plan, transport }: Peer) => new Map(plan.outgoing.filter(flow => !flow.presentation && screenIds.has(flow.publicationId)).flatMap(flow => {
+    const senders = ({ plan, transport }: Peer) => new Map(plan.outgoing.filter(flow => !flow.presentation && !localOutputs.has(flow.id) && screenIds.has(flow.publicationId)).flatMap(flow => {
       const leases = transport.outgoingRateSenders(flow.id);
       return leases.length ? [[flow.id, leases] as const] : [];
     }));
@@ -879,7 +880,7 @@ export class ChannelMedia {
     const next = new Map<ChannelTransport, SenderRateSample>();
     const rates: SenderRates = { paths: {}, outputs: {}, copyCosts: {}, sentOutputs: [] };
     for (const plan of this.plans) {
-      if (localAppEndpoints.has(plan.peerId)) continue;
+      if (isInternal(plan)) continue;
       rates.paths[plan.id] = {};
       const peer = this.peers.get(plan.id);
       if (!peer || peer.transport.pc.connectionState !== "connected") continue;

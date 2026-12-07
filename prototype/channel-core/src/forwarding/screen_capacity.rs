@@ -40,6 +40,9 @@ impl SenderRates {
         {
             return None;
         }
+        if snapshot.linked_outputs.local_media.contains(&pending.flow_id) {
+            return None;
+        }
         let path = self.paths.get(&reference_pair)?;
         let sent = path.sent_bps?;
         if sent == 0
@@ -48,7 +51,9 @@ impl SenderRates {
                     && pair
                         .outgoing
                         .iter()
-                        .any(|flow| !flow.presentation && self.sent_outputs.contains(&flow.id))
+                        .any(|flow| !flow.presentation
+                            && !snapshot.linked_outputs.local_media.contains(&flow.id)
+                            && self.sent_outputs.contains(&flow.id))
             })
         {
             return None;
@@ -77,7 +82,8 @@ impl SenderRates {
         let measured = |pair: &PairInfo| {
             pair.outgoing
                 .iter()
-                .filter(|flow| flow.publication_id == publication_id && !flow.presentation)
+                .filter(|flow| flow.publication_id == publication_id && !flow.presentation
+                    && !snapshot.linked_outputs.local_media.contains(&flow.id))
                 .filter_map(|flow| self.outputs.get(&flow.id).copied())
                 .filter(|bps| *bps > 0)
                 .max()

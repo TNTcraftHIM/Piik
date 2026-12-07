@@ -482,11 +482,6 @@ impl ForwardingBudget {
         encode(&rates.screen_copy_fits(&parse(snapshot)?, parse(pending)?, reference_pair))
     }
 
-    pub fn set_local_screen_peers(&mut self, peers: &str) -> Result<(), JsValue> {
-        self.0.set_local_screen_peers(parse(peers)?);
-        Ok(())
-    }
-
     pub fn resolve_screen_copy(&mut self, pending: &str, fits: bool) -> Result<bool, JsValue> {
         Ok(self.0.resolve_screen_copy(parse(pending)?, fits))
     }

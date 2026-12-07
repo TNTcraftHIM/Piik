@@ -23,6 +23,15 @@ pub struct HostedRoom {
     _file_owner: File,
 }
 
+/// tempfile appends the path it could not create and does not expose the OS error it wraps:
+/// the cause goes on without that path, which holds the account's name.
+pub(crate) fn without_temp_path(error: io::Error) -> io::Error {
+    match error.to_string().rsplit_once(" at path \"") {
+        Some((cause, _)) => io::Error::new(error.kind(), cause.to_owned()),
+        None => error,
+    }
+}
+
 pub(crate) fn storage_error(error: Box<dyn std::error::Error + Send + Sync>) -> anyhow::Error {
     // Preserve the data-error type across the boxed Core/anyhow boundary.
     match error.downcast::<StorageDataError>() {
@@ -155,14 +164,7 @@ impl HostedRoom {
             )
             .rand_bytes(0)
             .tempdir_in(&parent)
-            .map_err(|error| {
-                // tempfile adds this known path but does not expose its wrapped OS error.
-                let message = error.to_string();
-                match message.strip_suffix(&format!(" at path {scratch:?}")) {
-                    Some(message) => io::Error::new(error.kind(), message.to_owned()),
-                    None => error,
-                }
-            })
+            .map_err(without_temp_path)
             .context("create room installation directory")?;
         let staged = tempfile::TempPath::try_from_path(staging.path().join("room.sqlite"))?;
         drop(initialize(&staged).map_err(storage_error)?);
@@ -332,6 +334,17 @@ fn lock(path: &Path) -> Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_temporary_directory_that_cannot_be_made_reports_its_cause_without_the_path() {
+        let missing = tempfile::tempdir().unwrap().path().join("gone");
+        let made = || tempfile::Builder::new().prefix("piik-backup-").tempdir_in(&missing);
+        assert!(made().unwrap_err().to_string().contains(" at path "));
+        let error = made().map_err(without_temp_path).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let record = piik_channel_core::storage::storage_error_details(&error).to_string();
+        assert!(!record.contains("piik-backup-") && !record.contains("gone"), "{record}");
+    }
 
     #[test]
     fn interrupted_initialization_keeps_the_room_path_available_for_retry() -> Result<()> {

@@ -194,6 +194,15 @@ the App carries that Browser's own sending or final reception, the linked
 leg uses no contribution slot and remains available at Off (0).
 Forwarding for other participants still uses the applicable contribution limit.
 
+While linked, the App owns the participant's saved contribution setting. The
+Browser keeps its standalone preference unchanged and uses it again after
+unlinking. One positive limit must cover the linked participants' combined
+external assignments; applying it independently in each runtime does not provide
+that bound. This setting and aggregate-accounting transition remains in
+[TODO](../todo.md#active-work). The installed companion owning a shared setting
+follows [1Password's integration model](https://support.1password.com/unlock-auto-lock/);
+it does not prescribe Piik's allocation algorithm.
+
 The accepted room default is Auto: use current eligible downstream demand.
 A manager may set a positive manual count. Zero remains invalid for the room.
 This default limits participant senders; the site's forwarding service does

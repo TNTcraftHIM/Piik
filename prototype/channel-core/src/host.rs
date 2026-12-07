@@ -587,8 +587,9 @@ impl RoomProjection {
             return true;
         }
         let waiting = self.requested_pairs(policy, service);
+        let relays = self.frontier_relays();
         !self.delivery_frontiers.iter().any(|f| {
-            let ordinary = |id: &Uuid| self.relay_session_ids.contains(id);
+            let ordinary = |id: &Uuid| relays.contains(id);
             f.before.get(&f.source) != Some(&f.source) || f.before.len()+f.after.len() > sessions
                 || !f.after.windows(2).all(|w| w[0]<w[1])
                 || f.before.iter().any(|(id,parent)| (*id != f.source && !ordinary(id)) || !f.before.contains_key(parent))
@@ -637,7 +638,9 @@ impl RoomProjection {
                         !selected.contains(&(*id, receiver)), &mut request);
                 } else {
                     let upstream_receiver = view.screen_helper(*id, publication.kind).unwrap_or(receiver);
-                    policy.media(publication.kind).path(service).request(publication.session_id, upstream_receiver, Default::default(),
+                    let receivers = BTreeSet::from([receiver]);
+                    let scope = crate::routes::ActivityScope::new(&helpers, &receivers);
+                    policy.media(publication.kind).path(service).request(publication.session_id, upstream_receiver, scope,
                         !selected.contains(&(*id, upstream_receiver)), &mut request);
                     // Screen presentation remains a separate local display rule.
                     request(upstream_receiver, receiver, PairDemand::direct(!selected.contains(&(*id, receiver))));
@@ -668,6 +671,70 @@ impl RoomProjection {
                 && self.views.get(helper).is_some_and(|helper| helper.reads()))
                 .map(|helper| (session, helper))
         }).collect()
+    }
+
+    pub(crate) fn frontier_relays(&self) -> BTreeSet<Uuid> {
+        self.relay_session_ids.iter().copied()
+            .chain(self.local_helpers().into_iter().flat_map(|(page, app)| [page, app]))
+            .collect()
+    }
+
+    pub(crate) fn collect_linked_outputs(
+        &self,
+        sender: Uuid,
+        identity: &crate::identity::Identity,
+        result: &mut crate::wire::LinkedOutputs,
+    ) {
+        use crate::routes::{ActivityScope, OutputClass};
+        let Some(view) = self.views.get(&sender).filter(|view| view.reads()) else { return; };
+        let helpers = self.local_helpers();
+        if helpers.is_empty() { return; }
+
+        for flow in self.flows.iter().filter(|flow| flow.sender == sender) {
+            let Some(p) = self.publications.iter().find(|p| p.id == flow.publication_id) else { continue; };
+            let consumers = self.views.get(&flow.receiver).filter(|view| {
+                view.reads() && view.subscriptions.contains(&p.id)
+            }).map(|_| flow.receiver).into_iter().collect();
+            let scope = ActivityScope::new(&helpers, &consumers);
+            let input = self.flows.iter().find(|input| Some(input.id) == flow.input_flow_id).map(|input| input.sender);
+            match scope.output(p.session_id, sender, flow.receiver, input, false) {
+                OutputClass::Internal => { result.local_media.insert(flow.id); }
+                OutputClass::Origin if sender != p.session_id => { result.source_media.insert(flow.id); }
+                _ => {}
+            }
+        }
+        for file in &view.files {
+            let Some(source_id) = file.source_id else { continue; };
+            let source_contributes = identity.sessions.get(&source_id).is_none_or(|source| source.user_id != file.author_id);
+            let target = crate::wire::ByteBranchTarget::File {
+                message_seq: file.message_seq, attachment_id: file.attachment.id, source_id,
+            };
+            let receivers = file.downstream.iter().copied().filter(|peer| {
+                self.views.get(peer).is_some_and(|view| view.reads() && view.files.iter().any(|candidate| {
+                    candidate.receiving && candidate.source_id == Some(source_id) && candidate.upstream == Some(sender)
+                        && candidate.message_seq == file.message_seq && candidate.attachment.id == file.attachment.id
+                }))
+            }).collect();
+            let scope = ActivityScope::new(&helpers, &receivers);
+            result.bytes.extend(file.downstream.iter().copied().filter(|&peer| {
+                (source_contributes || sender != source_id)
+                    && scope.output(source_id, sender, peer, file.upstream, source_contributes) != OutputClass::Contribution
+            }).map(|peer| (file.room_id.clone(), target.clone(), peer)));
+        }
+        for plan in &view.watch_bytes {
+            let target = crate::wire::ByteBranchTarget::Watch { activity_id: plan.activity_id, source: plan.source.clone() };
+            let receivers = plan.downstream.iter().copied().filter(|peer| {
+                self.views.get(peer).is_some_and(|view| view.reads() && view.watch_bytes.iter().any(|candidate| {
+                    candidate.receiving && candidate.source == plan.source && candidate.upstream == Some(sender)
+                        && candidate.activity_id == plan.activity_id
+                }))
+            }).collect();
+            let scope = ActivityScope::new(&helpers, &receivers);
+            let source = plan.source.session_id;
+            result.bytes.extend(plan.downstream.iter().copied().filter(|&peer| {
+                sender != source && scope.output(source, sender, peer, plan.upstream, false) != OutputClass::Contribution
+            }).map(|peer| (plan.room_id.clone(), target.clone(), peer)));
+        }
     }
 
     fn file_activity(&self) -> Vec<crate::wire::FileActivity> {

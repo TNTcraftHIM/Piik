@@ -1,7 +1,7 @@
 use base64ct::{Base64, Encoding};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 use crate::{ProductVersion, PRODUCT_VERSION};
@@ -1391,9 +1391,30 @@ pub struct ChannelInfo {
     pub rooms: Vec<Room>,
 }
 
+/// Accounting for this recipient's assigned outputs between approved linked endpoints
+/// and the outward copies of its linked source. The flow and byte plans own delivery.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedOutputs {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub local_media: BTreeSet<Uuid>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub source_media: BTreeSet<Uuid>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub bytes: BTreeSet<(String, ByteBranchTarget, Uuid)>,
+}
+
+impl LinkedOutputs {
+    fn is_empty(&self) -> bool {
+        self.local_media.is_empty() && self.source_media.is_empty() && self.bytes.is_empty()
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "LinkedOutputs::is_empty")]
+    pub linked_outputs: LinkedOutputs,
     pub watch_activities: Vec<WatchActivity>,
     pub watch_subscriptions: Vec<WatchSubscription>,
     pub watch_bytes: Vec<WatchBytePlan>,

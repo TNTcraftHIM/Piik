@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use support::RoomNetwork;
 use uuid::Uuid;
-const N: usize = 5;
+const N: usize = 8;
 fn command(net: &mut RoomNetwork, s: Uuid, v: Value) {
     let kind = v["type"].as_str().unwrap().to_owned();
     let out = net.command(s, v);
@@ -40,6 +40,8 @@ struct Net {
     room: String,
     seen: BTreeSet<Uuid>,
     direct: bool,
+    reverse: bool,
+    mixed: bool,
     observed: BTreeSet<(usize, usize)>,
 }
 impl Net {
@@ -51,7 +53,10 @@ impl Net {
         let (b, cb) = join(&mut net, sockets[3], None, false);
         let (nb, _) = join(&mut net, sockets[2], Some(&cb), false);
         let (s, _) = join(&mut net, sockets[4], None, true);
-        let sessions = [a, na, nb, b, s];
+        let (x, _) = join(&mut net, sockets[5], None, false);
+        let (y, _) = join(&mut net, sockets[6], None, false);
+        let (unlinked, _) = join(&mut net, sockets[7], Some(&cb), false);
+        let sessions = [a, na, nb, b, s, x, y, unlinked];
         let room = net.create(sockets[0], RoomAccess::Public, false);
         for (i, j) in [(0, 1), (3, 2)] {
             command(
@@ -67,6 +72,8 @@ impl Net {
             room,
             seen: BTreeSet::new(),
             direct: false,
+            reverse: false,
+            mixed: false,
             observed: BTreeSet::new(),
         }
     }
@@ -99,7 +106,11 @@ impl Net {
             let b = self.sessions.iter().position(|s| *s == peer).unwrap();
             let edge = (a.min(b), a.max(b));
             self.observed.insert(edge);
-            if (if self.direct {
+            if (if self.reverse {
+                [(0, 1), (0, 4), (2, 4), (2, 3)].contains(&edge)
+            } else if self.mixed {
+                [(0, 1), (1, 2), (2, 3), (2, 5), (2, 6), (1, 7)].contains(&edge)
+            } else if self.direct {
                 // This control makes the Apps' service legs unavailable, so a
                 // retained working helper route cannot mask Browser independence.
                 [(0, 1), (1, 2), (2, 3), (0, 4), (3, 4)].contains(&edge)
@@ -175,12 +186,12 @@ impl Net {
         );
         a.id
     }
-    fn watch(&mut self) -> Uuid {
+    fn watch(&mut self, source: usize) -> Uuid {
         let id = Uuid::new_v4();
         command(
             &mut self.net,
             self.sockets[0],
-            json!({"type":"start_watch","roomId":self.room,"id":id,"source":{"kind":"media","url":"https://example.com/generated.mp4"},"playback":{"timeline":"media","position":0,"paused":false,"rate":1,"anchorTime":100},"byteSource":{"sessionId":self.sessions[0],"resourceId":Uuid::new_v4(),"format":"file"}}),
+            json!({"type":"start_watch","roomId":self.room,"id":id,"source":{"kind":"media","url":"https://example.com/generated.mp4"},"playback":{"timeline":"media","position":0,"paused":false,"rate":1,"anchorTime":100},"byteSource":{"sessionId":self.sessions[source],"resourceId":Uuid::new_v4(),"format":"file"}}),
         );
         command(
             &mut self.net,
@@ -264,7 +275,7 @@ impl Net {
         r.sort();
         r
     }
-    fn budget(&self, node: usize, kind: &str, id: Uuid) -> Value {
+    fn budget(&self, node: usize, kind: &str, id: Uuid, limit: u32) -> (BTreeSet<Uuid>, Vec<piik_channel_core::wire::Command>) {
         let mut snapshot = self.net.state(self.sockets[node]).clone();
         let own = snapshot
             .sessions
@@ -272,30 +283,25 @@ impl Net {
             .find(|s| s.id == self.sessions[node])
             .unwrap()
             .user_id;
-        let commands = ForwardingBudget::default().apply(Some(0), own, &mut snapshot);
-        let retained = if kind == "voice" || kind == "screen" {
-            snapshot
-                .pairs
-                .iter()
-                .flat_map(|p| &p.outgoing)
-                .filter(|f| f.publication_id == id)
-                .count()
+        let mut budget = ForwardingBudget::default();
+        let commands = budget.apply(Some(limit), own, &mut snapshot);
+        let mut retained = self.net.state(self.sockets[node]).clone();
+        budget.apply_retained(Some(limit), own, &mut retained);
+        assert_eq!(json!(retained.pairs), json!(snapshot.pairs));
+        assert!(retained.files == snapshot.files);
+        assert_eq!(retained.watch_bytes, snapshot.watch_bytes);
+        let retained = if kind == "voice" || kind.ends_with("screen") {
+            snapshot.pairs.iter().filter(|pair| {
+                pair.outgoing.iter().any(|flow| flow.publication_id == id)
+            }).map(|pair| pair.peer_id).collect()
         } else if kind == "file" {
-            snapshot
-                .files
-                .iter()
-                .filter(|p| p.attachment.id == id)
-                .map(|p| p.downstream.len())
-                .sum()
+            snapshot.files.iter().filter(|plan| plan.attachment.id == id)
+                .flat_map(|plan| plan.downstream.iter().copied()).collect()
         } else {
-            snapshot
-                .watch_bytes
-                .iter()
-                .filter(|p| p.activity_id == id)
-                .map(|p| p.downstream.len())
-                .sum()
+            snapshot.watch_bytes.iter().filter(|plan| plan.activity_id == id)
+                .flat_map(|plan| plan.downstream.iter().copied()).collect()
         };
-        json!({"app":node,"retainedOutputs":retained,"commands":commands})
+        (retained, commands)
     }
 }
 
@@ -306,7 +312,8 @@ impl Net {
             "browser-screen" => self.screen(0),
             "voice" => self.voice(),
             "file" => self.file(),
-            "watch" => self.watch(),
+            "watch" => self.watch(0),
+            "native-watch" => self.watch(1),
             _ => panic!("unknown fixture activity"),
         }
     }
@@ -327,8 +334,23 @@ impl Net {
             id,
         )
     }
+    fn set_limit(&mut self, endpoint: usize, capacity: u32) {
+        command(&mut self.net, self.sockets[endpoint],
+            json!({"type":"relay_capacity","roomId":self.room,"capacity":capacity}));
+    }
+
+    fn receive(&mut self, kind: &str, id: Uuid, endpoint: usize) {
+        let intent = match kind {
+            "file" => json!({"type":"file_receive","roomId":self.room,"messageSeq":1,"attachmentId":id,"enabled":true}),
+            "voice" => json!({"type":"voice","roomId":self.room,"joined":true,"muted":true,"deafened":false}),
+            kind if kind.ends_with("screen") => json!({"type":"subscribe","publicationId":id,"enabled":true}),
+            _ => json!({"type":"join_watch","roomId":self.room,"id":id,"mode":"peer"}),
+        };
+        command(&mut self.net, self.sockets[endpoint], intent);
+    }
+
     fn assert_required_path(&self, kind: &str, id: Uuid) {
-        let want = if kind == "native-screen" {
+        let want = if kind.starts_with("native-") {
             vec![(1, 4), (2, 3), (4, 2)]
         } else {
             vec![(0, 1), (1, 4), (2, 3), (4, 2)]
@@ -362,7 +384,7 @@ impl Net {
 
 #[test]
 fn required_business_uses_approved_local_carriage_at_both_ends() {
-    for kind in ["native-screen", "browser-screen", "voice", "file", "watch"] {
+    for kind in ["native-screen", "browser-screen", "voice", "file", "watch", "native-watch"] {
         let mut n = Net::new();
         n.policy(TransitMode::Required);
         let id = n.start(kind);
@@ -412,30 +434,51 @@ fn required_business_uses_approved_local_carriage_at_both_ends() {
 }
 
 #[test]
-fn required_local_carriage_preserves_direct_browsers_and_current_zero_limits() {
-    for kind in ["voice", "file", "watch"] {
-        for endpoint in [1, 2] {
-            let mut n = Net::new();
-            n.policy(TransitMode::Required);
-            let id = n.start(kind);
-            n.settle_activity(kind, id);
-            n.assert_required_path(kind, id);
-            assert_eq!(
-                n.budget(endpoint, kind, id)["retainedOutputs"],
-                0,
-                "runtime zero is a separate unchanged decision"
-            );
-            command(
-                &mut n.net,
-                n.sockets[endpoint],
-                json!({"type":"relay_capacity","roomId":n.room,"capacity":0}),
-            );
-            n.settle_activity(kind, id);
-            assert!(
-                !n.activity_edges(kind, id).iter().any(|(_, to)| *to == 3),
-                "room zero is unchanged: {kind} endpoint {endpoint}"
-            );
+fn required_local_carriage_is_available_with_personal_zero_on_both_helpers() {
+    for kind in ["native-screen", "browser-screen", "voice", "file", "watch", "native-watch"] {
+        let mut n = Net::new();
+        n.policy(TransitMode::Required);
+        for helper in [1, 2] {
+            n.set_limit(helper, 0);
         }
+        let id = n.start(kind);
+        n.settle_activity(kind, id);
+        n.assert_required_path(kind, id);
+        for (helper, target) in [(1, 4), (2, 3)] {
+            let (outputs, refusals) = n.budget(helper, kind, id, 0);
+            assert_eq!(outputs, [n.sessions[target]].into(), "{kind}: {helper}");
+            assert!(refusals.is_empty(), "{kind}: {helper}: {}", json!(refusals));
+        }
+    }
+}
+
+#[test]
+fn an_approved_page_can_carry_its_native_source_at_zero() {
+    for kind in ["native-screen", "native-watch"] {
+        let mut n = Net::new();
+        n.reverse = true;
+        n.policy(TransitMode::Required);
+        n.set_limit(0, 0);
+        n.set_limit(2, 0);
+        let id = n.start(kind);
+        if kind == "native-screen" {
+            // This Browser both displays its partner's source and originates a WAN copy.
+            n.receive(kind, id, 0);
+        }
+        n.settle_activity(kind, id);
+        assert_eq!(n.activity_edges(kind, id), vec![(0, 4), (1, 0), (2, 3), (4, 2)], "{kind}");
+        let (outputs, refusals) = n.budget(0, kind, id, 0);
+        assert_eq!(outputs, [n.sessions[4]].into(), "{kind}");
+        assert!(refusals.is_empty(), "{kind}: {}", json!(refusals));
+        command(&mut n.net, n.sockets[0], json!({"type":"set_helper","helperSessionId":null}));
+        n.settle_activity(kind, id);
+        assert!(n.activity_edges(kind, id).is_empty(), "{kind}");
+    }
+}
+
+#[test]
+fn required_carriage_does_not_depend_on_a_linked_app() {
+    for kind in ["browser-screen", "voice", "file", "watch"] {
         let mut n = Net::new();
         n.direct = true;
         n.policy(TransitMode::Required);
@@ -447,6 +490,71 @@ fn required_local_carriage_preserves_direct_browsers_and_current_zero_limits() {
             "a usable Browser does not depend on the App: {kind}"
         );
     }
+}
+
+#[test]
+fn linked_final_delivery_does_not_use_a_slot_or_exempt_other_outputs() {
+    for kind in ["native-screen", "browser-screen", "voice", "file", "watch", "native-watch"] {
+        let mut n = Net::new();
+        n.mixed = true;
+        let id = n.start(kind);
+        for endpoint in [5, 6, 7] {
+            n.receive(kind, id, endpoint);
+        }
+        n.settle_activity(kind, id);
+        let raw = n.activity_edges(kind, id);
+        assert!(raw.contains(&(1, 7)), "{kind}: {raw:?}");
+        assert!([3, 5, 6].iter().all(|peer| raw.contains(&(2, *peer))), "{kind}: {raw:?}");
+
+        for (limit, want_refused) in [(0, 2), (1, 1)] {
+            let (outputs, refusals) = n.budget(2, kind, id, limit);
+            assert!(outputs.contains(&n.sessions[3]), "{kind}: limit {limit}");
+            assert_eq!(outputs.len(), 1 + limit as usize, "{kind}: limit {limit}");
+            assert_eq!(refusals.len(), want_refused, "{kind}: limit {limit}: {}", json!(refusals));
+        }
+        for limit in [1, 0] {
+            n.set_limit(2, limit);
+            n.settle_activity(kind, id);
+            let edges = n.activity_edges(kind, id);
+            assert!(edges.contains(&(2, 3)) && edges.contains(&(1, 7)), "{kind}: {edges:?}");
+            assert_eq!(edges.iter().filter(|&&(sender, _)| sender == 2).count(), 1 + limit as usize,
+                "{kind}: limit {limit}: {edges:?}");
+        }
+        command(&mut n.net, n.sockets[3], json!({"type":"set_helper","helperSessionId":null}));
+        n.settle_activity(kind, id);
+        let edges = n.activity_edges(kind, id);
+        assert!(edges.contains(&(1, 7)) && !edges.iter().any(|&(_, to)| to == 3), "{kind}: {edges:?}");
+    }
+}
+
+#[test]
+fn a_cached_copy_is_free_only_to_its_linked_recipient() {
+    let mut n = Net::new();
+    n.mixed = true;
+    let id = n.file();
+    n.settle();
+    let sha = piik_channel_core::attachment::sha256_hex(b"abc");
+    for (endpoint, available) in [(2, true), (0, false)] {
+        command(&mut n.net, n.sockets[endpoint],
+            json!({"type":"file_offer","roomId":n.room,"messageSeq":1,"attachmentId":id,"sha256":sha,"available":available}));
+    }
+    for endpoint in [5, 6] {
+        n.receive("file", id, endpoint);
+    }
+    n.settle();
+    assert_eq!(n.activity_edges("file", id), vec![(2, 3), (2, 5), (2, 6)]);
+    for limit in [1, 0] {
+        let (outputs, refusals) = n.budget(2, "file", id, limit);
+        assert_eq!(outputs.len(), limit as usize + 1);
+        assert!(outputs.contains(&n.sessions[3]));
+        assert_eq!(refusals.len(), 2 - limit as usize);
+    }
+    n.set_limit(2, 0);
+    n.settle();
+    assert_eq!(n.activity_edges("file", id), vec![(2, 3)]);
+    command(&mut n.net, n.sockets[3], json!({"type":"set_helper","helperSessionId":null}));
+    n.settle();
+    assert!(n.activity_edges("file", id).is_empty());
 }
 
 #[test]
@@ -534,7 +642,7 @@ fn required_local_source_survives_domain_pruning_without_a_service() {
                 id
             }
             "watch" => {
-                let id = n.watch();
+                let id = n.watch(0);
                 command(&mut n.net, n.sockets[1], json!({"type":"join_watch","roomId":n.room,"id":id,"mode":"peer"}));
                 id
             }

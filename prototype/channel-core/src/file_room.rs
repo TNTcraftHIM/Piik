@@ -2,10 +2,10 @@
 use crate::{
     attachment::AttachmentDescriptor,
     identity::Endpoint,
-    routes::{ByteTree, RelayLimits},
+    routes::{ActivityScope, ByteTree, RelayLimits},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{borrow::Cow, collections::{BTreeMap, BTreeSet}};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
@@ -37,12 +37,20 @@ struct File {
     bytes: ByteTree,
 }
 impl File {
-    fn source_limit(&self, session: Uuid, endpoint: &Endpoint, limits: &RelayLimits) -> Option<usize> {
-        if endpoint.member.user_id == self.author_id {
-            limits.default
-        } else {
-            limits.relay_limit(session)
+    fn source_contributes(&self, endpoint: &Endpoint) -> bool {
+        self.author_id != endpoint.member.user_id
+    }
+
+    fn source_receivers(&self, source: Uuid, endpoint: &Endpoint, limits: &RelayLimits,
+        helpers: &BTreeMap<Uuid, Uuid>) -> Option<Cow<'_, BTreeSet<Uuid>>> {
+        if self.source_contributes(endpoint) && limits.relay_limit(source) == Some(0) {
+            let scope = ActivityScope::new(helpers, &self.receivers);
+            let local: BTreeSet<_> = self.receivers.iter().copied().filter(|&receiver| {
+                receiver == source || scope.final_delivery(source, receiver)
+            }).collect();
+            return (!local.is_empty()).then_some(Cow::Owned(local));
         }
+        Some(Cow::Borrowed(&self.receivers))
     }
 }
 #[derive(Clone, Default)]
@@ -50,9 +58,15 @@ pub(crate) struct FileRoom {
     files: BTreeMap<(u64, Uuid), File>,
 }
 impl FileRoom {
-    pub fn available(&self, key: &(u64, Uuid), endpoints: &BTreeMap<Uuid, Endpoint>, limits: &RelayLimits) -> bool {
-        self.files.get(key).is_some_and(|file| file.holders.iter().any(|id| {
-            endpoints.get(id).is_some_and(|endpoint| endpoint.connected && file.source_limit(*id, endpoint, limits) != Some(0))
+    pub fn available(&self, key: &(u64, Uuid), receiver: Uuid, endpoints: &BTreeMap<Uuid, Endpoint>,
+        limits: &RelayLimits, helpers: &BTreeMap<Uuid, Uuid>) -> bool {
+        let receivers = [receiver].into();
+        let scope = ActivityScope::new(helpers, &receivers);
+        self.files.get(key).is_some_and(|file| file.holders.iter().copied().any(|source| {
+            endpoints.get(&source).is_some_and(|endpoint| {
+                let class = scope.output(source, source, receiver, None, file.source_contributes(endpoint));
+                endpoint.connected && (source == receiver || limits.output_limit(class, source) != Some(0))
+            })
         }))
     }
 
@@ -183,15 +197,12 @@ impl FileRoom {
                 let Some(endpoint) = endpoints.get(&source) else {
                     continue;
                 };
-                let limit = file.source_limit(source, endpoint, limits);
-                if limit == Some(0) {
-                    continue;
-                }
-                let mut grants = limits.clone().for_activity(helpers, &file.receivers);
-                grants.source_direct_limit = limit;
-                let parents = file
-                    .bytes
-                    .branches(source, &file.receivers, neighbors, relays, &grants);
+                let Some(receivers) = file.source_receivers(source, endpoint, limits, helpers) else { continue; };
+                let mut grants = limits.clone().for_activity(helpers, &receivers);
+                grants.source_contributes = file.source_contributes(endpoint);
+                let direct_only = BTreeSet::new();
+                let relays = if matches!(receivers, Cow::Owned(_)) { &direct_only } else { relays };
+                let parents = file.bytes.branches(source, &receivers, neighbors, relays, &grants);
                 if parents.is_empty() && !endpoint.connected {
                     continue;
                 }
@@ -216,18 +227,19 @@ impl FileRoom {
         neighbors: &BTreeMap<Uuid, BTreeSet<Uuid>>,
         relays: &BTreeSet<Uuid>,
         limits: &RelayLimits,
+        helpers: &BTreeMap<Uuid, Uuid>,
         unavailable: &BTreeSet<(Uuid, Uuid)>,
         frontiers: &mut Vec<crate::host::DeliveryFrontier>,
     ) {
         for file in self.files.values() {
-            let Some((source, endpoint)) = file.bytes.source().and_then(|s| Some((s, endpoints.get(&s)?)))
-            else {
-                continue;
-            };
-            let mut limits = limits.clone();
-            limits.source_direct_limit = file.source_limit(source, endpoint, &limits);
-            file.bytes
-                .collect_frontiers(&file.receivers, unavailable, neighbors, relays, &limits, frontiers);
+            let Some(source) = file.bytes.source() else { continue; };
+            let Some(endpoint) = endpoints.get(&source) else { continue; };
+            let Some(receivers) = file.source_receivers(source, endpoint, limits, helpers) else { continue; };
+            if matches!(receivers, Cow::Borrowed(_)) {
+                let mut limits = limits.clone().for_activity(helpers, &receivers);
+                limits.source_contributes = file.source_contributes(endpoint);
+                file.bytes.collect_frontiers(&receivers, unavailable, neighbors, relays, &limits, frontiers);
+            }
         }
     }
     pub fn plans(&self, room_id: &str, session: Uuid) -> Vec<FilePlan> {

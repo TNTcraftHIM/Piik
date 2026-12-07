@@ -2,13 +2,18 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
 
-/// The already approved local endpoints of one actual activity. This is a
-/// routing-policy view; it neither changes contribution limits nor marks media
-/// as screen presentation.
+/// The room-approved links and actual consumers of one activity.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ActivityScope<'a> {
     helpers: Option<&'a BTreeMap<Uuid, Uuid>>,
     receivers: Option<&'a BTreeSet<Uuid>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputClass {
+    Internal,
+    Origin,
+    Contribution,
 }
 
 impl<'a> ActivityScope<'a> {
@@ -16,13 +21,40 @@ impl<'a> ActivityScope<'a> {
         Self { helpers: Some(helpers), receivers: Some(receivers) }
     }
 
-    pub fn source_helper(self, source: Uuid) -> Option<Uuid> {
-        self.helpers?.get(&source).copied()
+    pub fn output(self, source: Uuid, sender: Uuid, receiver: Uuid, input: Option<Uuid>, source_contributes: bool) -> OutputClass {
+        if sender == source && self.linked(source, receiver)
+            || self.final_delivery(sender, receiver)
+        {
+            return OutputClass::Internal;
+        }
+        self.external_output(source, sender, input, source_contributes)
     }
 
-    pub fn receiver_helper(self, receiver: Uuid) -> Option<Uuid> {
-        if !self.receivers?.contains(&receiver) { return None; }
-        self.helpers?.get(&receiver).copied()
+    fn external_output(self, source: Uuid, sender: Uuid, input: Option<Uuid>, source_contributes: bool) -> OutputClass {
+        if !source_contributes && (sender == source || self.carries_source(source, sender, input)) {
+            OutputClass::Origin
+        } else {
+            OutputClass::Contribution
+        }
+    }
+
+    pub fn linked(self, a: Uuid, b: Uuid) -> bool {
+        self.helpers.is_some_and(|helpers| helpers.get(&a) == Some(&b) || helpers.get(&b) == Some(&a))
+    }
+
+    pub fn carries_source(self, source: Uuid, carrier: Uuid, input: Option<Uuid>) -> bool {
+        input == Some(source) && self.linked(source, carrier)
+    }
+
+    fn linked_to(self, session: Uuid) -> impl Iterator<Item = Uuid> + 'a {
+        self.helpers.into_iter().flat_map(move |helpers| {
+            helpers.get(&session).copied().into_iter().chain(
+                helpers.iter().filter_map(move |(&page, &app)| (app == session).then_some(page)))
+        })
+    }
+
+    pub fn final_delivery(self, sender: Uuid, receiver: Uuid) -> bool {
+        self.receivers.is_some_and(|receivers| receivers.contains(&receiver)) && self.linked(sender, receiver)
     }
 }
 
@@ -40,23 +72,23 @@ impl ActivityPath {
         mut request: impl FnMut(Uuid, Uuid, crate::host::PairDemand)) {
         use crate::host::PairDemand;
         if source == receiver { return; }
+        let source_carriers = || scope.linked_to(source);
+        let receiver_carriers = || scope.linked_to(receiver).filter(move |&peer| scope.final_delivery(peer, receiver));
+        for (local, carrier) in source_carriers().map(|id| (source, id))
+            .chain(receiver_carriers().map(|id| (receiver, id)))
+        {
+            request(local, carrier, PairDemand::direct(waiting));
+        }
         match self {
             Self::PeerFirst => request(source, receiver, PairDemand::routed(waiting)),
             Self::ViaService(service) => {
-                let source_helper = scope.source_helper(source);
-                let receiver_helper = scope.receiver_helper(receiver);
-                for (local, helper) in [(source, source_helper), (receiver, receiver_helper)] {
-                    if let Some(helper) = helper {
-                        request(local, helper, PairDemand::direct(waiting));
-                    }
-                }
                 if let Some(service) = service {
                     // Browser activity need not wait for its optional App; either
                     // endpoint can provide the service-facing leg when reachable.
-                    for sender in std::iter::once(source).chain(source_helper) {
+                    for sender in std::iter::once(source).chain(source_carriers()) {
                         request(sender, service, PairDemand::direct(waiting));
                     }
-                    for receiver in std::iter::once(receiver).chain(receiver_helper) {
+                    for receiver in std::iter::once(receiver).chain(receiver_carriers()) {
                         request(service, receiver, PairDemand::direct(waiting));
                     }
                 }
@@ -68,10 +100,10 @@ impl ActivityPath {
         match self {
             Self::PeerFirst => true,
             Self::ViaService(service) =>
-                sender == source && scope.source_helper(source) == Some(receiver)
-                || scope.receiver_helper(receiver) == Some(sender)
+                sender == source && scope.linked(source, receiver)
+                || scope.final_delivery(sender, receiver)
                 || service.is_some_and(|id| sender == id
-                    || receiver == id && (sender == source || scope.source_helper(source) == Some(sender))),
+                    || receiver == id && (sender == source || scope.linked(source, sender))),
         }
     }
 }
@@ -86,6 +118,7 @@ pub(crate) struct RelayLimits<'a> {
     pub fallback: Option<Uuid>,
     pub shared: BTreeMap<Uuid, BTreeSet<Uuid>>,
     pub source_direct_limit: Option<usize>,
+    pub source_contributes: bool,
     pub default: Option<usize>,
     pub overrides: BTreeMap<Uuid, usize>,
 }
@@ -105,6 +138,7 @@ impl<'a> RelayLimits<'a> {
             fallback: self.fallback,
             shared: self.shared,
             source_direct_limit: self.source_direct_limit,
+            source_contributes: self.source_contributes,
             default: self.default,
             overrides: self.overrides,
         }
@@ -114,11 +148,20 @@ impl<'a> RelayLimits<'a> {
         self.activity_path.permits(source, sender, receiver, self.activity_scope)
     }
 
-    pub fn get(&self, endpoint: Uuid, source: Uuid) -> Option<usize> {
-        if endpoint == source {
-            return self.source_direct_limit.or(self.default);
+    pub fn output(&self, source: Uuid, sender: Uuid, receiver: Uuid, input: Option<Uuid>) -> OutputClass {
+        self.activity_scope.output(source, sender, receiver, input, self.source_contributes)
+    }
+
+    fn external_class(&self, source: Uuid, sender: Uuid, input: Option<Uuid>) -> OutputClass {
+        self.activity_scope.external_output(source, sender, input, self.source_contributes)
+    }
+
+    pub fn output_limit(&self, class: OutputClass, sender: Uuid) -> Option<usize> {
+        match class {
+            OutputClass::Internal => None,
+            OutputClass::Origin => self.source_direct_limit.or(self.default),
+            OutputClass::Contribution => self.relay_limit(sender),
         }
-        self.relay_limit(endpoint)
     }
 
     pub fn relay_limit(&self, endpoint: Uuid) -> Option<usize> {
@@ -336,15 +379,13 @@ impl Plan {
                 };
                 if branch.len() >= selected.len()
                     || (parent != self.source && !graph.relays.contains(&parent))
-                    || helpers
-                        .get(&parent)
-                        .is_some_and(|helper| selected.get(&parent) == Some(helper))
+                    || selected.get(&parent).is_some_and(|&input| self.presentation_leaf(input, parent, helpers, limits))
                     || !keep_input(receiver, child, parent)
                     || self
                         .failed_parents
                         .get(&child)
                         .is_some_and(|failed| failed.contains_key(&parent))
-                    || !self.admitted_output(parent, child, helpers, limits)
+                    || !self.admit_output_from(parent, child, selected.get(&parent).copied(), limits)
                 {
                     break;
                 }
@@ -487,49 +528,31 @@ impl Plan {
         for relay in screen.relays {
             if *relay == self.source
                 || self.parents.contains_key(relay)
-                || self.is_display(*relay, helpers)
+                || self.is_display(*relay, helpers, limits)
             {
                 continue;
             }
             let Some(peers) = screen.neighbors.get(relay) else {
                 continue;
             };
-            let limit = limits.get(*relay, self.source);
-            if limit == Some(0) {
-                continue;
-            }
-            let shared = limits.shared.get(relay);
-            let mut remaining = limit.map_or(waiting.len(), |max| max.saturating_sub(shared.map_or(0, BTreeSet::len)));
-            let mut viewers = Vec::new();
-            for &viewer in &waiting {
-                if !limits.permits(self.source, *relay, viewer)
-                    || !peers.contains(&viewer)
-                    || self
-                        .failed_parents
-                        .get(&viewer)
-                        .is_some_and(|failed| failed.contains_key(relay))
-                {
-                    continue;
-                }
-                if !shared.is_some_and(|peers| peers.contains(&viewer)) {
-                    if remaining == 0 {
-                        continue;
-                    }
-                    remaining -= 1;
-                }
-                viewers.push(viewer);
-            }
-            if viewers.len() + usize::from(waiting.contains(relay)) < 2 {
-                continue;
-            }
             let mut candidate = self.clone();
             if !candidate.append_path(*relay, screen, helpers, limits)
-                || candidate.is_display(*relay, helpers)
+                || candidate.is_display(*relay, helpers, limits)
             {
                 continue;
             }
-            for viewer in viewers {
-                candidate.parents.entry(viewer).or_insert(*relay);
+            let mut served = usize::from(waiting.contains(relay));
+            for &viewer in &waiting {
+                if peers.contains(&viewer)
+                    && !candidate.parents.contains_key(&viewer)
+                    && candidate.allowed_branch(*relay, viewer, limits)
+                {
+                    candidate.parents.insert(viewer, *relay);
+                    served += 1;
+                }
+            }
+            if served < 2 {
+                continue;
             }
             fill(&mut candidate, &waiting);
             let score = rank(&candidate);
@@ -579,21 +602,20 @@ impl Plan {
         // Among equally short extensions, prefer a shallow prefix with fewer outputs.
         queue.make_contiguous().sort_by_cached_key(|peer| (
             std::iter::successors(Some(*peer), |node| self.parents.get(node).copied()).count(),
-            self.output_count(*peer, None, helpers, limits),
+            self.output_count(*peer, None, limits),
         ));
         let mut previous = BTreeMap::new();
         while let Some(parent) = queue.pop_front() {
             if (parent != self.source && !screen.relays.contains(&parent))
-                || self.is_display(parent, helpers)
-                || previous
-                    .get(&parent)
-                    .is_some_and(|upstream| helpers.get(&parent) == Some(upstream))
+                || self.is_display(parent, helpers, limits)
+                || previous.get(&parent).is_some_and(|&input| self.presentation_leaf(input, parent, helpers, limits))
             {
                 continue;
             }
             for &child in screen.neighbors.get(&parent).into_iter().flatten() {
                 if self.parents.contains_key(&child)
-                    || !self.allowed_branch(parent, child, helpers, limits)
+                    || self.branch_refused(parent, child)
+                    || !self.admit_output_from(parent, child, previous.get(&parent).or_else(|| self.parents.get(&parent)).copied(), limits)
                     || !visited.insert(child)
                 {
                     continue;
@@ -629,10 +651,12 @@ impl Plan {
         if self.parents.is_empty()
             && self.failed_parents.is_empty()
             && helpers.is_empty()
-            && limits.get(self.source, self.source) != Some(0)
+            && limits.activity_scope.linked_to(self.source).next().is_none()
+            && receivers.iter().all(|id| limits.activity_scope.linked_to(*id).next().is_none())
+            && limits.output_limit(limits.external_class(self.source, self.source, None), self.source) != Some(0)
             && relays.iter().all(|id| {
                 *id == self.source
-                    || limits.get(*id, self.source).is_none_or(|max| max > limits.shared.get(id).map_or(0, BTreeSet::len))
+                    || limits.relay_limit(*id).is_none_or(|max| max > limits.shared.get(id).map_or(0, BTreeSet::len))
             })
             && !std::iter::once(&self.source)
                 .chain(receivers)
@@ -659,16 +683,16 @@ impl Plan {
                 && to != self.source
                 && (from == self.source || relays.contains(&from))
                 && self.parents.get(&to).is_none_or(|owner| *owner == from)
-                && self.allowed_branch(from, to, helpers, limits)
+                && !self.branch_refused(from, to)
         };
         let mut before = BTreeMap::from([(self.source, self.source)]);
         let mut queue = VecDeque::from([self.source]);
         while let Some(at) = queue.pop_front() {
             for &next in neighbors.get(&at).into_iter().flatten() {
-                if allowed(at, next) {
+                if allowed(at, next) && self.admit_output_from(at, next, before.get(&at).copied(), limits) {
                     waiting.remove(&next);
                     if relays.contains(&next)
-                        && helpers.get(&next) != Some(&at)
+                        && !self.presentation_leaf(at, next, helpers, limits)
                         && !before.contains_key(&next)
                     {
                         before.insert(next, at);
@@ -692,9 +716,11 @@ impl Plan {
                 let Ok(j) = after.binary_search(&to) else {
                     continue;
                 };
-                if allowed(from, to) {
+                if allowed(from, to) && self.admit_output_from(from, to,
+                    (limits.activity_scope.linked(self.source, from)).then_some(self.source), limits)
+                {
                     let arc = (i, j);
-                    if helpers.get(&to) == Some(&from) {
+                    if self.presentation_leaf(from, to, helpers, limits) {
                         terminal.insert(arc);
                     } else {
                         let bit = i * after.len() + j;
@@ -708,12 +734,13 @@ impl Plan {
         for (i, &from) in before.keys().enumerate() {
             for (j, &to) in after.iter().enumerate() {
                 if allowed(from, to)
+                    && self.admit_output_from(from, to, before.get(&from).copied(), limits)
                     && !neighbors
                         .get(&from)
                         .is_some_and(|peers| peers.contains(&to))
                 {
                     let bit = i * after.len() + j;
-                    if helpers.get(&to) == Some(&from) {
+                    if self.presentation_leaf(from, to, helpers, limits) {
                         terminal_bridges.insert((i, j));
                     } else {
                         bridges[bit / 8] |= 1 << (bit % 8);
@@ -797,14 +824,14 @@ impl Plan {
             .filter(|parent| {
                 *parent != child
                     && !descendants.contains(parent)
-                    && !self.is_display(*parent, helpers)
+                    && !self.is_display(*parent, helpers, limits)
                     && connected.contains(parent)
                     && !self
                         .failed_parents
                         .get(&child)
                         .is_some_and(|failed| failed.contains_key(parent))
             })
-            .filter(|parent| self.admitted_output(*parent, child, helpers, limits))
+            .filter(|parent| self.admitted_output(*parent, child, limits))
             // Readiness changes must not revoke a valid equal-depth reservation.
             .min_by_key(|parent| {
                 (
@@ -812,90 +839,59 @@ impl Plan {
                     std::iter::successors(Some(*parent), |node| self.parents.get(node).copied())
                         .count(),
                     current != Some(parent),
-                    self.output_count(*parent, Some(child), helpers, limits),
+                    self.output_count(*parent, Some(child), limits),
                 )
             })
     }
 
-    fn is_display(&self, child: Uuid, helpers: &BTreeMap<Uuid, Uuid>) -> bool {
-        helpers
-            .get(&child)
-            .is_some_and(|helper| self.parents.get(&child) == Some(helper))
+    fn is_display(&self, child: Uuid, helpers: &BTreeMap<Uuid, Uuid>, limits: &RelayLimits) -> bool {
+        self.parents.get(&child).is_some_and(|&input| self.presentation_leaf(input, child, helpers, limits))
     }
 
-    fn wan_outputs(
-        &self,
-        parent: Uuid,
-        excluding: Option<Uuid>,
-        helpers: &BTreeMap<Uuid, Uuid>,
-    ) -> usize {
-        self.parents
-            .iter()
-            .filter(|(child, upstream)| {
-                Some(**child) != excluding
-                    && **upstream == parent
-                    && helpers.get(child) != Some(&parent)
-            })
-            .count()
+    fn presentation_leaf(&self, sender: Uuid, receiver: Uuid, helpers: &BTreeMap<Uuid, Uuid>, limits: &RelayLimits) -> bool {
+        helpers.get(&receiver) == Some(&sender)
+            && !limits.activity_scope.carries_source(self.source, receiver, Some(sender))
     }
 
-    fn allowed_branch(
-        &self,
-        parent: Uuid,
-        child: Uuid,
-        helpers: &BTreeMap<Uuid, Uuid>,
-        limits: &RelayLimits,
-    ) -> bool {
-        !self
-            .failed_parents
-            .get(&child)
-            .is_some_and(|refused| refused.contains_key(&parent))
-            && self.admitted_output(parent, child, helpers, limits)
+    fn allowed_branch(&self, parent: Uuid, child: Uuid, limits: &RelayLimits) -> bool {
+        !self.branch_refused(parent, child) && self.admitted_output(parent, child, limits)
     }
 
-    fn admitted_output(
-        &self,
-        parent: Uuid,
-        child: Uuid,
-        helpers: &BTreeMap<Uuid, Uuid>,
-        limits: &RelayLimits,
-    ) -> bool {
+    fn branch_refused(&self, parent: Uuid, child: Uuid) -> bool {
+        self.failed_parents.get(&child).is_some_and(|refused| refused.contains_key(&parent))
+    }
+
+    fn admitted_output(&self, parent: Uuid, child: Uuid, limits: &RelayLimits) -> bool {
+        self.admit_output_from(parent, child, self.parents.get(&parent).copied(), limits)
+    }
+
+    fn admit_output_from(&self, parent: Uuid, child: Uuid, input: Option<Uuid>, limits: &RelayLimits) -> bool {
         if !limits.permits(self.source, parent, child) {
             return false;
         }
-        if helpers.get(&child) == Some(&parent) {
-            return true;
-        }
-        let Some(limit) = limits.get(parent, self.source) else { return true; };
-        limit > 0
-            && (limits
-                .shared
-                .get(&parent)
-                .is_some_and(|peers| peers.contains(&child))
-                || self.output_count(parent, Some(child), helpers, limits) < limit)
+        let class = limits.output(self.source, parent, child, input);
+        let Some(limit) = limits.output_limit(class, parent) else { return true; };
+        let shared = class == OutputClass::Contribution
+            && limits.shared.get(&parent).is_some_and(|peers| peers.contains(&child));
+        limit > 0 && (shared || self.count_outputs(class, parent, Some(child), limits) < limit)
     }
-    fn output_count(
-        &self,
-        parent: Uuid,
-        excluding: Option<Uuid>,
-        helpers: &BTreeMap<Uuid, Uuid>,
-        limits: &RelayLimits,
-    ) -> usize {
-        let shared = limits.shared.get(&parent);
-        shared.map_or(0, BTreeSet::len)
-            + self
-                .parents
-                .iter()
-                .filter(|(child, sender)| {
-                    **sender == parent
-                        && Some(**child) != excluding
-                        && helpers.get(child) != Some(&parent)
-                        && !shared.is_some_and(|peers| peers.contains(child))
-                })
-                .count()
+
+    fn output_count(&self, parent: Uuid, excluding: Option<Uuid>, limits: &RelayLimits) -> usize {
+        let class = limits.external_class(self.source, parent, self.parents.get(&parent).copied());
+        self.count_outputs(class, parent, excluding, limits)
     }
-    /// Move this receiver and its downstream branches behind a relay. Only
-    /// the helper map gives a presentation edge its local fanout exemption.
+
+    fn count_outputs(&self, class: OutputClass, parent: Uuid, excluding: Option<Uuid>, limits: &RelayLimits) -> usize {
+        let shared = (class == OutputClass::Contribution).then(|| limits.shared.get(&parent)).flatten();
+        shared.map_or(0, BTreeSet::len) + self.parents.iter().filter(|(child, sender)| {
+            Some(**child) != excluding
+                && (class == OutputClass::Origin || **sender == parent)
+                && limits.output(self.source, **sender, **child, self.parents.get(sender).copied()) == class
+                && !shared.is_some_and(|peers| peers.contains(child))
+        }).count()
+    }
+
+    /// Move this receiver and its downstream branches behind a relay.
     pub fn through_relay(
         &self,
         viewer: Uuid,
@@ -940,11 +936,11 @@ impl Plan {
         }
         if candidate.parents == self.parents
             || candidate.parents.iter().any(|(&child, &parent)| !limits.permits(self.source, parent, child))
-            || candidate.parents.values().any(|parent| {
-                candidate.is_display(*parent, helpers)
-                    || limits.get(*parent, self.source).is_some_and(|limit|
-                        candidate.output_count(*parent, None, helpers, limits)
-                            > self.output_count(*parent, None, helpers, limits).max(limit))
+            || candidate.parents.iter().any(|(&child, &parent)| {
+                candidate.is_display(parent, helpers, limits)
+                    || limits.output_limit(limits.output(self.source, parent, child, candidate.parents.get(&parent).copied()), parent).is_some_and(|limit|
+                        candidate.output_count(parent, None, limits)
+                            > self.output_count(parent, None, limits).max(limit))
             })
         {
             return None;
@@ -982,10 +978,10 @@ impl Plan {
         });
     }
 
-    pub fn within_capacity(&self, helpers: &BTreeMap<Uuid, Uuid>, limits: &RelayLimits) -> bool {
+    pub fn within_capacity(&self, limits: &RelayLimits) -> bool {
         self.parents
             .iter()
-            .all(|(child, parent)| self.admitted_output(*parent, *child, helpers, limits))
+            .all(|(child, parent)| self.admitted_output(*parent, *child, limits))
     }
 
     pub fn mark_ready(&mut self, child: Uuid, parent: Uuid, proof: Readiness) -> bool {
@@ -1041,9 +1037,8 @@ impl Plan {
             .get(&child)
             .is_some_and(|parent| *parent != self.source)
             && self.ready.contains_key(&child)
-            && !self.is_display(child, helpers)
-            && limits.permits(self.source, self.source, child)
-            && limits.get(self.source, self.source).is_none_or(|limit| self.wan_outputs(self.source, None, helpers) < limit)
+            && !self.is_display(child, helpers, limits)
+            && self.admitted_output(self.source, child, limits)
             && !self
                 .failed_parents
                 .get(&child)
@@ -1244,16 +1239,17 @@ mod tests {
         let (s, a, b) = (id(1), id(2), id(3));
         let neighbors = [(s, [a, b].into()), (a, [s].into()), (b, [s].into())].into();
         let mut plan = Plan::new(s);
+        let receivers = [a, b].into();
         let query = |plan: &Plan, helpers: &_| {
             plan.activity_parents(
-                &[a, b].into(),
+                &receivers,
                 &neighbors,
                 &neighbors,
                 &BTreeSet::new(),
                 &RelayLimits {
                     source_direct_limit: Some(1),
                     ..Default::default()
-                },
+                }.for_activity(helpers, &receivers),
                 helpers,
                 &[b, a],
             )
@@ -1594,6 +1590,25 @@ mod tests {
         assert!(order.iter().all(|v| plan.confirmed_path(*v, &plan.parents, &neighbors)));
     }
     #[test]
+    fn the_source_and_its_direct_carrier_spend_one_origin_allowance() {
+        let [source, app, related, unrelated, relay] = [1, 2, 3, 4, 5].map(id);
+        let helpers = [(source, app)].into();
+        let receivers = [related, unrelated].into();
+        let room = RelayLimits {
+            source_direct_limit: Some(1),
+            overrides: [(app, 0)].into(),
+            ..Default::default()
+        };
+        let limits = room.for_activity(&helpers, &receivers);
+        let routes = |pairs| activity_parents(source, &receivers, &BTreeMap::new(),
+            &confirmed_neighbors(pairs), &[app, relay].into(), &limits, &BTreeSet::new());
+        let parents = routes(&[(1, 2), (2, 3), (1, 4)]);
+        assert_eq!(parents.keys().filter(|peer| receivers.contains(peer)).count(), 1);
+        assert_eq!(routes(&[(1, 2), (2, 3)]), [(app, source), (related, app)].into());
+        assert!(routes(&[(1, 5), (5, 2), (2, 3)]).is_empty());
+    }
+
+    #[test]
     fn personal_limits_apply_only_to_relays() {
         let id = Uuid::from_u128;
         let mut limits = RelayLimits {
@@ -1602,18 +1617,19 @@ mod tests {
             fallback: None,
             shared: Default::default(),
             source_direct_limit: None,
+            source_contributes: false,
             default: Some(2),
             overrides: [(id(1), 1), (id(2), 4), (id(3), 3)].into(),
         };
-        assert_eq!(limits.get(id(1), id(2)), Some(1));
-        assert_eq!(limits.get(id(2), id(2)), Some(2));
-        assert_eq!(limits.get(id(3), id(2)), Some(3));
+        assert_eq!(limits.output_limit(limits.output(id(2), id(1), id(4), None), id(1)), Some(1));
+        assert_eq!(limits.output_limit(limits.output(id(2), id(2), id(4), None), id(2)), Some(2));
+        assert_eq!(limits.output_limit(limits.output(id(2), id(3), id(4), None), id(3)), Some(3));
         for endpoint in [id(1), id(2), id(3)] {
             limits.overrides.insert(endpoint, 0);
         }
-        assert_eq!(limits.get(id(1), id(2)), Some(0));
-        assert_eq!(limits.get(id(2), id(2)), Some(2));
-        assert_eq!(limits.get(id(3), id(2)), Some(0));
+        assert_eq!(limits.output_limit(limits.output(id(2), id(1), id(4), None), id(1)), Some(0));
+        assert_eq!(limits.output_limit(limits.output(id(2), id(2), id(4), None), id(2)), Some(2));
+        assert_eq!(limits.output_limit(limits.output(id(2), id(3), id(4), None), id(3)), Some(0));
     }
 
     #[test]
@@ -1758,7 +1774,9 @@ mod tests {
                 .into_iter()
                 .map(|(child, parent)| (child, parent, Readiness::Decoded)),
         );
-        assert_eq!(plan.wan_outputs(id(6), None, &helpers), 2);
+        let receivers = [id(2)].into();
+        let limits = RelayLimits::default().for_activity(&helpers, &receivers);
+        assert_eq!(plan.output_count(id(6), None, &limits), 2);
         assert_eq!(
             plan.parents
                 .values()

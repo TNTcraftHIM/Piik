@@ -142,6 +142,14 @@ export const watchActivitySchema = z.preprocess(readPredecessor, z.object({ id, 
 export type WatchActivity = z.infer<typeof watchActivitySchema>;
 const flowBindingSchema = z.object({ id, publicationId: id, selected: z.boolean(), inputFlowId: id.nullable(), presentation: z.boolean().optional() });
 export const snapshotSchema = z.object({
+  linkedOutputs: z.object({
+    localMedia: z.array(z.uuid()).optional(),
+    sourceMedia: z.array(z.uuid()).optional(),
+    bytes: z.array(z.tuple([id, z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("file"), messageSeq: z.number().int().positive(), attachmentId: z.uuid(), sourceId: z.uuid() }),
+      z.object({ kind: z.literal("watch"), activityId: z.uuid(), source: watchByteSourceSchema }),
+    ]), z.uuid()])).optional(),
+  }).optional(),
   channel: z.object({
     id, name: z.string(), icon: identityIconSchema, ownerId: id.nullable(), rooms: z.array(roomSchema), historyWindow: z.number().int().positive(), userCount: z.number().int().nonnegative(),
     roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: z.enum(["lightweight", "hosted"]),

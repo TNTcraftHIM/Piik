@@ -21,14 +21,14 @@ fn join(net: &mut RoomNetwork, socket: Uuid, credential: Option<&str>) -> (Uuid,
     net.command(socket,json!({"type":"join","name":"Generated participant","credential":credential})).events.into_iter()
         .find_map(|(_,event)| match event {Event::Welcome{session_id,credential,..}=>Some((session_id,credential)),_=>None}).unwrap()
 }
-fn allowed(a: usize, b: usize) -> bool { a.abs_diff(b)==1 }
-fn settle(net: &mut RoomNetwork, sockets: &[Uuid;4], sessions: &[Uuid;4], observed: &mut BTreeSet<Uuid>) {
+fn allowed(a: usize, b: usize) -> bool { (a.max(b) < 4 && a.abs_diff(b) == 1) || (a.min(b), a.max(b)) == (2, 4) }
+fn settle(net: &mut RoomNetwork, sockets: &[Uuid], sessions: &[Uuid], observed: &mut BTreeSet<Uuid>) {
     loop {
         let next=sockets.iter().enumerate().find_map(|(a,&socket)| net.state(socket).pairs.iter()
             .find(|p| !observed.contains(&p.id)).map(|p|(a,p.id,p.peer_id)));
         let Some((a,id,peer))=next else {break};
         observed.insert(id);
-        let b=sessions.iter().position(|candidate|*candidate==peer).expect("four-endpoint fixture");
+        let b=sessions.iter().position(|candidate|*candidate==peer).expect("fixture endpoint");
         if allowed(a,b) {
             command(net,sockets[a],json!({"type":"link_state","pairId":id,"state":"connected"}));
             command(net,sockets[b],json!({"type":"link_state","pairId":id,"state":"connected"}));
@@ -37,7 +37,7 @@ fn settle(net: &mut RoomNetwork, sockets: &[Uuid;4], sessions: &[Uuid;4], observ
         }
     }
 }
-fn deliveries(net: &RoomNetwork,sockets:&[Uuid;4],publication:Uuid)->Vec<(usize,usize)> {
+fn deliveries(net: &RoomNetwork,sockets:&[Uuid],publication:Uuid)->Vec<(usize,usize)> {
     let sessions:Vec<_>=sockets.iter().map(|s|net.authority.session_for_connection(*s).unwrap()).collect();
     sockets.iter().enumerate().flat_map(|(sender,&socket)|net.state(socket).pairs.iter().flat_map(move|pair|
         pair.outgoing.iter().filter(move|f|f.publication_id==publication&&f.selected).map(move |_|(sender,pair.peer_id))))
@@ -72,13 +72,14 @@ fn helper_binding_requires_a_current_same_member_endpoint_and_grants_no_room_acc
 #[test]
 fn room_helper_is_shared_by_screen_and_voice_until_its_owner_retires() {
     let mut net=RoomNetwork::new();
-    // Browser A — Native A — Native B — Browser B. All crossed edges fail.
-    let sockets=[();4].map(|_|Uuid::new_v4());
+    // Browser A — Native A — Native B — Browser B. A third listener reaches only Native B.
+    let sockets=[();5].map(|_|Uuid::new_v4());
     let (browser_a,credential_a)=join(&mut net,sockets[0],None);
     let (native_a,_)=join(&mut net,sockets[1],Some(&credential_a));
     let (browser_b,credential_b)=join(&mut net,sockets[3],None);
     let (native_b,_)=join(&mut net,sockets[2],Some(&credential_b));
-    let sessions=[browser_a,native_a,native_b,browser_b];
+    let (listener,_)=join(&mut net,sockets[4],None);
+    let sessions=[browser_a,native_a,native_b,browser_b,listener];
     let room=net.create(sockets[1],RoomAccess::Public,false);
     for socket in [sockets[0],sockets[3]] {command(&mut net,socket,json!({"type":"browse","roomId":room,"active":true}));}
     let screen=Uuid::new_v4();
@@ -114,11 +115,17 @@ fn room_helper_is_shared_by_screen_and_voice_until_its_owner_retires() {
     command(&mut net,sockets[3],json!({"type":"set_helper","helperSessionId":native_b}));
     settle(&mut net,&sockets,&sessions,&mut observed);
     assert_eq!([deliveries(&net,&sockets,voices[0]),deliveries(&net,&sockets,voices[1])],after);
+    command(&mut net,sockets[4],json!({"type":"voice","roomId":room,"joined":true,"muted":true,"deafened":false}));
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    assert!(deliveries(&net,&sockets,voices[0]).contains(&(2,4)));
+    assert!(deliveries(&net,&sockets,voices[1]).contains(&(2,4)));
     command(&mut net,sockets[2],json!({"type":"relay_capacity","roomId":room,"capacity":0}));
     settle(&mut net,&sockets,&sessions,&mut observed);
     let off=[deliveries(&net,&sockets,voices[0]),deliveries(&net,&sockets,voices[1])];
     println!("CONTROL explicit_native_b_off voice_edges={off:?}");
-    assert!(!off[0].iter().chain(&off[1]).any(|(sender,_)|*sender==2),"off must not forward other voices");
+    assert_eq!(off[0], after[0], "Off must stop the third-party branch and retain linked final delivery");
+    assert!(off[1].contains(&(2,4)), "Off preserves delivery of the linked Browser's own voice");
+    command(&mut net,sockets[4],json!({"type":"voice","roomId":room,"joined":false,"muted":true,"deafened":false}));
     command(&mut net,sockets[2],json!({"type":"relay_capacity","roomId":room,"capacity":null}));
     settle(&mut net,&sockets,&sessions,&mut observed);
     assert_eq!([deliveries(&net,&sockets,voices[0]),deliveries(&net,&sockets,voices[1])],after);
