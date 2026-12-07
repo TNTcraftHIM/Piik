@@ -222,6 +222,16 @@ This choice is scoped to priming; it does not establish aggregate ICE pacing.
 The active search gets five seconds from peer readiness. External mapping yield
 still needs field evidence.
 
+A three-request kernel NAT control compared this per-task priming with a shared
+5 ms first-mapping pacer. Both completed the two retained pairs at both ends;
+one request was deliberately cancelled. Both issued 768 first mappings and
+peaked at 516 socket descriptors and 840 UDP conntrack entries. Sharing the
+pacer removed sub-5 ms aggregate gaps but increased the initial pool's
+activation-to-authentication time from 4.14 to 5.49 seconds and the queued
+pool's from 1.68 to 2.28 seconds. This single corrected comparison establishes
+neither a completion advantage nor lower resource use, so it does not replace
+the per-task policy. Concurrent media impact remains unmeasured.
+
 At `7fcb906fc`, a Linux ABBA resource control compared 512 and 768 Pool
 sockets across three pairs in one process, with a soft descriptor limit of
 1,024. The third pool waited 1.597–1.614 seconds at 512 and 24–35 milliseconds

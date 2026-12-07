@@ -22563,7 +22563,6 @@ test.each(["ready", "cancelled", "standalone"] as const)("Auto candidate keeps p
     expect(socket.sent).toContainEqual(expect.objectContaining({ type: "flow_state", pairId: upstream.id, flowId: incomingId, state: "decoded" }));
     const readyCost = media.screenCopyStartupCost(candidate, candidate.outgoing[0]);
     expect(readyCost).toBeGreaterThan(0);
-    console.info("browser-cost-lifecycle", JSON.stringify({ outcome, early, earlyRefusal, afterDecode: checked(), readyCost }));
     expect(early).toEqual([]);
     expect(earlyRefusal).toEqual([]);
     expect(checked()).toEqual(outcome === "ready" ? [expect.objectContaining({ checkId,
