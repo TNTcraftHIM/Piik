@@ -25,6 +25,7 @@ struct State {
     output: VecDeque<EncodedFrame>,
 }
 pub(super) struct Shared {
+    encoder: u64,
     name: &'static str,
     state: Mutex<State>,
     changed: Notify,
@@ -42,6 +43,7 @@ impl Shared {
     }
     fn new(name: &'static str) -> Self {
         Self {
+            encoder: super::adaptation::next_encoder_id(),
             name,
             // An encoding begins with a keyframe.
             state: Mutex::new(State {
@@ -144,7 +146,7 @@ impl EncodingControl {
             let worker = worker.upgrade()?;
             let state = worker.state.lock().ok()?;
             if state.stop { return None; }
-            Some(crate::capture::adaptation::LimitationReading { encoder: 0, durations: state.limitation? })
+            Some(crate::capture::adaptation::LimitationReading { encoder: worker.encoder, durations: state.limitation? })
         }
     }
     pub fn stop(&self) {

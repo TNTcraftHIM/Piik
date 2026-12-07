@@ -29,6 +29,7 @@ struct State {
 }
 #[derive(Default)]
 struct Shared {
+    encoder: u64,
     state: Mutex<State>,
     changed: Notify,
     available: Notify,
@@ -68,7 +69,7 @@ impl EncodingControl {
             let worker = worker.upgrade()?;
             let state = worker.state.lock().ok()?;
             if state.stop { return None; }
-            Some(crate::capture::adaptation::LimitationReading { encoder: 0, durations: state.limitation? })
+            Some(crate::capture::adaptation::LimitationReading { encoder: worker.encoder, durations: state.limitation? })
         }
     }
     pub fn stop(&self) {
@@ -146,6 +147,7 @@ impl Encoding {
             .build();
         let samples = sink.stream();
         let shared = Arc::new(Shared {
+            encoder: super::super::adaptation::next_encoder_id(),
             state: Mutex::new(State {
                 force: true,
                 ..State::default()
