@@ -985,6 +985,6 @@ it("a paused pool viewer does not inherit its active sibling's encoder load", as
   paused.handle.setPaused(true);
   for (const producer of producers.values()) producer.reason = "cpu";
   await sample(2);
-  expect(active.handle.encoderReport()?.get("video")?.qualityLimitationReason).toBe("cpu");
-  expect(paused.handle.encoderReport()?.get("video")?.qualityLimitationReason).not.toBe("cpu");
+  expect(active.handle.encoderReport()?.report.get("video")?.qualityLimitationReason).toBe("cpu");
+  expect(paused.handle.encoderReport()).toBeNull();
 });

@@ -23,11 +23,11 @@ import { waitForConnectionOperation } from "../webrtc/connection-operation";
 // Bound observation work while the binding waits for its first encoded frames.
 const STARTUP_FRAME_SAMPLE_MS = 500;
 /**
- * How long a better picture stays held down for its encoder's load before it returns to its floor's family. The SDK
+ * How long a better picture stays held down for its encoder's load before it returns to its floor's family: a
+ * candidate observation period, not an established point of failed recovery. It is the SDK's own patience. The SDK
  * reduces a picture its encoder cannot keep up with and restores it at a later check once the load has gone. When
  * it has to take a restoration back within 40 s it treats the load as lasting, and waits at least twice that from
  * the restoration before the next one (libwebrtc `kStandardRampUpDelayMs`, video/adaptation/overuse_frame_detector.cc).
- * A reduction that has lasted this long is one the SDK could not undo, or has stopped trying to.
  */
 const ENCODER_LOAD_RUN_MS = 40_000;
 const INPUT_SEND_BUFFER_BYTES = 8192;
@@ -923,32 +923,43 @@ export class ChannelTransport {
    * it. The network never returns a picture, and neither does a reduction the SDK undoes. One held for load through
    * an unbroken ENCODER_LOAD_RUN_MS does: the sender takes in place the floor's family its section negotiated, the
    * flow's chosen one before the other, and that source and settings are not offered the better family again.
+   * A run is of one source at one profile from one encoder, sending and with no edit in flight. Anything else
+   * begins its own, and that is asked again after the read and where the change is made.
    */
   private async watchLoad(id: string, owner: OutgoingBinding, binding: SenderBinding): Promise<void> {
     const signal = binding.lifetime.signal;
-    let previous: OutboundDurations | undefined, since: number | undefined;
+    let run: { source: MediaStreamTrack; profile: VideoSenderProfile; encoder: object; reading: OutboundDurations; since?: number } | undefined;
     try {
       for (;;) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           await waitForConnectionOperation(signal, () => new Promise<void>(resolve => { timer = setTimeout(resolve, RTC_STATS_SAMPLE_MS); }));
         } finally { clearTimeout(timer); }
-        const family = this.ownsSender(id, owner, binding) && owner.codec?.automatic ? this.betterCodec(binding) : undefined;
+        const family = this.ownsSender(id, owner, binding) ? this.betterCodec(binding) : undefined;
         if (!family) return;
-        const report = binding.pooled?.encoderReport() ?? await waitForConnectionOperation(signal, () => binding.sender.getStats());
-        const { loaded, reading } = encoderLoaded(report, previous);
+        const source = binding.source, profile = owner.profile;
+        const steady = () => this.ownsSender(id, owner, binding) && !!owner.codec?.automatic && !owner.paused && !owner.editing && !owner.replacement
+          && this.pc.connectionState === "connected" && binding.source === source && owner.profile === profile && this.betterCodec(binding) === family;
+        // A sender the pool encodes for sends a producer's frames. Where no producer vouches, its own report is the carrier's.
+        const pooled = binding.pooled?.encoderReport();
+        const report = !steady() || pooled === null ? undefined
+          : pooled?.report ?? await waitForConnectionOperation(signal, () => binding.sender.getStats());
+        const encoder = pooled?.producer ?? binding.sender;
+        const before = run?.source === source && run.profile === profile && run.encoder === encoder ? run : undefined;
+        const { loaded, reading } = report && profile && steady() ? encoderLoaded(report, before?.reading) : { loaded: null, reading: undefined };
+        if (!reading) { run = undefined; continue; }
         // The same report read again closes no other window.
-        if (reading && reading.timestamp === previous?.timestamp) continue;
-        since = loaded ? since ?? previous!.timestamp : undefined;
-        previous = reading;
-        if (since === undefined || reading!.timestamp - since < ENCODER_LOAD_RUN_MS) continue;
-        since = undefined;
+        if (reading.timestamp === before?.reading.timestamp) continue;
+        run = { source, profile: profile!, encoder, reading, since: loaded ? before!.since ?? before!.reading.timestamp : undefined };
+        if (run.since === undefined || reading.timestamp - run.since < ENCODER_LOAD_RUN_MS) continue;
+        run = undefined;
         const negotiated = binding.sender.getParameters().codecs;
         const floor = floorVideoCodecs(owner.codec!.primary).find(floor => negotiated.some(codec => matchesVideoCodec(codec, floor)));
-        const outcome = floor ? await this.changeCodec(id, owner, binding, floor) : "not-negotiated";
+        const outcome = floor ? await this.changeCodec(id, owner, binding, floor, steady) : "not-negotiated";
         debugEvent("webrtc", "picture-returned", { ...this.options.identity, flowId: id, family, floor, outcome });
-        if (outcome !== "applied" || !this.ownsSender(id, owner, binding)) continue;
-        binding.tried = { source: binding.source, profile: owner.profile!, family };
+        if (outcome !== "applied") continue;
+        // The judgement is of the source and settings the run was of, whatever the sender carries by now.
+        binding.tried = { source, profile: profile!, family };
         this.reviewPicture();
       }
     } catch (error) {
@@ -1153,10 +1164,14 @@ export class ChannelTransport {
     }));
   }
 
-  /** Moves one sender to a family its section negotiated, through the pool where one may encode for it. */
-  private async changeCodec(id: string, owner: OutgoingBinding, binding: SenderBinding, target: SenderVideoCodec): Promise<SenderCodecOutcome> {
+  /**
+   * Moves one sender to a family its section negotiated, through the pool where one may encode for it. `still` is
+   * what the caller decided on, asked again in the sender's queue where the change is made.
+   */
+  private async changeCodec(id: string, owner: OutgoingBinding, binding: SenderBinding, target: SenderVideoCodec,
+    still: () => boolean = () => true): Promise<SenderCodecOutcome> {
     const apply = () => this.senderOperation(async (): Promise<SenderCodecOutcome> =>
-      this.ownsSender(id, owner, binding) ? changeSenderCodec(binding.sender, target, binding.lifetime.signal) : "unavailable");
+      this.ownsSender(id, owner, binding) && still() ? changeSenderCodec(binding.sender, target, binding.lifetime.signal) : "unavailable");
     if (!binding.pooled) return apply();
     try {
       return await binding.pooled.changeCodec(apply, target);

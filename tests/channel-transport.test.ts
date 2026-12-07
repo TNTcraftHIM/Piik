@@ -508,16 +508,18 @@ test.each([
 });
 
 // A sender the pool encodes for sends a producer's frames, so the load is the producer's and its report is the one read.
+// Where no producer vouches for the member the sender's own report is the carrier's, and another producer's run is its own.
 test("a better picture a pool's producer encodes returns on that producer's report, through the pool", async () => {
   vi.useFakeTimers();
   vi.spyOn(encodingOutput, "supportsBrowserEncoding").mockReturnValue(true);
   vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({}), captureStream: () => ({ getVideoTracks: () => [track("video")] }) }) });
   const began = Date.now(), changed = vi.fn((apply: () => Promise<unknown>, _family: string) => apply());
+  // The producer that supplies the member now. Each has been held down for load since the pool began.
+  let producer: object | null = {};
   const create = vi.fn(() => ({ changeCodec: changed, updateProfile: async () => {}, carrierScale: () => undefined,
-    // The producer has been held down for load since it began.
-    encoderReport: () => new Map([["producer", { id: "producer", type: "outbound-rtp", kind: "video", timestamp: Date.now(),
-      qualityLimitationReason: "cpu", qualityLimitationDurations: { none: 0, bandwidth: 0, cpu: (Date.now() - began) / 1000, other: 0 } }]]),
-    setPaused() {}, metrics: (value: unknown) => value, dispose() {} }));
+    encoderReport: () => producer && { producer, report: new Map([["producer", { id: "producer", type: "outbound-rtp", kind: "video", timestamp: Date.now(),
+      qualityLimitationReason: "cpu", qualityLimitationDurations: { none: 0, bandwidth: 0, cpu: (Date.now() - began) / 1000, other: 0 } }]]) },
+    setPaused() {}, metrics: (value: unknown) => value, limited: () => undefined, dispose() {} }));
   const { add, send, transport, publish, offer, answer } = sharedScreen(undefined, { create, dispose() {} } as unknown as BrowserEncodingPool);
   try {
     publish();
@@ -531,8 +533,16 @@ test("a better picture a pool's producer encodes returns on that producer's repo
     const sent = send.mock.calls.length;
     transport.signal({ picture: { ...offered.picture!, state: "presented" } });
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
-    await vi.advanceTimersByTimeAsync(42_000);
-    expect(candidate.sender.getParameters().encodings[0].codec).toEqual(h264);
+    const family = () => candidate.sender.getParameters().encodings[0].codec;
+    await vi.advanceTimersByTimeAsync(30_000);
+    // A replacement or a pending selection leaves no producer to vouch, and the next producer starts its own run.
+    producer = null;
+    await vi.advanceTimersByTimeAsync(4_000);
+    producer = {};
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(family()).toEqual(av1);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(family()).toEqual(h264);
     expect(changed).toHaveBeenCalledWith(expect.any(Function), "h264");
     expect(candidate.sender.getStats).not.toHaveBeenCalled();
   } finally { transport.close(); }
@@ -885,3 +895,35 @@ test.each(["replace source", "manual edit", "pause"] as const)(
       expect(candidate.sender.getParameters().encodings[0].codec).toEqual(operation === "manual edit" ? vp8 : h265);
     } finally { transport.close(); }
   });
+
+// The change waits its turn in the sender's queue, so what it was decided on is asked again where it is made.
+test("a return decided on before a pause is not made after it", async () => {
+  vi.useFakeTimers();
+  const { add, transport, source, profile, send, answer, offered, picture, candidate } = await offeredPicture([vp8, h264, h265, av1]);
+  const began = Date.now();
+  candidate.sender.getStats = async () => new Map([["picture", { id: "picture", type: "outbound-rtp", kind: "video", timestamp: Date.now(),
+    qualityLimitationReason: "cpu", qualityLimitationDurations: { none: 0, bandwidth: 0, cpu: (Date.now() - began) / 1000, other: 0 } }]]);
+  try {
+    answer(offered, { ...picture, state: "accepted" });
+    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    const sent = send.mock.calls.length;
+    transport.signal({ picture: { ...picture, state: "presented" } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    answer(send.mock.lastCall![0]);
+    await vi.advanceTimersByTimeAsync(40_000);
+    // Another sender's operation holds the queue while the run completes.
+    const audio = add.mock.results[1].value.sender;
+    let release: (() => void) | undefined;
+    audio.getParameters = () => ({ encodings: [{}], codecs: [] });
+    audio.setParameters = () => new Promise<void>(resolve => { release = resolve; });
+    const edit = transport.configureAudio("screen", 96_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(release).toBeTypeOf("function");
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: source, profile: profile(),
+      codec: automaticVideoCodecPreference("h264"), better: "offer", paused: true }]]));
+    release!();
+    await edit;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(candidate.sender.getParameters().encodings[0].codec).toEqual(h265);
+  } finally { transport.close(); }
+});
