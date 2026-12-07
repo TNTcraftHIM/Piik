@@ -6,6 +6,7 @@ import { act, createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { observeChannelInputFrame } from "../src/client/channel/components/ChannelMedia";
 import { mountReactDOM } from "./fixtures/react-dom";
+import { useWatchSourceDialog } from "../src/client/channel/components/ChannelShareControl";
 import { ChannelVoiceDock } from "../src/client/channel/components/ChannelVoiceDock";
 import { useChannelVoiceShortcuts } from "../src/client/channel/use-voice-shortcuts";
 import { channelConnectionGraph } from "../src/client/channel/components/channel-connection-data";
@@ -16339,6 +16340,28 @@ test("two original-page shares retain separate windows, players and stop targets
     expect(session.shareTargets("first")).toEqual([fixtureWatch, { kind: "watch", id: secondShare.id }]);
     expect(session.getSnapshot().watchPlayers.get(fixtureWatch.id)?.media.page).toBe(page);
     expect(session.getSnapshot().watchPlayers.get(secondShare.id)?.media.page).toBe(secondPage);
+    const starts = socket.sent.filter(command => command.type === "start_watch");
+    socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: starts.map(command => ({
+      id: command.id, roomId: "first", sessionId: "endpoint", userId: "self", viewers: [], source: command.source, playback: command.playback,
+    })) } });
+    const { root } = mountReactDOM();
+    vi.stubGlobal("window", Object.assign(new EventTarget(), window));
+    let visible: string | undefined;
+    function Picker() {
+      visible = useWatchSourceDialog(session.cancelScreenSelection, () => {}).watchSource?.target.id;
+      return null;
+    }
+    try {
+      await act(async () => { root.render(createElement(Picker)); });
+      for (const [source, id] of [[page, fixtureWatch.id], [secondPage, secondShare.id], [page, fixtureWatch.id]] as const) {
+        await act(async () => { source.receive({ type: "page_share_requested", pageId: source.id }); });
+        expect(visible).toBe(id);
+      }
+      expect(session.watchPage("first", fixtureWatch)?.pageId).toBe(page.id);
+      expect(session.watchPage("first", { kind: "watch", id: secondShare.id })).toBeUndefined();
+      expect(session.getSnapshot().watchPlayers.get(fixtureWatch.id)?.media.page).toBe(page);
+      expect(session.getSnapshot().watchPlayers.get(secondShare.id)?.media.page).toBe(secondPage);
+    } finally { await act(async () => root.unmount()); }
     await session.stopWatch(secondShare.id);
     expect(usage()).toEqual([
       { type: "page_share_usage", pageId: page.id, active: true },

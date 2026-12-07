@@ -8,7 +8,19 @@ work ledger; your history-read check agrees with the scoped correction.
 Your review continues without a client-file restructuring hold. Its rules will
 arrive with the affected flow and rendered consequence, as agreed. The frozen
 beta remains separate from proposed polish; literal counts alone are not
-defects. No interface patch is awaiting an outcome from this side.
+defects.
+
+## Source-picker handoff
+
+With two original-page shares, requesting their pickers A → B → A left A's
+private Stage selection behind when the room page displayed B. A's next native
+request then returned early. One shared dialog entry now retires the previous
+private selection through the existing Stage cancel operation, for ordinary
+and App-window entry alike. The published players keep their page references;
+submitted room writes keep their existing owner. A mounted React control with
+actual AppPage events fails before this fix and passes after it, including both
+retained players. Late-source and cross-room controls pass. This is interaction
+coverage in the existing harness, not a new packaged-window run.
 
 ## Native automatic encoding: still experimental
 
@@ -16,11 +28,13 @@ The allocation experiment uses the active flow's existing grant rather than
 reserving its entire configured ceiling. Exact allocator and Driver controls
 pass. The current candidate is being built for the existing Android Native to
 independent Chrome path; rendered AV1 and the effect of overlap remain unproved.
-The load-return candidate is being compiled and exercised through actual Native
-RTC and Browser decoding. A manual edit must invalidate its pending intent when
+The load-return candidate compiled and passed actual Native RTC to Chrome
+decoding through VP8 → AV1 → VP8, retaining the media identities and audio.
+The return window added no observed freeze. A manual edit invalidates its pending intent when
 requested, not only when committed; the edit lifetime follows the queued actor
-request, including cancellation of its caller. Injected worker-load observations
-can prove that mechanism, not a benefit under actual CPU contention. Neither
+request, including cancellation of its caller. Worker-load observations were
+injected, so this proves the mechanism, not a benefit under actual CPU
+contention or the forty-second policy. Neither
 experiment is integrated, and no second budget governor is accepted.
 
 ## Shared source-uplink control
