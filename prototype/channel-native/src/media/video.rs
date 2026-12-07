@@ -237,6 +237,8 @@ struct Encoding {
     outputs: Mutex<Vec<Weak<Input>>>,
     changed: Arc<Notify>,
     rate: Mutex<Rate<5>>,
+    #[cfg(all(windows, feature = "capture"))]
+    rate_reader: Mutex<Option<Box<dyn Fn() -> Option<crate::capture::RateSnapshot> + Send + Sync>>>,
 }
 
 impl Video {
@@ -248,8 +250,15 @@ impl Video {
             outputs: Mutex::new(Vec::new()),
             changed,
             rate: Mutex::new(Rate::default()),
+            #[cfg(all(windows, feature = "capture"))]
+            rate_reader: Mutex::new(None),
         }))
     }
+    #[cfg(all(windows, feature = "capture"))]
+    pub fn attach_rate_reader(&self, reader: impl Fn() -> Option<crate::capture::RateSnapshot> + Send + Sync + 'static) {
+        *self.0.rate_reader.lock().unwrap() = Some(Box::new(reader));
+    }
+
     pub fn codec(&self) -> Option<&RtpCodec> {
         self.0.codec.get()
     }
@@ -962,6 +971,13 @@ impl Input {
         }
         self.available.notify_waiters();
     }
+    #[cfg(all(windows, feature = "capture"))]
+    pub fn current_rate_drop(&self) -> Option<(Video, crate::capture::RateSnapshot)> {
+        let video = { let state = self.state.lock().ok()?; if !state.active || state.closed { return None; } state.current.clone()? };
+        let reader = video.0.rate_reader.lock().ok()?;
+        Some((video.clone(), reader.as_ref()?()?))
+    }
+
     pub fn request_keyframe(&self) {
         let state = self.state.lock().unwrap();
         if state.active && !state.closed {

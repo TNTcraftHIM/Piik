@@ -12,13 +12,22 @@ use std::{
     process::Stdio,
     sync::{Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::{watch, Notify},
 };
 use windows::core::HRESULT;
+#[derive(Clone, Copy)]
+pub(crate) struct RateSnapshot {
+    pub target_bps: u32,
+    pub fresh: u64,
+    pub dropped: u64,
+    pub started: Instant,
+    pub observed: Instant,
+}
+
 #[derive(Default)]
 struct State {
     done: bool,
@@ -32,6 +41,8 @@ struct State {
     restart: Option<HRESULT>,
     independent: bool,
     last_qpc: Option<i64>,
+    rate_drop: Option<RateSnapshot>,
+    target_changed_at: Option<Instant>,
 }
 impl State {
     fn terminal_work(&self, stopped: bool) -> Option<Work> {
@@ -42,11 +53,29 @@ impl State {
             self.restart.map(Work::Restart)
         }
     }
+    fn record_rate(&mut self, rate: super::output::RateWindow, clock: CaptureClock) {
+        let Some(seen) = rate.last_observed_qpc.map(|qpc| clock.instant(qpc)) else { return; };
+        if self.target_changed_at.is_some_and(|changed| rate.first_observed_qpc.is_none_or(|first| clock.instant(first) < changed))
+            || self.bitrate.is_some_and(|target| target != rate.target_bps) {
+            return;
+        }
+        let first = rate.first_observed_qpc.map_or(seen, |qpc| clock.instant(qpc));
+        let previous = self.rate_drop.filter(|snapshot| snapshot.target_bps == rate.target_bps);
+        self.rate_drop = Some(RateSnapshot {
+            target_bps: rate.target_bps,
+            fresh: previous.map_or(0, |snapshot| snapshot.fresh).saturating_add(rate.fresh),
+            dropped: previous.map_or(0, |snapshot| snapshot.dropped).saturating_add(rate.dropped),
+            started: previous.map_or(first, |snapshot| snapshot.started),
+            observed: seen,
+        });
+    }
+
     fn begin_child(&mut self) {
         self.credit = None;
         self.read_sent = false;
         self.frame = None;
         self.independent = false;
+        self.rate_drop = None;
         self.keyframe = true;
         self.restart = None;
     }
@@ -128,6 +157,15 @@ impl Shared {
 #[derive(Clone)]
 pub struct EncodingControl(Arc<Shared>);
 impl EncodingControl {
+    pub(crate) fn rate_reader(&self) -> impl Fn() -> Option<RateSnapshot> + Send + Sync {
+        let worker = Arc::downgrade(&self.0);
+        move || {
+            let worker = worker.upgrade()?;
+            if worker.stopped() { return None; }
+            let evidence = worker.state.lock().ok()?.rate_drop;
+            evidence
+        }
+    }
     pub fn is_stopped(&self) -> bool {
         self.0.stopped()
     }
@@ -150,7 +188,10 @@ impl EncodingControl {
         ensure!(bitrate > 0, "bitrate must be positive");
         let mut s = self.0.state.lock().unwrap();
         ensure!(!self.0.stopped(), "encoding stopped");
+        if s.bitrate == Some(bitrate) { return Ok(()); }
+        s.target_changed_at = Some(Instant::now());
         s.bitrate = Some(bitrate);
+        s.rate_drop = None;
         drop(s);
         self.0.changed.notify_one();
         Ok(())
@@ -175,6 +216,7 @@ impl Encoding {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 latest,
+                bitrate: Some(settings.bitrate),
                 ..State::default()
             }),
             changed: Notify::new(),
@@ -475,9 +517,10 @@ async fn child(
         let result = async {
             loop {
                 match worker::read_json(&mut output).await? {
-                    Reply::NeedFrame { after } => {
+                    Reply::NeedFrame { after, rate } => {
                         let mut s = reader_shared.state.lock().unwrap();
                         s.credit = Some(after);
+                        s.record_rate(rate, clock);
                         drop(s);
                         reader_shared.changed.notify_one();
                     }
@@ -677,6 +720,29 @@ mod tests {
         assert_eq!(frame.presentation_time, pts);
         assert!(!shared.state.lock().unwrap().read);
     }
+    #[test]
+    fn delayed_rate_reply_does_not_survive_target_roundtrip() -> Result<()> {
+        let clock = CaptureClock::new()?;
+        let mut state = State { bitrate: Some(1_000_000), ..State::default() };
+        let mut old = super::super::output::RateWindow::default();
+        let before = clock.now()?;
+        old.observe(1_000_000, true, before);
+        state.target_changed_at = Some(clock.instant(before + 1));
+        let wire = serde_json::to_vec(&Reply::NeedFrame { after: Some(before), rate: old })?;
+        let Reply::NeedFrame { rate, .. } = serde_json::from_slice(&wire)? else { unreachable!() };
+        state.record_rate(rate, clock);
+        assert!(state.rate_drop.is_none());
+        let mut fresh = super::super::output::RateWindow::default();
+        fresh.observe(1_000_000, true, before + 2);
+        state.record_rate(fresh, clock);
+        fresh.observe(1_000_000, false, before + 3);
+        state.record_rate(fresh, clock);
+        assert!(matches!(state.rate_drop, Some(RateSnapshot { target_bps: 1_000_000, fresh: 3, dropped: 2, .. })));
+        state.begin_child();
+        assert!(state.rate_drop.is_none());
+        Ok(())
+    }
+
     #[test]
     fn clock_roundtrip_retains_raw_qpc_to_100ns() {
         let clock = CaptureClock::new().unwrap();

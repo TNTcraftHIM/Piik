@@ -523,6 +523,7 @@ impl Encoder {
                                 }
                             }
                             let dropped = dropper.should_drop_at_rate(target_kbps, fps) && !force;
+                            shared.state.lock().unwrap().rate_window.observe(current.bitrate, dropped, clock.now()?);
                             if dropped {
                                 policy.report_drop();
                                 continue;
