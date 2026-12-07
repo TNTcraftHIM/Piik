@@ -132,3 +132,28 @@ test("manual H264 with no local FMTP uses the existing single-family offer", asy
     expect(await transport.configureVideoCodec("screen", "vp8")).toEqual(["refused"]);
   } finally { transport.close(); }
 });
+
+test("a screen's picture is limited when bandwidth reduced it for a whole window under its ceiling", async () => {
+  const { add, transport } = setup();
+  const report = (timestamp: number, reason: string, targetBitrate: number, seconds: Record<string, number>) => new Map([["video", {
+    id: "video", type: "outbound-rtp", kind: "video", timestamp, targetBitrate, qualityLimitationReason: reason,
+    qualityLimitationDurations: { none: 0, bandwidth: 0, cpu: 0, other: 0, ...seconds },
+  }]]) as unknown as RTCStatsReport;
+  try {
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([track("video")]) }]]));
+    const sender = add.mock.results[0].value.sender as unknown as { getStats(): Promise<RTCStatsReport>; getParameters(): unknown };
+    sender.getParameters = () => ({ encodings: [{ maxBitrate: 4_000_000 }] });
+    Object.assign(transport.pc, { connectionState: "connected" });
+    const window = (...row: Parameters<typeof report>) => { sender.getStats = async () => report(...row); return transport.screenLimited("screen"); };
+    // The first reading has no window to measure.
+    expect(await window(1_000, "none", 4_000_000, { none: 5 })).toBeNull();
+    expect(await window(2_000, "none", 4_000_000, { none: 6 })).toBe(false);
+    expect(await window(3_000, "bandwidth", 1_500_000, { none: 6, bandwidth: 1 })).toBe(true);
+    // Reduced at its ceiling, the picture is held by the sharer's setting, and reduced for CPU by the encoder.
+    expect(await window(4_000, "bandwidth", 4_000_000, { none: 6, bandwidth: 2 })).toBe(false);
+    expect(await window(5_000, "cpu", 1_500_000, { none: 6, bandwidth: 2, cpu: 1 })).toBe(false);
+    // A window that changed its reason cannot tell.
+    expect(await window(6_000, "bandwidth", 1_500_000, { none: 6.5, bandwidth: 2.5, cpu: 1 })).toBeNull();
+    expect(await transport.screenLimited("voice")).toBeNull();
+  } finally { transport.close(); }
+});

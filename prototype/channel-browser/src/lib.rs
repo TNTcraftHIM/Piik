@@ -540,6 +540,27 @@ impl ForwardingBudget {
     }
 }
 
+/// The sending page's run rule for limited screen copies.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct LimitedCopies(piik_channel_core::forwarding::LimitedCopies);
+
+#[wasm_bindgen]
+impl LimitedCopies {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `copies` is one window of every selected screen copy the page sends: `[pairId, flowId, limited]`,
+    /// with `null` where the window could not tell. Returns the reports to send.
+    pub fn observe(&mut self, now_ms: f64, copies: &str) -> Result<String, JsValue> {
+        let copies: Vec<(Uuid, Uuid, Option<bool>)> = parse(copies)?;
+        let copies = copies.into_iter().map(|(pair, flow, limited)| ((pair, flow), limited)).collect();
+        encode(&self.0.observe(now_ms as u64, &copies))
+    }
+}
+
 #[wasm_bindgen(module = "/src/delivery-effects.js")]
 extern "C" {
     #[wasm_bindgen(js_name = deliveryEffect)]

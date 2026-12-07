@@ -16,6 +16,11 @@ export interface BrowserPooledSender {
   carrierScale(): number | undefined;
   setPaused(paused: boolean): void;
   metrics(transport: ConnectionMetrics): ConnectionMetrics;
+  /**
+   * Whether the network holds this member's picture below what its encoder has to send. undefined while the
+   * sender encodes for itself, and null where the pool's latest reading cannot tell.
+   */
+  limited(): boolean | null | undefined;
   dispose(): void;
 }
 
@@ -83,6 +88,7 @@ export class BrowserEncodingPool {
         this.updatePauses();
       },
       metrics: (transport) => this.metrics(member, transport),
+      limited: () => this.limited(member),
       dispose: () => this.remove(member),
     };
   }
@@ -513,6 +519,16 @@ export class BrowserEncodingPool {
     const qualityEligible = !!measured && !member.pending && !group.updating && this.compatible(member, group) &&
       (encoder.nativeEdgeQualityState === "degraded" || fits(group.output, member.budget));
     return projectEncodingMetrics(transport, encoder, measured ? sample : undefined, measured ? previous : undefined, qualityEligible);
+  }
+
+  /** The producer reduced the picture for rate, at a budget this member's own allocation holds under its ceiling. */
+  private limited(member: Member): boolean | null | undefined {
+    const group = member.current;
+    if (member.disposed || (!group && !member.carrier)) return;
+    const reason = group && !group.failed && !group.updating && !member.pending && !member.mixed && !member.paused &&
+      this.compatible(member, group) ? group.output?.reason : undefined;
+    if (!reason || member.budget === undefined) return null;
+    return reason === "bandwidth" && member.budget < member.profile.maxBitrate;
   }
 
   private remove(member: Member): void {

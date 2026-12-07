@@ -896,6 +896,14 @@ export class ChannelMedia {
     return rates;
   }
 
+  /** One window of every selected screen copy this page sends to another runtime, for the shared run rule. */
+  screenCopyLimits(localOutputs: ReadonlySet<string>): Promise<Array<[pairId: string, flowId: string, limited: boolean | null]>> {
+    const screens = new Set(this.publications.filter(publication => publication.kind === "screen").map(publication => publication.id));
+    return Promise.all([...this.peerRuntimes()].flatMap(({ plan, transport }) => plan.outgoing
+      .filter(flow => flow.selected && !flow.presentation && !localOutputs.has(flow.id) && screens.has(flow.publicationId))
+      .map(async (flow): Promise<[string, string, boolean | null]> => [plan.id, flow.id, await transport.screenLimited(flow.id)])));
+  }
+
   private outgoingProfile(publication: ChannelSnapshot["publications"][number], local?: QualityProfile) {
     const settings = local ?? (publication.videoSettings && { ...publication.videoSettings.ceiling, degradationPreference: publication.videoSettings.degradationPreference });
     return settings && { ...settings, displaySource: publication.source?.kind === "screen" };

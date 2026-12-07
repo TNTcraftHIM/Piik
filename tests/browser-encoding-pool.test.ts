@@ -90,6 +90,29 @@ afterEach(() => {
 });
 
 describe("Browser encoding pool ownership", () => {
+  it("says a member's picture is limited when its producer reduced it for rate under the member's own ceiling", async () => {
+    const held = member();
+    const own = pool.create(source, held.sender, held.connection, profile,
+      { ...held.encoded, snapshot: () => ({ ...held.encoded.snapshot(), frames: 1 }) } as BrowserEncodingOutput,
+      async () => true, async () => undefined, vi.fn())!;
+    // A sender that encodes for itself answers from its own report, and a fresh carrier has no producer to ask.
+    expect(own.limited()).toBeUndefined();
+    expect(held.handle.limited()).toBeNull();
+    own.dispose();
+
+    await sample(4);
+    expect(held.producerId()).not.toBeNull();
+    expect(held.handle.limited()).toBe(false);
+    for (const output of producers.values()) output.reason = "bandwidth";
+    await sample(2);
+    expect(held.handle.limited()).toBe(true);
+
+    // At the member's ceiling the reduction is the sharer's setting, not the network.
+    held.demand.budget = profile.maxBitrate;
+    await sample(4);
+    expect(held.handle.limited()).toBe(false);
+  });
+
   it("hides startup clock picture metrics while preserving network, ordinary and paused sender metrics", async () => {
     const fresh = member();
     const metrics = { ...EMPTY_METRICS, frameWidth: 16, frameHeight: 16, resolution: "16x16",

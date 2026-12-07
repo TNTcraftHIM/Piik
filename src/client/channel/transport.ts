@@ -5,7 +5,7 @@ import { control_queue_frames, data_frame_bytes } from "../../../prototype/chann
 import { inputFrameFits } from "../remote-control/protocol";
 import { candidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
-import { collectTrackConnectionMetrics, decodedVideoFrameSamples, type StatsAccumulator } from "../webrtc/stats";
+import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSamples, type OutboundLimitation, type StatsAccumulator } from "../webrtc/stats";
 import { debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
@@ -59,6 +59,8 @@ interface SenderBinding {
   encoded?: BrowserEncodingOutput;
   pooled?: BrowserPooledSender | null;
   startup?: { controller: AbortController; observing: boolean };
+  /** The reading its next window's limitation is measured from, while the sender encodes for itself. */
+  limitation?: OutboundLimitation;
 }
 
 interface OutgoingBinding {
@@ -135,6 +137,25 @@ export class ChannelTransport {
     const main = output.kind === "screen" ? "video" : "audio";
     if (!output.senders.some(({ source }) => source.kind === main && source.readyState === "live")) return [];
     return output.senders.map(({ sender, source, lifetime }) => ({ sender, source, track: sender.track, lifetime: lifetime.signal }));
+  }
+
+  /** One window of this screen's picture for the route owner: whether the network held it below what its encoder had to send. */
+  async screenLimited(flowId: string): Promise<boolean | null> {
+    const owner = this.sending.get(flowId);
+    const binding = owner?.senders.find(binding => binding.source.kind === "video");
+    if (!owner || !binding || owner.paused || this.pc.connectionState !== "connected" || !this.ownsSender(flowId, owner, binding)) return null;
+    const pooled = binding.pooled?.limited();
+    if (pooled !== undefined) {
+      binding.limitation = undefined;
+      return pooled;
+    }
+    const report = await waitForConnectionOperation(binding.lifetime.signal, () => binding.sender.getStats()).catch(() => null);
+    if (!report || !this.ownsSender(flowId, owner, binding)) return null;
+    const ceiling = binding.sender.getParameters().encodings
+      .reduce((sum, encoding) => sum + (encoding.active === false ? 0 : encoding.maxBitrate ?? Infinity), 0);
+    const { limited, sample } = bandwidthLimited(report, binding.limitation, ceiling);
+    binding.limitation = sample;
+    return limited;
   }
 
   outgoingMetrics(report: RTCStatsReport, flowIds: ReadonlySet<string>): Array<{ flowId: string; metrics: ConnectionMetrics }> {

@@ -213,6 +213,64 @@ function qualityLimitationDurationsValue(
   return result;
 }
 
+/** A sender's outbound video rows at one reading, kept to measure the next window from. */
+export type OutboundLimitation = ReadonlyMap<
+  string,
+  { durations: QualityLimitationDurations; timestamp: number }
+>;
+
+/**
+ * Whether the network held a sender's picture below what its encoder had to
+ * send between two readings: the encoder reduced the picture for bandwidth
+ * over the whole window while its allocation stayed under the configured
+ * ceiling. A reduction at the ceiling is the sharer's own setting, and one for
+ * CPU is the encoder's. null where the window cannot tell, as in a Browser
+ * that does not report the limitation.
+ */
+export function bandwidthLimited(
+  report: RTCStatsReport,
+  previous: OutboundLimitation | undefined,
+  ceiling: number,
+): { limited: boolean | null; sample: OutboundLimitation } {
+  const sample = new Map<
+    string,
+    { durations: QualityLimitationDurations; timestamp: number }
+  >();
+  let rows = 0;
+  let untold = false;
+  let reduced = false;
+  let target = 0;
+  report.forEach((row: StatsRecord) => {
+    if (row.type !== "outbound-rtp" || row.kind !== "video" || row.active === false) {
+      return;
+    }
+    rows += 1;
+    const durations = qualityLimitationDurationsValue(row);
+    if (durations) {
+      sample.set(row.id, { durations, timestamp: row.timestamp });
+    }
+    const before = previous?.get(row.id);
+    const reason = stringValue(row, "qualityLimitationReason");
+    const state = nativeEdgeQualityState(
+      reason,
+      durations,
+      before?.durations ?? null,
+      !!before && row.timestamp > before.timestamp,
+    );
+    if (state === "unknown") {
+      untold = true;
+    } else if (state === "degraded" && reason === "bandwidth") {
+      reduced = true;
+    }
+    target += typeof row.targetBitrate === "number" ? row.targetBitrate : Number.NaN;
+  });
+  const limited =
+    rows === 0 || untold || (reduced && Number.isNaN(target))
+      ? null
+      : reduced && target < ceiling;
+  return { limited, sample };
+}
+
 function nativeEdgeQualityState(
   reason: string | null,
   current: QualityLimitationDurations | null,
