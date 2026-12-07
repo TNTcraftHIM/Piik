@@ -93,7 +93,7 @@ export const zhHant = {
   "room.relay.linked": "此網頁和 App",
   "room.relay.webpage": "此網頁",
   "channel.forwarding.title": "協助轉傳",
-  "channel.forwarding.note": "每個接收端在所有房間中只計一次。畫面、語音和檔案分開計算。輸入 0 可關閉轉傳。",
+  "channel.forwarding.note": "同一接收方跨房間只計一次，已連結的網頁與 App 算一個接收方。畫面、語音和檔案分開計算。輸入 0 可關閉轉傳。",
   "channel.forwarding.auto": "自動",
   "channel.forwarding.restoreAuto": "恢復自動",
   "room.relay.appUnavailable": "暫時無法讀取 App 的轉傳設定。",

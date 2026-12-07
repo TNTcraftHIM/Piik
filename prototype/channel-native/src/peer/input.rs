@@ -396,6 +396,7 @@ pub(super) mod tests {
     }
     pub(in crate::peer) fn state() -> Snapshot {
         Snapshot {
+            recipient_owners: Default::default(),
             linked_outputs: Default::default(),
             linked_forwarding: None,
             watch_bytes: vec![],

@@ -982,6 +982,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn linked_candidate_waits_for_its_assigned_input_to_supply_the_copy_cost() -> Result<()> {
+        use piik_channel_core::wire::{ChannelInfo, HostingMode, RoomCreationPolicy};
+        let mut f = crate::peer::tests::support::Fixture::new(crate::peer::tests::support::vp8()).await?;
+        let flow = f.plans.iter().find(|p| p.id == f.sink).unwrap().outgoing[0];
+        let input = flow.input_flow_id.unwrap();
+        let upstream = f.plans.iter().find(|p| p.incoming.iter().any(|flow| flow.id == input)).unwrap().id;
+        let snapshot = Snapshot {
+            recipient_owners: Default::default(),
+            linked_outputs: Default::default(),
+            linked_forwarding: None,
+            watch_activities: vec![], watch_subscriptions: vec![], watch_bytes: vec![], files: vec![],
+            users: vec![], sessions: vec![], voice: vec![], subscriptions: vec![], ice_servers: vec![],
+            publications: vec![f.publication.clone()],
+            pairs: f.plans.clone(),
+            invitation_origin: None, invitation_status: None,
+            channel: ChannelInfo {
+                hosting_mode: HostingMode::Lightweight, room_creation_policy: RoomCreationPolicy::Ordinary,
+                ask_unnamed_member_name: false, managed_room_ids: vec![], can: vec![], removable_rooms: vec![],
+                user_count: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
+                icon: String::new(), owner_id: None, rooms: vec![],
+            },
+        };
+        let (_owner, snapshot) = watch::channel(Some(snapshot));
+        f.driver.snapshot = snapshot;
+        for check_id in [None, Some(Uuid::new_v4())] {
+            let (result, _reply) = oneshot::channel();
+            f.driver.screen_copy = Some(ScreenCopyCheck {
+                pending: ScreenCheck::Candidate(PendingScreenCopy {
+                    pair_id: f.sink, flow_id: flow.id, publication_id: flow.publication_id,
+                    previous_flow_id: None, check_id,
+                }),
+                result, reference: None,
+            });
+            assert_eq!(f.driver.check_screen_copy().await, None);
+            let source_id = Uuid::new_v4();
+            let video = Video::new(SourceTime::local(f.epoch, SystemInstant::now(f.epoch)), Arc::new(Notify::new()));
+            video.set_codec(crate::peer::tests::support::vp8())?;
+            f.driver.sources.insert(source_id, Source {
+                id: source_id, publication_id: flow.publication_id,
+                origin: SourceOrigin::Incoming { pair: upstream, flow_id: input, stream: "fixture".into(), reader: Uuid::new_v4() },
+                kind: MediaKind::Video, feed: SourceFeed::Video(video), layers: None,
+            });
+            let configured = u64::from(f.publication.video_settings.unwrap().ceiling.max_bitrate);
+            assert_eq!(f.driver.check_screen_copy().await, Some(if check_id.is_some() { ScreenAnswer::NeedsReference(configured) } else { ScreenAnswer::Unavailable }));
+            f.driver.sources.remove(&source_id);
+            let inputs = std::mem::take(&mut f.driver.pairs.get_mut(&upstream).unwrap().plan.incoming);
+            assert_eq!(f.driver.check_screen_copy().await, Some(ScreenAnswer::Unavailable));
+            f.driver.pairs.get_mut(&upstream).unwrap().plan.incoming = inputs;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn sdk_minimum_tracks_selected_original_supply_and_its_lifecycle() -> Result<()> {
         // The actual Driver advertises original supply, independently of the
         // grant it gives this selected output. Unknown desired capacity must
@@ -1069,6 +1122,7 @@ mod tests {
         pending_publication.id = Uuid::new_v4();
         let pair = &f.driver.pairs[&f.sink];
         let snapshot = Snapshot {
+            recipient_owners: Default::default(),
             linked_outputs: Default::default(),
             linked_forwarding: None,
             watch_activities: vec![], watch_subscriptions: vec![], watch_bytes: vec![], files: vec![],
@@ -1090,25 +1144,45 @@ mod tests {
             outputs: Default::default(),
             ..Default::default()
         };
-        let samples = [(f.sink, metrics::TransportSendRates {
+        let mut samples = [(f.sink, metrics::TransportSendRates {
             path: active_path, path_since: measured, window: None,
             outputs: HashMap::new(),
             observed_video: [pair.outputs[&(flow_id, MediaKind::Video)].id].into(),
         })].into();
-        assert!(f.driver.screen_copy_reference(&snapshot, pending_publication.id, &rates, &samples).is_none());
+        let pending = ScreenCheck::Candidate(PendingScreenCopy {
+            pair_id: Uuid::new_v4(),
+            flow_id: Uuid::new_v4(),
+            publication_id: pending_publication.id,
+            previous_flow_id: None,
+            check_id: None,
+        });
+        assert!(f.driver.screen_copy_reference(&snapshot, pending, &rates, &samples).is_none());
+        let delegated = ScreenCheck::Reference(PendingScreenReference {
+            check_id: Uuid::new_v4(), cost_bps: cost,
+        });
+        let reference = f.driver.screen_copy_reference(&snapshot, delegated, &rates, &samples)
+            .context("reference member must use its own observed output with the candidate's supplied cost")?;
+        assert_eq!(reference.flow, flow_id);
+        assert_eq!(reference.extra_bps, cost);
+        assert!(f.driver.screen_copy_reference(&snapshot, delegated, &rates, &HashMap::new()).is_none());
         rates.copy_costs.insert(pending_publication.id, cost);
-        let reference = f.driver.screen_copy_reference(&snapshot, pending_publication.id, &rates, &samples)
+        let candidate = ScreenCheck::Candidate(PendingScreenCopy {
+            pair_id: f.sink, flow_id: Uuid::new_v4(), publication_id: pending_publication.id,
+            previous_flow_id: None, check_id: Some(Uuid::new_v4()),
+        });
+        let available = samples.get_mut(&f.sink).unwrap().path.available_bps.take();
+
+        assert!(f.driver.screen_copy_reference(&snapshot, candidate, &rates, &samples).is_none());
+        samples.get_mut(&f.sink).unwrap().path.available_bps = available;
+        assert_eq!(candidate.without_reference(&snapshot, &rates), ScreenAnswer::NeedsReference(cost));
+        assert_eq!(candidate.without_reference(&snapshot, &SenderRates::default()), ScreenAnswer::Unavailable);
+        let reference = f.driver.screen_copy_reference(&snapshot, pending, &rates, &samples)
             .context("new publication should use active media on the same sender")?;
         assert_eq!(reference.flow, flow_id);
         assert_eq!(reference.extra_bps, cost);
         let (result, reply) = oneshot::channel();
         f.driver.screen_copy = Some(ScreenCopyCheck {
-            pending: PendingScreenCopy {
-                pair_id: Uuid::new_v4(),
-                flow_id: Uuid::new_v4(),
-                publication_id: pending_publication.id,
-                previous_flow_id: None,
-            },
+            pending,
             result,
             reference: Some(reference),
         });

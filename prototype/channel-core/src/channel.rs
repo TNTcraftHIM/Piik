@@ -14,6 +14,7 @@ use uuid::Uuid;
 mod discovery;
 mod media_proof;
 mod shared_forwarding;
+mod shared_screen;
 use discovery::Repairs;
 
 /// Domain admission, hosted-room directory and shared transport leases.
@@ -34,6 +35,7 @@ pub struct Channel {
     transports: TransportBook,
     repairs: Repairs,
     shared_forwarding: shared_forwarding::Groups,
+    screen_refusals: Vec<(Uuid, Event)>,
     input_registrations: BTreeMap<Uuid, Vec<crate::input::InputRegistration>>,
     input_presence: BTreeMap<Uuid, Vec<crate::input::InputParticipant>>,
     ice_servers: Vec<Value>,
@@ -203,6 +205,7 @@ impl Channel {
             transports: TransportBook::default(),
             repairs: BTreeMap::new(),
             shared_forwarding: Default::default(),
+            screen_refusals: Vec::new(),
             input_registrations: BTreeMap::new(),
             input_presence: BTreeMap::new(),
             ice_servers,
@@ -262,6 +265,14 @@ impl Channel {
                     current.helper_session_id = helper_session_id;
                     events.extend(self.sync_hosts(previous.is_some(), now));
                     broadcast = true;
+                }
+            }
+            Command::ScreenCopyChecked { check_id, answer } => {
+                if let Some(decision) = self.shared_forwarding.answer_screen(session_id, check_id, answer) {
+                    broadcast = true;
+                    if let shared_screen::Decision::Reject(lease) = decision {
+                        self.reject_screen_copy(lease, now);
+                    }
                 }
             }
             Command::SetAppForwardingLimit { limit } => {
@@ -566,8 +577,30 @@ impl Channel {
         for room in self.remote.values_mut() {
             room.prune_projection(&endpoints, self.service_transit, self.transit_policy, |pair| transports.has_pair(pair));
         }
-        self.shared_forwarding.reconcile(&self.identity, self.remote.values());
         self.reconcile_transports(&endpoints, now);
+        let rejected = self.shared_forwarding.reconcile(&self.identity, self.remote.values(), &self.transports);
+        for lease in rejected {
+            self.reject_screen_copy(lease, now);
+        }
+    }
+
+    fn reject_screen_copy(&mut self, lease: shared_screen::CopyLease, now: u64) {
+        let Some(room_id) = self.publication_room_id(lease.demand.publication) else { return; };
+        let current_binding = self.remote[&room_id].binding().map(Binding::id);
+        let Some(connection) = self.identity.sessions.get(&lease.sender).and_then(|session| session.connection) else { return; };
+        if current_binding != Some(lease.demand.binding) { return; }
+
+        let context = RequestContext { connection, session_id: lease.sender, request_id: None, now };
+        if let Ok(event) = self.host_input(&room_id, HostAction::FlowState {
+            context, flow_id: lease.flow, sender: lease.sender, receiver: lease.demand.receiver,
+            state: FlowState::CapacityUnavailable,
+        }, now) {
+            self.screen_refusals.push(event);
+        }
+    }
+
+    pub(crate) fn take_screen_refusals(&mut self) -> Vec<(Uuid, Event)> {
+        std::mem::take(&mut self.screen_refusals)
     }
 
     pub fn export_state(&self) -> DurableState {
@@ -1298,7 +1331,9 @@ impl Channel {
                 continue;
             }
             if let Ok(event) = self.host_input(&id, HostAction::RouteWake, now) {
-                self.remote.get_mut(&id).unwrap().consume_route_deadline();
+                let room = self.remote.get_mut(&id).unwrap();
+                room.consume_route_deadline();
+                self.shared_forwarding.retry_screen_room(room.binding().expect("route wake has a binding").id());
                 events.push(event);
             }
         }
@@ -2122,10 +2157,16 @@ impl Channel {
                 },
             );
         Snapshot {
-            linked_forwarding: self.shared_forwarding.snapshot(session_id,
+            linked_forwarding: self.shared_forwarding.snapshot(session_id),
+            recipient_owners: self.shared_forwarding.recipient_owners(
                 pairs.iter().filter(|pair| !pair.outgoing.is_empty()).map(|pair| pair.peer_id)
                     .chain(files.iter().flat_map(|plan| plan.downstream.iter().copied()))
-                    .chain(watch_bytes.iter().flat_map(|plan| plan.downstream.iter().copied()))),
+                    .chain(watch_bytes.iter().flat_map(|plan| plan.downstream.iter().copied()))
+                    // A refused branch disappears before the receiver can link or unlink.
+                    // Keep the quota identity of already visible business participants too.
+                    .chain(rooms.iter().flat_map(|r| r.participant_session_ids.iter().copied()))
+                    .chain(rooms.iter().flat_map(|r| r.file_activity.iter().filter(|a| a.receiving).map(|a| a.session_id)))
+                    .chain(watch_activities.iter().flat_map(|a| a.viewers.iter().map(|v| v.session_id)))),
             linked_outputs,
             watch_activities,
             watch_bytes,

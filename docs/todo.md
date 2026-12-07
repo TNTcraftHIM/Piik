@@ -28,20 +28,6 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
-- [ ] **Complete linked Auto admission.** Share startup copies and the single
-  additional-copy check across the linked participant. Let the assigned sender
-  use a linked member's current uplink reference when it has none, with the
-  requested copy's cost supplied by its actual sender. A measured refusal must
-  not be bypassed through another member. Verify the asymmetric case where two
-  Browser outputs are already playing before a Native-only viewer joins,
-  alongside the existing case with an active output on each runtime. Keep
-  physical flow identities, RTC adaptation and room authority unchanged.
-- [ ] **Count linked recipients for a standalone sender.** Move the existing
-  recipient identity projection to the shared snapshot so a sender without its
-  own App link also counts a receiver's linked Web and App once. Reuse manual
-  admission and capacity wakeups, including when the receiver binds after one
-  of its requests was refused. Actual media copies remain separate for Auto.
-
 - [ ] **Android self-preview loses its video track.** A beta.108 report on a
   Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
   phone. Its local ICE/DTLS connection succeeds,

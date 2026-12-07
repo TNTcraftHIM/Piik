@@ -208,8 +208,9 @@ cannot restore them; an increase waits for the Domain's updated admission.
 Runtimes apply the same decision and return refusals to the room writer through
 the existing media/file lifecycle; available capacity wakes waiting work.
 The planner's linked setting supersedes a stale standalone room hint without
-overwriting that saved preference. Auto retains the runtimes' own RTC-based
-admission. The installed companion owning a shared setting
+overwriting that saved preference. Standalone senders receive the same recipient
+identity mapping and apply the same manual counting rule locally; a receiver's
+binding change can wake a previously refused request. The installed companion owning a shared setting
 follows [1Password's integration model](https://support.1password.com/unlock-auto-lock/);
 it does not prescribe Piik's allocation algorithm.
 
@@ -273,16 +274,27 @@ Count each physical transport and outgoing copy at its own level once,
 including the sender's own traffic. Different rooms share the runtime's
 accounting; their estimates are not separate pots of free capacity.
 The accepted screen admission rule starts Auto with two actual outgoing
-copies across the runtime's rooms, including original and relayed screens.
+copies across the participant's rooms and approved linked runtimes, including
+original and relayed screens.
 A further real request compares an active pair's estimated rate minus its
 actual sending rate with the intended copy's observed cost. Other active
 copies are already competing during that observation; their traffic is not
 subtracted again. A positive observation admits one copy, not a batch of
-independent grants spending the same headroom. Native expresses the extra
+independent grants spending the same headroom. The participant waits for the
+new copy's current receiver proof before checking the next additional copy.
+Native expresses the extra
 demand through its RTC controller; Browser reads its normal controller.
 Before a publication has an outgoing sample, its encoded input or existing
 send configuration supplies the startup cost. Observed output takes priority;
-no extra encoder is started merely to measure admission.
+no extra encoder is started merely to measure admission. A current assigned
+input still preparing keeps its existing check pending until it can supply
+that cost or its flow ends. The assigned sender checks first. If it lacks a
+usable reference, one approved linked member can compare its own active path
+against the sender's copy cost. This is an admission reference, not a claim
+about the new path's capacity; each physical RTC still controls its rate.
+A measured shortfall applies to that participant's current demand and cannot
+be bypassed by switching members. The room's existing retry and released
+capacity allow a fresh check.
 When a sender cannot admit the copy, the room tries another eligible upstream
 or its forwarding service. If none has room, the watch remains requested and
 connects automatically when capacity becomes available. An estimate alone

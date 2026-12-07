@@ -289,6 +289,10 @@ pub enum Command {
         pair_id: Uuid,
         state: LinkState,
     },
+    ScreenCopyChecked {
+        check_id: Uuid,
+        answer: ScreenCopyAnswer,
+    },
     FlowState {
         flow_id: Uuid,
         pair_id: Uuid,
@@ -1416,18 +1420,43 @@ impl LinkedOutputs {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedForwarding {
-    /// Current site-approved quota owner for assigned physical peers that have a different ID.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub recipient_owners: BTreeMap<Uuid, Uuid>,
     pub app_session_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<LinkedScreenAdmission>,
     pub limit: Option<u32>,
     pub admitted: BTreeSet<(crate::forwarding::ForwardingKind, Uuid)>,
     pub wake: BTreeMap<crate::forwarding::ForwardingKind, u64>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedScreenAdmission {
+    pub granted: BTreeSet<Uuid>,
+    pub checking: Option<ScreenCopyCheck>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "role", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum ScreenCopyCheck {
+    Candidate { flow_id: Uuid, check_id: Uuid },
+    Reference { check_id: Uuid, cost_bps: u64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum ScreenCopyAnswer {
+    Candidate { pair_id: Uuid, flow_id: Uuid, fits: bool },
+    NeedsReference { pair_id: Uuid, flow_id: Uuid, cost_bps: u64 },
+    Unavailable { pair_id: Uuid, flow_id: Uuid },
+    Reference { fits: Option<bool> },
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    /// Site-approved quota owners of visible recipients whose physical IDs differ.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recipient_owners: BTreeMap<Uuid, Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_forwarding: Option<LinkedForwarding>,
     #[serde(default, skip_serializing_if = "LinkedOutputs::is_empty")]

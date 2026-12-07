@@ -115,7 +115,7 @@ export const zh = {
   "room.relay.linked": "此网页和 App",
   "room.relay.webpage": "此网页",
   "channel.forwarding.title": "协助转发",
-  "channel.forwarding.note": "每个接收端在所有房间里只计一次。画面、语音和文件分别计数。输入 0 可关闭转发。",
+  "channel.forwarding.note": "同一接收方跨房间只计一次，关联的网页和 App 算一个接收方。画面、语音和文件分别计数。输入 0 可关闭转发。",
   "channel.forwarding.auto": "自动",
   "channel.forwarding.restoreAuto": "恢复自动",
   "room.relay.appUnavailable": "暂时无法读取 App 的转发设置。",

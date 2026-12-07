@@ -170,6 +170,15 @@ send to the same external receiver through one Browser while another receiver
 waited. After both initial transfers completed with matching hashes, the waiting
 receiver received its complete file through the other Browser. Admission updates
 and the room writer's reassignment were observed on those actual paths.
+Shared Auto was also exercised with matching Windows App and Browser artifacts.
+Two Browser-only viewers played before a third viewer requested its only path
+through the linked App. The App waited for its assigned input, supplied the
+copy cost, obtained a reference decision from the Browser and delivered actual
+RTP that the third viewer decoded. A four-viewer control started with one
+output per runtime, observed a real capacity refusal, then admitted further
+copies one at a time after the preceding receiver's proof. Existing viewers
+continued playing in both controls. These were generated local streams, not
+measurements of a physical network's capacity or end-to-end latency.
 
 Combined Windows App reports were exercised with two rooms, duplex voice,
 a cancelled file transfer and another continuing download. Both export modes

@@ -1,12 +1,15 @@
 
 use crate::{
-    forwarding::{admit_recipient_slots, file_contribution, media_is_contribution, watch_contribution, ForwardingKind, Slot},
+    forwarding::{admit_recipient_slots, file_contribution, manual_screen_copy, media_is_contribution, watch_contribution, ForwardingKind, Slot},
+    transport::{pair, TransportBook},
     identity::Identity,
     remote::RemoteRoom,
-    wire::{LinkedForwarding, LinkedOutputs},
+    wire::{LinkedForwarding, LinkedOutputs, ScreenCopyAnswer},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
+
+use super::shared_screen::{CopyLease, Decision, Demand, Proposal, ScreenAdmission};
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Groups {
@@ -20,6 +23,7 @@ struct Admission {
     limit: Option<u32>,
     slots: BTreeSet<Slot>,
     wake: BTreeMap<ForwardingKind, u64>,
+    screen: ScreenAdmission,
 }
 
 impl Groups {
@@ -47,38 +51,72 @@ impl Groups {
         owners.into_iter().map(|(session, app)| (session, limits[&app])).collect()
     }
 
-    pub fn reconcile<'a>(&mut self, identity: &Identity, rooms: impl Iterator<Item = &'a RemoteRoom>) {
+    pub fn reconcile<'a>(&mut self, identity: &Identity, rooms: impl Iterator<Item = &'a RemoteRoom>, transports: &TransportBook) -> Vec<CopyLease> {
         let (owners, limits) = Self::membership(identity);
         let mut groups: BTreeMap<_, _> = limits.into_iter().map(|(app, limit)| (app, Admission {
             limit,
             slots: BTreeSet::new(),
             wake: BTreeMap::new(),
+            screen: ScreenAdmission::default(),
         })).collect();
-        let finite: BTreeSet<_> = owners.iter()
-            .filter_map(|(&endpoint, app)| groups[app].limit.is_some().then_some(endpoint)).collect();
+        let mut screen = BTreeMap::<Uuid, BTreeMap<CopyLease, Proposal>>::new();
+        let mut wanted = BTreeSet::new();
+        let mut rejected = Vec::new();
         let mut requested = BTreeMap::<Uuid, BTreeSet<Slot>>::new();
         let mut selected = BTreeMap::<Uuid, BTreeSet<Slot>>::new();
-        if !finite.is_empty() {
-            for room in rooms.filter(|room| room.is_bound()) {
-                let Some(projection) = room.projection() else { continue; };
-                let publications: BTreeMap<_, _> = projection.publications.iter()
-                    .map(|p| (p.id, ForwardingKind::media(p.kind))).collect();
+        if !owners.is_empty() {
+            let confirmed: BTreeSet<_> = transports.confirmed_pairs(identity).collect();
+            for room in rooms {
+                let Some((binding, projection)) = room.projected_binding() else { continue; };
+                let publications: BTreeMap<_, _> = projection.publications.iter().map(|p| (p.id, p)).collect();
+                for publication in projection.publications.iter()
+                    .filter(|p| p.kind == crate::wire::Kind::Screen && !p.paused)
+                {
+                    wanted.extend(projection.views.iter().filter(|(_, view)| {
+                        view.reads() && view.subscriptions.contains(&publication.id)
+                    }).flat_map(|(&receiver, view)| {
+                        std::iter::once(receiver).chain(view.screen_helper(publication.id, publication.kind))
+                            .map(|receiver| Demand { binding: binding.id(), publication: publication.id, receiver })
+                    }));
+                    wanted.extend(projection.flows.iter().filter(|flow| flow.publication_id == publication.id)
+                        .map(|flow| Demand { binding: binding.id(), publication: publication.id, receiver: flow.receiver }));
+                }
                 for (&endpoint, view) in projection.views.iter().filter(|(endpoint, view)| {
-                    finite.contains(endpoint) && (view.reads() || view.transit_endpoint.is_some())
+                    owners.contains_key(endpoint) && (view.reads() || view.transit_endpoint.is_some())
                 }) {
                     let mut linked = LinkedOutputs::default();
                     projection.collect_linked_outputs(endpoint, identity, &mut linked);
+                    let owner = owners[&endpoint];
+                    let limit = groups[&owner].limit;
                     let entries = requested.entry(endpoint).or_default();
                     for flow in projection.flows.iter().filter(|flow| flow.sender == endpoint) {
-                        let Some(kind) = publications.get(&flow.publication_id) else { continue; };
-                        if media_is_contribution(flow.input_flow_id, flow.presentation, flow.id, &linked) {
-                            let slot = (*kind, flow.receiver);
+                        let Some(publication) = publications.get(&flow.publication_id) else { continue; };
+                        let contributes = media_is_contribution(flow.input_flow_id, flow.presentation, flow.id, &linked);
+                        if limit.is_none() && publication.kind == crate::wire::Kind::Screen
+                            && !flow.presentation && !linked.local_media.contains(&flow.id)
+                        {
+                            if let Some(pair_id) = transports.pair_id(flow.sender, flow.receiver) {
+                                let lease = CopyLease {
+                                    sender: endpoint, pair: pair_id, flow: flow.id,
+                                    demand: Demand { binding: binding.id(), publication: publication.id, receiver: flow.receiver },
+                                };
+                                let executable = confirmed.contains(&pair(flow.sender, flow.receiver))
+                                    && binding.routes_current()
+                                    && super::Channel::host_online(identity, room);
+                                let manual = manual_screen_copy(publication, contributes, limit, projection.summary.relay_capacity);
+                                screen.entry(owner).or_default().insert(lease, Proposal {
+                                    lease, manual, paused: publication.paused, ready: flow.proof.is_some(), executable,
+                                });
+                            }
+                        } else if limit.is_some() && contributes {
+                            let slot = (ForwardingKind::media(publication.kind), flow.receiver);
                             entries.insert(slot);
                             if flow.selected {
                                 selected.entry(owners[&endpoint]).or_default().insert(slot);
                             }
                         }
                     }
+                    if limit.is_none() { continue; }
                     let user = identity.sessions[&endpoint].user_id;
                     for (room, target, downstream) in view.files.iter().filter_map(|plan| {
                         Some((&plan.room_id, file_contribution(plan, user)?, &plan.downstream))
@@ -133,20 +171,50 @@ impl Groups {
                     }
                 }
             }
+            if group.limit.is_none() {
+                let continuing = previous.filter(|last| last.limit.is_none());
+                if let Some(last) = continuing {
+                    group.screen = last.screen.clone();
+                }
+                let (freed, refused) = group.screen.reconcile(
+                    screen.remove(&app).unwrap_or_default(), &wanted, continuing.is_none());
+                if freed {
+                    *group.wake.entry(ForwardingKind::Screen).or_default() += 1;
+                }
+                rejected.extend(refused);
+            }
         }
         self.owners = owners;
         self.groups = groups;
         self.requested = requested;
+        rejected
     }
 
-    pub fn snapshot(&self, session: Uuid, downstream: impl Iterator<Item = Uuid>) -> Option<LinkedForwarding> {
+    pub fn retry_screen_room(&mut self, binding: Uuid) {
+        for group in self.groups.values_mut().filter(|group| group.limit.is_none()) {
+            group.screen.retry_room(binding);
+        }
+    }
+
+    pub fn answer_screen(&mut self, reporter: Uuid, check_id: Uuid, answer: ScreenCopyAnswer) -> Option<Decision> {
+        let app = self.owners.get(&reporter)?;
+        let group = self.groups.get_mut(app)?;
+        if group.limit.is_some() { return None; }
+        group.screen.answer(reporter, check_id, answer)
+    }
+
+    pub fn recipient_owners(&self, peers: impl Iterator<Item = Uuid>) -> BTreeMap<Uuid, Uuid> {
+        peers.filter_map(|peer| self.owners.get(&peer).copied()
+            .filter(|owner| *owner != peer).map(|owner| (peer, owner))).collect()
+    }
+
+    pub fn snapshot(&self, session: Uuid) -> Option<LinkedForwarding> {
         let app = *self.owners.get(&session)?;
         let group = &self.groups[&app];
         Some(LinkedForwarding {
             app_session_id: app,
             limit: group.limit,
-            recipient_owners: downstream.filter_map(|peer| self.owners.get(&peer).copied()
-                .filter(|owner| *owner != peer).map(|owner| (peer, owner))).collect(),
+            screen: group.limit.is_none().then(|| group.screen.snapshot(session)),
             admitted: self.requested.get(&session).map(|slots| {
                 group.slots.intersection(slots).copied().collect()
             }).unwrap_or_default(),
