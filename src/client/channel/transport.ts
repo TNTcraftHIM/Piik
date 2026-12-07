@@ -101,6 +101,11 @@ interface OutgoingBinding {
   metrics?: Map<string, StatsAccumulator>;
   codec?: BrowserVideoCodecPreference;
   better?: boolean;
+  /**
+   * Explicit edits of the flow's settings in flight. An edit is not committed until the pool and every sender have
+   * taken it, so a better picture is not on trial beside one: a trial is of settings, and its end changes senders.
+   */
+  editing?: number;
 }
 
 /** A better picture on trial beside a flow's floor: the sending twin of the receiver's remotePicture. */
@@ -751,7 +756,7 @@ export class ChannelTransport {
   /** Ends a trial its flow no longer allows, then offers one where a viewer has proved a floor not yet judged. One trial a pair. */
   private reviewPicture(): void {
     if (this.closed) return;
-    if (this.trial && !(this.pc.connectionState === "connected" && this.trial.owner.better)) this.endTrial(this.trial, false);
+    if (this.trial && !(this.pc.connectionState === "connected" && this.trial.owner.better && !this.trial.owner.editing)) this.endTrial(this.trial, false);
     if (!this.dueFloor()) return;
     // Offered from the queue, where no offer of this side is being made: the next one carries the candidate whole.
     this.enqueue(async () => {
@@ -788,7 +793,7 @@ export class ChannelTransport {
     for (const [id, owner] of this.sending) {
       const floor = owner.senders.find(binding => binding.source.kind === "video");
       // A floor already sending a better picture has moved: its viewer proved that picture.
-      if (!owner.better || owner.failed || owner.replacement || !owner.profile || !owner.codec || !floor || !floor.codecSelection
+      if (!owner.better || owner.editing || owner.failed || owner.replacement || !owner.profile || !owner.codec || !floor || !floor.codecSelection
         || !this.stableSenders?.has(floor.sender) || this.betterCodec(floor)) continue;
       const judged = floor.tried?.source === floor.source && videoQualitySettingsEqual(floor.tried.profile, owner.profile)
         ? BETTER_VIDEO_CODECS.indexOf(floor.tried.family) + 1 : 0;
@@ -1014,27 +1019,38 @@ export class ChannelTransport {
     connected();
   }
 
-  /** An explicit source edit shares the negotiation queue, but cannot fail the pair. */
+  /**
+   * An explicit source edit shares the negotiation queue, but cannot fail the pair. A better picture on trial is
+   * withdrawn unjudged before it, and the review after it offers one at the settings the edit leaves.
+   */
   async configureVideo(id: string, settings: VideoSenderProfile): Promise<void> {
     const owner = this.sending.get(id);
-    const profile = { ...settings, displaySource: owner?.profile?.displaySource };
-    const bindings = await this.senderOperation(async () => {
-      if (this.closed || !owner || this.sending.get(id) !== owner || owner.failed) return [];
-      return owner.senders.filter(binding => binding.source.kind === "video" && binding.sender.getParameters().encodings.length);
-    });
-    // A producer replacement commits through configureCarrier on the sender
-    // queue. Await its acceptance outside that queue, then apply transport caps.
-    await Promise.all(bindings.map(binding => binding.pooled?.updateProfile(this.held(binding, profile))));
-    return this.senderOperation(async () => {
-      if (this.closed || !owner || this.sending.get(id) !== owner || owner.failed) return;
-      for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
-        binding.startup?.controller.abort();
-        const applied = await waitForConnectionOperation(binding.lifetime.signal,
-          () => configureVideoSender(binding.sender, this.held(binding, profile), binding.pooled?.carrierScale()));
-        if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
-      }
-      if (this.sending.get(id) === owner) owner.profile = profile;
-    });
+    if (!owner) return;
+    const profile = { ...settings, displaySource: owner.profile?.displaySource };
+    owner.editing = (owner.editing ?? 0) + 1;
+    this.reviewPicture();
+    try {
+      const bindings = await this.senderOperation(async () => {
+        if (this.closed || this.sending.get(id) !== owner || owner.failed) return [];
+        return owner.senders.filter(binding => binding.source.kind === "video" && binding.sender.getParameters().encodings.length);
+      });
+      // A producer replacement commits through configureCarrier on the sender
+      // queue. Await its acceptance outside that queue, then apply transport caps.
+      await Promise.all(bindings.map(binding => binding.pooled?.updateProfile(profile)));
+      await this.senderOperation(async () => {
+        if (this.closed || this.sending.get(id) !== owner || owner.failed) return;
+        for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
+          binding.startup?.controller.abort();
+          const applied = await waitForConnectionOperation(binding.lifetime.signal,
+            () => configureVideoSender(binding.sender, profile, binding.pooled?.carrierScale()));
+          if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
+        }
+        if (this.sending.get(id) === owner) owner.profile = profile;
+      });
+    } finally {
+      owner.editing--;
+      this.reviewPicture();
+    }
   }
 
   configureVideoCodec(id: string, family: BrowserVideoCodec, automatic = false): Promise<SenderCodecOutcome[]> {

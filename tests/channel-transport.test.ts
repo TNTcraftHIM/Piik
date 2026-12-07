@@ -4,7 +4,7 @@ import type { ChannelSignal, PictureSignal } from "../src/client/channel/protoco
 import { ChannelTransport } from "../src/client/channel/transport";
 import * as encodingOutput from "../src/client/media/browser-encoding-output";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
-import type { VideoSenderProfile } from "../src/client/media/quality";
+import { videoQualitySettingsEqual, type VideoSenderProfile } from "../src/client/media/quality";
 import { automaticVideoCodecPreference } from "../src/client/webrtc/video-codec";
 import { SCREEN_PREPARE_MS } from "../src/shared/core-limits";
 
@@ -246,19 +246,20 @@ test("a better picture that falls due while this side makes an offer goes whole 
 });
 
 test("a viewer that shows a screen is offered AV1 beside it, and the screen moves to it once the viewer shows that", async () => {
-  const { add, send, transport, profile, answer, offered, picture, candidate, flow, better } = await offeredPicture();
+  const { add, send, transport, publish, answer, offered, picture, candidate, flow, better } = await offeredPicture();
   try {
     expect(add.mock.calls[2]).toEqual(["video", expect.objectContaining({ direction: "sendonly", sendEncodings: [expect.objectContaining({ codec: av1 })] })]);
     expect(candidate.setCodecPreferences).toHaveBeenCalledWith([av1, h264, vp8]);
     expect(offered).toMatchObject({ picture: { ...better, exchangeId: offered.exchangeId, state: "offered" }, tracks: [flow] });
     expect(candidate.sender.track).toBeNull();
 
-    // On trial it is held to the screen's low layer ceiling, a quarter of the flow's, and a setting edited meanwhile keeps it there.
+    // On trial it is held to the screen's low layer ceiling, a quarter of the flow's, and settings its flow is given meanwhile keep it there.
     const ceiling = () => candidate.sender.getParameters().encodings[0].maxBitrate;
     expect(add.mock.calls[2][1].sendEncodings![0].maxBitrate).toBe(1_000_000);
     answer(offered, { ...picture, state: "accepted" });
     await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
-    await transport.configureVideo("screen", profile());
+    publish("offer", undefined, 15);
+    await vi.waitFor(() => expect(candidate.sender.getParameters().encodings[0].maxFramerate).toBe(15));
     expect(ceiling()).toBe(1_000_000);
     const sent = send.mock.calls.length;
     transport.signal({ picture: { ...picture, state: "presented" } });
@@ -334,7 +335,7 @@ test("a sender that makes H265 offers it first, and AV1 once the viewer's answer
 });
 
 test("a candidate is held to a quarter of what its floor is granted where the pair carries less than the flow's settings", async () => {
-  const { add, transport, profile, publish, offer, answer } = sharedScreen();
+  const { add, transport, publish, offer, answer } = sharedScreen();
   try {
     publish();
     // The pair grants the floor 1.2 Mbps of the flow's 4 Mbps.
@@ -345,10 +346,11 @@ test("a candidate is held to a quarter of what its floor is granted where the pa
     const candidate = add.mock.results[2].value, offered = await offer();
     expect(add.mock.calls[2][1].sendEncodings![0].maxBitrate).toBe(300_000);
 
-    // The trial keeps that ceiling when a setting is edited meanwhile.
+    // The trial keeps that ceiling when its flow is given other settings meanwhile.
     answer(offered, { ...offered.picture!, state: "accepted" });
     await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
-    await transport.configureVideo("screen", profile());
+    publish("offer", undefined, 15);
+    await vi.waitFor(() => expect(candidate.sender.getParameters().encodings[0].maxFramerate).toBe(15));
     expect(candidate.sender.getParameters().encodings[0].maxBitrate).toBe(300_000);
   } finally { transport.close(); }
 });
@@ -364,7 +366,7 @@ test("a pool that may encode for a candidate is given the trial's ceiling, and t
     return { changeCodec: apply => apply(), updateProfile: async next => { asked.get(sender)!.push(next.maxBitrate); }, carrierScale: () => undefined,
       setPaused() {}, metrics: value => value, dispose() {} } satisfies BrowserPooledSender;
   });
-  const { add, send, transport, profile, publish, offer, answer } = sharedScreen(undefined, { create, dispose() {} } as unknown as BrowserEncodingPool);
+  const { add, send, transport, publish, offer, answer } = sharedScreen(undefined, { create, dispose() {} } as unknown as BrowserEncodingPool);
   try {
     publish();
     answer(await offer());
@@ -372,7 +374,8 @@ test("a pool that may encode for a candidate is given the trial's ceiling, and t
     const floor = add.mock.results[0].value.sender, candidate = add.mock.results[2].value.sender, offered = await offer();
     answer(offered, { ...offered.picture!, state: "accepted" });
     await vi.waitFor(() => expect(asked.get(candidate)).toBeDefined());
-    await transport.configureVideo("screen", profile());
+    publish("offer", undefined, 15);
+    await vi.waitFor(() => expect(asked.get(candidate)!.length).toBeGreaterThan(1));
     expect(new Set(asked.get(candidate))).toEqual(new Set([1_000_000]));
     expect(new Set(asked.get(floor))).toEqual(new Set([4_000_000]));
 
@@ -380,6 +383,59 @@ test("a pool that may encode for a candidate is given the trial's ceiling, and t
     transport.signal({ picture: { ...offered.picture!, state: "presented" } });
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     expect(asked.get(candidate)!.at(-1)).toBe(4_000_000);
+  } finally { transport.close(); }
+});
+
+// An explicit edit waits for the pool to take it outside the sender queue, and the viewer's word on a candidate can
+// arrive meanwhile. The members here answer as the pool's do: one that retires, or is given a newer profile, rejects
+// the change it was still making.
+test("an explicit edit of a screen's settings withdraws the better picture on trial, and one is offered at the settings it leaves", async () => {
+  vi.spyOn(encodingOutput, "supportsBrowserEncoding").mockReturnValue(true);
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({}), captureStream: () => ({ getVideoTracks: () => [track("video")] }) }) });
+  const members = new Map<RTCRtpSender, { asked: number[]; accept(): void }>();
+  const create = vi.fn((_source: MediaStreamTrack, sender: RTCRtpSender, _pc: RTCPeerConnection, profile: VideoSenderProfile) => {
+    let current = profile, retired = false, change: { promise: Promise<void>; resolve(): void; reject(error: Error): void } | undefined;
+    const finish = (error?: Error) => { const done = change; change = undefined; if (error) done?.reject(error); else done?.resolve(); };
+    const asked = [profile.maxBitrate];
+    members.set(sender, { asked, accept: () => finish() });
+    return { changeCodec: apply => apply(), carrierScale: () => undefined, setPaused() {}, metrics: value => value,
+      updateProfile(next) {
+        if (retired) return Promise.reject(new DOMException("retired", "AbortError"));
+        if (videoQualitySettingsEqual(current, next)) return change?.promise ?? Promise.resolve();
+        finish(new DOMException("replaced", "AbortError"));
+        current = next;
+        asked.push(next.maxBitrate);
+        let resolve!: () => void, reject!: (error: Error) => void;
+        const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+        change = { promise, resolve, reject };
+        return promise;
+      },
+      dispose() { retired = true; finish(new DOMException("retired", "AbortError")); },
+    } satisfies BrowserPooledSender;
+  });
+  const { add, transport, profile, publish, offer, answer } = sharedScreen(undefined, { create, dispose() {} } as unknown as BrowserEncodingPool);
+  try {
+    publish();
+    answer(await offer());
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    const floor = add.mock.results[0].value, candidate = add.mock.results[2].value, offered = await offer();
+    answer(offered, { ...offered.picture!, state: "accepted" });
+    await vi.waitFor(() => expect(members.has(candidate.sender)).toBe(true));
+
+    const edit = transport.configureVideo("screen", { ...profile(), maxBitrate: 800_000 });
+    await vi.waitFor(() => expect(members.get(floor.sender)!.asked).toContain(800_000));
+    // The viewer shows the candidate while the pool is still taking the edit: its word is read a queue turn before the pool answers.
+    transport.signal({ picture: { ...offered.picture!, state: "presented" } });
+    await transport.configureAudio("screen", 96_000);
+    for (const member of members.values()) member.accept();
+    await edit;
+
+    // The edit reached the screen's own sender, which stays, and no trial began beside the edit.
+    expect(floor.stop).not.toHaveBeenCalled();
+    expect(candidate.stop).toHaveBeenCalledOnce();
+    expect(members.get(floor.sender)!.asked).toEqual([4_000_000, 800_000]);
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
+    expect(add.mock.calls[3][1].sendEncodings![0].maxBitrate).toBe(200_000);
   } finally { transport.close(); }
 });
 
