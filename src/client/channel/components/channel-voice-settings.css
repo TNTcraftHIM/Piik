@@ -3,7 +3,7 @@
 .c3-audio-settings > section:not(.c3-voice-shortcuts) { display: grid; gap: 8px; }
 .c3-audio-settings > section + section { border-top: 1px solid var(--line); padding-top: 12px; }
 .c3-audio-settings .lr-switch-item .lr-cap { white-space: normal; }
-.c3-voice-shortcuts > header { display: flex; align-items: center; justify-content: space-between; }
+.c3-voice-shortcuts-body > header { display: flex; align-items: center; justify-content: space-between; }
 .c3-voice-shortcuts p { margin: 4px 0 6px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-voice-shortcuts .c3-voice-shortcut-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; row-gap: 2px; padding: 0; }
 .c3-voice-shortcut-row + .c3-voice-shortcut-row { margin-block-start: 10px; }

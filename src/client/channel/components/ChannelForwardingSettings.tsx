@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../ui/copy";
 import { U32_MAX } from "../../../shared/core-limits";
 import { NumberControl } from "../../components/living/NumberControl";
@@ -7,6 +7,7 @@ import type { ChannelController } from "../types";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import "./channel-interface-control.css";
+import "./channel-settings-dialog.css";
 
 export function ForwardingLimit({ name, label, value, min = 0, roomDefault, disabled = false, onChange }: {
   name: string; label: string; value: number | null; min?: number; roomDefault?: string; disabled?: boolean; onChange(value: number | null): void;
@@ -39,14 +40,21 @@ export function ChannelForwardingSettingsForm({ channel }: { channel: ChannelCon
   const { t } = useCopy();
   const linked = channel.state?.linkedForwarding;
   if (!channel.self) return null;
-  return <div className="c3-forwarding-settings c3-forwarding-form">
-    <p>{t("channel.forwarding.note")}</p>
-    {linked ? <LinkedForwardingLimit key={JSON.stringify([channel.state?.channel.id, channel.sessionId,
+  return linked ? <LinkedForwardingLimit key={JSON.stringify([channel.state?.channel.id, channel.sessionId,
       linked.appSessionId, channel.appConnected])} channel={channel} linked={linked} />
-      : <section aria-label={t("room.relay.webpage")}><ForwardingLimit name="browser-forwarding-limit" label={t("room.relay.webpage")}
+      : <ForwardingDetails summary={channel.forwardingLimit === -1 ? t("channel.forwarding.auto") : String(channel.forwardingLimit)}>
+        <section aria-label={t("room.relay.webpage")}><ForwardingLimit name="browser-forwarding-limit" label={t("room.relay.webpage")}
         value={channel.forwardingLimit === -1 ? null : channel.forwardingLimit}
-        onChange={value => channel.setForwardingLimit(value ?? -1)} /></section>}
-  </div>;
+        onChange={value => channel.setForwardingLimit(value ?? -1)} /></section>
+      </ForwardingDetails>;
+}
+
+function ForwardingDetails({ summary, children }: { summary: string; children: ReactNode }) {
+  const { t } = useCopy();
+  return <details className="c3-forwarding-settings c3-settings-details">
+    <summary><span>{t("channel.forwarding.title")}</span><span className="c3-settings-value">{summary}</span></summary>
+    <div className="c3-forwarding-form"><p>{t("channel.forwarding.note")}</p>{children}</div>
+  </details>;
 }
 
 function LinkedForwardingLimit({ channel, linked }: {
@@ -71,7 +79,10 @@ function LinkedForwardingLimit({ channel, linked }: {
     return () => lifetime.abort();
   }, [read, available, linked.appSessionId, linked.limit]);
   const label = t("room.relay.linked");
-  return <section aria-label={label}>
+  return <><ForwardingDetails summary={available && !failed && app
+    ? app.relayOverride === null ? t("channel.forwarding.auto") : String(app.relayOverride)
+    : t(available && !failed ? "common.loading" : "room.relay.appUnavailable")}>
+    <section aria-label={label}>
     {available && !failed && app
       ? <ForwardingLimit name="app-forwarding-limit" label={label} value={app.relayOverride}
         disabled={channel.pending.has("app-relay")} onChange={value => {
@@ -84,6 +95,6 @@ function LinkedForwardingLimit({ channel, linked }: {
         }} />
       : <p role="status">{t(available && !failed ? "common.loading" : "room.relay.appUnavailable")}</p>}
     {available && !failed && app && app.relayOverride !== linked.limit && <p role="status">{t("room.relay.awaitingSite")}</p>}
-    <ChannelSettingsError error={error} />
-  </section>;
+    </section>
+  </ForwardingDetails><ChannelSettingsError error={error} /></>;
 }

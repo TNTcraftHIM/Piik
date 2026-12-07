@@ -1311,8 +1311,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-sharing-section .lr-row-group { gap: 8px; }
 .lr-sharing-section .lr-chip { min-height: 40px; padding: 7px 12px; }
 .lr-sharing-audio-controls { display: grid; gap: 20px; min-width: 0; }
-.lr-sharing-audio-controls > .lr-audio-quality { grid-column: 1 / -1; }
-.lr-sharing-audio-controls > .lr-audio-quality:not(:first-child) { padding-top: 18px; border-top: 1px solid var(--wall-2); }
 @media not (forced-colors: active) {
   :is(input.lr-range, .lr-sharing-panel input[type="range"]) {
     appearance: none;
@@ -1332,15 +1330,15 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   progress.lr-range::-moz-progress-bar { background: var(--action); }
 }
 .lr-sharing-connection { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--wall-2); }
-:is(.lr-sharing-picture-details, .lr-sharing-connection) > summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 8px; border-radius: 12px; color: var(--muted); cursor: pointer; list-style: none; font-size: 12px; transition: color var(--motion-feedback) ease, background-color var(--motion-feedback) ease; }
-:is(.lr-sharing-picture-details, .lr-sharing-connection) > summary::-webkit-details-marker { display: none; }
-:is(.lr-sharing-picture-details, .lr-sharing-connection) > summary:is(:hover, :focus-visible) { color: var(--ink); background: var(--control-hover); }
-:is(.lr-sharing-picture-details, .lr-sharing-connection) > summary > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+:is(.lr-sharing-picture-details, .lr-sharing-audio-details, .lr-sharing-connection) > summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 8px; border-radius: 12px; color: var(--muted); cursor: pointer; list-style: none; font-size: 12px; transition: color var(--motion-feedback) ease, background-color var(--motion-feedback) ease; }
+:is(.lr-sharing-picture-details, .lr-sharing-audio-details, .lr-sharing-connection) > summary::-webkit-details-marker { display: none; }
+:is(.lr-sharing-picture-details, .lr-sharing-audio-details, .lr-sharing-connection) > summary:is(:hover, :focus-visible) { color: var(--ink); background: var(--control-hover); }
+:is(.lr-sharing-picture-details, .lr-sharing-audio-details, .lr-sharing-connection) > summary > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
 .lr-sharing-chevron { grid-column: -2; transition: transform var(--motion-control) ease; }
 details[open] > summary > .lr-sharing-chevron { transform: rotate(180deg); }
 .lr-sharing-picture-summary { display: flex; justify-content: end; flex-wrap: wrap; gap: 4px 12px; font: 11px/1.5 var(--mono); font-variant-numeric: tabular-nums; }
 .lr-sharing-picture-summary > span { white-space: nowrap; }
-:is(.lr-sharing-picture-details, .lr-sharing-connection) > div { display: grid; gap: 20px; padding-top: 16px; }
+:is(.lr-sharing-picture-details, .lr-sharing-audio-details, .lr-sharing-connection) > div { display: grid; gap: 20px; padding-top: 16px; }
 .lr-sharing-connection .lr-row-group:has(.lr-switch-item) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .lr-sharing-connection .lr-switch-item .lr-cap { white-space: normal; }
 @keyframes lr-sharing-enter { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
@@ -1352,8 +1350,8 @@ details[open] > summary > .lr-sharing-chevron { transform: rotate(180deg); }
   .lr-sharing-section .lr-tiles { gap: 8px; }
   .lr-sharing-section .lr-tile { padding: 10px 4px; }
   .lr-sharing-section .lr-tile strong { font-size: 12px; }
-  .lr-sharing-picture-details > summary { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
-  .lr-sharing-picture-details .lr-sharing-chevron { grid-column: 2; grid-row: 1; }
+  :is(.lr-sharing-picture-details, .lr-sharing-audio-details) > summary { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+  :is(.lr-sharing-picture-details, .lr-sharing-audio-details) .lr-sharing-chevron { grid-column: 2; grid-row: 1; }
   .lr-sharing-picture-summary { grid-column: 1 / -1; grid-row: 2; justify-content: start; }
   .lr-resolution-controls > .lr-row-group { gap: 5px; }
   .lr-resolution-controls .lr-chip { padding-inline: 3px; font-size: 12px; letter-spacing: 0; }

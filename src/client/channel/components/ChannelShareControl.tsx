@@ -368,6 +368,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       className={split ? "is-split-more" + tonal : undefined} hint="hint-quality" size="compact" quiet={!split} tone={split ? actionTone : undefined}
       disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog" popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen} />
   </span>;
+  const canAdjustComputerSound = selectedNative?.current && selectedNative.target.kind === "display" && sources.kind === "ready" && sources.systemAudio;
+  const audioBitrate = sourceAudio?.bitrate ?? screenAudioBitrate(quality.maxAudioBitrate);
   const resultHost = panelHasActions ? (settingsOpen ? panelActions.current : null) : inlineActions.current?.closest("footer");
   return <>{actionsHost && createPortal(<>{sourceControl}{publicationActions?.(resultHost ?? null)}</>, actionsHost)}
     <span className="c3-share-feedback" data-share-row={row || undefined} data-publication-actions={hasPublicationActions || undefined}>
@@ -425,8 +427,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
           {canChooseExecution && <EncodingExecutionControl value={encodingExecution} lockedReason={sharing && channel.screenEncodingExecutionEditable(sharing.id) ? undefined : encoderLocked}
             disabled={disabled || busy || !!captureRequest || encodingBusy}
             onChange={execution => sharing ? void shareSettings.run(() => channel.setScreenEncodingExecution(sharing.id, execution)) : channel.setEncodingExecution(execution)} />}</>}
-        audio={<>
-          {sharing && actionTarget && selectedNative?.current && selectedNative.target.kind === "display" && sources.kind === "ready" && sources.systemAudio &&
+        audio={sharing && (actionTarget && canAdjustComputerSound || microphone && microphoneSettings || microphoneAction.error) && <>
+          {actionTarget && selectedNative && canAdjustComputerSound && sources.kind === "ready" &&
             <div className="lr-door-group lr-source-audio-settings">
               {computerCarrier ? <p role="status">{t("screen.computerSoundInUse", { title: computerCarrier })}</p> : <>
               <SwitchItem checked={systemAudioActive} label={t("host.sourcePicker.shareComputerSound")}
@@ -451,12 +453,14 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
             onDevice={deviceId => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { deviceId })); }}
             onVoiceProcessing={voiceProcessing => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { voiceProcessing })); }} />}
           <ChannelSettingsError error={microphoneAction.error} />
-          <AudioBitrateControl value={sourceAudio?.bitrate ?? screenAudioBitrate(quality.maxAudioBitrate)}
+        </>}
+        audioQualitySummary={<span className="lr-sharing-picture-summary">{audioBitrate / 1000} kbps</span>}
+        audioQuality={<AudioBitrateControl value={audioBitrate}
           disabled={disabled || busy || qualityPending}
           onChange={bitrate => {
             if (sharing) void shareSettings.run(() => channel.setSourceAudio(sharing.id, { bitrate }));
             else setQuality({ ...quality, maxAudioBitrate: bitrate });
-          }} /></>} />}</>}
+          }} />} />}</>}
       </div>
       </div>
     </div>

@@ -5,6 +5,7 @@ import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import type { FeedbackCue } from "../feedback-audio";
 import "./channel-feedback-sounds.css";
+import "./channel-settings-dialog.css";
 
 /** Personal playback preferences; event selection and audio lifetime belong to Session. */
 export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelController, "feedbackSound" | "setFeedbackSound" | "setFeedbackClip" | "previewFeedbackSound"> }) {
@@ -31,6 +32,8 @@ export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelContro
       <input id={id} type="range" min={0} max={100} step={1} value={percent}
         style={{ "--range-fill": `${percent}%` } as CSSProperties} aria-label={volumeLabel} aria-valuetext={`${percent}%`}
         onChange={event => channel.setFeedbackSound({ volume: Number(event.target.value) / 100 })} />
+      <details className="c3-settings-details c3-feedback-customize">
+      <summary>{t("interaction.feedbackCustomize")}</summary>
       {(["message", "throw"] as const).map(cue => {
         const title = t(cue === "message" ? "interaction.feedbackMessageCue" : "interaction.feedbackThrowCue");
         const muted = channel.feedbackSound.muted?.[cue] ?? false;
@@ -58,6 +61,7 @@ export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelContro
         if (file) void replace(selection.current, file);
       }} />
       <p>{t("interaction.feedbackLocalClips")}</p>
+      </details>
       {error !== null && <p className="c3-feedback-error" role="status">
         {t(error === "feedback_clip_invalid" ? "interaction.feedbackClipInvalid" : "interaction.feedbackClipSaveFailed")}
       </p>}

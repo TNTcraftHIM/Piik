@@ -1,6 +1,6 @@
 # ADR-0018: Quiet Topology Improvement
 
-- Status: capacity and pool design accepted for the first release. Route improvement remains in controlled lab work.
+- Status: capacity, pool design and playable-route improvement accepted for the first release. The route-improvement policy and acceptance remain open.
 - Date: 2026-11-25
 
 ## Context
@@ -104,7 +104,7 @@ continue to govern delivery.
 | --- | --- | --- |
 | 0 | Offline traces and a replayed decision | Nothing; it produces the evidence |
 | 1 | Automatic admission of real demand at the sender | Two initial copies; additional copies follow mature RTC estimates, with alternate upstreams and recoverable waiting when none has room |
-| 2 | One leaf moved to a strictly better place, with the present proof | A missed opportunity that recurs in the traces |
+| 2 | One leaf moved to a strictly better place, with the present proof | Required for the first release: a sustained opportunity improves delivered media without harming the incumbent or its siblings |
 | 3 | Gradual pool growth and reuse | Reachable pairs retained after business ends, time to recovery and endpoint cost |
 | 4 | Quality comparisons gated by observations; memory across days | Impairment that outlasts natural recovery; capacity that repeats |
 

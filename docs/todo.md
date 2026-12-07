@@ -13,7 +13,8 @@ maintenance line.
 
 The release waits for the public contract, the major-version cutover, the
 accepted first-release work in [ADR-0018](./adr/0018-quiet-topology-improvement.md)
-and any confirmed blocking defect a maintainer can reproduce. Other planned
+and the [codec and adaptation contract](./standards/media-quality.md),
+plus any confirmed blocking defect a maintainer can reproduce. Other planned
 features and reports awaiting field reproduction remain in Now or Next.
 
 - [ ] **Cut over to 3.0.** Maintainers prepare a separate 3.0 deployment,
@@ -74,15 +75,26 @@ features and reports awaiting field reproduction remain in Now or Next.
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
-- [ ] **Automatic encoding under load.** Compare capture, encoder service and
+- [ ] **3.0 playable-route improvement.** Implement the accepted first-release
+  improvement of an already playable upstream through the existing Switch.
+  Define the sustained opportunity and proof of benefit, accounting for harm
+  during a rejected trial, receiver-side limits and delayed natural recovery.
+  [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
+  Separately compare stable downstream senders during input replacement, measuring
+  SDP, keyframes and visible gaps.
+- [ ] **Automatic encoding under load.** Implement automatic codec/execution
+  changes for the first public release. Compare capture, encoder service and
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
   of a requested recovery frame and continued playback on other outputs.
   Generate representative large H264 samples and replay them through actual
   Native and Browser receivers before changing encoded-unit admission; check
   NAL sizes and RTP span against their reassembly limits.
-- [ ] **Additional codecs from actual demand.** Field-test Windows Auto
-  AV1 and HEVC on additional capture adapters and receiving browsers. Extend the
+- [ ] **Additional codecs from actual demand.** Complete first-release AV1 and
+  HEVC sending in Browser, Android, macOS and Linux adapters using mature
+  encoders and actual platform capabilities, with a compatible software path
+  where hardware is unavailable. Field-test Windows Auto on additional capture
+  adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
   Compare one-flow Browser codec changes with ordinary keyframe recovery on
@@ -383,13 +395,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   a full Server from a Vercel-hosted frontend that still needs an external Server,
   and its [Fly.io candidate](./deployment.md#flyio-candidate) lists what
   acceptance requires.
-- [ ] **3.0 playable-route improvement.** Define when a sustained limit warrants
-  replacing a playable upstream and what proof of benefit the current switch
-  owner needs. Account for disruption on a rejected trial and delayed natural
-  recovery.
-  [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
-  Separately compare stable downstream senders during input replacement, measuring
-  SDP, keyframes and visible gaps.
 - [ ] **Field-test same-room screen recovery.** On restricted networks,
   compare [on-demand relay](./research/channel-network-design.md#idle-room-peers-for-delivery-recovery)
   under the [forwarding model](./research/channel-forwarding-plan.md)

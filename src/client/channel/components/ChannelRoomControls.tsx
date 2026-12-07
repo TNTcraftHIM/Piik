@@ -163,8 +163,25 @@ function RoomCreationForm({ channel, inviteOnly, closeOnly, run, onSave, onClose
   const canLoadCopy = connected && !busy && !backupBusy && !inspecting && !imageBusy;
   const disabled = !connected || busy || inspecting || (copy !== null && backupBusy);
   const change = (fields: Partial<RoomDraft>) => setDraft(previous => ({ ...previous, ...fields }));
-  return <>
-    <section className="c3-room-copy-load">
+  return <div className="c3-room-creation">
+    <RoomForm value={draft} disabled={disabled} busy={creating} closeOnly={closeOnly} imageBusy={imageBusy}
+      createLabel={t(copy ? "room.copy.create" : "room.action.create")}
+      onCancel={onClose} onSave={() => {
+        setCreating(true);
+        return onSave(roomSettings(draft, inviteOnly), copy?.file).finally(() => setCreating(false));
+      }}>
+      <RoomIdentityAndAccess value={draft} onChange={change} inviteOnly={inviteOnly} disabled={disabled}
+        imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
+      {copy && <section className="c3-room-copy-load"><p>{copy.file.name}</p>
+        <p>{t("room.copy.retainedFileCount", { count: String(copy.retainedFileCount) })}</p><p>{t("room.copy.loadNote")}</p>
+        <ChannelAction icon="x" quiet label={t("room.copy.remove")} disabled={busy || backupBusy || inspecting} onClick={() => setCopy(null)} />
+      </section>}
+      <p><RoomHostingNote channel={channel} /></p>
+      <details className="c3-settings-details"><summary>{t("room.relay.default")}</summary>
+        <RoomForwardingDefault value={draft.relayCapacity} disabled={disabled} onChange={relayCapacity => change({ relayCapacity })} />
+      </details>
+    </RoomForm>
+    <details className="c3-settings-details"><summary>{t("room.copy.load")}</summary>
       <input ref={input} type="file" accept=".zip,application/zip" hidden onChange={event => {
         const file = event.currentTarget.files?.[0]; event.currentTarget.value = "";
         if (!file || !canLoadCopy) return;
@@ -175,23 +192,8 @@ function RoomCreationForm({ channel, inviteOnly, closeOnly, run, onSave, onClose
       }} />
       <ChannelAction icon="arrowUp" quiet label={t("room.copy.load")}
         disabled={!canLoadCopy} busy={inspecting} onClick={() => input.current?.click()} />
-      {copy && <><p>{copy.file.name}</p><p>{t("room.copy.retainedFileCount", { count: String(copy.retainedFileCount) })}</p><p>{t("room.copy.loadNote")}</p>
-        <ChannelAction icon="x" quiet label={t("room.copy.remove")} disabled={busy || backupBusy || inspecting} onClick={() => setCopy(null)} /></>}
-    </section>
-    <RoomForm value={draft} disabled={disabled} busy={creating} closeOnly={closeOnly} imageBusy={imageBusy}
-      createLabel={t(copy ? "room.copy.create" : "room.action.create")}
-      onCancel={onClose} onSave={() => {
-        setCreating(true);
-        return onSave(roomSettings(draft, inviteOnly), copy?.file).finally(() => setCreating(false));
-      }}>
-      <p><RoomHostingNote channel={channel} /></p>
-      <RoomIdentityAndAccess value={draft} onChange={change} inviteOnly={inviteOnly} disabled={disabled}
-        imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
-      <details className="c3-settings-details"><summary>{t("room.relay.default")}</summary>
-        <RoomForwardingDefault value={draft.relayCapacity} disabled={disabled} onChange={relayCapacity => change({ relayCapacity })} />
-      </details>
-    </RoomForm>
-  </>;
+    </details>
+  </div>;
 }
 
 /** Creation inputs follow the person; a submitted restore keeps its result owner. */
@@ -250,7 +252,7 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
               if (result.cached) onClose(); else setCompleted("uncached");
             }
           })} />}
-        {(canRestore || restoreStarted) && <details className="c3-settings-details"><summary>{t("room.backup.restore")}</summary>
+        {(canRestore || restoreStarted) && <details className="c3-settings-details c3-room-restore"><summary>{t("room.backup.restore")}</summary>
           {inviteOnly && <p>{t("room.backup.inviteOnlyNote")}</p>}
           <BackupControls fileOwner={owner} onClose={formResult.close} available={canRestore} disabled={!canRestore || !connected || busy} busy={backupBusy} replacing={false}
             onRecovery={setCompleted} onRestore={file => { setRestoreStarted(true); return formResult.submit(file.name, () => channel.restoreRoomBackup(file),
@@ -439,9 +441,9 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
             channel={channel} roomId={room.id} operator="domain" serverHosted={serverHosted} />}
         {(can(room, "manage") || removable) && <section id={`${id}-room`} {...panel("room")} hidden={selected !== "room"}>
           {can(room, "manage") && <RoomForm {...form}>
-            {room.available && <p><RoomHostingNote channel={channel} room={room} /></p>}
             <RoomIdentityAndAccess room={room} value={value} onChange={change} inviteOnly={inviteOnly} disabled={disabled}
               imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
+            {room.available && <p><RoomHostingNote channel={channel} room={room} /></p>}
           </RoomForm>}
           {can(room, "manage") && room.access === "private" && members.length > 0 && <details className="c3-room-members">
             <summary>{t("room.settings.members")}</summary>
@@ -469,6 +471,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
         {(can(room, "read") || can(room, "manage")) && <section id={`${id}-data`} {...panel("data")} hidden={selected !== "data"}>
           {selected === "data" && browserHostsRoom && <BrowserRoomPersistence />}
           {can(room, "manage") && backupAvailable && room.available && <section className="c3-backup-controls">
+            <h3>{t("room.backup.title")}</h3>
             <label className="c3-check"><input type="checkbox" checked={includeFiles} disabled={!available || working}
               onChange={event => setIncludeFiles(event.target.checked)} />{t("room.backup.includeFiles")}</label>
             <p>{t("room.backup.fileScope")}</p>
@@ -476,7 +479,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
           </section>}
           {can(room, "manage") && backupAvailable && room.available && <RoomCopyExport channel={channel} roomId={room.id} includeFiles={includeFiles}
             disabled={!available || busy || removing} busy={backupBusy} />}
-          {can(room, "manage") && backupAvailable && <h3>{t("room.backup.title")}</h3>}
+          {can(room, "manage") && backupAvailable && !room.available && <h3>{t("room.backup.title")}</h3>}
           {can(room, "manage") && backupAvailable && inviteOnly && <p>{t("room.backup.inviteOnlyNote")}</p>}
           {can(room, "manage") && <BackupControls onClose={formResult.close} available={backupAvailable} disabled={!connected || busy || removing || !backupAvailable}
             busy={backupBusy} onExport={room.available ? signal => channel.exportRoomBackup(room.id, includeFiles, signal) : undefined}
