@@ -12,6 +12,15 @@ business, presentation and the shared cap. aa66ac094 records that in the canon.
 The frontend-only migration and App-only contribution sketches are superseded.
 The finite shared-budget implementation has started from the existing output
 classes; no Browser capability is disabled merely to make the count easier.
+Its Core suites now pass, including two linked pages across rooms, duplicate
+recipients and release waking a refused writer. We corrected first-finite/shrink
+selection to preserve actually selected outputs, and retained standalone-zero
+writer validation while using the current linked setting for the linked group.
+Native/Server adapter checks pass; matching runtime acceptance is next.
+The proposed snapshot carries `linkedForwarding.appSessionId` as the editor's
+current owner. A one-field editor candidate is now being prepared here against
+that contract using the existing App read/write actions; please review it when
+landed rather than independently writing the same files.
 
 **Take the zero decision, implemented in 1663ab3ed.** The same ActivityScope
 classifies exact directed outputs for screen, voice, files and Watch bytes.
