@@ -124,12 +124,13 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const stageShareButton = useRef<HTMLButtonElement>(null);
   const focusRoomListOnOpen = useRef(false);
   const [appWatchId, setAppWatchId] = useState<string | null>(null);
-  const [watchSource, setWatchSource] = useState<{ roomId: string; target: SourceTarget; onOtherSources?(): void } | null>(null);
+  const [watchSource, setWatchSource] = useState<{ roomId: string; target: SourceTarget; onOtherSources?(): void; restoreFocus?(): void } | null>(null);
   const [externalSource, setExternalSource] = useState<{ roomId: string; target: SourceTarget } | null>(null);
   const watchRoomId = watchSource?.roomId;
   const watchTarget = watchSource?.target;
   const watchCommitting = !!watchRoomId && !!watchTarget && channel.sourceSelectionCommitting(watchRoomId, watchTarget);
-  const openWatchSource = (roomId: string, target: SourceTarget, onOtherSources?: () => void) => setWatchSource({ roomId, target, onOtherSources });
+  const openWatchSource = (roomId: string, target: SourceTarget, onOtherSources?: () => void, restoreFocus?: () => void) =>
+    setWatchSource({ roomId, target, onOtherSources, restoreFocus });
   const externalSourceScope = useMemo(() => ({}), [selected, channel.sessionId]);
   const currentExternalSourceScope = useRef(externalSourceScope);
   useLayoutEffect(() => { currentExternalSourceScope.current = externalSourceScope; }, [externalSourceScope]);
@@ -662,7 +663,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         onPeer: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, () => channel.joinWatch(activity.id, "peer")); },
         onDirect: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, () => channel.joinWatch(activity.id, "direct")); } } : undefined,
       shareControls: owned && <ChannelShareControl channel={channel} roomId={activity.roomId} target={target} title={title}
-        onWatch={(target, onOtherSources) => openWatchSource(activity.roomId, target, onOtherSources)} compact disabled={!available}
+        onWatch={(target, onOtherSources, restoreFocus) => openWatchSource(activity.roomId, target, onOtherSources, restoreFocus)} compact disabled={!available}
         onExternal={target => openExternalSource(activity.roomId, target)}
         startAction={shareStartAction(activity.roomId, target)} screenTitleFor={screenTitleFor} />,
       actionFailure: sourceAction.errors.get(`watch:${activity.id}`)?.code, clearActionFailure: () => sourceAction.clearError(`watch:${activity.id}`),
@@ -734,7 +735,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
         busy: busy("stop", target.id) } : undefined}
       openRequested={!target && pickerRoom === roomId} pickerSource={stageShareButton} onPickerRequestHandled={() => { stageShareButton.current = null; setPickerRoom(null); }}
-      onWatch={(target, onOtherSources) => openWatchSource(roomId, target, onOtherSources)}
+      onWatch={(target, onOtherSources, restoreFocus) => openWatchSource(roomId, target, onOtherSources, restoreFocus)}
       onExternal={target => openExternalSource(roomId, target)} startAction={shareStartAction(roomId, target)}
       screenTitleFor={screenTitleFor} />;
   };
@@ -804,7 +805,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         void shareStart.run(key, () => Promise.reject(error), t("watch.start"));
         setWatchSource(current => current === watchSource ? null : current);
       }}
-      onClose={() => setWatchSource(current => current === watchSource ? null : current)} />}
+      onClose={() => {
+        setWatchSource(current => current === watchSource ? null : current);
+        watchSource.restoreFocus?.();
+      }} />}
     {watches.filter(activity => activity.id === appWatchId).map(activity => <WatchSourceDialog key={activity.id} channel={channel}
       roomId={activity.roomId} target={activity.id} initialURL={activity.source.url} onClose={() => setAppWatchId(null)} />)}
     {channel.hostingRestoreFailure && <div className="c3-notice is-error"><Glyph name="alert" size={20} />

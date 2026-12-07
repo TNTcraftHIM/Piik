@@ -114,7 +114,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   compact?: boolean; variant?: "split"; publicationActions?: PublicationActions; compactCaption?: boolean; disabled: boolean;
   stopAction?: { run(): Promise<void>; busy: boolean };
   openRequested?: boolean; pickerSource?: React.RefObject<HTMLButtonElement | null>; onPickerRequestHandled?(): void;
-  onWatch(target: SourceTarget, onOtherSources?: () => void): void;
+  onWatch(target: SourceTarget, onOtherSources?: () => void, restoreFocus?: () => void): void;
   onExternal?(target: SourceTarget): void;
   screenTitleFor?(id: string): string | undefined;
   startAction: ShareStartAction;
@@ -268,8 +268,10 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const openWatchSource = () => {
     if (!actionTarget) return;
     close();
-    sourceButton()?.focus({ preventScroll: true });
-    onWatch(actionTarget, directWatch ? () => setOtherSourcesRequested(true) : undefined);
+    const button = sourceButton();
+    button?.focus({ preventScroll: true });
+    onWatch(actionTarget, directWatch ? () => setOtherSourcesRequested(true) : undefined,
+      directWatch && button ? focusAfterShareAction(button, sourceButton, sourceActionKey(roomId, actionTarget)) : undefined);
   };
   const start = (operation: () => Promise<void>, onSuccess?: () => void, candidateTitle?: string) => {
     if (!actionTarget) return;
@@ -354,7 +356,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   } else if (row && !switchSource && target) {
     primaryButton = committing ? <Tooltip text={t(commitLabel) + " " + t("screen.commitSubmitted")}><span role="img" tabIndex={0} aria-label={t(commitLabel)}><BrandLoader /></span></Tooltip> : null;
   }
-  const sourceControl = <span ref={trigger} className="c3-share-control">
+  const sourceControl = <span ref={trigger} className="c3-share-control"
+    data-watch-predecessor={watching?.predecessor?.kind === "watch" ? sourceActionKey(roomId, watching.predecessor) : undefined}>
     {primaryButton}{!row && !split && cancellable && cancelButton}
   </span>;
   const panelHasActions = compactCaption && hasPublicationActions && !captureRequest && !cancellable;
@@ -478,16 +481,24 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   </>;
 }
 
-function focusAfterShareAction(button?: HTMLButtonElement, sourceButton?: () => HTMLButtonElement | null | undefined) {
+function focusAfterShareAction(button?: HTMLButtonElement, sourceButton?: () => HTMLButtonElement | null | undefined, watchKey?: string) {
   const doc = button?.ownerDocument;
   const dock = button?.closest(".c3-share-dock");
   const list = button?.closest(".c3-share-list");
+  const region = watchKey && button?.closest(".c3-share-dock, .c3-monitor");
   return () => doc?.defaultView?.requestAnimationFrame(() => {
     if (doc.activeElement !== doc.body && doc.activeElement !== button) return;
     const source = sourceButton?.();
     if (source?.checkVisibility() && !source.disabled) {
       source.focus({ preventScroll: true });
       return;
+    }
+    if (watchKey && region) {
+      const successor = region.querySelector<HTMLButtonElement>(`[data-watch-predecessor="${CSS.escape(watchKey)}"] button[aria-haspopup="dialog"]:enabled`);
+      if (successor?.checkVisibility() && !successor.closest("[inert]")) {
+        successor.focus({ preventScroll: true });
+        return;
+      }
     }
     if (button?.isConnected || !dock?.isConnected) return;
     const home = list?.matches(":popover-open") ? list : dock;
