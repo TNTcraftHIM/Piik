@@ -1481,7 +1481,7 @@ export const en: Record<CopyKey, string> = {
   "connection.displaySampleAge": "Local display sample: {ms} ms ago",
   "connection.localDisplaySample": "Local display",
   "connection.sampleWindow": "Sample window: {ms} ms",
-  "connection.streamSampleAge": "Sample delay: {ms} ms",
+  "connection.streamSampleAge": "Sample: {ms} ms ago",
   "connection.appMetricScope": "The App reports network measurements and, when available, outgoing video size and frame rate.",
   "connection.displayMetricScope": "A received picture’s resolution, frame rate and playback are measured where this device displays it.",
   "host.details.hide": "Hide connection details",

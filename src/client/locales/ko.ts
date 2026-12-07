@@ -1475,7 +1475,7 @@ export const ko = {
   "connection.displaySampleAge": "이 기기의 화면 측정: {ms}ms 전",
   "connection.localDisplaySample": "이 기기의 화면",
   "connection.sampleWindow": "측정 구간: {ms}ms",
-  "connection.streamSampleAge": "샘플 지연: {ms}ms",
+  "connection.streamSampleAge": "측정: {ms}ms 전",
   "connection.appMetricScope": "App은 네트워크 측정값을 보고하고, 가능한 경우 보내는 영상의 크기와 프레임 레이트도 보고해요.",
   "connection.displayMetricScope": "받는 영상의 해상도, 프레임 레이트, 재생 측정값은 이 기기에서 표시할 때 측정해요.",
   "connection.noRoomLinks": "아직 피어 연결이 없어요. 방 조작에는 사이트 시그널링을 사용해요.",

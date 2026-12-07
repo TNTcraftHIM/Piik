@@ -1460,7 +1460,7 @@ export const ja = {
   "connection.displaySampleAge": "この端末での表示測定：{ms} ミリ秒前",
   "connection.localDisplaySample": "この端末での表示",
   "connection.sampleWindow": "測定区間：{ms} ミリ秒",
-  "connection.streamSampleAge": "計測の遅延：{ms} ms",
+  "connection.streamSampleAge": "測定：{ms} ミリ秒前",
   "connection.appMetricScope": "App はネットワークの計測値と、取得できる場合は送信映像の解像度とフレームレートを報告します。",
   "connection.displayMetricScope": "受信映像の解像度、フレームレート、再生の計測値は、この端末で表示するときに測定します。",
   "connection.noRoomLinks": "ピア接続はまだありません。ルームの操作にはサイトとのシグナリングを使います。",

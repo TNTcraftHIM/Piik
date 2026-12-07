@@ -1460,7 +1460,7 @@ export const zhHant = {
   "connection.displaySampleAge": "本機顯示樣本距今 {ms} 毫秒",
   "connection.localDisplaySample": "本機顯示",
   "connection.sampleWindow": "取樣區間 {ms} 毫秒",
-  "connection.streamSampleAge": "取樣延遲：{ms} 毫秒",
+  "connection.streamSampleAge": "樣本距今 {ms} 毫秒",
   "connection.appMetricScope": "App 提供網路測量資料，並在有資料時回報傳送畫面的解析度和影格率。",
   "connection.displayMetricScope": "收到畫面的解析度、影格率和播放資料在本機顯示時測得。",
   "connection.noRoomLinks": "暫時沒有點對點連線。房間操作透過站點信令進行。",

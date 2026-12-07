@@ -1479,7 +1479,7 @@ export const zh = {
   "connection.displaySampleAge": "本机显示样本距今 {ms} 毫秒",
   "connection.localDisplaySample": "本机显示",
   "connection.sampleWindow": "采样窗口 {ms} 毫秒",
-  "connection.streamSampleAge": "采样延迟：{ms} 毫秒",
+  "connection.streamSampleAge": "样本距今 {ms} 毫秒",
   "connection.appMetricScope": "App 提供网络测量，并在有数据时报告发送画面的分辨率和帧率。",
   "connection.displayMetricScope": "收到画面的分辨率、帧率和播放数据在本机显示时测得。",
   "host.details.hide": "隐藏连接详情",
