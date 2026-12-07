@@ -755,7 +755,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 
 /* text inputs */
 .c3-form-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
-.c3-input { min-width: 0; width: 100%; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--c3-inset-radius); padding: 10px 11px; font: inherit; font-size: 13px; }
+.c3-input { min-width: 0; width: 100%; min-height: var(--control-compact-size); box-sizing: border-box; color: var(--ink); background: var(--paper); border: 1px solid var(--control-edge); border-radius: var(--c3-inset-radius); padding: 9px 12px; font: inherit; font-size: var(--type-body-size); line-height: var(--type-body-line); }
 .c3-input:focus { outline: 2px solid var(--action); outline-offset: 2px; }
 
 .lr-input {
