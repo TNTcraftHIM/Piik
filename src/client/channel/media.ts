@@ -396,7 +396,7 @@ export class ChannelMedia {
     this.refresh();
   }
 
-  private preparePicture(pairId: string, binding: PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, format: RTCRtpCodecParameters): boolean {
+  private preparePicture(pairId: string, binding: PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, formats: readonly RTCRtpCodecParameters[]): boolean {
     const peer = this.peers.get(pairId), floor = peer?.inputs.get(binding.flowId);
     const flow = peer?.plan.incoming.find(f => f.id === binding.flowId && f.selected);
     const decline = (reason: string): false => {
@@ -421,7 +421,7 @@ export class ChannelMedia {
       && this.ownsInput(peer,flow.id,floor) && receiver.track.readyState === "live";
     const picture = {binding,stream,floor,foreground:false,pendingAck:false,proof: {composited() {},stop() {}}};
     peer.picture = picture;
-    picture.proof = observePicture(receiver,mid,format,owns,() => {
+    picture.proof = observePicture(receiver,mid,formats,owns,() => {
       if (!owns()) return;
       peer.picture!.foreground = true;
       peer.picture!.pendingAck = true;

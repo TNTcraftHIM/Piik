@@ -343,14 +343,15 @@ function mediaRecord(
 export function decodedVideoFrameSamples(
   report: RTCStatsReport,
   selector: StatsMediaSelector | null = null,
-  expected?: { mid: string; mimeType: string; payloadType: number },
+  expected?: { mid: string; formats: ReadonlyArray<{ mimeType: string; payloadType: number }> },
 ): Array<{ id: string; framesDecoded: number | null }> {
   const samples = mediaRecords(report, "receive", selector);
+  // The format a section receives is one of those it negotiated, and which one is the sender's choice.
   const accepted = expected ? samples.filter(record => {
     const codec = linkedMediaCodec(report, record, transportRecord(report, record), "video");
+    const mimeType = stringValue(codec, "mimeType")?.toLowerCase(), payloadType = numberValue(codec, "payloadType");
     return stringValue(record, "mid") === expected.mid
-      && stringValue(codec, "mimeType")?.toLowerCase() === expected.mimeType.toLowerCase()
-      && numberValue(codec, "payloadType") === expected.payloadType;
+      && expected.formats.some(format => format.mimeType.toLowerCase() === mimeType && format.payloadType === payloadType);
   }) : samples;
   return accepted.map(record => ({
     id: record.id, framesDecoded: numberValue(record, "framesDecoded"),

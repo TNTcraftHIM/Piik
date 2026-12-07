@@ -483,13 +483,14 @@ test.each([
   } finally { transport.close(); }
 });
 
-// The signal names no format: the picture is the one better family the candidate's receiver negotiated.
+// The signal names no format. The sender chooses among what the candidate's section negotiated, a Native one from
+// every family its endpoint lists, so the viewer prepares for each better format and its proof reads which arrives.
 test.each([
-  ["H265", [{ ...h265, payloadType: 49 }, { ...h264, payloadType: 102 }], 49],
-  ["AV1", [{ ...h264, payloadType: 102 }, { ...av1, payloadType: 45 }], 45],
-  ["two better families", [{ ...h265, payloadType: 49 }, { ...av1, payloadType: 45 }], undefined],
+  ["H265", [{ ...h265, payloadType: 49 }, { ...h264, payloadType: 102 }], [49]],
+  ["AV1", [{ ...h264, payloadType: 102 }, { ...av1, payloadType: 45 }], [45]],
+  ["two better families", [{ ...h265, payloadType: 49 }, { ...h264, payloadType: 102 }, { ...av1, payloadType: 45 }], [49, 45]],
   ["no better family", [{ ...h264, payloadType: 102 }], undefined],
-] as const)("a viewer whose receiver negotiated %s for a better picture prepares that format or declines", async (_, codecs, payloadType) => {
+] as const)("a viewer whose receiver negotiated %s for a better picture prepares its better formats or declines", async (_, codecs, payloadTypes) => {
   const picture = vi.fn(() => true);
   const { add, send, transport } = setup(true, { picture });
   const stream = new MediaStream([track("video")]);
@@ -503,11 +504,12 @@ test.each([
     transport.signal({ exchangeId: "offered", description: { type: "offer", sdp: "offer" }, tracks: [{ flowId: "screen", streamId: "first" }], picture: offered });
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "offered" })));
     const answered: ChannelSignal = send.mock.calls.find(([signal]) => signal.exchangeId === "offered")![0];
-    if (payloadType === undefined) {
+    if (payloadTypes === undefined) {
       expect(picture).not.toHaveBeenCalled();
       expect(answered.picture).toBeUndefined();
     } else {
-      expect(picture).toHaveBeenCalledWith(offered, stream, incoming.receiver, "9", expect.objectContaining({ payloadType }));
+      expect(picture).toHaveBeenCalledWith(offered, stream, incoming.receiver, "9",
+        payloadTypes.map(payloadType => expect.objectContaining({ payloadType })));
       expect(answered.picture).toEqual({ ...offered, state: "accepted" });
     }
   } finally { transport.close(); }

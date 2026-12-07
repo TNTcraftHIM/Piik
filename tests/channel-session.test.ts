@@ -9336,7 +9336,8 @@ test.each(["promoted", "offered-again", "withdrawn", "failed-before-shown", "fai
     ["av1", { id: "av1", type: "codec", mimeType: format.mimeType, payloadType: format.payloadType, transportId: "transport" }],
     ["transport", { id: "transport", type: "transport" }],
   ]) as RTCStatsReport,
-    getParameters: () => ({ codecs: [format] }) } as RTCRtpReceiver;
+    // A Native section lists every family its endpoint has. The picture is the format that arrives.
+    getParameters: () => ({ codecs: [{ mimeType: "video/H265", clockRate: 90000, payloadType: 49 }, format] }) } as RTCRtpReceiver;
   try {
     pc.receivers = [floorReceiver, trialReceiver];
     await receiveScreen(fixture, floor);

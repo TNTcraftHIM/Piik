@@ -9,7 +9,7 @@ import { collectTrackConnectionMetrics, decodedVideoFrameSamples, type StatsAccu
 import { debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
-import { applyVideoCodecPreference, BETTER_VIDEO_CODECS, betterCodecPreferences, betterVideoCodec, matchesVideoCodec, switchableCodecPreferences, normalizeVideoOfferSdp, type BetterVideoCodec, type BrowserVideoCodec, type BrowserVideoCodecPreference, type SenderVideoCodec } from "../webrtc/video-codec";
+import { applyVideoCodecPreference, BETTER_VIDEO_CODECS, betterCodecPreferences, betterVideoFormats, matchesVideoCodec, switchableCodecPreferences, normalizeVideoOfferSdp, type BetterVideoCodec, type BrowserVideoCodec, type BrowserVideoCodecPreference, type SenderVideoCodec } from "../webrtc/video-codec";
 import type { ChannelPublication, PictureSignal, ChannelSignal } from "./protocol";
 import { samePictureAttempt } from "./picture-proof";
 import { DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
@@ -127,7 +127,7 @@ interface TransportOptions {
   videoPool?: BrowserEncodingPool;
   send(payload: ChannelSignal): void;
   receive(flowId: string, stream: MediaStream): void;
-  picture?(binding: PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, format: RTCRtpCodecParameters): boolean;
+  picture?(binding: PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, formats: readonly RTCRtpCodecParameters[]): boolean;
   pictureRemoved?(binding: PictureSignal, promoted?: MediaStream): void;
   retire?(flowId: string): void;
   outgoingFailed?(flowId: string): void;
@@ -1243,13 +1243,13 @@ export class ChannelTransport {
             } else {
               const stream = this.receiving.get(picture.streamId), track = stream?.getVideoTracks()[0];
               const tr = track && this.pc.getTransceivers().find(t => t.receiver.track === track);
-              // The better picture is the one better family this receiver negotiated. The signal names no format.
-              const codecs = tr?.receiver.getParameters().codecs ?? [], family = betterVideoCodec(codecs);
-              const format = family && codecs.find(codec => matchesVideoCodec(codec, family));
+              // The signal names no format and a section may negotiate several: the sender chooses among them, and the
+              // proof reads which one arrives.
+              const formats = betterVideoFormats(tr?.receiver.getParameters().codecs ?? []);
               if (!stream || !tr?.mid) reason = "missing-receiver";
-              else if (!format) reason = "picture-not-negotiated";
+              else if (!formats.length) reason = "picture-not-negotiated";
               else if (tr.currentDirection !== "recvonly") reason = "unexpected-direction";
-              else if (!this.options.picture?.(picture, stream, tr.receiver, tr.mid, format)) reason = "picture-admission-declined";
+              else if (!this.options.picture?.(picture, stream, tr.receiver, tr.mid, formats)) reason = "picture-admission-declined";
               else {
                 this.remotePicture = picture;
                 accepted = { ...picture, state: "accepted" };
