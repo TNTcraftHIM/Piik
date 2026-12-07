@@ -5,7 +5,7 @@ import { control_queue_frames, data_frame_bytes } from "../../../prototype/chann
 import { inputFrameFits } from "../remote-control/protocol";
 import { candidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
-import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSamples, type OutboundLimitation, type StatsAccumulator } from "../webrtc/stats";
+import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSamples, type LimitedWindow, type OutboundLimitation, type StatsAccumulator } from "../webrtc/stats";
 import { debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
@@ -139,8 +139,8 @@ export class ChannelTransport {
     return output.senders.map(({ sender, source, lifetime }) => ({ sender, source, track: sender.track, lifetime: lifetime.signal }));
   }
 
-  /** One window of this screen's picture for the route owner: whether the network held it below what its encoder had to send. */
-  async screenLimited(flowId: string): Promise<boolean | null> {
+  /** The window this screen's sender vouches for since its last reading, for the route owner, or null where it can vouch for none. */
+  async screenLimited(flowId: string): Promise<LimitedWindow | null> {
     const owner = this.sending.get(flowId);
     const binding = owner?.senders.find(binding => binding.source.kind === "video");
     if (!owner || !binding || owner.paused || this.pc.connectionState !== "connected" || !this.ownsSender(flowId, owner, binding)) return null;
@@ -153,9 +153,10 @@ export class ChannelTransport {
     if (!report || !this.ownsSender(flowId, owner, binding)) return null;
     const ceiling = binding.sender.getParameters().encodings
       .reduce((sum, encoding) => sum + (encoding.active === false ? 0 : encoding.maxBitrate ?? Infinity), 0);
-    const { limited, sample } = bandwidthLimited(report, binding.limitation, ceiling);
+    const { window, sample } = bandwidthLimited(report, binding.limitation,
+      target => Number.isNaN(target) ? null : target < ceiling);
     binding.limitation = sample;
-    return limited;
+    return window;
   }
 
   outgoingMetrics(report: RTCStatsReport, flowIds: ReadonlySet<string>): Array<{ flowId: string; metrics: ConnectionMetrics }> {
@@ -463,6 +464,8 @@ export class ChannelTransport {
         output.paused = paused;
         const owner = output;
         for (const sender of owner.senders) {
+          // A limited window covers only time the copy was sent.
+          sender.limitation = undefined;
           if (sender.sender.track && sender.sender.track !== sender.source) sender.sender.track.enabled = !paused;
           if (paused && sender.startup && !sender.startup.controller.signal.aborted) {
             sender.startup.controller.abort();

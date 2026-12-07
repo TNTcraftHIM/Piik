@@ -1028,7 +1028,7 @@ export class ChannelSession {
       const copies = await this.media.screenCopyLimits(new Set(this.roomSnapshot?.linkedOutputs?.localMedia));
       if (this.limitedWatch !== watch) return;
       if (this.view.connection === "connected") {
-        for (const command of JSON.parse(rule.observe(performance.now(), JSON.stringify(copies))) as ChannelCommand[]) this.send(command);
+        for (const command of JSON.parse(rule.observe(JSON.stringify(copies))) as ChannelCommand[]) this.send(command);
         if (copies.length) {
           watch.timer = setTimeout(read, RTC_STATS_SAMPLE_MS);
           return;

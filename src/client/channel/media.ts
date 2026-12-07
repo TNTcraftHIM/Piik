@@ -3,7 +3,7 @@ import type { Av1PictureSignal } from "./protocol";
 import type { LaneData } from "./byte-delivery";
 import { currentCandidateGeneration } from "../webrtc/linear-ice-candidate";
 import { observeDecodedFrameProof } from "../media/decoded-frame-proof";
-import { collectConnectionMetrics, collectTrackConnectionMetrics, createStatsAccumulator, decodedVideoFrameSamples, type StatsAccumulator } from "../webrtc/stats";
+import { collectConnectionMetrics, collectTrackConnectionMetrics, createStatsAccumulator, decodedVideoFrameSamples, type LimitedWindow, type StatsAccumulator } from "../webrtc/stats";
 import { P2pQualityProbe } from "../media/candidate-quality-probe";
 import { VIEWER_QUALITY_EVIDENCE_INTERVAL_MS } from "../../shared/protocol";
 import type { ChannelCommand, ChannelPair, ChannelSignal, ChannelSnapshot } from "./protocol";
@@ -896,12 +896,12 @@ export class ChannelMedia {
     return rates;
   }
 
-  /** One window of every selected screen copy this page sends to another runtime, for the shared run rule. */
-  screenCopyLimits(localOutputs: ReadonlySet<string>): Promise<Array<[pairId: string, flowId: string, limited: boolean | null]>> {
+  /** The window each selected screen copy this page sends to another runtime vouches for, for the shared run rule. */
+  screenCopyLimits(localOutputs: ReadonlySet<string>): Promise<Array<[pairId: string, flowId: string, window: LimitedWindow | null]>> {
     const screens = new Set(this.publications.filter(publication => publication.kind === "screen").map(publication => publication.id));
     return Promise.all([...this.peerRuntimes()].flatMap(({ plan, transport }) => plan.outgoing
       .filter(flow => flow.selected && !flow.presentation && !localOutputs.has(flow.id) && screens.has(flow.publicationId))
-      .map(async (flow): Promise<[string, string, boolean | null]> => [plan.id, flow.id, await transport.screenLimited(flow.id)])));
+      .map(async (flow): Promise<[string, string, LimitedWindow | null]> => [plan.id, flow.id, await transport.screenLimited(flow.id)])));
   }
 
   private outgoingProfile(publication: ChannelSnapshot["publications"][number], local?: QualityProfile) {

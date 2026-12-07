@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 mod limited_copies;
 mod screen_capacity;
-pub use limited_copies::LimitedCopies;
+pub use limited_copies::{LimitedCopies, Window};
 pub use screen_capacity::{PathRate, SenderRates};
 
 // Auto's accepted startup allowance before a sender has capacity evidence.

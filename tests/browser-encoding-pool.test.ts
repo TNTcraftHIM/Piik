@@ -90,7 +90,15 @@ afterEach(() => {
 });
 
 describe("Browser encoding pool ownership", () => {
-  it("says a member's picture is limited when its producer reduced it for rate under the member's own ceiling", async () => {
+  it("vouches for a member's window that rate reduced throughout at its producer, under the member's own ceiling", async () => {
+    // How long each reason has held a producer's picture, as its report accounts for it.
+    const seconds = { none: 0, bandwidth: 0, cpu: 0, other: 0 };
+    const report = vi.mocked(BrowserEncodingProducer.prototype.report).getMockImplementation()!;
+    vi.mocked(BrowserEncodingProducer.prototype.report).mockImplementation(async function (this: BrowserEncodingProducer) {
+      const row = videoOutbound(await report.call(this))!;
+      seconds[producers.get(this)!.reason as keyof typeof seconds] += 0.5;
+      return stats({ ...row, qualityLimitationDurations: { ...seconds } });
+    });
     const held = member();
     const own = pool.create(source, held.sender, held.connection, profile,
       { ...held.encoded, snapshot: () => ({ ...held.encoded.snapshot(), frames: 1 }) } as BrowserEncodingOutput,
@@ -102,15 +110,25 @@ describe("Browser encoding pool ownership", () => {
 
     await sample(4);
     expect(held.producerId()).not.toBeNull();
-    expect(held.handle.limited()).toBe(false);
+    // A member's first answer from a producer has no window to measure.
+    expect(held.handle.limited()).toBeNull();
+    await sample(2);
+    const clear = held.handle.limited()!;
+    expect(clear[2]).toBe(false);
+    // Asked again before its producer's next reading, the member tells the same window.
+    expect(held.handle.limited()).toEqual(clear);
     for (const output of producers.values()) output.reason = "bandwidth";
     await sample(2);
-    expect(held.handle.limited()).toBe(true);
+    // The next window begins where the last ended, whatever the pool's own cadence.
+    expect(held.handle.limited()).toEqual([clear[1], clear[1] + 1_000, true]);
 
     // At the member's ceiling the reduction is the sharer's setting, not the network.
     held.demand.budget = profile.maxBitrate;
-    await sample(4);
-    expect(held.handle.limited()).toBe(false);
+    await sample(2);
+    expect(held.handle.limited()).toBeNull();
+    await sample(2);
+    expect(held.handle.limited()).toEqual([clear[1] + 2_000, clear[1] + 3_000, false]);
+    expect([...producers.values()].map(output => output.reason)).toEqual(["bandwidth"]);
   });
 
   it("hides startup clock picture metrics while preserving network, ordinary and paused sender metrics", async () => {

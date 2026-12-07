@@ -1,7 +1,46 @@
 //! Protect selected media when a physical connection also carries route trials.
 use super::*;
 use crate::media::video::{EncodingDemand, VideoAllocation};
+use piik_channel_core::forwarding::Window;
 use std::collections::BTreeMap;
+
+/// What every reading since the last report said of each selected screen copy, and since when.
+/// A reading is made at each allocation, so at every estimate the driver saw.
+#[derive(Default)]
+pub(super) struct LimitedReadings(BTreeMap<(Uuid, Uuid), (u64, Option<bool>)>);
+
+impl LimitedReadings {
+    pub(super) fn read(&mut self, now: u64, copies: &BTreeMap<(Uuid, Uuid), Option<bool>>) {
+        self.0.retain(|key, _| copies.contains_key(key));
+        for (key, reading) in copies {
+            self.0
+                .entry(*key)
+                .and_modify(|(_, agreed)| {
+                    if agreed != reading {
+                        *agreed = None;
+                    }
+                })
+                .or_insert((now, *reading));
+        }
+    }
+
+    /// The window each copy's readings vouch for up to `now`: one where they all agreed. The
+    /// next window begins with `copies`, read at `now`.
+    pub(super) fn window(
+        &mut self,
+        now: u64,
+        copies: BTreeMap<(Uuid, Uuid), Option<bool>>,
+    ) -> BTreeMap<(Uuid, Uuid), Option<Window>> {
+        self.read(now, &copies);
+        let windows = self
+            .0
+            .iter()
+            .map(|(key, (from, agreed))| (*key, agreed.map(|limited| Window { from: *from, to: now, limited })))
+            .collect();
+        self.0 = copies.into_iter().map(|(key, reading)| (key, (now, reading))).collect();
+        windows
+    }
+}
 
 const PAUSED: VideoAllocation = VideoAllocation {
     forwarding: EncodingDemand::Paused,
@@ -236,10 +275,9 @@ impl Driver {
             .collect()
     }
 
-    /// One evidence window of every selected screen copy, for the route owner. A copy an
-    /// encoder feeds stays untold: its limit is the encoder's own reduction, not its grant.
-    pub(super) fn screen_copy_limits(&self, now: Instant) -> BTreeMap<(Uuid, Uuid), Option<bool>> {
-        let plans = self.bandwidth_plans(now);
+    /// One reading of every selected screen copy under these plans, for the route owner. A copy
+    /// an encoder feeds stays untold: its limit is the encoder's own reduction, not its grant.
+    pub(super) fn screen_copy_limits(&self, plans: &HashMap<Uuid, BandwidthPlan>) -> BTreeMap<(Uuid, Uuid), Option<bool>> {
         let mut copies = BTreeMap::new();
         for (id, pair) in &self.pairs {
             for flow in pair.plan.outgoing.iter().filter(|flow| flow.selected) {
@@ -254,9 +292,10 @@ impl Driver {
     }
 
     pub(super) async fn report_limited_copies(&mut self) {
-        let copies = self.screen_copy_limits(Instant::now());
         let now = self.started.elapsed().as_millis() as u64;
-        for command in self.limited_copies.observe(now, &copies) {
+        let copies = self.screen_copy_limits(&self.bandwidth_plans(Instant::now()));
+        let windows = self.limited_readings.window(now, copies);
+        for command in self.limited_copies.observe(&windows) {
             self.send(command).await;
         }
     }
@@ -777,6 +816,27 @@ mod tests {
     };
     use rtc_shared::time::SystemInstant;
 
+    #[test]
+    fn a_window_is_vouched_for_only_where_every_reading_in_it_agreed() {
+        let copy = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let reading = |limited| BTreeMap::from([(copy, limited)]);
+        let window = |from, to| Some(Window { from, to, limited: true });
+        let mut readings = LimitedReadings::default();
+        // A copy first read at a report has covered no time yet.
+        assert_eq!(readings.window(1_000, reading(Some(true)))[&copy], window(1_000, 1_000));
+        readings.read(1_400, &reading(Some(true)));
+        assert_eq!(readings.window(2_000, reading(Some(true)))[&copy], window(1_000, 2_000));
+        // One estimate that carried the copy, or one reading that could not tell, and the window says nothing.
+        readings.read(2_300, &reading(Some(false)));
+        assert_eq!(readings.window(3_000, reading(Some(true)))[&copy], None);
+        readings.read(3_500, &reading(None));
+        assert_eq!(readings.window(4_000, reading(Some(true)))[&copy], None);
+        assert_eq!(readings.window(5_000, reading(Some(true)))[&copy], window(4_000, 5_000));
+        // A copy no longer sent takes its readings with it.
+        assert!(readings.window(6_000, BTreeMap::new()).is_empty());
+        assert_eq!(readings.window(7_000, reading(Some(true)))[&copy], window(7_000, 7_000));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn optional_original_picture_and_sound_wait_then_admit_without_replacing_selected() -> Result<()> {
         use anyhow::ensure;
@@ -1132,7 +1192,8 @@ mod tests {
         );
         // Supply without a measured rate tells the route owner nothing.
         let copy = (f.sink, flow_id);
-        assert_eq!(f.driver.screen_copy_limits(epoch), BTreeMap::from([(copy, None)]));
+        let limits = |driver: &Driver, at| driver.screen_copy_limits(&driver.bandwidth_plans(at));
+        assert_eq!(limits(&f.driver, epoch), BTreeMap::from([(copy, None)]));
         original.write(crate::EncodedFrame {
             bytes: vec![1; 512_000],
             presentation_time: epoch,
@@ -1157,13 +1218,13 @@ mod tests {
         );
         // The route owner still learns that the estimate alone does not carry the copy,
         // and that it does once the estimate covers the measured supply.
-        assert_eq!(f.driver.screen_copy_limits(measured), BTreeMap::from([(copy, Some(true))]));
+        assert_eq!(limits(&f.driver, measured), BTreeMap::from([(copy, Some(true))]));
         let pair = f.driver.pairs.get_mut(&f.sink).unwrap();
         let limited = std::mem::replace(
             &mut pair.bandwidth,
             watch::channel(transport::Estimate::Feedback(original_bps as f64)).1,
         );
-        assert_eq!(f.driver.screen_copy_limits(measured), BTreeMap::from([(copy, Some(false))]));
+        assert_eq!(limits(&f.driver, measured), BTreeMap::from([(copy, Some(false))]));
         f.driver.pairs.get_mut(&f.sink).unwrap().bandwidth = limited;
         // A different publication has a real copy cost but no output yet.
         use piik_channel_core::wire::{ChannelInfo, HostingMode, RoomCreationPolicy};

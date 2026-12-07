@@ -552,12 +552,19 @@ impl LimitedCopies {
         Self::default()
     }
 
-    /// `copies` is one window of every selected screen copy the page sends: `[pairId, flowId, limited]`,
-    /// with `null` where the window could not tell. Returns the reports to send.
-    pub fn observe(&mut self, now_ms: f64, copies: &str) -> Result<String, JsValue> {
-        let copies: Vec<(Uuid, Uuid, Option<bool>)> = parse(copies)?;
-        let copies = copies.into_iter().map(|(pair, flow, limited)| ((pair, flow), limited)).collect();
-        encode(&self.0.observe(now_ms as u64, &copies))
+    /// `copies` is every selected screen copy the page sends: `[pairId, flowId, window]`. A window is
+    /// `[from, to, limited]` in whole milliseconds on the page's clock, or `null` where the page can
+    /// vouch for none. Returns the reports to send.
+    pub fn observe(&mut self, copies: &str) -> Result<String, JsValue> {
+        let copies: Vec<(Uuid, Uuid, Option<(u64, u64, bool)>)> = parse(copies)?;
+        let copies = copies
+            .into_iter()
+            .map(|(pair, flow, window)| {
+                let window = window.map(|(from, to, limited)| piik_channel_core::forwarding::Window { from, to, limited });
+                ((pair, flow), window)
+            })
+            .collect();
+        encode(&self.0.observe(&copies))
     }
 }
 

@@ -22002,14 +22002,17 @@ test("a Browser sender tells the room once the network has held a screen copy do
     state.users[0].id = userId;
     state.sessions[0] = { ...state.sessions[0], id: sessionId, userId };
     const reports = () => socket.sent.flatMap(command => command.type === "flow_state" && command.pairId === pairId && command.flowId === flowId ? [command.state] : []);
-    limits.mockResolvedValue([[pairId, flowId, true]]);
+    // Each reading tells the window since the last.
+    let at = 0;
+    const windows = (limited: boolean) => limits.mockImplementation(async () => [[pairId, flowId, [at, at += RTC_STATS_SAMPLE_MS, limited]]]);
+    windows(true);
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
-    // The first window starts the run, and six seconds of unbroken windows complete it.
-    await vi.advanceTimersByTimeAsync(6 * RTC_STATS_SAMPLE_MS);
+    // Six seconds of limited windows that leave no gap complete the run.
+    await vi.advanceTimersByTimeAsync(5 * RTC_STATS_SAMPLE_MS);
     expect(reports()).toEqual([]);
     await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
     expect(reports()).toEqual(["limited"]);
-    limits.mockResolvedValue([[pairId, flowId, false]]);
+    windows(false);
     await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
     expect(reports()).toEqual(["limited", "clear"]);
 

@@ -133,27 +133,37 @@ test("manual H264 with no local FMTP uses the existing single-family offer", asy
   } finally { transport.close(); }
 });
 
-test("a screen's picture is limited when bandwidth reduced it for a whole window under its ceiling", async () => {
+test("a screen's sender vouches for a window that bandwidth reduced throughout under its ceiling", async () => {
   const { add, transport } = setup();
   const report = (timestamp: number, reason: string, targetBitrate: number, seconds: Record<string, number>) => new Map([["video", {
     id: "video", type: "outbound-rtp", kind: "video", timestamp, targetBitrate, qualityLimitationReason: reason,
     qualityLimitationDurations: { none: 0, bandwidth: 0, cpu: 0, other: 0, ...seconds },
   }]]) as unknown as RTCStatsReport;
   try {
-    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([track("video")]) }]]));
+    const screen = { kind: "screen" as const, stream: new MediaStream([track("video")]) };
+    transport.setOutgoing(new Map([["screen", screen]]));
     const sender = add.mock.results[0].value.sender as unknown as { getStats(): Promise<RTCStatsReport>; getParameters(): unknown };
     sender.getParameters = () => ({ encodings: [{ maxBitrate: 4_000_000 }] });
     Object.assign(transport.pc, { connectionState: "connected" });
     const window = (...row: Parameters<typeof report>) => { sender.getStats = async () => report(...row); return transport.screenLimited("screen"); };
     // The first reading has no window to measure.
     expect(await window(1_000, "none", 4_000_000, { none: 5 })).toBeNull();
-    expect(await window(2_000, "none", 4_000_000, { none: 6 })).toBe(false);
-    expect(await window(3_000, "bandwidth", 1_500_000, { none: 6, bandwidth: 1 })).toBe(true);
+    expect(await window(2_000, "none", 4_000_000, { none: 6 })).toEqual([1_000, 2_000, false]);
+    // An allocation that crossed its ceiling inside a reduced window cannot tell, and under it at both ends is limited.
+    expect(await window(3_000, "bandwidth", 1_500_000, { none: 6, bandwidth: 1 })).toBeNull();
+    expect(await window(4_000, "bandwidth", 1_500_000, { none: 6, bandwidth: 2 })).toEqual([3_000, 4_000, true]);
+    // The same report read again closes no other window.
+    expect(await window(4_000, "bandwidth", 1_500_000, { none: 6, bandwidth: 2 })).toEqual([3_000, 4_000, true]);
     // Reduced at its ceiling, the picture is held by the sharer's setting, and reduced for CPU by the encoder.
-    expect(await window(4_000, "bandwidth", 4_000_000, { none: 6, bandwidth: 2 })).toBe(false);
-    expect(await window(5_000, "cpu", 1_500_000, { none: 6, bandwidth: 2, cpu: 1 })).toBe(false);
+    expect(await window(5_000, "bandwidth", 4_000_000, { none: 6, bandwidth: 3 })).toBeNull();
+    expect(await window(6_000, "bandwidth", 4_000_000, { none: 6, bandwidth: 4 })).toEqual([5_000, 6_000, false]);
+    expect(await window(7_000, "cpu", 1_500_000, { none: 6, bandwidth: 4, cpu: 1 })).toEqual([6_000, 7_000, false]);
     // A window that changed its reason cannot tell.
-    expect(await window(6_000, "bandwidth", 1_500_000, { none: 6.5, bandwidth: 2.5, cpu: 1 })).toBeNull();
+    expect(await window(8_000, "bandwidth", 1_500_000, { none: 6.5, bandwidth: 4.5, cpu: 1 })).toBeNull();
+    // A window covers only time the copy was sent: a pause begins the readings again.
+    for (const paused of [true, false]) transport.setOutgoing(new Map([["screen", { ...screen, paused }]]));
+    expect(await window(9_000, "bandwidth", 1_500_000, { none: 6.5, bandwidth: 5.5, cpu: 1 })).toBeNull();
+    expect(await window(10_000, "bandwidth", 1_500_000, { none: 6.5, bandwidth: 6.5, cpu: 1 })).toEqual([9_000, 10_000, true]);
     expect(await transport.screenLimited("voice")).toBeNull();
   } finally { transport.close(); }
 });

@@ -974,6 +974,7 @@ struct ScreenCopyReference {
 struct Driver {
     screen_copy: Option<ScreenCopyCheck>,
     limited_copies: LimitedCopies,
+    limited_readings: bandwidth::LimitedReadings,
     started: Instant,
     transport: transport::Runtime,
     session: Uuid,
@@ -1061,6 +1062,7 @@ impl NativePeers {
             let mut d = Driver {
                 screen_copy: None,
                 limited_copies: LimitedCopies::default(),
+                limited_readings: Default::default(),
                 started: Instant::now(),
                 transport,
                 session: session_id,
@@ -4186,6 +4188,8 @@ impl Driver {
             }
         }
         let budgets = self.bandwidth_plans(Instant::now());
+        let copies = self.screen_copy_limits(&budgets);
+        self.limited_readings.read(self.started.elapsed().as_millis() as u64, &copies);
         for (id, budget) in &budgets {
             for flow in &budget.rejected {
                 if self.pairs[id].plan.outgoing.iter().any(|f|f.id==*flow) { self.fail_flow(*id, *flow).await; }

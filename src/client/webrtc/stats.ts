@@ -213,25 +213,38 @@ function qualityLimitationDurationsValue(
   return result;
 }
 
-/** A sender's outbound video rows at one reading, kept to measure the next window from. */
-export type OutboundLimitation = ReadonlyMap<
-  string,
-  { durations: QualityLimitationDurations; timestamp: number }
->;
+/**
+ * What a sender vouches for the time between two of its readings, in whole
+ * milliseconds: through all of it the network held the picture below what the
+ * encoder had to send, or through all of it did not.
+ */
+export type LimitedWindow = [from: number, to: number, limited: boolean];
+
+/** A sender's outbound video at one reading, kept to measure the next window from. */
+export type OutboundLimitation = {
+  timestamp: number;
+  /** Whether the sender's allocation was under its ceiling at this reading. */
+  held: boolean | null;
+  rows: ReadonlyMap<string, { durations: QualityLimitationDurations; timestamp: number }>;
+  /** The window this reading closed. */
+  window: LimitedWindow | null;
+};
 
 /**
- * Whether the network held a sender's picture below what its encoder had to
- * send between two readings: the encoder reduced the picture for bandwidth
- * over the whole window while its allocation stayed under the configured
- * ceiling. A reduction at the ceiling is the sharer's own setting, and one for
- * CPU is the encoder's. null where the window cannot tell, as in a Browser
- * that does not report the limitation.
+ * The window between two readings of a sender. It is limited where the encoder
+ * reduced the picture for bandwidth through the whole of it and the sender's
+ * allocation was under its ceiling at both ends: `under` says so from the
+ * target the report gives. A reduction at the ceiling is the sharer's own
+ * setting, and one for CPU is the encoder's: both are clear. There is no
+ * window where the readings cannot tell, as at a first reading, a change of
+ * reason, an allocation that crossed the ceiling, or a Browser that does not
+ * report the limitation.
  */
 export function bandwidthLimited(
   report: RTCStatsReport,
   previous: OutboundLimitation | undefined,
-  ceiling: number,
-): { limited: boolean | null; sample: OutboundLimitation } {
+  under: (target: number) => boolean | null,
+): { window: LimitedWindow | null; sample: OutboundLimitation | undefined } {
   const sample = new Map<
     string,
     { durations: QualityLimitationDurations; timestamp: number }
@@ -240,16 +253,18 @@ export function bandwidthLimited(
   let untold = false;
   let reduced = false;
   let target = 0;
+  let timestamp = 0;
   report.forEach((row: StatsRecord) => {
     if (row.type !== "outbound-rtp" || row.kind !== "video" || row.active === false) {
       return;
     }
     rows += 1;
+    timestamp = Math.max(timestamp, row.timestamp);
     const durations = qualityLimitationDurationsValue(row);
     if (durations) {
       sample.set(row.id, { durations, timestamp: row.timestamp });
     }
-    const before = previous?.get(row.id);
+    const before = previous?.rows.get(row.id);
     const reason = stringValue(row, "qualityLimitationReason");
     const state = nativeEdgeQualityState(
       reason,
@@ -264,11 +279,19 @@ export function bandwidthLimited(
     }
     target += typeof row.targetBitrate === "number" ? row.targetBitrate : Number.NaN;
   });
+  if (!rows) {
+    return { window: null, sample: undefined };
+  }
+  // The same report read again closes no other window.
+  if (timestamp === previous?.timestamp) {
+    return { window: previous.window, sample: previous };
+  }
+  const held = under(target);
   const limited =
-    rows === 0 || untold || (reduced && Number.isNaN(target))
-      ? null
-      : reduced && target < ceiling;
-  return { limited, sample };
+    !previous || untold ? null : !reduced ? false : held === null || held !== previous.held ? null : held;
+  const window: LimitedWindow | null =
+    previous && limited !== null ? [Math.round(previous.timestamp), Math.round(timestamp), limited] : null;
+  return { window, sample: { timestamp, held, rows: sample, window } };
 }
 
 function nativeEdgeQualityState(

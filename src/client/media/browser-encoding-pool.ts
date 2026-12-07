@@ -1,6 +1,6 @@
 import { debugError, debugEvent, debugSample } from "../lib/debug";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
-import { captureMetrics, collectConnectionMetricsFromReport, createStatsAccumulator } from "../webrtc/stats";
+import { bandwidthLimited, captureMetrics, collectConnectionMetricsFromReport, createStatsAccumulator, type LimitedWindow, type OutboundLimitation } from "../webrtc/stats";
 import type { SenderCodecOutcome } from "../webrtc/sender-codec";
 import { matchesVideoCodec, type BrowserVideoCodec } from "../webrtc/video-codec";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
@@ -17,10 +17,10 @@ export interface BrowserPooledSender {
   setPaused(paused: boolean): void;
   metrics(transport: ConnectionMetrics): ConnectionMetrics;
   /**
-   * Whether the network holds this member's picture below what its encoder has to send. undefined while the
-   * sender encodes for itself, and null where the pool's latest reading cannot tell.
+   * The window this member vouches for since it last answered: whether the network held its picture below what its
+   * encoder had to send. undefined while the sender encodes for itself, and null where the member can vouch for none.
    */
-  limited(): boolean | null | undefined;
+  limited(): LimitedWindow | null | undefined;
   dispose(): void;
 }
 
@@ -41,6 +41,8 @@ type Member = {
   encoderStats: ReturnType<typeof createStatsAccumulator>;
   current?: Group; pending?: { group: Group; selecting?: boolean };
   output?: Output; previousOutput?: Output; replacement?: Promise<void>;
+  /** The reading of its producer this member's next window is measured from. */
+  limitation?: { group: Group; sample: OutboundLimitation };
   profileChange?: { promise: Promise<void>; resolve(): void; reject(error: Error): void };
 };
 
@@ -84,7 +86,7 @@ export class BrowserEncodingPool {
       setPaused: (paused) => {
         if (member.disposed || member.paused === paused) return;
         member.paused = paused;
-        member.previousOutput = undefined;
+        member.previousOutput = member.limitation = undefined;
         this.updatePauses();
       },
       metrics: (transport) => this.metrics(member, transport),
@@ -521,14 +523,21 @@ export class BrowserEncodingPool {
     return projectEncodingMetrics(transport, encoder, measured ? sample : undefined, measured ? previous : undefined, qualityEligible);
   }
 
-  /** The producer reduced the picture for rate, at a budget this member's own allocation holds under its ceiling. */
-  private limited(member: Member): boolean | null | undefined {
+  /**
+   * The window between the two readings of its producer this member last answered from: rate reduced the picture
+   * through all of it, at a budget the member's own allocation held under its ceiling at both ends.
+   */
+  private limited(member: Member): LimitedWindow | null | undefined {
     const group = member.current;
     if (member.disposed || (!group && !member.carrier)) return;
-    const reason = group && !group.failed && !group.updating && !member.pending && !member.mixed && !member.paused &&
-      this.compatible(member, group) ? group.output?.reason : undefined;
-    if (!reason || member.budget === undefined) return null;
-    return reason === "bandwidth" && member.budget < member.profile.maxBitrate;
+    const report = group && !group.failed && !group.updating && !member.pending && !member.mixed && !member.paused &&
+      this.compatible(member, group) ? group.report : undefined;
+    const budget = member.budget;
+    if (!group || !report || budget === undefined) { member.limitation = undefined; return null; }
+    const { window, sample } = bandwidthLimited(report,
+      member.limitation?.group === group ? member.limitation.sample : undefined, () => budget < member.profile.maxBitrate);
+    member.limitation = sample && { group, sample };
+    return window;
   }
 
   private remove(member: Member): void {
