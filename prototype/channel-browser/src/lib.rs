@@ -420,6 +420,7 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "MAX_WATCH_URL_BYTES": wire::WATCH_URL_BYTES,
         "MAX_WATCH_RATE": wire::WATCH_RATE_LIMIT,
         "INTERACTION_INTERVAL_MS": conversation::INTERACTION_INTERVAL_MS,
+        "SCREEN_PREPARE_MS": piik_channel_core::SCREEN_PREPARE_MS,
         "INPUT_FRAME_BYTES": input::INPUT_FRAME_BYTES,
         "REMOTE_INPUT_COMMAND_BYTES": input::INPUT_COMMAND_BYTES,
         "REMOTE_TEXT_BYTES": input::INPUT_TEXT_BYTES,

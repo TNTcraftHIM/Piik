@@ -122,9 +122,11 @@ export class ChannelMedia {
     const local = this.local.get(id);
     if (!local) throw new Error("capture_unavailable");
     local.codec = codec;
+    // Each pair learns what the choice allows before it changes a sender's codec.
+    this.refresh();
     const updates = [...this.peerRuntimes()].flatMap(peer => peer.plan.outgoing
       .filter(flow => flow.publicationId === id && flow.inputFlowId === null)
-      .map(flow => peer.transport.configureVideoCodec(flow.id, codec.primary)));
+      .map(flow => peer.transport.configureVideoCodec(flow.id, codec.primary, codec.automatic)));
     return Promise.all(updates).then(results => {
       if (results.some(outcomes => outcomes.some(outcome => outcome !== "applied"))) throw new Error("capture_codec_not_negotiated");
     });
@@ -766,8 +768,13 @@ export class ChannelMedia {
           }
           break;
         }
+        // A better picture is for a viewer that goes on with this flow under the automatic choice. It is offered once
+        // the viewer has proved this picture, while the pair compares no other route.
+        const av1 = !local?.codec?.automatic || publication.kind !== "screen" || !flow.selected || (local.paused ?? publication.paused) ? undefined
+          : peer.plan.outgoing.every(other => other.selected)
+            && publication.audience.some(viewer => viewer.sessionId === peer.plan.peerId && viewer.state === "active") ? "offer" : "hold";
         outgoing.set(flow.id, { kind: publication.kind, stream: stream ?? null,
-          profile,
+          profile, av1,
           audioBitrate: local?.profile?.maxAudioBitrate, codec, paused: local?.paused ?? publication.paused,
           voiceBitrate: this.rooms.find(room => room.id === publication.roomId)?.voiceBitrate });
       }

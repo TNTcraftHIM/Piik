@@ -1,10 +1,10 @@
-import { matchesVideoCodec, type BrowserVideoCodec } from "./video-codec";
+import { matchesVideoCodec, type SenderVideoCodec } from "./video-codec";
 import { waitForConnectionOperation } from "./connection-operation";
 
 export type SenderCodecOutcome = "applied" | "not-negotiated" | "refused" | "unavailable";
 
 /** Reports the sender's effective parameter. RTP output belongs to the existing media stats. */
-export async function changeSenderCodec(sender: RTCRtpSender, family: BrowserVideoCodec, signal: AbortSignal): Promise<SenderCodecOutcome> {
+export async function changeSenderCodec(sender: RTCRtpSender, family: SenderVideoCodec, signal: AbortSignal): Promise<SenderCodecOutcome> {
   try {
     const params = sender.getParameters();
     const target = params.codecs.find(codec => matchesVideoCodec(codec, family));

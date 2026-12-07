@@ -10774,11 +10774,39 @@ test("a Browser codec edit reports a refused output without undoing a sibling's 
     media.setLocal("screen", remoteStream("source", [remoteTrack("video")]));
     media.update("a", state);
     await expect(media.configureLocalCodec("screen", codec)).rejects.toThrow("capture_codec_not_negotiated");
-    expect(apply.mock.calls).toEqual([["first-flow", "vp8"], ["other-flow", "vp8"]]);
+    expect(apply.mock.calls).toEqual([["first-flow", "vp8", false], ["other-flow", "vp8", false]]);
     expect(RoomPeerConnection.instances.every(pc => !pc.close.mock.calls.length)).toBe(true);
     expect(sent.some(command => command.type === "flow_state" && command.state === "failed")).toBe(false);
     apply.mockResolvedValue(["applied"]);
     await expect(media.configureLocalCodec("screen", codec)).resolves.toBeUndefined();
+  } finally { media.reset(); session.close(); }
+});
+
+test("a Browser sharer on the automatic choice offers a better picture to the viewer that shows its screen", async () => {
+  const { session, media, state } = await setupRoomMedia();
+  const outgoing = vi.spyOn(ChannelTransport.prototype, "setOutgoing");
+  const screen = { id: "screen-flow", publicationId: "screen", selected: true, inputFlowId: null };
+  /** What the pair is told of a better picture once the page has this state. */
+  const told = (viewer: string, flows = [screen]) => {
+    state.publications = [{ audience: [{ sessionId: "z", state: viewer }], id: "screen", roomId: "first", sessionId: "a", userId: "self", kind: "screen",
+      source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }];
+    state.pairs[0].outgoing = flows;
+    media.update("a", state);
+    return outgoing.mock.lastCall![0].get("screen-flow")?.av1;
+  };
+  try {
+    media.setLocal("screen", remoteStream("source", [remoteTrack("video")]), undefined, videoCodec.automaticVideoCodecPreference("h264"));
+    // The viewer has not shown the screen yet, or the pair is comparing another route for it.
+    expect(told("preparing")).toBe("hold");
+    expect(told("active")).toBe("offer");
+    expect(told("active", [screen, { ...screen, id: "trial-flow", selected: false }])).toBe("hold");
+    // A paused screen, or a format its sharer fixed, has no better picture to offer.
+    media.setLocalPaused("screen", true);
+    expect(told("active")).toBeUndefined();
+    media.setLocalPaused("screen", false);
+    expect(told("active")).toBe("offer");
+    media.setLocal("screen", remoteStream("source", [remoteTrack("video")]), undefined, videoCodec.manualVideoCodecPreference("h264"));
+    expect(told("active")).toBeUndefined();
   } finally { media.reset(); session.close(); }
 });
 
