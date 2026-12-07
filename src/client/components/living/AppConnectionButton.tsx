@@ -55,6 +55,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   const pending = useRef<ConnectionAttempt | null>(null);
   const healthCheck = useRef<AbortController | null>(null);
   const automaticSuppressed = useRef(false);
+  const verifiedAppSeen = useRef(false);
   const [automaticHint, setAutomaticHint] = useState(false);
   const [build, setBuild] = useState<AppReleaseIdentity>();
   const [managementURL, setManagementURL] = useState<string>();
@@ -80,7 +81,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         return;
       }
       if (automaticSuppressed.current && !connected) return;
-      if (returned && connected === false && isClientActivated()) {
+      if (returned && connected === false && (verifiedAppSeen.current || isClientActivated())) {
         await connect(false, true);
         return;
       }
@@ -205,6 +206,8 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       }
     };
     const activate = async (health: NonNullable<Awaited<ReturnType<AppDiscovery["health"]>>>) => {
+      // An approved App may still be starting its control connection on the first visit.
+      verifiedAppSeen.current = true;
       attempt.recheck = undefined;
       attempt.open = undefined;
       if (onConnected) {

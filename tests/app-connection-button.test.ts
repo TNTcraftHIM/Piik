@@ -42,6 +42,20 @@ describe("App connection entry", () => {
     return { render, container, button, click, popup, open, close: () => act(async () => root.unmount()) };
   }
 
+  it("rechecks an already approved App on return after its first control handshake fails", async () => {
+    const url = "http://127.0.0.1:39721/client";
+    const discovery = { health: vi.fn(async () => ({ managementURL: url })), connect: vi.fn(async () => url), compatibilityIssue: () => null };
+    const onConnected = vi.fn().mockRejectedValueOnce(new Error("app_disconnected")).mockResolvedValue(undefined);
+    const page = await mount({ connected: false, onConnected, discovery });
+    try {
+      expect(onConnected).toHaveBeenCalledOnce();
+      expect(page.button().getAttribute("aria-label")).not.toBe(t("en", "client.connect.ready"));
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(onConnected).toHaveBeenCalledTimes(2);
+      expect(discovery.health).toHaveBeenCalledTimes(2);
+      expect(page.open).not.toHaveBeenCalled();
+    } finally { await page.close(); }
+  });
   it("requires site admission, then verifies approval from the opened App before the owner reports ready", async () => {
     const site = "https://site.example", url = "http://127.0.0.1:39721/client";
     const health = vi.fn<() => Promise<{ managementURL: string } | null>>().mockResolvedValue(null);
