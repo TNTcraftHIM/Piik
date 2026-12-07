@@ -1,6 +1,7 @@
 //! Protect selected media when a physical connection also carries route trials.
 use super::*;
 use crate::media::video::{EncodingDemand, VideoAllocation};
+use std::collections::BTreeMap;
 
 const PAUSED: VideoAllocation = VideoAllocation {
     forwarding: EncodingDemand::Paused,
@@ -12,6 +13,9 @@ pub(super) struct BandwidthPlan {
     pub waiting: HashSet<Uuid>,
     pub rejected: HashSet<Uuid>,
     pub(super) video: HashMap<Uuid, VideoAllocation>,
+    /// Selected original supply under a measured estimate: whether the estimate alone,
+    /// before the floor keeps a representation, carries less than the supply's full rate.
+    pub(super) limited: HashMap<Uuid, bool>,
 }
 impl BandwidthPlan {
     /// An optional flow that does not fit ends its trial or waits to start one.
@@ -148,6 +152,7 @@ impl Driver {
                                     full_bps,
                                     floor_bps: floor.map(|bps| bps.min(u64::from(u32::MAX)) as u32),
                                     requires_conversion,
+                                    supplied: configured.is_none() && !requires_conversion,
                                     ceiling_bps: configured.or_else(|| {
                                         self.publications[&flow.publication_id]
                                             .video_settings
@@ -196,7 +201,7 @@ impl Driver {
                             requests.push(Request { id:slot, selected:false, present:true,
                                 started, opaque_bps:0, measured:base.measured,
                                 video:Some(VideoRequest {full_bps:None,floor_bps:None,requires_conversion:true,
-                                    ceiling_bps:ceiling,stable:true}) });
+                                    supplied:false,ceiling_bps:ceiling,stable:true}) });
                         }
                     }
                 }
@@ -229,6 +234,31 @@ impl Driver {
                 (*id, plan)
             })
             .collect()
+    }
+
+    /// One evidence window of every selected screen copy, for the route owner. A copy an
+    /// encoder feeds stays untold: its limit is the encoder's own reduction, not its grant.
+    pub(super) fn screen_copy_limits(&self, now: Instant) -> BTreeMap<(Uuid, Uuid), Option<bool>> {
+        let plans = self.bandwidth_plans(now);
+        let mut copies = BTreeMap::new();
+        for (id, pair) in &self.pairs {
+            for flow in pair.plan.outgoing.iter().filter(|flow| flow.selected) {
+                let publication = &self.publications[&flow.publication_id];
+                if publication.kind == Kind::Screen {
+                    let limited = plans[id].limited.get(&flow.id).copied();
+                    copies.insert((*id, flow.id), limited.filter(|_| !publication.paused));
+                }
+            }
+        }
+        copies
+    }
+
+    pub(super) async fn report_limited_copies(&mut self) {
+        let copies = self.screen_copy_limits(Instant::now());
+        let now = self.started.elapsed().as_millis() as u64;
+        for command in self.limited_copies.observe(now, &copies) {
+            self.send(command).await;
+        }
     }
 
     fn configured_bitrate(&self, source: &Source, preserve_layers: bool) -> Option<u32> {
@@ -426,6 +456,9 @@ struct VideoRequest {
     /// complete observation, zero while idle or when an encoder serves any grant.
     floor_bps: Option<u32>,
     requires_conversion: bool,
+    /// The full rate is the measured rate of original supply. An encoder's is its ceiling,
+    /// which a quiet screen never reaches, so a grant below it says nothing of the network.
+    supplied: bool,
     ceiling_bps: Option<u32>,
     stable: bool,
 }
@@ -511,6 +544,9 @@ fn allocate(estimate: transport::Estimate, requests: &[Request]) -> BandwidthPla
         else {
             continue;
         };
+        if let Some(full) = video.full_bps.filter(|bps| video.supplied && *bps > 0) {
+            plan.limited.insert(request.id, allocation.encoder_bps < full);
+        }
         if let Some(floor) = video.floor_bps.filter(|bps| *bps > allocation.encoder_bps) {
             *allocation = video.allocation(u64::from(floor), floor);
         }
@@ -1094,6 +1130,9 @@ mod tests {
                 desired_bps: None,
             }
         );
+        // Supply without a measured rate tells the route owner nothing.
+        let copy = (f.sink, flow_id);
+        assert_eq!(f.driver.screen_copy_limits(epoch), BTreeMap::from([(copy, None)]));
         original.write(crate::EncodedFrame {
             bytes: vec![1; 512_000],
             presentation_time: epoch,
@@ -1116,6 +1155,16 @@ mod tests {
                 desired_bps: Some(original_bps),
             }
         );
+        // The route owner still learns that the estimate alone does not carry the copy,
+        // and that it does once the estimate covers the measured supply.
+        assert_eq!(f.driver.screen_copy_limits(measured), BTreeMap::from([(copy, Some(true))]));
+        let pair = f.driver.pairs.get_mut(&f.sink).unwrap();
+        let limited = std::mem::replace(
+            &mut pair.bandwidth,
+            watch::channel(transport::Estimate::Feedback(original_bps as f64)).1,
+        );
+        assert_eq!(f.driver.screen_copy_limits(measured), BTreeMap::from([(copy, Some(false))]));
+        f.driver.pairs.get_mut(&f.sink).unwrap().bandwidth = limited;
         // A different publication has a real copy cost but no output yet.
         use piik_channel_core::wire::{ChannelInfo, HostingMode, RoomCreationPolicy};
         let mut pending_publication = f.publication.clone();
@@ -1421,6 +1470,7 @@ mod tests {
                 full_bps: Some(cap_bps),
                 floor_bps: None,
                 requires_conversion: false,
+                supplied: true,
                 ceiling_bps: None,
                 stable,
             }),

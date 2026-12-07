@@ -526,6 +526,8 @@ pub(super) fn driver() -> (
     (
         Driver {
             screen_copy: None,
+            limited_copies: Default::default(),
+            started: Instant::now(),
             transport: transport::Runtime::new(None),
             session: Uuid::nil(),
             ice: vec![],

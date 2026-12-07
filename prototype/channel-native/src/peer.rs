@@ -12,7 +12,7 @@ use crate::{
 use anyhow::{anyhow, Context, Result};
 use futures_util::StreamExt;
 use piik_channel_core::file_room::FilePlan;
-use piik_channel_core::forwarding::{PathRate, PendingScreenCopy, PendingScreenReference, SenderRates};
+use piik_channel_core::forwarding::{LimitedCopies, PathRate, PendingScreenCopy, PendingScreenReference, SenderRates};
 use piik_channel_core::supports_audio_send_bitrate;
 use piik_channel_core::wire::Snapshot;
 use piik_channel_core::wire::{
@@ -973,6 +973,8 @@ struct ScreenCopyReference {
 
 struct Driver {
     screen_copy: Option<ScreenCopyCheck>,
+    limited_copies: LimitedCopies,
+    started: Instant,
     transport: transport::Runtime,
     session: Uuid,
     ice: Vec<IceServer>,
@@ -1058,6 +1060,8 @@ impl NativePeers {
             let transport = transport::Runtime::new(server_udp.clone());
             let mut d = Driver {
                 screen_copy: None,
+                limited_copies: LimitedCopies::default(),
+                started: Instant::now(),
                 transport,
                 session: session_id,
                 ice: ice_servers,
@@ -1300,7 +1304,10 @@ impl NativePeers {
                             d.source_ready(source).await;
                         }
                         tick @ (Turn::Tick | Turn::Bandwidth) => {
-                            if matches!(tick, Turn::Tick) { d.retire_direct_preparations().await; }
+                            if matches!(tick, Turn::Tick) {
+                                d.retire_direct_preparations().await;
+                                d.report_limited_copies().await;
+                            }
                             d.reconcile_pair_events().await;
                             d.refresh_outputs().await;
                             if let Some(result) = d.check_screen_copy().await {
