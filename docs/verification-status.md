@@ -285,9 +285,12 @@ configurations and cross-NAT OBS delivery remain open.
 Generated Linux frames also passed the actual x264/x265 encoding owners,
 independent-first-frame checks, live bitrate writes and forced keyframes;
 an independent decoder read both outputs. The short control does not measure
-bitrate convergence. A separate pinned libaom prototype produced NV12/I420 AV1,
-which passed the existing RTP roundtrip and independent decoded-frame comparison;
-that prototype is not yet a packaged software backend. Headless Native AV1
+bitrate convergence. The Linux software AV1 worker also produced initial and
+requested independent Main pictures through the system AOM plugin. A separate
+equal-content control confirmed smaller output after a live bitrate reduction;
+it did not establish convergence to the requested rate. Explicit I420 input
+prevented an unintended High-profile output, and allowing the quantizer to vary
+was necessary for rate control. Headless Native AV1
 controls additionally forwarded Main8 and Main10, restored a late reader's
 sequence header and retained the negotiated tier restriction.
 [Platform findings](./research/channel-network-design.md#implementation-boundary) ·

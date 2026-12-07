@@ -284,6 +284,12 @@ fn numeric(element: &gst::Element, name: &str, value: u64, range: NumericRange) 
     Ok(true)
 }
 
+fn aom_encoder(encoder: &gst::Element) -> bool {
+    encoder.factory().is_some_and(|factory| {
+        factory.name() == "av1enc" && factory.plugin_name().as_deref() == Some("aom")
+    })
+}
+
 fn boolean(element: &gst::Element, name: &str, value: bool) {
     if element.find_property(name).is_some_and(|p| {
         p.value_type() == bool::static_type() && p.flags().contains(glib::ParamFlags::WRITABLE)
@@ -312,6 +318,30 @@ fn enum_nick(element: &gst::Element, name: &str, nick: &str) {
 /// https://gstreamer.freedesktop.org/documentation/x264/index.html#x264enc:bitrate
 /// https://github.com/GStreamer/gstreamer-vaapi/blob/c3ddb29cb2860374f9efbed495af7b0eead08312/gst-libs/gst/vaapi/gstvaapiencoder.c
 fn supports_live_kbps(encoder: &gst::Element) -> bool {
+    // Stock AOM applies live target-bitrate through aom_codec_enc_config_set.
+    if aom_encoder(encoder) {
+        return [
+            ("target-bitrate", u32::static_type()),
+            ("lag-in-frames", u32::static_type()),
+            ("max-quantizer", u32::static_type()),
+            ("cpu-used", i32::static_type()),
+        ]
+        .into_iter()
+        .all(|(name, ty)| {
+            encoder.find_property(name).is_some_and(|property| {
+                property.flags().contains(glib::ParamFlags::WRITABLE)
+                    && property.value_type() == ty
+            })
+        }) && [("usage-profile", "realtime"), ("end-usage", "cbr")]
+            .into_iter()
+            .all(|(name, nick)| {
+                encoder.find_property(name).is_some_and(|property| {
+                    property.flags().contains(glib::ParamFlags::WRITABLE)
+                        && glib::EnumClass::with_type(property.value_type())
+                            .is_some_and(|class| class.value_by_nick(nick).is_some())
+                })
+            });
+    }
     let Some(factory) = encoder.factory() else {
         return false;
     };
@@ -356,6 +386,7 @@ fn encoder_factories(codec: VideoCodec, execution: EncodingExecution) -> Vec<gst
     let software = match codec {
         VideoCodec::H264 => gst::ElementFactory::find("x264enc"),
         VideoCodec::Hevc { .. } => gst::ElementFactory::find("x265enc"),
+        VideoCodec::Av1 => gst::ElementFactory::find("av1enc"),
         _ => None,
     };
     if let Some(software) = software {
@@ -459,6 +490,13 @@ impl Codec {
                 encoder.set_property("option-string", "bframes=0:open-gop=0:scenecut=0");
             }
         }
+        if aom_encoder(&encoder) {
+            encoder.set_property_from_str("usage-profile", "realtime");
+            encoder.set_property_from_str("end-usage", "cbr");
+            encoder.set_property("lag-in-frames", 0u32);
+            encoder.set_property("max-quantizer", 63u32);
+            encoder.set_property("cpu-used", 8i32);
+        }
         let pipeline = Pipeline(gst::Pipeline::with_name("video-encoding"));
         clock.pipeline(&pipeline.0);
         let input = gst_app::AppSrc::builder()
@@ -529,7 +567,7 @@ impl Codec {
     fn bitrate(&self, bitrate: u32) -> Result<()> {
         numeric(
             &self.encoder,
-            "bitrate",
+            if aom_encoder(&self.encoder) { "target-bitrate" } else { "bitrate" },
             u64::from(bitrate).div_ceil(1_000),
             NumericRange::Strict,
         )?;
@@ -548,8 +586,12 @@ impl Codec {
         let fitted_caps = gst::Caps::builder("video/x-raw")
             .field("width", settings.width as i32)
             .field("height", settings.height as i32)
-            .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
-            .build();
+            .field("pixel-aspect-ratio", gst::Fraction::new(1, 1));
+        let fitted_caps = if aom_encoder(&self.encoder) {
+            fitted_caps.field("format", "I420")
+        } else {
+            fitted_caps
+        }.build();
         if self.fitted.property::<Option<gst::Caps>>("caps").as_ref() != Some(&fitted_caps) {
             self.fitted.set_property("caps", &fitted_caps);
         }
@@ -848,6 +890,29 @@ mod tests {
         )?;
         Ok(time)
     }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires the system GStreamer AOM encoder and AV1 parser"]
+    async fn av1_software_worker_produces_main_keyframes() -> Result<()> {
+        gst::init()?;
+        ensure!(super::super::software_video_codecs()?.contains(&VideoCodec::Av1));
+        let frames = Frames::new(FrameTiming::Capture)?;
+        let settings = Settings {
+            degradation_preference: piik_channel_core::wire::DegradationPreference::Balanced,
+            width: 320, height: 192, fps: 30, bitrate: 600_000,
+        };
+        let mut encoding = Encoding::start(frames.clone(), settings, VideoCodec::Av1, EncodingExecution::Software)?;
+        publish(&frames, 320, 192, 0)?;
+        let first = next(&mut encoding).await?;
+        crate::media::encodings::first_codec(VideoCodec::Av1, &first)?;
+        encoding.control().set_bitrate(160_000)?;
+        encoding.control().force_keyframe()?;
+        let forced = next(&mut encoding).await?;
+        crate::media::encodings::first_codec(VideoCodec::Av1, &forced)?;
+        ensure!(forced.presentation_time > first.presentation_time);
+        frames.finish(None);
+        stop(encoding).await
+    }
+
     #[tokio::test]
     async fn worker_unwind_releases_waiting_reader_and_fails_join() -> Result<()> {
         gst::init()?;
