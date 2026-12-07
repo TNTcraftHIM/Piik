@@ -320,7 +320,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       });
     }
     if (liveMedia || native) { player.calibrate(0, performance.now()); player.update(watchActivity.playback); }
-    if (!firstLoad) void player.ready(new AbortController().signal).catch(() => {});
+    if (!firstLoad) void player.ready(new AbortController().signal).then(() => { if (prepared) return player.play(); }).catch(() => {});
     player.blockedReason = watchMode === "blocked" ? "autoplay" : watchMode === "local-seek" ? "local-seek" : null;
     if (watchMode === "website-failed") player.error = "watch_media_failed";
     if (!recorded && !native && !firstLoad)
