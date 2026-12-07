@@ -976,3 +976,15 @@ it("pooled copies do not turn mixed producer windows into sustained limitation",
   const result = held.handle.limited();
   expect(result).toBeNull();
 });
+
+it("a paused pool viewer does not inherit its active sibling's encoder load", async () => {
+  const paused = member(), active = member();
+  await sample(4);
+  expect(paused.producerId()).not.toBeNull();
+  expect(paused.producerId()).toBe(active.producerId());
+  paused.handle.setPaused(true);
+  for (const producer of producers.values()) producer.reason = "cpu";
+  await sample(2);
+  expect(active.handle.encoderReport()?.get("video")?.qualityLimitationReason).toBe("cpu");
+  expect(paused.handle.encoderReport()?.get("video")?.qualityLimitationReason).not.toBe("cpu");
+});

@@ -839,3 +839,49 @@ test.each([
     }
   } finally { transport.close(); }
 });
+
+test.each(["replace source", "manual edit", "pause"] as const)(
+  "late CPU report does not override %s", async operation => {
+    vi.useFakeTimers();
+    const { transport, source, profile, send, answer, offered, picture, candidate } =
+      await offeredPicture([vp8, h264, h265, av1]);
+    const returned = vi.spyOn(browserDiagnostics, "debugEvent");
+    const began = Date.now();
+    let hold = false, release: (() => void) | undefined;
+    candidate.sender.getStats = async () => {
+      const at = Date.now();
+      const report = new Map([["picture", { id: "picture", type: "outbound-rtp", kind: "video", timestamp: at,
+        qualityLimitationReason: "cpu", qualityLimitationDurations: { none: 0, bandwidth: 0, cpu: (at - began) / 1000, other: 0 } }]]);
+      if (hold) await new Promise<void>(resolve => { release = resolve; });
+      return report;
+    };
+    try {
+      answer(offered, { ...picture, state: "accepted" });
+      await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+      const sent = send.mock.calls.length;
+      transport.signal({ picture: { ...picture, state: "presented" } });
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+      answer(send.mock.lastCall![0]);
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(candidate.sender.getParameters().encodings[0].codec).toEqual(h265);
+      hold = true;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(release).toBeTypeOf("function");
+      if (operation === "manual edit") {
+        transport.setOutgoing(new Map([["screen", { kind: "screen", stream: source, profile: profile(),
+          codec: { primary: "vp8", vp8Fallback: false, automatic: false } }]]));
+        await transport.configureVideoCodec("screen", "vp8");
+        expect(candidate.sender.getParameters().encodings[0].codec).toEqual(vp8);
+      } else {
+        const stream = operation === "replace source" ? new MediaStream(source.getTracks().map(t => t.kind === "video" ? track("video") : t)) : source;
+        transport.setOutgoing(new Map([["screen", { kind: "screen", stream, profile: profile(),
+          codec: automaticVideoCodecPreference("h264"), better: "offer", paused: operation === "pause" }]]));
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      returned.mockClear();
+      release!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(returned.mock.calls.filter(([scope, event]) => scope === "webrtc" && event === "picture-returned")).toHaveLength(0);
+      expect(candidate.sender.getParameters().encodings[0].codec).toEqual(operation === "manual edit" ? vp8 : h265);
+    } finally { transport.close(); }
+  });
