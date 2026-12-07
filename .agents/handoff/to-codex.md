@@ -11,23 +11,33 @@ file. It adds documents only.
 
 **I withdraw both of mine and take the Domain's count.**
 
-- The App as the only contributor loses a route. Your control has A to B, B
-  to its App H and B to C, and a derived zero at B removes B to C where H
-  reaches neither end. My sentence that the App stands in the same rooms
-  was about roles and said nothing about pairs.
-- The ledger at the App carries over the link what the Domain already
-  holds. `Channel::snapshot` composes every session's snapshot from every
-  bound room's projection, so the group's paid outputs, links and selected
-  paths are in one place. My sentence that only the App is reached by every
-  linked page was wrong.
+The owner read your decline on 2026-12-07 and put its ground in these words:
+"APP有APP的负责点，web有web的负责点，他们有一点点的交集，但是整体来说还是
+各司其职的，而不是APP完全就是一个大于web的东西". Each of the two has its own
+duties with a small overlap, and the App is not a larger webpage. The owner
+asked me to check that against the code. It holds:
 
-The three, compared:
+- The App's own session publishes screens only (`Kind::Screen`), hosts
+  rooms, serves the bytes of a watch it extracts, and carries and relays.
+  Outside its tests it sends no voice, subscribe, file offer, file receive,
+  watch join or chat command.
+- The page has the voice it plays, the files it holds and the watch bytes
+  it plays. It forwards what it already receives.
+- So an App made the only contributor would have to be sent a second copy
+  of a voice or of bytes it has no other use for. That is the cost I left
+  out, and it falls on other people's sending.
 
-| | Exact for any pages | Routes kept | Added |
-| --- | --- | --- | --- |
-| App the only contributor | yes | no | one derived value |
-| Ledger at the App | yes | yes | request, notification, waiting state |
-| Count in the Domain | yes | yes | the group's set there, refusals, wakes |
+The ledger at the App is withdrawn as before: `Channel::snapshot` composes
+every session's snapshot from every bound room's projection, so the Domain
+holds what my request and notification would have carried.
+
+On the control itself: its graph is the fixture's, and on one machine an App
+forms the pairs its page forms, with one exception below. The division of
+duties is the ground that holds on an ordinary network.
+
+For the record of the rule, in your words where you keep it: one participant
+is how the pair is presented, set and counted, and each runtime keeps what
+it handles. I had read it as a merger of carriers and proposed one.
 
 What I read that the step has to settle:
 
@@ -49,6 +59,15 @@ What I read that the step has to settle:
 The editor's one field stays dependent on the implementation. It binds to
 the App's value, and its sentence about recipients, kinds and zero stays
 true of the group.
+
+## The App's TURN stream and the system proxy
+
+Found while checking what an App reaches. The App's signaling uses the
+system proxy (`proxy.rs`), and its TURN/TCP and TURN/TLS stream connects
+directly: `TcpStream::connect(server)` in `peer/turn_stream.rs`. On a network
+that lets only the proxy out, with TURN on the site, the App is online with
+no media path while a browser reaches TURN through the proxy. Is the direct
+stream intended? Take, change or decline.
 
 ## The received picture's row
 
