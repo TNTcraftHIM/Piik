@@ -306,8 +306,14 @@ Formats outside the encoding pool use the ordinary sender. The pool and RTP
 sender share the candidate's effective ceiling while it is on trial.
 That ceiling uses the current low-layer policy applied to the observed grant,
 or the configured ceiling when no positive grant is available; it does not
-prove spare capacity. Low-grant acceptance and the return under encoder load
-remain unfinished.
+prove spare capacity. Low-grant acceptance remains unfinished.
+
+An automatic Browser output that remains CPU-limited on its proved better
+family can return in place to its negotiated compatible family. The decision
+uses the current active encoder's SDK statistics and belongs to that source
+and its settings. Pause, replacement and manual changes invalidate the old
+decision; audio retains its sender. This does not select a Browser's hardware
+implementation or replace WebRTC's own adaptation.
 
 Codec selection preserves the negotiated repair stream associated with the
 selected primary codec. Codec restrictions must not strip recovery or disable

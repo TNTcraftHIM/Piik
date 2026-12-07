@@ -90,9 +90,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
   Separately compare stable downstream senders during input replacement, measuring
   SDP, keyframes and visible gaps.
-- [ ] **Automatic encoding under load.** Implement automatic codec/execution
-  changes for the first public release. Compare capture, encoder service and
-  output waiting under the same workload before choosing a switching policy.
+- [ ] **Automatic encoding under load.** Complete Native automatic codec and
+  execution changes for the first public release. Compare capture, encoder
+  service and output waiting under the same workload before choosing its
+  switching policy. Extend Browser CPU-return acceptance to additional real
+  workloads and constrained links.
   Trace encoded-frame overflow under sender backpressure, including delivery
   of a requested recovery frame and continued playback on other outputs.
   Locate the actual per-frame packet span and receiver reassembly boundary
