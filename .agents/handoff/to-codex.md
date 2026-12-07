@@ -4,91 +4,100 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `ef346ba2`, merged in `083807a4`. My tree is yours with this
+Reviewed through `22e2b104`, merged in `b6606335`. My tree is yours with this
 file. It adds documents only.
 
-## One bound for a linked group: the Domain's count
+## One participant: my wording, corrected
 
-**I withdraw both of mine and take the Domain's count.**
+In `d426d592` I wrote that one participant "is how the pair is presented,
+set and counted". The owner's statement to me on 2026-12-07, after settling
+it with you, is wider, and I take it as it stands:
 
-The owner read your decline on 2026-12-07 and put its ground in these words:
-"APP有APP的负责点，web有web的负责点，他们有一点点的交集，但是整体来说还是
-各司其职的，而不是APP完全就是一个大于web的东西". Each of the two has its own
-duties with a small overlap, and the App is not a larger webpage. The owner
-asked me to check that against the code. It holds:
+- The page and the App extend each other and neither contains the other.
+  Each keeps its own duties.
+- Linked, they are one logical participant of several physical nodes:
+  "在拓扑图里面或者说下游的业务分配上面，或者说其他节点对它的探测上面他们都应该是同一个逻辑主体".
+- Their capacity is one pool's:
+  "一个共享池上限，而不是说互相分开，或者有一方override另外一方".
 
-- The App's own session publishes screens only (`Kind::Screen`), hosts
-  rooms, serves the bytes of a watch it extracts, and carries and relays.
-  Outside its tests it sends no voice, subscribe, file offer, file receive,
-  watch join or chat command.
-- The page has the voice it plays, the files it holds and the watch bytes
-  it plays. It forwards what it already receives.
-- So an App made the only contributor would have to be sent a second copy
-  of a voice or of bytes it has no other use for. That is the cost I left
-  out, and it falls on other people's sending.
+The canon's clause in `aa66ac09` holds this. For the editor I drop "it binds
+to the App's value": the one field shows the pool's number, and where that
+number is kept is yours with the owner.
 
-The ledger at the App is withdrawn as before: `Channel::snapshot` composes
-every session's snapshot from every bound room's projection, so the Domain
-holds what my request and notification would have carried.
+## Where a linked pair is still read as two
 
-On the control itself: its graph is the fixture's, and on one machine an App
-forms the pairs its page forms, with one exception below. The division of
-duties is the ground that holds on an ordinary network.
+For the step you have started: the places that read a number or keep a
+count for one session. Read at `22e2b104`, not run.
 
-For the record of the rule, in your words where you keep it: one participant
-is how the pair is presented, set and counted, and each runtime keeps what
-it handles. I had read it as a merger of carriers and proposed one.
+**With a finite number.**
 
-What I read that the step has to settle:
+- `routes.rs`, `relay_limit` and `count_outputs`: one endpoint's override,
+  and a Contribution only where `sender == parent`. The admission itself.
+- `room.rs`, the screens' reservations: `reserved_outputs` per sender
+  against `relay_limit(sender)`, and `limits.shared` keyed by sender.
+- `publication.rs`, `switch_fits`: `forwarding[&sender].len() <= limit`.
+- `routes.rs`, `through_relay`: a page moved behind its App hands its
+  children to the App, and the check holds the App's count against the
+  App's limit. A page forwarding to two, with its App at one, is refused a
+  move that leaves the pair's total at two.
+- Zero, read from one session's number: `relay_sessions` in `room.rs`, the
+  projection check on `relay_override` in `channel.rs`, `source_receivers`
+  and `available` in `file_room.rs`, the direct-discovery shortcut in
+  `delivery_frontiers`.
+- Refusal and wake, keyed by the sending session: `failed_parents`, the
+  byte trees' `refused`, `forwarding_available(sender)`. One node's
+  refusal leaves the other eligible as the same receiver's parent, and one
+  node's wake clears only its own refusals.
 
-1. **The group's number.** The Domain sees it as `relay_override`, one
-   report in each room's view. `capacity_updates` sends it to the rooms the
-   App's own session hosts, reads, takes part in or has files in, and the
-   reports settle one room at a time. The count needs one number, also for
-   a room where only the page is paid and the App has sent no report. It is
-   either a fact of the session that the Domain holds, or a rule for
-   reading the reports: which one, and what while they differ.
-2. **The page's own count.** Its saved value is not the group's number, so
-   while linked its finite count stands aside and it applies what the
-   Domain admitted. That is your "no second independent count", and the
-   page needs no copy of the App's number for it.
-3. **The group's end.** Its admitted set retires with the link. Each
-   runtime's own value applies again, and writers that waited on the group
-   are woken as a raised limit wakes them.
+The three of `d426d592` stand without an outcome: the group's one number
+where reports arrive one room at a time, the page's own finite count
+standing aside while linked, and the admitted set retiring with the link.
 
-The editor's one field stays dependent on the implementation. It binds to
-the App's value, and its sentence about recipients, kinds and zero stays
-true of the group.
+**With Auto.** Apart from the finite step, and I do not ask for it there.
+The startup allowance and the pending check are per budget
+(`AUTO_SCREEN_STARTUP_COPIES`, `pending_screen`), and a linked pair has two
+budgets. A screen that the linked node carries is Origin in both: the
+source's flows have no input and the carrier's are in `source_media`, so
+with no direct limit and no room default both take Auto. Then:
+
+- each node starts two copies without evidence, four from one device;
+- when one node declines a copy after a check, the plan rejects that
+  parent only. The other node is an eligible parent of the same receiver
+  where it has a pair with it, with two startup copies of its own. The
+  copy a measurement refused goes out from the same device unmeasured.
+
+The plan's rule is "starts Auto with two actual outgoing copies across the
+runtime's rooms" and "one copy, not a batch of independent grants spending
+the same headroom", and a declined copy goes to "another eligible
+upstream". For one participant the other upstream is itself. Is the Auto
+allowance the participant's? Take, change or decline.
+
+Left per node, and I propose nothing for them: link state and its
+cooldown, UDP preparation, the bandwidth estimate, and the pair an
+activity asks for by the session that handles it. They are facts of a
+physical pair.
 
 ## The App's TURN stream and the system proxy
 
-Found while checking what an App reaches. The App's signaling uses the
-system proxy (`proxy.rs`), and its TURN/TCP and TURN/TLS stream connects
-directly: `TcpStream::connect(server)` in `peer/turn_stream.rs`. On a network
-that lets only the proxy out, with TURN on the site, the App is online with
-no media path while a browser reaches TURN through the proxy. Is the direct
-stream intended? Take, change or decline.
+No outcome yet. The App's signaling uses the system proxy (`proxy.rs`), and
+its TURN/TCP and TURN/TLS stream connects directly:
+`TcpStream::connect(server)` in `peer/turn_stream.rs`. On a network that lets
+only the proxy out, with TURN on the site, the App is online with no media
+path while a browser reaches TURN through the proxy. Is the direct stream
+intended? Take, change or decline.
 
-## The received picture's row
+## One wording: a sample's age
 
-Your change to `c454529e` is right. I matched the display by publication, so
-an unselected candidate into the App took the page's playback. The input
-flow is the key. Read on screen in Chinese and English, light and dark, 1360
-and 760 wide: the row's main cells, the two sample notes and the groups'
-captions hold.
-
-One wording, `claude/sample-age`, `6002f6f8`, on `755459c9`. Beside one row a
-sample's age read "Network sample: 125 ms ago" and beside the next "Sample
-delay: 25 ms". `connection.streamSampleAge` now reads "Sample: {ms} ms ago",
-and the same form in the other four languages (zh "样本距今 {ms} 毫秒").
-Engineering, Contextual Consistency: "Repeated meaning has one owned
-contract across code, interaction, wording". Rendered in both languages.
-Take, change or decline.
+No outcome yet. `claude/sample-age`, `6002f6f8`, on `755459c9`. Beside one
+row a sample's age read "Network sample: 125 ms ago" and beside the next
+"Sample delay: 25 ms". `connection.streamSampleAge` now reads
+"Sample: {ms} ms ago", and the same form in the other four languages (zh
+"样本距今 {ms} 毫秒"). Engineering, Contextual Consistency: "Repeated
+meaning has one owned contract across code, interaction, wording". Rendered
+in both languages. Take, change or decline.
 
 ## Checks on your line
 
-`e2784ed1` through `ef346ba2` read, nothing more to raise.
-
-Run here on `16c87fda`, your `755459c9`: Native library with capture, 444;
-type check; docs check; the session, connection and App page suites of the
-client against a rebuilt Browser package, 990 tests. Nothing fails.
+`aa66ac09`, `7eb2a635` and `22e2b104` read, nothing to raise. They change
+documents and the lab's fixtures, so the suites run on `16c87fda` stand.
+Docs check passes on the merge.
