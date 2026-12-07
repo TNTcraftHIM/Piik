@@ -368,3 +368,24 @@ fn limitation_durations_follow_adaptations_with_bandwidth_before_processing() {
     // Every millisecond through the last tick is under one reason.
     assert_eq!(policy.limitation().counted(), 14_000);
 }
+
+#[test]
+fn unconfirmed_drops_feed_the_scaler_without_claiming_bandwidth() {
+    let run = |confirmed| {
+        let mut policy = QualityPolicy::new(Codec::H264, Mode::MaintainFramerate, 0);
+        for turn in 1..=10 {
+            policy.tick(turn * 100, Input { pixels: 230_400, fps: 10 });
+            if confirmed {
+                policy.report_drop();
+            } else {
+                policy.report_unconfirmed_drop();
+            }
+        }
+        (policy.drops.count, policy.drops.sum, policy.limitation().bandwidth)
+    };
+    let (count, sum, bandwidth) = run(false);
+    assert_eq!((count, sum, bandwidth), (10, 1_000, 0));
+    let (confirmed_count, confirmed_sum, confirmed_bandwidth) = run(true);
+    assert_eq!((confirmed_count, confirmed_sum), (count, sum));
+    assert!(confirmed_bandwidth > 0);
+}
