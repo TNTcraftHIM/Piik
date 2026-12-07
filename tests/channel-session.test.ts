@@ -9336,7 +9336,8 @@ test.each(["promoted", "offered-again", "withdrawn", "failed-before-shown", "fai
     ["av1", { id: "av1", type: "codec", mimeType: format.mimeType, payloadType: format.payloadType, transportId: "transport" }],
     ["transport", { id: "transport", type: "transport" }],
   ]) as RTCStatsReport,
-    getParameters: () => ({ codecs: [format] }) } as RTCRtpReceiver;
+    // A Native section lists every family its endpoint has. The picture is the format that arrives.
+    getParameters: () => ({ codecs: [{ mimeType: "video/H265", clockRate: 90000, payloadType: 49 }, format] }) } as RTCRtpReceiver;
   try {
     pc.receivers = [floorReceiver, trialReceiver];
     await receiveScreen(fixture, floor);
@@ -10513,9 +10514,25 @@ test("an explicit picture edit leaves the sender queue available to its pool han
   const pool = channelEncodingFixture(), videoPool = new BrowserEncodingPool();
   const transport = new ChannelTransport({ polite: true, iceServers: [], videoPool, send() {},
     receive() {}, connected() {}, roomData() {}, failed() {} });
+  const pc = RoomPeerConnection.instances[0], add = pc.addTrack.bind(pc);
+  vi.spyOn(pc, "addTrack").mockImplementation((track, stream) => {
+    const sender = add(track, stream), read = sender.getParameters;
+    // The floor is selected by setCodecPreferences on Browsers that do not read back encoding.codec.
+    sender.getParameters = () => ({ ...read(), encodings: read().encodings.map(encoding => {
+      const value = { ...encoding } as RTCRtpEncodingParameters & { codec?: RTCRtpCodec };
+      delete value.codec;
+      return value;
+    }) });
+    return sender;
+  });
   const source = pool.source(), profile = QUALITY_PROFILES["1080p30"];
   try {
-    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: remoteStream("source", [source]), profile }]]));
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: remoteStream("source", [source]), profile,
+      codec: videoCodec.VP8_ONLY_VIDEO_CODEC }]]));
+    expect(pc.transceivers[0].setCodecPreferences).toHaveBeenCalledWith([
+      expect.objectContaining({ mimeType: "video/VP8" }),
+    ]);
+    expect(pool.members).toHaveLength(1);
     const member = pool.members[0];
     const configured = vi.fn(async () => {
       // Producer acceptance may require this existing senderOperation callback.
@@ -10812,7 +10829,7 @@ test("a Browser sharer on the automatic choice offers a better picture to the vi
       source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }];
     state.pairs[0].outgoing = flows;
     media.update("a", state);
-    return outgoing.mock.lastCall![0].get("screen-flow")?.av1;
+    return outgoing.mock.lastCall![0].get("screen-flow")?.better;
   };
   try {
     media.setLocal("screen", remoteStream("source", [remoteTrack("video")]), undefined, videoCodec.automaticVideoCodecPreference("h264"));

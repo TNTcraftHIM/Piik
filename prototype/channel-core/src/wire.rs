@@ -711,7 +711,7 @@ impl From<String> for LinkState {
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Av1Picture {
+pub struct PictureSignal {
     pub flow_id: Uuid,
     pub stream_id: String,
     pub exchange_id: Uuid,
@@ -726,7 +726,7 @@ pub enum PictureState { Offered, Accepted, Presented, Failed }
 #[serde(rename_all = "camelCase")]
 pub struct Signal {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub picture: Option<Av1Picture>,
+    pub picture: Option<PictureSignal>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub udp: Option<UdpSignal>,
     #[serde(skip_serializing_if = "Option::is_none")]
