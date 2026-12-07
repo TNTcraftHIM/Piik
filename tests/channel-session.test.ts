@@ -10812,7 +10812,7 @@ test("a Browser sharer on the automatic choice offers a better picture to the vi
       source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }];
     state.pairs[0].outgoing = flows;
     media.update("a", state);
-    return outgoing.mock.lastCall![0].get("screen-flow")?.av1;
+    return outgoing.mock.lastCall![0].get("screen-flow")?.better;
   };
   try {
     media.setLocal("screen", remoteStream("source", [remoteTrack("video")]), undefined, videoCodec.automaticVideoCodecPreference("h264"));

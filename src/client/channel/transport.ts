@@ -9,9 +9,9 @@ import { collectTrackConnectionMetrics, decodedVideoFrameSamples, type StatsAccu
 import { debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
-import { applyVideoCodecPreference, av1CodecPreferences, matchesVideoCodec, switchableCodecPreferences, normalizeVideoOfferSdp, type BrowserVideoCodec, type BrowserVideoCodecPreference, type SenderVideoCodec } from "../webrtc/video-codec";
-import type { ChannelPublication, Av1PictureSignal, ChannelSignal } from "./protocol";
-import { samePictureAttempt } from "./av1-picture-proof";
+import { applyVideoCodecPreference, BETTER_VIDEO_CODECS, betterCodecPreferences, betterVideoCodec, matchesVideoCodec, switchableCodecPreferences, normalizeVideoOfferSdp, type BetterVideoCodec, type BrowserVideoCodec, type BrowserVideoCodecPreference, type SenderVideoCodec } from "../webrtc/video-codec";
+import type { ChannelPublication, PictureSignal, ChannelSignal } from "./protocol";
+import { samePictureAttempt } from "./picture-proof";
 import { DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
 import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
 import { BrowserEncodingOutput, supportsBrowserEncoding } from "../media/browser-encoding-output";
@@ -36,10 +36,10 @@ export interface OutgoingMedia {
   codec?: BrowserVideoCodecPreference;
   /**
    * Set while the sharer leaves the format to the page and the viewer goes on with this flow.
-   * "offer": the viewer has proved the flow's picture and the pair compares no other route, so AV1 may be offered beside it.
+   * "offer": the viewer has proved the flow's picture and the pair compares no other route, so a better picture may be offered beside it.
    * "hold": not now. What the viewer judged of a better picture stands under either, and lapses without them.
    */
-  av1?: "offer" | "hold";
+  better?: "offer" | "hold";
 }
 
 function screenSenderEncodings(profile: VideoSenderProfile, source: MediaStreamTrack, layered: boolean) {
@@ -68,8 +68,11 @@ interface SenderBinding {
   startup?: { controller: AbortController; observing: boolean };
   /** A sender that began as a better picture names a stream of its own, beside its flow's. */
   stream?: MediaStream;
-  /** The source and settings whose better picture this floor's viewer refused, failed or left unanswered. It is not offered those again. */
-  tried?: { source: MediaStreamTrack; profile: VideoSenderProfile };
+  /**
+   * The source and settings for which this floor's viewer refused, failed or left unanswered a better picture, and
+   * the last family so judged. Families are tried in order, so that one and those before it are not offered again.
+   */
+  tried?: { source: MediaStreamTrack; profile: VideoSenderProfile; family: BetterVideoCodec };
 }
 
 interface OutgoingBinding {
@@ -84,7 +87,7 @@ interface OutgoingBinding {
   replacement?: MediaStreamTrack[];
   metrics?: Map<string, StatsAccumulator>;
   codec?: BrowserVideoCodecPreference;
-  av1?: boolean;
+  better?: boolean;
 }
 
 /** A better picture on trial beside a flow's floor: the sending twin of the receiver's remotePicture. */
@@ -93,8 +96,9 @@ interface PictureTrial {
   owner: OutgoingBinding;
   floor: SenderBinding;
   candidate: SenderBinding;
+  family: BetterVideoCodec;
   /** What the latest offer said of it. The viewer's receipts name the same exchange. */
-  offered?: Av1PictureSignal;
+  offered?: PictureSignal;
   accepted: boolean;
   started: boolean;
   deadline: ReturnType<typeof setTimeout>;
@@ -108,8 +112,8 @@ interface TransportOptions {
   videoPool?: BrowserEncodingPool;
   send(payload: ChannelSignal): void;
   receive(flowId: string, stream: MediaStream): void;
-  picture?(binding: Av1PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, pt: number): boolean;
-  pictureRemoved?(binding: Av1PictureSignal, promoted?: MediaStream): void;
+  picture?(binding: PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, format: RTCRtpCodecParameters): boolean;
+  pictureRemoved?(binding: PictureSignal, promoted?: MediaStream): void;
   retire?(flowId: string): void;
   outgoingFailed?(flowId: string): void;
   connected(): void;
@@ -143,7 +147,7 @@ export class ChannelTransport {
   // The pair's life: aborted once by close(), and every wait on the platform ends with it.
   private readonly lifetime = new AbortController();
   private get closed(): boolean { return this.lifetime.signal.aborted; }
-  private remotePicture?: Av1PictureSignal;
+  private remotePicture?: PictureSignal;
   private trial?: PictureTrial;
   private established = false;
   private releaseDebug: () => void;
@@ -451,16 +455,16 @@ export class ChannelTransport {
       for (const track of previous.stream.getTracks()) previous.stream.removeTrack(track);
       this.sending.delete(id);
     }
-    for (const [id, { kind, stream, profile, audioBitrate, codec, voiceBitrate, paused = false, av1 }] of streams) {
+    for (const [id, { kind, stream, profile, audioBitrate, codec, voiceBitrate, paused = false, better }] of streams) {
       let output = this.sending.get(id);
       if (!output) {
         output = { kind, stream: new MediaStream(), senders: [], failed: false, paused };
         this.sending.set(id, output);
       }
       output.codec = codec;
-      output.av1 = av1 === "offer";
+      output.better = better === "offer";
       // A judgement lasts while the viewer goes on with the flow, as Native keeps it: what it takes up again is judged anew.
-      if (!av1) for (const sender of output.senders) sender.tried = undefined;
+      if (!better) for (const sender of output.senders) sender.tried = undefined;
       if (output.failed) continue;
       if (profile && (!output.profile || !videoQualitySettingsEqual(output.profile, profile))) {
         output.profile = profile;
@@ -722,16 +726,17 @@ export class ChannelTransport {
     }
   }
 
-  /** Whether the format chosen for this sender is the better picture's. */
-  private sendsAv1(binding: SenderBinding): boolean {
+  /** The better family this sender sends, where the format chosen for it is a better picture's. */
+  private betterCodec(binding: SenderBinding): BetterVideoCodec | undefined {
     const encodings = binding.sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }>;
-    return encodings.length > 0 && encodings.every(encoding => encoding.codec && matchesVideoCodec(encoding.codec, "av1"));
+    return BETTER_VIDEO_CODECS.find(family => encodings.length > 0
+      && encodings.every(encoding => encoding.codec && matchesVideoCodec(encoding.codec, family)));
   }
 
   /** Ends a trial its flow no longer allows, then offers one where a viewer has proved a floor not yet judged. One trial a pair. */
   private reviewPicture(): void {
     if (this.closed) return;
-    if (this.trial && !(this.pc.connectionState === "connected" && this.trial.owner.av1)) this.endTrial(this.trial, false);
+    if (this.trial && !(this.pc.connectionState === "connected" && this.trial.owner.better)) this.endTrial(this.trial, false);
     if (!this.dueFloor()) return;
     // Offered from the queue, where no offer of this side is being made: the next one carries the candidate whole.
     this.enqueue(async () => {
@@ -740,21 +745,24 @@ export class ChannelTransport {
     });
   }
 
-  /** The first flow that may be offered a better picture now, with the formats its candidate would carry. */
-  private dueFloor(): [string, OutgoingBinding, SenderBinding, RTCRtpCodec[]] | undefined {
+  /** The first flow that may be offered a better picture now, with the family and the formats its candidate would carry. */
+  private dueFloor(): [string, OutgoingBinding, SenderBinding, BetterVideoCodec, RTCRtpCodec[]] | undefined {
     if (this.trial || this.pc.connectionState !== "connected" || this.options.canReceiveVideoLayers) return;
     for (const [id, owner] of this.sending) {
       const floor = owner.senders.find(binding => binding.source.kind === "video");
-      // A floor already sending AV1 has moved: its viewer proved that picture.
-      if (!owner.av1 || owner.failed || owner.replacement || !owner.profile || !owner.codec || !floor || !floor.codecSelection
-        || !this.stableSenders?.has(floor.sender) || this.sendsAv1(floor)
-        || floor.tried?.source === floor.source && videoQualitySettingsEqual(floor.tried.profile, owner.profile)) continue;
-      const codecs = av1CodecPreferences(owner.codec.primary);
-      if (codecs) return [id, owner, floor, codecs];
+      // A floor already sending a better picture has moved: its viewer proved that picture.
+      if (!owner.better || owner.failed || owner.replacement || !owner.profile || !owner.codec || !floor || !floor.codecSelection
+        || !this.stableSenders?.has(floor.sender) || this.betterCodec(floor)) continue;
+      const judged = floor.tried?.source === floor.source && videoQualitySettingsEqual(floor.tried.profile, owner.profile)
+        ? BETTER_VIDEO_CODECS.indexOf(floor.tried.family) + 1 : 0;
+      for (const family of BETTER_VIDEO_CODECS.slice(judged)) {
+        const codecs = betterCodecPreferences(owner.codec.primary, family);
+        if (codecs) return [id, owner, floor, family, codecs];
+      }
     }
   }
 
-  private offerPicture(id: string, owner: OutgoingBinding, floor: SenderBinding, codecs: RTCRtpCodec[]): void {
+  private offerPicture(id: string, owner: OutgoingBinding, floor: SenderBinding, family: BetterVideoCodec, codecs: RTCRtpCodec[]): void {
     let transceiver: RTCRtpTransceiver | undefined;
     try {
       const encodings = screenSenderEncodings(owner.profile!, floor.source, false);
@@ -766,18 +774,20 @@ export class ChannelTransport {
       transceiver.setCodecPreferences(codecs);
       const sender = transceiver.sender;
       const actual = sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }>;
-      if (actual.length !== 1 || !actual[0].codec || !matchesVideoCodec(actual[0].codec, "av1")) throw new Error("video_codec_unsupported");
+      if (actual.length !== 1 || !actual[0].codec || !matchesVideoCodec(actual[0].codec, family)) throw new Error("video_codec_unsupported");
       const candidate: SenderBinding = { sender, transceiver, source: floor.source, codecSelection: true, lifetime: new AbortController(), stream };
       if (this.options.videoPool && supportsBrowserEncoding()) candidate.encoded = new BrowserEncodingOutput(sender, () => {
         if (this.ownsSender(id, owner, candidate)) this.failSender(id, owner, candidate);
       }, { flowId: id });
       owner.senders.push(candidate);
-      this.trial = { flowId: id, owner, floor, candidate, accepted: false, started: false,
+      this.trial = { flowId: id, owner, floor, candidate, family, accepted: false, started: false,
         deadline: setTimeout(() => { if (this.trial?.candidate === candidate) this.endTrial(this.trial, true); }, SCREEN_PREPARE_MS) };
     } catch (error) {
       transceiver?.stop();
-      floor.tried = { source: floor.source, profile: owner.profile! };
-      debugError("webrtc", "picture-offer-failed", error, { ...this.options.identity, flowId: id });
+      floor.tried = { source: floor.source, profile: owner.profile!, family };
+      debugError("webrtc", "picture-offer-failed", error, { ...this.options.identity, flowId: id, family });
+      // No offer of this side follows a candidate that was never made: the next family is looked for here.
+      this.reviewPicture();
     }
   }
 
@@ -787,7 +797,7 @@ export class ChannelTransport {
     if (!trial?.offered || trial.offered.exchangeId !== payload.exchangeId) return;
     const { flowId: id, owner, candidate } = trial, receipt = payload.picture;
     if (receipt?.state !== "accepted" || !samePictureAttempt(trial.offered, receipt) || !this.stableSenders?.has(candidate.sender)
-      || !candidate.sender.getParameters().codecs.some(codec => matchesVideoCodec(codec, "av1"))) { this.endTrial(trial, true); return; }
+      || !candidate.sender.getParameters().codecs.some(codec => matchesVideoCodec(codec, trial.family))) { this.endTrial(trial, true); return; }
     trial.accepted = true;
     if (trial.started) return;
     trial.started = true;
@@ -803,7 +813,7 @@ export class ChannelTransport {
   }
 
   /** The viewer's word on the picture it accepted: shown, so it becomes the flow's video and the floor retires, or failed. */
-  private pictureReceipt(receipt: Av1PictureSignal): void {
+  private pictureReceipt(receipt: PictureSignal): void {
     const trial = this.trial;
     if (!trial?.offered || !samePictureAttempt(trial.offered, receipt) || (receipt.state !== "presented" && receipt.state !== "failed")) return;
     if (receipt.state === "failed" || !trial.accepted) { this.endTrial(trial, true); return; }
@@ -815,10 +825,10 @@ export class ChannelTransport {
     this.offer();
   }
 
-  /** Withdraws the candidate. A trial the viewer judged or that ran out its wait is spent: its picture is not offered again. */
+  /** Withdraws the candidate. A trial the viewer judged or that ran out its wait is spent: its family is not offered again, and the next one is. */
   private endTrial(trial: PictureTrial, spent: boolean): void {
     if (this.trial !== trial) return;
-    if (spent) trial.floor.tried = { source: trial.floor.source, profile: trial.owner.profile! };
+    if (spent) trial.floor.tried = { source: trial.floor.source, profile: trial.owner.profile!, family: trial.family };
     trial.owner.senders = trial.owner.senders.filter(binding => binding !== trial.candidate);
     this.removeSender(trial.candidate);
   }
@@ -996,7 +1006,7 @@ export class ChannelTransport {
       if (!binding.codecSelection) return "refused";
       // The automatic choice leaves a better picture where its viewer proved it. A sender it finds on a manual family
       // takes the automatic family, and the better picture is offered beside it and proved again.
-      const target: SenderVideoCodec = automatic && this.sendsAv1(binding) ? "av1" : family;
+      const target: SenderVideoCodec = (automatic && this.betterCodec(binding)) || family;
       const apply = () => this.senderOperation(async (): Promise<SenderCodecOutcome> =>
         this.ownsSender(id, owner, binding) ? changeSenderCodec(binding.sender, target, binding.lifetime.signal) : "unavailable");
       if (!binding.pooled) return apply();
@@ -1188,7 +1198,7 @@ export class ChannelTransport {
         if (description.type === "offer") {
           const senders = new Map([...this.sending.values()].flatMap(output => output.senders.map(({ sender }) => [sender, sender.track] as const)));
           const tracks = this.outgoingTracks();
-          let accepted: Av1PictureSignal | undefined;
+          let accepted: PictureSignal | undefined;
           operation = "create-answer";
           const answer = await waitForConnectionOperation(this.lifetime.signal, () => this.pc.createAnswer());
           operation = "set-local-answer";
@@ -1200,17 +1210,19 @@ export class ChannelTransport {
             } else {
               const stream = this.receiving.get(picture.streamId), track = stream?.getVideoTracks()[0];
               const tr = track && this.pc.getTransceivers().find(t => t.receiver.track === track);
-              const format = tr?.receiver.getParameters().codecs.find(c => c.mimeType.toLowerCase() === "video/av1");
+              // The better picture is the one better family this receiver negotiated. The signal names no format.
+              const codecs = tr?.receiver.getParameters().codecs ?? [], family = betterVideoCodec(codecs);
+              const format = family && codecs.find(codec => matchesVideoCodec(codec, family));
               if (!stream || !tr?.mid) reason = "missing-receiver";
-              else if (!format) reason = "av1-not-negotiated";
+              else if (!format) reason = "picture-not-negotiated";
               else if (tr.currentDirection !== "recvonly") reason = "unexpected-direction";
-              else if (!this.options.picture?.(picture, stream, tr.receiver, tr.mid, format.payloadType)) reason = "picture-admission-declined";
+              else if (!this.options.picture?.(picture, stream, tr.receiver, tr.mid, format)) reason = "picture-admission-declined";
               else {
                 this.remotePicture = picture;
                 accepted = { ...picture, state: "accepted" };
               }
             }
-            if (reason) debugEvent("webrtc", "av1-picture-answer-declined", {
+            if (reason) debugEvent("webrtc", "picture-answer-declined", {
               ...this.options.identity, exchangeId: payload.exchangeId,
               flowId: picture.flowId, streamId: picture.streamId, reason,
             });
@@ -1289,7 +1301,7 @@ export class ChannelTransport {
       previous.flowId === track.flowId && previous.streamId === track.streamId))) this.offer();
   }
 
-  private sendDescription(senders: Map<RTCRtpSender, MediaStreamTrack | null>, tracks: NonNullable<ChannelSignal["tracks"]>, exchangeId: string = crypto.randomUUID(), picture?: Av1PictureSignal): void {
+  private sendDescription(senders: Map<RTCRtpSender, MediaStreamTrack | null>, tracks: NonNullable<ChannelSignal["tracks"]>, exchangeId: string = crypto.randomUUID(), picture?: PictureSignal): void {
     const description = this.pc.localDescription;
     if (!description || (description.type !== "offer" && description.type !== "answer")) return;
     const trial = description.type === "offer" ? this.trial : undefined;
