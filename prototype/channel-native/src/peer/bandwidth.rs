@@ -7,7 +7,64 @@ use std::collections::BTreeMap;
 /// What every reading since the last report said of each selected screen copy, and since when.
 /// A reading is made at each allocation, so at every estimate the driver saw.
 #[derive(Default)]
-pub(super) struct LimitedReadings(BTreeMap<(Uuid, Uuid), (u64, Option<bool>)>);
+pub(super) struct LimitedReadings(
+    BTreeMap<(Uuid, Uuid), (u64, Option<bool>)>,
+    #[cfg(all(windows, feature = "capture"))] BTreeMap<(Uuid, Uuid), EncoderReading>,
+);
+
+/// One reading of a copy this runtime encodes: its encoder's record, whether its grant was
+/// under the copy's ceiling, and the window the reading closed.
+#[cfg(all(windows, feature = "capture"))]
+struct EncoderReading {
+    video: crate::media::video::Video,
+    record: crate::capture::LimitationReading,
+    held: Option<bool>,
+    window: Option<Window>,
+}
+
+#[cfg(all(windows, feature = "capture"))]
+impl EncoderReading {
+    /// The reading of `record` that follows `previous`. The same record read again is the same
+    /// reading and closes no other window, as a Browser sender's unchanged report does.
+    fn following(previous: Option<Self>, video: crate::media::video::Video,
+        record: crate::capture::LimitationReading, held: Option<bool>) -> Self {
+        match previous {
+            Some(previous) if previous.video.same(&video) && previous.record == record => previous,
+            previous => {
+                let mut reading = Self { video, record, held, window: None };
+                reading.window = previous.and_then(|previous| reading.window_from(&previous));
+                reading
+            }
+        }
+    }
+
+    /// The window between two readings of one encoder, by the rule a Browser's sender is read
+    /// with: limited where the encoder was held for bandwidth through the whole of it and the
+    /// grant was under the ceiling at both readings, clear where bandwidth held none of it or
+    /// the grant was at the ceiling, and none where the reasons mixed, no time was counted or
+    /// the record is another encoder's. The window is the time the record counted between
+    /// the readings, on its encoder's clock: when it was read adds nothing to it.
+    fn window_from(&self, previous: &Self) -> Option<Window> {
+        let (now, before) = (self.record.durations, previous.record.durations);
+        if !self.video.same(&previous.video) || self.record.encoder != previous.record.encoder {
+            return None;
+        }
+        let none = now.none.checked_sub(before.none)?;
+        let bandwidth = now.bandwidth.checked_sub(before.bandwidth)?;
+        let cpu = now.cpu.checked_sub(before.cpu)?;
+        let limited = if bandwidth == 0 {
+            if (none > 0) == (cpu > 0) {
+                return None;
+            }
+            false
+        } else if none > 0 || cpu > 0 || self.held != previous.held {
+            return None;
+        } else {
+            self.held?
+        };
+        Some(Window { from: before.counted(), to: now.counted(), limited })
+    }
+}
 
 impl LimitedReadings {
     pub(super) fn read(&mut self, now: u64, copies: &BTreeMap<(Uuid, Uuid), Option<bool>>) {
@@ -69,6 +126,9 @@ pub(super) struct BandwidthPlan {
     /// Selected original supply under a measured estimate: whether the estimate alone,
     /// before the floor keeps a representation, carries less than the supply's full rate.
     pub(super) limited: HashMap<Uuid, bool>,
+    /// A copy this runtime encodes, with a measured grant and a ceiling: whether the grant is under it.
+    #[cfg(all(windows, feature = "capture"))]
+    under_ceiling: HashMap<Uuid, bool>,
 }
 impl BandwidthPlan {
     /// An optional flow that does not fit ends its trial or waits to start one.
@@ -307,11 +367,36 @@ impl Driver {
 
     pub(super) async fn report_limited_copies(&mut self, next_due: tokio::time::Instant) {
         let now = self.started.elapsed().as_millis() as u64;
-        let copies = self.screen_copy_limits(&self.bandwidth_plans(Instant::now()));
-        let windows = self.limited_readings.report_window(now, copies, tokio::time::Instant::now() >= next_due);
+        let plans = self.bandwidth_plans(Instant::now());
+        let copies = self.screen_copy_limits(&plans);
+        let missed = tokio::time::Instant::now() >= next_due;
+        let mut windows = self.limited_readings.report_window(now, copies, missed);
+        #[cfg(all(windows, feature = "capture"))]
+        self.encoder_windows(&plans, &mut windows);
         for command in self.limited_copies.observe(&windows) {
             self.send(command).await;
         }
+    }
+
+    /// The producer accumulates its record, so a reading covers what its encoder counted since
+    /// the last one, however late it is read, and a read that finds nothing new leaves the last
+    /// window standing.
+    #[cfg(all(windows, feature = "capture"))]
+    fn encoder_windows(&mut self, plans: &HashMap<Uuid, BandwidthPlan>,
+        windows: &mut BTreeMap<(Uuid, Uuid), Option<Window>>) {
+        let mut next = BTreeMap::new();
+        for (&(pair_id, flow_id), window) in windows {
+            let Some((video, record)) = self.pairs[&pair_id].outputs
+                .get(&(flow_id, MediaKind::Video))
+                .and_then(|output| output.video_input())
+                .and_then(|input| input.upgrade())
+                .and_then(|input| input.current_limitation()) else { continue; };
+            let held = plans[&pair_id].under_ceiling.get(&flow_id).copied();
+            let reading = EncoderReading::following(self.limited_readings.1.remove(&(pair_id, flow_id)), video, record, held);
+            *window = reading.window;
+            next.insert((pair_id, flow_id), reading);
+        }
+        self.limited_readings.1 = next;
     }
 
     fn configured_bitrate(&self, source: &Source, preserve_layers: bool) -> Option<u32> {
@@ -597,6 +682,10 @@ fn allocate(estimate: transport::Estimate, requests: &[Request]) -> BandwidthPla
         else {
             continue;
         };
+        #[cfg(all(windows, feature = "capture"))]
+        if let Some(ceiling) = video.ceiling_bps.filter(|ceiling| !video.supplied && *ceiling > 0 && allocation.encoder_bps > 0) {
+            plan.under_ceiling.insert(request.id, allocation.encoder_bps < ceiling);
+        }
         if let Some(full) = video.full_bps.filter(|bps| video.supplied && *bps > 0) {
             plan.limited.insert(request.id, allocation.encoder_bps < full);
         }
@@ -1161,6 +1250,52 @@ mod tests {
             f.driver.pairs.get_mut(&upstream).unwrap().plan.incoming = inputs;
         }
         Ok(())
+    }
+
+    #[cfg(all(windows, feature = "capture"))]
+    #[test]
+    fn encoder_window_is_the_time_one_encoder_counted_under_one_reason_and_one_grant() {
+        use crate::capture::{LimitationDurations, LimitationReading};
+        let epoch = Instant::now();
+        let video = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
+        let other = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
+        let record = |encoder, none, bandwidth, cpu| LimitationReading { encoder, durations: LimitationDurations { none, bandwidth, cpu } };
+        let read = |video: &Video, encoder, none, bandwidth, cpu, held| EncoderReading {
+            video: video.clone(), record: record(encoder, none, bandwidth, cpu), held, window: None,
+        };
+        // The record has counted 1.5 s.
+        let first = read(&video, 1, 1_000, 500, 0, Some(true));
+        let window = |next: EncoderReading| next.window_from(&first).map(|window| (window.from, window.to, window.limited));
+        // Bandwidth through the whole window under the ceiling is limited; at the ceiling it is the sharer's setting.
+        assert_eq!(window(read(&video, 1, 1_000, 2_500, 0, Some(true))), Some((1_500, 3_500, true)));
+        let at_ceiling = read(&video, 1, 1_000, 500, 0, Some(false));
+        assert!(!read(&video, 1, 1_000, 2_500, 0, Some(false)).window_from(&at_ceiling).unwrap().limited);
+        // The window is what the record counted, whenever it is read: a millisecond of it, or eight seconds.
+        assert_eq!(window(read(&video, 1, 1_000, 501, 0, Some(true))), Some((1_500, 1_501, true)));
+        assert_eq!(window(read(&video, 1, 1_000, 8_500, 0, Some(true))), Some((1_500, 9_500, true)));
+        // No bandwidth in the window is clear, whatever the grant, also where the encoder's own load held it.
+        assert_eq!(window(read(&video, 1, 3_000, 500, 0, None)), Some((1_500, 3_500, false)));
+        assert_eq!(window(read(&video, 1, 1_000, 500, 2_000, Some(true))), Some((1_500, 3_500, false)));
+        // Mixed reasons, a grant that crossed the ceiling or is not measured, and no counted time tell nothing.
+        assert_eq!(window(read(&video, 1, 1_100, 2_400, 0, Some(true))), None);
+        assert_eq!(window(read(&video, 1, 2_000, 500, 1_000, Some(true))), None);
+        assert_eq!(window(read(&video, 1, 1_000, 2_500, 0, Some(false))), None);
+        assert_eq!(window(read(&video, 1, 1_000, 2_500, 0, None)), None);
+        assert_eq!(window(read(&video, 1, 1_000, 500, 0, Some(true))), None);
+        // Another encoding's record, a later child's that has caught up, and one that went back are not
+        // subtracted from this one.
+        assert_eq!(window(read(&other, 1, 1_000, 2_500, 0, Some(true))), None);
+        assert_eq!(window(read(&video, 2, 1_000, 2_500, 0, Some(true))), None);
+        assert_eq!(window(read(&video, 1, 0, 600, 0, Some(true))), None);
+        // The same record read again is the same reading: it closes no other window, whatever the grant is
+        // by then, and the next window is from it.
+        let limited = Some(Window { from: 1_500, to: 3_500, limited: true });
+        let second = EncoderReading::following(Some(first), video.clone(), record(1, 1_000, 2_500, 0), Some(true));
+        assert_eq!(second.window, limited);
+        let again = EncoderReading::following(Some(second), video.clone(), record(1, 1_000, 2_500, 0), Some(false));
+        assert_eq!((again.window, again.held), (limited, Some(true)));
+        let third = EncoderReading::following(Some(again), video.clone(), record(1, 1_000, 4_500, 0), Some(true));
+        assert_eq!(third.window, Some(Window { from: 3_500, to: 5_500, limited: true }));
     }
 
     #[tokio::test]
