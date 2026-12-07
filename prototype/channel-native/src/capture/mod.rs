@@ -508,16 +508,31 @@ pub struct CaptureOptions {
     pub encoding_execution: EncodingExecution,
     pub audio: bool,
     pub exclude_audio: Option<Target>,
+    /// Resolved by the owning native window, never accepted from a webpage.
+    pub audio_process: std::result::Result<Option<AudioProcess>, String>,
     pub render_endpoint_id: Option<String>,
     pub show_capture_border: bool,
     pub show_cursor: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioProcess {
+    pub pid: u32,
+    pub creation_time: u64,
+}
+
+#[cfg(all(feature = "capture", target_os = "windows"))]
+impl AudioProcess {
+    pub fn current(pid: u32) -> anyhow::Result<Self> {
+        Ok(Self { pid, creation_time: windows::creation_time(pid)? })
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum AudioScope {
     Off,
-    Source,
-    ExcludeProcessTree(Target),
+    Source(std::result::Result<Option<AudioProcess>, String>),
+    ExcludeProcessTree(Target, std::result::Result<Option<AudioProcess>, String>),
     RenderEndpoint(String),
 }
 
@@ -527,22 +542,23 @@ impl AudioScope {
         enabled: bool,
         excluded: Option<Target>,
         endpoint: Option<String>,
+        process: std::result::Result<Option<AudioProcess>, String>,
     ) -> anyhow::Result<Self> {
         let explicit = cfg!(target_os = "windows") && enabled && target.kind == TargetKind::Display;
         if let Some(window) = excluded {
             anyhow::ensure!(explicit && window.kind == TargetKind::Window, "audio exclusion unavailable");
             anyhow::ensure!(endpoint.is_none(), "render endpoint unavailable");
-            return Ok(Self::ExcludeProcessTree(window));
+            return Ok(Self::ExcludeProcessTree(window, process));
         }
         if let Some(id) = endpoint {
             anyhow::ensure!(explicit && !id.is_empty(), "render endpoint unavailable");
             return Ok(Self::RenderEndpoint(id));
         }
-        Ok(if enabled { Self::Source } else { Self::Off })
+        Ok(if enabled { Self::Source(process) } else { Self::Off })
     }
 
     pub(crate) fn required(&self) -> bool {
-        matches!(self, Self::ExcludeProcessTree(_) | Self::RenderEndpoint(_))
+        matches!(self, Self::ExcludeProcessTree(..) | Self::RenderEndpoint(_))
     }
 }
 

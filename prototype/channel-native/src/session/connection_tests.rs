@@ -455,6 +455,7 @@ async fn unsupported_software_execution_rejects_before_room_or_capture_effects()
                         show_capture_border: false,
                         show_cursor: None,
                         exclude_audio: None,
+                        audio_process: Ok(None),
                         render_endpoint_id: None,
                     },
                     replaces: None,

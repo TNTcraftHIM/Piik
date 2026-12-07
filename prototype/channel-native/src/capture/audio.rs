@@ -1,5 +1,5 @@
 //! Event-driven WASAPI loopback. This worker owns PCM only, not its video's lifetime.
-use super::{AudioCapabilities, AudioDevice, AudioFrame, CaptureClock, Target, TargetKind};
+use super::{AudioCapabilities, AudioDevice, AudioFrame, AudioProcess, CaptureClock, Target, TargetKind};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -49,7 +49,7 @@ pub struct AudioCapture {
     thread: Option<thread::JoinHandle<()>>,
 }
 enum Input {
-    System(Target, bool),
+    System(Target, bool, Option<AudioProcess>),
     RenderEndpoint(String),
     Microphone(String),
 }
@@ -107,14 +107,14 @@ impl AudioCapture {
         ))
     }
     pub fn start(target: Target) -> Result<Self> {
-        Self::spawn(Input::System(target, true))
+        Self::spawn(Input::System(target, true, None))
     }
     pub(crate) fn start_scoped(target: Target, scope: super::AudioScope) -> Result<Option<Self>> {
         use super::AudioScope;
         match scope {
             AudioScope::Off => Ok(None),
-            AudioScope::Source => Self::start(target).map(Some),
-            AudioScope::ExcludeProcessTree(window) => Self::spawn(Input::System(window, false)).map(Some),
+            AudioScope::Source(process) => Self::spawn(Input::System(target, true, process.map_err(anyhow::Error::msg)?)).map(Some),
+            AudioScope::ExcludeProcessTree(window, process) => Self::spawn(Input::System(window, false, process.map_err(anyhow::Error::msg)?)).map(Some),
             AudioScope::RenderEndpoint(id) => Self::spawn(Input::RenderEndpoint(id)).map(Some),
         }
     }
@@ -317,33 +317,25 @@ fn process(target: &Target) -> Result<Option<OwnedHandle>> {
             pid > 0 && pid == target.pid,
             "audio window identity changed"
         );
-        let handle = OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-            false,
-            pid,
-        )?;
-        let owned = OwnedHandle::from_raw_handle(handle.0);
-        let (mut created, mut exit, mut kernel, mut user) = (
-            FILETIME::default(),
-            FILETIME::default(),
-            FILETIME::default(),
-            FILETIME::default(),
-        );
-        GetProcessTimes(handle, &mut created, &mut exit, &mut kernel, &mut user)?;
         let expected = target
             .creation_time
             .as_deref()
             .context("missing window creationTime")?
             .parse::<u64>()?;
-        ensure!(
-            ((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64 == expected,
-            "audio window process replaced"
-        );
-        ensure!(
-            WaitForSingleObject(handle, 0) != WAIT_OBJECT_0,
-            "audio process ended"
-        );
-        Ok(Some(owned))
+        pin_process(AudioProcess { pid, creation_time: expected }).map(Some)
+    }
+}
+
+fn pin_process(process: AudioProcess) -> Result<OwnedHandle> {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, process.pid)?;
+        let owned = OwnedHandle::from_raw_handle(handle.0);
+        let (mut created, mut exit, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        GetProcessTimes(handle, &mut created, &mut exit, &mut kernel, &mut user)?;
+        ensure!(((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64 == process.creation_time,
+            "audio process replaced");
+        ensure!(WaitForSingleObject(handle, 0) != WAIT_OBJECT_0, "audio process ended");
+        Ok(owned)
     }
 }
 
@@ -396,11 +388,11 @@ fn run(
     ready: &mut Option<oneshot::Sender<Result<()>>>,
 ) -> Result<()> {
     let mode = match &input {
-        Input::System(target, _) if matches!(target.kind, TargetKind::Display) => {
+        Input::System(target, _, _) if matches!(target.kind, TargetKind::Display) => {
             "default-endpoint"
         }
-        Input::System(_, true) => "process-include",
-        Input::System(_, false) => "process-exclude",
+        Input::System(_, true, _) => "process-include",
+        Input::System(_, false, _) => "process-exclude",
         Input::RenderEndpoint(_) => "selected-endpoint",
         Input::Microphone(_) => "microphone",
     };
@@ -469,11 +461,11 @@ impl PacketAssembly {
     }
 }
 
-fn capture_active(control: &AudioControl, process: Option<&OwnedHandle>) -> Result<bool> {
+fn capture_active(control: &AudioControl, processes: &[OwnedHandle]) -> Result<bool> {
     if control.is_stopped() {
         return Ok(false);
     }
-    if let Some(process) = process {
+    for process in processes {
         ensure!(
             unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) } != WAIT_OBJECT_0,
             "audio process ended"
@@ -499,13 +491,19 @@ fn run_capture(
 ) -> Result<()> {
     let _com = Com::start()?;
     let pinned = matches!(&input, Input::RenderEndpoint(_));
-    let (process, client) = match input {
-        Input::System(target, include_tree) => {
-            let process = process(&target)?;
-            let scope = process.as_ref().map(|_| (target.pid, include_tree));
+    let (processes, client) = match input {
+        Input::System(target, include_tree, audio_process) => {
+            let mut processes: Vec<_> = process(&target)?.into_iter().collect();
+            let scope = if let Some(audio) = audio_process {
+                ensure!(!processes.is_empty(), "audio process requires a window");
+                processes.push(pin_process(audio)?);
+                Some((audio.pid, include_tree))
+            } else {
+                (!processes.is_empty()).then_some((target.pid, include_tree))
+            };
             let client = client(scope)?;
             crate::diagnostics::system_audio_source(scope);
-            (process, client)
+            (processes, client)
         }
         Input::RenderEndpoint(id) => {
             let device = DeviceEnumerator::new()?
@@ -515,7 +513,7 @@ fn run_capture(
                 device.get_direction() == Direction::Render,
                 "selected endpoint is not a render device"
             );
-            (None, initialize(device.get_iaudioclient()?)?)
+            (Vec::new(), initialize(device.get_iaudioclient()?)?)
         }
         Input::Microphone(id) => {
             let devices = DeviceEnumerator::new()?;
@@ -524,7 +522,7 @@ fn run_capture(
             } else {
                 devices.get_device(&id)?
             };
-            (None, initialize(device.get_iaudioclient()?)?)
+            (Vec::new(), initialize(device.get_iaudioclient()?)?)
         }
     };
     let disconnected = if pinned {
@@ -544,14 +542,14 @@ fn run_capture(
     let capture = client.get_audiocaptureclient()?;
     let clock = CaptureClock::new()?;
     let mut handles = vec![control.handle()];
-    if let Some(process) = &process {
+    for process in &processes {
         handles.push(HANDLE(process.as_raw_handle()));
     }
     if let Some((signal, _)) = &disconnected {
         handles.push(signal.handle());
     }
     handles.push(HANDLE(event.as_raw_handle()));
-    if !capture_active(control, process.as_ref())? {
+    if !capture_active(control, &processes)? {
         return Ok(());
     }
     client.start_stream()?;
@@ -581,7 +579,7 @@ fn run_capture(
                 "audio process ended"
             );
             while let Some(next_frames @ 1..) = capture.get_next_packet_size()? {
-                if !capture_active(control, process.as_ref())? {
+                if !capture_active(control, &processes)? {
                     return Ok(());
                 }
                 let next_bytes = next_frames as usize * BYTES_PER_FRAME;
@@ -631,17 +629,36 @@ mod tests {
             Ok(unsafe { OwnedHandle::from_raw_handle(handle.0) })
         };
         let control = AudioControl(Arc::new(event()?));
-        let process = event()?;
-        assert!(capture_active(&control, Some(&process))?);
-        unsafe { SetEvent(HANDLE(process.as_raw_handle()))? };
+        let processes = vec![event()?, event()?];
+        assert!(capture_active(&control, &processes)?);
+        unsafe { SetEvent(HANDLE(processes[1].as_raw_handle()))? };
         assert_eq!(
-            capture_active(&control, Some(&process))
+            capture_active(&control, &processes)
                 .unwrap_err()
                 .to_string(),
             "audio process ended"
         );
         control.stop();
-        assert!(!capture_active(&control, Some(&process))?);
+        assert!(!capture_active(&control, &processes)?);
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_webview_resolution_failure_remains_required_and_opens_no_capture() {
+        let window = Target { kind: TargetKind::Window, source_id: "1".into(), title: String::new(),
+            pid: std::process::id(), creation_time: Some("1".into()) };
+        let scope = super::super::AudioScope::ExcludeProcessTree(window.clone(), Err("audio_window_closed".into()));
+        assert!(scope.required());
+        let result = AudioCapture::start_scoped(window, scope);
+        assert!(matches!(result, Err(error) if error.to_string() == "audio_window_closed"));
+    }
+
+    #[test]
+    fn resolved_webview_audio_process_is_pinned_to_its_creation() -> Result<()> {
+        let current = AudioProcess::current(std::process::id())?;
+        let held = pin_process(current)?;
+        assert_eq!(unsafe { WaitForSingleObject(HANDLE(held.as_raw_handle()), 0) }, windows::Win32::Foundation::WAIT_TIMEOUT);
+        assert!(pin_process(AudioProcess { creation_time: current.creation_time + 1, ..current }).is_err());
         Ok(())
     }
 

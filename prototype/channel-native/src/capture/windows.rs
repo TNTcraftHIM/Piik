@@ -116,7 +116,7 @@ impl Drop for Capture {
     }
 }
 
-fn creation_time(pid: u32) -> Result<u64> {
+pub(crate) fn creation_time(pid: u32) -> Result<u64> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)?;
         let (mut creation, mut exit, mut kernel, mut user) = (

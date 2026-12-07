@@ -52,13 +52,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   converted to VA memory on the same device. Verify image geometry and format
   negotiation before changing the maintenance pipeline or its 3.0 counterpart;
   inserting a converter after the affected NV12 upload may preserve the fault.
-- [ ] **Desktop sharing recaptures room voice.** The latest explicit-exclusion
-  report is confirmed on 3.0. A generated-audio control shows that the Piik
-  window's process target misses WebView playback, while the live WebView
-  browser process target captures it. Resolve the audio target at its owning
-  App window without changing the selected window's identity or enabling
-  automatic exclusion. Verify the corrected capture path and retest the field
-  report. Keep the earlier version-unknown desktop-share report separate.
+- [ ] **Desktop sharing recaptures room voice.** Retest the 3.0 explicit Piik
+  exclusion report after the WebView audio-process correction. The generated
+  App capture control verifies the selected audio root; full-desktop exclusion
+  on the reporting setup remains unverified. Keep the earlier version-unknown
+  desktop-share report separate.
 - [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
   sparse Native output access units despite OBS reporting 60 fps; most received
   Browser bytes are RTX and the local pair stays connected. Retest the field
@@ -92,9 +90,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
   Separately compare stable downstream senders during input replacement, measuring
   SDP, keyframes and visible gaps.
-- [ ] **Automatic encoding under load.** Implement automatic codec/execution
-  changes for the first public release. Compare capture, encoder service and
-  output waiting under the same workload before choosing a switching policy.
+- [ ] **Automatic encoding under load.** Complete Native automatic codec and
+  execution changes for the first public release. Compare capture, encoder
+  service and output waiting under the same workload before choosing its
+  switching policy. Extend Browser CPU-return acceptance to additional real
+  workloads and constrained links.
   Trace encoded-frame overflow under sender backpressure, including delivery
   of a requested recovery frame and continued playback on other outputs.
   Locate the actual per-frame packet span and receiver reassembly boundary

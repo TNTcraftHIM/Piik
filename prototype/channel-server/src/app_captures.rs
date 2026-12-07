@@ -370,6 +370,7 @@ impl<'a> PageCaptures<'a> {
         options: CaptureOptions,
         audio_settings: SourceAudioSettings,
         picker: Option<&mpsc::Sender<ControlEvent>>,
+        windows: Option<&page::Dispatcher>,
     ) -> Result<()> {
         let capture = self.publications.entry(publication_id).or_default();
         let (cancel, registration) = capture.prepare(SourceKind::Capture, audio_settings)?;
@@ -377,6 +378,7 @@ impl<'a> PageCaptures<'a> {
         let id = id.to_owned();
         let picker = picker.cloned();
         let commands = self.commands.clone();
+        let windows = windows.cloned();
         self.pending.push(
             async move {
                 let result = Abortable::new(
@@ -387,6 +389,7 @@ impl<'a> PageCaptures<'a> {
                         options,
                         replaces,
                         picker.as_ref().map(|events| (events, id.as_str())),
+                        windows.as_ref(),
                     ),
                     registration,
                 )
@@ -1056,8 +1059,22 @@ pub(super) async fn prepare_capture(
     options: CaptureOptions,
     replaces: Option<Uuid>,
     picker: Option<(&mpsc::Sender<ControlEvent>, &str)>,
+    windows: Option<&page::Dispatcher>,
 ) -> Result<(CaptureLease, VideoCodec)> {
     options.settings.validate()?;
+    #[cfg(target_os = "windows")]
+    let mut options = options;
+    #[cfg(target_os = "windows")]
+    if options.audio {
+        let selected = options.exclude_audio.as_ref().or_else(||
+            matches!(options.target.kind, piik_channel_native::capture::TargetKind::Window).then_some(&options.target));
+        if let (Some(target), Some(dispatch)) = (selected, windows) {
+            // Native owns retiring a previous unfiltered input before applying an explicit exclusion.
+            options.audio_process = page::audio_process(target, dispatch).await;
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = windows;
     let mut lease = session::request(commands.reserve().await, |result| {
         HostCommand::PrepareCapture(PrepareCapture {
             publication_id,
