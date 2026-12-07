@@ -639,15 +639,20 @@ Both stages belong to one publication. A viewer stays connecting until its selec
 Reconcile on relevant demand, connectivity or capacity changes. A new viewer adds
 a branch; stopping viewing removes only demand that no downstream still needs;
 a departed relay repairs only affected paths. Preserve healthy unrelated branches.
-Each publication compares a viewer's relay parent with the confirmed source
-pair once. A different parent or a newly confirmed source pair opens another
-comparison. Resuming a share can finish a comparison interrupted by its pause.
-Viewing toggles and unrelated membership updates preserve the previous attempt
-when the parent and source pair stay the same.
+Each publication can compare a playing branch with an admitted parent that
+reaches the source in fewer hops over a confirmed pair. The source is the
+nearest case. A healthy participant path is not moved onto an optional
+service path merely to reduce depth; the whole upstream path determines
+whether fallback is used. Each viewer/nearer-parent/incumbent combination is
+compared once while those relationships remain current. A comparison refused
+for capacity can reopen when that sender reports capacity available; quality
+or delivery rejection remains spent. Resuming a share can finish a comparison
+interrupted by its pause. Viewing toggles and unrelated membership updates
+do not reset its comparison history.
 Once useful attempts finish, the runtime keeps the working route: it
 reconciles on events and does not probe periodically. The
-[canon](../canon.md#media-and-network) asks instead that the topology keep
-improving quietly; how it does so is open in
+[canon](../canon.md#media-and-network) also requires improvement when a
+sustained quality limit warrants another parent. That policy remains open in
 [ADR-0018](../adr/0018-quiet-topology-improvement.md).
 A physical failure wakes the affected plans. Healthy independent branches keep their flows while room authority remains valid.
 

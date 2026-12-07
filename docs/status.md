@@ -28,8 +28,9 @@ Automatic screen admission uses current RTC estimates across the participant's
 rooms. Approved linked runtimes share startup copies and one additional-copy
 check, using an active member's reference when the sender has none.
 The shared connection pool grows after business and repair
-requests and retains confirmed pairs for reuse. Broader improvement of healthy
-routes remains separate from this implemented admission and pool lifecycle.
+requests and retains confirmed pairs for reuse. A playing branch can compare
+an admitted nearer parent and move after receiver proof. Quality-driven
+changes beyond those shorter paths remain unfinished.
 [Topology decision](./adr/0018-quiet-topology-improvement.md)
 
 Browser rooms are stored in IndexedDB through WASM and Native rooms in SQLite.

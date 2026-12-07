@@ -6594,6 +6594,20 @@ fn selected_input_disconnection_prepares_alternate_branch() {
             );
         }
         let spare = warm_pair(&mut network, connections[4], who, sessions[4]);
+        if ordering != 2 && ordering != 6 {
+            // The spare's sender is nearer the source than this leaf's parent, so the
+            // leaf is compared with it once. Ending that comparison keeps the pair for repair.
+            let trial = incoming(&network)
+                .into_iter()
+                .find(|(pair, _, selected)| *pair == spare && !selected)
+                .expect("nearer parent compared")
+                .1;
+            command(
+                &mut network,
+                who,
+                json!({"type":"flow_state","pairId":spare,"flowId":trial,"state":"failed"}),
+            );
+        }
         if ordering == 4 {
             command(
                 &mut network,

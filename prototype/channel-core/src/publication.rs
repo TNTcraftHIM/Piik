@@ -20,12 +20,18 @@ pub(crate) struct Publication {
     leases: BTreeMap<Uuid, Flow>,
     operation: Option<RouteOperation>,
     pub(crate) watch_order: Vec<Uuid>,
-    // Viewer -> incumbent parent compared with the confirmed source pair.
-    shortcut_incumbents: BTreeMap<Uuid, Uuid>,
+    // (Viewer, nearer parent) -> the incumbent parent it was compared with.
+    compared: BTreeMap<(Uuid, Uuid), Comparison>,
     transit_helpers: BTreeSet<Uuid>,
     // A route retry does not erase the watching page's last delivery result.
     failed_receivers: BTreeSet<Uuid>,
     capacity_waiters: BTreeSet<Uuid>,
+}
+
+#[derive(Clone)]
+struct Comparison {
+    incumbent: Uuid,
+    capacity_refused_by: Option<Uuid>,
 }
 
 #[derive(Clone)]
@@ -94,7 +100,7 @@ impl Publication {
             leases: BTreeMap::new(),
             operation: None,
             watch_order: Vec::new(),
-            shortcut_incumbents: BTreeMap::new(),
+            compared: BTreeMap::new(),
             transit_helpers: BTreeSet::new(),
             failed_receivers: BTreeSet::new(),
             capacity_waiters: BTreeSet::new(),
@@ -103,15 +109,16 @@ impl Publication {
 
     pub fn retain_sessions(&mut self, authorized: &BTreeSet<Uuid>) {
         self.transit_helpers.retain(|id| authorized.contains(id));
-        self.shortcut_incumbents
-            .retain(|child, parent| authorized.contains(child) && authorized.contains(parent));
+        self.compared.retain(|(child, nearer), incumbent| {
+            [child, nearer, &incumbent.incumbent].into_iter().all(|id| authorized.contains(id))
+        });
     }
 
     pub fn reset_routes(&mut self) {
         self.plan = Plan::new(self.info.session_id);
         self.operation = None;
         self.leases.clear();
-        self.shortcut_incumbents.clear();
+        self.compared.clear();
         self.failed_receivers.clear();
         self.capacity_waiters.clear();
         self.transit_helpers.clear();
@@ -133,9 +140,9 @@ impl Publication {
             // A deliberate pause withdraws an unproved change, not the live tree.
             match self.operation.as_mut().map(|op| &mut op.kind) {
                 Some(OperationKind::Switch {
-                    root, helper: None, ..
+                    root, helper: None, legs,
                 }) => {
-                    self.shortcut_incumbents.remove(root);
+                    self.compared.remove(&(*root, legs[root].flow.sender));
                     self.operation = None;
                 }
                 _ => self.operation = None,
@@ -152,6 +159,7 @@ impl Publication {
     }
     pub fn forwarding_available(&mut self, sender: Uuid) {
         self.plan.retry_parent(sender);
+        self.compared.retain(|_, comparison| comparison.capacity_refused_by != Some(sender));
     }
 
     pub fn waiting_for_capacity(&self, receiver: Uuid) -> bool {
@@ -409,10 +417,9 @@ impl Publication {
             }
         }
         self.plan.parents.retain(|child, _| needed.contains(child));
-        let source = self.plan.source;
-        self.shortcut_incumbents.retain(|child, incumbent| {
-            confirmed(source, *child)
-                && self.plan.parents.get(child).is_none_or(|parent| *parent == *incumbent)
+        self.compared.retain(|(child, nearer), incumbent| {
+            confirmed(*nearer, *child)
+                && self.plan.parents.get(child).is_none_or(|parent| *parent == incumbent.incumbent)
         });
         self.reconcile_leases();
         let recovery_pending = recovery_placement.is_some()
@@ -454,7 +461,15 @@ impl Publication {
                                             })
                                         })
                             }
-                            None => self.plan.can_shortcut(*root, helpers, limits),
+                            None => {
+                                let nearer = legs[root].flow.sender;
+                                self.plan
+                                    .nearer_parent(*root, connected, helpers, limits, |parent| {
+                                        parent == nearer
+                                            && (parent == self.plan.source || relays.contains(&parent))
+                                    })
+                                    .is_some()
+                            }
                         }
                         && connected.contains(&self.plan.source)
                         && legs.iter().all(|(receiver, leg)| {
@@ -470,7 +485,7 @@ impl Publication {
             if !current {
                 if let OperationKind::Switch { root, helper: None, legs } = &operation.kind {
                     if !self.switch_fits(legs, limits) {
-                        self.shortcut_incumbents.remove(root);
+                        self.compared.remove(&(*root, legs[root].flow.sender));
                     }
                 }
                 self.operation = None;
@@ -533,27 +548,31 @@ impl Publication {
             });
             return;
         }
-        let root = self
-            .plan
-            .shortcut_candidates(helpers, limits)
-            .into_iter()
-            .find(|root| {
-                available.get(&self.plan.source).is_some_and(|peers| peers.contains(root))
-                    && !self.shortcut_incumbents.contains_key(root)
-                    && self.plan.subtree(*root).iter().all(|receiver| {
-                        connected.contains(receiver)
-                            && (!requested.contains(receiver)
-                                || self.plan.readiness(*receiver) == Some(Readiness::Decoded))
-                    })
-            });
-        let Some(root) = root else { return };
+        // Each playing branch is compared once with each nearer parent it can reach.
+        let nearer = self.plan.branches_first().into_iter().find_map(|root| {
+            let parent = self.plan.nearer_parent(root, connected, helpers, limits, |parent| {
+                (parent == self.plan.source || relays.contains(&parent))
+                    && available.get(&parent).is_some_and(|peers| peers.contains(&root))
+                    && !self.compared.contains_key(&(root, parent))
+            })?;
+            self.plan
+                .subtree(root)
+                .iter()
+                .all(|receiver| {
+                    connected.contains(receiver)
+                        && (!requested.contains(receiver)
+                            || self.plan.readiness(*receiver) == Some(Readiness::Decoded))
+                })
+                .then_some((root, parent))
+        });
+        let Some((root, parent)) = nearer else { return };
         let mut parents = self.plan.parents.clone();
-        parents.insert(root, self.plan.source);
+        parents.insert(root, parent);
         let legs = self.branch(&parents, requested);
         if !self.switch_fits(&legs, limits) {
             return;
         }
-        self.shortcut_incumbents.insert(root, self.plan.parents[&root]);
+        self.compared.insert((root, parent), Comparison { incumbent: self.plan.parents[&root], capacity_refused_by: None });
         self.operation = Some(RouteOperation {
             deadline: now.saturating_add(SCREEN_PREPARE_MS),
             kind: OperationKind::Switch {
@@ -741,11 +760,8 @@ impl Publication {
     }
 
     pub fn failed_pair(&mut self, first: Uuid, second: Uuid) {
-        if first == self.plan.source {
-            self.shortcut_incumbents.remove(&second);
-        } else if second == self.plan.source {
-            self.shortcut_incumbents.remove(&first);
-        }
+        self.compared
+            .retain(|&pair, _| pair != (first, second) && pair != (second, first));
         if self.operation.as_ref().is_some_and(|op| match &op.kind {
             OperationKind::Switch { legs, .. } => {
                 legs.values().any(|leg| {
@@ -831,10 +847,15 @@ impl Publication {
             ..
         }) = &mut self.operation
         {
+            let nearer = legs[root].flow.sender;
             if let Some(leg) = legs.get_mut(&receiver).filter(|leg| leg.flow.id == id) {
                 if matches!(state, FlowState::Failed | FlowState::CapacityUnavailable) {
                     if let Some(helper) = helper {
                         self.plan.reject_path(*root, *helper, (sender, receiver));
+                    } else if state == FlowState::CapacityUnavailable {
+                        if let Some(comparison) = self.compared.get_mut(&(*root, nearer)) {
+                            comparison.capacity_refused_by = Some(sender);
+                        }
                     }
                     self.operation = None;
                     return true;
@@ -883,21 +904,11 @@ impl Publication {
 mod tests {
     use super::*;
 
-    #[test]
-    fn reduction_tries_a_confirmed_relay_when_the_source_pair_is_missing() {
-        let [source, incumbent, relay, viewer] = [1, 2, 3, 4].map(Uuid::from_u128);
-        let all = [source, incumbent, relay, viewer].into();
-        let requested = [incumbent, relay, viewer].into();
-        let down = BTreeSet::new();
-        let helpers = BTreeMap::new();
-        let mut limits = RelayLimits {
-            source_direct_limit: Some(3),
-            ..Default::default()
-        };
-        let mut publication = Publication::new(PublicationInfo {
+    fn screen(source: Uuid, direct_limit: Option<u32>) -> Publication {
+        Publication::new(PublicationInfo {
             screen: Some(crate::wire::ScreenInfo {
                 predecessor: None,
-                direct_limit: Some(3),
+                direct_limit,
                 source: Default::default(),
                 title: None,
             }),
@@ -909,7 +920,110 @@ mod tests {
             paused: false,
             audience: Vec::new(),
             video_settings: None,
-        });
+        })
+    }
+
+    #[test]
+    fn optional_shortcut_does_not_spend_auto_service_for_a_served_participant() {
+        let [s,a,b,v,f,x] = [1,2,3,4,5,6].map(Uuid::from_u128);
+        let all = [s,a,b,v,f,x].into();
+        let requested = [a,b,v,x].into();
+        let (down, helpers) = (BTreeSet::new(), BTreeMap::new());
+        let limits = RelayLimits { fallback: Some(f), ..Default::default() };
+        let mut neighbors = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
+        let confirm = |g: &mut BTreeMap<Uuid,BTreeSet<Uuid>>, p, c| {
+            g.entry(p).or_default().insert(c);
+            g.entry(c).or_default().insert(p);
+        };
+        for (p,c) in [(s,a),(a,b),(b,v),(s,f),(f,x)] { confirm(&mut neighbors,p,c); }
+        let mut publication = screen(s,None);
+        for now in 0..5 {
+            publication.reconcile(&down,&requested,&all,&all,&helpers,&limits,&neighbors,&neighbors,now);
+            for flow in publication.flows().collect::<Vec<_>>() {
+                publication.flow_state(flow.id,flow.receiver,flow.sender,
+                    if flow.receiver == f { FlowState::Forwardable } else { FlowState::Decoded },now,&down);
+            }
+        }
+        assert!(publication.flows().any(|q| q.selected && q.sender==b && q.receiver==v));
+        assert!(publication.flows().any(|q| q.selected && q.sender==f && q.receiver==x));
+        confirm(&mut neighbors,f,v);
+        publication.reconcile(&down,&requested,&all,&all,&helpers,&limits,&neighbors,&neighbors,6);
+        assert!(!publication.flows().any(|q| !q.selected && q.sender==f && q.receiver==v),
+            "a playing participant branch cannot consume fallback capacity for hop count alone");
+    }
+
+    #[test]
+    fn playing_viewer_is_compared_once_with_each_nearer_parent() {
+        let [source, first, second, viewer] = [1, 2, 3, 4].map(Uuid::from_u128);
+        let all = [source, first, second, viewer].into();
+        let requested = [first, second, viewer].into();
+        let (down, helpers, limits) = (BTreeSet::new(), BTreeMap::new(), RelayLimits::default());
+        let mut neighbors = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
+        let confirm = |neighbors: &mut BTreeMap<Uuid, BTreeSet<Uuid>>, a: Uuid, b: Uuid| {
+            neighbors.entry(a).or_default().insert(b);
+            neighbors.entry(b).or_default().insert(a);
+        };
+        for (a, b) in [(source, first), (first, second), (second, viewer)] {
+            confirm(&mut neighbors, a, b);
+        }
+        let mut publication = screen(source, None);
+        // The chain is installed one proven hop at a time.
+        for now in 0..3 {
+            publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, now);
+            for flow in publication.flows().collect::<Vec<_>>() {
+                publication.flow_state(flow.id, flow.receiver, flow.sender, FlowState::Decoded, now, &down);
+            }
+        }
+        let incoming = |publication: &Publication, selected: bool| {
+            publication
+                .flows()
+                .find(|flow| flow.receiver == viewer && flow.selected == selected)
+                .map(|flow| (flow.sender, flow.id))
+        };
+        assert_eq!(incoming(&publication, true).unwrap().0, second);
+
+        confirm(&mut neighbors, first, viewer);
+        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 3);
+        let (nearer, trial) = incoming(&publication, false).unwrap();
+        assert_eq!(nearer, first);
+        let mut no_capacity = publication.clone();
+        assert!(no_capacity.flow_state(trial, viewer, first, FlowState::CapacityUnavailable, 4, &down));
+        no_capacity.forwarding_available(second);
+        no_capacity.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 4);
+        assert!(incoming(&no_capacity, false).is_none());
+        no_capacity.forwarding_available(first);
+        no_capacity.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 5);
+        let (sender, renewed) = incoming(&no_capacity, false).expect("sender capacity reopened");
+        assert_eq!(sender, first);
+        assert_ne!(renewed, trial);
+        assert_eq!(incoming(&no_capacity, true).unwrap().0, second);
+
+        assert!(publication.flow_state(trial, viewer, first, FlowState::Failed, 4, &down));
+        publication.forwarding_available(first);
+        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 4);
+        assert_eq!(incoming(&publication, false), None);
+        assert_eq!(incoming(&publication, true).unwrap().0, second);
+
+        confirm(&mut neighbors, source, viewer);
+        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 5);
+        let (nearer, trial) = incoming(&publication, false).unwrap();
+        assert_eq!(nearer, source);
+        assert!(publication.flow_state(trial, viewer, source, FlowState::SwitchReady, 6, &down));
+        assert_eq!(incoming(&publication, true), Some((source, trial)));
+    }
+
+    #[test]
+    fn reduction_tries_a_confirmed_relay_when_the_source_pair_is_missing() {
+        let [source, incumbent, relay, viewer] = [1, 2, 3, 4].map(Uuid::from_u128);
+        let all = [source, incumbent, relay, viewer].into();
+        let requested = [incumbent, relay, viewer].into();
+        let down = BTreeSet::new();
+        let helpers = BTreeMap::new();
+        let mut limits = RelayLimits {
+            source_direct_limit: Some(3),
+            ..Default::default()
+        };
+        let mut publication = screen(source, Some(3));
         let mut neighbors = BTreeMap::from([
             (source, BTreeSet::from([incumbent, relay])),
             (incumbent, BTreeSet::from([source, viewer])),
