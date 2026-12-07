@@ -19,7 +19,7 @@ import { activateNativePicker, androidAppIntent } from "../native/activation";
 import { NativeRoomHosting } from "./hosting-api";
 import type { CaptureDevice } from "../media/capture-devices";
 import type { BrowserVideoCodecMode } from "../webrtc/video-codec";
-import { debugEvent, debugOperation } from "../lib/debug";
+import { debugError, debugEvent, debugOperation } from "../lib/debug";
 import { nativeVoiceShortcutEventSchema, nativeVoiceShortcutsReportSchema, type NativeVoiceShortcutsReport } from "../native/wire";
 import type { VoiceToggleAction, VoiceToggleShortcuts } from "./voice-shortcut-binding";
 
@@ -652,14 +652,21 @@ export class ChannelApp {
   }
 
   private request<T>(command: AppCommand, id: string = crypto.randomUUID(), signal?: AbortSignal): Promise<T> {
-    if (signal?.aborted) return Promise.reject(signal.reason);
-    if (this.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error("app_disconnected"));
     const abort = () => { this.requests.get(id)?.reject(signal!.reason); this.requests.delete(id); };
     return new Promise<T>((resolve, reject) => {
+      if (signal?.aborted) { reject(signal.reason); return; }
+      if (this.socket.readyState !== WebSocket.OPEN) { reject(new Error("app_disconnected")); return; }
       this.requests.set(id, { command, resolve: value => resolve(value as T), reject });
       signal?.addEventListener("abort", abort, { once: true });
       this.socket.send(JSON.stringify({ ...command, id }));
-    }).finally(() => { signal?.removeEventListener("abort", abort); });
+    }).catch((error: unknown) => {
+      const details = { requestId: id, commandKind: command.type };
+      const cancelled = error instanceof DOMException && error.name === "AbortError"
+        || signal?.aborted && signal.reason === error && !(error instanceof DOMException && error.name === "TimeoutError");
+      if (cancelled) debugEvent("native", "request-cancelled", details);
+      else debugError("native", "request-failed", error, details);
+      throw error;
+    }).finally(() => { this.requests.delete(id); signal?.removeEventListener("abort", abort); });
   }
 
   async preparePage(url: string, changed: () => void, signal: AbortSignal): Promise<AppPage> {

@@ -49,7 +49,7 @@ export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames 
   ] } : null };
   const metric = (publicationId: string, peerId: string, direction: "send" | "receive", media: "video" | "audio", ownerSessionId = "self"): ChannelConnectionSample => ({
     pairId: `pair-${peerId}`, flowId: `${publicationId}-${direction}`, publicationId, peerId, direction, media,
-    ownerSessionId, sampleAgeMs: ownerSessionId === "app" ? 125 : undefined, connectionId: `${ownerSessionId}/pair-${peerId}`, selected: true,
+    ownerSessionId, sampleAgeMs: ownerSessionId === "app" ? 125 : 25, connectionId: `${ownerSessionId}/pair-${peerId}`, selected: true,
     metrics: media === "video" ? { ...(ownerSessionId === "self" ? PREVIEW_METRICS : { ...EMPTY_METRICS,
       bitrateKbps: 7200, rttMs: 24, packetLossPercent: .2, codec: "video/h264", availableOutgoingKbps: 10_000 }), rtpStatsId: publicationId }
       : { ...EMPTY_METRICS, rtpStatsId: publicationId, bitrateKbps: 48, audioBitrateKbps: 48,
@@ -83,8 +83,13 @@ export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames 
       pair = { id: sample.pairId, peerId: sample.peerId, canReceiveVideoLayers: false, rooms: ["room"], incoming: [], outgoing: [] };
       state.pairs.push(pair);
     }
+    const presentation = sample.direction === "receive" && topology.screen?.edges.some(edge =>
+      edge.presentation && edge.sender === sample.peerId && edge.receiver === "self");
     (sample.direction === "send" ? pair.outgoing : pair.incoming).push({ id: sample.flowId,
-      publicationId: sample.publicationId, selected: true, inputFlowId: null });
+      publicationId: sample.publicationId, selected: true,
+      inputFlowId: presentation ? metrics.find(upstream => upstream.ownerSessionId === sample.peerId
+        && upstream.publicationId === sample.publicationId && upstream.direction === "receive")?.flowId ?? null : null,
+      ...(presentation && { presentation: true }) });
   }
   if (mode === "host-endpoints") {
     // The site owner stays separate; one room owner has an App and a webpage.

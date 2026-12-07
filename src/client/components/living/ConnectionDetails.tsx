@@ -14,6 +14,7 @@ export interface ConnectionDetail {
   route?: "p2p" | "sfu" | null;
   direction?: "send" | "receive";
   metrics?: ConnectionMetrics | null;
+  presentation?: { metrics: ConnectionMetrics; flowId: string; connectionId: string; sampleAgeMs?: number; note?: string };
   cells?: ReactNode;
   note?: ReactNode;
   /** Remote receive reports remain available without counting the same local traffic twice. */
@@ -45,7 +46,7 @@ function ConnectionDetailHeading({ media, label, icon, direction, note, routes =
       <span className="lr-cap">{label}</span>
     </span>
     {routes.map(route => <RouteGlyph key={route} route={route} />)}
-    {note}
+    {note && <small>{note}</small>}
   </div>;
 }
 
@@ -59,7 +60,7 @@ export function ConnectionDetails({ rows, id }: { rows: readonly ConnectionDetai
     const members = rows.filter(row => !row.detailOnly && (row.metrics || row.cells) && row.media === media && (row.direction ?? "receive") === direction);
     if (!members.length) return [];
     const singleVideoMetrics = media === "video" && members.length === 1 ? members[0]!.metrics : null;
-    const details = singleVideoMetrics ? secondaryMetrics(singleVideoMetrics, direction, t, media) : [];
+    const details = singleVideoMetrics ? secondaryMetrics(singleVideoMetrics, direction, t, media, members[0]?.presentation) : [];
     return [{ key: `${media}/${direction}`, media, direction, members, details }];
   }));
   const extraDetails = rows.filter(row => row.detailOnly);
@@ -68,7 +69,7 @@ export function ConnectionDetails({ rows, id }: { rows: readonly ConnectionDetai
     group.media === "audio" || group.members.length > 1 || group.details.length > 0);
   const rawDetail = (row: ConnectionDetail, primary = true) => <section className="lr-media-detail" key={row.key} role="group" aria-label={row.label}>
     <ConnectionDetailHeading media={row.media} label={row.label} icon={row.icon} direction={row.direction} note={row.note} routes={row.route ? [row.route] : []} />
-    {row.cells ?? (row.metrics && <MetricCells metrics={row.metrics} direction={row.direction ?? "receive"} media={row.media} primary={primary} expanded />)}
+    {row.cells ?? (row.metrics && <MetricCells metrics={row.metrics} presentation={row.presentation} direction={row.direction ?? "receive"} media={row.media} primary={primary} expanded />)}
   </section>;
   if (!rows.length) return null;
   return <div className="lr-connection-details" id={id} role="group" aria-label={t("host.details")}>
@@ -82,7 +83,7 @@ export function ConnectionDetails({ rows, id }: { rows: readonly ConnectionDetai
           : t(group.media === "video" ? group.direction === "send" ? "stats.pictureSend" : "stats.pictureReceive"
             : group.direction === "send" ? "stats.voiceSend" : "stats.voiceReceive");
         const routes = [...new Set(group.members.flatMap(row => row.route ? [row.route] : []))];
-        const samples = group.members.flatMap(row => row.metrics ? [{ connectionId: row.connectionId ?? row.key, metrics: row.metrics }] : []);
+        const samples = group.members.flatMap(row => row.metrics ? [{ connectionId: row.connectionId ?? row.key, metrics: row.metrics, presentation: row.presentation?.metrics }] : []);
         return <section className="lr-media-detail lr-connection-summary" key={group.key} role="group" aria-label={label}
           data-media={group.media} data-direction={group.direction}>
           <ConnectionDetailHeading media={group.media} direction={group.direction} label={label}

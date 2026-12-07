@@ -210,6 +210,33 @@ describe("channel connection presentation", () => {
     expect(rows.filter(row => row.label === "connection.localDisplay")).toHaveLength(2);
     expect(rows.filter(row => row.label === "connection.localDisplay").every(row => row.detailOnly && !row.route)).toBe(true);
     expect(rows.find(row => row.key.startsWith("app/screen-host-receive"))?.detailOnly).toBeUndefined();
+    // Network and local playback share the primary picture view, not one observation identity.
+    const received = (samples = fixture.metrics) => channelConnectionRows(fixture.state, fixture.sessionId, fixture.topology, samples, t)
+      .find(row => row.key.startsWith("app/screen-host-receive"))!;
+    const network = fixture.metrics.find(sample => sample.ownerSessionId === "app" && sample.direction === "receive")!;
+    const display = fixture.metrics.find(sample => sample.ownerSessionId === fixture.sessionId && sample.peerId === "app" && sample.direction === "receive")!;
+    Object.assign(network.metrics, { bitrateKbps: 6400, sampleWindowMs: 500, sampleTimestampMs: 40000, rtpStatsId: "native-current" });
+    Object.assign(display.metrics, { sampleWindowMs: 1000, sampleTimestampMs: 90000, rtpStatsId: "browser-display", intervalFramesDecoded: 60 });
+    expect(received().metrics).toBe(network.metrics);
+    expect(received().metrics).toMatchObject({ bitrateKbps: 6400, rttMs: 24, jitterMs: null, intervalPacketsReceived: null, codec: "video/h264",
+      resolution: null, framesPerSecond: null, sampleWindowMs: 500, rtpStatsId: "native-current" });
+    expect(received().presentation).toMatchObject({ flowId: display.flowId, connectionId: display.connectionId, sampleAgeMs: 25,
+      metrics: { resolution: "1920x1080", framesPerSecond: 59.8, intervalDecodeMs: 1.4, videoJitterBufferDelayMs: 12,
+        intervalFramesDecoded: 60, sampleWindowMs: 1000, rtpStatsId: "browser-display" } });
+    const candidate = { ...network, flowId: "candidate-flow", connectionId: "candidate-connection", peerId: "friend", selected: false,
+      metrics: { ...network.metrics, codec: "video/AV1", rtpStatsId: "native-candidate" } };
+    const candidateRow = channelConnectionRows(fixture.state, fixture.sessionId, fixture.topology, [...fixture.metrics, candidate], t)
+      .find(row => row.key.includes("/candidate-flow/"))!;
+    expect(candidateRow.presentation).toBeUndefined();
+    expect(candidateRow.metrics).toBe(candidate.metrics);
+    const binding = fixture.state.pairs.find(pair => pair.id === display.pairId)!.incoming.find(flow => flow.id === display.flowId)!;
+    const upstream = binding.inputFlowId;
+    binding.inputFlowId = "another-current-upstream";
+    expect(received().presentation).toBeUndefined();
+    binding.inputFlowId = upstream;
+    const absent = received(fixture.metrics.filter(sample => sample.peerId !== "app"));
+    expect(absent.presentation).toBeUndefined();
+    expect(absent.metrics).toMatchObject({ bitrateKbps: 6400, resolution: null, framesPerSecond: null });
     // What the App sends of this page's own voice is sent, not forwarded.
     const ownVoice = { ...fixture.metrics.find(sample => sample.publicationId === "voice-self")!, ownerSessionId: "app" };
     expect(channelConnectionRows(fixture.state, fixture.sessionId, fixture.topology, [ownVoice], t)[0].label).toBe("voice.details.sendTo");

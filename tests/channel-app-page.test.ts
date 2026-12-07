@@ -10,6 +10,7 @@ import { AppPageMedia, waitForWatchMedia } from "../src/client/channel/watch-med
 import { AppPage } from "../src/client/channel/app-link";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import { observeWatchSources } from "../src/client/channel/watch-page-media";
+import { exportBrowserDebug } from "../src/client/lib/debug";
 
 class Socket {
   static OPEN = 1;
@@ -36,6 +37,92 @@ async function setup(backgroundVoiceShortcuts = false, receiveVoiceShortcuts = f
   socket.onopen?.(); socket.reply(null); await app.ready;
   return { app, socket };
 }
+
+test("App request failures remain in diagnostic exports when the caller handles them", async () => {
+  vi.stubGlobal("document", { visibilityState: "visible" });
+  vi.stubGlobal("navigator", { userAgent: "fixture", language: "en", onLine: true });
+  const { app, socket } = await setup();
+  try {
+    const current = { sessionId: crypto.randomUUID(), relayOverride: null };
+    const error = "could not create temporary file (os error 5)";
+    const writing = app.setRelayCapacity(current, 3);
+    const command = socket.sent.at(-1)!;
+    const rejected = expect(writing).rejects.toThrow(error);
+    socket.receive({ id: command.id, error });
+    await rejected;
+    for (const includeNetworkAddresses of [false, true]) {
+      const report = JSON.parse(await exportBrowserDebug({ includeNetworkAddresses }));
+      expect(report.events.filter((event: { details: { requestId?: string } }) => event.details.requestId === command.id))
+        .toEqual([expect.objectContaining({ scope: "native", event: "request-failed", details: {
+          requestId: command.id, commandKind: "relay_capacity", error: { name: "Error", message: error },
+        } })]);
+    }
+    const retry = app.setRelayCapacity(current, 3);
+    const successId = socket.sent.at(-1)!.id;
+    socket.reply({ ...current, relayOverride: 3 });
+    expect((await retry).relayOverride).toBe(3);
+    const report = JSON.parse(await exportBrowserDebug());
+    expect(report.events.some((event: { details: { requestId?: string } }) => event.details.requestId === successId)).toBe(false);
+  } finally { app.close(); }
+});
+
+test("App authentication failures export the operation without its credentials or user content", async () => {
+  vi.stubGlobal("WebSocket", Socket);
+  vi.stubGlobal("document", { visibilityState: "visible" });
+  vi.stubGlobal("navigator", { userAgent: "fixture", language: "en", onLine: true });
+  const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
+    token: "PRIVATE-APP-TOKEN", port: 8793 }, "PRIVATE-SITE-ID", "PRIVATE-USER-ID", "PRIVATE-CREDENTIAL", "PRIVATE-DISPLAY-NAME", {
+    onClose: () => {}, onCaptureState: () => {},
+  });
+  const socket = Socket.current;
+  try {
+    const rejected = expect(app.ready).rejects.toThrow("permission_denied");
+    socket.onopen?.();
+    const requestId = socket.sent.at(-1)!.id;
+    socket.receive({ id: requestId, error: "permission_denied" });
+    await rejected;
+    for (const includeNetworkAddresses of [false, true]) {
+      const exported = await exportBrowserDebug({ includeNetworkAddresses });
+      const report = JSON.parse(exported);
+      expect(report.events.filter((event: { details: { requestId?: string } }) => event.details.requestId === requestId))
+        .toEqual([expect.objectContaining({ scope: "native", event: "request-failed", details: {
+          requestId, commandKind: "hello", error: { name: "Error", code: "permission_denied" },
+        } })]);
+      for (const secret of ["PRIVATE-APP-TOKEN", "PRIVATE-SITE-ID", "PRIVATE-USER-ID", "PRIVATE-CREDENTIAL", "PRIVATE-DISPLAY-NAME"])
+        expect(exported).not.toContain(secret);
+    }
+  } finally { app.close(); }
+});
+
+test.each(["disconnect", "send", "timeout", "cancel", "Native cancel"] as const)("App request diagnostics distinguish %s from success", async outcome => {
+  vi.stubGlobal("document", { visibilityState: "visible" });
+  vi.stubGlobal("navigator", { userAgent: "fixture", language: "en", onLine: true });
+  const { app, socket } = await setup();
+  const cancel = new AbortController();
+  const error = outcome === "disconnect" ? "app_disconnected" : outcome === "timeout" ? "page_player_timeout" : "send_failed";
+  const send = outcome === "send" ? vi.spyOn(socket, "send").mockImplementationOnce(() => { throw new Error(error); }) : undefined;
+  try {
+    const reading = app.relayCapacity(cancel.signal);
+    const requestId = [...(app as unknown as { requests: Map<string, unknown> }).requests.keys()].at(-1)!;
+    const cancelled = outcome === "cancel" || outcome === "Native cancel";
+    const rejected = cancelled ? expect(reading).rejects.toMatchObject({ name: "AbortError" }) : expect(reading).rejects.toThrow(error);
+    if (outcome === "disconnect") socket.close();
+    else if (outcome === "cancel") cancel.abort();
+    else if (outcome !== "send") socket.receive({ id: requestId, error: outcome === "Native cancel" ? "capture_cancelled" : error });
+    await rejected;
+    const report = JSON.parse(await exportBrowserDebug());
+    const events = report.events.filter((event: { details: { requestId?: string } }) => event.details.requestId === requestId);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ scope: "native", event: cancelled ? "request-cancelled" : "request-failed",
+      details: { requestId, commandKind: "relay_capacity" } });
+    if (cancelled) expect(events[0].details).not.toHaveProperty("error");
+    else expect(events[0].details.error.code).toBe(error);
+    expect((app as unknown as { requests: Map<string, unknown> }).requests.size).toBe(0);
+    socket.receive({ id: requestId, result: { sessionId: crypto.randomUUID(), relayOverride: null } });
+    const late = JSON.parse(await exportBrowserDebug());
+    expect(late.events.filter((event: { details: { requestId?: string } }) => event.details.requestId === requestId)).toHaveLength(1);
+  } finally { send?.mockRestore(); app.close(); }
+});
 test("explicit Native stop retains controls through rejection and follows rebound", async () => {
   const { app, socket } = await setup();
   const old = crypto.randomUUID(), next = crypto.randomUUID(), captureId = crypto.randomUUID();

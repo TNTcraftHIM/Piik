@@ -1502,7 +1502,8 @@ impl Session {
                     .hosting
                     .as_ref()
                     .ok_or_else(|| anyhow!("hosting_unavailable"))?;
-                let file = tempfile::NamedTempFile::new_in(&hosting.directory)?;
+                let file = tempfile::NamedTempFile::new_in(&hosting.directory)
+                    .map_err(crate::hosted_room::without_temp_path)?;
                 serde_json::to_writer(file.as_file(), &capacity)?;
                 file.persist(hosting.directory.join("forwarding-limit.json"))?;
                 match socket {
