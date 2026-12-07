@@ -1,0 +1,525 @@
+{
+ "floor": "h264",
+ "candidate": "av1",
+ "workload": "motion",
+ "fps": 30,
+ "maxBitrate": 5000000,
+ "hint": "motion",
+ "ramp": 14,
+ "settle": 2,
+ "before": 6,
+ "after": 8,
+ "added": 6.03,
+ "retired": null,
+ "returned": null,
+ "cap": 5000000,
+ "granted": null,
+ "rows": [
+  {
+   "t": 0,
+   "floor": {
+    "target": 5000,
+    "sent": null,
+    "fps": null,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 8454,
+   "pairChanges": 1
+  },
+  {
+   "t": 0.5,
+   "floor": {
+    "target": 5000,
+    "sent": 5353,
+    "fps": 30,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 8454,
+   "pairChanges": 1
+  },
+  {
+   "t": 1,
+   "floor": {
+    "target": 5000,
+    "sent": 5329,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 8454,
+   "pairChanges": 1
+  },
+  {
+   "t": 1.5,
+   "floor": {
+    "target": 4344,
+    "sent": 8714,
+    "fps": 22,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 8797,
+   "pairChanges": 1
+  },
+  {
+   "t": 2.01,
+   "floor": {
+    "target": 4696,
+    "sent": 5028,
+    "fps": 2,
+    "height": 1080,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 9098,
+   "pairChanges": 1
+  },
+  {
+   "t": 2.51,
+   "floor": {
+    "target": 4167,
+    "sent": 2737,
+    "fps": 30,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 9208,
+   "pairChanges": 1
+  },
+  {
+   "t": 3.01,
+   "floor": {
+    "target": 4167,
+    "sent": 3541,
+    "fps": 28,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 9208,
+   "pairChanges": 1
+  },
+  {
+   "t": 3.51,
+   "floor": {
+    "target": 4167,
+    "sent": 3992,
+    "fps": 28,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 9208,
+   "pairChanges": 1
+  },
+  {
+   "t": 4.02,
+   "floor": {
+    "target": 4167,
+    "sent": 3964,
+    "fps": 28,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 9208,
+   "pairChanges": 1
+  },
+  {
+   "t": 4.52,
+   "floor": {
+    "target": 5000,
+    "sent": 6602,
+    "fps": 26,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 9208,
+   "pairChanges": 1
+  },
+  {
+   "t": 5.02,
+   "floor": {
+    "target": 5000,
+    "sent": 1944,
+    "fps": 30,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 9341,
+   "pairChanges": 1
+  },
+  {
+   "t": 5.52,
+   "floor": {
+    "target": 5000,
+    "sent": 2423,
+    "fps": 26,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 9341,
+   "pairChanges": 1
+  },
+  {
+   "t": 6.03,
+   "floor": {
+    "target": 3861,
+    "sent": 4353,
+    "fps": 27,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 0,
+    "sent": null,
+    "fps": null,
+    "reason": "none",
+    "loaded": 0
+   },
+   "available": 9341,
+   "pairChanges": 1
+  },
+  {
+   "t": 6.54,
+   "floor": {
+    "target": 3315,
+    "sent": 5628,
+    "fps": 28,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 3684,
+    "sent": 3821,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 9386,
+   "pairChanges": 1
+  },
+  {
+   "t": 7.05,
+   "floor": {
+    "target": 2521,
+    "sent": 5847,
+    "fps": 24,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 3867,
+    "sent": 3348,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 9849,
+   "pairChanges": 1
+  },
+  {
+   "t": 7.55,
+   "floor": {
+    "target": 4087,
+    "sent": 5284,
+    "fps": 28,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 3998,
+    "sent": 3967,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 10285,
+   "pairChanges": 1
+  },
+  {
+   "t": 8.05,
+   "floor": {
+    "target": 4167,
+    "sent": 3066,
+    "fps": 30,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 4196,
+    "sent": 4312,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 10534,
+   "pairChanges": 1
+  },
+  {
+   "t": 8.55,
+   "floor": {
+    "target": 3964,
+    "sent": 1262,
+    "fps": 26,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 4471,
+    "sent": 4448,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 10895,
+   "pairChanges": 1
+  },
+  {
+   "t": 9.05,
+   "floor": {
+    "target": 3964,
+    "sent": 3245,
+    "fps": 30,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 4471,
+    "sent": 4329,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 10895,
+   "pairChanges": 1
+  },
+  {
+   "t": 9.55,
+   "floor": {
+    "target": 4423,
+    "sent": 4424,
+    "fps": 28,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 5000,
+    "sent": 4836,
+    "fps": 30,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 11148,
+   "pairChanges": 1
+  },
+  {
+   "t": 10.05,
+   "floor": {
+    "target": 4771,
+    "sent": 4304,
+    "fps": 26,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 5000,
+    "sent": 4466,
+    "fps": 26,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 11697,
+   "pairChanges": 1
+  },
+  {
+   "t": 10.56,
+   "floor": {
+    "target": 5000,
+    "sent": 5237,
+    "fps": 30,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 5000,
+    "sent": 5194,
+    "fps": 30,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 12288,
+   "pairChanges": 1
+  },
+  {
+   "t": 11.06,
+   "floor": {
+    "target": 5000,
+    "sent": 4614,
+    "fps": 26,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 5000,
+    "sent": 4528,
+    "fps": 26,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 12587,
+   "pairChanges": 1
+  },
+  {
+   "t": 11.57,
+   "floor": {
+    "target": 5000,
+    "sent": 4872,
+    "fps": 28,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 5000,
+    "sent": 4844,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13207,
+   "pairChanges": 1
+  },
+  {
+   "t": 12.07,
+   "floor": {
+    "target": 5000,
+    "sent": 5105,
+    "fps": 28,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 5000,
+    "sent": 5085,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13825,
+   "pairChanges": 1
+  },
+  {
+   "t": 12.57,
+   "floor": {
+    "target": 5000,
+    "sent": 4908,
+    "fps": 28,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 5000,
+    "sent": 4705,
+    "fps": 26,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 14161,
+   "pairChanges": 1
+  },
+  {
+   "t": 13.07,
+   "floor": {
+    "target": 4987,
+    "sent": 4884,
+    "fps": 28,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 5000,
+    "sent": 5424,
+    "fps": 30,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 14859,
+   "pairChanges": 1
+  },
+  {
+   "t": 13.57,
+   "floor": {
+    "target": 4819,
+    "sent": 4511,
+    "fps": 28,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "candidate": {
+    "target": 5000,
+    "sent": 4681,
+    "fps": 26,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 15184,
+   "pairChanges": 1
+  }
+ ]
+}

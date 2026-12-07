@@ -166,6 +166,16 @@ async function snapshot() {
   return { ...out, sourceFrames: source?.frames, mime: codec?.mimeType, fmtp: codec?.sdpFmtpLine, available, viaSender };
 }
 
+// As the product gives each sender of a shared screen: a track of its own, fed the source's frames unchanged, so
+// that what one encoder asks of its input reaches no other. Two senders on one track share the SDK's source,
+// which serves every encoder at the smallest size any of them asks for.
+function ownTrack(source) {
+  const input = source.clone(), output = new MediaStreamTrackGenerator({ kind: "video" });
+  output.contentHint = source.contentHint;
+  new MediaStreamTrackProcessor({ track: input, maxBufferSize: 1 }).readable.pipeTo(output.writable).catch(() => {});
+  return output;
+}
+
 async function start(config) {
   await ready; await capturing;
   current = workloads[config.workload]; limit = config.fps;
@@ -191,7 +201,7 @@ async function start(config) {
   // As in the product, a data channel comes first and owns the pair's transport: a video sender that retires
   // later leaves the transport and its estimate in place.
   pc.createDataChannel("pair");
-  const transceiver = pc.addTransceiver(track, { direction: "sendonly" });
+  const transceiver = pc.addTransceiver(config.own ? ownTrack(track) : track, { direction: "sendonly" });
   transceiver.setCodecPreferences([...wanted, ...all.filter(codec => codec.mimeType.toLowerCase() === "video/rtx")]);
   sender = transceiver.sender;
   await pc.setLocalDescription();
@@ -223,13 +233,15 @@ async function start(config) {
 // The admission question: what the pair's estimate reads beside one sender at its ceiling, and what the
 // first sender is granted while a second encoding of the same screen starts beside it.
 async function gate(config) {
-  const started = await start({ ...config, codec: config.floor });
+  const started = await start({ ...config, codec: config.floor, own: !config.shared });
   if (!started.ok) return started;
   const all = RTCRtpSender.getCapabilities("video").codecs;
   const wanted = all.filter(codec => codec.mimeType.toLowerCase() === `video/${config.candidate}`);
   if (!wanted.length) { await stop(); return { unsupported: config.candidate }; }
   const rows = [], previous = new Map(), origin = performance.now();
   let second, added = null;
+  // The candidate's unbroken run held down for load, by the durations its report accumulates, as the product reads it.
+  let load = { before: null, since: null }, loadedMs = 0;
   async function sample() {
     const report = await pc.getStats(), row = { t: +((performance.now() - origin) / 1000).toFixed(2) };
     report.forEach(entry => {
@@ -248,6 +260,14 @@ async function gate(config) {
         fps: before ? Math.round(1000 * (entry.framesEncoded - before.framesEncoded) / (entry.timestamp - before.timestamp)) : null,
         height: entry.frameHeight, reason: entry.qualityLimitationReason, encoder: entry.encoderImplementation,
       };
+      if (name !== "candidate" || !entry.qualityLimitationDurations) return;
+      const now = entry.qualityLimitationDurations, was = load.before;
+      const through = was && entry.qualityLimitationReason === "cpu" && now.cpu > was.durations.cpu
+        && now.none === was.durations.none && now.bandwidth === was.durations.bandwidth && now.other === was.durations.other;
+      load.since = through ? load.since ?? was.timestamp : null;
+      load.before = { durations: now, timestamp: entry.timestamp };
+      loadedMs = load.since === null ? 0 : entry.timestamp - load.since;
+      row.candidate.loaded = +(loadedMs / 1000).toFixed(1);
     });
     rows.push(row);
   }
@@ -255,9 +275,21 @@ async function gate(config) {
   await until(config.before);
   const spare = rows.at(-1).available * 1000 - rows.at(-1).floor.target * 1000;
   // "spare": the candidate is capped at what the estimate read above the first sender's grant.
-  const cap = config.cap === "spare" ? Math.max(100_000, spare) : config.cap ?? config.maxBitrate;
-  second = pc.addTransceiver(track, { direction: "sendonly", sendEncodings: [{ maxBitrate: cap, maxFramerate: config.fps, codec: wanted[0], ...(config.priority ? { priority: config.priority } : {}) }] });
-  second.setCodecPreferences([...wanted, ...all.filter(codec => codec.mimeType.toLowerCase() === "video/rtx")]);
+  // "grant": as the product holds a trial. The first sender's own report is read once, and the candidate's ceiling
+  // is the low layer of a screen sent at that grant: a quarter with its 150 kbps floor, no more than the grant.
+  let granted = null;
+  if (config.cap === "grant") {
+    const first = pc.getTransceivers()[0].sender;
+    let target;
+    (await first.getStats()).forEach(entry => { if (entry.type === "outbound-rtp" && entry.kind === "video") target = entry.targetBitrate; });
+    granted = Math.floor(Math.min(config.maxBitrate, target || config.maxBitrate));
+  }
+  const cap = config.cap === "grant" ? Math.min(granted, Math.max(150_000, Math.floor(granted / 4)))
+    : config.cap === "spare" ? Math.max(100_000, spare) : config.cap ?? config.maxBitrate;
+  second = pc.addTransceiver(config.shared ? track : ownTrack(track), { direction: "sendonly", sendEncodings: [{ maxBitrate: cap, maxFramerate: config.fps, codec: wanted[0], ...(config.priority ? { priority: config.priority } : {}) }] });
+  // The candidate's section negotiates the floor's family too, so its sender can return to it in place.
+  const floors = config.load ? all.filter(codec => codec.mimeType.toLowerCase() === `video/${config.floor}`) : [];
+  second.setCodecPreferences([...wanted, ...floors, ...all.filter(codec => codec.mimeType.toLowerCase() === "video/rtx")]);
   await pc.setLocalDescription();
   await pc.setRemoteDescription(bare(await ask("reoffer", bare(pc.localDescription))));
   added = +((performance.now() - origin) / 1000).toFixed(2);
@@ -277,9 +309,22 @@ async function gate(config) {
     await pc.setRemoteDescription(bare(await ask("reoffer", bare(pc.localDescription))));
     retired = +((performance.now() - origin) / 1000).toFixed(2);
   }
-  await until(config.after);
+  let returned = null;
+  if (config.load) {
+    // As the product does: held down for load through an unbroken run of this many seconds, the sender takes the
+    // floor's family by setParameters on the same section.
+    const end = performance.now() + config.after * 1000;
+    while (performance.now() < end && loadedMs < config.load * 1000) { await sample(); await sleep(500); }
+    if (loadedMs >= config.load * 1000) {
+      const next = second.sender.getParameters();
+      next.encodings[0].codec = next.codecs.find(codec => codec.mimeType.toLowerCase() === `video/${config.floor}`);
+      await second.sender.setParameters(next);
+      returned = +((performance.now() - origin) / 1000).toFixed(2);
+      await until(config.afterReturn);
+    }
+  } else await until(config.after);
   await stop();
-  return { ...config, added, retired, cap, rows };
+  return { ...config, added, retired, returned, cap, granted, rows };
 }
 
 async function stop() {

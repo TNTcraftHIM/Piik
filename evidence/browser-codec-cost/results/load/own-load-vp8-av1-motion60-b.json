@@ -1,0 +1,3286 @@
+{
+ "floor": "vp8",
+ "candidate": "av1",
+ "workload": "motion",
+ "fps": 60,
+ "maxBitrate": 8000000,
+ "hint": "motion",
+ "ramp": 14,
+ "settle": 2,
+ "before": 6,
+ "after": 90,
+ "cpus": 2,
+ "cap": 1870938,
+ "retire": 1,
+ "load": 40,
+ "afterReturn": 50,
+ "added": 6.04,
+ "retired": 7.06,
+ "returned": 67.05,
+ "granted": 7483755,
+ "rows": [
+  {
+   "t": 0,
+   "floor": {
+    "target": 8000,
+    "sent": null,
+    "fps": null,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx"
+   },
+   "available": 9638,
+   "pairChanges": 1
+  },
+  {
+   "t": 0.5,
+   "floor": {
+    "target": 6667,
+    "sent": 8079,
+    "fps": 55,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 10065,
+   "pairChanges": 1
+  },
+  {
+   "t": 1,
+   "floor": {
+    "target": 6644,
+    "sent": 5242,
+    "fps": 48,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 10410,
+   "pairChanges": 1
+  },
+  {
+   "t": 1.51,
+   "floor": {
+    "target": 6848,
+    "sent": 5731,
+    "fps": 48,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 10410,
+   "pairChanges": 1
+  },
+  {
+   "t": 2.01,
+   "floor": {
+    "target": 6848,
+    "sent": 6205,
+    "fps": 50,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 10410,
+   "pairChanges": 1
+  },
+  {
+   "t": 2.51,
+   "floor": {
+    "target": 7858,
+    "sent": 6856,
+    "fps": 48,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 10410,
+   "pairChanges": 1
+  },
+  {
+   "t": 3.02,
+   "floor": {
+    "target": 8000,
+    "sent": 7825,
+    "fps": 51,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 10858,
+   "pairChanges": 1
+  },
+  {
+   "t": 3.52,
+   "floor": {
+    "target": 8000,
+    "sent": 7987,
+    "fps": 52,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 11338,
+   "pairChanges": 1
+  },
+  {
+   "t": 4.02,
+   "floor": {
+    "target": 8000,
+    "sent": 7763,
+    "fps": 48,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 11854,
+   "pairChanges": 1
+  },
+  {
+   "t": 4.53,
+   "floor": {
+    "target": 8000,
+    "sent": 8635,
+    "fps": 54,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 12319,
+   "pairChanges": 1
+  },
+  {
+   "t": 5.03,
+   "floor": {
+    "target": 7984,
+    "sent": 9157,
+    "fps": 56,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 12574,
+   "pairChanges": 1
+  },
+  {
+   "t": 5.53,
+   "floor": {
+    "target": 7456,
+    "sent": 8422,
+    "fps": 54,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 13193,
+   "pairChanges": 1
+  },
+  {
+   "t": 6.04,
+   "floor": {
+    "target": 7484,
+    "sent": 7608,
+    "fps": 53,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "candidate": {
+    "target": 0,
+    "sent": null,
+    "fps": null,
+    "reason": "none",
+    "loaded": 0
+   },
+   "available": 13372,
+   "pairChanges": 1
+  },
+  {
+   "t": 6.54,
+   "floor": {
+    "target": 7949,
+    "sent": 3119,
+    "fps": 16,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "candidate": {
+    "target": 1558,
+    "sent": 2981,
+    "fps": 24,
+    "height": 1080,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13372,
+   "pairChanges": 1
+  },
+  {
+   "t": 7.06,
+   "candidate": {
+    "target": 5303,
+    "sent": null,
+    "fps": null,
+    "height": 1080,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": null,
+   "pairChanges": 0
+  },
+  {
+   "t": 7.56,
+   "candidate": {
+    "target": 6667,
+    "sent": 5304,
+    "fps": 38,
+    "height": 1080,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13583,
+   "pairChanges": 1
+  },
+  {
+   "t": 8.06,
+   "candidate": {
+    "target": 6667,
+    "sent": 6873,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13583,
+   "pairChanges": 1
+  },
+  {
+   "t": 8.56,
+   "candidate": {
+    "target": 8000,
+    "sent": 7168,
+    "fps": 48,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13583,
+   "pairChanges": 1
+  },
+  {
+   "t": 9.06,
+   "candidate": {
+    "target": 8000,
+    "sent": 8041,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13583,
+   "pairChanges": 1
+  },
+  {
+   "t": 9.57,
+   "candidate": {
+    "target": 8000,
+    "sent": 8308,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13583,
+   "pairChanges": 1
+  },
+  {
+   "t": 10.07,
+   "candidate": {
+    "target": 8000,
+    "sent": 8177,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13648,
+   "pairChanges": 1
+  },
+  {
+   "t": 10.58,
+   "candidate": {
+    "target": 7964,
+    "sent": 8179,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13648,
+   "pairChanges": 1
+  },
+  {
+   "t": 11.08,
+   "candidate": {
+    "target": 7964,
+    "sent": 7983,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13648,
+   "pairChanges": 1
+  },
+  {
+   "t": 11.58,
+   "candidate": {
+    "target": 7813,
+    "sent": 8060,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13648,
+   "pairChanges": 1
+  },
+  {
+   "t": 12.08,
+   "candidate": {
+    "target": 7813,
+    "sent": 7869,
+    "fps": 53,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13648,
+   "pairChanges": 1
+  },
+  {
+   "t": 12.59,
+   "candidate": {
+    "target": 8000,
+    "sent": 7609,
+    "fps": 51,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13648,
+   "pairChanges": 1
+  },
+  {
+   "t": 13.09,
+   "candidate": {
+    "target": 8000,
+    "sent": 7192,
+    "fps": 48,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13648,
+   "pairChanges": 1
+  },
+  {
+   "t": 13.59,
+   "candidate": {
+    "target": 8000,
+    "sent": 8063,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13648,
+   "pairChanges": 1
+  },
+  {
+   "t": 14.11,
+   "candidate": {
+    "target": 8000,
+    "sent": 8232,
+    "fps": 55,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13648,
+   "pairChanges": 1
+  },
+  {
+   "t": 14.62,
+   "candidate": {
+    "target": 8000,
+    "sent": 8389,
+    "fps": 55,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13651,
+   "pairChanges": 1
+  },
+  {
+   "t": 15.12,
+   "candidate": {
+    "target": 8000,
+    "sent": 7296,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13651,
+   "pairChanges": 1
+  },
+  {
+   "t": 15.63,
+   "candidate": {
+    "target": 7947,
+    "sent": 8691,
+    "fps": 55,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13651,
+   "pairChanges": 1
+  },
+  {
+   "t": 16.13,
+   "candidate": {
+    "target": 7833,
+    "sent": 7352,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 16.63,
+   "candidate": {
+    "target": 8000,
+    "sent": 8083,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 17.15,
+   "candidate": {
+    "target": 8000,
+    "sent": 8227,
+    "fps": 55,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 17.65,
+   "candidate": {
+    "target": 8000,
+    "sent": 7754,
+    "fps": 51,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 18.16,
+   "candidate": {
+    "target": 8000,
+    "sent": 7339,
+    "fps": 48,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 18.66,
+   "candidate": {
+    "target": 8000,
+    "sent": 7201,
+    "fps": 46,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 19.17,
+   "candidate": {
+    "target": 8000,
+    "sent": 7691,
+    "fps": 51,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 19.68,
+   "candidate": {
+    "target": 8000,
+    "sent": 7854,
+    "fps": 49,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 20.18,
+   "candidate": {
+    "target": 8000,
+    "sent": 8068,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 20.69,
+   "candidate": {
+    "target": 8000,
+    "sent": 7445,
+    "fps": 49,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 21.19,
+   "candidate": {
+    "target": 8000,
+    "sent": 7803,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 21.69,
+   "candidate": {
+    "target": 8000,
+    "sent": 8458,
+    "fps": 57,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13783,
+   "pairChanges": 1
+  },
+  {
+   "t": 22.2,
+   "candidate": {
+    "target": 7891,
+    "sent": 9616,
+    "fps": 59,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 13915,
+   "pairChanges": 1
+  },
+  {
+   "t": 22.7,
+   "candidate": {
+    "target": 7388,
+    "sent": 7934,
+    "fps": 57,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 23.21,
+   "candidate": {
+    "target": 7388,
+    "sent": 7255,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 23.71,
+   "candidate": {
+    "target": 7718,
+    "sent": 7777,
+    "fps": 57,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 24.21,
+   "candidate": {
+    "target": 7718,
+    "sent": 7513,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 24.72,
+   "candidate": {
+    "target": 8000,
+    "sent": 6732,
+    "fps": 49,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 25.23,
+   "candidate": {
+    "target": 8000,
+    "sent": 7018,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 25.73,
+   "candidate": {
+    "target": 8000,
+    "sent": 7387,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 26.24,
+   "candidate": {
+    "target": 6667,
+    "sent": 6538,
+    "fps": 43,
+    "height": 1080,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 26.75,
+   "candidate": {
+    "target": 6667,
+    "sent": 7989,
+    "fps": 55,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 0.5
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 27.25,
+   "candidate": {
+    "target": 8000,
+    "sent": 7304,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 27.76,
+   "candidate": {
+    "target": 8000,
+    "sent": 8737,
+    "fps": 59,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 1.5
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 28.26,
+   "candidate": {
+    "target": 8000,
+    "sent": 8260,
+    "fps": 54,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 2
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 28.77,
+   "candidate": {
+    "target": 8000,
+    "sent": 7369,
+    "fps": 50,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 2.5
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 29.27,
+   "candidate": {
+    "target": 7784,
+    "sent": 9010,
+    "fps": 61,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 3
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 29.78,
+   "candidate": {
+    "target": 7784,
+    "sent": 7513,
+    "fps": 54,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 3.5
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 30.28,
+   "candidate": {
+    "target": 7916,
+    "sent": 8450,
+    "fps": 60,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 4
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 30.78,
+   "candidate": {
+    "target": 7916,
+    "sent": 8103,
+    "fps": 56,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 4.5
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 31.28,
+   "candidate": {
+    "target": 8000,
+    "sent": 7299,
+    "fps": 52,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 5
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 31.78,
+   "candidate": {
+    "target": 8000,
+    "sent": 7836,
+    "fps": 54,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 5.5
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 32.28,
+   "candidate": {
+    "target": 8000,
+    "sent": 7362,
+    "fps": 52,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 32.79,
+   "candidate": {
+    "target": 8000,
+    "sent": 8208,
+    "fps": 57,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 6.6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 33.29,
+   "candidate": {
+    "target": 8000,
+    "sent": 7361,
+    "fps": 49,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 7.1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 33.8,
+   "candidate": {
+    "target": 8000,
+    "sent": 8796,
+    "fps": 60,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 7.6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 34.3,
+   "candidate": {
+    "target": 8000,
+    "sent": 7151,
+    "fps": 47,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 8.1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 34.8,
+   "candidate": {
+    "target": 8000,
+    "sent": 8301,
+    "fps": 56,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 8.6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 35.3,
+   "candidate": {
+    "target": 8000,
+    "sent": 8329,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 9.1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 35.8,
+   "candidate": {
+    "target": 8000,
+    "sent": 8264,
+    "fps": 56,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 9.6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 36.31,
+   "candidate": {
+    "target": 8000,
+    "sent": 6908,
+    "fps": 46,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 10.1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 36.81,
+   "candidate": {
+    "target": 8000,
+    "sent": 7360,
+    "fps": 50,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 10.6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 37.31,
+   "candidate": {
+    "target": 8000,
+    "sent": 8235,
+    "fps": 56,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 11.1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 37.81,
+   "candidate": {
+    "target": 8000,
+    "sent": 8988,
+    "fps": 60,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 11.6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 38.32,
+   "candidate": {
+    "target": 7902,
+    "sent": 7768,
+    "fps": 51,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 12.1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 38.82,
+   "candidate": {
+    "target": 7902,
+    "sent": 8352,
+    "fps": 56,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 12.6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 39.33,
+   "candidate": {
+    "target": 7777,
+    "sent": 7819,
+    "fps": 51,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 13.1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 39.83,
+   "candidate": {
+    "target": 7777,
+    "sent": 7976,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 13.6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 40.34,
+   "candidate": {
+    "target": 7741,
+    "sent": 8422,
+    "fps": 56,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 14.1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 40.84,
+   "candidate": {
+    "target": 7741,
+    "sent": 7327,
+    "fps": 53,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 14.6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 41.35,
+   "candidate": {
+    "target": 8000,
+    "sent": 7204,
+    "fps": 54,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 15.1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 41.85,
+   "candidate": {
+    "target": 8000,
+    "sent": 8055,
+    "fps": 54,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 15.6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 42.35,
+   "candidate": {
+    "target": 8000,
+    "sent": 7080,
+    "fps": 48,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 16.1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 42.86,
+   "candidate": {
+    "target": 8000,
+    "sent": 8092,
+    "fps": 55,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 16.6
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 43.36,
+   "candidate": {
+    "target": 8000,
+    "sent": 8549,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 17.1
+   },
+   "available": 14601,
+   "pairChanges": 1
+  },
+  {
+   "t": 43.86,
+   "candidate": {
+    "target": 7974,
+    "sent": 8754,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 17.6
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 44.37,
+   "candidate": {
+    "target": 7791,
+    "sent": 7698,
+    "fps": 52,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 18.1
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 44.87,
+   "candidate": {
+    "target": 7791,
+    "sent": 8210,
+    "fps": 57,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 18.6
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 45.38,
+   "candidate": {
+    "target": 7970,
+    "sent": 7529,
+    "fps": 52,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 19.1
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 45.88,
+   "candidate": {
+    "target": 7970,
+    "sent": 7741,
+    "fps": 53,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 19.6
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 46.38,
+   "candidate": {
+    "target": 8000,
+    "sent": 7929,
+    "fps": 54,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 20.1
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 46.89,
+   "candidate": {
+    "target": 8000,
+    "sent": 7644,
+    "fps": 53,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 20.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 47.4,
+   "candidate": {
+    "target": 7909,
+    "sent": 8724,
+    "fps": 57,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 21.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 47.9,
+   "candidate": {
+    "target": 7909,
+    "sent": 7393,
+    "fps": 52,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 21.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 48.4,
+   "candidate": {
+    "target": 7900,
+    "sent": 7851,
+    "fps": 55,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 22.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 48.91,
+   "candidate": {
+    "target": 7900,
+    "sent": 8585,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 22.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 49.41,
+   "candidate": {
+    "target": 7959,
+    "sent": 8256,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 23.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 49.92,
+   "candidate": {
+    "target": 7959,
+    "sent": 7750,
+    "fps": 55,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 23.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 50.42,
+   "candidate": {
+    "target": 7959,
+    "sent": 7939,
+    "fps": 56,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 24.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 50.92,
+   "candidate": {
+    "target": 7998,
+    "sent": 7484,
+    "fps": 50,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 24.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 51.42,
+   "candidate": {
+    "target": 7998,
+    "sent": 7412,
+    "fps": 52,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 25.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 51.93,
+   "candidate": {
+    "target": 8000,
+    "sent": 8390,
+    "fps": 57,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 25.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 52.43,
+   "candidate": {
+    "target": 8000,
+    "sent": 8523,
+    "fps": 60,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 26.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 52.93,
+   "candidate": {
+    "target": 7991,
+    "sent": 7656,
+    "fps": 52,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 26.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 53.43,
+   "candidate": {
+    "target": 7991,
+    "sent": 8416,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 27.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 53.94,
+   "candidate": {
+    "target": 7834,
+    "sent": 7770,
+    "fps": 53,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 27.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 54.44,
+   "candidate": {
+    "target": 8000,
+    "sent": 8140,
+    "fps": 57,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 28.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 54.96,
+   "candidate": {
+    "target": 8000,
+    "sent": 6699,
+    "fps": 47,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 28.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 55.46,
+   "candidate": {
+    "target": 8000,
+    "sent": 7546,
+    "fps": 54,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 29.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 55.96,
+   "candidate": {
+    "target": 8000,
+    "sent": 8429,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 29.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 56.46,
+   "candidate": {
+    "target": 8000,
+    "sent": 8675,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 30.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 56.96,
+   "candidate": {
+    "target": 8000,
+    "sent": 8457,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 30.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 57.46,
+   "candidate": {
+    "target": 7630,
+    "sent": 8536,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 31.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 57.97,
+   "candidate": {
+    "target": 7630,
+    "sent": 7408,
+    "fps": 52,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 31.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 58.47,
+   "candidate": {
+    "target": 7630,
+    "sent": 8624,
+    "fps": 62,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 32.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 58.97,
+   "candidate": {
+    "target": 7808,
+    "sent": 7389,
+    "fps": 54,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 32.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 59.47,
+   "candidate": {
+    "target": 7808,
+    "sent": 7923,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 33.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 59.97,
+   "candidate": {
+    "target": 8000,
+    "sent": 7000,
+    "fps": 50,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 33.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 60.48,
+   "candidate": {
+    "target": 8000,
+    "sent": 7287,
+    "fps": 52,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 34.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 60.98,
+   "candidate": {
+    "target": 8000,
+    "sent": 8258,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 34.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 61.48,
+   "candidate": {
+    "target": 8000,
+    "sent": 8632,
+    "fps": 59,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 35.2
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 61.98,
+   "candidate": {
+    "target": 8000,
+    "sent": 8145,
+    "fps": 56,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 35.7
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 62.49,
+   "candidate": {
+    "target": 8000,
+    "sent": 8200,
+    "fps": 57,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 36.3
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 62.99,
+   "candidate": {
+    "target": 7708,
+    "sent": 8043,
+    "fps": 57,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 36.8
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 63.51,
+   "candidate": {
+    "target": 7708,
+    "sent": 7308,
+    "fps": 53,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 37.3
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 64.02,
+   "candidate": {
+    "target": 8000,
+    "sent": 7018,
+    "fps": 51,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 37.8
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 64.53,
+   "candidate": {
+    "target": 8000,
+    "sent": 7864,
+    "fps": 55,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 38.3
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 65.03,
+   "candidate": {
+    "target": 8000,
+    "sent": 8476,
+    "fps": 58,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 38.8
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 65.53,
+   "candidate": {
+    "target": 8000,
+    "sent": 7658,
+    "fps": 54,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 39.3
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 66.03,
+   "candidate": {
+    "target": 8000,
+    "sent": 7314,
+    "fps": 50,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 39.8
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 66.54,
+   "candidate": {
+    "target": 8000,
+    "sent": 7930,
+    "fps": 54,
+    "height": 720,
+    "reason": "cpu",
+    "encoder": "libaom",
+    "loaded": 40.3
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 67.05,
+   "candidate": {
+    "target": 8000,
+    "sent": 7919,
+    "fps": 51,
+    "reason": "none",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 14673,
+   "pairChanges": 1
+  },
+  {
+   "t": 67.55,
+   "candidate": {
+    "target": 6667,
+    "sent": 7268,
+    "fps": 49,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14743,
+   "pairChanges": 1
+  },
+  {
+   "t": 68.06,
+   "candidate": {
+    "target": 8000,
+    "sent": 6715,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14743,
+   "pairChanges": 1
+  },
+  {
+   "t": 68.56,
+   "candidate": {
+    "target": 8000,
+    "sent": 8759,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14743,
+   "pairChanges": 1
+  },
+  {
+   "t": 69.06,
+   "candidate": {
+    "target": 8000,
+    "sent": 8091,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14743,
+   "pairChanges": 1
+  },
+  {
+   "t": 69.56,
+   "candidate": {
+    "target": 8000,
+    "sent": 8821,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14743,
+   "pairChanges": 1
+  },
+  {
+   "t": 70.06,
+   "candidate": {
+    "target": 7452,
+    "sent": 9127,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 70.56,
+   "candidate": {
+    "target": 7438,
+    "sent": 8076,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 71.07,
+   "candidate": {
+    "target": 7438,
+    "sent": 7817,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 71.57,
+   "candidate": {
+    "target": 7626,
+    "sent": 7829,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 72.07,
+   "candidate": {
+    "target": 7626,
+    "sent": 7081,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 72.57,
+   "candidate": {
+    "target": 8000,
+    "sent": 8658,
+    "fps": 60,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 73.07,
+   "candidate": {
+    "target": 8000,
+    "sent": 8008,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 73.57,
+   "candidate": {
+    "target": 8000,
+    "sent": 7665,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 74.07,
+   "candidate": {
+    "target": 8000,
+    "sent": 8010,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 74.57,
+   "candidate": {
+    "target": 8000,
+    "sent": 7375,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 75.07,
+   "candidate": {
+    "target": 8000,
+    "sent": 8036,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 75.58,
+   "candidate": {
+    "target": 8000,
+    "sent": 8203,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 76.08,
+   "candidate": {
+    "target": 8000,
+    "sent": 8399,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 76.58,
+   "candidate": {
+    "target": 7818,
+    "sent": 8594,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 77.08,
+   "candidate": {
+    "target": 7818,
+    "sent": 7765,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 77.58,
+   "candidate": {
+    "target": 7872,
+    "sent": 7862,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 78.08,
+   "candidate": {
+    "target": 7872,
+    "sent": 7920,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 78.58,
+   "candidate": {
+    "target": 8000,
+    "sent": 7707,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 79.08,
+   "candidate": {
+    "target": 8000,
+    "sent": 7971,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 79.58,
+   "candidate": {
+    "target": 8000,
+    "sent": 7680,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 80.08,
+   "candidate": {
+    "target": 8000,
+    "sent": 7198,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 80.59,
+   "candidate": {
+    "target": 8000,
+    "sent": 7777,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 81.09,
+   "candidate": {
+    "target": 8000,
+    "sent": 7954,
+    "fps": 53,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 81.59,
+   "candidate": {
+    "target": 8000,
+    "sent": 8957,
+    "fps": 60,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 82.1,
+   "candidate": {
+    "target": 8000,
+    "sent": 7533,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 82.6,
+   "candidate": {
+    "target": 7931,
+    "sent": 8580,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 83.1,
+   "candidate": {
+    "target": 7931,
+    "sent": 8372,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 83.6,
+   "candidate": {
+    "target": 7814,
+    "sent": 8340,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 84.1,
+   "candidate": {
+    "target": 7814,
+    "sent": 7431,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 84.61,
+   "candidate": {
+    "target": 7856,
+    "sent": 7742,
+    "fps": 53,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 85.11,
+   "candidate": {
+    "target": 7856,
+    "sent": 7088,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 85.61,
+   "candidate": {
+    "target": 8000,
+    "sent": 7858,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 86.12,
+   "candidate": {
+    "target": 8000,
+    "sent": 7814,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 86.62,
+   "candidate": {
+    "target": 8000,
+    "sent": 8915,
+    "fps": 60,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 87.12,
+   "candidate": {
+    "target": 8000,
+    "sent": 9012,
+    "fps": 60,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 87.62,
+   "candidate": {
+    "target": 7538,
+    "sent": 7968,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 88.12,
+   "candidate": {
+    "target": 7538,
+    "sent": 7603,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 88.62,
+   "candidate": {
+    "target": 7779,
+    "sent": 7970,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 89.12,
+   "candidate": {
+    "target": 7779,
+    "sent": 7230,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 89.63,
+   "candidate": {
+    "target": 8000,
+    "sent": 8065,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 90.13,
+   "candidate": {
+    "target": 8000,
+    "sent": 7122,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 90.63,
+   "candidate": {
+    "target": 8000,
+    "sent": 8210,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 91.13,
+   "candidate": {
+    "target": 8000,
+    "sent": 7233,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 91.63,
+   "candidate": {
+    "target": 8000,
+    "sent": 8480,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 92.13,
+   "candidate": {
+    "target": 8000,
+    "sent": 7106,
+    "fps": 48,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 92.63,
+   "candidate": {
+    "target": 8000,
+    "sent": 8765,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 93.14,
+   "candidate": {
+    "target": 8000,
+    "sent": 7419,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 93.64,
+   "candidate": {
+    "target": 8000,
+    "sent": 8169,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 94.14,
+   "candidate": {
+    "target": 8000,
+    "sent": 7878,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 94.64,
+   "candidate": {
+    "target": 8000,
+    "sent": 7391,
+    "fps": 48,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 95.14,
+   "candidate": {
+    "target": 8000,
+    "sent": 8093,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 95.64,
+   "candidate": {
+    "target": 8000,
+    "sent": 7928,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 96.14,
+   "candidate": {
+    "target": 8000,
+    "sent": 7823,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 96.64,
+   "candidate": {
+    "target": 8000,
+    "sent": 8872,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 97.14,
+   "candidate": {
+    "target": 8000,
+    "sent": 7392,
+    "fps": 48,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 97.64,
+   "candidate": {
+    "target": 7994,
+    "sent": 8252,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 98.15,
+   "candidate": {
+    "target": 7994,
+    "sent": 8123,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 98.65,
+   "candidate": {
+    "target": 7977,
+    "sent": 7920,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 99.15,
+   "candidate": {
+    "target": 7977,
+    "sent": 8005,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 99.65,
+   "candidate": {
+    "target": 7820,
+    "sent": 8625,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 100.16,
+   "candidate": {
+    "target": 7820,
+    "sent": 7770,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 100.66,
+   "candidate": {
+    "target": 7960,
+    "sent": 8156,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 101.16,
+   "candidate": {
+    "target": 7960,
+    "sent": 8796,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 101.66,
+   "candidate": {
+    "target": 7708,
+    "sent": 8329,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 102.16,
+   "candidate": {
+    "target": 7708,
+    "sent": 7597,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 102.66,
+   "candidate": {
+    "target": 7755,
+    "sent": 7713,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 103.16,
+   "candidate": {
+    "target": 7755,
+    "sent": 7443,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 103.67,
+   "candidate": {
+    "target": 8000,
+    "sent": 8045,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 104.17,
+   "candidate": {
+    "target": 8000,
+    "sent": 8132,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 104.67,
+   "candidate": {
+    "target": 8000,
+    "sent": 8267,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 105.17,
+   "candidate": {
+    "target": 8000,
+    "sent": 8311,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 105.67,
+   "candidate": {
+    "target": 7924,
+    "sent": 8458,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 106.17,
+   "candidate": {
+    "target": 7924,
+    "sent": 7293,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 106.68,
+   "candidate": {
+    "target": 7951,
+    "sent": 8686,
+    "fps": 59,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 107.18,
+   "candidate": {
+    "target": 7951,
+    "sent": 7365,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 107.68,
+   "candidate": {
+    "target": 8000,
+    "sent": 6901,
+    "fps": 46,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 108.18,
+   "candidate": {
+    "target": 8000,
+    "sent": 7211,
+    "fps": 50,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 108.68,
+   "candidate": {
+    "target": 8000,
+    "sent": 7432,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 109.19,
+   "candidate": {
+    "target": 8000,
+    "sent": 8923,
+    "fps": 60,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 109.69,
+   "candidate": {
+    "target": 8000,
+    "sent": 7151,
+    "fps": 48,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 110.19,
+   "candidate": {
+    "target": 8000,
+    "sent": 7199,
+    "fps": 46,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 110.69,
+   "candidate": {
+    "target": 8000,
+    "sent": 8195,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 111.19,
+   "candidate": {
+    "target": 8000,
+    "sent": 8465,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14886,
+   "pairChanges": 1
+  },
+  {
+   "t": 111.69,
+   "candidate": {
+    "target": 7941,
+    "sent": 8226,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14938,
+   "pairChanges": 1
+  },
+  {
+   "t": 112.19,
+   "candidate": {
+    "target": 7941,
+    "sent": 8711,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14938,
+   "pairChanges": 1
+  },
+  {
+   "t": 112.69,
+   "candidate": {
+    "target": 7731,
+    "sent": 7216,
+    "fps": 44,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14938,
+   "pairChanges": 1
+  },
+  {
+   "t": 113.19,
+   "candidate": {
+    "target": 7731,
+    "sent": 7881,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14938,
+   "pairChanges": 1
+  },
+  {
+   "t": 113.7,
+   "candidate": {
+    "target": 7978,
+    "sent": 8890,
+    "fps": 58,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14938,
+   "pairChanges": 1
+  },
+  {
+   "t": 114.2,
+   "candidate": {
+    "target": 7978,
+    "sent": 8532,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14938,
+   "pairChanges": 1
+  },
+  {
+   "t": 114.7,
+   "candidate": {
+    "target": 7584,
+    "sent": 8391,
+    "fps": 56,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14938,
+   "pairChanges": 1
+  },
+  {
+   "t": 115.2,
+   "candidate": {
+    "target": 7584,
+    "sent": 7615,
+    "fps": 52,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14938,
+   "pairChanges": 1
+  },
+  {
+   "t": 115.71,
+   "candidate": {
+    "target": 7967,
+    "sent": 8188,
+    "fps": 57,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14938,
+   "pairChanges": 1
+  },
+  {
+   "t": 116.21,
+   "candidate": {
+    "target": 7967,
+    "sent": 7879,
+    "fps": 54,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14938,
+   "pairChanges": 1
+  },
+  {
+   "t": 116.71,
+   "candidate": {
+    "target": 8000,
+    "sent": 7765,
+    "fps": 53,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libvpx",
+    "loaded": 0
+   },
+   "available": 14938,
+   "pairChanges": 1
+  }
+ ]
+}

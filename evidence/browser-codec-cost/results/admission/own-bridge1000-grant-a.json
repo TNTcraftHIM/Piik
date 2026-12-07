@@ -1,0 +1,534 @@
+{
+ "floor": "vp8",
+ "candidate": "av1",
+ "workload": "scroll",
+ "fps": 30,
+ "maxBitrate": 5000000,
+ "hint": "motion",
+ "ramp": 14,
+ "settle": 2,
+ "before": 8,
+ "after": 6,
+ "shape": 1000000,
+ "cap": 176458,
+ "retire": 3,
+ "added": 8.05,
+ "retired": 11.08,
+ "returned": null,
+ "granted": 705833,
+ "rows": [
+  {
+   "t": 0,
+   "floor": {
+    "target": 909,
+    "sent": null,
+    "fps": null,
+    "height": 1080,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 1146,
+   "pairChanges": 1
+  },
+  {
+   "t": 0.5,
+   "floor": {
+    "target": 923,
+    "sent": 1179,
+    "fps": 10,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 1164,
+   "pairChanges": 1
+  },
+  {
+   "t": 1,
+   "floor": {
+    "target": 556,
+    "sent": 1070,
+    "fps": 2,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 856,
+   "pairChanges": 1
+  },
+  {
+   "t": 1.51,
+   "floor": {
+    "target": 586,
+    "sent": 877,
+    "fps": 2,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 859,
+   "pairChanges": 1
+  },
+  {
+   "t": 2.01,
+   "floor": {
+    "target": 617,
+    "sent": 883,
+    "fps": 2,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 864,
+   "pairChanges": 1
+  },
+  {
+   "t": 2.51,
+   "floor": {
+    "target": 687,
+    "sent": 663,
+    "fps": 2,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 864,
+   "pairChanges": 1
+  },
+  {
+   "t": 3.01,
+   "floor": {
+    "target": 687,
+    "sent": 704,
+    "fps": 2,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 864,
+   "pairChanges": 1
+  },
+  {
+   "t": 3.52,
+   "floor": {
+    "target": 691,
+    "sent": 711,
+    "fps": 2,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 870,
+   "pairChanges": 1
+  },
+  {
+   "t": 4.02,
+   "floor": {
+    "target": 704,
+    "sent": 691,
+    "fps": 4,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 888,
+   "pairChanges": 1
+  },
+  {
+   "t": 4.53,
+   "floor": {
+    "target": 712,
+    "sent": 770,
+    "fps": 2,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 896,
+   "pairChanges": 1
+  },
+  {
+   "t": 5.03,
+   "floor": {
+    "target": 730,
+    "sent": 716,
+    "fps": 2,
+    "height": 720,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 920,
+   "pairChanges": 1
+  },
+  {
+   "t": 5.53,
+   "floor": {
+    "target": 748,
+    "sent": 1000,
+    "fps": 14,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 944,
+   "pairChanges": 1
+  },
+  {
+   "t": 6.03,
+   "floor": {
+    "target": 758,
+    "sent": 989,
+    "fps": 4,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 956,
+   "pairChanges": 1
+  },
+  {
+   "t": 6.53,
+   "floor": {
+    "target": 779,
+    "sent": 990,
+    "fps": 4,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 981,
+   "pairChanges": 1
+  },
+  {
+   "t": 7.04,
+   "floor": {
+    "target": 688,
+    "sent": 773,
+    "fps": 4,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 867,
+   "pairChanges": 1
+  },
+  {
+   "t": 7.54,
+   "floor": {
+    "target": 696,
+    "sent": 600,
+    "fps": 4,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 877,
+   "pairChanges": 1
+  },
+  {
+   "t": 8.05,
+   "candidate": {
+    "target": 0,
+    "sent": null,
+    "fps": null,
+    "reason": "none",
+    "loaded": 0
+   },
+   "floor": {
+    "target": 566,
+    "sent": 812,
+    "fps": 4,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 890,
+   "pairChanges": 1
+  },
+  {
+   "t": 8.55,
+   "candidate": {
+    "target": 138,
+    "sent": 209,
+    "fps": 12,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "floor": {
+    "target": 635,
+    "sent": 619,
+    "fps": 4,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 977,
+   "pairChanges": 1
+  },
+  {
+   "t": 9.05,
+   "candidate": {
+    "target": 140,
+    "sent": 171,
+    "fps": 6,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "floor": {
+    "target": 653,
+    "sent": 647,
+    "fps": 4,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 1000,
+   "pairChanges": 1
+  },
+  {
+   "t": 9.56,
+   "candidate": {
+    "target": 140,
+    "sent": 94,
+    "fps": 4,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "floor": {
+    "target": 662,
+    "sent": 788,
+    "fps": 4,
+    "height": 540,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 1010,
+   "pairChanges": 1
+  },
+  {
+   "t": 10.06,
+   "candidate": {
+    "target": 140,
+    "sent": 158,
+    "fps": 6,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "floor": {
+    "target": 681,
+    "sent": 603,
+    "fps": 6,
+    "height": 360,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 1034,
+   "pairChanges": 1
+  },
+  {
+   "t": 10.56,
+   "candidate": {
+    "target": 140,
+    "sent": 124,
+    "fps": 6,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "floor": {
+    "target": 697,
+    "sent": 951,
+    "fps": 30,
+    "height": 360,
+    "reason": "bandwidth",
+    "encoder": "libvpx"
+   },
+   "available": 1055,
+   "pairChanges": 1
+  },
+  {
+   "t": 11.08,
+   "candidate": {
+    "target": 311,
+    "sent": null,
+    "fps": null,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": null,
+   "pairChanges": 0
+  },
+  {
+   "t": 11.58,
+   "candidate": {
+    "target": 756,
+    "sent": 190,
+    "fps": 4,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 949,
+   "pairChanges": 1
+  },
+  {
+   "t": 12.08,
+   "candidate": {
+    "target": 757,
+    "sent": 856,
+    "fps": 16,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 951,
+   "pairChanges": 1
+  },
+  {
+   "t": 12.58,
+   "candidate": {
+    "target": 763,
+    "sent": 469,
+    "fps": 10,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 958,
+   "pairChanges": 1
+  },
+  {
+   "t": 13.09,
+   "candidate": {
+    "target": 769,
+    "sent": 543,
+    "fps": 10,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 966,
+   "pairChanges": 1
+  },
+  {
+   "t": 13.59,
+   "candidate": {
+    "target": 769,
+    "sent": 567,
+    "fps": 10,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 966,
+   "pairChanges": 1
+  },
+  {
+   "t": 14.09,
+   "candidate": {
+    "target": 873,
+    "sent": 597,
+    "fps": 10,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 969,
+   "pairChanges": 1
+  },
+  {
+   "t": 14.6,
+   "candidate": {
+    "target": 881,
+    "sent": 758,
+    "fps": 10,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 973,
+   "pairChanges": 1
+  },
+  {
+   "t": 15.1,
+   "candidate": {
+    "target": 946,
+    "sent": 726,
+    "fps": 10,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 996,
+   "pairChanges": 1
+  },
+  {
+   "t": 15.6,
+   "candidate": {
+    "target": 974,
+    "sent": 869,
+    "fps": 10,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 1022,
+   "pairChanges": 1
+  },
+  {
+   "t": 16.1,
+   "candidate": {
+    "target": 989,
+    "sent": 944,
+    "fps": 10,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 1046,
+   "pairChanges": 1
+  },
+  {
+   "t": 16.6,
+   "candidate": {
+    "target": 1000,
+    "sent": 911,
+    "fps": 10,
+    "height": 270,
+    "reason": "bandwidth",
+    "encoder": "libaom",
+    "loaded": 0
+   },
+   "available": 1058,
+   "pairChanges": 1
+  }
+ ],
+ "shaper": {
+  "forwardedBytes": 3429601,
+  "droppedBytes": 7168,
+  "packets": 3045,
+  "reverseBytes": 32243,
+  "rate": 1000000
+ }
+}

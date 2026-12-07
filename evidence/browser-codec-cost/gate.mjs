@@ -1,5 +1,6 @@
 // Evidence harness, not part of the product: one admission cell in a running browser.
-//   node gate.mjs <debug port> <out.json> <floor> <candidate> <workload> <fps> <max bitrate> [<json of more: priority, cap, retire, hint, before, after>]
+//   node gate.mjs <debug port> <out.json> <floor> <candidate> <workload> <fps> <max bitrate> [<json of more: shape, cap, priority, retire, hint, before, after, shared, cpus, load, afterReturn>]
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { createShaper } from "./shaper.mjs";
 
@@ -38,6 +39,16 @@ try {
   }
   await evaluate("ready");
   const cell = { floor, candidate, workload, fps: Number(fps), maxBitrate: Number(maxBitrate), hint: "motion", ramp: 14, settle: 2, before: 6, after: 12, ...JSON.parse(more) };
+  // "cpus": the sender's process runs on this many logical processors. It is the renderer that worked while the page spun.
+  if (cell.cpus) {
+    const processes = async () => new Map((await send("SystemInfo.getProcessInfo")).processInfo.map(info => [info.id, info]));
+    const before = await processes();
+    await evaluate("spin(800)");
+    const after = await processes();
+    const senderPid = [...after.values()].filter(info => info.type === "renderer")
+      .map(info => [info.id, info.cpuTime - (before.get(info.id)?.cpuTime ?? 0)]).sort((a, b) => b[1] - a[1])[0][0];
+    execFileSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${senderPid}).ProcessorAffinity = [IntPtr]${(1n << BigInt(cell.cpus)) - 1n}`]);
+  }
   // "shape": the sender's packets cross a local bridge that passes this many bits a second.
   const shaper = cell.shape ? await createShaper() : null;
   if (shaper) await evaluate(`bridge = ${JSON.stringify(shaper.ports)}, true`);
@@ -58,7 +69,7 @@ try {
   writeFileSync(out, JSON.stringify(result, null, 1));
   if (!result.rows) { console.log(JSON.stringify(result)); }
   else {
-    console.log(`added at ${result.added}s, retired at ${result.retired}s, candidate cap ${Math.round(result.cap / 1000)}`);
+    console.log(`added at ${result.added}s, retired at ${result.retired}s, returned at ${result.returned}s, candidate cap ${Math.round(result.cap / 1000)}`);
     for (const row of result.rows) {
       const side = value => value ? `${String(value.target).padStart(5)} ${String(value.sent ?? "-").padStart(6)} ${String(value.fps ?? "-").padStart(3)} ${String(value.height ?? "-").padStart(4)} ${(value.reason ?? "-").padEnd(9)} ${(value.encoder ?? "").slice(0, 8)}` : "";
       console.log(`${String(row.t).padStart(6)} avail ${String(row.available).padStart(6)} | floor ${side(row.floor)} | cand ${side(row.candidate)}`);
