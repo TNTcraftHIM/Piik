@@ -4852,6 +4852,9 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
     let offer = json!({"udp":{"type":"offer","secret":vec![7u8;32],"observation":observation}});
     let answer = json!({"udp":{"type":"answer","observation":observation}});
     for (from, payload, accepted) in [
+        (initiator, json!({"udp":{"type":"begin"}}), true),
+        (responder, json!({"udp":{"type":"begin"}}), true),
+        (initiator, json!({"udp":{"type":"begin"},"resync":true}), false),
         (initiator, json!({"udp":{"type":"offer","secret":vec![7u8;32],"observation":{"kind":"observed","address":"203.0.113.5","port":1024}}}), true),
         (responder, json!({"udp":{"type":"answer","observation":{"kind":"observed","address":"203.0.113.5","port":65535}}}), true),
         (responder, json!({"udp":{"type":"answer","observation":{"kind":"observed","address":"203.0.113.5","port":1023}}}), false),
