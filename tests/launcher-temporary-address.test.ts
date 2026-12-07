@@ -24,6 +24,13 @@ test("a temporary address is shown as on its way, there with what asking it foun
   expect(retrying).toContain(t("en", "client.launch.address.rateLimited"));
   expect(retrying).toContain(t("en", "client.launch.address.cancel"));
 
+  const unchecked = show({ state: "published", origin, reachable: null });
+  expect(unchecked).toContain(`href="${origin}"`);
+  expect(unchecked).toContain(t("en", "common.copy"));
+  expect(unchecked).toContain(t("en", "client.launch.address.check"));
+  expect(unchecked).toContain(t("en", "client.launch.address.replace"));
+  expect(unchecked).not.toContain("data-reachable");
+
   const answering = show({ state: "published", origin, reachable: true });
   expect(answering).toContain(`href="${origin}"`);
   expect(answering).toContain(t("en", "client.launch.address.reachable"));
@@ -203,13 +210,18 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
   vi.stubGlobal("location", page);
   const state = { sites: [], startupSite: "", localSite, siteAddress: localSite, sitePort: 8787, revision: "test" };
   const readState = vi.fn()
-    .mockResolvedValueOnce(Response.json({ ...state, invitation: initial === "acquiring" ? { state: initial } : { state: initial, origin, reachable: true } }))
+    .mockResolvedValueOnce(Response.json({ ...state, invitation: initial === "acquiring" ? { state: initial } : { state: initial, origin, reachable: null } }))
     .mockRejectedValueOnce(new Error("Connection refused"))
     .mockResolvedValueOnce(Response.json({ ...state, invitation: { state: "published", origin, reachable: true } }));
   vi.stubGlobal("fetch", (url: string) => url === "/api/client-launcher/bookmarks" ? Promise.resolve(Response.json({ bookmarks: [] })) : readState());
   try {
     const { AppLauncherPage } = await import("../src/client/pages/AppLauncherPage");
     await act(async () => dom.root.render(createElement(AppLauncherPage)));
+    if (initial === "published") {
+      expect(dom.container.textContent).toContain(origin);
+      expect(dom.container.textContent).toContain(t("en", "common.copy"));
+      expect(dom.container.textContent).not.toContain(t("en", "client.launch.address.unreachable"));
+    }
     await act(async () => { await vi.advanceTimersByTimeAsync(initial === "acquiring" ? 750 : 5000); });
     expect(dom.container.textContent).toContain(t("en", "client.launch.loadFailed"));
     await act(async () => { await vi.advanceTimersByTimeAsync(initial === "acquiring" ? 750 : 5000); });

@@ -370,11 +370,17 @@ async fn publish(
             }
         }
     }
-    // A check that finds the same address answering or not changes no line in the terminal.
-    let said = state.borrow().as_ref().map(|shown| std::mem::discriminant(shown))
-        == Some(std::mem::discriminant(&address)) && previous.as_deref() == address.origin();
-    if !said {
-        console.invitation(&address);
+    {
+        let shown = state.borrow();
+        let said = shown.as_ref().map(|shown| std::mem::discriminant(shown))
+            == Some(std::mem::discriminant(&address)) && previous.as_deref() == address.origin();
+        if !said {
+            console.invitation(&address);
+        } else if matches!(&address, tunnel::Address::Published { reachable: Some(false), .. })
+            && matches!(shown.as_ref(), Some(tunnel::Address::Published { reachable: None, .. }))
+        {
+            console.invitation_unanswered();
+        }
     }
     log::info!(target: "piik.app", "{}", json!({"event":"public_address","addressState":address_value(&address)}));
     state.send_replace(Some(address));
@@ -992,7 +998,6 @@ mod tests {
         let port = NonZeroU16::new(listener.local_addr().unwrap().port());
         drop(listener);
         let probe = Arc::new(tokio::sync::Notify::new());
-        let release = probe.clone();
         let mut progress = begin_probing(&app, Request {
             mode: Mode::Link, port, lan_address: None, language: None, public_origin: None,
         }, Arc::new(move |_| {
@@ -1003,12 +1008,13 @@ mod tests {
             progress.wait_for(|state| !matches!(state, Progress::Starting)),
         ).await.expect("site startup does not wait for the public probe").unwrap();
         assert!(matches!(&*progress.borrow(), Progress::Ready(_)));
+        let mut address = app.launch.lock().await.as_ref().unwrap().address.clone();
+        tokio::time::timeout(std::time::Duration::from_secs(10),
+            address.wait_for(|address| matches!(address, Some(tunnel::Address::Published { reachable: None, .. }))),
+        ).await.expect("the address is published while the check waits").unwrap();
         let mut ready = json!({});
         describe(&app, &mut ready).await.unwrap();
-        assert_eq!(ready["invitation"], json!({"state":"acquiring"}));
-        release.notify_one();
-        let mut address = app.launch.lock().await.as_ref().unwrap().address.clone();
-        address.wait_for(|address| matches!(address, Some(tunnel::Address::Published { .. }))).await.unwrap();
+        assert_eq!(ready["invitation"], json!({"state":"published", "origin":stand_in::origin("retiring"), "reachable":null}));
         app.launch.lock().await.as_ref().unwrap().stop.send_replace(true);
         while progress.changed().await.is_ok() {}
         let mut state = json!({});

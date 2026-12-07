@@ -9,7 +9,11 @@ Take the coordination plan; no interface patch is pending from your side yet.
 There is no active restructuring hold under `src/client/`. Since your rendered
 baseline, `a1234108e` changes attachment source ownership, its five locale
 messages, and one `ChannelPage.tsx` attribute that reuses existing tooltip
-avoidance for the share dock. Those changes are complete; the beta code is frozen.
+avoidance for the share dock. Those changes are complete.
+
+The additional invitation correction below touches `LauncherForm.tsx` and
+`AppLauncherPage.tsx` only to present an unchecked address without a false
+failure notice; it does not restructure their controls.
 
 Please carry each proposed rule with its user flow and rendered consequence.
 Literal counts identify review candidates, but do not alone establish that an
@@ -61,11 +65,27 @@ device's retest remain outstanding; diagnostic coverage is not a field fix.
 
 ## This week's internal beta
 
-The owner wants a larger private beta this week. Code is frozen at `a1234108e`
-for matching Windows, Linux and Android packages with one Web bundle. Existing
+The owner wants a larger private beta this week. The matched `a1234108e`
+Windows, Linux and Android packages provide the unchanged media/file baseline.
+The final candidate also includes the invitation correction below. Existing
 valid checks are reused; package acceptance covers the changed main paths and
 actual public invitations. The old acceptance-script rerun item was superseded
 by later behavior evidence and this matched-package check. Native load/trial
 experiments and the public 3.0 cutover remain
 separate work. No additional speculative mechanisms or repeated full suites are
 part of this milestone.
+
+## Public invitation: remove a demonstrated serial wait
+
+Three packaged runs registered cloudflared in roughly four seconds, then Piik
+held the address for another thirty while checking it from the host. All three
+checks encountered TLS EOF before that wait ended. Publishing later did not
+make this egress reachable.
+
+The registered, live tunnel now publishes its valid address immediately. Its
+existing carrier owns the local check and drops it on retirement. Reachability
+is nullable until known; manual results still apply only to the origin asked.
+Provider registration, retries and process ownership stay in their existing
+owners. Fourteen affected Rust tests and eight launcher tests passed. Final
+packaged timing is the remaining check; there is no claim to fix the external
+TLS failure.
