@@ -181,7 +181,7 @@ function RoomCreationForm({ channel, inviteOnly, closeOnly, run, onSave, onClose
         <RoomForwardingDefault value={draft.relayCapacity} disabled={disabled} onChange={relayCapacity => change({ relayCapacity })} />
       </details>
     </RoomForm>
-    <details className="c3-settings-details"><summary>{t("room.copy.load")}</summary>
+    <div className="c3-room-copy-source">
       <input ref={input} type="file" accept=".zip,application/zip" hidden onChange={event => {
         const file = event.currentTarget.files?.[0]; event.currentTarget.value = "";
         if (!file || !canLoadCopy) return;
@@ -192,7 +192,7 @@ function RoomCreationForm({ channel, inviteOnly, closeOnly, run, onSave, onClose
       }} />
       <ChannelAction icon="arrowUp" quiet label={t("room.copy.load")}
         disabled={!canLoadCopy} busy={inspecting} onClick={() => input.current?.click()} />
-    </details>
+    </div>
   </div>;
 }
 
