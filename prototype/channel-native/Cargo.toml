@@ -34,6 +34,7 @@ capture = [
     "dep:khronos-egl",
     "dep:glow",
     "dep:vpx-sys",
+    "dep:libaom-sys",
     "windows/Foundation_Metadata",
     "windows/Graphics_Capture",
     "windows/Security_Authorization_AppCapabilityAccess",
@@ -133,6 +134,7 @@ rusty-opus = { version = "=1.0.2", optional = true }
 rtc-turn = { path = "../../native/third_party/rtc-turn" }
 
 [target.'cfg(windows)'.dependencies]
+libaom-sys = { version = "=0.18.1", default-features = false, features = ["av1_encoder"], optional = true }
 hyper-util = { version = "=0.1.21", features = ["client-proxy-system"] }
 vpx-sys = { package = "libvpx-native-sys", version = "=5.0.17", optional = true }
 vigem-rust = { version = "=0.2.0", default-features = false, features = ["x360"] }

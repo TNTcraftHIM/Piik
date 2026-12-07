@@ -397,12 +397,20 @@ export class ChannelMedia {
   private preparePicture(pairId: string, binding: Av1PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, pt: number): boolean {
     const peer = this.peers.get(pairId), floor = peer?.inputs.get(binding.flowId);
     const flow = peer?.plan.incoming.find(f => f.id === binding.flowId && f.selected);
-    if (!peer || !floor?.video || floor.failed || !flow || !this.subscriptions.includes(flow.publicationId)
-      || this.publications.find(p => p.id === flow.publicationId)?.paused
-      || [...this.peerRuntimes()].some(p => p.plan.outgoing.some(f => f.inputFlowId === flow.id))
-      || peer.plan.incoming.some(f => f.publicationId === flow.publicationId && !f.selected)
-      || !this.ownsInput(peer,flow.id,floor) || stream.id !== binding.streamId || floor.stream === stream || stream.getVideoTracks().length !== 1
-      || stream.getVideoTracks()[0] !== receiver.track || stream.getAudioTracks().length) return false;
+    const decline = (reason: string): false => {
+      debugEvent("channel", "av1-picture-admission-declined", {
+        pairId, exchangeId: binding.exchangeId, flowId: binding.flowId, streamId: binding.streamId, reason,
+      });
+      return false;
+    };
+    if (!peer || !floor?.video || floor.failed) return decline("floor-not-ready");
+    if (!flow || !this.subscriptions.includes(flow.publicationId)
+      || this.publications.find(p => p.id === flow.publicationId)?.paused) return decline("flow-unavailable");
+    if ([...this.peerRuntimes()].some(p => p.plan.outgoing.some(f => f.inputFlowId === flow.id))
+      || peer.plan.incoming.some(f => f.publicationId === flow.publicationId && !f.selected)) return decline("flow-in-use");
+    if (!this.ownsInput(peer, flow.id, floor)) return decline("obsolete-binding");
+    if (stream.id !== binding.streamId || floor.stream === stream || stream.getVideoTracks().length !== 1
+      || stream.getVideoTracks()[0] !== receiver.track || stream.getAudioTracks().length) return decline("invalid-trial-tracks");
     if (peer.picture && samePictureAttempt(peer.picture.binding,binding)) return true;
     this.dropPicture(peer);
     const owns = () => this.peers.get(pairId) === peer && peer.inputs.get(flow.id) === floor

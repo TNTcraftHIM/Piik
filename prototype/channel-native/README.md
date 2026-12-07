@@ -25,7 +25,7 @@ parent, which copies each captured surface into a texture of its own before
 releasing the frame: the
 [capture frame pool](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframepool)
 reuses a returned frame's surface. Each encoding owns a separate same-executable child for D3D11 conversion,
-hardware H264/AV1 or software H264/VP8, bitrate, keyframe requests and ordered output.
+hardware H264/AV1 or software H264/VP8/AV1, bitrate, keyframe requests and ordered output.
 Before a Windows Native share starts, its encoding method can be Automatic or
 Software. Automatic starts with the existing hardware H264 path; Software uses the
 system CPU H264 encoder. With Auto codec selection, a failed H264 startup can
@@ -36,8 +36,10 @@ available during the trial. [Codec decisions](../../docs/standards/media-quality
 Software availability is advertised from the local component; actual startup
 still requires an independent encoded frame. This choice belongs to the capture
 and all its encodings, including child-process replacement. Remote forwarding
-uses the receiving device's own encoding policy. Software H264 and VP8 share
-one synchronous scheduling, adaptation and NV12 readback owner.
+uses the receiving device's own encoding policy. Software H264, VP8 and AV1 share
+one synchronous scheduling, adaptation and NV12 readback owner. AV1 uses the
+published `libaom-sys` binding and its vendored encoder; it borrows the mapped
+NV12 frame for the synchronous call and copies the encoded output before reuse.
 Their measured encoding time also feeds the shared quality policy, which adjusts
 pixels or frame rate according to the selected preference. The measurement ends
 before output delivery and does not represent GPU-copy or network pressure.
@@ -105,7 +107,9 @@ plugins retain their own licenses.
 Android uses MediaProjection and independent NDK MediaCodec encodings through
 the Rust JNI, NDK and EGL bindings. H264/VP8 remain the startup formats;
 Auto can nominate AV1/HEVC from the device's actual Surface encoder capabilities.
-The named provider must accept the requested format and emit an independent
+Software execution selects a provider Android reports as software-only. Codec
+metadata is queried without starting projection or an encoder. At startup the
+named provider must accept the requested Surface format and emit an independent
 frame before use. The [Android runtime](../../mobile/README.md)
 owns the system-browser shell and build inputs; source permission and capture
 retain the same selecting-page lease.

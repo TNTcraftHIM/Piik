@@ -22,7 +22,6 @@
 .c3-personal-settings .c3-forwarding-form { display: grid; gap: 14px; }
 .c3-personal-settings .c3-settings-details > summary { min-height: var(--control-dense-size); padding-block: 8px; font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .c3-personal-settings .c3-settings-details > summary:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; border-radius: 4px; }
-.c3-personal-settings .c3-settings-value { float: inline-end; margin-inline-start: 16px; color: var(--muted); font-weight: var(--type-weight-regular); }
 .c3-personal-settings .c3-feedback-customize[open] { padding-block-end: 8px; }
 .c3-personal-settings .c3-feedback-clip { grid-template-columns: minmax(0, 1fr) max-content; align-items: center; row-gap: 4px; }
 .c3-personal-settings .c3-feedback-clip-name { grid-column: 1; }

@@ -108,7 +108,7 @@ Piik does not automatically mute either microphone or switch between them.
   route, and frame envelopes carry actual output dimensions. Network adaptation
   remains owned by the existing media framework.
 - Windows SDR conversion owns one output color contract: limited-range BT.601
-  NV12 with matching H.264 metadata. RGB capture and decoded video retain their
+  NV12 with matching encoded colour metadata. RGB capture and decoded video retain their
   input range/matrix through conversion and relay scaling; dimensions do not
   determine color space. Unspecified SDR follows the WebRTC convention.
 - Windows native HDR sources retain scRGB FP16 until platform tone mapping,
@@ -303,7 +303,10 @@ does not by itself prove hardware acceleration, and Web content cannot select a
 specific MFT, NVENC, AMF, or QSV implementation.
 
 Native capture uses the same VP8/Auto/H264 controls. Windows H264 supports
-automatic or explicit software execution; VP8 uses the bundled libvpx encoder.
+automatic or explicit software execution; VP8 uses the bundled libvpx encoder
+and software AV1 uses libaom. Android's explicit software choice uses a
+software-only Surface provider that accepts the requested format; it does not
+silently select hardware instead.
 Native Auto opens the real
 capture encoder and admits its first independent frame, with a parseable initial
 SPS for H.264. Where VP8 is supported, Auto allows four seconds for H.264 output

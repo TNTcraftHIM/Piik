@@ -76,6 +76,8 @@ mod qp;
 #[cfg(all(feature = "capture", target_os = "windows"))]
 mod sdr;
 #[cfg(all(feature = "capture", target_os = "windows"))]
+mod aom_software;
+#[cfg(all(feature = "capture", target_os = "windows"))]
 mod software;
 #[cfg(all(feature = "capture", target_os = "windows"))]
 mod software_usage;
@@ -465,11 +467,11 @@ pub fn software_video_codecs() -> anyhow::Result<Vec<VideoCodec>> {
 #[cfg(all(feature = "capture", target_os = "windows"))]
 fn windows_software_codecs(h264: anyhow::Result<bool>) -> Vec<VideoCodec> {
     match h264 {
-        Ok(true) => return vec![VideoCodec::H264, VideoCodec::Vp8],
+        Ok(true) => return vec![VideoCodec::H264, VideoCodec::Vp8, VideoCodec::Av1],
         Ok(false) => {}
         Err(error) => log::warn!(target: "piik.capture", "Software H264 probe failed: {error}"),
     }
-    vec![VideoCodec::Vp8]
+    vec![VideoCodec::Vp8, VideoCodec::Av1]
 }
 
 impl VideoCodecMode {
@@ -735,7 +737,7 @@ mod tests {
         use super::{windows_software_codecs, VideoCodec};
         assert_eq!(
             windows_software_codecs(Err(anyhow::anyhow!("MFT enumeration failed"))),
-            vec![VideoCodec::Vp8]
+            vec![VideoCodec::Vp8, VideoCodec::Av1]
         );
     }
 

@@ -2,11 +2,42 @@
 use anyhow::{bail, Context, Result};
 use jni::{
     jni_sig, jni_str,
-    objects::{IntoAuto, JObject, JObjectArray, JString},
+    objects::{IntoAuto, JClass, JObject, JObjectArray, JString},
     refs::{Cast, Global},
     Env, JavaVM,
 };
 use std::sync::Arc;
+
+fn application_class<'local>(env: &mut Env<'local>, app: &JObject<'_>, name: &str) -> Result<JClass<'local>> {
+    let loader = env.call_method(app, jni_str!("getClassLoader"), jni_sig!(() -> java.lang.ClassLoader), &[])?.l()?;
+    let name = JString::from_str(env, name)?;
+    let class = env.call_method(&loader, jni_str!("loadClass"),
+        jni_sig!((java.lang.String) -> java.lang.Class), &[(&name).into()])?.l()?;
+    Ok(JClass::cast_local(env, class)?)
+}
+
+pub(super) fn surface_encoder(
+    mime: &str, settings: Option<crate::capture::Settings>, execution: crate::capture::EncodingExecution,
+) -> Result<Option<String>> {
+    let context = ndk_context::android_context();
+    let vm = unsafe { JavaVM::from_raw(context.vm().cast()) };
+    let (width, height, fps, bitrate) = settings
+        .map(|s| (s.width as i32, s.height as i32, s.fps as i32, s.bitrate as i32))
+        .unwrap_or_default();
+    vm.attach_current_thread(|env| {
+        let raw = context.context().cast();
+        let app = unsafe { Cast::<JObject>::from_raw(env, &raw) }?;
+        let class = application_class(env, &app, "tv.piik.android.VideoEncoders")?;
+        let mime = JString::from_str(env, mime)?;
+        let software = execution == crate::capture::EncodingExecution::Software;
+        let name = env.call_static_method(class, jni_str!("surfaceEncoder"),
+            jni_sig!((java.lang.String, int, int, int, int, boolean) -> java.lang.String),
+            &[(&mime).into(), width.into(), height.into(), fps.into(), bitrate.into(), software.into()],
+        )?.l()?;
+        if name.is_null() { return Ok(None); }
+        Ok(Some(JString::cast_local(env, name)?.mutf8_chars(env)?.to_string()))
+    })
+}
 
 pub(super) fn supports_cbr(name: &str, mime: &str) -> Result<bool> {
     let context = ndk_context::android_context();
@@ -113,31 +144,13 @@ impl Platform {
         let object = vm.attach_current_thread(|env| -> Result<_> {
             let raw = context.context().cast();
             let app = unsafe { Cast::<JObject>::from_raw(env, &raw) }?;
-            let loader = env
-                .call_method(
-                    &app,
-                    jni_str!("getClassLoader"),
-                    jni_sig!(() -> java.lang.ClassLoader),
-                    &[],
-                )?
-                .l()?;
-            let name = JString::from_str(
-                env,
+            let class = application_class(env, &app,
                 if screen_audio.is_some() {
                     "tv.piik.android.CapturePlatform"
                 } else {
                     "tv.piik.android.MicrophonePlatform"
                 },
             )?;
-            let class = env
-                .call_method(
-                    &loader,
-                    jni_str!("loadClass"),
-                    jni_sig!((java.lang.String) -> java.lang.Class),
-                    &[(&name).into()],
-                )?
-                .l()?;
-            let class = jni::objects::JClass::cast_local(env, class)?;
             let id = JString::from_str(env, id)?;
             let instance = if let Some(audio) = screen_audio {
                 env.new_object(
@@ -159,26 +172,6 @@ impl Platform {
             vm,
         })
     }
-    pub(super) fn surface_encoder(
-        &self, mime: &str, settings: Option<crate::capture::Settings>,
-    ) -> Result<Option<String>> {
-        let (width, height, fps, bitrate) = settings
-            .map(|s| (s.width as i32, s.height as i32, s.fps as i32, s.bitrate as i32))
-            .unwrap_or_default();
-        self.with(|env, object| {
-            let mime = JString::from_str(env, mime)?;
-            let name = env.call_method(
-                object, jni_str!("surfaceEncoder"),
-                jni_sig!((java.lang.String, int, int, int, int) -> java.lang.String),
-                &[(&mime).into(), width.into(), height.into(), fps.into(), bitrate.into()],
-            )?.l()?;
-            if name.is_null() {
-                return Ok(None);
-            }
-            Ok(Some(JString::cast_local(env, name)?.mutf8_chars(env)?.to_string()))
-        })
-    }
-
     pub fn with<T>(
         &self,
         f: impl FnOnce(&mut Env, &Global<JObject<'static>>) -> Result<T>,

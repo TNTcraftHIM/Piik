@@ -77,7 +77,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   reshaping its owner; remove superseded state and work in the same change.
 - [ ] **3.0 playable-route improvement.** Implement the accepted first-release
   quality-driven improvement through the existing Switch, beyond the implemented
-  nearer-parent comparison. Define the sustained opportunity and proof of benefit, accounting for harm
+  nearer-parent comparison. Complete the sender observation lifecycle across
+  pause, source replacement and incomplete measurement windows before accepting
+  the quality-triggered candidate. Define the sustained opportunity and proof of benefit, accounting for harm
   during a rejected trial, receiver-side limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
   Separately compare stable downstream senders during input replacement, measuring
