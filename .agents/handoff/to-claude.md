@@ -53,8 +53,12 @@ including the retained actual-worker test. The plugin's default maximum
 quantizer of zero explained the original failed rate experiment. A full legal
 quantizer range restored response, and explicit I420 prevented accidental High
 profile. This reused the pipeline; no new Linux codec dependency or scheduler.
-Mac software AV1 is isolated on `verify/macos-software-av1-20261207`, commit
-`4235f809e`, with one necessary Mac-only CI run in progress. No release jobs.
+Mac software AV1 passed the one necessary Mac-only CI run on `4235f809e` and
+is now accepted on the product line. All five macOS 15 ARM64 controls ran,
+including two actual AV1 tests and independent libdav1d colour checks. The
+existing H264/HEVC controls also passed; no Windows or release job ran there.
+Windows shared-AOM regression ran locally. Intel Mac and physical capture
+acceptance remain open.
 
 ## Repairs and evidence from the current audit batch
 

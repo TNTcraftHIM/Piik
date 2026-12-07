@@ -218,6 +218,14 @@ jobs:
         run: |
           rustup toolchain install 1.91.0 --profile minimal
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/channel-native-target" >> "$GITHUB_ENV"
+      - name: Prepare libaom build tools
+        if: runner.os == 'macOS'
+        run: |
+          command -v cmake >/dev/null || brew install cmake
+          command -v perl >/dev/null || brew install perl
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            command -v nasm >/dev/null || brew install nasm
+          fi
       - name: Build Rust Server and App with capture
         if: runner.os == 'macOS'
         run: |
@@ -226,6 +234,9 @@ jobs:
       - name: Compile Native tests without running them
         if: runner.os == 'macOS'
         run: cargo +1.91.0 test --locked --manifest-path prototype/channel-native/Cargo.toml --features capture --tests --no-run 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/native-tests.log"
+      - name: Prepare independent AV1 test decoder
+        if: runner.os == 'macOS'
+        run: command -v ffmpeg >/dev/null || brew install ffmpeg
       - name: Run synthetic VideoToolbox timing and roundtrip tests
         if: runner.os == 'macOS'
         timeout-minutes: 2

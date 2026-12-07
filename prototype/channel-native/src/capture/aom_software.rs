@@ -123,13 +123,45 @@ impl Encoder {
             ptr::null_mut(),
         ];
         image.stride = [stride, stride, 0];
+        self.encode_image(&image, pts, duration, force)
+    }
+
+    /// # Safety
+    /// The two locked, read-only NV12 planes must each cover their own
+    /// visible rows at the supplied byte stride for the duration of this call.
+    #[cfg(target_os = "macos")]
+    pub unsafe fn encode_planes(
+        &mut self, y: *const u8, y_stride: usize, uv: *const u8, uv_stride: usize,
+        pts: i64, duration: u32, force: bool,
+    ) -> Result<Option<AccessUnit>> {
+        // aom_img_wrap calculates a UV pointer from img_data. CoreVideo may
+        // allocate the two planes separately, so describe each plane directly.
+        let mut image: aom::aom_image_t = unsafe { std::mem::zeroed() };
+        image.fmt = aom::AOM_IMG_FMT_NV12;
+        image.bit_depth = 8;
+        image.bps = 12;
+        image.x_chroma_shift = 1;
+        image.y_chroma_shift = 1;
+        image.w = self.cfg.g_w;
+        image.h = self.cfg.g_h;
+        image.d_w = image.w;
+        image.d_h = image.h;
+        image.cp = aom::AOM_CICP_CP_UNSPECIFIED;
+        image.tc = aom::AOM_CICP_TC_UNSPECIFIED;
+        image.mc = aom::AOM_CICP_MC_UNSPECIFIED;
+        image.planes = [y.cast_mut(), uv.cast_mut(), ptr::null_mut()];
+        image.stride = [i32::try_from(y_stride)?, i32::try_from(uv_stride)?, 0];
+        self.encode_image(&image, pts, duration, force)
+    }
+
+    fn encode_image(&mut self, image: &aom::aom_image_t, pts: i64, duration: u32, force: bool) -> Result<Option<AccessUnit>> {
         let flags = if force {
             aom::AOM_EFLAG_FORCE_KF as _
         } else {
             0
         };
         let rc =
-            unsafe { aom::aom_codec_encode(&mut *self.ctx, &image, pts, duration.into(), flags) };
+            unsafe { aom::aom_codec_encode(&mut *self.ctx, image, pts, duration.into(), flags) };
         ensure!(rc == aom::AOM_CODEC_OK, "software AV1 encode failed ({rc})");
         let mut cursor = ptr::null();
         let mut output = None;

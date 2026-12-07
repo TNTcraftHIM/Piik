@@ -155,8 +155,10 @@ export function writeAppLicenseNotices(repositoryRoot, packageRoot, target, tunn
     text += section("Linux system dependencies (not bundled)",
       readFileSync(join(repositoryRoot, "licenses", "linux-system-dependencies.txt"), "utf8"));
   }
-  if (target.goos === "windows") {
+  if (target.goos === "windows" || target.goos === "darwin") {
     text += section("libaom 3.15.3 and bundled notices", pinnedNotice("libaom@3.15.3"));
+  }
+  if (target.goos === "windows") {
     text += section("libvpx 1.16.0 (BSD-3-Clause, ISC and patent grant)", pinnedNotice("libvpx@1.16.0"));
     // These crates omit their workspace LICENSE from their published archives.
     text += section("webview2-com 0.39.1, webview2-com-sys 0.39.1 and webview2-com-macros 0.8.1 (MIT)",

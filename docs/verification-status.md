@@ -269,6 +269,13 @@ explicitly. VideoToolbox produced an independent HEVC Main picture accepted
 by the production parameter-set and negotiated-level check. The same run
 decoded its H264 control; it did not decode HEVC or establish hardware execution.
 [HEVC first-frame check](https://github.com/TNTcraftHIM/Piik/actions/runs/47775216743)
+A later macOS 15 ARM64 run executed the software AV1 controls alongside the
+existing H264/HEVC tests. Independent decoder checks covered separate NV12
+plane strides and generated BGRA conversion. The actual worker also produced
+independent frames after bitrate change, forced refresh and resize, then
+stopped normally. This is synthetic platform acceptance, not physical capture
+or an Intel Mac result.
+[Software AV1 platform run](https://github.com/TNTcraftHIM/Piik/actions/runs/47817372508)
 Earlier checks exercised LaunchServices
 startup and startup-error cleanup. System Quit, Dock/Finder return,
 permissions, physical capture, sound and input require device acceptance.

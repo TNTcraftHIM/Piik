@@ -72,6 +72,10 @@ records the rejected low-delay VBR control. Live updates keep the same owner.
 The macOS 13+ adapter uses ScreenCaptureKit and VideoToolbox H264/HEVC through the published
 MIT-licensed `cidre` bindings. It plugs into the same producer, source picker,
 encoding demand and page lease; it does not use the Windows worker process.
+Software AV1 uses the same libaom binding as Windows. The current worker
+converts into a reusable NV12 buffer and borrows its independently locked
+planes during encoding. Its software processing feedback uses the existing
+quality policy, while conversion and output delivery remain outside that timing.
 [Platform verification](../../docs/verification-status.md#device-evidence-boundary)
 owns SDK builds and native acceptance on every platform.
 
