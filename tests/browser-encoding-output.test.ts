@@ -223,3 +223,25 @@ it.each([false, true])("cancels only a selection whose key has not started writi
   expect(output.snapshot().lastProducerId).toBe(writing ? "candidate" : "current");
   expect(failure).not.toHaveBeenCalled();
 });
+
+it("coalesced canvas requests do not strand an encoded frame after completion", async () => {
+  const { output, write, receive } = liveOutput();
+  const selected = vi.fn(), recovery = vi.fn(async () => {});
+  output.select("input", recovery, selected, () => true, () => {});
+  output.push("input", frame(640, 360));
+  await receive(frame(16, 16));
+  expect(selected).toHaveBeenCalledOnce();
+  const clock = vi.mocked(output.track.requestFrame);
+  clock.mockClear(); write.mockClear(); recovery.mockClear();
+  output.push("input", frame(640, 360, "delta"));
+  output.push("input", frame(640, 360, "delta"));
+  expect(clock).toHaveBeenCalledTimes(2);
+  // captureStream's requested flag coalesces both calls into one painted frame.
+  await receive(frame(16, 16, "delta"));
+  expect(write).toHaveBeenCalledOnce();
+  expect(recovery).not.toHaveBeenCalled();
+  expect(clock).toHaveBeenCalledTimes(3);
+  await receive({ ...frame(16, 16, "delta"), timestamp: 456 });
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(write.mock.lastCall![0].timestamp).toBe(456);
+});

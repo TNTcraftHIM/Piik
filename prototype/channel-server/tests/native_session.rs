@@ -1021,13 +1021,25 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
         assert_eq!(page["surface"], "launcher");
         assert!(!page.to_string().contains("seeded-r895-secret"));
         assert!(archive.by_name("app-state.json").is_ok());
+        let events = std::io::read_to_string(archive.by_name("events.ndjson").unwrap()).unwrap();
+        assert!(events.lines().any(|line| {
+            let event: Value = serde_json::from_str(line).unwrap();
+            event["target"] == "piik.app"
+                && event["level"] == "ERROR"
+                && event["file"] == "app_domain.rs"
+                && event["message"].as_str().is_some_and(|message| {
+                    serde_json::from_str::<Value>(message).is_ok_and(|failure| {
+                        failure["state"] == "failed"
+                            && failure["reason"] == "configuration"
+                            && failure["error"] == "frontend directory must contain index.html"
+                    })
+                })
+        }), "ZIP retains the structured site-startup failure across service restart");
         let contains = |value: &[u8]| bytes.windows(value.len()).any(|part| part == value);
         for value in [
             b"metadata.json".as_slice(),
             b"connections.json",
             b"events.ndjson",
-            b"piik.app",
-            b"App startup configuration: frontend directory must contain index.html",
         ] {
             assert!(contains(value), "missing expected ZIP entry/event");
         }
