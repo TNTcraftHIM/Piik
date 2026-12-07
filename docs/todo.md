@@ -46,12 +46,13 @@ features and reports awaiting field reproduction remain in Now or Next.
   converted to VA memory on the same device. Verify image geometry and format
   negotiation before changing the maintenance pipeline or its 3.0 counterpart;
   inserting a converter after the affected NV12 upload may preserve the fault.
-- [ ] **Desktop sharing recaptures room voice.** A version-unknown report says
-  viewers hear their own voice through a full-desktop share, while the host
-  does not; a single-window share avoids it and excluding Piik does not help.
-  Compare capture and playback process ownership on both supported lines with
-  isolated generated audio. Verify what the exclusion actually removes before
-  attributing this to acoustic echo cancellation or declaring a field cause.
+- [ ] **Desktop sharing recaptures room voice.** The latest explicit-exclusion
+  report is confirmed on 3.0. A generated-audio control shows that the Piik
+  window's process target misses WebView playback, while the live WebView
+  browser process target captures it. Resolve the audio target at its owning
+  App window without changing the selected window's identity or enabling
+  automatic exclusion. Verify the corrected capture path and retest the field
+  report. Keep the earlier version-unknown desktop-share report separate.
 - [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
   sparse Native output access units despite OBS reporting 60 fps; most received
   Browser bytes are RTX and the local pair stays connected. Retest the field
