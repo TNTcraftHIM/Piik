@@ -897,7 +897,7 @@ async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> R
     let (left,right)=open(&pc,&peer,&mut events).await?;
     let held = UdpSocket::bind("127.0.0.1:0").await?;
     let server = piik_channel_core::udp::StunServer { host:"127.0.0.1".into(), port:held.local_addr()?.port() };
-    let pending=Pending::start(driver.session,&plan,&pc,vec![server],driver.commands.clone());
+    let pending=Pending::start(driver.session,&plan,&pc,vec![server],driver.commands.clone(),driver.in_turn.clone());
     driver.preparings.insert(id,pending);
     driver.retire_direct_preparations().await;
     ensure!(!driver.preparings.contains_key(&id), "direct preparation survived tick");
@@ -959,7 +959,7 @@ async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> R
         let relay_report = driver.local_diagnostics().await?;
         let selected = &relay_report["connections"][0]["selectedPath"]["remote"];
         ensure!(selected["candidateType"] == "relay" && selected["port"] == relay.port());
-        let pending=Pending::start(driver.session,&plan,&pc,vec![server],driver.commands.clone());
+        let pending=Pending::start(driver.session,&plan,&pc,vec![server],driver.commands.clone(),driver.in_turn.clone());
         driver.preparings.insert(id,pending);
         driver.retire_direct_preparations().await;
         ensure!(driver.preparings.get(&id).is_some_and(|p|!p.task.is_finished()));
@@ -2706,7 +2706,7 @@ async fn late_preparation_winner_releases_its_socket_after_pair_replacement() ->
     let server = UdpSocket::bind("127.0.0.1:0").await?;
     let address = server.local_addr()?;
     let mut completed = Pending::start(driver.session, &plan, &old,
-        vec![StunServer { host: address.ip().to_string(), port: address.port() }], driver.commands.clone());
+        vec![StunServer { host: address.ip().to_string(), port: address.port() }], driver.commands.clone(), driver.in_turn.clone());
     completed.task.abort();
     let _ = (&mut completed.task).await;
     let [(winner, port), _other] = loopback_winners(pair).await?;

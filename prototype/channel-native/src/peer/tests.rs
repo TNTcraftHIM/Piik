@@ -544,6 +544,7 @@ pub(super) fn driver() -> (
             retiring_pair: None,
             retirement_failed: mpsc::channel(1).0,
             preparings: HashMap::new(),
+            in_turn: Default::default(),
             publications: HashMap::new(),
             sources: HashMap::new(),
             #[cfg(feature = "capture")]
