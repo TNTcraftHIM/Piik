@@ -365,4 +365,6 @@ fn limitation_durations_follow_adaptations_with_bandwidth_before_processing() {
         policy.tick(now, full);
     }
     assert_eq!(policy.limitation(), LimitationDurations { none: 3_000, bandwidth: 6_000, cpu: 5_000 });
+    // Every millisecond through the last tick is under one reason.
+    assert_eq!(policy.limitation().counted(), 14_000);
 }

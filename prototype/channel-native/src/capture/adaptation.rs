@@ -213,6 +213,26 @@ pub(crate) struct LimitationDurations {
     pub cpu: u64,
 }
 
+impl LimitationDurations {
+    /// The time this record has counted, from its policy's start through its last tick: each
+    /// millisecond of it is under exactly one reason.
+    // Only the Windows worker publishes the record so far.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn counted(&self) -> u64 {
+        self.none + self.bandwidth + self.cpu
+    }
+}
+
+/// One reading of an encoding's record, and which of the encoding's encoders kept it. An
+/// encoder that replaces another begins its own record, so a reader subtracts only the
+/// readings of one encoder.
+#[cfg_attr(not(all(feature = "capture", target_os = "windows")), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LimitationReading {
+    pub encoder: u64,
+    pub durations: LimitationDurations,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LimitationReason {
     None,

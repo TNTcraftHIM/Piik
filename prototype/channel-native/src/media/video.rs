@@ -238,7 +238,7 @@ struct Encoding {
     changed: Arc<Notify>,
     rate: Mutex<Rate<5>>,
     #[cfg(all(windows, feature = "capture"))]
-    limitation: Mutex<Option<Box<dyn Fn() -> Option<crate::capture::LimitationDurations> + Send + Sync>>>,
+    limitation: Mutex<Option<Box<dyn Fn() -> Option<crate::capture::LimitationReading> + Send + Sync>>>,
 }
 
 impl Video {
@@ -255,7 +255,7 @@ impl Video {
         }))
     }
     #[cfg(all(windows, feature = "capture"))]
-    pub fn attach_limitation_reader(&self, reader: impl Fn() -> Option<crate::capture::LimitationDurations> + Send + Sync + 'static) {
+    pub fn attach_limitation_reader(&self, reader: impl Fn() -> Option<crate::capture::LimitationReading> + Send + Sync + 'static) {
         *self.0.limitation.lock().unwrap() = Some(Box::new(reader));
     }
 
@@ -973,7 +973,7 @@ impl Input {
     }
     #[cfg(all(windows, feature = "capture"))]
     /// What has held down the picture of the encoding this output sends now, where its encoder says.
-    pub fn current_limitation(&self) -> Option<(Video, crate::capture::LimitationDurations)> {
+    pub fn current_limitation(&self) -> Option<(Video, crate::capture::LimitationReading)> {
         let video = { let state = self.state.lock().ok()?; if !state.active || state.closed { return None; } state.current.clone()? };
         let reader = video.0.limitation.lock().ok()?;
         Some((video.clone(), reader.as_ref()?()?))
