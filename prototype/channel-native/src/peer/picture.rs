@@ -477,3 +477,67 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
     fixture.close().await;
     result
 }
+
+
+#[cfg(test)]
+#[tokio::test]
+async fn failed_outputs_keep_their_join_after_retirement() -> Result<()> {
+    use crate::media::{clock::SourceTime, video::Video};
+    use crate::peer::tests::support::{vp8, Fixture};
+    use rtc_shared::time::SystemInstant;
+
+    crate::diagnostics::install()?;
+    let mut fixture = Fixture::new(vp8()).await?;
+    let result = async {
+        let pair = fixture.sink;
+        let flow = fixture.plans.last().unwrap().outgoing[0].id;
+        let key = (flow, MediaKind::Video);
+        fixture.until(|f| f.driver.pairs[&pair].outputs.contains_key(&key)).await?;
+        let live = &fixture.driver.pairs[&pair].outputs[&key];
+        let floor = live.id;
+        let source = live.source;
+        let stale = Uuid::new_v4();
+        let current = fixture.driver.sources[&source].clone();
+        let pc = fixture.driver.pairs[&pair].pc.clone();
+        let output = Output::new(&pc, &current, Uuid::new_v4().to_string(), pair, key,
+            fixture.driver.events.clone(), Default::default(), false, false).await?;
+        let trial = output.id;
+        let now = Instant::now();
+        fixture.driver.pairs.get_mut(&pair).unwrap().picture = Some(Picture {
+            flow, incumbent: floor, source_feed: Video::new(SourceTime::local(now, SystemInstant::now(now)), Default::default()),
+            output, exchange: None, accepted: false, deadline: now + Duration::from_secs(5),
+        });
+
+        fixture.driver.output_failed(pair, key, stale, trial).await;
+        anyhow::ensure!(fixture.driver.pairs[&pair].picture.is_some());
+        fixture.driver.output_failed(pair, key, source, trial).await;
+        fixture.driver.output_failed(pair, key, source, trial).await;
+        anyhow::ensure!(fixture.driver.pairs[&pair].picture.is_none());
+        anyhow::ensure!(fixture.driver.pairs[&pair].outputs[&key].id == floor);
+        fixture.driver.output_failed(pair, key, source, floor).await;
+
+        let live = fixture.driver.local_diagnostics().await?;
+        for id in [trial, floor] {
+            anyhow::ensure!(!live["outputs"].as_array().unwrap().iter().any(|item| item["outputId"] == id.to_string()));
+        }
+        let mut bytes = Vec::new();
+        crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "test", "fixture",
+            crate::diagnostics::ExportOptions::default())?;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+        let events = serde_json::Deserializer::from_reader(zip.by_name("events.ndjson")?)
+            .into_iter::<serde_json::Value>();
+        let mut found = Vec::new();
+        for event in events {
+            let message = event?["message"].as_str().unwrap_or_default().to_owned();
+            let Ok(fact) = serde_json::from_str::<serde_json::Value>(&message) else { continue; };
+            if fact["event"] != "failed_output_retired" || fact["pairId"] != pair.to_string() { continue; }
+            anyhow::ensure!(fact["flowId"] == flow.to_string() && fact["sourceId"] == source.to_string());
+            anyhow::ensure!(fact.as_object().unwrap().len() == 6);
+            found.push((fact["output"].as_str().unwrap().to_string(), fact["trial"].as_bool().unwrap()));
+        }
+        anyhow::ensure!(found == [(trial.to_string(), true), (floor.to_string(), false)], "{found:?}");
+        Ok(())
+    }.await;
+    fixture.close().await;
+    result
+}

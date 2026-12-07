@@ -1998,15 +1998,22 @@ impl Driver {
         let Some(p) = self.pairs.get_mut(&pair) else {
             return;
         };
-        if p.picture.as_ref().is_some_and(|t| t.output.id==output && t.flow==key.0 && t.output.source==source) {
-            p.picture.take().unwrap().output.close(&p.pc).await;
-            return;
-        }
-        if !p
+        let is_picture = p.picture.as_ref().is_some_and(|trial| {
+            trial.output.id == output && trial.flow == key.0 && trial.output.source == source
+        });
+        if !is_picture && !p
             .outputs
             .get(&key)
             .is_some_and(|current| current.source == source && current.id == output)
         {
+            return;
+        }
+        log::info!(target: "piik.rtc", "{}", serde_json::json!({
+            "event": "failed_output_retired", "pairId": pair, "flowId": key.0,
+            "sourceId": source, "output": output, "trial": is_picture
+        }));
+        if is_picture {
+            p.picture.take().unwrap().output.close(&p.pc).await;
             return;
         }
         let binding = p
