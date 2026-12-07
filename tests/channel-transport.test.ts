@@ -242,18 +242,25 @@ test("a better picture that falls due while this side makes an offer goes whole 
 });
 
 test("a viewer that shows a screen is offered AV1 beside it, and the screen moves to it once the viewer shows that", async () => {
-  const { add, send, transport, answer, offered, picture, candidate, flow, better } = await offeredPicture();
+  const { add, send, transport, profile, answer, offered, picture, candidate, flow, better } = await offeredPicture();
   try {
     expect(add.mock.calls[2]).toEqual(["video", expect.objectContaining({ direction: "sendonly", sendEncodings: [expect.objectContaining({ codec: av1 })] })]);
     expect(candidate.setCodecPreferences).toHaveBeenCalledWith([av1, h264, vp8]);
     expect(offered).toMatchObject({ picture: { ...better, exchangeId: offered.exchangeId, state: "offered" }, tracks: [flow] });
     expect(candidate.sender.track).toBeNull();
 
+    // On trial it is held to the screen's low layer ceiling, a quarter of the flow's, and a setting edited meanwhile keeps it there.
+    const ceiling = () => candidate.sender.getParameters().encodings[0].maxBitrate;
+    expect(add.mock.calls[2][1].sendEncodings![0].maxBitrate).toBe(1_000_000);
     answer(offered, { ...picture, state: "accepted" });
     await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    await transport.configureVideo("screen", profile());
+    expect(ceiling()).toBe(1_000_000);
     const sent = send.mock.calls.length;
     transport.signal({ picture: { ...picture, state: "presented" } });
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    // The picture it now is takes the flow's ceiling.
+    expect(ceiling()).toBe(4_000_000);
 
     // Sound stays where it was, so the screen now names both streams, and the first picture's sender is released.
     const moved: ChannelSignal = send.mock.lastCall![0];

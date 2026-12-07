@@ -47,6 +47,15 @@ function screenSenderEncodings(profile: VideoSenderProfile, source: MediaStreamT
   return screenShareEncodings(profile, source.getSettings(), count, count);
 }
 
+/**
+ * The settings of a candidate still on trial: the flow's, under its screen's low layer ceiling. The floor and the
+ * candidate share the pair's estimate while the trial lasts, and the SDK grants a sender no more than its ceiling,
+ * so this ceiling is what leaves the floor the larger part. The viewer's proof needs frames, not the whole picture.
+ */
+function trialProfile(profile: VideoSenderProfile): VideoSenderProfile {
+  return { ...profile, maxBitrate: screenShareEncodings(profile, undefined, 2, 2)[0]!.maxBitrate! };
+}
+
 export function configuredScreenCopyCost(stream: MediaStream, profile: VideoSenderProfile, audioBitrate: number | undefined, layered: boolean): number | undefined {
   const picture = stream.getVideoTracks().find(track => track.readyState === "live");
   if (!picture) return;
@@ -745,6 +754,11 @@ export class ChannelTransport {
     });
   }
 
+  /** The settings a sender is held to: the flow's, or the trial's for a candidate that is not the flow's picture yet. */
+  private held(binding: SenderBinding, profile: VideoSenderProfile): VideoSenderProfile {
+    return this.trial?.candidate === binding ? trialProfile(profile) : profile;
+  }
+
   /** The first flow that may be offered a better picture now, with the family and the formats its candidate would carry. */
   private dueFloor(): [string, OutgoingBinding, SenderBinding, BetterVideoCodec, RTCRtpCodec[]] | undefined {
     if (this.trial || this.pc.connectionState !== "connected" || this.options.canReceiveVideoLayers) return;
@@ -765,7 +779,7 @@ export class ChannelTransport {
   private offerPicture(id: string, owner: OutgoingBinding, floor: SenderBinding, family: BetterVideoCodec, codecs: RTCRtpCodec[]): void {
     let transceiver: RTCRtpTransceiver | undefined;
     try {
-      const encodings = screenSenderEncodings(owner.profile!, floor.source, false);
+      const encodings = screenSenderEncodings(trialProfile(owner.profile!), floor.source, false);
       delete encodings[0].rid;
       Object.assign(encodings[0], { codec: codecs[0] });
       const stream = new MediaStream();
@@ -822,6 +836,8 @@ export class ChannelTransport {
     // Sound stays on the flow's first stream, and the flow now names both.
     trial.owner.senders = trial.owner.senders.filter(binding => binding !== trial.floor);
     this.removeSender(trial.floor);
+    // The picture it now is takes the flow's whole ceiling.
+    this.enqueue(async () => { if (trial.owner.profile) await this.applyVideoProfile(trial.flowId, trial.owner, trial.candidate, trial.owner.profile); });
     this.offer();
   }
 
@@ -864,7 +880,7 @@ export class ChannelTransport {
           if (next !== encoded.track) await waitForConnectionOperation(binding.lifetime.signal, () => applyVideoCaptureProfile(next, owner.profile!));
           if (!owns()) return false;
           if (next !== previous) await waitForConnectionOperation(binding.lifetime.signal, () => sender.replaceTrack(next));
-          const applied = await waitForConnectionOperation(binding.lifetime.signal, () => configureVideoSender(sender, owner.profile!, member?.carrierScale()));
+          const applied = await waitForConnectionOperation(binding.lifetime.signal, () => configureVideoSender(sender, this.held(binding, owner.profile!), member?.carrierScale()));
           if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
           if (!owns()) return false;
           if (next.readyState === "ended") throw new Error("Replacement video track ended");
@@ -923,7 +939,7 @@ export class ChannelTransport {
         if (current()) debugError("webrtc", "video-quality-failed", error, { ...this.options.identity, flowId: id });
       });
       const applied = await waitForConnectionOperation(binding.lifetime.signal,
-        () => configureVideoSender(sender, profile, binding.pooled?.carrierScale(), !!binding.startup && !binding.startup.controller.signal.aborted));
+        () => configureVideoSender(sender, this.held(binding, profile), binding.pooled?.carrierScale(), !!binding.startup && !binding.startup.controller.signal.aborted));
       if (current() && applied.mismatches.length) {
         debugEvent("webrtc", "video-quality-mismatch", { ...this.options.identity, flowId: id, parameters: applied.mismatches });
       }
@@ -991,7 +1007,7 @@ export class ChannelTransport {
       for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
         binding.startup?.controller.abort();
         const applied = await waitForConnectionOperation(binding.lifetime.signal,
-          () => configureVideoSender(binding.sender, profile, binding.pooled?.carrierScale()));
+          () => configureVideoSender(binding.sender, this.held(binding, profile), binding.pooled?.carrierScale()));
         if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
       }
       if (this.sending.get(id) === owner) owner.profile = profile;
