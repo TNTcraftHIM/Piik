@@ -24,8 +24,10 @@ for screen, voice and byte delivery between participants.
 [Network model](./research/channel-network-design.md) ·
 [Forwarding](./research/channel-forwarding-plan.md)
 
-Automatic screen admission uses the sending runtime's current RTC estimate
-across its rooms. The shared connection pool grows after business and repair
+Automatic screen admission uses current RTC estimates across the participant's
+rooms. Approved linked runtimes share startup copies and one additional-copy
+check, using an active member's reference when the sender has none.
+The shared connection pool grows after business and repair
 requests and retains confirmed pairs for reuse. Broader improvement of healthy
 routes remains separate from this implemented admission and pool lifecycle.
 [Topology decision](./adr/0018-quiet-topology-improvement.md)

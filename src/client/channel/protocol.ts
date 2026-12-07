@@ -143,9 +143,16 @@ export type WatchActivity = z.infer<typeof watchActivitySchema>;
 const flowBindingSchema = z.object({ id, publicationId: id, selected: z.boolean(), inputFlowId: id.nullable(), presentation: z.boolean().optional() });
 const forwardingKinds = ["file", "voice", "screen"] as const;
 export const snapshotSchema = z.object({
+  recipientOwners: z.record(z.uuid(), z.uuid()).optional(),
   linkedForwarding: z.object({
-    recipientOwners: z.record(z.uuid(), z.uuid()).optional(),
     appSessionId: z.uuid(),
+    screen: z.object({
+      granted: z.array(z.uuid()),
+      checking: z.discriminatedUnion("role", [
+        z.object({ role: z.literal("candidate"), flowId: z.uuid(), checkId: z.uuid() }),
+        z.object({ role: z.literal("reference"), checkId: z.uuid(), costBps: z.number().int().positive() }),
+      ]).nullable(),
+    }).optional(),
     limit: z.uint32().nullable(),
     admitted: z.array(z.tuple([z.enum(forwardingKinds), z.uuid()])),
     wake: z.partialRecord(z.enum(forwardingKinds), z.number().int().nonnegative()),
@@ -476,6 +483,11 @@ export type ChannelCommand =
   | { type: "voice"; roomId: string; joined: boolean; muted: boolean; deafened: boolean }
   | { type: "signal"; pairId: string; payload: ChannelSignal }
   | { type: "link_state"; pairId: string; state: "connected" | "disconnected" | "failed" }
+  | { type: "screen_copy_checked"; checkId: string; answer:
+    | { kind: "candidate"; pairId: string; flowId: string; fits: boolean }
+    | { kind: "needs_reference"; pairId: string; flowId: string; costBps: number }
+    | { kind: "unavailable"; pairId: string; flowId: string }
+    | { kind: "reference"; fits: boolean | null } }
   | { type: "flow_state"; flowId: string; pairId: string; state: "failed" | "forwardable" | "decoded" | "switch_ready" | "capacity_unavailable" }
   | { type: "room_data_state"; roomId: string; pairId: string; ready: boolean }
   | { type: "leave" };

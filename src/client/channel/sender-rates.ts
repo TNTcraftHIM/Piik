@@ -58,9 +58,9 @@ function sameSenders(before: readonly RateSender[], current: readonly RateSender
       && value.track === sender.track && value.lifetime === sender.lifetime));
 }
 
-export async function sampleSenderRates(pc: RTCPeerConnection, flows: FlowSenders): Promise<SenderRateSample | undefined> {
+export async function sampleSenderRates(pc: RTCPeerConnection, flows: FlowSenders): Promise<SenderRateSample | undefined | null> {
   const [report, scoped] = await Promise.all([
-    pc.getStats().catch(() => undefined),
+    pc.getStats().catch(() => null),
     Promise.all([...flows].map(async ([flowId, senders]) => {
       const reports = await Promise.all(senders.map(async ({ sender, track, lifetime }) => {
         if (track?.readyState !== "live") return;
@@ -69,7 +69,7 @@ export async function sampleSenderRates(pc: RTCPeerConnection, flows: FlowSender
       return { flowId, senders, reports };
     })),
   ]);
-  if (!report) return;
+  if (report === null) return null;
 
   let path: SenderRateSample["path"] | undefined;
   let transportId: string | undefined;

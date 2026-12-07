@@ -117,7 +117,7 @@ export const en: Record<CopyKey, string> = {
   "room.relay.linked": "This webpage and App",
   "room.relay.webpage": "This webpage",
   "channel.forwarding.title": "Forwarding for others",
-  "channel.forwarding.note": "Each recipient counts once across all rooms. Screens, voice and files each have their own limit. Enter 0 to turn forwarding off.",
+  "channel.forwarding.note": "Each recipient counts once across rooms. A webpage and its linked App count as one recipient. Screens, voice and files each have their own limit. Enter 0 to turn forwarding off.",
   "channel.forwarding.auto": "Auto",
   "channel.forwarding.restoreAuto": "Reset to Auto",
   "room.relay.appUnavailable": "App forwarding settings are unavailable.",

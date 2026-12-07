@@ -93,7 +93,7 @@ export const ja = {
   "room.relay.linked": "このウェブページと App",
   "room.relay.webpage": "このページ",
   "channel.forwarding.title": "ほかの人の転送を手伝う",
-  "channel.forwarding.note": "受信側の送信先は、全ルームを通じて1件と数えます。画面・音声・ファイルの上限はそれぞれ別です。0 を入力すると転送がオフになります。",
+  "channel.forwarding.note": "同じ受信先は全ルームで1件と数え、連携中のウェブページと App も合わせて1件と数えます。画面・音声・ファイルの上限はそれぞれ別です。0 を入力すると転送がオフになります。",
   "channel.forwarding.auto": "自動",
   "channel.forwarding.restoreAuto": "自動に戻す",
   "room.relay.appUnavailable": "App の転送設定を取得できません。",

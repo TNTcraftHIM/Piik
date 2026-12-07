@@ -897,6 +897,9 @@ impl Authority {
     }
 
     fn broadcast_state(&mut self, except: Option<Uuid>, effects: &mut Effects) {
+        for (writer, event) in self.channel.take_screen_refusals() {
+            self.deliver(writer, event, effects);
+        }
         for session in self
             .channel
             .identity

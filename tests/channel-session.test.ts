@@ -22395,3 +22395,179 @@ test("Domain linked output classes survive Browser parsing and Off keeps only pe
     expect(bytes.mock.lastCall![1][0].downstream).toEqual([]);
   } finally { session.close(); }
 });
+
+async function sharedScreenReferenceFixture() {
+  const { session, socket } = await setup(1000, false, "");
+  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const budget = new core.ForwardingBudget();
+  vi.spyOn(ChannelConversation.prototype, "forwardingBudget").mockReturnValue(budget);
+  vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
+  vi.spyOn(session.attachments, "update").mockImplementation(() => {});
+  const media = (session as unknown as { media: ChannelMedia }).media;
+  const updates = vi.spyOn(media, "update");
+  const rates = vi.spyOn(media, "senderRates");
+  const [userId, page, app, publicationId, existingId] = Array.from({ length: 5 }, () => crypto.randomUUID());
+  const state = structuredClone(session.getSnapshot().state!);
+  state.channel.id = crypto.randomUUID(); state.channel.ownerId = state.users[0].id = userId;
+  state.sessions = [{ ...PRODUCT_VERSION, id: page, userId, online: true, helperSessionId: app },
+    { ...PRODUCT_VERSION, id: app, userId, online: true }];
+  for (const room of state.channel.rooms) {
+    room.creatorId = userId; room.participantSessionIds = [page]; room.relayCapacity = null;
+    room.delivery = { hostSessionId: app, bindingId: crypto.randomUUID() };
+  }
+  state.publications = [publicationId, existingId].map(id => ({ id, sessionId: page, userId, roomId: "first",
+    kind: "screen" as const, audience: [], paused: false, source: { kind: "screen", name: null }, title: null }));
+  const pair = (publicationId: string) => ({ id: crypto.randomUUID(), peerId: crypto.randomUUID(), rooms: ["first"],
+    incoming: [], outgoing: [{ id: crypto.randomUUID(), publicationId, selected: true, inputFlowId: null }], canReceiveVideoLayers: true });
+  const candidate = pair(publicationId), existing = pair(existingId);
+  state.linkedForwarding = { appSessionId: app, limit: null, admitted: [], wake: {}, screen: { granted: [], checking: null } };
+  return { session, socket, budget, media, updates, rates, state, page, publicationId, candidate, existing,
+    welcome: () => socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: page, state }),
+    publish: () => socket.receive({ type: "state", state }),
+    checked: () => socket.sent.filter(command => command.type === "screen_copy_checked") };
+}
+
+test.each(["cold", "active-without-bwe", "missing-source", "measured-shortfall", "failed-read"] as const)("shared Auto candidate keeps missing reference distinct from a measured refusal (%s)", async mode => {
+  const fixture = await sharedScreenReferenceFixture();
+  const { session, media, rates, state, candidate, existing, publicationId, updates, checked } = fixture;
+  const checkId = crypto.randomUUID();
+  const measured = mode === "measured-shortfall", active = measured || mode === "active-without-bwe";
+  state.pairs = active ? [existing, candidate] : [candidate];
+  state.linkedForwarding!.screen = { granted: active ? [existing.outgoing[0].id] : [],
+    checking: { role: "candidate", flowId: candidate.outgoing[0].id, checkId } };
+  rates.mockResolvedValue({ paths: active ? { [existing.id]: { ...(measured ? { availableBps: 2_063_999 } : {}), sentBps: 1_000_000 } } : {},
+    outputs: active ? { [existing.outgoing[0].id]: 1_000_000 } : {}, copyCosts: {}, sentOutputs: active ? [existing.outgoing[0].id] : [] });
+  if (mode === "failed-read") rates.mockRejectedValue(new Error("generated stats failure"));
+  vi.useFakeTimers();
+  try {
+    fixture.welcome();
+    if (mode !== "missing-source") media.setLocal(publicationId,
+      remoteStream("owned-copy", [remoteTrack("video"), remoteTrack("audio")]),
+      { ...QUALITY_PROFILES["1080p30"], maxBitrate: 800_000, maxAudioBitrate: 64_000 });
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    const address = { pairId: candidate.id, flowId: candidate.outgoing[0].id };
+    expect(checked()).toEqual([expect.objectContaining({ checkId, answer: mode === "cold" || mode === "active-without-bwe"
+      ? { kind: "needs_reference", ...address, costBps: 1_064_000 }
+      : mode === "missing-source" || mode === "failed-read" ? { kind: "unavailable", ...address }
+        : { kind: "candidate", ...address, fits: false } })]);
+    expect(updates.mock.lastCall![1].pairs.find(pair => pair.id === candidate.id)?.outgoing).toEqual([]);
+    fixture.publish(); await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(checked()).toHaveLength(1);
+    expect(rates).toHaveBeenCalledTimes(mode === "failed-read" ? 1 : 2);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test.each(["static-headroom", "shortfall", "unavailable"] as const)("shared Auto reference answers from its own path without the candidate publication (%s)", async mode => {
+  const fixture = await sharedScreenReferenceFixture();
+  const { session, media, rates, state, existing, checked, updates } = fixture;
+  updates.mockImplementation(() => {});
+  const cost = vi.spyOn(media, "screenCopyStartupCost");
+  const checkId = crypto.randomUUID(), output = existing.outgoing[0].id;
+  state.pairs = [existing];
+  state.publications = state.publications.filter(publication => publication.id === existing.outgoing[0].publicationId);
+  state.linkedForwarding!.screen = { granted: [output], checking: { role: "reference", checkId, costBps: 1_000_000 } };
+  rates.mockResolvedValue({ paths: mode === "unavailable" ? {} : {
+    [existing.id]: { availableBps: 1_500_000, sentBps: mode === "static-headroom" ? 0 : 1_000_000 },
+  }, outputs: {}, copyCosts: {}, sentOutputs: mode === "static-headroom" ? [output] : [] });
+  vi.useFakeTimers();
+  try {
+    fixture.welcome(); await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(checked()).toEqual([expect.objectContaining({ checkId,
+      answer: { kind: "reference", fits: mode === "unavailable" ? null : mode === "static-headroom" } })]);
+    expect(cost).not.toHaveBeenCalled();
+    expect(updates.mock.lastCall![1].pairs[0].outgoing.map(flow => flow.id)).toEqual([output]);
+    fixture.publish(); await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(checked()).toHaveLength(1); expect(rates).toHaveBeenCalledTimes(2);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test("shared Auto reference retires the previous read when its check changes or the group unlinks", async () => {
+  const fixture = await sharedScreenReferenceFixture();
+  const { session, rates, state, existing, checked, updates } = fixture;
+  updates.mockImplementation(() => {});
+  const [oldCheck, currentCheck, retiredCheck] = Array.from({ length: 3 }, () => crypto.randomUUID());
+  const output = existing.outgoing[0].id;
+  const measured = { paths: { [existing.id]: { availableBps: 4_000_000, sentBps: 1_000_000 } },
+    outputs: { [output]: 1_000_000 }, copyCosts: {}, sentOutputs: [output] };
+  let finishOld!: (value: typeof measured) => void;
+  rates.mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; })).mockResolvedValue(measured);
+  state.pairs = [existing];
+  state.linkedForwarding!.screen = { granted: [output], checking: { role: "reference", checkId: oldCheck, costBps: 1_000_000 } };
+  vi.useFakeTimers();
+  try {
+    fixture.welcome(); const oldSignal = rates.mock.calls[0][1];
+    state.linkedForwarding!.screen!.checking = { role: "reference", checkId: currentCheck, costBps: 1_000_000 };
+    fixture.publish(); expect(oldSignal?.aborted).toBe(true);
+    finishOld(measured); await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(checked()).toEqual([expect.objectContaining({ checkId: currentCheck, answer: { kind: "reference", fits: true } })]);
+    let finishRetired!: (value: typeof measured) => void;
+    rates.mockReturnValueOnce(new Promise(resolve => { finishRetired = resolve; }));
+    state.linkedForwarding!.screen!.checking = { role: "reference", checkId: retiredCheck, costBps: 1_000_000 };
+    fixture.publish(); const retiredSignal = rates.mock.lastCall![1];
+    session.setForwardingLimit(0);
+    delete state.linkedForwarding; delete state.sessions[0].helperSessionId;
+    fixture.publish(); expect(retiredSignal?.aborted).toBe(true);
+    finishRetired(measured); await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(checked()).toHaveLength(1);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test.each(["ready", "cancelled", "standalone"] as const)("Auto candidate keeps preparing input until its real decode notification (%s)", async outcome => {
+  const fixture = await sharedScreenReferenceFixture();
+  const { session, socket, media, rates, state, publicationId, checked } = fixture;
+  const publisher = crypto.randomUUID(), incomingId = crypto.randomUUID(), checkId = crypto.randomUUID();
+  const input = { id: incomingId, publicationId, selected: true, inputFlowId: null };
+  const upstream = { id: crypto.randomUUID(), peerId: publisher, rooms: ["first"], incoming: [input], outgoing: [], canReceiveVideoLayers: false };
+  const candidate = { ...fixture.candidate, outgoing: [{ ...fixture.candidate.outgoing[0], inputFlowId: incomingId }] };
+  state.publications = [{ id: publicationId, sessionId: publisher, userId: crypto.randomUUID(), roomId: "first", kind: "screen",
+    paused: false, audience: [], source: { kind: "screen", name: null }, title: null,
+    videoSettings: screenVideoSettings({ ...QUALITY_PROFILES["1080p30"], maxBitrate: 800_000 }) }];
+  state.pairs = [upstream, candidate];
+  state.linkedForwarding!.screen = { granted: [], checking: { role: "candidate", flowId: candidate.outgoing[0].id, checkId } };
+  rates.mockResolvedValue({ paths: {}, outputs: {}, copyCosts: {}, sentOutputs: [] });
+  if (outcome === "standalone") {
+    candidate.id = "00000000-0000-4000-8000-000000000003";
+    state.pairs = [...[1, 2].map(order => ({ ...candidate, id: `00000000-0000-4000-8000-00000000000${order}`,
+      peerId: crypto.randomUUID(), outgoing: [{ ...candidate.outgoing[0], id: crypto.randomUUID() }] })), upstream, candidate];
+    delete state.linkedForwarding;
+    vi.stubGlobal("Audio", RoomAudio);
+    vi.stubGlobal("document", { body: { append: vi.fn() }, createElement: (tag: string) => new RoomAudio(tag.toUpperCase()) });
+  }
+  RoomPeerConnection.instances = [];
+  vi.useFakeTimers();
+  try {
+    fixture.welcome();
+    expect(RoomPeerConnection.instances).toHaveLength(state.pairs.length);
+    const pc = RoomPeerConnection.instances[state.pairs.findIndex(pair => pair.id === upstream.id)];
+    pc.connected();
+    const video = remoteTrack("video"), stream = remoteStream("delayed-input", [video]);
+    let frames = 0;
+    pc.receivers = [{ track: video, getStats: async () => decodedReport(frames) } as RTCRtpReceiver];
+    socket.receive({ type: "signal", pairId: upstream.id, payload: { exchangeId: crypto.randomUUID(),
+      description: { type: "offer", sdp: stream.id }, tracks: [{ flowId: incomingId, streamId: stream.id }] } });
+    await vi.waitFor(() => expect(pc.remoteDescription?.sdp).toBe(stream.id));
+    pc.ontrack?.({ streams: [stream] });
+    expect(media.screenCopyStartupCost(candidate, candidate.outgoing[0])).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    const early = structuredClone(checked());
+    const refused = () => socket.sent.filter(command => command.type === "flow_state"
+      && command.flowId === candidate.outgoing[0].id && command.state === "capacity_unavailable");
+    const earlyRefusal = structuredClone(refused());
+    if (outcome === "cancelled") {
+      state.pairs = [upstream]; state.subscriptions = [publicationId];
+      state.linkedForwarding!.screen!.checking = null;
+      fixture.publish();
+    }
+    frames = 1;
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS * 2);
+    expect(socket.sent).toContainEqual(expect.objectContaining({ type: "flow_state", pairId: upstream.id, flowId: incomingId, state: "decoded" }));
+    const readyCost = media.screenCopyStartupCost(candidate, candidate.outgoing[0]);
+    expect(readyCost).toBeGreaterThan(0);
+    console.info("browser-cost-lifecycle", JSON.stringify({ outcome, early, earlyRefusal, afterDecode: checked(), readyCost }));
+    expect(early).toEqual([]);
+    expect(earlyRefusal).toEqual([]);
+    expect(checked()).toEqual(outcome === "ready" ? [expect.objectContaining({ checkId,
+      answer: { kind: "needs_reference", pairId: candidate.id, flowId: candidate.outgoing[0].id, costBps: readyCost } })] : []);
+    if (outcome === "standalone") expect(refused()).toHaveLength(1);
+  } finally { session.close(); vi.useRealTimers(); }
+});

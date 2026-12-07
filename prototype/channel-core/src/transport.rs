@@ -447,6 +447,10 @@ impl TransportBook {
         })
     }
 
+    pub(crate) fn pair_id(&self, sender: Uuid, receiver: Uuid) -> Option<Uuid> {
+        self.pairs.get(&pair(sender, receiver)).map(|pair| pair.id)
+    }
+
     pub fn flow(&self, id: Uuid, flow_id: Uuid) -> Option<Flow> {
         self.pairs.iter().find_map(|((first, second), pair)| {
             if pair.id != id {

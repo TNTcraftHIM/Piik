@@ -6,7 +6,7 @@ use crate::{
     hosted_room::{storage_error, HostedRoom, RoomStorageInUse},
     peer::{
         CaptureInput, CaptureLease, CaptureLifetime, CaptureScope, InputAuthority, NativeConnectionMetrics,
-        NativeEvent, NativePeers, PreparedExternal,
+        NativeEvent, NativePeers, PreparedExternal, ScreenAnswer, ScreenCheck,
     },
 };
 use anyhow::{anyhow, bail, Result};
@@ -17,7 +17,6 @@ use piik_channel_core::{
     conversation::{self, ConversationReply, ConversationPacket},
 };
 use piik_channel_core::{
-    forwarding::PendingScreenCopy,
     host::{NewRoom, RoomResult, RoomSummary},
     wire::{
         Command, Event, Kind, PublicationInput, ReplyResult, Room, RoomAccess, RoomDelivery, Snapshot,
@@ -325,7 +324,7 @@ pub struct RoomFile {
     pub bootstrap: bool,
 }
 
-type ScreenCopyReply = (PendingScreenCopy, oneshot::Receiver<Option<bool>>);
+type ScreenCopyReply = (ScreenCheck, oneshot::Receiver<ScreenAnswer>);
 
 struct Live {
     screen_copy: Option<ScreenCopyReply>,
@@ -1422,9 +1421,20 @@ impl Session {
                             } }
                             self.admit(None);
                         },
-                        (pending, fits) = next_screen_copy(screen_copy) => {
+                        (pending, answer) = next_screen_copy(screen_copy) => {
                             if let Some(live) = &mut self.live {
-                                if live.forwarding_budget.resolve_screen_copy(pending, fits == Some(true)) {
+                                let budget = &mut live.forwarding_budget;
+                                let resolved = match (pending, answer) {
+                                    (ScreenCheck::Candidate(check), ScreenAnswer::Measured(fits)) => budget.resolve_screen_copy(check, fits),
+                                    (ScreenCheck::Candidate(check), ScreenAnswer::NeedsReference(cost)) => budget.resolve_screen_copy_without_reference(check, Some(cost)),
+                                    (ScreenCheck::Candidate(check), ScreenAnswer::Unavailable) if check.check_id.is_none() => budget.resolve_screen_copy(check, false),
+                                    (ScreenCheck::Candidate(check), ScreenAnswer::Unavailable) => budget.resolve_screen_copy_without_reference(check, None),
+                                    (ScreenCheck::Reference(check), answer) => budget.resolve_screen_reference(check, match answer {
+                                        ScreenAnswer::Measured(fits) => Some(fits),
+                                        _ => None,
+                                    }),
+                                };
+                                if resolved {
                                     let snapshot = live.room.snapshot.borrow().clone();
                                     if let Some(state) = snapshot {
                                         live.apply_forwarding(state, self.forwarding_limit, &self.pending_captures, socket).await?;
@@ -3871,7 +3881,8 @@ impl Live {
             .user_id;
         let updates = self.forwarding_budget.capacity_updates(self.session, limit, &state);
         let commands = self.forwarding_budget.apply_app(limit, self.session, user_id, &mut state);
-        let wanted = self.forwarding_budget.pending_screen_copy();
+        let wanted = self.forwarding_budget.pending_screen_copy().map(ScreenCheck::Candidate)
+            .or_else(|| self.forwarding_budget.pending_screen_reference().map(ScreenCheck::Reference));
         let replace_check = self.screen_copy.as_ref().map(|(pending, _)| *pending) != wanted;
         if replace_check {
             self.screen_copy = None;
@@ -3957,11 +3968,11 @@ async fn carrier_drain_deadline(mut carrier_end: watch::Receiver<Option<Instant>
 
 async fn next_screen_copy(
     pending: Option<&mut Option<ScreenCopyReply>>,
-) -> (PendingScreenCopy, Option<bool>) {
+) -> (ScreenCheck, ScreenAnswer) {
     let Some(pending) = pending else { return std::future::pending().await };
     let Some((request, reply)) = pending.as_mut() else { return std::future::pending().await };
     let request = *request;
-    let fits = reply.await.ok().flatten();
+    let fits = reply.await.unwrap_or(ScreenAnswer::Unavailable);
     *pending = None;
     (request, fits)
 }

@@ -6024,12 +6024,12 @@ fn linked_runtimes_share_file_recipients_across_rooms_and_retry_after_release() 
     let mut state = net.state(page).clone();
     assert!(budget.apply(Some(0), user, &mut state).is_empty());
     assert!(retained(&state), "manual one covers both physical outputs to the linked receiver");
-    assert_eq!(state.linked_forwarding.as_ref().unwrap().recipient_owners.get(&recipient_y), Some(&recipient_x));
+    assert_eq!(state.recipient_owners.get(&recipient_y), Some(&recipient_x));
     command(&mut net, app, json!({"type":"set_app_forwarding_limit","limit":null}));
     let auto = net.state(page);
     let shared = auto.linked_forwarding.as_ref().unwrap();
     assert_eq!(shared.limit, None);
-    assert_eq!(shared.recipient_owners.get(&recipient_y), Some(&recipient_x));
+    assert_eq!(auto.recipient_owners.get(&recipient_y), Some(&recipient_x));
     command(&mut net, app, json!({"type":"set_app_forwarding_limit","limit":1}));
     command(&mut net, y, json!({"type":"set_helper","helperSessionId":null}));
     let granted = |net: &RoomNetwork, socket, peer| net.state(socket).linked_forwarding.as_ref()
@@ -6977,4 +6977,60 @@ fn offline_viewer_loses_revoked_private_screen_even_while_its_peer_witnesses_it(
         .publications
         .iter()
         .all(|p| p.id != screen));
+}
+
+#[test]
+fn standalone_forwarding_counts_and_retries_linked_recipients_across_rooms() {
+    use piik_channel_core::forwarding::ForwardingBudget;
+    let mut net = RoomNetwork::new();
+    let [author, relay, app, page] = [(); 4].map(|_| Uuid::new_v4());
+    let (source, _) = join(&mut net, author, None);
+    let (sender, _) = join(&mut net, relay, None);
+    let (web, credential) = join(&mut net, page, None);
+    let native = net.command(app, json!({"type":"join","name":"App","credential":credential,"appForwardingLimit":1}))
+        .events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, .. } => Some(session_id), _ => None,
+        }).unwrap();
+    for (left, right, left_id) in [(author,relay,source), (relay,app,sender), (relay,page,sender)] {
+        warm_pair(&mut net, left, right, left_id);
+    }
+    let mut budget = ForwardingBudget::default();
+    let user = net.state(relay).sessions.iter().find(|s| s.id == sender).unwrap().user_id;
+    let mut branches = Vec::new();
+    for (socket, peer) in [(app, native), (page, web)] {
+        let room = net.create(author, RoomAccess::Public, false);
+        browse(&mut net, relay, &room, true);
+        let (seq, file) = offer_file(&mut net, author, &room, "file");
+        command(&mut net, socket, json!({"type":"file_receive","roomId":room,"messageSeq":seq,"attachmentId":file.id,"enabled":true}));
+        assert_eq!(net.state(socket).files.iter().find(|p| p.attachment.id == file.id).unwrap().upstream, Some(sender));
+        branches.push((room, file.id, peer));
+        if socket == app {
+            assert!(budget.apply(Some(1), user, &mut net.state(relay).clone()).is_empty());
+        }
+    }
+    let mut raw = net.state(relay).clone();
+    assert!(raw.linked_forwarding.is_none());
+    let offered = |s: &piik_channel_core::wire::Snapshot| branches.iter().filter(|(_, id, peer)|
+        s.files.iter().any(|p| p.attachment.id == *id && p.downstream.contains(peer))).count();
+    assert_eq!(offered(&raw), 2);
+    let f = budget.apply(Some(1), user, &mut raw);
+    assert_eq!(offered(&raw), 1, "same account alone grants no quota sharing");
+    assert_eq!(f.len(), 1);
+    command(&mut net, relay, serde_json::to_value(&f[0]).unwrap());
+    assert_eq!(offered(&net.state(relay)), 1);
+    command(&mut net, page, json!({"type":"set_helper","helperSessionId":native}));
+    let wake = budget.apply(Some(1), user, &mut net.state(relay).clone());
+    assert_eq!(wake.len(), 1);
+    assert_eq!(serde_json::to_value(&wake[0]).unwrap(), json!({"type":"forwarding_available","roomId":branches[1].0,"kind":"file"}));
+    assert!(budget.apply(Some(1), user, &mut net.state(relay).clone()).is_empty());
+    command(&mut net, relay, serde_json::to_value(&wake[0]).unwrap());
+    let mut linked = net.state(relay).clone();
+    assert_eq!(linked.recipient_owners.get(&web), Some(&native));
+    assert_eq!(offered(&linked), 2);
+    assert!(budget.apply(Some(1), user, &mut linked).is_empty());
+    assert_eq!(offered(&linked), 2, "both physical grants to one approved recipient survive");
+    command(&mut net, page, json!({"type":"set_helper","helperSessionId":null}));
+    let mut split = net.state(relay).clone();
+    assert_eq!(budget.apply(Some(1), user, &mut split).len(), 1);
+    assert_eq!(offered(&split), 1);
 }

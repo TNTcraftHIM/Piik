@@ -45,16 +45,20 @@ the smallest one whose value a record can show.
    source capture, parent ingress, a shared access network or parent egress.
    They say whether a trial is worth its cost. The trial decides.
 5. **Auto estimates how many downstream peers the sender can serve.** The
-   room places real demand. The sending runtime admits it across its rooms,
+   room places real demand. The sending participant admits it across its rooms,
    reusing mature RTC bandwidth estimates, concurrent load and the cost of the
    requested outgoing copies. An active path's estimate is a usable approximate
    uplink reference; an exact device-wide prediction is not required. Each
    transport keeps control of its sending rate.
-   Auto initially admits two outgoing screen copies across that runtime's
-   rooms. With a further real request, it uses an active pair's estimate minus
+   Auto initially admits two outgoing screen copies across that participant's
+   rooms and approved linked runtimes. With a further real request, it uses an active pair's estimate minus
    that pair's actual sending rate to check whether the intended copy fits.
    Native asks its RTC controller to observe the demand; Browser reads its
-   controller's existing estimate. The room tries other eligible senders,
+   controller's existing estimate. Linked runtimes share one additional-copy
+   operation; if the sender lacks a reference, a linked member may provide its
+   current one against the actual sender's copy cost. An explicit shortfall
+   ends that attempt for the participant. The next copy waits for actual
+   reception of the granted one. The room tries other eligible senders,
    including its forwarding service, when one has no room. A watch with no
    eligible upstream waits and connects when capacity becomes available.
    Existing healthy copies are retained when an estimate falls. Explicit

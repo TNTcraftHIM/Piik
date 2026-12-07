@@ -876,6 +876,7 @@ export class ChannelMedia {
       [peer.transport, await sampleSenderRates(peer.transport.pc, senders(peer))] as const));
     const reports = new Map(await (signal ? waitForConnectionOperation(signal, sample) : sample()));
     if (this.senderRateSamples !== previous) return null;
+    if (reports.size && [...reports.values()].every(report => report === null)) return null;
 
     const next = new Map<ChannelTransport, SenderRateSample>();
     const rates: SenderRates = { paths: {}, outputs: {}, copyCosts: {}, sentOutputs: [] };
@@ -900,15 +901,26 @@ export class ChannelMedia {
     return settings && { ...settings, displaySource: publication.source?.kind === "screen" };
   }
 
+  private screenCopyInputPeer(flow: ChannelPair["outgoing"][number]): Peer | undefined {
+    if (!flow.inputFlowId) return;
+    return [...this.peerRuntimes()].find(peer => peer.plan.incoming.some(input =>
+      input.id === flow.inputFlowId && input.publicationId === flow.publicationId));
+  }
+
+  screenCopyInputPending(flow: ChannelPair["outgoing"][number]): boolean {
+    const source = this.screenCopyInputPeer(flow);
+    if (!source) return false;
+    const input = source.inputs.get(flow.inputFlowId!);
+    return !input || !input.ready && !input.failed;
+  }
+
   screenCopyStartupCost(pair: ChannelPair, flow: ChannelPair["outgoing"][number]): number | undefined {
     const publication = this.publications.find(value => value.id === flow.publicationId && value.kind === "screen");
     if (!publication || publication.paused || flow.presentation) return;
     const local = flow.inputFlowId === null ? this.local.get(flow.publicationId) : undefined;
     const profile = this.outgoingProfile(publication, local?.profile);
     if (!profile || local?.paused) return;
-    const input = flow.inputFlowId === null ? undefined : [...this.peerRuntimes()].find(peer =>
-      peer.plan.incoming.some(candidate => candidate.id === flow.inputFlowId && candidate.publicationId === flow.publicationId)
-    )?.inputs.get(flow.inputFlowId);
+    const input = this.screenCopyInputPeer(flow)?.inputs.get(flow.inputFlowId!);
     const stream = local?.stream ?? (input?.ready && !input.failed ? input.stream : undefined);
     return stream ? configuredScreenCopyCost(stream, profile, local?.profile?.maxAudioBitrate, pair.canReceiveVideoLayers) : undefined;
   }

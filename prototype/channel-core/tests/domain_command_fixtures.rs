@@ -165,6 +165,7 @@ fn domain_reads_each_known_command_kind() {
         }),
         Command::Signal { .. } => json!({"type":"signal","pairId":pair,"payload":{"resync":true}}),
         Command::LinkState { .. } => json!({"type":"link_state","pairId":pair,"state":"connected"}),
+        Command::ScreenCopyChecked { .. } => json!({"type":"screen_copy_checked","checkId":binding,"answer":{"kind":"candidate","flowId":resource,"pairId":pair,"fits":true}}),
         Command::FlowState { .. } => json!({
             "type":"flow_state","flowId":binding,"pairId":pair,"state":"forwardable",
         }),

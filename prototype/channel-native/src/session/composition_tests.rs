@@ -226,9 +226,9 @@ async fn changing_native_limit_rechecks_a_verified_holder_and_reports_one_refusa
         commands: mpsc::channel(1).1, ready: watch::channel(None).0, desktop: None,
     });
     raw.linked_forwarding = Some(piik_channel_core::wire::LinkedForwarding {
+        screen: None,
         app_session_id: core.session, limit: Some(1),
         admitted: [(piik_channel_core::forwarding::ForwardingKind::File, plan.downstream[0])].into(),
-        recipient_owners: Default::default(),
         wake: Default::default(),
     });
     native.forwarding_limit = Some(1);

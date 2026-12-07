@@ -455,6 +455,15 @@ pub fn attachment_limits() -> Result<String, JsValue> {
 #[derive(Default)]
 pub struct ForwardingBudget(piik_channel_core::forwarding::ForwardingBudget);
 
+fn screen_copy_cost(bits_per_second: f64) -> Result<u64, JsValue> {
+    // JSON and JavaScript must represent the offered integer exactly.
+    const JS_MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    if !(1.0..=JS_MAX_SAFE_INTEGER).contains(&bits_per_second) || bits_per_second.fract() != 0.0 {
+        return Err(error("invalid_screen_copy_cost"));
+    }
+    Ok(bits_per_second as u64)
+}
+
 #[wasm_bindgen]
 impl ForwardingBudget {
     #[wasm_bindgen(constructor)]
@@ -480,6 +489,20 @@ impl ForwardingBudget {
         let rates: piik_channel_core::forwarding::SenderRates = parse(rates)?;
         let reference_pair = Uuid::parse_str(reference_pair).map_err(|_| error("invalid_pair"))?;
         encode(&rates.screen_copy_fits(&parse(snapshot)?, parse(pending)?, reference_pair))
+    }
+
+    pub fn screen_reference_fits(&self, snapshot: &str, rates: &str, reference_pair: &str, cost_bps: f64) -> Result<String, JsValue> {
+        let rates: piik_channel_core::forwarding::SenderRates = parse(rates)?;
+        let pair = Uuid::parse_str(reference_pair).map_err(|_| error("invalid_pair"))?;
+        encode(&rates.screen_reference_fits(&parse(snapshot)?, pair, screen_copy_cost(cost_bps)?))
+    }
+
+    pub fn resolve_screen_copy_without_reference(&mut self, pending: &str, cost_bps: Option<f64>) -> Result<bool, JsValue> {
+        Ok(self.0.resolve_screen_copy_without_reference(parse(pending)?, cost_bps.map(screen_copy_cost).transpose()?))
+    }
+
+    pub fn resolve_screen_reference(&mut self, pending: &str, fits: Option<bool>) -> Result<bool, JsValue> {
+        Ok(self.0.resolve_screen_reference(parse(pending)?, fits))
     }
 
     pub fn resolve_screen_copy(&mut self, pending: &str, fits: bool) -> Result<bool, JsValue> {
@@ -512,6 +535,7 @@ impl ForwardingBudget {
             "commands": commands,
             "capacity": capacity,
             "pending": self.0.pending_screen_copy(),
+            "pendingReference": self.0.pending_screen_reference(),
         }))
     }
 }

@@ -12,7 +12,7 @@ use crate::{
 use anyhow::{anyhow, Context, Result};
 use futures_util::StreamExt;
 use piik_channel_core::file_room::FilePlan;
-use piik_channel_core::forwarding::{PathRate, PendingScreenCopy, SenderRates};
+use piik_channel_core::forwarding::{PathRate, PendingScreenCopy, PendingScreenReference, SenderRates};
 use piik_channel_core::supports_audio_send_bitrate;
 use piik_channel_core::wire::Snapshot;
 use piik_channel_core::wire::{
@@ -668,7 +668,7 @@ enum Input {
     Resync(Vec<(Uuid, Signal)>, oneshot::Sender<()>),
     Resumed(oneshot::Sender<()>),
     Captures(oneshot::Sender<Vec<Uuid>>),
-    ScreenCopy(Option<(PendingScreenCopy, oneshot::Sender<Option<bool>>)>),
+    ScreenCopy(Option<(ScreenCheck, oneshot::Sender<ScreenAnswer>)>),
     LocalDiagnostics(oneshot::Sender<Result<serde_json::Value>>),
     ConnectionMetrics(
         String,
@@ -929,9 +929,35 @@ impl Pair {
         Ok(())
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScreenCheck {
+    Candidate(PendingScreenCopy),
+    Reference(PendingScreenReference),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScreenAnswer {
+    Measured(bool),
+    NeedsReference(u64),
+    Unavailable,
+}
+
+impl ScreenCheck {
+    fn without_reference(self, snapshot: &Snapshot, rates: &SenderRates) -> ScreenAnswer {
+        let ScreenCheck::Candidate(candidate) = self else { return ScreenAnswer::Unavailable };
+        if candidate.check_id.is_none()
+            || candidate.previous_flow_id.is_some_and(|id| !rates.sent_outputs.contains(&id))
+        {
+            return ScreenAnswer::Unavailable;
+        }
+        rates.screen_copy_cost(snapshot, candidate.publication_id, candidate.pair_id)
+            .map_or(ScreenAnswer::Unavailable, ScreenAnswer::NeedsReference)
+    }
+}
+
 struct ScreenCopyCheck {
-    pending: PendingScreenCopy,
-    result: oneshot::Sender<Option<bool>>,
+    pending: ScreenCheck,
+    result: oneshot::Sender<ScreenAnswer>,
     reference: Option<ScreenCopyReference>,
 }
 
@@ -1454,8 +1480,8 @@ impl NativePeers {
     }
     pub(crate) async fn check_screen_copy(
         &self,
-        pending: Option<PendingScreenCopy>,
-    ) -> Result<Option<oneshot::Receiver<Option<bool>>>> {
+        pending: Option<ScreenCheck>,
+    ) -> Result<Option<oneshot::Receiver<ScreenAnswer>>> {
         let (done, reply) = oneshot::channel();
         self.input.send(Input::ScreenCopy(pending.map(|pending| (pending, done)))).await?;
         Ok(pending.map(|_| reply))
@@ -1586,63 +1612,90 @@ impl Driver {
         result
     }
 
-    async fn check_screen_copy(&mut self) -> Option<Option<bool>> {
+    async fn check_screen_copy(&mut self) -> Option<ScreenAnswer> {
         let check = self.screen_copy.as_ref()?;
         if check.result.is_closed() {
-            return Some(None);
+            return Some(ScreenAnswer::Unavailable);
         }
         let pending = check.pending;
         let Ok((rates, samples)) = self.sender_rates().await else {
-            return Some(None);
+            return Some(ScreenAnswer::Unavailable);
         };
-        let check = self.screen_copy.as_mut()?;
+        let check = self.screen_copy.as_ref()?;
+        let snapshot = self.snapshot.borrow();
+        let Some(snapshot) = snapshot.as_ref() else { return Some(ScreenAnswer::Unavailable) };
+        if let ScreenCheck::Candidate(candidate) = pending {
+            if !snapshot.pairs.iter().any(|pair| pair.id == candidate.pair_id
+                && pair.outgoing.iter().any(|flow| flow.id == candidate.flow_id
+                    && flow.publication_id == candidate.publication_id && !flow.presentation
+                    && !snapshot.linked_outputs.local_media.contains(&flow.id)))
+            {
+                return Some(ScreenAnswer::Unavailable);
+            }
+        }
         if let Some(reference) = &check.reference {
             let Some(pair) = self.pairs.get(&reference.pair)
                 .filter(|pair| pair.pc.instance == reference.instance) else {
-                return Some(None);
+                return Some(ScreenAnswer::Unavailable);
             };
             if !pair.plan.outgoing.iter().any(|flow| flow.id == reference.flow && flow.selected)
                 || !pair.outputs.get(&(reference.flow, MediaKind::Video))
                     .is_some_and(|output| output.id == reference.output)
             {
-                return Some(None);
+                return Some(ScreenAnswer::Unavailable);
             }
             let Some(sample) = samples.get(&reference.pair)
                 .filter(|sample| sample.path_since == reference.path_since) else {
-                return Some(None);
+                return Some(ScreenAnswer::Unavailable);
             };
             let window = sample.window?;
             if window.from < reference.started_at {
                 return None;
             }
             if !sample.observed_video.contains(&reference.output) {
-                return Some(None);
+                return Some(ScreenAnswer::Unavailable);
             }
-            let snapshot = self.snapshot.borrow();
-            let Some(snapshot) = snapshot.as_ref() else { return Some(None) };
-            if !snapshot.pairs.iter().any(|pair| pair.id == pending.pair_id
-                && pair.outgoing.iter().any(|flow| flow.id == pending.flow_id
-                    && flow.publication_id == pending.publication_id && !flow.presentation
-                    && !snapshot.linked_outputs.local_media.contains(&flow.id)))
-            {
-                return Some(None);
-            }
-            return Some(rates.screen_copy_fits(
-                snapshot, pending, reference.pair,
-            ));
+            let fits = match pending {
+                ScreenCheck::Candidate(candidate) => rates.screen_copy_fits(snapshot, candidate, reference.pair),
+                ScreenCheck::Reference(request) => rates.screen_reference_fits(snapshot, reference.pair, request.cost_bps),
+            };
+            return Some(fits.map_or(ScreenAnswer::Unavailable, ScreenAnswer::Measured));
         }
-        let snapshot = self.snapshot.borrow();
-        let Some(snapshot) = snapshot.as_ref() else { return Some(None) };
-        let reference = self.screen_copy_reference(snapshot, pending.publication_id, &rates, &samples);
-        let unavailable = reference.is_none();
-        self.screen_copy.as_mut()?.reference = reference;
-        unavailable.then_some(None)
+        if let Some(reference) = self.screen_copy_reference(snapshot, pending, &rates, &samples) {
+            self.screen_copy.as_mut()?.reference = Some(reference);
+            return None;
+        }
+        let answer = pending.without_reference(snapshot, &rates);
+        if let ScreenCheck::Candidate(candidate) = pending {
+            if answer == ScreenAnswer::Unavailable
+                && candidate.previous_flow_id.is_none_or(|id| rates.sent_outputs.contains(&id))
+                && rates.screen_copy_cost(snapshot, candidate.publication_id, candidate.pair_id).is_none()
+                && snapshot.publications.iter().any(|p| p.id == candidate.publication_id && p.kind == Kind::Screen && !p.paused)
+            {
+                let input = snapshot.pairs.iter().find(|pair| pair.id == candidate.pair_id)
+                    .and_then(|pair| pair.outgoing.iter().find(|flow| flow.id == candidate.flow_id))
+                    .and_then(|flow| flow.input_flow_id);
+                if let Some(input) = input {
+                    // The relay plan can precede its first incoming picture. Its owner
+                    // will retire the grant if the input fails or is withdrawn.
+                    if self.pairs.values().any(|pair| {
+                        let state = pair.state.load(Ordering::Acquire);
+                        (state == PeerState::New as u8 || state == PeerState::Connected as u8)
+                            && pair.plan.incoming.iter().any(|flow| flow.id == input
+                                && flow.publication_id == candidate.publication_id && flow.selected && !flow.presentation)
+                    }) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(answer)
     }
 
     fn screen_copy_reference(
         &self,
         snapshot: &Snapshot,
-        publication: Uuid,
+        request: ScreenCheck,
         rates: &SenderRates,
         samples: &HashMap<Uuid, metrics::TransportSendRates>,
     ) -> Option<ScreenCopyReference> {
@@ -1651,7 +1704,10 @@ impl Driver {
                 let sample = samples.get(&id)?;
                 let sent = sample.path.sent_bps?;
                 sample.path.available_bps?;
-                let extra_bps = rates.screen_copy_cost(snapshot, publication, id)?;
+                let (publication, extra_bps) = match request {
+                    ScreenCheck::Candidate(candidate) => (Some(candidate.publication_id), rates.screen_copy_cost(snapshot, candidate.publication_id, id)?),
+                    ScreenCheck::Reference(reference) => (None, reference.cost_bps),
+                };
                 let (preferred, bps, flow, output) = pair.plan.outgoing.iter()
                     .filter(|flow| flow.selected && !flow.presentation
                         && !snapshot.linked_outputs.local_media.contains(&flow.id))
@@ -1659,7 +1715,7 @@ impl Driver {
                         let bps = rates.outputs.get(&flow.id).copied().unwrap_or(0);
                         let output = pair.outputs.get(&(flow.id, MediaKind::Video))?.id;
                         sample.observed_video.contains(&output)
-                            .then_some((flow.publication_id == publication, bps, flow.id, output))
+                            .then_some((Some(flow.publication_id) == publication, bps, flow.id, output))
                     })
                     .max()?;
                 Some(((preferred, bps, sent, id), ScreenCopyReference {

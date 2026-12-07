@@ -94,7 +94,7 @@ export const ko = {
   "room.relay.linked": "이 웹페이지와 앱",
   "room.relay.webpage": "이 웹페이지",
   "channel.forwarding.title": "다른 참가자를 위한 중계",
-  "channel.forwarding.note": "받는 전송 대상은 모든 방을 통틀어 한 번만 셉니다. 화면, 음성, 파일에는 각각 별도의 한도가 적용됩니다. 0을 입력하면 중계가 꺼집니다.",
+  "channel.forwarding.note": "같은 수신 대상은 모든 방을 통틀어 한 번만 세며, 서로 연결된 웹페이지와 앱도 한 대상으로 셉니다. 화면, 음성, 파일에는 각각 별도의 한도가 적용됩니다. 0을 입력하면 중계가 꺼집니다.",
   "channel.forwarding.auto": "자동",
   "channel.forwarding.restoreAuto": "자동으로 되돌리기",
   "room.relay.appUnavailable": "App 중계 설정을 불러올 수 없어요.",

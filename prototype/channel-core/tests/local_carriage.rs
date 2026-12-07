@@ -42,14 +42,27 @@ struct Net {
     direct: bool,
     reverse: bool,
     mixed: bool,
+    linked_auto: bool,
     observed: BTreeSet<(usize, usize)>,
 }
 impl Net {
     fn new() -> Self {
+        Self::with_linked_auto(false)
+    }
+
+    fn with_linked_auto(linked_auto: bool) -> Self {
         let mut net = RoomNetwork::new();
         let sockets = [(); N].map(|_| Uuid::new_v4());
         let (a, ca) = join(&mut net, sockets[0], None, false);
-        let (na, _) = join(&mut net, sockets[1], Some(&ca), false);
+        let na = if linked_auto {
+            net.command(sockets[1], json!({"type":"join","name":"App","credential":ca,"appForwardingLimit":null}))
+                .events.into_iter().find_map(|(_, e)| match e {
+                    Event::Welcome { session_id, .. } => Some(session_id),
+                    _ => None,
+                }).unwrap()
+        } else {
+            join(&mut net, sockets[1], Some(&ca), false).0
+        };
         let (b, cb) = join(&mut net, sockets[3], None, false);
         let (nb, _) = join(&mut net, sockets[2], Some(&cb), false);
         let (s, _) = join(&mut net, sockets[4], None, true);
@@ -74,6 +87,7 @@ impl Net {
             direct: false,
             reverse: false,
             mixed: false,
+            linked_auto,
             observed: BTreeSet::new(),
         }
     }
@@ -106,7 +120,9 @@ impl Net {
             let b = self.sessions.iter().position(|s| *s == peer).unwrap();
             let edge = (a.min(b), a.max(b));
             self.observed.insert(edge);
-            if (if self.reverse {
+            if (if self.linked_auto {
+                [(0,1), (0,3), (0,5), (1,6), (1,7)].contains(&edge)
+            } else if self.reverse {
                 [(0, 1), (0, 4), (2, 4), (2, 3)].contains(&edge)
             } else if self.mixed {
                 [(0, 1), (1, 2), (2, 3), (2, 5), (2, 6), (1, 7)].contains(&edge)
@@ -699,4 +715,183 @@ fn domain_service_withdrawal_retires_local_tail_before_the_writer_responds() {
         n.settle_activity(kind,id);
         assert!(!n.activity_edges(kind,id).iter().any(|(_,receiver)|*receiver==3));
     }
+}
+
+#[test]
+fn proposed_browser_and_app_screen_copies_share_actual_startup_and_writer_refusal() {
+    let mut n = Net::with_linked_auto(true);
+    let screen = n.screen(0);
+    for viewer in [5, 6, 7] {
+        n.receive("browser-screen", screen, viewer);
+    }
+    n.settle();
+    let raw = n.activity_edges("screen", screen);
+    assert_eq!(raw, [(0,1), (0,3), (0,5), (1,6), (1,7)]);
+
+    let state = |n: &Net, endpoint: usize| n.net.state(n.sockets[endpoint]).clone();
+    let user = state(&n, 0).sessions.iter().find(|session| session.id == n.sessions[0]).unwrap().user_id;
+    let mut page = ForwardingBudget::default();
+    let mut app = ForwardingBudget::default();
+    let (mut browser_state, mut native_state) = (state(&n, 0), state(&n, 1));
+    assert!(page.apply(None, user, &mut browser_state).is_empty());
+    assert!(app.apply(None, user, &mut native_state).is_empty());
+    assert_eq!([&browser_state, &native_state].into_iter().map(|snapshot| {
+        snapshot.pairs.iter().flat_map(|pair| &pair.outgoing).filter(|flow| {
+            flow.publication_id == screen && !snapshot.linked_outputs.local_media.contains(&flow.id)
+        }).count()
+    }).sum::<usize>(), 2);
+    let (endpoint, runtime, pending) = if let Some(check) = page.pending_screen_copy() {
+        assert!(app.pending_screen_copy().is_none());
+        (0, &mut page, check)
+    } else {
+        let check = app.pending_screen_copy().expect("one exact sender owns the extra check");
+        (1, &mut app, check)
+    };
+    let target = state(&n, endpoint).pairs.iter().find(|p| p.id == pending.pair_id).unwrap().peer_id;
+    assert!(runtime.resolve_screen_copy(pending, false));
+    let refusal = runtime.apply(None, user, &mut state(&n, endpoint));
+    assert_eq!(refusal.len(), 1);
+    assert!(matches!(refusal[0], piik_channel_core::wire::Command::ScreenCopyChecked { answer: piik_channel_core::wire::ScreenCopyAnswer::Candidate { fits: false, .. }, .. }));
+    command(&mut n.net, n.sockets[endpoint], serde_json::to_value(&refusal[0]).unwrap());
+    assert!(!n.activity_edges("screen", screen).iter().any(|(sender, receiver)| {
+        *sender == endpoint && n.sessions[*receiver] == target
+    }), "the writer retires that exact branch");
+    command(&mut n.net, n.sockets[0], json!({"type":"set_helper","helperSessionId":null}));
+    assert!(state(&n, 0).linked_forwarding.is_none());
+    let old_answer = json!({"type":"screen_copy_checked","checkId":pending.check_id,
+        "answer":{"kind":"candidate","pairId":pending.pair_id,"flowId":pending.flow_id,"fits":true}});
+    command(&mut n.net, n.sockets[endpoint], old_answer);
+}
+
+
+#[test]
+fn linked_screen_reference_is_answered_by_the_measured_browser_for_the_native_copy() {
+    use piik_channel_core::wire::{Command, ScreenCopyAnswer};
+    let mut n = Net::with_linked_auto(true);
+    let screen = n.screen(0);
+    n.receive("browser-screen", screen, 5);
+    n.prove_screen(screen);
+    let raw = |n: &Net, i: usize| n.net.state(n.sockets[i]).clone();
+    let user = raw(&n, 0).sessions.iter().find(|s| s.id == n.sessions[0]).unwrap().user_id;
+    let mut page = ForwardingBudget::default();
+    let mut app = ForwardingBudget::default();
+    assert_eq!(n.activity_edges("screen", screen), [(0,3), (0,5)]);
+    assert!(page.apply(None, user, &mut raw(&n, 0)).is_empty());
+
+    n.receive("browser-screen", screen, 6);
+    n.settle();
+    let input = raw(&n, 1).pairs.iter().find_map(|p| {
+        p.incoming.iter().find(|f| f.publication_id == screen).map(|f| (p.id, f.id))
+    }).unwrap();
+    command(&mut n.net, n.sockets[1], json!({"type":"flow_state","pairId":input.0,"flowId":input.1,"state":"forwardable"}));
+    n.settle();
+    assert!(n.activity_edges("screen", screen).contains(&(1, 6)));
+    assert!(app.apply(None, user, &mut raw(&n, 1)).is_empty());
+    let pending = app.pending_screen_copy().expect("actual Native candidate first");
+    assert!(app.resolve_screen_copy_without_reference(pending, Some(50_000)));
+    let commands = app.apply(None, user, &mut raw(&n, 1));
+    assert!(matches!(commands.as_slice(), [Command::ScreenCopyChecked { answer: ScreenCopyAnswer::NeedsReference { .. }, .. }]));
+    command(&mut n.net, n.sockets[1], serde_json::to_value(&commands[0]).unwrap());
+
+    assert!(page.apply(None, user, &mut raw(&n, 0)).is_empty());
+    let reference = page.pending_screen_reference().expect("same operation uses proven browser");
+    assert_eq!(Some(reference.check_id), pending.check_id);
+    assert_eq!(reference.cost_bps, 50_000);
+    assert!(page.resolve_screen_reference(reference, Some(true)));
+    let commands = page.apply(None, user, &mut raw(&n, 0));
+    assert!(matches!(commands.as_slice(), [Command::ScreenCopyChecked { answer: ScreenCopyAnswer::Reference { fits: Some(true) }, .. }]));
+    command(&mut n.net, n.sockets[0], serde_json::to_value(&commands[0]).unwrap());
+    let mut granted = raw(&n, 1);
+    assert!(app.apply(None, user, &mut granted).is_empty());
+    assert!(granted.pairs.iter().flat_map(|pair| &pair.outgoing).any(|flow| flow.id == pending.flow_id));
+    assert!(n.activity_edges("screen", screen).iter().any(|&(sender, receiver)| sender == 1 && receiver == 6));
+}
+
+
+#[test]
+fn measured_group_refusal_retries_through_domain_route_wake_after_older_host_output() {
+    use piik_channel_core::{Effects, host::HostAction, wire::{Command, Request, ScreenCopyAnswer}};
+    let mut n = Net::with_linked_auto(true);
+    let screen = n.screen(0);
+    n.receive("browser-screen", screen, 5);
+    n.prove_screen(screen);
+    let healthy = n.net.state(n.sockets[0]).pairs.iter().flat_map(|p| p.outgoing.iter())
+        .filter(|f| f.publication_id == screen).map(|f| f.id).collect::<BTreeSet<_>>();
+    assert_eq!(healthy.len(), 2);
+    n.receive("browser-screen", screen, 6);
+    n.settle();
+    let raw = |n: &Net| n.net.state(n.sockets[1]).clone();
+    let input = raw(&n).pairs.iter().find_map(|p| p.incoming.iter()
+        .find(|f| f.publication_id == screen).map(|f| (p.id, f.id))).unwrap();
+    command(&mut n.net, n.sockets[1], json!({"type":"flow_state","pairId":input.0,"flowId":input.1,"state":"forwardable"}));
+    let user = raw(&n).sessions.iter().find(|s|s.id==n.sessions[1]).unwrap().user_id;
+    let mut budget = ForwardingBudget::default();
+    budget.apply(None, user, &mut raw(&n));
+    let rejected = budget.pending_screen_copy().expect("Native owns the extra request");
+    let reject = Command::ScreenCopyChecked { check_id: rejected.check_id.unwrap(), answer: ScreenCopyAnswer::Candidate {
+        pair_id: rejected.pair_id, flow_id: rejected.flow_id, fits: false,
+    }};
+    let parse = |value:Value| Request::parse(&value.to_string()).unwrap();
+    let effects = n.net.authority.handle(n.sockets[1], parse(serde_json::to_value(reject).unwrap()), 100);
+    let mut rest=Effects::default();let mut reject_input=None;
+    for (socket,event) in effects.events { match event {
+        Event::HostInput { room_id, input } if room_id==n.room => {
+            assert!(matches!(input.action,HostAction::FlowState{state:piik_channel_core::wire::FlowState::CapacityUnavailable,..}));
+            reject_input=Some((socket,input));
+        }
+        other=>rest.events.push((socket,other)),
+    }}
+    n.net.deliver(rest);
+    let (writer,input)=reject_input.expect("Domain refusal reaches the real room writer");
+    let refused=n.net.host_turn(&n.room,input);
+    let retry_at=refused.projection.next_route_deadline.expect("writer retains its ordinary repair deadline");
+    n.net.command_at(writer,json!({"type":"host_output","roomId":n.room,"output":refused}),100);
+    assert!(raw(&n).linked_forwarding.as_ref().unwrap().screen.as_ref().unwrap().checking.is_none());
+    assert!(!n.activity_edges("screen",screen).contains(&(1,6)));
+
+    // Generate a genuine earlier writer turn, but hold its output until after
+    // Domain has issued the due RouteWake and raised the projection floor.
+    let older=n.net.authority.handle(n.sockets[0],parse(json!({"type":"browse","roomId":n.room,"active":false,"requestId":"older-host-turn"})),retry_at-1);
+    let mut rest=Effects::default();let mut old_input=None;
+    for (socket,event) in older.events { match event {
+        Event::HostInput{room_id,input} if room_id==n.room=>old_input=Some((socket,input)),
+        other=>rest.events.push((socket,other)),
+    }}
+    n.net.deliver(rest);
+    let (older_writer,input)=old_input.expect("older command has a real writer turn");
+    let older_output=n.net.host_turn(&n.room,input);
+    let due=n.net.authority.expire(retry_at);
+    let mut rest=Effects::default();let mut wake=None;
+    for (socket,event) in due.events { match event {
+        Event::HostInput{room_id,input} if room_id==n.room && matches!(input.action,HostAction::RouteWake)=>wake=Some((socket,input)),
+        other=>rest.events.push((socket,other)),
+    }}
+    n.net.deliver(rest);
+    let (wake_writer,wake_input)=wake.expect("the existing Domain expiry emits RouteWake");
+    assert!(older_output.revision < wake_input.revision);
+    let old=n.net.command_at(older_writer,json!({"type":"host_output","roomId":n.room,"output":older_output}),retry_at);
+    let older_done = |event: &Event| matches!(event,Event::Reply{request_id,result:ReplyResult::Done,..}
+        if request_id=="older-host-turn");
+    assert!(!old.events.iter().any(|(_,event)| older_done(event)),
+        "success waits for a covering projection");
+    assert!(raw(&n).linked_forwarding.as_ref().unwrap().screen.as_ref().unwrap().checking.is_none(),
+        "old HostOutput cannot spend cleared refusal before the current route wake returns");
+    let current=n.net.host_turn(&n.room,wake_input);
+    let covered = n.net.command_at(wake_writer,json!({"type":"host_output","roomId":n.room,"output":current}),retry_at);
+    assert!(covered.events.iter().any(|(_,event)| older_done(event)),
+        "covering writer output settles the older successful command");
+    budget.apply(None,user,&mut raw(&n));
+    let fresh=budget.pending_screen_copy().expect("the same still-wanted receiver can be measured after room retry");
+    assert_ne!(fresh.check_id,rejected.check_id);
+    let old_answer=Command::ScreenCopyChecked{check_id:rejected.check_id.unwrap(),answer:ScreenCopyAnswer::Candidate{
+        pair_id:rejected.pair_id,flow_id:rejected.flow_id,fits:true}};
+    n.net.command_at(n.sockets[1],serde_json::to_value(old_answer).unwrap(),retry_at);
+    assert!(!raw(&n).linked_forwarding.as_ref().unwrap().screen.as_ref().unwrap().granted.contains(&fresh.flow_id));
+    let now_fits=Command::ScreenCopyChecked{check_id:fresh.check_id.unwrap(),answer:ScreenCopyAnswer::Candidate{
+        pair_id:fresh.pair_id,flow_id:fresh.flow_id,fits:true}};
+    n.net.command_at(n.sockets[1],serde_json::to_value(now_fits).unwrap(),retry_at);
+    let mut accepted=raw(&n);budget.apply(None,user,&mut accepted);
+    assert!(accepted.pairs.iter().flat_map(|p|&p.outgoing).any(|f|f.id==fresh.flow_id));
+    let kept=n.net.state(n.sockets[0]).pairs.iter().flat_map(|p|p.outgoing.iter()).map(|f|f.id).collect::<BTreeSet<_>>();
+    assert!(healthy.is_subset(&kept),"capacity retry preserves both proven startup outputs");
 }

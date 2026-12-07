@@ -43,6 +43,12 @@ impl SenderRates {
         if snapshot.linked_outputs.local_media.contains(&pending.flow_id) {
             return None;
         }
+        let cost = self.screen_copy_cost(snapshot, pending.publication_id, reference_pair)?;
+        self.screen_reference_fits(snapshot, reference_pair, cost)
+    }
+
+    /// Compare an already priced copy with this runtime's active reference.
+    pub fn screen_reference_fits(&self, snapshot: &Snapshot, reference_pair: Uuid, cost_bps: u64) -> Option<bool> {
         let path = self.paths.get(&reference_pair)?;
         let sent = path.sent_bps?;
         if sent == 0
@@ -59,8 +65,7 @@ impl SenderRates {
             return None;
         }
         let remaining = path.available_bps?.saturating_sub(sent);
-        let cost = self.screen_copy_cost(snapshot, pending.publication_id, reference_pair)?;
-        Some(remaining >= cost)
+        Some(remaining >= cost_bps)
     }
 
     /// Price the requested screen from evidence associated with that publication.
@@ -178,6 +183,7 @@ mod tests {
             flow_id: id(22),
             publication_id: id(10),
             previous_flow_id: None,
+            check_id: None,
         }
     }
 

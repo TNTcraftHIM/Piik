@@ -95,6 +95,12 @@ interface PendingScreenCopy {
   flowId: string;
   publicationId: string;
   previousFlowId?: string | null;
+  checkId?: string;
+}
+
+interface PendingScreenReference {
+  checkId: string;
+  costBps: number;
 }
 
 function fullHistoryCommand(roomId: string, before?: number): Extract<ChannelCommand, { type: "history" }> {
@@ -235,7 +241,7 @@ export class ChannelSession {
   private readonly readMarkers = new RoomReadMarkers();
   private socket: WebSocket | null = null;
   private forwardingBudget: ReturnType<ChannelConversation["forwardingBudget"]>;
-  private screenCopyRead?: { pending: PendingScreenCopy; controller: AbortController };
+  private screenCopyRead?: { pending: PendingScreenCopy | PendingScreenReference; controller: AbortController };
   private roomSnapshot: ChannelSnapshot | undefined;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private closed = true;
@@ -332,7 +338,16 @@ export class ChannelSession {
     changed: inputChannels => this.patch({ inputChannels }),
   });
   private offlineCandidates: Extract<ChannelCommand, { type: "signal" }>[] = [];
-  private media = new ChannelMedia(command => this.send(command), (streams, screenInputs) => {
+  private media = new ChannelMedia(command => {
+    this.send(command);
+    if (command.type === "flow_state" && (command.state === "decoded" || command.state === "forwardable")) queueMicrotask(() => {
+      const { sessionId, self, connection } = this.view, state = this.roomSnapshot;
+      if (this.closed || !sessionId || !self || !state || connection !== "connected") return;
+      if (state.pairs.some(pair => pair.outgoing.some(flow => flow.inputFlowId === command.flowId))) {
+        this.applyForwarding(sessionId, state, self.id);
+      }
+    });
+  }, (streams, screenInputs) => {
     for (const id of streams.keys()) {
       const watch = this.watching.get(id);
       if (watch) delete watch.playbackError;
@@ -984,7 +999,8 @@ export class ChannelSession {
         commands: ChannelCommand[];
         capacity: (ChannelCommand & { requestId: string })[];
         pending?: PendingScreenCopy | null;
-      } : { snapshot: state, commands: [], capacity: [], pending: null };
+        pendingReference?: PendingScreenReference | null;
+      } : { snapshot: state, commands: [], capacity: [], pending: null, pendingReference: null };
     const { pairs, files, watchBytes } = result.snapshot;
     this.delivery.update(sessionId, watchBytes, pairs);
     this.media.update(sessionId, { ...state, pairs });
@@ -992,7 +1008,7 @@ export class ChannelSession {
     else this.attachments.reset();
     for (const update of result.capacity) this.write(update);
     for (const command of result.commands) this.send(command);
-    this.observeScreenCopy(sessionId, result.pending);
+    this.observeScreenCopy(sessionId, result.pending, result.pendingReference);
     this.restoreNativePreviews();
   }
 
@@ -1001,10 +1017,14 @@ export class ChannelSession {
     this.screenCopyRead = undefined;
   }
 
-  private observeScreenCopy(sessionId: string, pending?: PendingScreenCopy | null): void {
+  private observeScreenCopy(sessionId: string, copy?: PendingScreenCopy | null, reference?: PendingScreenReference | null): void {
+    const pending = copy ?? reference;
     const active = this.screenCopyRead?.pending;
-    if (pending && active?.flowId === pending.flowId && active.pairId === pending.pairId
-      && active.previousFlowId === pending.previousFlowId) return;
+    if (pending && active) {
+      if ("pairId" in pending && "pairId" in active && active.flowId === pending.flowId && active.pairId === pending.pairId
+        && active.previousFlowId === pending.previousFlowId && active.checkId === pending.checkId) return;
+      if ("costBps" in pending && "costBps" in active && active.checkId === pending.checkId && active.costBps === pending.costBps) return;
+    }
     this.cancelScreenCopyRead();
     const budget = this.forwardingBudget;
     if (!pending || !budget || this.view.connection !== "connected") return;
@@ -1013,7 +1033,7 @@ export class ChannelSession {
     const signal = controller.signal;
     const localOutputs = new Set(this.roomSnapshot?.linkedOutputs?.localMedia);
     const read = async (): Promise<SenderRates | null> => {
-      await this.media.senderRates(localOutputs, signal);
+      if (await this.media.senderRates(localOutputs, signal) === null) return null;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await waitForConnectionOperation(signal, () => new Promise<void>(resolve => {
@@ -1027,24 +1047,40 @@ export class ChannelSession {
       if (signal.aborted || this.forwardingBudget !== budget || this.view.sessionId !== sessionId
         || this.view.connection !== "connected" || !state || !userId) return;
       this.screenCopyRead = undefined;
-      const target = state.pairs.find(pair => pair.id === pending.pairId);
-      const request = target?.outgoing.find(flow => flow.id === pending.flowId && flow.publicationId === pending.publicationId);
-      if (!target || !request) return;
       const activePairs = rates ? state.pairs.filter(pair => {
         const path = rates.paths[pair.id];
         return path?.availableBps !== undefined && path.sentBps !== undefined
           && (path.sentBps > 0 || pair.outgoing.some(flow => rates.sentOutputs.includes(flow.id)));
       }) : [];
+      if ("costBps" in pending) {
+        const reference = activePairs[0];
+        const fits = reference && rates
+          ? JSON.parse(budget.screen_reference_fits(JSON.stringify(state), JSON.stringify(rates), reference.id, pending.costBps)) as boolean | null
+          : null;
+        if (budget.resolve_screen_reference(JSON.stringify(pending), fits ?? undefined)) this.applyForwarding(sessionId, state, userId);
+        return;
+      }
+      const target = state.pairs.find(pair => pair.id === pending.pairId);
+      const request = target?.outgoing.find(flow => flow.id === pending.flowId && flow.publicationId === pending.publicationId);
+      if (!target || !request) return;
       const reference = activePairs.find(pair => pair.outgoing.some(flow => flow.publicationId === pending.publicationId
         && (rates?.outputs[flow.id] ?? 0) > 0)) ?? activePairs[0];
-      if (reference && rates && !state.pairs.some(pair => rates.paths[pair.id] && pair.outgoing.some(flow =>
-        flow.publicationId === pending.publicationId && !flow.presentation && (rates.outputs[flow.id] ?? 0) > 0))) {
-        const cost = this.media.screenCopyStartupCost(target, request);
-        if (cost !== undefined) rates.copyCosts[pending.publicationId] = cost;
+      const measuredCost = rates && state.pairs.some(pair => rates.paths[pair.id] && pair.outgoing.some(flow =>
+        flow.publicationId === pending.publicationId && !flow.presentation && (rates.outputs[flow.id] ?? 0) > 0));
+      const cost = rates && (!reference || !measuredCost) ? this.media.screenCopyStartupCost(target, request) : undefined;
+      if (rates && !measuredCost && cost === undefined && this.media.screenCopyInputPending(request)) return;
+      if (!reference && pending.checkId) {
+        if (budget.resolve_screen_copy_without_reference(JSON.stringify(pending), cost)) this.applyForwarding(sessionId, state, userId);
+        return;
       }
+      if (reference && rates && !measuredCost && cost !== undefined) rates.copyCosts[pending.publicationId] = cost;
       const fits = reference && rates
-        && budget.screen_copy_fits(JSON.stringify(state), JSON.stringify(rates), JSON.stringify(pending), reference.id) === "true";
-      if (budget.resolve_screen_copy(JSON.stringify(pending), !!fits)) this.applyForwarding(sessionId, state, userId);
+        ? JSON.parse(budget.screen_copy_fits(JSON.stringify(state), JSON.stringify(rates), JSON.stringify(pending), reference.id)) as boolean | null
+        : null;
+      const resolved = fits === null && pending.checkId
+        ? budget.resolve_screen_copy_without_reference(JSON.stringify(pending))
+        : budget.resolve_screen_copy(JSON.stringify(pending), fits === true);
+      if (resolved) this.applyForwarding(sessionId, state, userId);
     });
   }
 
