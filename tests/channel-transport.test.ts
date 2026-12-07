@@ -384,7 +384,7 @@ test("a pool that may encode for a candidate is given the trial's ceiling, and t
   const create = vi.fn((_source: MediaStreamTrack, sender: RTCRtpSender, _pc: RTCPeerConnection, profile: VideoSenderProfile) => {
     asked.set(sender, [profile.maxBitrate]);
     return { changeCodec: apply => apply(), updateProfile: async next => { asked.get(sender)!.push(next.maxBitrate); }, carrierScale: () => undefined,
-      setPaused() {}, metrics: value => value, limited: () => undefined, dispose() {} } satisfies BrowserPooledSender;
+      encoderReport: () => undefined, setPaused() {}, metrics: value => value, limited: () => undefined, dispose() {} } satisfies BrowserPooledSender;
   });
   const { add, send, transport, publish, offer, answer } = sharedScreen(undefined, { create, dispose() {} } as unknown as BrowserEncodingPool);
   try {
@@ -418,7 +418,7 @@ test("an explicit edit of a screen's settings withdraws the better picture on tr
     const finish = (error?: Error) => { const done = change; change = undefined; if (error) done?.reject(error); else done?.resolve(); };
     const asked = [profile.maxBitrate];
     members.set(sender, { asked, accept: () => finish() });
-    return { changeCodec: apply => apply(), carrierScale: () => undefined, setPaused() {}, metrics: value => value, limited: () => undefined,
+    return { changeCodec: apply => apply(), carrierScale: () => undefined, encoderReport: () => undefined, setPaused() {}, metrics: value => value, limited: () => undefined,
       updateProfile(next) {
         if (retired) return Promise.reject(new DOMException("retired", "AbortError"));
         if (videoQualitySettingsEqual(current, next)) return change?.promise ?? Promise.resolve();
@@ -456,6 +456,95 @@ test("an explicit edit of a screen's settings withdraws the better picture on tr
     expect(members.get(floor.sender)!.asked).toEqual([4_000_000, 800_000]);
     await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
     expect(add.mock.calls[3][1].sendEncodings![0].maxBitrate).toBe(200_000);
+  } finally { transport.close(); }
+});
+
+// The viewer's proof says it can show a better picture. Whether this side can go on encoding it shows afterwards,
+// in the sender's own report: the SDK reduces a picture for load and restores it when the load has gone.
+test.each([
+  ["through the whole run returns to the floor's family in place, and the next family is offered", true, h264],
+  ["through the whole run returns to the floor's other family where its section negotiated only that", true, vp8],
+  ["and then restored by the SDK stays where it is", false, h265],
+] as const)("a better picture held down for its encoder's load %s", async (_, unbroken, ends) => {
+  vi.useFakeTimers();
+  const { add, send, transport, answer, offered, picture, candidate } = await offeredPicture([vp8, h264, h265, av1]);
+  // The encoder's report: the reason it gives now, and the seconds it has spent under each since it began.
+  let reason: "cpu" | "none" = "cpu", read = Date.now();
+  const spent = { none: 0, bandwidth: 0, cpu: 0, other: 0 };
+  candidate.sender.getStats = async () => {
+    spent[reason] += (Date.now() - read) / 1000;
+    read = Date.now();
+    return new Map([["picture", { id: "picture", type: "outbound-rtp", kind: "video", timestamp: read,
+      qualityLimitationReason: reason, qualityLimitationDurations: { ...spent } }]]);
+  };
+  const family = () => candidate.sender.getParameters().encodings[0].codec;
+  try {
+    answer(offered, { ...picture, state: "accepted" });
+    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    const sent = send.mock.calls.length;
+    transport.signal({ picture: { ...picture, state: "presented" } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    answer(send.mock.lastCall![0]);
+    expect(family()).toEqual(h265);
+    if (ends === vp8) knows(vp8, h265, av1);
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    if (!unbroken) {
+      reason = "none";
+      await vi.advanceTimersByTimeAsync(2_000);
+      reason = "cpu";
+    }
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(family()).toEqual(h265);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(family()).toEqual(ends);
+    // The floor's family is one the sender negotiated beside the better picture, so the section stays.
+    expect(candidate.stop).not.toHaveBeenCalled();
+    if (ends === h264) {
+      await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
+      expect(add.mock.calls[3][1].sendEncodings![0]).toMatchObject({ codec: av1 });
+    } else expect(add).toHaveBeenCalledTimes(3);
+  } finally { transport.close(); }
+});
+
+// A sender the pool encodes for sends a producer's frames, so the load is the producer's and its report is the one read.
+// Where no producer vouches for the member the sender's own report is the carrier's, and another producer's run is its own.
+test("a better picture a pool's producer encodes returns on that producer's report, through the pool", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(encodingOutput, "supportsBrowserEncoding").mockReturnValue(true);
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({}), captureStream: () => ({ getVideoTracks: () => [track("video")] }) }) });
+  const began = Date.now(), changed = vi.fn((apply: () => Promise<unknown>, _family: string) => apply());
+  // The producer that supplies the member now. Each has been held down for load since the pool began.
+  let producer: object | null = {};
+  const create = vi.fn(() => ({ changeCodec: changed, updateProfile: async () => {}, carrierScale: () => undefined,
+    encoderReport: () => producer && { producer, report: new Map([["producer", { id: "producer", type: "outbound-rtp", kind: "video", timestamp: Date.now(),
+      qualityLimitationReason: "cpu", qualityLimitationDurations: { none: 0, bandwidth: 0, cpu: (Date.now() - began) / 1000, other: 0 } }]]) },
+    setPaused() {}, metrics: (value: unknown) => value, limited: () => undefined, dispose() {} }));
+  const { add, send, transport, publish, offer, answer } = sharedScreen(undefined, { create, dispose() {} } as unknown as BrowserEncodingPool);
+  try {
+    publish();
+    answer(await offer());
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    const candidate = add.mock.results[2].value, offered = await offer();
+    // The sender's own report would say nothing of the producer.
+    candidate.sender.getStats = vi.fn(async () => new Map());
+    answer(offered, { ...offered.picture!, state: "accepted" });
+    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    const sent = send.mock.calls.length;
+    transport.signal({ picture: { ...offered.picture!, state: "presented" } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    const family = () => candidate.sender.getParameters().encodings[0].codec;
+    await vi.advanceTimersByTimeAsync(30_000);
+    // A replacement or a pending selection leaves no producer to vouch, and the next producer starts its own run.
+    producer = null;
+    await vi.advanceTimersByTimeAsync(4_000);
+    producer = {};
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(family()).toEqual(av1);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(family()).toEqual(h264);
+    expect(changed).toHaveBeenCalledWith(expect.any(Function), "h264");
+    expect(candidate.sender.getStats).not.toHaveBeenCalled();
   } finally { transport.close(); }
 });
 
@@ -758,5 +847,83 @@ test.each([
         payloadTypes.map(payloadType => expect.objectContaining({ payloadType })));
       expect(answered.picture).toEqual({ ...offered, state: "accepted" });
     }
+  } finally { transport.close(); }
+});
+
+test.each(["replace source", "manual edit", "pause"] as const)(
+  "late CPU report does not override %s", async operation => {
+    vi.useFakeTimers();
+    const { transport, source, profile, send, answer, offered, picture, candidate } =
+      await offeredPicture([vp8, h264, h265, av1]);
+    const returned = vi.spyOn(browserDiagnostics, "debugEvent");
+    const began = Date.now();
+    let hold = false, release: (() => void) | undefined;
+    candidate.sender.getStats = async () => {
+      const at = Date.now();
+      const report = new Map([["picture", { id: "picture", type: "outbound-rtp", kind: "video", timestamp: at,
+        qualityLimitationReason: "cpu", qualityLimitationDurations: { none: 0, bandwidth: 0, cpu: (at - began) / 1000, other: 0 } }]]);
+      if (hold) await new Promise<void>(resolve => { release = resolve; });
+      return report;
+    };
+    try {
+      answer(offered, { ...picture, state: "accepted" });
+      await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+      const sent = send.mock.calls.length;
+      transport.signal({ picture: { ...picture, state: "presented" } });
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+      answer(send.mock.lastCall![0]);
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(candidate.sender.getParameters().encodings[0].codec).toEqual(h265);
+      hold = true;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(release).toBeTypeOf("function");
+      if (operation === "manual edit") {
+        transport.setOutgoing(new Map([["screen", { kind: "screen", stream: source, profile: profile(),
+          codec: { primary: "vp8", vp8Fallback: false, automatic: false } }]]));
+        await transport.configureVideoCodec("screen", "vp8");
+        expect(candidate.sender.getParameters().encodings[0].codec).toEqual(vp8);
+      } else {
+        const stream = operation === "replace source" ? new MediaStream(source.getTracks().map(t => t.kind === "video" ? track("video") : t)) : source;
+        transport.setOutgoing(new Map([["screen", { kind: "screen", stream, profile: profile(),
+          codec: automaticVideoCodecPreference("h264"), better: "offer", paused: operation === "pause" }]]));
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      returned.mockClear();
+      release!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(returned.mock.calls.filter(([scope, event]) => scope === "webrtc" && event === "picture-returned")).toHaveLength(0);
+      expect(candidate.sender.getParameters().encodings[0].codec).toEqual(operation === "manual edit" ? vp8 : h265);
+    } finally { transport.close(); }
+  });
+
+// The change waits its turn in the sender's queue, so what it was decided on is asked again where it is made.
+test("a return decided on before a pause is not made after it", async () => {
+  vi.useFakeTimers();
+  const { add, transport, source, profile, send, answer, offered, picture, candidate } = await offeredPicture([vp8, h264, h265, av1]);
+  const began = Date.now();
+  candidate.sender.getStats = async () => new Map([["picture", { id: "picture", type: "outbound-rtp", kind: "video", timestamp: Date.now(),
+    qualityLimitationReason: "cpu", qualityLimitationDurations: { none: 0, bandwidth: 0, cpu: (Date.now() - began) / 1000, other: 0 } }]]);
+  try {
+    answer(offered, { ...picture, state: "accepted" });
+    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    const sent = send.mock.calls.length;
+    transport.signal({ picture: { ...picture, state: "presented" } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    answer(send.mock.lastCall![0]);
+    await vi.advanceTimersByTimeAsync(40_000);
+    // Another sender's operation holds the queue while the run completes.
+    const audio = add.mock.results[1].value.sender;
+    let release: (() => void) | undefined;
+    audio.getParameters = () => ({ encodings: [{}], codecs: [] });
+    audio.setParameters = () => new Promise<void>(resolve => { release = resolve; });
+    const edit = transport.configureAudio("screen", 96_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(release).toBeTypeOf("function");
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: source, profile: profile(),
+      codec: automaticVideoCodecPreference("h264"), better: "offer", paused: true }]]));
+    release!();
+    await edit;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(candidate.sender.getParameters().encodings[0].codec).toEqual(h265);
   } finally { transport.close(); }
 });

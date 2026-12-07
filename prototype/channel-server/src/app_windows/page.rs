@@ -302,6 +302,11 @@ pub(super) struct Pages {
     pages: BTreeMap<Uuid, Page>,
 }
 impl Pages {
+    pub(super) fn audio_process(&self, target: &piik_channel_native::capture::Target) -> Option<anyhow::Result<piik_channel_native::capture::AudioProcess>> {
+        self.pages.values().find_map(|page| page.views.borrow().values()
+            .find_map(|view| super::audio::process(target, &view.window, &view.view)))
+    }
+
     pub(super) fn sharing(&self) -> bool { self.pages.values().any(|page| page.sharing) }
 
     pub fn new(path: std::path::PathBuf) -> Self {

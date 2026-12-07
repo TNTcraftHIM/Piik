@@ -2112,6 +2112,7 @@ impl Driver {
             encoding_execution: execution,
             audio,
             exclude_audio,
+            audio_process,
             render_endpoint_id,
             show_capture_border,
             show_cursor,
@@ -2121,7 +2122,7 @@ impl Driver {
             "capture_cursor_control_unavailable"
         );
         let audio = crate::capture::AudioScope::from_request(
-            &target, audio, exclude_audio, render_endpoint_id,
+            &target, audio, exclude_audio, render_endpoint_id, audio_process,
         )?;
         if self
             .capture_audio

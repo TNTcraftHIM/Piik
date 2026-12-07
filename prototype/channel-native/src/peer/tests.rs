@@ -39,6 +39,7 @@ async fn stale_capture_lease_precedes_invalid_audio_endpoint() -> Result<()> {
             encoding_execution: EncodingExecution::Auto,
             audio: true,
             exclude_audio: None,
+            audio_process: Ok(None),
             render_endpoint_id: Some(String::new()),
             show_capture_border: false,
             show_cursor: None,

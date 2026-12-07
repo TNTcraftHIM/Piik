@@ -10,6 +10,7 @@ mod permission;
 mod popup;
 mod tray;
 mod window_loop;
+mod audio;
 
 pub use console::attach as attach_console;
 
@@ -1385,7 +1386,15 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             }
             Event::UserEvent(ServiceEvent::PageCommand(command)) => {
                 if let Some(command) = command.lock().unwrap().take() {
-                    pages.command(command, target, page_events.clone());
+                    match command {
+                        app::page::Command::AudioProcess { target, reply } => {
+                            if !reply.is_closed() {
+                                let result = audio::selected_process(&target, window.as_ref(), &popups.borrow(), &pages, prompt.as_ref());
+                                let _ = reply.send(result.map_err(|error| error.to_string()));
+                            }
+                        }
+                        command => pages.command(command, target, page_events.clone()),
+                    }
                 }
             }
             Event::UserEvent(ServiceEvent::PageMessage(id, body)) => pages.message(id, &body),

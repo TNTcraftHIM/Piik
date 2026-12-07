@@ -213,6 +213,12 @@ function qualityLimitationDurationsValue(
   return result;
 }
 
+/** A sender's outbound video at one reading, kept to measure the next window from. */
+export type OutboundDurations = {
+  timestamp: number;
+  rows: ReadonlyMap<string, { durations: QualityLimitationDurations; timestamp: number }>;
+};
+
 /**
  * What a sender vouches for the time between two of its readings, in whole
  * milliseconds: through all of it the network held the picture below what the
@@ -220,49 +226,37 @@ function qualityLimitationDurationsValue(
  */
 export type LimitedWindow = [from: number, to: number, limited: boolean];
 
-/** A sender's outbound video at one reading, kept to measure the next window from. */
-export type OutboundLimitation = {
-  timestamp: number;
+/** A reading that also closes a limited window. */
+export type OutboundLimitation = OutboundDurations & {
   /** Whether the sender's allocation was under its ceiling at this reading. */
   held: boolean | null;
-  rows: ReadonlyMap<string, { durations: QualityLimitationDurations; timestamp: number }>;
   /** The window this reading closed. */
   window: LimitedWindow | null;
 };
 
 /**
- * The window between two readings of a sender. It is limited where the encoder
- * reduced the picture for bandwidth through the whole of it and the sender's
- * allocation was under its ceiling at both ends: `under` says so from the
- * target the report gives. A reduction at the ceiling is the sharer's own
- * setting, and one for CPU is the encoder's: both are clear. There is no
- * window where the readings cannot tell, as at a first reading, a change of
- * reason, an allocation that crossed the ceiling, or a Browser that does not
- * report the limitation.
+ * What the encoder says reduced a sender's picture through the whole time
+ * between two of its readings, by the durations its report accumulates.
+ * `told` is false where the readings cannot tell, as at a first reading, a
+ * reason that changed within the window, or a Browser that does not report the
+ * limitation. `target` sums what the report gives its encodings.
  */
-export function bandwidthLimited(
-  report: RTCStatsReport,
-  previous: OutboundLimitation | undefined,
-  under: (target: number) => boolean | null,
-): { window: LimitedWindow | null; sample: OutboundLimitation | undefined } {
-  const sample = new Map<
-    string,
-    { durations: QualityLimitationDurations; timestamp: number }
-  >();
-  let rows = 0;
-  let untold = false;
-  let reduced = false;
+function outboundWindow(report: RTCStatsReport, previous: OutboundDurations | undefined) {
+  const rows = new Map<string, { durations: QualityLimitationDurations; timestamp: number }>();
+  const reduced = new Set<string>();
+  let senders = 0;
+  let told = true;
   let target = 0;
   let timestamp = 0;
   report.forEach((row: StatsRecord) => {
     if (row.type !== "outbound-rtp" || row.kind !== "video" || row.active === false) {
       return;
     }
-    rows += 1;
+    senders += 1;
     timestamp = Math.max(timestamp, row.timestamp);
     const durations = qualityLimitationDurationsValue(row);
     if (durations) {
-      sample.set(row.id, { durations, timestamp: row.timestamp });
+      rows.set(row.id, { durations, timestamp: row.timestamp });
     }
     const before = previous?.rows.get(row.id);
     const reason = stringValue(row, "qualityLimitationReason");
@@ -273,25 +267,56 @@ export function bandwidthLimited(
       !!before && row.timestamp > before.timestamp,
     );
     if (state === "unknown") {
-      untold = true;
-    } else if (state === "degraded" && reason === "bandwidth") {
-      reduced = true;
+      told = false;
+    } else if (state === "degraded") {
+      reduced.add(reason!);
     }
     target += typeof row.targetBitrate === "number" ? row.targetBitrate : Number.NaN;
   });
-  if (!rows) {
+  return { senders, told, reduced, target, reading: { timestamp, rows } };
+}
+
+/**
+ * The window between two readings of a sender. It is limited where the encoder
+ * reduced the picture for bandwidth through the whole of it and the sender's
+ * allocation was under its ceiling at both ends: `under` says so from the
+ * target the report gives. A reduction at the ceiling is the sharer's own
+ * setting, and one for CPU is the encoder's: both are clear. There is no
+ * window where the readings cannot tell, or the allocation crossed the ceiling.
+ */
+export function bandwidthLimited(
+  report: RTCStatsReport,
+  previous: OutboundLimitation | undefined,
+  under: (target: number) => boolean | null,
+): { window: LimitedWindow | null; sample: OutboundLimitation | undefined } {
+  const { senders, told, reduced, target, reading } = outboundWindow(report, previous);
+  if (!senders) {
     return { window: null, sample: undefined };
   }
   // The same report read again closes no other window.
-  if (timestamp === previous?.timestamp) {
+  if (reading.timestamp === previous?.timestamp) {
     return { window: previous.window, sample: previous };
   }
   const held = under(target);
   const limited =
-    !previous || untold ? null : !reduced ? false : held === null || held !== previous.held ? null : held;
+    !previous || !told ? null : !reduced.has("bandwidth") ? false : held === null || held !== previous.held ? null : held;
   const window: LimitedWindow | null =
-    previous && limited !== null ? [Math.round(previous.timestamp), Math.round(timestamp), limited] : null;
-  return { window, sample: { timestamp, held, rows: sample, window } };
+    previous && limited !== null ? [Math.round(previous.timestamp), Math.round(reading.timestamp), limited] : null;
+  return { window, sample: { ...reading, held, window } };
+}
+
+/**
+ * Whether the encoder held the picture down for its own load through the whole
+ * time between two readings of a sender. Null where the readings cannot tell.
+ */
+export function encoderLoaded(
+  report: RTCStatsReport,
+  previous: OutboundDurations | undefined,
+): { loaded: boolean | null; reading: OutboundDurations | undefined } {
+  const { told, reduced, reading } = outboundWindow(report, previous);
+  return reading.rows.size
+    ? { loaded: told ? reduced.has("cpu") : null, reading }
+    : { loaded: null, reading: undefined };
 }
 
 function nativeEdgeQualityState(

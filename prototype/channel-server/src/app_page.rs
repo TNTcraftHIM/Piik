@@ -60,6 +60,11 @@ impl IndexedFile {
 
 pub type Dispatcher = Arc<dyn Fn(Command) -> bool + Send + Sync>;
 pub enum Command {
+    #[cfg(target_os = "windows")]
+    AudioProcess {
+        target: piik_channel_native::capture::Target,
+        reply: oneshot::Sender<Result<Option<piik_channel_native::capture::AudioProcess>, String>>,
+    },
     Media {
         candidate_id: Option<Uuid>,
         owner: Uuid,
@@ -84,6 +89,21 @@ pub enum Command {
     Retire {
         owner: Uuid,
     },
+}
+
+#[cfg(target_os = "windows")]
+pub(super) async fn audio_process(
+    target: &piik_channel_native::capture::Target,
+    dispatch: &Dispatcher,
+) -> Result<Option<piik_channel_native::capture::AudioProcess>, String> {
+    if target.kind != piik_channel_native::capture::TargetKind::Window || target.pid != std::process::id() {
+        return Ok(None);
+    }
+    let (reply, result) = oneshot::channel();
+    if !dispatch(Command::AudioProcess { target: target.clone(), reply }) {
+        return Err("audio_window_closed".into());
+    }
+    result.await.map_err(|_| "audio_window_closed".to_owned())?
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(
@@ -801,6 +821,28 @@ impl Drop for Connection {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    async fn explicit_audio_resolution_preserves_external_windows_and_owned_errors() {
+        use piik_channel_native::capture::{AudioProcess, Target, TargetKind};
+        let mut target = Target { kind: TargetKind::Window, source_id: "1".into(), title: "Window".into(),
+            pid: std::process::id().wrapping_add(1), creation_time: Some("1".into()) };
+        let unavailable: super::Dispatcher = std::sync::Arc::new(|_| panic!("external window must not use an App WebView"));
+        assert_eq!(super::audio_process(&target, &unavailable).await.unwrap(), None);
+        target.pid = std::process::id();
+        for resolved in [Ok(None), Ok(Some(AudioProcess { pid: 42, creation_time: 123 })), Err("audio_window_closed".into())] {
+            let answer = resolved.clone();
+            let dispatch: super::Dispatcher = std::sync::Arc::new(move |command| {
+                let super::Command::AudioProcess { reply, .. } = command else { panic!("audio target request") };
+                let _ = reply.send(answer.clone());
+                true
+            });
+            assert_eq!(super::audio_process(&target, &dispatch).await, resolved);
+        }
+        let dropped: super::Dispatcher = std::sync::Arc::new(|_| false);
+        assert_eq!(super::audio_process(&target, &dropped).await.unwrap_err(), "audio_window_closed");
+    }
+
     use super::*;
     #[tokio::test]
     async fn cancelling_after_native_registration_reply_was_queued_still_revokes_reader() {

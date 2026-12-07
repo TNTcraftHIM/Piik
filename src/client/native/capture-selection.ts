@@ -16,7 +16,7 @@ export function nativeCaptureTargetKey(target: NativeCaptureTarget): string {
 }
 
 export function audioApplicationKey(target: NativeCaptureTarget): string {
-  return target.kind === "window" ? `${target.pid}:${target.creationTime}` : "";
+  return target.kind === "window" ? target.audioGroup ?? `${target.pid}:${target.creationTime}` : "";
 }
 
 export function audioApplications(sources: NativeCaptureTarget[]): NativeCaptureTarget[] {

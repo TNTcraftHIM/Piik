@@ -125,6 +125,7 @@ const nativeWindowTargetSchema = z
     sourceId: decimalIdentifierSchema,
     pid: z.number().int().positive().max(0xffff_ffff),
     creationTime: decimalIdentifierSchema,
+    audioGroup: z.string().regex(/^[0-9]+:[0-9]+$/).optional(),
     title: z.string().min(1).max(4096),
   })
   .strict();
