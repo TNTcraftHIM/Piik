@@ -24,6 +24,20 @@ impl LimitedReadings {
         }
     }
 
+    fn report_window(
+        &mut self,
+        now: u64,
+        copies: BTreeMap<(Uuid, Uuid), Option<bool>>,
+        missed_tick: bool,
+    ) -> BTreeMap<(Uuid, Uuid), Option<Window>> {
+        let mut windows = self.window(now, copies);
+        // A later tick was already due. The latest watch value cannot speak for the gap.
+        if missed_tick {
+            windows.values_mut().for_each(|window| *window = None);
+        }
+        windows
+    }
+
     /// The window each copy's readings vouch for up to `now`: one where they all agreed. The
     /// next window begins with `copies`, read at `now`.
     pub(super) fn window(
@@ -291,10 +305,10 @@ impl Driver {
         copies
     }
 
-    pub(super) async fn report_limited_copies(&mut self) {
+    pub(super) async fn report_limited_copies(&mut self, next_due: tokio::time::Instant) {
         let now = self.started.elapsed().as_millis() as u64;
         let copies = self.screen_copy_limits(&self.bandwidth_plans(Instant::now()));
-        let windows = self.limited_readings.window(now, copies);
+        let windows = self.limited_readings.report_window(now, copies, tokio::time::Instant::now() >= next_due);
         for command in self.limited_copies.observe(&windows) {
             self.send(command).await;
         }
@@ -835,6 +849,25 @@ mod tests {
         // A copy no longer sent takes its readings with it.
         assert!(readings.window(6_000, BTreeMap::new()).is_empty());
         assert_eq!(readings.window(7_000, reading(Some(true)))[&copy], window(7_000, 7_000));
+    }
+
+    #[test]
+    fn missed_report_breaks_coverage_without_withdrawing_a_report() {
+        let key = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut readings = LimitedReadings::default();
+        let mut copies = LimitedCopies::default();
+        let mut report = |now, limited, missed| {
+            copies.observe(&readings.report_window(now, BTreeMap::from([(key, Some(limited))]), missed))
+        };
+        assert!(report(10, true, false).is_empty());
+        // While the driver was stalled the watch could coalesce clear -> limited.
+        assert!(report(8_050, true, true).is_empty());
+        for tick in 9..14 {
+            assert!(report(tick * 1000 + 50, true, false).is_empty());
+        }
+        assert_eq!(report(14_050, true, false).len(), 1);
+        assert!(report(25_100, false, true).is_empty());
+        assert_eq!(report(26_100, false, false).len(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

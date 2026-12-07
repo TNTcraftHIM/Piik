@@ -1108,7 +1108,7 @@ impl NativePeers {
                     std::result::Result<Result<preparation::Prepared>, tokio::task::JoinError>,
                 ),
                 Bandwidth,
-                Tick,
+                Tick(tokio::time::Instant),
             }
             let result = loop {
                 let turn = tokio::select! {
@@ -1123,12 +1123,12 @@ impl NativePeers {
                     Some((video,reply))=d.inputs.replies.next()=>Turn::Reply(video,reply),
                     Some(publication)=d.inputs.presence.next()=>Turn::InputPresence(publication),
                     _=bandwidth_changed.notified()=>Turn::Bandwidth,
-                    _=tick.tick()=>Turn::Tick,
+                    due=tick.tick()=>Turn::Tick(due + tick.period()),
                 };
                 let refresh_preparation = matches!(&turn,
                     Turn::Input(Input::Update(..) | Input::ObservePreparation(_) | Input::Signal(..) | Input::Resumed(_))
                     | Turn::Event(Event::PreparedPath(..) | Event::State(..)) | Turn::Prepared(..) | Turn::Authority);
-                let refresh_keyframes = matches!(turn, Turn::Tick);
+                let refresh_keyframes = matches!(turn, Turn::Tick(_));
                 let work = async {
                     #[cfg(feature = "capture")]
                     for capture in d.local_producers.values() {
@@ -1305,10 +1305,10 @@ impl NativePeers {
                         Turn::SourceReady(source) => {
                             d.source_ready(source).await;
                         }
-                        tick @ (Turn::Tick | Turn::Bandwidth) => {
-                            if matches!(tick, Turn::Tick) {
+                        turn @ (Turn::Tick(_) | Turn::Bandwidth) => {
+                            if let Turn::Tick(next_due) = turn {
                                 d.retire_direct_preparations().await;
-                                d.report_limited_copies().await;
+                                d.report_limited_copies(next_due).await;
                             }
                             d.reconcile_pair_events().await;
                             d.refresh_outputs().await;

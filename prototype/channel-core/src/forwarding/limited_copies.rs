@@ -2,8 +2,8 @@ use crate::wire::{Command, FlowState};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-/// Three two-second evidence windows: the run ADR-0005 required of a limited sender
-/// before a viewer moved, long enough for the RTC controller's own recovery to show.
+/// The candidate policy requires six seconds of continuously covered limitation
+/// before opening a route comparison. The loaded comparison decides the move.
 const LIMITED_RUN_MS: u64 = 6_000;
 
 /// What a sending runtime vouches for one selected screen copy: through the whole of
