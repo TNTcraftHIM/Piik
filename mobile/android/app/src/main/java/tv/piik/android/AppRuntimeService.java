@@ -180,6 +180,10 @@ public final class AppRuntimeService extends Service {
     if (activity != null && activity.visible) activity.runtimeAvailable(this);
   }
 
+  static void permissionStage(long id, String stage) {
+    android.util.Log.i("PiikRuntime", "Android capture id=" + id + " " + stage);
+  }
+
   static void enqueue(Runtime owner, long id, String kind, String configuration) {
     AppRuntimeService service = instance;
     if (service == null || owner == null || owner != service.runtime || !owner.captureCurrent(id))
@@ -191,6 +195,7 @@ public final class AppRuntimeService extends Service {
       CaptureService.startAudio(owner, id);
       return;
     }
+    permissionStage(id, "queued");
     service.requests.add(new MediaRequest(owner, id, kind, configuration));
     service.processRequests();
   }
@@ -209,6 +214,7 @@ public final class AppRuntimeService extends Service {
       return;
     }
     active = next;
+    permissionStage(next.id, "activity_claimed");
     activity.mediaStarted();
     activity.permissionOwner = this;
     activity.permissionRequest = next;
@@ -223,8 +229,9 @@ public final class AppRuntimeService extends Service {
                 : manager.createScreenCaptureIntent();
         next.awaitingResult = true;
         activity.startActivityForResult(consent, PROJECTION);
+        permissionStage(next.id, "chooser_launched");
       } catch (RuntimeException error) {
-        android.util.Log.w("PiikRuntime", "projection consent failed", error);
+        android.util.Log.w("PiikRuntime", "Android capture id=" + next.id + " projection consent failed", error);
         complete(next, false);
       }
     } else if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
@@ -239,6 +246,7 @@ public final class AppRuntimeService extends Service {
     if (instance != this || request == null || active != request || !request.kind.equals("video"))
       return;
     request.awaitingResult = false;
+    permissionStage(request.id, "chooser_result code=" + result);
     if (result == Activity.RESULT_CANCELED && request.current())
       request.owner.captureCanceled(request.id);
     if (result != Activity.RESULT_OK || data == null || !request.current()) {
@@ -257,6 +265,7 @@ public final class AppRuntimeService extends Service {
     try {
       activity.startForegroundService(capture);
     } catch (RuntimeException error) {
+      android.util.Log.w("PiikRuntime", "Android capture id=" + request.id + " foreground start failed", error);
       complete(request, false);
     }
     // Return only after the physical service has admitted or failed this request.
