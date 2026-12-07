@@ -440,8 +440,19 @@ continuous non-regression proof. A separate ordinary user action reducing the
 share's direct limit released the old copy and recovered the viewer through
 Native in about half a second, with a modest subsequent cadence/size gain.
 That action measures release and repair; it does not prove a silent automatic
-handoff. Whether and how to change that case remains a policy and acceptance
-question rather than a reason to weaken the existing proof.
+handoff.
+
+A subsequent pair on `02fa7b4c` released that copy about two or ten seconds
+after the candidate's first presented frame, under the same calibrated source
+queue. Earlier release increased the Native relay's input bitrate, but the
+viewer presented 7.50 fps against 9.75 fps while the other arm retained its
+direct path. Aligning by time since the bottleneck began gave the same direction:
+8.25 against 9.375 fps. Both original candidates remained unproved; the manual
+limit change recovered through a different flow. This pair establishes no
+playback benefit from early release, and separates the relay's received rate
+from the viewer's result. Current encoder output scheduling differs from that
+historical build, so these figures are not current-binary acceptance. Source
+uplink relief remains open; these controls do not justify weakening the proof.
 
 ### Direct shortcut with a cross-room relay
 

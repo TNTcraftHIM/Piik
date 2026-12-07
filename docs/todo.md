@@ -375,8 +375,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   promise desktop transparency.
 - [ ] **Packaged App public invitation acceptance.** Use the packaged App and
   a real Quick Tunnel from an independent Viewer network. Verify that the new
-  invitation works after explicit replacement and that the local room continues
-  through replacement or tunnel exit.
+  invitation admits a Viewer after explicit replacement and that the local room
+  continues through an unexpected tunnel exit.
 - [ ] **Quiet topology improvement on independent networks.** Establish what endpoint resource
   evidence pauses growth or releases standby. Measure forwarding cost,
   silent relay loss and control recovery on
@@ -460,9 +460,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   region-unavailable redirect blocked the supplied one.
   [Playback and authority boundaries](./research/channel-network-design.md#synchronized-video-sources) ·
   [Website evidence](./verification-status.md#current-evidence)
-- [ ] **3.0 Native platform acceptance.** Complete same-room Windows/Android
-  admission, two-way chat, Android image preview and live audio/video on the
-  matched packages. Verify physical Android capture and media-path recovery,
+- [ ] **3.0 Native platform acceptance.** Verify physical Android capture and
+  media-path recovery,
   live codec controls on Android and the other desktop capture paths,
   and the Windows WebView entry with physical microphones
   and cameras. Check owner entry through the matching App's launcher, terminal

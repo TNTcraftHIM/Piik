@@ -130,6 +130,13 @@ Delivery readiness and published 2.x verification have separate records.
   recovered the same waiting byte read without another room projection; Native
   reopened that lane while retaining the control channel and video track/SSRC.
   These are controlled local connections, not evidence of a regional NAT success rate.
+- **Voice without another activity.** Two Windows Apps with independent Chrome
+  pages exchanged Opus with increasing decoded samples and nonzero audio energy,
+  while screen sharing, webpage watching and file activity remained absent.
+  The current join, App association, subscription, Native preparation and
+  playback functions retain that tested path: voice demand can prepare its
+  route without a screen publication. The run predates the current package;
+  it does not establish continuity through App restart or cross-network loss.
 - **Live encoding changes.** Real Chrome room controls changed H264 and VP8
   while retaining the publication, external connection and media section. A
   VP8-only viewing connection continued using VP8 after an H264 preference.
