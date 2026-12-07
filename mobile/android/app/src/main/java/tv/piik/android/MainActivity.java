@@ -145,10 +145,15 @@ public final class MainActivity extends Activity {
     if (request == SOURCE_AUDIO && pending != null && pending.audioRequest) {
       pending.audioRequest = false;
       if (pending.capture != null) {
+        captureStage("audio_permission_result code=" + (results.length == 0 ? "none" : results[0]));
         pending.capture.audioPermission(results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
         captureAvailable();
       }
     }
+  }
+
+  private void captureStage(String stage) {
+    CapturePlatform.nativeProjectionEvent(pending.capture.pickerId(), stage);
   }
 
   void captureAvailable() {
@@ -161,6 +166,7 @@ public final class MainActivity extends Activity {
         if (captureId.equals(candidate.pickerId()) && service.captureRequests.remove(candidate)) { pending.capture = candidate; break; }
       }
       if (pending.capture == null) { finish(); return; }
+      captureStage("activity_claimed");
       pending.capture.presented(this);
     }
     CaptureRequest capture = pending.capture;
@@ -169,6 +175,7 @@ public final class MainActivity extends Activity {
     if (capture.needsAudioPermission()) {
       pending.audioRequest = true;
       requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, SOURCE_AUDIO);
+      captureStage("audio_permission_requested");
       return;
     }
     if (capture instanceof MicrophonePlatform microphone) {
@@ -179,6 +186,7 @@ public final class MainActivity extends Activity {
     }
     pending.projectionRequest = true;
     startActivityForResult(getSystemService(android.media.projection.MediaProjectionManager.class).createScreenCaptureIntent(), PROJECTION);
+    captureStage("chooser_launched");
   }
   void captureClosed(CaptureRequest owner) {
     if (pending == null || pending.capture != owner) return;
@@ -191,6 +199,7 @@ public final class MainActivity extends Activity {
     if (request != PROJECTION || pending == null || !pending.projectionRequest) return;
     pending.projectionRequest = false;
     CapturePlatform owner = (CapturePlatform) pending.capture;
+    if (owner != null) CapturePlatform.nativeProjectionEvent(owner.pickerId(), "chooser_result code=" + result);
     pending.capture = null;
     if (owner != null) owner.grant(result, data);
     finish();

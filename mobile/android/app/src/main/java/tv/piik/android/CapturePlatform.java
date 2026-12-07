@@ -32,7 +32,7 @@ public final class CapturePlatform implements CaptureRequest {
 
   private final String captureId;
   public String pickerId() { return captureId; }
-  private static native void nativeProjectionEvent(String capture, String event);
+  static native void nativeProjectionEvent(String capture, String event);
   private void projectionEvent(String event) { nativeProjectionEvent(captureId, event); }
 
   public CapturePlatform(Context context, String captureId, boolean audioRequested) {
@@ -47,6 +47,7 @@ public final class CapturePlatform implements CaptureRequest {
     service = AppRuntimeService.instance;
     if (service == null) { dispose(); throw new IllegalStateException("App runtime stopped"); }
     service.captureRequests.add(this);
+    projectionEvent("queued");
   }
   public SurfaceTexture texture() { return texture; }
   public synchronized boolean isClosed() { return closed; }

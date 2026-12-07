@@ -34,6 +34,7 @@ public final class MicrophonePlatform implements CaptureRequest {
     if (closed || service == null) throw new IllegalStateException("App runtime stopped");
     pickerId = id;
     service.captureRequests.add(this);
+    CapturePlatform.nativeProjectionEvent(pickerId, "microphone_queued");
   }
   public String pickerId() { return pickerId; }
   public synchronized boolean isClosed() { return closed; }
@@ -54,8 +55,10 @@ public final class MicrophonePlatform implements CaptureRequest {
       foreground = true;
       service.foreground();
       approved = true;
+      CapturePlatform.nativeProjectionEvent(pickerId, "microphone_foreground_promoted");
     } catch (RuntimeException failure) {
       error = failure.toString();
+      CapturePlatform.nativeProjectionEvent(pickerId, "microphone_start_failed cause=" + failure.getClass().getSimpleName());
       close();
     }
     notifyAll();
