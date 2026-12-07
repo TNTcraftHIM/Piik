@@ -21,7 +21,7 @@ fn storage_abort_does_not_restore_activity_retired_by_current_domain_endpoints()
         (
             publisher,
             Endpoint {
-                helper_session_id: None,
+                helper_session_id: None, linked_forwarding_limit: None,
                 member: owner,
                 can_use_peer_transport: true,
                 connected: true,
@@ -30,7 +30,7 @@ fn storage_abort_does_not_restore_activity_retired_by_current_domain_endpoints()
         (
             reader,
             Endpoint {
-                helper_session_id: None,
+                helper_session_id: None, linked_forwarding_limit: None,
                 member: viewer,
                 can_use_peer_transport: true,
                 connected: true,

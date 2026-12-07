@@ -127,7 +127,7 @@ async fn restored_host_catalog_preserves_event_order_and_expired_carrier_authori
     let mut writer = RecordedSink::default();
     let outcome = time::timeout(
         Duration::from_secs(1),
-        native.connected_messages(&mut writer, &mut messages, ended, &mut stopping),
+        native.connected_messages(&mut writer, &mut messages, ended, &mut stopping, None),
     )
     .await?;
     let retained = native.live.is_some();
@@ -554,6 +554,7 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
         let _ = stopped.await;
     });
     let join = Command::Join {
+        app_forwarding_limit: None,
         snapshot_form: Default::default(),
         version: piik_channel_core::PRODUCT_VERSION,
         name: "Owned".into(),
@@ -572,6 +573,7 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
             &mut queue,
             carrier_end,
             &mut stopping,
+            None,
         ));
         tokio::select! {_=notice.notified()=>{},result=&mut work=>anyhow::bail!("business ended before blocked HostOutput: {result:?}"),_=time::sleep(Duration::from_secs(2))=>anyhow::bail!("HostOutput did not reach blocked writer")};
         // The second room arrives after Session has entered the blocked wire write.

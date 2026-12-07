@@ -1195,6 +1195,7 @@ mod tests {
                     session,
                     Endpoint {
                         helper_session_id: None,
+                        linked_forwarding_limit: None,
                         member: Member { user_id: session },
                         can_use_peer_transport: true,
                         connected: true,
@@ -1333,6 +1334,7 @@ mod tests {
                     session,
                     Endpoint {
                         helper_session_id: None,
+                        linked_forwarding_limit: None,
                         member,
                         can_use_peer_transport: true,
                         connected: true,
@@ -1618,6 +1620,7 @@ mod tests {
         );
         let endpoint = |member| Endpoint {
             helper_session_id: None,
+            linked_forwarding_limit: None,
             member,
             can_use_peer_transport: true,
             connected: true,
@@ -1722,6 +1725,7 @@ mod tests {
                     session,
                     Endpoint {
                         helper_session_id: None,
+                        linked_forwarding_limit: None,
                         member: owner,
                         can_use_peer_transport: true,
                         connected: true,

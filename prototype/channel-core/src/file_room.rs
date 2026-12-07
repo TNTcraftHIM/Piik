@@ -280,6 +280,7 @@ mod tests {
                     id,
                     Endpoint {
                         helper_session_id: None,
+                        linked_forwarding_limit: None,
                         can_use_peer_transport: true,
                         connected: true,
                         member: crate::identity::Member { user_id: id },

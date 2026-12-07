@@ -69,6 +69,7 @@ impl CoreBurst {
                 Request {
                     request_id: None,
                     command: Command::Join {
+                        app_forwarding_limit: None,
                         snapshot_form: Default::default(),
                         version: PRODUCT_VERSION,
                         name: format!("Owned participant {i}"),
@@ -281,6 +282,7 @@ impl CoreBurst {
 }
 fn join(credential: Option<String>, session_id: Option<String>, owner: bool) -> Command {
     Command::Join {
+        app_forwarding_limit: None,
         snapshot_form: Default::default(),
         version: PRODUCT_VERSION,
         name: "Owned Native host".into(),

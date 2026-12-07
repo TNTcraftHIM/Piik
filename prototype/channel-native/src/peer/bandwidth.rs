@@ -1070,6 +1070,7 @@ mod tests {
         let pair = &f.driver.pairs[&f.sink];
         let snapshot = Snapshot {
             linked_outputs: Default::default(),
+            linked_forwarding: None,
             watch_activities: vec![], watch_subscriptions: vec![], watch_bytes: vec![], files: vec![],
             users: vec![], sessions: vec![], voice: vec![], subscriptions: vec![], ice_servers: vec![],
             publications: vec![f.publication.clone(), pending_publication.clone()],

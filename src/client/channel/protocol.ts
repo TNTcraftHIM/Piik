@@ -141,7 +141,14 @@ export type WatchBytePlan = z.infer<typeof watchBytePlanSchema>;
 export const watchActivitySchema = z.preprocess(readPredecessor, z.object({ id, predecessor: viewSourceSchema.optional(), roomId: id, userId: id, sessionId: id, source: watchSourceSchema, playback: watchPlaybackSchema, viewers: z.array(z.object({ sessionId: id, state: z.enum(["joined", "preparing", "active", "failed"]) })), byteSource: watchByteSourceSchema.optional() }));
 export type WatchActivity = z.infer<typeof watchActivitySchema>;
 const flowBindingSchema = z.object({ id, publicationId: id, selected: z.boolean(), inputFlowId: id.nullable(), presentation: z.boolean().optional() });
+const forwardingKinds = ["file", "voice", "screen"] as const;
 export const snapshotSchema = z.object({
+  linkedForwarding: z.object({
+    appSessionId: z.uuid(),
+    limit: z.uint32().nullable(),
+    admitted: z.array(z.tuple([z.enum(forwardingKinds), z.uuid()])),
+    wake: z.partialRecord(z.enum(forwardingKinds), z.number().int().nonnegative()),
+  }).optional(),
   linkedOutputs: z.object({
     localMedia: z.array(z.uuid()).optional(),
     sourceMedia: z.array(z.uuid()).optional(),

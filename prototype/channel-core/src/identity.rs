@@ -104,6 +104,7 @@ pub struct Session {
     pub disconnected_at: Option<u64>,
     pub capabilities: PeerCapabilities,
     pub helper_session_id: Option<Uuid>,
+    pub(crate) app_forwarding_limit: Option<Option<u32>>,
 }
 
 impl Session {
@@ -129,6 +130,7 @@ pub struct Admission<'a> {
     pub owner_key: Option<&'a str>,
     pub resume: Option<&'a str>,
     pub name: &'a str,
+    pub app_forwarding_limit: Option<Option<u32>>,
 }
 
 #[derive(Clone)]
@@ -154,6 +156,8 @@ pub struct Endpoint {
     pub can_use_peer_transport: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper_session_id: Option<Uuid>,
+    #[serde(default, deserialize_with = "crate::wire::nullable_patch", skip_serializing_if = "Option::is_none")]
+    pub linked_forwarding_limit: Option<Option<u32>>,
 }
 
 impl Endpoint {
@@ -241,6 +245,7 @@ impl Identity {
                         connected: session.connection.is_some(),
                         can_use_peer_transport: session.capabilities.can_use_peer_transport,
                         helper_session_id: session.helper_session_id,
+                        linked_forwarding_limit: None,
                     },
                 )
             })
@@ -342,9 +347,11 @@ impl Identity {
             version: input.version,
             capabilities: input.capabilities,
             helper_session_id: None,
+            app_forwarding_limit: input.app_forwarding_limit,
         });
 
         session.version = input.version;
+        session.app_forwarding_limit = input.app_forwarding_limit;
         let peer_transport_withdrawn = session.capabilities.can_use_peer_transport
             && !input.capabilities.can_use_peer_transport;
         session.capabilities = input.capabilities;
@@ -467,6 +474,7 @@ mod tests {
         resume: Option<&'a str>,
     ) -> Admission<'a> {
         Admission {
+            app_forwarding_limit: None,
             version: crate::PRODUCT_VERSION,
             snapshot_form: Default::default(),
             capabilities: PeerCapabilities {

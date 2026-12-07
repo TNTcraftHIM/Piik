@@ -17,6 +17,45 @@ pub enum ForwardingKind {
     Screen,
 }
 
+pub(crate) type Slot = (ForwardingKind, Uuid);
+
+impl ForwardingKind {
+    pub(crate) const ALL: [Self; 3] = [Self::File, Self::Voice, Self::Screen];
+
+    pub(crate) fn media(kind: Kind) -> Self {
+        match kind {
+            Kind::Voice => Self::Voice,
+            Kind::Screen => Self::Screen,
+        }
+    }
+}
+
+pub(crate) fn admit_slots(
+    limit: Option<u32>,
+    previous: &BTreeSet<Slot>,
+    requested: BTreeSet<Slot>,
+    selected_on_shrink: &BTreeSet<Slot>,
+) -> BTreeSet<Slot> {
+    let Some(limit) = limit else { return requested; };
+    let mut next = BTreeSet::new();
+    let mut counts = BTreeMap::new();
+    for slot in selected_on_shrink.intersection(&requested)
+        .chain(requested.intersection(previous))
+        .chain(requested.difference(previous))
+    {
+        let count = counts.entry(slot.0).or_insert(0usize);
+        if *count < limit as usize && next.insert(*slot) {
+            *count += 1;
+        }
+    }
+    next
+}
+
+pub(crate) fn media_is_contribution(input: Option<Uuid>, presentation: bool, flow: Uuid, linked: &crate::wire::LinkedOutputs) -> bool {
+    input.is_some() && !presentation && !linked.local_media.contains(&flow) && !linked.source_media.contains(&flow)
+}
+
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingScreenCopy {
@@ -26,14 +65,14 @@ pub struct PendingScreenCopy {
     pub previous_flow_id: Option<Uuid>,
 }
 
-fn file_contribution(plan: &crate::file_room::FilePlan, user: Uuid) -> Option<ByteBranchTarget> {
+pub(crate) fn file_contribution(plan: &crate::file_room::FilePlan, user: Uuid) -> Option<ByteBranchTarget> {
     let source_id = plan.source_id?;
     (plan.author_id != user || plan.upstream.is_some()).then_some(ByteBranchTarget::File {
         message_seq: plan.message_seq, attachment_id: plan.attachment.id, source_id,
     })
 }
 
-fn watch_contribution(plan: &crate::wire::WatchBytePlan) -> Option<ByteBranchTarget> {
+pub(crate) fn watch_contribution(plan: &crate::wire::WatchBytePlan) -> Option<ByteBranchTarget> {
     plan.upstream.map(|_| ByteBranchTarget::Watch {
         activity_id: plan.activity_id, source: plan.source.clone(),
     })
@@ -49,6 +88,7 @@ pub struct ForwardingBudget {
     refused_bytes: BTreeSet<(String, ByteBranchTarget, Uuid)>,
     limited_rooms: BTreeSet<(String, ForwardingKind)>,
     previous_limit: Option<u32>,
+    previous_link: Option<(Uuid, BTreeMap<ForwardingKind, u64>)>,
     screen_copies: BTreeSet<(Uuid, Uuid)>,
     pending_screen: Option<PendingScreenCopy>,
     screen_reply: Option<bool>,
@@ -137,12 +177,18 @@ impl ForwardingBudget {
         user_id: Uuid,
         snapshot: &mut Snapshot,
     ) -> Vec<Command> {
-        self.apply_snapshot(limit, user_id, snapshot, true)
+        self.apply_snapshot(limit, user_id, snapshot, true, None)
     }
 
     /// While signaling is recovering, only withdraw from the existing grants.
     pub fn apply_retained(&mut self, limit: Option<u32>, user_id: Uuid, snapshot: &mut Snapshot) {
-        self.apply_snapshot(limit, user_id, snapshot, false);
+        self.apply_snapshot(limit, user_id, snapshot, false, None);
+    }
+
+    /// A locally lowered App limit can withdraw existing sends before its
+    /// persisted setting can reach the Domain again.
+    pub fn withdraw_to(&mut self, limit: Option<u32>, session: Uuid, user_id: Uuid, snapshot: &mut Snapshot) {
+        self.apply_snapshot(limit, user_id, snapshot, false, Some(session));
     }
 
     fn apply_snapshot(
@@ -151,13 +197,28 @@ impl ForwardingBudget {
         user_id: Uuid,
         snapshot: &mut Snapshot,
         current: bool,
+        app_withdrawal: Option<Uuid>,
     ) -> Vec<Command> {
         self.limited_rooms.retain(|(room, _)| {
             snapshot.channel.rooms.iter().any(|r| &r.id == room)
                 || snapshot.pairs.iter().any(|p| p.rooms.contains(room))
                 || snapshot.publications.iter().any(|p| &p.room_id == room)
                 || snapshot.files.iter().any(|f| &f.room_id == room)
+                || snapshot.watch_bytes.iter().any(|w| &w.room_id == room)
         });
+        let shared = snapshot.linked_forwarding.as_ref();
+        let limit = shared.map_or(limit, |decision| {
+            if app_withdrawal == Some(decision.app_session_id) {
+                match (limit, decision.limit) {
+                    (Some(local), Some(remote)) => Some(local.min(remote)),
+                    (local, remote) => local.or(remote),
+                }
+            } else {
+                decision.limit
+            }
+        });
+        let link = shared.map(|decision| (decision.app_session_id, decision.wake.clone()));
+        let link_changed = self.previous_link.as_ref().map(|(app, _)| app) != link.as_ref().map(|(app, _)| app);
         let increased = self
             .previous_limit
             .is_some_and(|old| limit.is_none_or(|value| value > old));
@@ -165,23 +226,11 @@ impl ForwardingBudget {
         if current || lowering {
             self.previous_limit = limit;
         }
-        let kinds: BTreeMap<_, _> = snapshot
-            .publications
-            .iter()
-            .map(|p| {
-                (
-                    p.id,
-                    match p.kind {
-                        Kind::Voice => ForwardingKind::Voice,
-                        Kind::Screen => ForwardingKind::Screen,
-                    },
-                )
-            })
-            .collect();
+        let kinds: BTreeMap<_, _> = snapshot.publications.iter()
+            .map(|p| (p.id, ForwardingKind::media(p.kind))).collect();
         let linked = &snapshot.linked_outputs;
         let media_contributes = |flow: &crate::wire::FlowBinding| {
-            flow.input_flow_id.is_some() && !flow.presentation
-                && !linked.local_media.contains(&flow.id) && !linked.source_media.contains(&flow.id)
+            media_is_contribution(flow.input_flow_id, flow.presentation, flow.id, linked)
         };
         let mut requested = BTreeSet::new();
         let mut selected = BTreeSet::new();
@@ -219,11 +268,7 @@ impl ForwardingBudget {
         }
         let mut freed = BTreeSet::new();
         if let Some(limit) = limit {
-            for kind in [
-                ForwardingKind::File,
-                ForwardingKind::Voice,
-                ForwardingKind::Screen,
-            ] {
+            for kind in ForwardingKind::ALL {
                 let used = self.admitted.iter().filter(|slot| slot.0 == kind).count();
                 let needed = requested.iter().filter(|slot| slot.0 == kind).count();
                 if needed < used && needed < limit as usize {
@@ -233,14 +278,27 @@ impl ForwardingBudget {
         }
         let mut wake = BTreeSet::new();
         self.limited_rooms.retain(|(room, kind)| {
-            if current && (increased || freed.contains(kind)) {
-                wake.insert((room.clone(), if increased { None } else { Some(*kind) }));
+            let shared_wake = link.as_ref().and_then(|(_, wake)| wake.get(kind))
+                != self.previous_link.as_ref().and_then(|(_, wake)| wake.get(kind));
+            if current && (increased || link_changed || shared_wake || shared.is_none() && freed.contains(kind)) {
+                wake.insert((room.clone(), if increased || link_changed { None } else { Some(*kind) }));
                 false
             } else {
                 true
             }
         });
-        self.reconcile(limit, requested, &selected);
+        if current {
+            self.previous_link = link;
+        }
+
+        if let Some(decision) = shared.filter(|decision| decision.limit.is_some()) {
+            requested.retain(|slot| decision.admitted.contains(slot));
+        }
+        self.admitted = if shared.is_none() || app_withdrawal.is_some() {
+            admit_slots(limit, &self.admitted, requested, &selected)
+        } else {
+            requested
+        };
         let admitted = &self.admitted;
         let mut refused = BTreeSet::new();
         for pair in &mut snapshot.pairs {
@@ -410,31 +468,7 @@ impl ForwardingBudget {
         commands
     }
 
-    fn reconcile(
-        &mut self,
-        limit: Option<u32>,
-        requested: BTreeSet<(ForwardingKind, Uuid)>,
-        selected: &BTreeSet<(ForwardingKind, Uuid)>,
-    ) {
-        let Some(limit) = limit else {
-            self.admitted = requested;
-            return;
-        };
-        let mut next = BTreeSet::new();
-        let mut counts = BTreeMap::new();
-        // On shrink, keep admitted peers carrying a selected leg ahead of preparation-only peers.
-        for slot in selected
-            .intersection(&self.admitted)
-            .chain(requested.intersection(&self.admitted))
-            .chain(requested.difference(&self.admitted))
-        {
-            let count = counts.entry(slot.0).or_insert(0usize);
-            if *count < limit as usize && next.insert(*slot) {
-                *count += 1;
-            }
-        }
-        self.admitted = next;
-    }
+
 }
 
 #[cfg(test)]
@@ -610,6 +644,16 @@ mod tests {
         }
     }
     #[test]
+    fn first_finite_limit_keeps_selected_delivery_before_preparation() {
+        let selected = (ForwardingKind::Screen, Uuid::from_u128(2));
+        let preparing = (ForwardingKind::Screen, Uuid::from_u128(1));
+        assert_eq!(
+            admit_slots(Some(1), &BTreeSet::new(), [preparing, selected].into(), &[selected].into()),
+            [selected].into(),
+        );
+    }
+
+    #[test]
     fn competing_rooms_keep_one_slot_per_peer_and_kind() {
         use ForwardingKind::*;
         let x = Uuid::from_u128(2);
@@ -618,18 +662,18 @@ mod tests {
         let mut rooms = vec![(Screen, x), (Screen, x), (Voice, y), (File, y)];
         let initial = rooms.iter().copied().collect();
         let selected = BTreeSet::new();
-        budget.reconcile(Some(1), initial, &selected);
+        budget.admitted = admit_slots(Some(1), &budget.admitted, initial, &selected);
         assert_eq!(budget.admitted, [(Screen, x), (Voice, y), (File, y)].into());
         rooms.push((Screen, y));
         rooms.remove(0);
-        budget.reconcile(Some(1), rooms.iter().copied().collect(), &selected);
+        budget.admitted = admit_slots(Some(1), &budget.admitted, rooms.iter().copied().collect(), &selected);
         assert!(!budget.admitted.contains(&(Screen, y)));
         rooms.remove(0);
-        budget.reconcile(Some(1), rooms.iter().copied().collect(), &selected);
+        budget.admitted = admit_slots(Some(1), &budget.admitted, rooms.iter().copied().collect(), &selected);
         assert!(budget.admitted.contains(&(Screen, y)));
-        budget.reconcile(Some(0), rooms.iter().copied().collect(), &selected);
+        budget.admitted = admit_slots(Some(0), &budget.admitted, rooms.iter().copied().collect(), &selected);
         assert!(budget.admitted.is_empty());
-        budget.reconcile(None, rooms.iter().copied().collect(), &selected);
+        budget.admitted = admit_slots(None, &budget.admitted, rooms.iter().copied().collect(), &selected);
         assert_eq!(budget.admitted, rooms.into_iter().collect());
     }
 }

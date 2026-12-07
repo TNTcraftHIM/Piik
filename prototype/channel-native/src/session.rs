@@ -1144,6 +1144,10 @@ impl Session {
         stop: &mut (impl Future<Output = ()> + Unpin),
         routing: Routing,
     ) -> Result<()> {
+        if let Some(hosting) = &self.hosting {
+            let directory = hosting.directory.clone();
+            self.forwarding_limit = tokio::task::spawn_blocking(move || Hosting::forwarding_limit(&directory)).await??;
+        }
         let mut signaling = crate::proxy::Signaling::new(&self.config.url, routing).await?;
         loop {
             #[cfg(feature = "capture")]
@@ -1168,6 +1172,7 @@ impl Session {
                     can_use_peer_transport: true,
                     can_prepare_udp: self.config.server_udp.is_none(),
                     can_receive_video_layers: true,
+                    app_forwarding_limit: self.hosting.as_ref().filter(|_| self.service_admission.is_none()).map(|_| self.forwarding_limit),
                     name: self.config.name.clone(),
                     credential: self.config.credential.clone(),
                     owner_key: self.config.owner_key.clone(),
@@ -1254,6 +1259,10 @@ impl Session {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
     {
+        let declared_limit = match &join {
+            Command::Join { app_forwarding_limit, .. } => *app_forwarding_limit,
+            _ => None,
+        };
         // Preserve the original initial-command ordering before a split reader
         // can consume a server rejection followed immediately by Close.
         match self.wait_unadmitted(write(socket, &join, None), stop).await? {
@@ -1286,7 +1295,7 @@ impl Session {
         };
         tokio::select! {
             _ = reading => unreachable!(),
-            result = self.connected_messages(&mut writer, &mut incoming, end, stop) => result,
+            result = self.connected_messages(&mut writer, &mut incoming, end, stop, declared_limit) => result,
         }
     }
 
@@ -1296,6 +1305,7 @@ impl Session {
         incoming: &mut mpsc::Receiver<Incoming>,
         carrier_end: watch::Receiver<Option<Instant>>,
         stop: &mut (impl Future<Output = ()> + Unpin),
+        declared_limit: Option<Option<u32>>,
     ) -> Result<bool> {
         enum Step {
             Stop,
@@ -1322,6 +1332,11 @@ impl Session {
             let step = {
                 let work = async {
                     if let Some((event, _budget)) = pending.take() {
+                        if matches!(&event, Event::Welcome { .. })
+                            && declared_limit.is_some_and(|sent| sent != self.forwarding_limit)
+                        {
+                            write(socket, &Command::SetAppForwardingLimit { limit: self.forwarding_limit }, None).await?;
+                        }
                         self.admit(Some(Arc::new(_budget)));
                         self.route_event(event, socket).await?;
                         self.admit(None);
@@ -1512,7 +1527,7 @@ impl Session {
                         self.forwarding_limit = capacity;
                         let live = self.live.as_mut().unwrap();
                         if let Some(state) = &mut live.room.retained_forwarding {
-                            live.forwarding_budget.apply_retained(capacity, hosting.identity.1, state);
+                            live.forwarding_budget.withdraw_to(capacity, live.session, hosting.identity.1, state);
                             let (pairs, files, watches) = (state.pairs.clone(), state.files.clone(), state.watch_bytes.clone());
                             live.drive_peer(&self.pending_captures, None, |peers| peers.withdraw_forwarding(pairs, files, watches)).await?;
                         }
@@ -1908,9 +1923,7 @@ impl Session {
                 let WelcomeFiles {
                     candidates,
                     ambiguous,
-                    forwarding_limit,
                 } = discovered??;
-                self.forwarding_limit = forwarding_limit;
                 self.config.credential = Some(credential);
                 let mut creating = Vec::new();
                 if !resumed {
@@ -3460,6 +3473,9 @@ impl Session {
         socket: &mut Writer<'_>,
     ) -> Result<()> {
         self.forwarding_limit = limit;
+        if self.hosting.is_some() && self.service_admission.is_none() {
+            write(socket, &Command::SetAppForwardingLimit { limit }, None).await?;
+        }
         let state = self
             .live
             .as_ref()
@@ -3629,7 +3645,6 @@ fn service_hosts_rooms(service_admitted: bool, state: &Snapshot) -> bool {
 struct WelcomeFiles {
     candidates: Vec<(RoomFile, Option<Uuid>)>,
     ambiguous: BTreeSet<String>,
-    forwarding_limit: Option<u32>,
 }
 
 fn welcome_files(
@@ -3640,10 +3655,8 @@ fn welcome_files(
 ) -> Result<WelcomeFiles> {
     let mut policies = BTreeMap::new();
     let mut ambiguous = BTreeSet::new();
-    let mut forwarding_limit = None;
     if let Some(directory) = directory {
         std::fs::create_dir_all(&directory)?;
-        forwarding_limit = Hosting::forwarding_limit(&directory)?;
         let catalog = discover_room_ids(
             &directory,
             |path| {
@@ -3709,7 +3722,6 @@ fn welcome_files(
     Ok(WelcomeFiles {
         candidates,
         ambiguous,
-        forwarding_limit,
     })
 }
 

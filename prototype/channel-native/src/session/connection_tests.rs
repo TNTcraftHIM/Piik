@@ -32,6 +32,7 @@ async fn reader_preserves_rejection_and_malformed_frame_before_close() {
         let mut peer = WebSocketStream::from_raw_socket(remote, Role::Server, None).await;
         let mut session = connection_session("ws://memory.invalid".into());
         let join = Command::Join {
+            app_forwarding_limit: None,
             snapshot_form: Default::default(),
             version: piik_channel_core::PRODUCT_VERSION,
             name: "Memory client".into(),
@@ -108,6 +109,7 @@ async fn reader_keeps_invalid_utf8_on_carrier_recovery_path() {
 
     let mut session = connection_session("ws://memory.invalid".into());
     let join = Command::Join {
+        app_forwarding_limit: None,
         snapshot_form: Default::default(),
         version: piik_channel_core::PRODUCT_VERSION,
         name: "Memory client".into(),

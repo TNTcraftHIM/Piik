@@ -39,7 +39,10 @@ pub enum Command {
         can_prepare_udp: bool,
         #[serde(default)]
         can_receive_video_layers: bool,
+        #[serde(default, deserialize_with = "nullable_patch", skip_serializing_if = "Option::is_none")]
+        app_forwarding_limit: Option<Option<u32>>,
     },
+    SetAppForwardingLimit { limit: Option<u32> },
     SetProfile {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
@@ -372,7 +375,7 @@ fn picture_patch<'de, D: serde::Deserializer<'de>>(
     avatar(d).map(Some)
 }
 
-fn nullable_patch<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+pub(crate) fn nullable_patch<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)
@@ -1410,9 +1413,20 @@ impl LinkedOutputs {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedForwarding {
+    pub app_session_id: Uuid,
+    pub limit: Option<u32>,
+    pub admitted: BTreeSet<(crate::forwarding::ForwardingKind, Uuid)>,
+    pub wake: BTreeMap<crate::forwarding::ForwardingKind, u64>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_forwarding: Option<LinkedForwarding>,
     #[serde(default, skip_serializing_if = "LinkedOutputs::is_empty")]
     pub linked_outputs: LinkedOutputs,
     pub watch_activities: Vec<WatchActivity>,

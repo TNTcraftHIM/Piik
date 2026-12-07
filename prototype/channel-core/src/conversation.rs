@@ -952,6 +952,7 @@ mod room_tests {
                 host_session,
                 Endpoint {
                     helper_session_id: None,
+                    linked_forwarding_limit: None,
                     member: owner,
                     can_use_peer_transport: true,
                     connected: true,
@@ -961,6 +962,7 @@ mod room_tests {
                 sender,
                 Endpoint {
                     helper_session_id: None,
+                    linked_forwarding_limit: None,
                     member: actor,
                     can_use_peer_transport: true,
                     connected: true,

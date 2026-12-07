@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 mod discovery;
 mod media_proof;
+mod shared_forwarding;
 use discovery::Repairs;
 
 /// Domain admission, hosted-room directory and shared transport leases.
@@ -32,6 +33,7 @@ pub struct Channel {
     pub(crate) remote: BTreeMap<String, RemoteRoom>,
     transports: TransportBook,
     repairs: Repairs,
+    shared_forwarding: shared_forwarding::Groups,
     input_registrations: BTreeMap<Uuid, Vec<crate::input::InputRegistration>>,
     input_presence: BTreeMap<Uuid, Vec<crate::input::InputParticipant>>,
     ice_servers: Vec<Value>,
@@ -200,6 +202,7 @@ impl Channel {
             remote: BTreeMap::new(),
             transports: TransportBook::default(),
             repairs: BTreeMap::new(),
+            shared_forwarding: Default::default(),
             input_registrations: BTreeMap::new(),
             input_presence: BTreeMap::new(),
             ice_servers,
@@ -258,6 +261,15 @@ impl Channel {
                 if previous != helper_session_id {
                     current.helper_session_id = helper_session_id;
                     events.extend(self.sync_hosts(previous.is_some(), now));
+                    broadcast = true;
+                }
+            }
+            Command::SetAppForwardingLimit { limit } => {
+                let owner = self.identity.sessions.get_mut(&session_id).unwrap();
+                let current = owner.app_forwarding_limit.as_mut().ok_or("not_app_session")?;
+                if *current != limit {
+                    *current = limit;
+                    events.extend(self.sync_hosts(false, now));
                     broadcast = true;
                 }
             }
@@ -554,6 +566,7 @@ impl Channel {
         for room in self.remote.values_mut() {
             room.prune_projection(&endpoints, self.service_transit, self.transit_policy, |pair| transports.has_pair(pair));
         }
+        self.shared_forwarding.reconcile(&self.identity, self.remote.values());
         self.reconcile_transports(&endpoints, now);
     }
 
@@ -670,6 +683,7 @@ impl Channel {
         }
         let name = title(&state.header.name).ok_or("invalid_state")?;
         self.identity = identity;
+        self.shared_forwarding = Default::default();
         self.id = state.header.id;
         self.name = name;
         self.icon = state.header.icon;
@@ -1134,7 +1148,10 @@ impl Channel {
         action: HostAction,
         now: u64,
     ) -> Result<(Uuid, Event), &'static str> {
-        let endpoints = self.identity.endpoints();
+        let mut endpoints = self.identity.endpoints();
+        for (id, limit) in shared_forwarding::Groups::endpoint_limits(&self.identity) {
+            endpoints.get_mut(&id).expect("admitted endpoint").linked_forwarding_limit = Some(limit);
+        }
         let remote = self.remote.get_mut(id).ok_or("room_unavailable")?;
         if !Self::host_online(&self.identity, remote) {
             return Err("room_host_offline");
@@ -1440,11 +1457,14 @@ impl Channel {
         let service = service_endpoint
             .filter(|_| projection.allow_service_relay)
             .map(|service| service.session_id);
+        let linked_limits = shared_forwarding::Groups::endpoint_limits(&self.identity);
         if projection.relay_session_ids.len() > sessions
             || !projection.relay_session_ids.is_subset(&relay_scope)
             || projection.relay_session_ids.iter().any(|id| {
                 !endpoints.get(id).is_some_and(|e| e.can_use_peer_transport)
-                    || projection.views.get(id).is_some_and(|view| view.relay_override == Some(0))
+                    || linked_limits.get(id).copied().unwrap_or_else(|| {
+                        projection.views.get(id).and_then(|view| view.relay_override)
+                    }) == Some(0)
                     || Some(*id) != service && (Some(*id) == service_only
                         || self.hosting_mode == HostingMode::Hosted && *id == binding.session())
             })
@@ -1781,13 +1801,15 @@ impl Channel {
         // and the shared connection plan may still advance in this turn.
         let unchanged = (unchanged_projection && !invalidated).then(|| (
             self.transports.clone(),
+            self.shared_forwarding.clone(),
             self.remote.values().map(|room| room.projection().cloned()).collect::<Vec<_>>(),
         ));
         self.reconcile(now);
         let mut accepted = self.finish_host_output(id, output.revision, output.reply, true);
         accepted.summary_changed = summary_changed;
-        accepted.state_changed = unchanged.as_ref().is_none_or(|(transports, projections)| {
+        accepted.state_changed = unchanged.as_ref().is_none_or(|(transports, groups, projections)| {
             transports != &self.transports
+                || groups != &self.shared_forwarding
                 || self.remote.values().map(|room| room.projection()).ne(projections.iter().map(Option::as_ref))
         });
         // A room output can grant access to an already confirmed pair in another room.
@@ -2090,6 +2112,7 @@ impl Channel {
             .chain(std::iter::once(self.identity.owner_id))
             .collect();
         Snapshot {
+            linked_forwarding: self.shared_forwarding.snapshot(session_id),
             linked_outputs,
             watch_activities,
             watch_bytes,
