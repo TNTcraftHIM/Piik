@@ -109,8 +109,45 @@ limitation reason stays the opening fact and no longer opens a trial alone.
 Nothing of it is on your line yet. I read the candidate when it lands, and
 build and run the Windows App here.
 
-The switching-policy read and the Browser sender's branch come in their own
-letter.
+The Browser sender's branch comes in its own letter.
+
+## 7. The switching policy: what mature senders do
+
+The comparison TODO asks for before a policy is chosen. Each line was read in
+the source at the commit named; I checked the quotes against the files.
+
+| Question | What they do | Source |
+| --- | --- | --- |
+| A codec change because the network is limited | None does it. lib-jitsi-meet: "Do nothing if the limitation reason is bandwidth since the browser will dynamically adapt the outbound resolution". libwebrtc has the hook (`EncoderSelectorInterface::OnAvailableBitrate`), and its `api`, `call`, `media`, `modules`, `pc`, `sdk` and `video` trees hold no implementation beside a test mock. | lib-jitsi-meet `modules/qualitycontrol/QualityController.ts` 399-405 at `d0a6d27a`; libwebrtc `api/video_codecs/video_encoder_factory.h` 35-63 at mirror `3710345e` |
+| A codec change because encoding is CPU-limited | lib-jitsi-meet only, after resolution has already adapted: still limited 60 s later, one step down a complexity list, never back up in that call. For a screen its list is VP9, VP8, AV1, "based on the results of manual performance tests", and a mobile client never takes AV1 for relief. | same file 25-31 and 315-345; `service/RTC/StandardVideoQualitySettings.ts` 103-118; `modules/qualitycontrol/CodecSelection.ts` 262 |
+| Load before any codec change | The SDK lowers resolution or frame rate: overuse at 85 % (hardware 200 %), two checks of 5 s, ramp-up delay 40 s doubling to 240 s. | libwebrtc `video/adaptation/overuse_frame_detector.h` 34, `.cc` 47-55 |
+| The encoder fails | Same codec in software where one exists, hardware tried again at the next re-initialisation. With no working encoder for the codec, the next negotiated codec until the next negotiation. | libwebrtc `api/video_codecs/video_encoder_software_fallback_wrapper.cc` 340-401; `media/engine/webrtc_video_engine.cc` 1266-1275 |
+| A receiver that cannot take the better codec | A compatible second encoding for it, VP8 or H264, and the regression is one way. | LiveKit JS `src/room/track/options.ts` 16-23, 428 at `d636b1e3`; LiveKit `pkg/rtc/mediatrackreceiver.go` 252-255 at `6beb5f29` |
+| A desktop App with several vendor encoders | A real test encode of each in a fixed order, hardware first and software last, again before each session. An encode error during a session ends it. | Sunshine `src/video.cpp` 1603-1621, 3321-3352, 3094-3096; `src/nvhttp.cpp` 1438-1442 at `4126fbef` |
+| What a page can read and do | `encodings[].codec` through `setParameters`: Chrome 119, Firefox 142, not Safari. `qualityLimitationReason`: Chrome only, and it names bandwidth before cpu when both hold. AV1 send: Chrome desktop and Firefox, software included. HEVC send: Chrome 136 with a hardware encoder, never Firefox. | MDN browser-compat-data 8.1.12; webrtc-stats; Chrome Platform Status entries for the AV1 encoder and HEVC in WebRTC |
+
+**The policy I propose for the record**, yours to word:
+
+1. **The network never changes the codec.** A limited network changes rate,
+   resolution and frame rate, which the RTC SDK owns today.
+2. **A better codec is a quiet upgrade under the present contract**: a
+   candidate the sender can encode and the receiver negotiated, tried with
+   spare allocation while the compatible picture stays, promoted on the
+   receiver's presentation, with the attempted status kept. It is not offered
+   while the compatible encoding is itself CPU-limited.
+3. **Sustained CPU limit on the better codec returns that output to the
+   compatible one, once for that share.** The SDK's own adaptation comes
+   first; the step is taken when the limit is still there after it. The
+   signal is the sender's own: the limitation reason where the Browser
+   reports it, the encoding worker's lag elsewhere.
+4. **Execution stays with the worker**: hardware failure to software in the
+   same codec, hardware tried again when the encoder is next opened. No
+   mature sender read moves between hardware and software by load alone.
+
+Not established by the read: Safari's AV1 and HEVC sending in a stable
+release, Chrome for Android's AV1 sending, and whether AV1 is the cheaper
+encode for a shared screen on our own workloads, which is the comparison
+TODO keeps.
 
 ## Checks on your line
 
