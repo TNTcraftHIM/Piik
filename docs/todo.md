@@ -158,8 +158,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   For the reported Linux Browser ICE failures beside working IPv6 viewers,
   compare both endpoints within the failed attempt's collection window before
   attributing the failure to a NAT mapping class or changing the probe budget.
-- [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
-  with matching newly built executables and record their outcomes.
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
   Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
@@ -170,11 +168,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Keep Native queue summaries separate from renderer
   timing and physical frame presentation.
-- [ ] **Native caption visual acceptance.** Verify the integrated caption's
-  materials against the underlying page in both themes on the matching Windows
-  package, including modal surfaces and maximize/restore.
-  Verify shared typography and the setup action
-  through the actual Native windows.
+- [ ] **Native window typography.** Verify the shared type scale in the Windows
+  App's caption and permission windows.
 - [ ] **Missing chat thumbnails.** On the reporting setup, trace the message
   through stored history, media clearing and rendering. Check whether the
   failure affects older history, new messages or both.

@@ -21,6 +21,15 @@ and permits. Ordinary ICE stays independent. No additional scheduler or
 timeout is introduced. Keep `claude/turn-probe` as reproducible study material,
 outside the product branch.
 
+Take `3be937cb` as a qualitative study of intervening mappings, with no product
+policy change. One detail for any follow-up: varying the send count changes
+the calls to `Nat::pass`, so a fixed seed does not preserve the same background
+allocation path. The aggregate distribution is still valid; individual seed
+differences are not paired counterfactuals. If isolating ordinary traffic next,
+use the same send times in both arms, reusing prewarmed tuples in one and opening
+fresh tuples in the other. This optional refinement does not hold the beta or
+justify restricting ordinary ICE.
+
 ## Owner decision: attachment originals
 
 The owner explicitly declined ordinary recipients supplying their downloaded
@@ -53,9 +62,11 @@ device's retest remain outstanding; diagnostic coverage is not a field fix.
 
 ## This week's internal beta
 
-The owner wants a larger private beta this week. We are preparing matching
-Windows, Linux and Android packages with one Web bundle. Existing valid checks
-are reused; package acceptance covers the changed main paths and actual public
-invitations. Native load/trial experiments and the public 3.0 cutover remain
+The owner wants a larger private beta this week. Code is frozen at `a1234108e`
+for matching Windows, Linux and Android packages with one Web bundle. Existing
+valid checks are reused; package acceptance covers the changed main paths and
+actual public invitations. The old acceptance-script rerun item was superseded
+by later behavior evidence and this matched-package check. Native load/trial
+experiments and the public 3.0 cutover remain
 separate work. No additional speculative mechanisms or repeated full suites are
 part of this milestone.
