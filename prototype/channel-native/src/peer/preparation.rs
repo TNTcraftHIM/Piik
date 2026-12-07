@@ -3345,6 +3345,113 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn refusing_a_named_pool_wait_releases_its_turn_for_a_non_pool_sibling() -> Result<()> {
+        let _alone = BUDGETS.lock().await;
+        let occupied = POOL_SOCKETS.try_acquire_many(2 * RANDOM_PORTS as u32)?;
+        let in_turn = InTurn::default();
+        let target = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(address) = target.local_addr()? else { unreachable!() };
+        let pair = Uuid::new_v4();
+        let mut preparation = Preparation::new(pair, [81; 32], Ipv4Addr::LOCALHOST, Instant::now() + PHASE_BOUND)?;
+        preparation.turn = Some(in_turn.clone().lock_owned().await);
+        let survey = Survey {
+            preparation,
+            observation: Observation::Named { address: Ipv4Addr::new(203, 0, 113, 8),
+                windows: vec![UdpWindow { first: 42000, step: 1, count: 32 }], meet: 42000 },
+            retained: None,
+        };
+        let (commands, mut said) = mpsc::channel(4);
+        let (input, mut incoming) = mpsc::channel(4);
+        let (entered, waiting) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let checks = survey.check_plan(ProbePlan { targets: vec![address],
+                random: Some(RandomRole::Pool { ready_after: usize::from(READY_SOCKETS) }) }, &commands, &mut incoming);
+            tokio::pin!(checks);
+            ensure!(futures_util::poll!(&mut checks).is_pending(), "pool did not wait for capacity");
+            let _ = entered.send(());
+            checks.await
+        });
+        let mut pool = Pending { candidate_source: None, pair, instance: Uuid::new_v4(), input,
+            outcome: PreparationOutcome::Superseded, task };
+        waiting.await?;
+        ensure!(in_turn.try_lock().is_err(), "waiting Named pool released its turn");
+        ensure!(silent(&target) && said.try_recv().is_err(), "waiting pool primed or said Ready");
+
+        // The sibling uses the actual ordered-turn owner and non-pool checks.
+        // These are the post-survey inputs of a Named/Named meeting; loopback
+        // endpoints stay in the existing check_target helper, off the public wire.
+        let (commands, mut events) = mpsc::channel(4);
+        let (input, mut incoming) = mpsc::channel(4);
+        let (entered, waiting) = tokio::sync::oneshot::channel();
+        let sibling_turn = in_turn.clone();
+        let sibling = tokio::spawn(async move {
+            let pair = Uuid::new_v4();
+            let turn = {
+                let turn = take_turns(pair, true, sibling_turn, &commands, &mut incoming);
+                tokio::pin!(turn);
+                ensure!(futures_util::poll!(&mut turn).is_pending(), "sibling did not wait for its turn");
+                let _ = entered.send(());
+                turn.await?
+            };
+            let mut preparation = Preparation::new(pair, [82; 32], Ipv4Addr::LOCALHOST, Instant::now() + PHASE_BOUND)?;
+            preparation.turn = Some(turn);
+            let survey = Survey { preparation, observation: Observation::Unknown, retained: None };
+            survey.check_target(address, &commands, &mut incoming).await
+        });
+        waiting.await?;
+        ensure!(events.try_recv().is_err(), "sibling began while the Named turn was held");
+
+        // Ordinary UDP uses no mapping turn and remains usable during this wait.
+        let ordinary = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        ordinary.send_to(b"ordinary", address).await?;
+        let mut bytes = [0; 2048];
+        let (n, _) = tokio::time::timeout(Duration::from_secs(1), target.recv_from(&mut bytes)).await??;
+        ensure!(&bytes[..n] == b"ordinary", "waiting pool sent instead of ordinary UDP");
+        pool.signal(UdpSignal::Unavailable {})?;
+        ensure!(matches!(pool.close(PreparationOutcome::Superseded).await, PreparationOutcome::PeerRefused));
+        ensure!(said.recv().await.is_none() && silent(&target), "refused pool primed or sent Ready");
+        ensure!(POOL_SOCKETS.available_permits() == 0, "fixture capacity changed");
+
+        ensure!(matches!(udp(tokio::time::timeout(Duration::from_secs(1), events.recv()).await?), Some(UdpSignal::Begin {})),
+            "sibling did not begin after refusal");
+        input.send(UdpSignal::Begin {}).await?;
+        let mut sources = HashSet::new();
+        let mut first = None;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while sources.len() < usize::from(MEET_SOCKETS) {
+                let (n, from) = target.recv_from(&mut bytes).await?;
+                let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
+                request.decode()?;
+                ensure!(request.typ == BINDING_REQUEST, "sibling did not send a binding check");
+                sources.insert(from);
+                first.get_or_insert((from, request.transaction_id));
+            }
+            Ok::<_, anyhow::Error>(())
+        }).await??;
+        let (from, transaction) = first.context("sibling sent no check")?;
+        let key = "52".repeat(32);
+        let provider = rtc_crypto::default_provider()?;
+        let integrity = MessageIntegrity::new_short_term_integrity_with_provider(key, provider.crypto());
+        let mut response = Message::new();
+        response.build(&[Box::new(BINDING_SUCCESS), Box::new(transaction)])?;
+        integrity.add_to(&mut response)?;
+        FINGERPRINT.add_to(&mut response)?;
+        target.send_to(&response.raw, from).await?;
+        input.send(UdpSignal::Complete).await?;
+        let prepared = tokio::time::timeout(Duration::from_secs(1), sibling).await???;
+        ensure!(prepared.checks.authenticated_reply && prepared.checks.peer_complete == Some(true));
+        ensure!(prepared.checks.socket_count == usize::from(MEET_SOCKETS) && POOL_SOCKETS.available_permits() == 0,
+            "non-pool sibling consumed pool capacity");
+        ensure!(matches!(udp(events.recv().await), Some(UdpSignal::Complete)), "sibling did not report proof");
+        drop(prepared);
+        for source in sources { std::net::UdpSocket::bind(source)?; }
+        drop((ordinary, target, occupied));
+        ensure!(in_turn.try_lock().is_ok() && POOL_SOCKETS.available_permits() == 2 * RANDOM_PORTS,
+            "cancelled preparation or sibling retained a turn or capacity");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_runtimes_turn_passes_on_from_one_port_and_stays_with_named_ports() -> Result<()> {
         let in_turn = InTurn::default();
         // One port: the survey's socket has its mapping, and the peer's observation is awaited
