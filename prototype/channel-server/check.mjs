@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { spawn } from "node:child_process";
+import { createSocket } from "node:dgram";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import WebSocket from "ws";
+import { freePort, freeUdpPort } from "./acceptance-udp-port.mjs";
 import { ChannelEventDecoder, checkDomainVersion, DomainVersionMismatch, eventSchema } from "../../src/client/channel/protocol.ts";
 import { productVersion } from "../../scripts/release-version.mjs";
 
@@ -16,15 +22,16 @@ assert(ownerKey, "Set PIIK_CHANNEL_OWNER_KEY to the local server's owner bootstr
 const videoSettings = { ceiling: { resolution: { width: 1280, height: 720 }, maxFramerate: 30, maxBitrate: 3_000_000 }, degradationPreference: 'balanced' };
 const source = { kind: "screen", name: null };
 
-async function connect(t, join = {}) {
-  const socket = new WebSocket(endpoint, { origin });
+async function connect(t, join = {}, server = { endpoint, origin }) {
+  const socket = new WebSocket(server.endpoint, { origin: server.origin });
   const decoder = new ChannelEventDecoder();
-  const inbox = [], waiters = [];
+  const inbox = [], waiters = [], signals = [];
   const recent = [];
   let closeCode;
   socket.on("close", code => { closeCode = code; });
   socket.on("message", bytes => {
     const raw = JSON.parse(bytes.toString());
+    if (raw.type === "signal") signals.push(raw);
     let event;
     try {
       checkDomainVersion(raw, { ...version, ...join });
@@ -64,7 +71,7 @@ async function connect(t, join = {}) {
   };
   t.after(() => { socket.terminate(); for (const waiter of waiters) clearTimeout(waiter.timer); });
   await once(socket, "open");
-  const client = { socket, wait,
+  const client = { socket, wait, signals,
     async request(command) {
       const requestId = randomUUID();
       const response = wait(event => event.type === "reply" && event.requestId === requestId, command.type);
@@ -78,6 +85,126 @@ async function connect(t, join = {}) {
   client.welcome = await wait(event => ["welcome", "error", "incompatible_version"].includes(event.type), "join result");
   return client;
 }
+
+test("Native preparation Begin stays on its authorized pair and leaves ordinary signaling available", { timeout: 30_000 }, async t => {
+  // Only this contract case enables preparation; its configured destinations are owned loopback sockets.
+  // They do not answer STUN. This checks Domain signaling authority, not UDP reachability.
+  const directory = await mkdtemp(join(tmpdir(), "piik-preparation-protocol-"));
+  const destinations = [], clients = [];
+  let processHandle, exited;
+  t.after(async () => {
+    for (const client of clients) client.socket.terminate();
+    if (processHandle && processHandle.exitCode === null && processHandle.signalCode === null) processHandle.kill();
+    if (exited) await exited;
+    for (const socket of destinations) await new Promise(resolve => socket.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  for (const address of ["127.0.0.1", "127.0.0.2", "127.0.0.3"]) {
+    const socket = createSocket("udp4");
+    destinations.push(socket);
+    const listening = once(socket, "listening");
+    socket.bind(0, address);
+    await listening;
+  }
+  const port = await freePort(), local = `http://127.0.0.1:${port}`;
+  const server = { endpoint: `ws://127.0.0.1:${port}/prototype/channel`, origin: local };
+  assert(process.env.CHANNEL_EXECUTABLE, "The protocol runner supplies its matching Server executable");
+  processHandle = spawn(process.env.CHANNEL_EXECUTABLE, [], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, PIIK_CHANNEL_BIND_ADDRESS: "127.0.0.1", PIIK_CHANNEL_PORT: String(port),
+      PIIK_CHANNEL_UDP_PORT: String(await freeUdpPort()), PIIK_CHANNEL_WEB_ORIGIN: local,
+      PIIK_CHANNEL_DATA_DIR: directory, PIIK_CHANNEL_OWNER_KEY: randomUUID(),
+      PIIK_CHANNEL_ICE_SERVERS: JSON.stringify([{ urls: destinations.map(socket => {
+        const address = socket.address(); return `stun:${address.address}:${address.port}`;
+      }) }]),
+    } });
+  exited = once(processHandle, "exit");
+  let output = "";
+  processHandle.stdout.on("data", bytes => { output += bytes; });
+  processHandle.stderr.on("data", bytes => { output += bytes; });
+  const ready = AbortSignal.timeout(10_000);
+  for (;;) {
+    if (processHandle.exitCode !== null) throw new Error(output);
+    if (await fetch(`${local}/healthz`, { signal: ready }).then(response => response.ok).catch(() => false)) break;
+    ready.throwIfAborted();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const add = async options => { const client = await connect(t, options, server); clients.push(client); return client; };
+  const first = await add({ canPrepareUdp: true, canReceiveVideoLayers: true });
+  const second = await add({ canPrepareUdp: true, canReceiveVideoLayers: true });
+  const outsider = await add({ canUsePeerTransport: false, canPrepareUdp: true });
+  const browser = await add({});
+  for (const client of [first, second, outsider, browser]) assert.equal(client.welcome.type, "welcome");
+  for (const client of [first, second, browser]) {
+    if (!client.welcome.state.channel.rooms.some(room => room.id === "living" && room.available))
+      await client.wait(event => event.type === "state" && event.state.channel.rooms.some(room => room.id === "living" && room.available), "available room for preparation contract");
+    assert.equal((await client.request({ type: "browse", roomId: "living", active: true })).result.type, "done");
+  }
+  const publicationId = randomUUID();
+  assert.equal((await first.request({ type: "publish", publication: {
+    id: publicationId, roomId: "living", kind: "screen", videoSettings, source,
+  } })).result.type, "done");
+  for (const viewer of [second, browser]) {
+    assert.equal((await viewer.request({ type: "subscribe", publicationId, enabled: true })).result.type, "done");
+  }
+  let fenceSequence = 0;
+  const fence = async client => {
+    const name = `Protocol fence ${++fenceSequence}`;
+    assert.equal((await client.request({ type: "set_profile", name })).result.type, "done");
+    return client.wait(event => event.type === "state" && event.state.users.some(user => user.name === name), "ordered recipient fence");
+  };
+  const snapshot = await fence(first);
+  const pair = snapshot.state.pairs.find(pair => pair.peerId === second.welcome.sessionId);
+  assert(pair, "current pair between the two Native-capable endpoints");
+  const browserPair = (await fence(browser)).state.pairs.find(pair => pair.peerId === first.welcome.sessionId);
+  assert(browserPair, "current ordinary Browser pair");
+  const signal = (client, pairId, payload) => client.request({ type: "signal", pairId, payload });
+  const [lower, higher] = first.welcome.sessionId < second.welcome.sessionId ? [first, second] : [second, first];
+  for (const [from, to] of [[lower, higher], [higher, lower]]) {
+    const before = to.signals.length;
+    assert.equal((await signal(from, pair.id, { udp: { type: "begin" } })).result.type, "done");
+    await fence(to);
+    assert.deepEqual(to.signals.slice(before).filter(event => event.pairId === pair.id), [
+      { type: "signal", pairId: pair.id, payload: { udp: { type: "begin" } } },
+    ]);
+  }
+  for (const invalid of [{ udp: { type: "begin" }, resync: true },
+    { udp: { type: "begin" }, description: { type: "offer", sdp: "fixture" }, exchangeId: randomUUID() }]) {
+    assert.equal((await signal(first, pair.id, invalid)).result.code, "invalid_signal");
+  }
+  const secondBefore = second.signals.length;
+  assert.equal((await signal(outsider, pair.id, { udp: { type: "begin" } })).result.type, "done");
+  assert.equal((await signal(first, randomUUID(), { udp: { type: "begin" } })).result.type, "done");
+  await fence(second);
+  assert.equal(second.signals.length, secondBefore, "an outsider or an unknown pair cannot relay Begin");
+  const browserBefore = browser.signals.length;
+  assert.equal((await signal(first, browserPair.id, { udp: { type: "begin" } })).result.code, "invalid_signal");
+  await fence(browser);
+  assert.equal(browser.signals.length, browserBefore, "Browser capability does not grant Native preparation");
+
+  const unknownBefore = second.signals.length;
+  assert.equal((await signal(first, pair.id, { udp: { type: "future_step" } })).result.type, "done");
+  await fence(second);
+  assert.deepEqual(second.signals.slice(unknownBefore).filter(event => event.pairId === pair.id), [
+    { type: "signal", pairId: pair.id, payload: { udp: { type: "unavailable" } } },
+  ]);
+  for (const [from, to, pairId] of [[first, second, pair.id], [first, browser, browserPair.id]]) {
+    const before = to.signals.length;
+    assert.equal((await signal(from, pairId, { resync: true })).result.type, "done");
+    const after = await fence(to);
+    assert.deepEqual(to.signals.slice(before).filter(event => event.pairId === pairId), [
+      { type: "signal", pairId, payload: { resync: true } },
+    ]);
+    assert(after.state.pairs.some(current => current.id === pairId));
+    assert.equal(to.socket.readyState, WebSocket.OPEN);
+  }
+  const retiredBefore = first.signals.length;
+  assert.equal((await second.request({ type: "link_state", pairId: pair.id, state: "failed" })).result.type, "done");
+  assert.equal((await signal(second, pair.id, { udp: { type: "begin" } })).result.type, "done");
+  const retired = await fence(first);
+  assert(!retired.state.pairs.some(current => current.id === pair.id));
+  assert.equal(first.signals.slice(retiredBefore).filter(event => event.pairId === pair.id).length, 0,
+    "a retired pair cannot forward Begin or recreate its transport lease");
+});
 
 test("the frontend accepts real cross-room publications and subscriptions", { timeout: 30_000 }, async t => {
   const clients = [];

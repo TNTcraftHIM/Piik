@@ -79,7 +79,7 @@ route replacement; all three independent receivers decoded advancing Opus.
 The third first-audio delay was about 68 seconds, including intervening route
 attempts, not one preparation timeout. Coordinate the local prediction and
 allocation phase before increasing probe counts; ordinary ICE and selected
-media paths have separate lifetimes. Coordination remains experimental.
+media paths have separate lifetimes.
 After the delivery-spare retention correction, one three-reader run completed
 only one pair; the other two kept their spares until actual failure and named
 the same source port. That separates premature route withdrawal from remaining
@@ -95,12 +95,13 @@ independent Browser users, without AppLink, and is not an App startup measure.
 The original coordinator counted permit waiting against its phase deadline and
 is not a production candidate.
 
-The revised candidate exchanges `Begin` after each endpoint obtains its local
+The Native adapter exchanges `Begin` after each endpoint obtains its local
 turn, in endpoint-ID order, and starts active observation timing after both
 turns are held. Its matched kernel control completed all three IPv4 Native
 paths and delivered decoded Opus, while the real Server protocol controls
-verified authorized relay and Browser boundaries. Integration and mixed
-capacity/cancellation checks remain separate acceptance work. These controls
+verified authorized relay and Browser boundaries. A Native owner control also
+verified that refusing a Named pool's capacity wait releases its turn for a
+non-pool sibling, while ordinary UDP remains usable. These controls
 do not establish Internet success probability or remove interference from
 other processes and ordinary ICE mappings.
 

@@ -126,18 +126,22 @@ mod tests {
         Nat::new(seed, address, Scope::AddressAndPort, Scope::AddressAndPort, ports, foreign_per_second)
     }
 
-    /// The survey a side makes before a pair: one socket after another asks the three observers
-    /// at once. Returns the samples and when the last was sent.
+    /// What a survey asks, as `(when, socket, observer)`: its sockets from `first` on, one after
+    /// another from `start_ms`, each asking the three observers at once.
+    fn asks(first: u32, start_ms: u32) -> impl Iterator<Item = (u32, u32, u32)> {
+        (0..u32::from(SURVEY_SOCKETS)).flat_map(move |socket| (0..3).map(move |index| (start_ms + socket * SURVEY_EVERY_MS + index, first + socket, index)))
+    }
+
+    fn ask(nat: &mut Nat, (now_ms, socket, index): (u32, u32, u32)) -> Sample {
+        let mapped = SocketAddrV4::new(nat.address, nat.send(socket, observer(index), now_ms));
+        Sample { socket: socket as u16, local_port: local_port(socket), observer: observer(index), sent_ms: now_ms, mapped }
+    }
+
+    /// The survey a side makes before a pair. Returns the samples and when the last was sent.
     fn survey(nat: &mut Nat) -> (Vec<Sample>, u32) {
-        let (mut samples, mut now_ms) = (Vec::new(), 0);
-        for socket in 0..u32::from(SURVEY_SOCKETS) {
-            for index in 0..3 {
-                now_ms = socket * SURVEY_EVERY_MS + index;
-                let mapped = SocketAddrV4::new(nat.address, nat.send(socket, observer(index), now_ms));
-                samples.push(Sample { socket: socket as u16, local_port: local_port(socket), observer: observer(index), sent_ms: now_ms, mapped });
-            }
-        }
-        (samples, now_ms)
+        let samples: Vec<Sample> = asks(0, 0).map(|asked| ask(nat, asked)).collect();
+        let ended_ms = samples.last().unwrap().sent_ms;
+        (samples, ended_ms)
     }
 
     /// The kinds of NAT tried: the mappings other traffic makes on each counter in a second, and
@@ -231,6 +235,61 @@ mod tests {
                 Some(false) => assert!(tried * 20 <= TRIALS, "{name}: {tried}"),
                 None => {}
             }
+        }
+    }
+
+    /// One side prepares with three peers, each behind a NAT of its own. In turn, a preparation
+    /// has the side's NAT to itself from its survey to the last of its new sockets. Together, the
+    /// three surveys and then the three openings run side by side, as tasks started at once do.
+    /// Returns how many of the three pairs named their ports on both sides, and how many met.
+    fn one_side_meets_three(seed: u64, ports: Ports, foreign: f64, together: bool) -> (u64, u64) {
+        let peer = |index: u32| Ipv4Addr::new(192, 0, 2, 9 + index as u8);
+        let mut here = hard(seed, HERE, ports, foreign);
+        let mut there: Vec<Nat> = (0..3).map(|index| hard(seed + 50_000 * u64::from(index + 1), peer(index), ports, foreign)).collect();
+        let groups: Vec<Vec<u32>> = if together { vec![vec![0, 1, 2]] } else { vec![vec![0], vec![1], vec![2]] };
+        let (mut start_ms, mut named, mut met) = (0, 0, 0);
+        for group in groups {
+            let mut asked: Vec<_> = group.iter().flat_map(|&index| asks(index * 1_000, start_ms).map(move |asked| (asked, index))).collect();
+            asked.sort_by_key(|((now_ms, ..), index)| (*now_ms, *index));
+            let mut samples = vec![Vec::new(); 3];
+            for (asked, index) in asked {
+                samples[index as usize].push(ask(&mut here, asked));
+            }
+            let open_ms = start_ms + (u32::from(SURVEY_SOCKETS) - 1) * SURVEY_EVERY_MS + 2 + LEAD_MS;
+            let mut aims = Vec::new();
+            for &index in &group {
+                // The peer surveys over the same time, with nothing else of its own on its NAT.
+                let there_samples: Vec<Sample> = asks(0, start_ms).map(|asked| ask(&mut there[index as usize], asked)).collect();
+                let (Ok(told_here), Ok(told_there)) = (tell(&samples[index as usize], open_ms), tell(&there_samples, open_ms)) else { continue };
+                if let (Some(Part::Meet { port: at_there }), Some(Part::Meet { port: at_here })) = (part(&told_here, &told_there), part(&told_there, &told_here)) {
+                    aims.push((index, SocketAddrV4::new(peer(index), at_there), SocketAddrV4::new(HERE, at_here)));
+                }
+            }
+            for socket in 0..u32::from(MEET_SOCKETS) {
+                for &(index, to_there, to_here) in &aims {
+                    let now_ms = open_ms + socket * POOL_EVERY_MS;
+                    here.send(index * 1_000 + 100 + socket, to_there, now_ms);
+                    there[index as usize].send(100 + socket, to_here, now_ms);
+                }
+            }
+            for (index, to_there, to_here) in aims {
+                named += 1;
+                met += u64::from(here.receive(to_here.port(), to_there).is_some() && there[index as usize].receive(to_there.port(), to_here).is_some());
+            }
+            start_ms = open_ms + u32::from(MEET_SOCKETS) * POOL_EVERY_MS;
+        }
+        (named, met)
+    }
+
+    #[test]
+    fn a_side_with_three_peers_meets_them_when_its_preparations_take_turns() {
+        for (name, ports, foreign) in [("one counter, quiet", Ports::Shared { counters: 1 }, 0.5), ("three counters, quiet", Ports::Shared { counters: 3 }, 0.5)] {
+            let pairs = |together| (0..TRIALS).map(|seed| one_side_meets_three(seed, ports, foreign, together)).fold((0, 0), |sum, pair| (sum.0 + pair.0, sum.1 + pair.1));
+            let (in_turn, together) = (pairs(false), pairs(true));
+            eprintln!("{name}, of {} pairs: in turn {} named and {} met, together {} named and {} met", 3 * TRIALS, in_turn.0, in_turn.1, together.0, together.1);
+            // In turn, as often as a pair by itself. Together, ports one pair was told go to another.
+            assert!(in_turn.1 * 5 >= 3 * TRIALS * 4, "{name}: {in_turn:?}");
+            assert!(together.1 * 5 < in_turn.1 * 4, "{name}: {together:?}");
         }
     }
 

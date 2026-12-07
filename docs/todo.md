@@ -34,11 +34,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   and capture-service startup using the correlated permission stages in the
   browser diagnostic report. The reported spinner alone does not identify
   which owner is waiting; the reporting device has not been retested.
-- [ ] **Attachment source boundary.** Confirm whether an online member's
-  independent, complete Browser cache may supply the original when the uploader
-  is offline, no hosted original exists and the member's system-saved copy has
-  been removed. The saved-copy action already checks the actual file. Keep the
-  current supplier policy pending the owner's answer; only this boundary is open.
+- [ ] **Uploader-owned attachment sources.** Apply the owner's decision that
+  ordinary recipients' downloaded or cached copies do not become sources for
+  other members. Keep those copies usable locally, retain ordinary live relay,
+  and align source admission, reconnection and the attachment card.
 - [ ] **Android self-preview loses its video track.** A beta.108 report on a
   Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
   phone. Its local ICE/DTLS connection succeeds,

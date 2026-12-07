@@ -990,6 +990,7 @@ struct Driver {
     retiring_pair: Option<JoinHandle<()>>,
     retirement_failed: mpsc::Sender<tokio::task::JoinError>,
     preparings: HashMap<Uuid, preparation::Pending>,
+    in_turn: preparation::InTurn,
     publications: HashMap<Uuid, PublicationInfo>,
     sources: HashMap<Uuid, Source>,
     #[cfg(feature = "capture")]
@@ -1078,6 +1079,7 @@ impl NativePeers {
                 retiring_pair: None,
                 retirement_failed,
                 preparings: HashMap::new(),
+                in_turn: Default::default(),
                 publications: HashMap::new(),
                 sources: HashMap::new(),
                 #[cfg(feature = "capture")]
@@ -2629,7 +2631,7 @@ impl Driver {
                         let urls = self.ice.iter().flat_map(|server| server.urls.iter().map(String::as_str));
                         if let Some(servers) = piik_channel_core::udp::stun_servers(urls) {
                             self.preparings.insert(id, preparation::Pending::start(
-                                self.session, &plan, &self.pairs[&id].pc, servers, self.commands.clone()));
+                                self.session, &plan, &self.pairs[&id].pc, servers, self.commands.clone(), self.in_turn.clone()));
                         }
                     }
                 } else if plan.udp_preparation.is_none() {
