@@ -554,13 +554,17 @@ not grant capture ownership or helper eligibility.
 
 For an assisted screen, the Browser remains the real viewer and supplies decoded
 and presentation proof. Its audience entry names the derived helper so the source
-can attribute its own App's observations. The Browser becomes a presentation leaf. Replacing
+can attribute its own App's observations. A remotely received picture ends at
+the Browser's presentation leaf. Replacing
 `parent → Browser → children` with `parent → App → {Browser, children}` uses the
 same prepared branch operation, retaining old playback until affected viewers
 prove the replacement. The exact App-to-Browser presentation edge does not
 consume WAN fanout; its PeerConnection, media output and overlap resources still
 use normal admission. Same-user endpoints alone do not qualify for this exception.
-Native capture preview follows this same presentation-edge rule.
+A linked pair's own source can also use its Browser to carry the original
+outward while displaying it locally. That source output follows the room and
+publication's direct limits; displaying another participant's picture does not
+turn its final presentation into a relay.
 
 The binding belongs to the Browser session. Moving to another room or ending a
 screen does not release assistance still needed by a call or file transfer.
