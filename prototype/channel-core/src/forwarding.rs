@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+mod limited_copies;
 mod screen_capacity;
+pub use limited_copies::{LimitedCopies, Window};
 pub use screen_capacity::{PathRate, SenderRates};
 
 // Auto's accepted startup allowance before a sender has capacity evidence.

@@ -12,7 +12,7 @@ use crate::{
 use anyhow::{anyhow, Context, Result};
 use futures_util::StreamExt;
 use piik_channel_core::file_room::FilePlan;
-use piik_channel_core::forwarding::{PathRate, PendingScreenCopy, PendingScreenReference, SenderRates};
+use piik_channel_core::forwarding::{LimitedCopies, PathRate, PendingScreenCopy, PendingScreenReference, SenderRates};
 use piik_channel_core::supports_audio_send_bitrate;
 use piik_channel_core::wire::Snapshot;
 use piik_channel_core::wire::{
@@ -973,6 +973,9 @@ struct ScreenCopyReference {
 
 struct Driver {
     screen_copy: Option<ScreenCopyCheck>,
+    limited_copies: LimitedCopies,
+    limited_readings: bandwidth::LimitedReadings,
+    started: Instant,
     transport: transport::Runtime,
     session: Uuid,
     ice: Vec<IceServer>,
@@ -1058,6 +1061,9 @@ impl NativePeers {
             let transport = transport::Runtime::new(server_udp.clone());
             let mut d = Driver {
                 screen_copy: None,
+                limited_copies: LimitedCopies::default(),
+                limited_readings: Default::default(),
+                started: Instant::now(),
                 transport,
                 session: session_id,
                 ice: ice_servers,
@@ -1102,7 +1108,7 @@ impl NativePeers {
                     std::result::Result<Result<preparation::Prepared>, tokio::task::JoinError>,
                 ),
                 Bandwidth,
-                Tick,
+                Tick(tokio::time::Instant),
             }
             let result = loop {
                 let turn = tokio::select! {
@@ -1117,12 +1123,12 @@ impl NativePeers {
                     Some((video,reply))=d.inputs.replies.next()=>Turn::Reply(video,reply),
                     Some(publication)=d.inputs.presence.next()=>Turn::InputPresence(publication),
                     _=bandwidth_changed.notified()=>Turn::Bandwidth,
-                    _=tick.tick()=>Turn::Tick,
+                    due=tick.tick()=>Turn::Tick(due + tick.period()),
                 };
                 let refresh_preparation = matches!(&turn,
                     Turn::Input(Input::Update(..) | Input::ObservePreparation(_) | Input::Signal(..) | Input::Resumed(_))
                     | Turn::Event(Event::PreparedPath(..) | Event::State(..)) | Turn::Prepared(..) | Turn::Authority);
-                let refresh_keyframes = matches!(turn, Turn::Tick);
+                let refresh_keyframes = matches!(turn, Turn::Tick(_));
                 let work = async {
                     #[cfg(feature = "capture")]
                     for capture in d.local_producers.values() {
@@ -1299,8 +1305,11 @@ impl NativePeers {
                         Turn::SourceReady(source) => {
                             d.source_ready(source).await;
                         }
-                        tick @ (Turn::Tick | Turn::Bandwidth) => {
-                            if matches!(tick, Turn::Tick) { d.retire_direct_preparations().await; }
+                        turn @ (Turn::Tick(_) | Turn::Bandwidth) => {
+                            if let Turn::Tick(next_due) = turn {
+                                d.retire_direct_preparations().await;
+                                d.report_limited_copies(next_due).await;
+                            }
                             d.reconcile_pair_events().await;
                             d.refresh_outputs().await;
                             if let Some(result) = d.check_screen_copy().await {
@@ -2538,6 +2547,13 @@ impl Driver {
             }
         }
         self.publications = publications.into_iter().map(|p| (p.id, p)).collect();
+        for pair in self.pairs.values() {
+            for flow in &pair.plan.outgoing {
+                if self.publications.get(&flow.publication_id).is_some_and(|p| p.kind == Kind::Screen && p.paused) {
+                    self.limited_copies.forget(pair.plan.id, flow.id);
+                }
+            }
+        }
         let needed: HashSet<_> = plans
             .iter()
             .flat_map(|plan| plan.incoming.iter().map(|flow| flow.id))
@@ -4195,6 +4211,8 @@ impl Driver {
             }
         }
         let budgets = self.bandwidth_plans(Instant::now());
+        let copies = self.screen_copy_limits(&budgets);
+        self.limited_readings.read(self.started.elapsed().as_millis() as u64, &copies);
         for (id, budget) in &budgets {
             for flow in &budget.rejected {
                 if self.pairs[id].plan.outgoing.iter().any(|f|f.id==*flow) { self.fail_flow(*id, *flow).await; }

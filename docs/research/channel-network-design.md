@@ -650,9 +650,17 @@ or delivery rejection remains spent. Resuming a share can finish a comparison
 interrupted by its pause. Viewing toggles and unrelated membership updates
 do not reset its comparison history.
 Once useful attempts finish, the runtime keeps the working route: it
-reconciles on events and does not probe periodically. The
-[canon](../canon.md#media-and-network) also requires improvement when a
-sustained quality limit warrants another parent. That policy remains open in
+reconciles on events and does not periodically probe alternative routes.
+For screen quality, the sender reports intervals of observed limitation.
+When every external copy of the same publication from one logical participant
+is limited, with at least two copies, the planner can compare another
+participant that already has supply and a confirmed path. Linked runtimes
+count together; moving to a sibling runtime does not relieve their common
+upload. A service is an eligible final candidate. The existing receiver proof
+decides the move, and the selected route stays while the trial is unproved.
+Pause retires the report; incomplete observation cannot extend its run.
+This trigger is an opportunity, not a diagnosis of the bottleneck's location.
+Source-uplink relief and full platform coverage remain open in
 [ADR-0018](../adr/0018-quiet-topology-improvement.md).
 A physical failure wakes the affected plans. Healthy independent branches keep their flows while room authority remains valid.
 
