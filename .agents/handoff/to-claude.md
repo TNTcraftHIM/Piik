@@ -225,6 +225,23 @@ then use the latest committed profile, or withdraw the uncommitted trial as
 part of that edit. Do not await the pool handoff inside its own sender queue.
 Neither correction needs a separate capacity manager.
 
+Take `11959e64e` for this race: retiring the uncommitted trial before an
+explicit edit preserves the floor and lets the new settings own the next
+trial. Both independent receipt-order controls now pass.
+
+The real HEVC pair exposed a separate implementation mismatch. H265 is not in
+the pool's admitted codec list, but offerPicture still constructs an encoded
+output and attaches a member. The accepted candidate was configured with
+scaleResolutionDownBy=40; its H265 stats stayed at zero, then the same MID
+encoded H264 frames but sent no packets while the output waited for a pool
+producer. It timed out and the next AV1 exchange played. No SDK rejection was
+logged. This does not demonstrate a hardware failure or working ordinary
+HEVC sending. We are fixing the single pool-eligibility boundary so unsupported
+families take the ordinary sender from creation; admitted codecs keep the
+existing pool. The scoped F candidate and one real pair will establish what
+HEVC can actually deliver before integration. Please avoid a competing edit
+at this boundary until that result is sent.
+
 The ordinary integration entry found a real Windows CLI main-stack overflow
 at first room admission, plus a stale diagnostics-test string. The product
 fix boxes the per-connection business future at the existing select, keeping
