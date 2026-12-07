@@ -2,12 +2,13 @@
 .c3-settings-dialog:has(.c3-settings-navigation) { --tabbed-dialog-gutter: max(12px, calc(var(--dialog-available-height, 100dvh) * .05)); margin-block: var(--tabbed-dialog-gutter) auto; max-height: calc(var(--dialog-available-height, 100dvh) - 2 * var(--tabbed-dialog-gutter)); }
 .c3-settings-dialog[data-compact] { width: min(520px, calc(100vw - 24px)); }
 .c3-settings-dialog[open] { display: flex; flex-direction: column; }
-.c3-settings-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex: none; padding: 22px 24px 18px; }
-.c3-settings-dialog-heading > div { min-width: 0; }
+/* The close control shares the title's line; a caption takes the line above. */
+.c3-settings-dialog-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; flex: none; padding: 22px 24px 18px; }
+.c3-settings-dialog-heading > div { display: contents; }
 .c3-settings-dialog-heading h2 { margin: 0; font-size: var(--type-title-size); line-height: var(--type-title-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; text-wrap: balance; }
 .c3-settings-dialog-heading h2[tabindex="-1"]:focus { outline: none; }
-.c3-settings-dialog-heading p { margin: 0 0 4px; color: var(--muted); }
-.c3-settings-dialog-heading > .lr-comic-tip-wrap { flex: none; }
+.c3-settings-dialog-heading p { grid-column: 1 / -1; margin: 0 0 4px; color: var(--muted); }
+.c3-settings-dialog-heading > .lr-comic-tip-wrap { margin-block: -6px; }
 .c3-settings-content, .c3-settings-body { display: flex; flex-direction: column; min-height: 0; }
 .c3-settings-navigation { flex: none; padding: 0 24px 16px; container-type: inline-size; }
 .c3-settings-nav { width: 100%; grid-auto-columns: minmax(0, 1fr); box-sizing: border-box; }
