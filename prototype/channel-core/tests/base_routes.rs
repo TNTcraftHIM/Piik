@@ -338,9 +338,8 @@ fn assisted_viewing_projects_new_transit_and_keeps_the_local_transport_through_c
         Some(upstream.incoming[0].id)
     );
     let mut helper_state = network.state(native).clone();
-    let user = helper_state.sessions.iter().find(|s| s.id == helper).unwrap().user_id;
     let reports = piik_channel_core::forwarding::ForwardingBudget::default()
-        .apply(Some(0), user, &mut helper_state);
+        .apply(Some(0), &mut helper_state);
     assert!(reports.is_empty(), "the local display must survive forwarding Off");
     assert!(helper_state.pairs.iter().any(|pair| pair.peer_id == viewing_session
         && pair.outgoing.iter().any(|flow| flow.id == local.incoming[0].id)));
@@ -1681,15 +1680,15 @@ fn failed_room_data_channel_repairs_file_without_closing_a_shared_screen_pair() 
 }
 
 #[test]
-fn file_copy_selection_uses_the_last_link_confirmation_without_an_extra_sync() {
+fn uploader_endpoint_selection_uses_the_last_link_confirmation_without_an_extra_sync() {
     let mut network = RoomNetwork::new();
     let host = Uuid::new_v4();
     let source = Uuid::new_v4();
     let copy = Uuid::new_v4();
     let viewer = Uuid::new_v4();
     join(&mut network, host, None);
-    let (source_session, _) = join(&mut network, source, None);
-    let (copy_session, _) = join(&mut network, copy, None);
+    let (source_session, credential) = join(&mut network, source, None);
+    let (copy_session, _) = join(&mut network, copy, Some(&credential));
     let (viewer_session, _) = join(&mut network, viewer, None);
     let room = network.create(host, RoomAccess::Public, false);
     command(
@@ -1812,15 +1811,15 @@ fn file_copy_selection_uses_the_last_link_confirmation_without_an_extra_sync() {
 }
 
 #[test]
-fn file_delivery_uses_a_ready_copy_when_its_online_source_loses_every_receiver_path() {
+fn file_delivery_uses_a_ready_uploader_endpoint_when_its_other_endpoint_loses_every_receiver_path() {
     let mut network = RoomNetwork::new();
     let host = Uuid::new_v4();
     let source = Uuid::new_v4();
     let copy = Uuid::new_v4();
     let viewer = Uuid::new_v4();
     let (host_session, _) = join(&mut network, host, None);
-    let (source_session, _) = join(&mut network, source, None);
-    let (copy_session, _) = join(&mut network, copy, None);
+    let (source_session, credential) = join(&mut network, source, None);
+    let (copy_session, _) = join(&mut network, copy, Some(&credential));
     let (viewer_session, _) = join(&mut network, viewer, None);
     let room = network.create(host, RoomAccess::Public, false);
     for socket in [source, copy, viewer] {
@@ -1976,11 +1975,6 @@ fn idle_file_copies_hold_no_room_data_grant_and_signaling_recovery_preserves_act
         ]
         .into(),
         "each requester can receive one attachment while serving the other"
-    );
-    command(
-        &mut network,
-        source,
-        json!({"type":"file_offer", "roomId":room, "messageSeq":reply_seq, "attachmentId":reply.id, "sha256":reply.sha256, "available":true}),
     );
     command(
         &mut network,
@@ -5996,13 +5990,12 @@ fn linked_runtimes_share_file_recipients_across_rooms_and_retry_after_release() 
     command(&mut net, x, receive(&three, seq3, &file3, true));
     assert_eq!(upstream(&net, x, file1.id), Some(native));
     assert_eq!(upstream(&net, x, file3.id), Some(second));
-    let user = net.state(page).sessions.iter().find(|s| s.id == browser).unwrap().user_id;
     for socket in [app, second_page] {
         let mut state = net.state(socket).clone();
         let shared = state.linked_forwarding.as_ref().unwrap();
         assert_eq!(shared.app_session_id, native);
         assert_eq!(shared.admitted, [(ForwardingKind::File, recipient_x)].into());
-        assert!(ForwardingBudget::default().apply(Some(0), user, &mut state).is_empty());
+        assert!(ForwardingBudget::default().apply(Some(0), &mut state).is_empty());
     }
     let mut budget = ForwardingBudget::default();
     command(&mut net, y, receive(&two, seq2, &file2, true));
@@ -6010,7 +6003,7 @@ fn linked_runtimes_share_file_recipients_across_rooms_and_retry_after_release() 
     let retained = |snap: &piik_channel_core::wire::Snapshot| snap.files.iter()
         .find(|plan| plan.attachment.id == file2.id).is_some_and(|p| p.downstream.contains(&recipient_y));
     let mut state = net.state(page).clone();
-    let commands = budget.apply(Some(0), user, &mut state);
+    let commands = budget.apply(Some(0), &mut state);
     assert!(!retained(&state));
     assert!(state.linked_forwarding.as_ref().unwrap().admitted.is_empty());
     assert_eq!(commands.len(), 1);
@@ -6019,13 +6012,13 @@ fn linked_runtimes_share_file_recipients_across_rooms_and_retry_after_release() 
 
     // Same-account sessions were separate until this explicit receiver binding.
     command(&mut net, y, json!({"type":"set_helper","helperSessionId":recipient_x}));
-    let wake = budget.apply(Some(0), user, &mut net.state(page).clone());
+    let wake = budget.apply(Some(0), &mut net.state(page).clone());
     assert_eq!(wake.len(), 1, "binding wakes the already-refused room without a new download request");
     command(&mut net, page, serde_json::to_value(&wake[0]).unwrap());
     assert_eq!(upstream(&net, y, file2.id), Some(browser));
     assert_eq!(upstream(&net, x, file1.id), Some(native));
     let mut state = net.state(page).clone();
-    assert!(budget.apply(Some(0), user, &mut state).is_empty());
+    assert!(budget.apply(Some(0), &mut state).is_empty());
     assert!(retained(&state), "manual one covers both physical outputs to the linked receiver");
     assert_eq!(state.recipient_owners.get(&recipient_y), Some(&recipient_x));
     command(&mut net, app, json!({"type":"set_app_forwarding_limit","limit":null}));
@@ -6041,13 +6034,13 @@ fn linked_runtimes_share_file_recipients_across_rooms_and_retry_after_release() 
     let winner_is_app = granted(&net, app, recipient_x);
     let loser = if winner_is_app { page } else { app };
     let mut split_budget = ForwardingBudget::default();
-    for refusal in split_budget.apply(Some(1), user, &mut net.state(loser).clone()) {
+    for refusal in split_budget.apply(Some(1), &mut net.state(loser).clone()) {
         command(&mut net, loser, serde_json::to_value(refusal).unwrap());
     }
     assert_eq!(upstream(&net, y, file2.id).is_some(), !winner_is_app);
     assert_eq!(upstream(&net, x, file1.id).is_some(), winner_is_app);
     command(&mut net, y, json!({"type":"set_helper","helperSessionId":recipient_x}));
-    let wake = split_budget.apply(Some(1), user, &mut net.state(loser).clone());
+    let wake = split_budget.apply(Some(1), &mut net.state(loser).clone());
     assert_eq!(wake.len(), 1);
     command(&mut net, loser, serde_json::to_value(&wake[0]).unwrap());
     assert_eq!(upstream(&net, y, file2.id), Some(browser));
@@ -6056,21 +6049,21 @@ fn linked_runtimes_share_file_recipients_across_rooms_and_retry_after_release() 
     // Continue the release control with X holding the slot, independent of UUID ordering at split.
     command(&mut net, y, receive(&two, seq2, &file2, false));
     command(&mut net, y, receive(&two, seq2, &file2, true));
-    let refused = budget.apply(Some(0), user, &mut net.state(page).clone());
+    let refused = budget.apply(Some(0), &mut net.state(page).clone());
     assert_eq!(refused.len(), 1);
     command(&mut net, page, serde_json::to_value(&refused[0]).unwrap());
 
     command(&mut net, x, receive(&one, seq1, &file1, false));
-    assert!(budget.apply(Some(0), user, &mut net.state(page).clone()).is_empty(),
+    assert!(budget.apply(Some(0), &mut net.state(page).clone()).is_empty(),
         "removing one of two copies to X does not free its slot");
     command(&mut net, x, receive(&three, seq3, &file3, false));
-    let wakes = budget.apply(Some(0), user, &mut net.state(page).clone());
+    let wakes = budget.apply(Some(0), &mut net.state(page).clone());
     assert_eq!(wakes.len(), 1);
     assert_eq!(serde_json::to_value(&wakes[0]).unwrap(), json!({"type":"forwarding_available","roomId":two,"kind":"file"}));
     command(&mut net, page, serde_json::to_value(&wakes[0]).unwrap());
     assert_eq!(upstream(&net, y, file2.id), Some(browser));
     let mut state = net.state(page).clone();
-    assert!(budget.apply(Some(0), user, &mut state).is_empty());
+    assert!(budget.apply(Some(0), &mut state).is_empty());
     assert!(retained(&state));
 
     command(&mut net, app, json!({"type":"set_app_forwarding_limit","limit":0}));
@@ -6079,7 +6072,7 @@ fn linked_runtimes_share_file_recipients_across_rooms_and_retry_after_release() 
     command(&mut net, app, json!({"type":"set_app_forwarding_limit","limit":null}));
     let mut state = net.state(page).clone();
     assert!(state.linked_forwarding.as_ref().unwrap().limit.is_none());
-    budget.apply(Some(0), user, &mut state);
+    budget.apply(Some(0), &mut state);
     assert!(retained(&state));
     command(&mut net, page, json!({"type":"set_helper","helperSessionId":null}));
     assert!(net.state(page).linked_forwarding.is_none());
@@ -6119,11 +6112,10 @@ fn watch_uses_an_alternate_while_a_file_keeps_the_relays_only_slot() {
     warm_pair(&mut net,source,alternate,s);
     warm_pair(&mut net,alternate,viewer,a);
     assert_eq!(upstream(&net),Some(r));
-    let user=initial.sessions.iter().find(|p|p.id==r).unwrap().user_id;
     let mut budget=ForwardingBudget::default();
-    assert!(budget.apply(Some(1),user,&mut initial.clone()).is_empty());
+    assert!(budget.apply(Some(1),&mut initial.clone()).is_empty());
     let before=net.state(relay).clone();
-    let commands=budget.apply(Some(1),user,&mut before.clone());
+    let commands=budget.apply(Some(1),&mut before.clone());
     assert_eq!(commands.len(),1);
     let refuse=serde_json::to_value(&commands[0]).unwrap();
     assert_eq!(refuse,json!({"type":"byte_branch_refused","roomId":room,"downstreamId":v,
@@ -6141,7 +6133,7 @@ fn watch_uses_an_alternate_while_a_file_keeps_the_relays_only_slot() {
     assert_eq!(net.state(relay).files.iter().find(|p|p.room_id==file_room).unwrap().downstream, [x]);
     command(&mut net,reader,receive(false));
     let freed=net.state(relay).clone();
-    let wakes=budget.apply(Some(1),user,&mut freed.clone());
+    let wakes=budget.apply(Some(1),&mut freed.clone());
     assert_eq!(wakes.len(),1);
     let wake=serde_json::to_value(&wakes[0]).unwrap();
     assert_eq!(wake,json!({"type":"forwarding_available","roomId":room,"kind":"file"}));
@@ -7012,7 +7004,6 @@ fn standalone_forwarding_counts_and_retries_linked_recipients_across_rooms() {
         warm_pair(&mut net, left, right, left_id);
     }
     let mut budget = ForwardingBudget::default();
-    let user = net.state(relay).sessions.iter().find(|s| s.id == sender).unwrap().user_id;
     let mut branches = Vec::new();
     for (socket, peer) in [(app, native), (page, web)] {
         let room = net.create(author, RoomAccess::Public, false);
@@ -7022,7 +7013,7 @@ fn standalone_forwarding_counts_and_retries_linked_recipients_across_rooms() {
         assert_eq!(net.state(socket).files.iter().find(|p| p.attachment.id == file.id).unwrap().upstream, Some(sender));
         branches.push((room, file.id, peer));
         if socket == app {
-            assert!(budget.apply(Some(1), user, &mut net.state(relay).clone()).is_empty());
+            assert!(budget.apply(Some(1), &mut net.state(relay).clone()).is_empty());
         }
     }
     let mut raw = net.state(relay).clone();
@@ -7030,24 +7021,24 @@ fn standalone_forwarding_counts_and_retries_linked_recipients_across_rooms() {
     let offered = |s: &piik_channel_core::wire::Snapshot| branches.iter().filter(|(_, id, peer)|
         s.files.iter().any(|p| p.attachment.id == *id && p.downstream.contains(peer))).count();
     assert_eq!(offered(&raw), 2);
-    let f = budget.apply(Some(1), user, &mut raw);
+    let f = budget.apply(Some(1), &mut raw);
     assert_eq!(offered(&raw), 1, "same account alone grants no quota sharing");
     assert_eq!(f.len(), 1);
     command(&mut net, relay, serde_json::to_value(&f[0]).unwrap());
     assert_eq!(offered(&net.state(relay)), 1);
     command(&mut net, page, json!({"type":"set_helper","helperSessionId":native}));
-    let wake = budget.apply(Some(1), user, &mut net.state(relay).clone());
+    let wake = budget.apply(Some(1), &mut net.state(relay).clone());
     assert_eq!(wake.len(), 1);
     assert_eq!(serde_json::to_value(&wake[0]).unwrap(), json!({"type":"forwarding_available","roomId":branches[1].0,"kind":"file"}));
-    assert!(budget.apply(Some(1), user, &mut net.state(relay).clone()).is_empty());
+    assert!(budget.apply(Some(1), &mut net.state(relay).clone()).is_empty());
     command(&mut net, relay, serde_json::to_value(&wake[0]).unwrap());
     let mut linked = net.state(relay).clone();
     assert_eq!(linked.recipient_owners.get(&web), Some(&native));
     assert_eq!(offered(&linked), 2);
-    assert!(budget.apply(Some(1), user, &mut linked).is_empty());
+    assert!(budget.apply(Some(1), &mut linked).is_empty());
     assert_eq!(offered(&linked), 2, "both physical grants to one approved recipient survive");
     command(&mut net, page, json!({"type":"set_helper","helperSessionId":null}));
     let mut split = net.state(relay).clone();
-    assert_eq!(budget.apply(Some(1), user, &mut split).len(), 1);
+    assert_eq!(budget.apply(Some(1), &mut split).len(), 1);
     assert_eq!(offered(&split), 1);
 }

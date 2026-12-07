@@ -1682,11 +1682,11 @@ fn committed_removals_reach_their_background_file_participants() {
         StoredRoomHost::create(&path, policy("room", owner, RoomAccess::Public)).unwrap();
     let attachment = json!({"id": Uuid::new_v4(), "name": "file", "size": 3,
         "mediaType": "application/octet-stream", "sha256": piik_channel_core::attachment::sha256_hex(b"abc")});
-    let send = |host: &mut StoredRoomHost, nonce: &str| {
+    let send = |host: &mut StoredRoomHost, actor, nonce: &str| {
         sent(peer(
             host,
             owner,
-            owner,
+            actor,
             ConversationCommand::Chat {
                 nonce: nonce.into(),
                 text: String::new(),
@@ -1699,8 +1699,8 @@ fn committed_removals_reach_their_background_file_participants() {
         .message
         .message
     };
-    let first = send(&mut host, "first");
-    let second = send(&mut host, "second");
+    let first = send(&mut host, holder, "first");
+    let second = send(&mut host, sibling, "second");
     let dispatch = |host: &mut StoredRoomHost, mut turn: HostInput| {
         turn.confirmed_pairs.insert((sibling.min(receiver), sibling.max(receiver)));
         for id in [holder, receiver, reader, sibling] {

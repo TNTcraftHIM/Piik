@@ -140,7 +140,7 @@ async fn restored_host_catalog_preserves_event_order_and_expired_carrier_authori
 }
 
 #[tokio::test]
-async fn changing_native_limit_rechecks_a_verified_holder_and_reports_one_refusal() -> Result<()> {
+async fn changing_native_limit_rechecks_a_file_relay_and_reports_one_refusal() -> Result<()> {
     use piik_channel_core::{attachment::AttachmentDescriptor, file_room::FilePlan, wire::Request};
     let mut core = CoreBurst::new()?;
     let mut state = core
@@ -151,13 +151,12 @@ async fn changing_native_limit_rechecks_a_verified_holder_and_reports_one_refusa
             _ => None,
         })
         .context("missing current Welcome")?;
-    let recipient = state
-        .sessions
-        .iter()
-        .find(|s| s.id != core.session)
-        .context("missing recipient")?;
+    let mut peers = state.sessions.iter().filter(|s| s.id != core.session);
+    let recipient = peers.next().context("missing recipient")?;
+    let uploader = peers.next().context("missing uploader")?;
+    let source = uploader.id;
     let plan = FilePlan {
-        author_id: recipient.user_id,
+        author_id: uploader.user_id,
         room_id: core.room_ids[0].clone(),
         message_seq: 1,
         attachment: AttachmentDescriptor {
@@ -167,8 +166,8 @@ async fn changing_native_limit_rechecks_a_verified_holder_and_reports_one_refusa
             media_type: String::new(),
             sha256: "0".repeat(64),
         },
-        source_id: Some(core.session),
-        upstream: None,
+        source_id: Some(source),
+        upstream: Some(source),
         downstream: vec![recipient.id],
         receiving: false,
     };
@@ -177,6 +176,8 @@ async fn changing_native_limit_rechecks_a_verified_holder_and_reports_one_refusa
         FilePlan {
             author_id: core.user,
             message_seq: 2,
+            source_id: Some(core.session),
+            upstream: None,
             ..plan.clone()
         },
     ];
@@ -209,7 +210,7 @@ async fn changing_native_limit_rechecks_a_verified_holder_and_reports_one_refusa
                 plan.room_id.clone(),
                 1,
                 plan.attachment.id,
-                core.session,
+                source,
                 plan.downstream[0]
             )]
     );
@@ -250,13 +251,13 @@ async fn changing_native_limit_rechecks_a_verified_holder_and_reports_one_refusa
     }
     ensure!(Hosting::forwarding_limit(directory.path())? == Some(0));
     let mut retained = raw.clone();
-    native.live.as_mut().unwrap().forwarding_budget.apply_retained(Some(0), core.user, &mut retained);
+    native.live.as_mut().unwrap().forwarding_budget.apply_retained(Some(0), &mut retained);
     ensure!(retained.files[0].downstream.is_empty() && retained.files[1].downstream == plan.downstream,
         "local forwarding did not stop before the site writer blocked");
     // A still-current but older shared grant must not reopen the withdrawn send.
     native.state(raw.clone(), &mut writer, BTreeSet::new()).await?;
     let mut replayed = raw.clone();
-    native.live.as_mut().unwrap().forwarding_budget.apply_retained(Some(0), core.user, &mut replayed);
+    native.live.as_mut().unwrap().forwarding_budget.apply_retained(Some(0), &mut replayed);
     ensure!(replayed.files[0].downstream.is_empty() && replayed.files[1].downstream == plan.downstream);
     native.live.as_mut().unwrap().room.disconnected();
     for capacity in [0, 2] {

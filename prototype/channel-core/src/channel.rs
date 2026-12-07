@@ -1661,7 +1661,8 @@ impl Channel {
                     || file.attachment.validate_byte_descriptor().is_err()
                     || file.downstream.len() > max_tree_edges
                     || file.source_id.is_some_and(|source| {
-                        !projection
+                        !endpoints.get(&source).is_some_and(|endpoint| endpoint.member.user_id == file.author_id)
+                            || !projection
                             .views
                             .get(&source)
                             .is_some_and(|view| view.reads())
@@ -2073,7 +2074,7 @@ impl Channel {
                 if let Some(projection) =
                     room.projection().filter(|_| room.is_bound())
                 {
-                    projection.collect_linked_outputs(session_id, &self.identity, &mut linked_outputs);
+                    projection.collect_linked_outputs(session_id, &mut linked_outputs);
                     if let Some(view) = projection
                         .views
                         .get(&session_id)

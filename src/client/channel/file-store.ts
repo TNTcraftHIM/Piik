@@ -7,7 +7,7 @@ export const sameContent = (a: ChannelAttachment, b: ChannelAttachment) => a.siz
 
 export interface FileScope { domainId: string; userId: string }
 export interface FileRetentionLimits { maxRetainedBytes: number; maxRetainedFiles: number }
-export interface RetainedFile { key: ChannelFileKey; attachment: ChannelAttachment; file: File }
+export interface RetainedFile { authorId?: string; key: ChannelFileKey; attachment: ChannelAttachment; file: File }
 export interface SavedReceipt { key: ChannelFileKey; sha256: string; receipt: string }
 interface StoredFile extends RetainedFile { id?: number; fileKeyString: string }
 function roomKeys(roomId: string): IDBKeyRange {
@@ -92,7 +92,7 @@ export class FileStore {
 
   async list(roomIds: readonly string[]): Promise<RetainedFile[]> {
     const entries = await this.roomEntries<StoredFile>("files", roomIds);
-    return entries.map(({ key, attachment, file }) => ({ key, attachment, file }));
+    return entries.map(({ key, attachment, file, authorId }) => ({ key, attachment, file, authorId }));
   }
 
   private roomEntries<T>(table: "files" | "receipts", roomIds: readonly string[]): Promise<T[]> {

@@ -747,7 +747,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     if (b.kind === "add") return -1;
     return compareShareKeys(shareTitleKey(a.kind, a.id), shareTitleKey(b.kind, b.id));
   });
-  const shareActions = room && can(room, "read") && <div className="c3-share-dock"
+  const shareActions = room && can(room, "read") && <div className="c3-share-dock" data-tooltip-controls
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
     <ChannelShareListDisclosure rowCount={shareTargets.length} publishedCount={mine.filter(screen => screen.roomId === roomId).length
       + confirmedWatches.filter(watch => watch.roomId === roomId && watch.sessionId === sessionId).length} compact={compactShareDock}>

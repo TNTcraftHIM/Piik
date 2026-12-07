@@ -259,8 +259,8 @@ Signaling, small metadata, room chat, rendezvous and control-only standby use
 zero business slots at every setting. These connections still cost sockets,
 keepalives and
 device resources. Sending one's own file, publishing one's own screen and
-receiving for oneself are personal activity. Re-serving someone else's file
-uses a file slot. Both channel modes use the same holder-to-reader path.
+receiving for oneself are personal activity. Relaying an active file transfer
+uses a file slot. Both channel modes use the same sender-to-reader path.
 The thumbnail follows its message through the room history.
 [Attachment availability](./server-hosting-plan.md#what-an-attachment-card-promises)
 
@@ -362,9 +362,9 @@ peers independently for screen, voice and file forwarding as described in
 A single screen can reach B directly and C through a service relay S. C
 can then forward that screen to D. The selected edges are A → B, A → S,
 S → C and C → D. S is an intermediate endpoint. Both peer and server-assisted
-hops may appear in the same tree. A file transfer uses a selected holder
-as its sending endpoint. Its attachment identity and whole-file digest
-remain the same when a different eligible holder supplies the bytes.
+hops may appear in the same tree. A file transfer starts at the sender’s
+serving endpoint. Its attachment identity and whole-file digest stay the same
+when the route changes.
 [Narada](https://www.cs.cmu.edu/~srini/papers/papers/2002-Chu-jsac/2002-Chu-jsac.pdf)
 
 ### Server transit by payload
@@ -384,7 +384,7 @@ and delivery proof as other eligible relays. Audio and video use media
 tracks. File transit uses the reliable bulk DataChannel, reads and forwards
 bounded ranges, and stops with the transfer. The receiving endpoint verifies
 the original's digest. A transit-only server supplies neither indefinite
-retention nor a download source after all valid holders leave. An external
+retention nor a download source after the sender leaves. An external
 storage link is opened through its provider.
 [Byte delivery](../../prototype/channel-core/src/byte_delivery.rs) · [WebRTC Data Channels](https://www.rfc-editor.org/rfc/rfc8831.html)
 
@@ -676,7 +676,7 @@ The relevant existing owners are [RoomRuntime](../../prototype/channel-core/src/
 Room planning borrows the channel's authorized adjacency view. Reuse the existing
 path search to extend an activity's selected parent map for unmet receivers,
 preserving valid branches. `Publication` owns media selection and delivery proof;
-`FileRoom` owns holder selection and transfer paths; watch activities own their
+`FileRoom` owns sender-source selection and transfer paths; watch activities own their
 byte-source paths. The room projects receiving intent even before it can select
 an upstream. Channel discovery admits pairs and wakes the room through
 `HostInput.confirmed_pairs`. [App assistance](./channel-network-design.md#app-assistance)

@@ -55,9 +55,9 @@ window.runBrowserRoomCheck = async () => {
     access: "public", hidden: false });
   let host = await BrowserRoomHost.open(database, policy);
   check((await host.summary()).icon === "future-room_7", "unknown valid decorative key survives the shared policy and summary");
-  const dispatch = async (command: object, signal?: AbortSignal, target = host): Promise<Output> => target.dispatch({
+  const dispatch = async (command: object, signal?: AbortSignal, target = host, sessionId = session): Promise<Output> => target.dispatch({
     now: Date.now(), bindingId, hostingMode: "lightweight", channelOwnerId: owner.userId, hostSessionId: session, revision: ++revision, endpoints,
-    action: { type: "command", context: { connection, sessionId: session, requestId: crypto.randomUUID(), now: Date.now() }, command },
+    action: { type: "command", context: { connection, sessionId, requestId: crypto.randomUUID(), now: Date.now() }, command },
   }, { signal }) as Promise<Output>;
   const bindHost = async () => {
     await host.bind(bindingId);
@@ -162,7 +162,7 @@ window.runBrowserRoomCheck = async () => {
         && JSON.stringify(message.reply) === JSON.stringify(replied.message.reply))), "reopened history preserves the confirmed reply");
       const offered = await current.dispatch({ now: Date.now(), bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner.userId,
         hostSessionId: session, revision: ++turn, endpoints, action: { type: "command", context: { connection,
-          sessionId: session, requestId: crypto.randomUUID(), now: Date.now() }, command: { type: "file_offer",
+          sessionId: peerSession, requestId: crypto.randomUUID(), now: Date.now() }, command: { type: "file_offer",
           roomId: current.roomId, messageSeq: 1, attachmentId: attachment.id, sha256: attachment.sha256, available: true } } }) as Output;
       check(offered.reply?.result.type === "done", "offer registered before the source message is deleted");
       const updatesBeforeDelete = published.length;
@@ -587,8 +587,9 @@ window.runBrowserRoomCheck = async () => {
     const [first, second] = await Promise.all([send("Original", "first", [file]), send("Second", "second")]);
     check(first.inserted && first.message.seq === 1 && second.message.seq === 2, "serialized room order");
     check(JSON.stringify(first.message.attachments) === JSON.stringify([file]), "description committed inside message");
-    const offered = await dispatch({ type: "file_offer", roomId: host.roomId, messageSeq: 1, attachmentId: file.id, sha256: file.sha256, available: true });
-    check(offered.reply?.result.type === "done", "complete copy offered through confirmed message");
+    const offer = { type: "file_offer", roomId: host.roomId, messageSeq: 1, attachmentId: file.id, sha256: file.sha256, available: true };
+    check((await dispatch(offer)).reply?.result.code === "forbidden", "the writer cannot offer another person?s original");
+    check((await dispatch(offer, undefined, host, peerSession)).reply?.result.type === "done", "the uploader can offer its confirmed original");
     const missing = await dispatch({ type: "file_offer", roomId: host.roomId, messageSeq: 2, attachmentId: file.id, sha256: file.sha256, available: true });
     check(missing.reply?.result.code === "attachment_unavailable", "missing attachment aborts the shared turn");
     const retry = await send("Changed retry", "first", [{ ...file, sha256: "0".repeat(64) }]);

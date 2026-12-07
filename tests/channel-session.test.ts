@@ -8489,7 +8489,7 @@ test("retained files offer only authorized rooms and eviction withdraws cache so
   const cached = new File(["cached"], "cached.txt"), selected = new File(["selected"], "selected.txt");
   const key = { roomId: "first", messageSeq: 1, attachmentId: crypto.randomUUID() };
   const descriptor = { id: key.attachmentId, name: cached.name, size: cached.size, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
-  vi.spyOn(FileStore.prototype, "list").mockResolvedValue([{ key, attachment: descriptor, file: cached }, { key: { ...key, roomId: "unreadable" }, attachment: descriptor, file: cached }]);
+  vi.spyOn(FileStore.prototype, "list").mockResolvedValue([{ key, attachment: descriptor, file: cached, authorId: "self" }, { key: { ...key, roomId: "unreadable" }, attachment: descriptor, file: cached }]);
   const retain = vi.spyOn(FileStore.prototype, "retain").mockResolvedValue({ file: selected, evicted: [key] });
   const { session, socket } = await setup();
   vi.spyOn(session.attachments, "limits").mockResolvedValue({ maxFileBytes: 100, maxInlineImageBytes: 65536, maxInlineImageEdge: 1280, maxRetainedBytes: 20, maxRetainedFiles: 2 });
@@ -8546,7 +8546,7 @@ test("restored file bytes retain their digest and remain readable when optional 
     expect(list).toHaveBeenCalledTimes(calls);
     await expect(session.attachments.restoreRetained("first", [entry])).resolves.toBe(false);
     await expect(session.attachments.content(key, attachment, new AbortController().signal)).resolves.toBe(file);
-    expect(socket.sent).toContainEqual(expect.objectContaining({ type: "file_offer", ...key, sha256: attachment.sha256, available: true }));
+    expect(socket.sent).not.toContainEqual(expect.objectContaining({ type: "file_offer", ...key, sha256: attachment.sha256, available: true }));
     retain.mockResolvedValue({ file, evicted: [] });
     await expect(session.attachments.restoreRetained("first", [entry])).resolves.toBe(true);
 
@@ -8567,7 +8567,7 @@ test("retained source content and availability follow the current authenticated 
   const file = new File(["cached"], "cached.txt"), id = crypto.randomUUID(), changedId = crypto.randomUUID();
   const attachment = { id, name: file.name, size: file.size, mediaType: "application/octet-stream" as const, sha256: "a".repeat(64) };
   const key = { roomId: "first", messageSeq: 1, attachmentId: id }, changedKey = { ...key, messageSeq: 2, attachmentId: changedId };
-  vi.spyOn(FileStore.prototype, "list").mockResolvedValue([{ key, file, attachment }, { key: changedKey, file, attachment: { ...attachment, id: changedId } }]);
+  vi.spyOn(FileStore.prototype, "list").mockResolvedValue([{ key, file, attachment, authorId: "self" }, { key: changedKey, file, authorId: "self", attachment: { ...attachment, id: changedId } }]);
   const remove = vi.spyOn(FileStore.prototype, "remove").mockResolvedValue();
   const { session, socket, peer } = await setup();
   try {
@@ -11381,7 +11381,7 @@ test("a cancelled request's queued frames are dropped and a failed send reports 
     pc.ondatachannel!({ channel: control }); control.open();
     delivery.update(holder, [], [{ peerId: viewer, rooms: ["first"] }]);
     files.update(holder, { domainId: "test", userId: holder }, [plan], [{ id: "first", can: ["read"], available: true }] as never);
-    files.confirmed("first", { seq: 1, attachments: [attachment] } as never,
+    files.confirmed("first", { ...message(1), userId: holder, attachments: [attachment] },
       [{ id: attachment.id, file: new File([bytes], attachment.name), attachment }]);
     const old = crypto.randomUUID(), fresh = crypto.randomUUID();
     frame("pull", old);
@@ -11536,7 +11536,9 @@ test.each([true, false])("a verified download survives optional retention (store
     await expect(receiving).resolves.toBe(stored ? durable : temporary);
     expect(close).toHaveBeenCalledOnce(); expect(retain).toHaveBeenCalledOnce();
     expect(removeEntry).toHaveBeenCalledTimes(stored ? 1 : 0);
-    expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: true });
+    files.resume();
+    expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: "file_offer", ...key }));
+    await expect(files.read(key, 0, 1)).rejects.toThrow("file_source_unavailable");
   } finally { files.reset(); }
 });
 
@@ -12771,7 +12773,7 @@ test("Browser state and the shared forwarding budget retain a future screen orig
     ];
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
     expect(apply).toHaveReturned();
-    const capacity = JSON.parse(budget.apply(256, sessionId, userId, JSON.stringify(state), true)).capacity;
+    const capacity = JSON.parse(budget.apply(256, sessionId, JSON.stringify(state), true)).capacity;
     expect(capacity).toContainEqual(expect.objectContaining({ type: "relay_capacity", roomId: room.id, capacity: 256 }));
     expect(session.getSnapshot().state?.publications[0]).toEqual(share);
     expect(media.mock.lastCall?.[1].subscriptions).toEqual([picture, voice]);
@@ -12834,7 +12836,7 @@ test("Browser applies the shared per-kind budget before dispatching assignments 
       { id: crypto.randomUUID(), peerId: firstPeer, rooms: ["first", "second"], incoming: [], outgoing: first, canReceiveVideoLayers: false },
       { id: crypto.randomUUID(), peerId: otherPeer, rooms: ["second"], incoming: [], outgoing: [voiceFlow, own, microphone], canReceiveVideoLayers: false },
     ];
-    state.files = [{ roomId: "second", messageSeq: 1, authorId: crypto.randomUUID(), sourceId: sessionId, upstream: null,
+    state.files = [{ roomId: "second", messageSeq: 1, authorId: crypto.randomUUID(), sourceId: firstPeer, upstream: firstPeer,
       downstream: [otherPeer], receiving: false, attachment: { id: crypto.randomUUID(), name: "fixture", size: 1, mediaType: "application/octet-stream", sha256: "0".repeat(64) } }];
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
     expect(budget).toHaveBeenCalledOnce();

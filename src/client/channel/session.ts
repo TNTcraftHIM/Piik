@@ -1004,7 +1004,7 @@ export class ChannelSession {
     const limit = this.view.forwardingLimit;
     const budget = this.forwardingBudget;
     const result = userId && budget
-      ? JSON.parse(budget.apply(limit < 0 ? undefined : limit, sessionId, userId, JSON.stringify(state),
+      ? JSON.parse(budget.apply(limit < 0 ? undefined : limit, sessionId, JSON.stringify(state),
         this.view.connection === "connected")) as {
         snapshot: Pick<ChannelSnapshot, "watchBytes" | "pairs" | "files">;
         commands: ChannelCommand[];
@@ -2555,7 +2555,8 @@ export class ChannelSession {
   }
 
   private cacheRoomBackupFiles(roomId: string, retainedFiles: RetainedBackupFile[], contents: ReadonlyMap<string, File>): Promise<boolean> {
-    const entries = retainedFiles.map(({ messageSeq, attachment }) => ({
+    const entries = retainedFiles.map(({ messageSeq, attachment, authorId }) => ({
+      authorId,
       key: { roomId, messageSeq, attachmentId: attachment.id },
       attachment,
       file: contents.get(attachment.sha256.toLowerCase())!,

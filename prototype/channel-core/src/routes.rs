@@ -21,17 +21,17 @@ impl<'a> ActivityScope<'a> {
         Self { helpers: Some(helpers), receivers: Some(receivers) }
     }
 
-    pub fn output(self, source: Uuid, sender: Uuid, receiver: Uuid, input: Option<Uuid>, source_contributes: bool) -> OutputClass {
+    pub fn output(self, source: Uuid, sender: Uuid, receiver: Uuid, input: Option<Uuid>) -> OutputClass {
         if sender == source && self.linked(source, receiver)
             || self.final_delivery(sender, receiver)
         {
             return OutputClass::Internal;
         }
-        self.external_output(source, sender, input, source_contributes)
+        self.external_output(source, sender, input)
     }
 
-    fn external_output(self, source: Uuid, sender: Uuid, input: Option<Uuid>, source_contributes: bool) -> OutputClass {
-        if !source_contributes && (sender == source || self.carries_source(source, sender, input)) {
+    fn external_output(self, source: Uuid, sender: Uuid, input: Option<Uuid>) -> OutputClass {
+        if sender == source || self.carries_source(source, sender, input) {
             OutputClass::Origin
         } else {
             OutputClass::Contribution
@@ -119,7 +119,6 @@ pub(crate) struct RelayLimits<'a> {
     pub fallback: Option<Uuid>,
     pub shared: BTreeMap<Uuid, BTreeSet<Uuid>>,
     pub source_direct_limit: Option<usize>,
-    pub source_contributes: bool,
     pub default: Option<usize>,
     pub overrides: BTreeMap<Uuid, usize>,
 }
@@ -141,7 +140,6 @@ impl<'a> RelayLimits<'a> {
             fallback: self.fallback,
             shared: self.shared,
             source_direct_limit: self.source_direct_limit,
-            source_contributes: self.source_contributes,
             default: self.default,
             overrides: self.overrides,
         }
@@ -158,11 +156,11 @@ impl<'a> RelayLimits<'a> {
     }
 
     pub fn output(&self, source: Uuid, sender: Uuid, receiver: Uuid, input: Option<Uuid>) -> OutputClass {
-        self.activity_scope.output(source, sender, receiver, input, self.source_contributes)
+        self.activity_scope.output(source, sender, receiver, input)
     }
 
     fn external_class(&self, source: Uuid, sender: Uuid, input: Option<Uuid>) -> OutputClass {
-        self.activity_scope.external_output(source, sender, input, self.source_contributes)
+        self.activity_scope.external_output(source, sender, input)
     }
 
     pub fn output_limit(&self, class: OutputClass, sender: Uuid) -> Option<usize> {
@@ -1629,7 +1627,6 @@ mod tests {
             fallback: None,
             shared: Default::default(),
             source_direct_limit: None,
-            source_contributes: false,
             default: Some(2),
             overrides: [(id(1), 1), (id(2), 4), (id(3), 3)].into(),
         };

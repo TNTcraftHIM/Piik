@@ -327,17 +327,17 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
   const scope = { domainId: "domain", userId: "self" };
   const rooms = ["room", "second"].map(id => ({ id, available: true, can: ["read"] })) as ChannelRoom[];
   let readOlderSnapshot!: (files: typeof entry[]) => void;
-  let loadOlderSnapshot!: (files: typeof entry[]) => void;
+  let loadOlderSnapshot!: (files: (typeof entry & { authorId?: string })[]) => void;
   let finishRetain!: (result: Awaited<ReturnType<FileStore["retain"]>>) => void;
   const retain = vi.spyOn(FileStore.prototype, "retain")
     .mockResolvedValueOnce({ file, evicted: [] })
     .mockImplementationOnce(() => new Promise(resolve => { finishRetain = resolve; }));
   const remove = vi.spyOn(FileStore.prototype, "clearRetained").mockResolvedValue();
   vi.mocked(FileStore.prototype.list)
-    .mockResolvedValueOnce([entry, other])
+    .mockResolvedValueOnce([entry, { ...other, authorId: "self" }])
     .mockImplementationOnce(() => new Promise(resolve => { readOlderSnapshot = resolve; }))
     .mockImplementationOnce(() => new Promise(resolve => { loadOlderSnapshot = resolve; }))
-    .mockResolvedValue([other]);
+    .mockResolvedValue([{ ...other, authorId: "self" }]);
   try {
     files.update("endpoint", scope, [], rooms);
     await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({ ...other.key, available: true })));
@@ -357,7 +357,7 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
     expect(retain.mock.calls[1][2]?.()).toBe(false);
     finishRetain({ file, evicted: [] });
     readOlderSnapshot([entry, stale, other]);
-    loadOlderSnapshot([entry, stale, other]);
+    loadOlderSnapshot([entry, stale, { ...other, authorId: "self" }]);
     expect(await staleInventory).toEqual([entry, selected]);
     expect(command.mock.calls.filter(([event]) => event.type === "file_offer" && event.available)
       .map(([event]) => event)).toEqual([{ type: "file_offer", ...other.key, sha256: attachment.sha256, available: true }]);
@@ -472,7 +472,7 @@ test.each(["local", "host"] as const)("clearing the %s cache retires its complet
     await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
     files.complete(key);
     expect(await downloaded).toBe(file);
-    expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: true });
+    expect(command).not.toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: true });
     const lineage = crypto.randomUUID();
     if (kind === "host") {
       files.update("endpoint", { domainId: "domain", userId: "self" }, [],
@@ -487,7 +487,7 @@ test.each(["local", "host"] as const)("clearing the %s cache retires its complet
     removeEntry.mockClear();
     await clear();
     expect(command.mock.calls.slice(afterFailure)).toContainEqual([{ type: "file_receive", ...key, enabled: false }]);
-    expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: false });
+    expect(command).not.toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: false });
     expect(removeEntry).toHaveBeenCalledExactlyOnceWith(getFileHandle.mock.calls[0][0]);
     expect(files.originalAvailability(key, attachment)).toBeUndefined();
     command.mockClear();
@@ -556,7 +556,7 @@ test.each(["attachment_unavailable", "disconnected"])("a reopened room reconcile
   vi.stubGlobal("window", { piikRevealDownload: vi.fn() });
   const file = new File(["GIF89a"], attachment.name);
   const receipt = { key, sha256: attachment.sha256, receipt: "saved-copy" };
-  vi.spyOn(FileStore.prototype, "list").mockResolvedValue([{ key, attachment, file }]);
+  vi.spyOn(FileStore.prototype, "list").mockResolvedValue([{ key, attachment, file, authorId: "reader" }]);
   vi.spyOn(FileStore.prototype, "receipts").mockResolvedValue([receipt]);
   const remove = vi.spyOn(FileStore.prototype, "remove").mockResolvedValue();
   let rejectOffer!: (error: Error) => void;
@@ -581,9 +581,33 @@ test.each(["attachment_unavailable", "disconnected"])("a reopened room reconcile
   } finally { files.reset(); vi.unstubAllGlobals(); }
 });
 
+test("recipient cache and archive copies stay readable locally across reconnect without offering peer reads", async () => {
+  const file = new File(["GIF89a"], attachment.name), entry = { key, attachment, file, authorId: "uploader" };
+  const room = { id: key.roomId, can: ["read"], available: true } as ChannelRoom;
+  const scope = { domainId: "domain", userId: "reader" };
+  const command = vi.fn(async (_command: ChannelCommand) => {});
+  const files = setup(command);
+  vi.mocked(FileStore.prototype.list).mockResolvedValue([entry]);
+  vi.spyOn(FileStore.prototype, "retain").mockResolvedValue({ file, evicted: [] });
+  try {
+    for (const endpoint of ["before-reconnect", "after-reconnect"]) {
+      files.update(endpoint, scope, [], [room]);
+      await vi.waitFor(() => expect(files.originalAvailability(key, attachment)).toBe(true));
+      await expect(files.content(key, attachment, new AbortController().signal)).resolves.toBe(file);
+      await expect(files.restoreRetained(key.roomId, [entry])).resolves.toBe(true);
+      files.resume();
+      await expect(files.read(key, 0, 1)).rejects.toThrow("file_source_unavailable");
+    }
+    expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: "file_offer" }));
+    files.update("own-endpoint", { ...scope, userId: "uploader" }, [], [room]);
+    await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: true }));
+    await expect(files.read(key, 0, 1)).resolves.toEqual(Uint8Array.of(71));
+  } finally { files.reset(); }
+});
+
 test("a rejection from the old room writer cannot discard a source offered to its successor", async () => {
   const file = new File(["GIF89a"], attachment.name);
-  vi.spyOn(FileStore.prototype, "list").mockResolvedValue([{ key, attachment, file }]);
+  vi.spyOn(FileStore.prototype, "list").mockResolvedValue([{ key, attachment, file, authorId: "reader" }]);
   const remove = vi.spyOn(FileStore.prototype, "remove").mockResolvedValue();
   let rejectOldOffer!: (error: Error) => void;
   const oldOffer = new Promise<void>((_, reject) => { rejectOldOffer = reject; });
@@ -1085,7 +1109,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     finishWrite();
     await retry;
     expect(save).toHaveBeenCalledExactlyOnceWith(file, attachment.name, expect.anything());
-    expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: true });
+    expect(command).not.toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: true });
   } finally { files.reset(); vi.unstubAllGlobals(); }
 });
 

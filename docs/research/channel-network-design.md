@@ -58,7 +58,7 @@ lifetimes.
 | Owner | Its authoritative state and work |
 | --- | --- |
 | Domain runtime | Owns channel identity, users and directory bindings. Publishes permitted room summaries and carries room commands to the current host. |
-| Room host runtime | Detailed room metadata, room admission and grants, confirmed conversation, file descriptions/available holders, connection bootstrap and per-activity route selection. |
+| Room host runtime | Detailed room metadata, room admission and grants, confirmed conversation, file descriptions/sender offers, connection bootstrap and per-activity route selection. |
 | Participant runtime | Local captures, playback, file copies and the actual peer transports/forwarding work it has admitted. |
 
 The domain directory projects room details; it is not a second writer of room
@@ -184,7 +184,7 @@ reconciles requests with room grants and endpoint generations.
 | --- | --- |
 | Room commands and conversation | Domain WebSocket to the current room host. [Authority and information boundaries](#authority-and-information-boundaries) |
 | Voice | Each speaker selects parents for authorized listeners on confirmed edges. |
-| File and forwarded webpage bytes | Each distribution selects its own parents from the holder or byte provider. [Room-data model](./channel-storage-and-identity.md#shared-delivery-on-existing-room-paths) |
+| File and forwarded webpage bytes | Each distribution selects its own parents from the sender’s file source or webpage byte provider. [Room-data model](./channel-storage-and-identity.md#shared-delivery-on-existing-room-paths) |
 | Screen picture and source audio | One distribution plan per publication: start on usable existing paths, then improve affected branches while preserving selected viewers and necessary relays. |
 
 Files use ordered, fully reliable DataChannels; voice uses WebRTC media tracks.
@@ -204,7 +204,7 @@ File delivery requires content verification; each relay owns forwarding, finite
 buffers and cancellation without saving a complete copy. Use negotiated message limits,
 bufferedAmount and bufferedamountlow under the
 [WebRTC DataChannel API](https://www.w3.org/TR/webrtc/#rtcdatachannel).
-Alternative paths and holders permit repair.
+Alternative paths permit repair while the source is available.
 
 ### Synchronized Video Sources
 
@@ -997,7 +997,7 @@ current process registration.
 | A manager removes a room | Retire its activities/bindings under the [room removal scope](./channel-storage-and-identity.md#room-creation-and-removal); other rooms keep leases. |
 | The same owner restarts saved room data | Restore identity/history, establish new live sessions; captures and calls require explicit activation. |
 | A sharer stops/leaves, or a relay leaves | Retire the stopped publication or repair the departed relay's paths; keep unrelated flows and their transport leases. |
-| A file's original sender leaves | Use another admitted online holder; otherwise wait for a source to return. |
+| A file's sender leaves | An active download can wait for the sender’s file source to return. Readers can still use their own local copies. |
 | Room access is removed | Stop affected activities/new delivery; downloaded bytes cannot be recalled. |
 | Domain authority is lost | No new grants; returning endpoints reconcile with the channel's current authority. |
 
