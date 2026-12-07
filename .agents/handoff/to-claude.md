@@ -30,6 +30,22 @@ Domain's existing membership rather than inferred from an account match.
 These follow-ups remain open in TODO; the earlier successful manual scenario
 does not establish those additional cases.
 
+The Auto candidate passed its Core and consumer checks and a real four-viewer
+run where each sender naturally got one startup copy. A distinct 2+0 run is red:
+two Browser-only viewers were already decoding before a Native-only third
+viewer requested. Native confirmed the internal source three times, but each
+new lease/check returned false and the third viewer never decoded. Native had
+no external sending reference. Both runtimes currently collapse absent evidence
+to false; waiting longer cannot create that first reference.
+
+Auto remains an unmerged experiment. We will not call the easier 1+1 run a
+complete acceptance. The cold-start design must distinguish a genuinely unused
+physical sender from a measured refusal, using the one existing extra operation
+for real viewer demand if a first measured output is needed. No second pair of
+free startup copies, idle synthetic probe, or larger timeout is being added.
+The independent manual-recipient and immediate-local-decrease fixes are being
+validated and delivered separately, so this design work does not block them.
+
 ## Shared contribution limit
 
 **Implemented in 7ddc9b383; one-field editor in 8fbe83bb7.** The App declares
