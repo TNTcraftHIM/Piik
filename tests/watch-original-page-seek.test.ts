@@ -6,6 +6,52 @@ import type { Stage } from '../src/client/channel/stage';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
+test('a manual original-page seek arriving during a waiting read keeps the local position', async () => {
+  vi.useFakeTimers(); let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const state: WatchMediaState = { position: 10, paused: false, rate: 1, duration: 90, readyState: 4, ended: false, buffered: [[0, 90]] };
+  let event!: (event: WatchMediaEvent) => void;
+  const read = vi.fn(async () => ({ ...state }));
+  const patch = vi.fn(async (value: object) => { Object.assign(state, value); });
+  const media = new AppPageMedia({ selectedCandidateId: 'generated-video', read, patch,
+    listen: listener => { event = listener; return () => {}; }, focus: async () => {}, close() {},
+  });
+  const player = new WatchPlayer('generated-room', false, media, () => {});
+  try {
+    player.calibrate(0, 0, 0);
+    player.update({ timeline: 'media', position: 10, paused: false, rate: 1, anchorTime: 0 });
+    await player.ready();
+    now = 1000; state.position = 40;
+    let finish!: () => void;
+    read.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ ...state }); }));
+    event('waiting');
+    await vi.advanceTimersByTimeAsync(0);
+    event('seeked'); event('playing');
+    // The sharer also refreshes the same advancing clock while the local read is pending.
+    player.update({ timeline: 'media', position: 11, paused: false, rate: 1, anchorTime: now });
+    now += 450; state.position = 40.45; finish();
+    await player.serialize(async () => {});
+    expect(patch).not.toHaveBeenCalled();
+    expect(player.blockedReason).toBe('local-seek');
+    now += 1000; state.position = 41.45;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(patch).not.toHaveBeenCalled();
+    await player.resume();
+    expect(patch).toHaveBeenCalledWith({ position: 12.45 }, 'generated-video', true);
+    expect(player.blockedReason).toBeNull();
+    // A real host seek keeps priority even if the local original-page seek also reports completion.
+    now = 3000; state.position = 40; patch.mockClear();
+    read.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ ...state }); }));
+    event('waiting'); await vi.advanceTimersByTimeAsync(0);
+    event('seeked');
+    player.update({ timeline: 'media', position: 60, paused: true, rate: 1, anchorTime: now });
+    now += 450; finish();
+    await player.serialize(async () => {});
+    expect(patch).toHaveBeenCalledWith({ position: 60, paused: true }, 'generated-video', true);
+    expect(player.blockedReason).toBeNull();
+  } finally { player.close(); }
+});
+
 function originalPageSession(state: WatchMediaState) {
   vi.stubGlobal('window', { localStorage: { getItem: () => null } });
   vi.stubGlobal('localStorage', { getItem: () => null });
