@@ -40,7 +40,7 @@ pub fn nativeProjectionEvent<'local>(
     let _ = unowned.with_env(|env| -> jni::errors::Result<()> {
         let capture = capture.mutf8_chars(env)?.to_string();
         let event = event.mutf8_chars(env)?.to_string();
-        log::info!(target: "piik.capture", "Android MediaProjection capture={capture} {event}");
+        log::info!(target: "piik.capture", "Android capture={capture} {event}");
         Ok(())
     }).resolve::<ThrowRuntimeExAndDefault>();
 }

@@ -833,6 +833,8 @@ mod tests {
         link.retry = Duration::from_millis(400);
         link.acquire(None);
         let Address::Acquiring { last_failure: Some(ended) } = next(&mut link).await else { panic!("expected the provider failure") };
+        // Read at once: the tail is bounded, and the process's other tests write to it too.
+        let facts = serde_json::to_string(&piik_channel_native::diagnostics::session_tail(0)).unwrap();
         assert_eq!(ended.status, Some(1));
         assert_eq!(asked.load(Ordering::SeqCst), 0);
         assert!(timeout(Duration::from_millis(100), link.changed()).await.is_err(), "retry waits for backoff");
@@ -847,7 +849,6 @@ mod tests {
         zip.by_name("events.ndjson").unwrap().read_to_string(&mut events).unwrap();
         assert_eq!(ended.provider(), Some(serde_json::json!({"stage":"allocation-http-status","httpStatus":429})));
         assert!(events.contains("public_address_ended"));
-        let facts = serde_json::to_string(&piik_channel_native::diagnostics::session_tail(0)).unwrap();
         assert!(facts.contains("allocation-http-status"));
         assert!(!facts.contains("opaque-mock-content"));
         assert!(!events.contains("opaque-mock-content"));
