@@ -40,8 +40,12 @@ expected an old successful reply before its covering revision applied; the
 corrected whole-Domain control verifies that it is held and later released,
 without changing the correct production reply lifetime. Production files in
 the accepted patch match the verified local source manifest after normalizing
-line endings. A scoped follow-up is reducing mutually exclusive measurement
-fields inside ForwardingBudget without changing this contract or its adapters.
+line endings. The follow-up now replaces seven independently mutable
+measurement fields in ForwardingBudget with one tagged check and a separate
+candidate receipt. The receipt still follows delegated results to the original
+physical grant. Existing forwarding and whole-room controls pass, including
+duplicate replies and reconnect. The protocol and adapters are unchanged;
+the real media runs above precede this internal representation cleanup.
 
 ## Film evidence request
 
