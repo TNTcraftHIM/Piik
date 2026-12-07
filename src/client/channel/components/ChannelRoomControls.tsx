@@ -1,6 +1,5 @@
 import { memberName } from "../member-name";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { SwitchItem } from "../../components/living/primitives";
 import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { AudioBitrateControl } from "../../components/living/QualityPresets";
 import { Glyph } from "../../ui/icons";
@@ -63,7 +62,8 @@ export function ServiceTransit({ room, enabled, disabled, onChange }: {
   const kinds = requiredForwarding(room, lang, t);
   return <section className="c3-room-relay">
     <h4>{t("room.transit.title")}</h4>
-    <SwitchItem checked={enabled ?? relay.enabled} disabled={disabled} label={t("room.transit.allow")} onChange={onChange} />
+    <label className="c3-check"><input type="checkbox" checked={enabled ?? relay.enabled} disabled={disabled}
+      onChange={event => onChange(event.target.checked)} />{t("room.transit.allow")}</label>
     <p>{kinds ? t("room.transit.required", { kinds }) : t("room.transit.note")}</p>
     {!relay.available && <p role="status">{t("room.transit.unavailable")}</p>}
   </section>;
