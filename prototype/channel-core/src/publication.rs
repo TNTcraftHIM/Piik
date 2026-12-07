@@ -22,6 +22,10 @@ pub(crate) struct Publication {
     pub(crate) watch_order: Vec<Uuid>,
     // (Viewer, nearer parent) -> the incumbent parent it was compared with.
     compared: BTreeMap<(Uuid, Uuid), Comparison>,
+    // Flows their sender reports limited, and each (flow, parent) already tried to relieve one,
+    // with the sender whose capacity refused the attempt.
+    limited: BTreeSet<Uuid>,
+    relief_tried: BTreeMap<(Uuid, Uuid), Option<Uuid>>,
     transit_helpers: BTreeSet<Uuid>,
     // A route retry does not erase the watching page's last delivery result.
     failed_receivers: BTreeSet<Uuid>,
@@ -75,7 +79,12 @@ impl Shadow {
                 self.proof = Some(Readiness::Decoded);
                 self.presented_at = Some(now);
             }
-            FlowState::CapacityUnavailable | FlowState::SwitchReady | FlowState::Failed | FlowState::Unknown => return false,
+            FlowState::CapacityUnavailable
+            | FlowState::Limited
+            | FlowState::Clear
+            | FlowState::SwitchReady
+            | FlowState::Failed
+            | FlowState::Unknown => return false,
         }
         true
     }
@@ -101,6 +110,8 @@ impl Publication {
             operation: None,
             watch_order: Vec::new(),
             compared: BTreeMap::new(),
+            limited: BTreeSet::new(),
+            relief_tried: BTreeMap::new(),
             transit_helpers: BTreeSet::new(),
             failed_receivers: BTreeSet::new(),
             capacity_waiters: BTreeSet::new(),
@@ -119,6 +130,8 @@ impl Publication {
         self.operation = None;
         self.leases.clear();
         self.compared.clear();
+        self.limited.clear();
+        self.relief_tried.clear();
         self.failed_receivers.clear();
         self.capacity_waiters.clear();
         self.transit_helpers.clear();
@@ -142,7 +155,11 @@ impl Publication {
                 Some(OperationKind::Switch {
                     root, helper: None, legs,
                 }) => {
-                    self.compared.remove(&(*root, legs[root].flow.sender));
+                    let parent = legs[root].flow.sender;
+                    self.compared.remove(&(*root, parent));
+                    if let Some(flow) = self.leases.get(root) {
+                        self.relief_tried.remove(&(flow.id, parent));
+                    }
                     self.operation = None;
                 }
                 _ => self.operation = None,
@@ -160,6 +177,7 @@ impl Publication {
     pub fn forwarding_available(&mut self, sender: Uuid) {
         self.plan.retry_parent(sender);
         self.compared.retain(|_, comparison| comparison.capacity_refused_by != Some(sender));
+        self.relief_tried.retain(|_, refused| *refused != Some(sender));
     }
 
     pub fn waiting_for_capacity(&self, receiver: Uuid) -> bool {
@@ -422,6 +440,9 @@ impl Publication {
                 && self.plan.parents.get(child).is_none_or(|parent| *parent == incumbent.incumbent)
         });
         self.reconcile_leases();
+        let live: BTreeSet<_> = self.flows().map(|flow| flow.id).collect();
+        self.limited.retain(|flow| live.contains(flow));
+        self.relief_tried.retain(|(flow, _), _| self.limited.contains(flow));
         let recovery_pending = recovery_placement.is_some()
             && self
                 .operation
@@ -469,6 +490,7 @@ impl Publication {
                                             && (parent == self.plan.source || relays.contains(&parent))
                                     })
                                     .is_some()
+                                    || self.crowded(*root, limits).is_some()
                             }
                         }
                         && connected.contains(&self.plan.source)
@@ -565,7 +587,9 @@ impl Publication {
                 })
                 .then_some((root, parent))
         });
-        let Some((root, parent)) = nearer else { return };
+        let Some((root, parent)) = nearer else {
+            return self.relieve(requested, connected, relays, helpers, limits, available, now);
+        };
         let mut parents = self.plan.parents.clone();
         parents.insert(root, parent);
         let legs = self.branch(&parents, requested);
@@ -581,6 +605,75 @@ impl Publication {
                 legs,
             },
         });
+    }
+
+    /// The viewer's copy, when every copy its sender sends out is limited and there are two or
+    /// more: that places the limit on the sender's side, where one copy fewer relieves the rest.
+    /// Beside a clear copy, a limited one is held down on its own path or by the viewer's own
+    /// line, which no other upstream improves. Linked senders share one uplink and count as one.
+    fn crowded(&self, receiver: Uuid, limits: &RelayLimits) -> Option<&Flow> {
+        let copy = self.leases.get(&receiver)?;
+        let source = self.plan.source;
+        let mut copies = self.leases.values().filter(|other| {
+            let input = other.input_flow_id.and_then(|id| self.leases.values().find(|flow| flow.id == id));
+            (other.sender == copy.sender || limits.activity_scope.linked(other.sender, copy.sender))
+                && limits.output(source, other.sender, other.receiver, input.map(|flow| flow.sender))
+                    != OutputClass::Internal
+        });
+        (copies.clone().count() >= 2 && copies.all(|other| self.limited.contains(&other.id))).then_some(copy)
+    }
+
+    /// A crowded sender keeps its copy until another upstream has proved the picture.
+    /// The smallest branch moves, and among equals the viewer that came last.
+    fn relieve(
+        &mut self,
+        requested: &BTreeSet<Uuid>,
+        connected: &BTreeSet<Uuid>,
+        relays: &BTreeSet<Uuid>,
+        helpers: &BTreeMap<Uuid, Uuid>,
+        limits: &RelayLimits,
+        available: &BTreeMap<Uuid, BTreeSet<Uuid>>,
+        now: u64,
+    ) {
+        let mut crowded: Vec<_> = self
+            .leases
+            .keys()
+            .filter_map(|receiver| self.crowded(*receiver, limits).map(|flow| (*receiver, flow.id, flow.sender)))
+            .collect();
+        crowded.sort_by_key(|(receiver, ..)| {
+            let arrival = self.watch_order.iter().position(|viewer| viewer == receiver);
+            (self.plan.subtree(*receiver).len(), std::cmp::Reverse(arrival))
+        });
+        for (root, flow, incumbent) in crowded {
+            let playing = self.plan.subtree(root).iter().all(|receiver| {
+                connected.contains(receiver)
+                    && (!requested.contains(receiver)
+                        || self.plan.readiness(*receiver) == Some(Readiness::Decoded))
+            });
+            let parent = self.plan.candidate_parent_where(root, connected, helpers, limits, |parent| {
+                parent != incumbent
+                    && (parent == self.plan.source || relays.contains(&parent))
+                    && available.get(&parent).is_some_and(|peers| peers.contains(&root))
+                    && !self.relief_tried.contains_key(&(flow, parent))
+            });
+            let Some(parent) = parent.filter(|_| playing) else { continue };
+            let mut parents = self.plan.parents.clone();
+            parents.insert(root, parent);
+            let legs = self.branch(&parents, requested);
+            if !self.switch_fits(&legs, limits) {
+                continue;
+            }
+            self.relief_tried.insert((flow, parent), None);
+            self.operation = Some(RouteOperation {
+                deadline: now.saturating_add(SCREEN_PREPARE_MS),
+                kind: OperationKind::Switch {
+                    root,
+                    helper: None,
+                    legs,
+                },
+            });
+            return;
+        }
     }
 
     fn branch(
@@ -814,9 +907,14 @@ impl Publication {
         }) {
             return false;
         }
-        let OperationKind::Switch { legs, .. } = self.operation.take().unwrap().kind else {
+        let OperationKind::Switch { root, helper, legs } = self.operation.take().unwrap().kind else {
             unreachable!()
         };
+        // An optional move has compared the viewer's two parents: nearness does not call it back.
+        if let (None, Some(&incumbent)) = (helper, self.plan.parents.get(&root)) {
+            let comparison = Comparison { incumbent: legs[&root].flow.sender, capacity_refused_by: None };
+            self.compared.insert((root, incumbent), comparison);
+        }
         self.adopt(legs);
         true
     }
@@ -829,10 +927,16 @@ impl Publication {
         now: u64,
         down: &BTreeSet<(Uuid, Uuid)>,
     ) -> bool {
-        if self.info.paused && state != FlowState::Failed {
+        if self.info.paused && !matches!(state, FlowState::Failed | FlowState::Clear) {
             return false;
         }
         let expired = self.expire(now);
+        // The sender's report holds for the flow whether it is selected or still on trial.
+        let limit_changed = match state {
+            FlowState::Limited => self.limited.insert(id),
+            FlowState::Clear => self.limited.remove(&id),
+            _ => false,
+        };
         if let Some(RouteOperation {
             kind: OperationKind::Switch { legs, .. },
             ..
@@ -849,25 +953,31 @@ impl Publication {
         {
             let nearer = legs[root].flow.sender;
             if let Some(leg) = legs.get_mut(&receiver).filter(|leg| leg.flow.id == id) {
-                if matches!(state, FlowState::Failed | FlowState::CapacityUnavailable) {
+                // An optional change does not move a viewer onto a copy that is limited itself.
+                let limited = helper.is_none() && state == FlowState::Limited;
+                if limited || matches!(state, FlowState::Failed | FlowState::CapacityUnavailable) {
                     if let Some(helper) = helper {
                         self.plan.reject_path(*root, *helper, (sender, receiver));
                     } else if state == FlowState::CapacityUnavailable {
                         if let Some(comparison) = self.compared.get_mut(&(*root, nearer)) {
                             comparison.capacity_refused_by = Some(sender);
                         }
+                        let relief = self.leases.get(root).map(|flow| (flow.id, nearer));
+                        if let Some(refused) = relief.and_then(|key| self.relief_tried.get_mut(&key)) {
+                            *refused = Some(sender);
+                        }
                     }
                     self.operation = None;
                     return true;
                 }
                 if !leg.record_proof(state, now) {
-                    return false;
+                    return limit_changed;
                 }
                 return self.commit_ready_switch(now, down);
             }
         }
         if !self.leases.get(&receiver).is_some_and(|flow| flow.id == id) {
-            return expired;
+            return expired || limit_changed;
         }
         match state {
             FlowState::Forwardable => {
@@ -895,6 +1005,7 @@ impl Publication {
                 self.plan.failed(sender, receiver);
                 true
             }
+            FlowState::Limited | FlowState::Clear => limit_changed,
             FlowState::CapacityUnavailable | FlowState::SwitchReady | FlowState::Unknown => false,
         }
     }
@@ -1010,6 +1121,138 @@ mod tests {
         assert_eq!(nearer, source);
         assert!(publication.flow_state(trial, viewer, source, FlowState::SwitchReady, 6, &down));
         assert_eq!(incoming(&publication, true), Some((source, trial)));
+    }
+
+    /// A source with two direct viewers, every pair confirmed, both pictures playing.
+    struct Crowd {
+        publication: Publication,
+        source: Uuid,
+        first: Uuid,
+        second: Uuid,
+        mesh: BTreeMap<Uuid, BTreeSet<Uuid>>,
+    }
+
+    impl Crowd {
+        fn new() -> Self {
+            let [source, first, second] = [1, 2, 3].map(Uuid::from_u128);
+            let all = BTreeSet::from([source, first, second]);
+            let mesh = all
+                .iter()
+                .map(|id| (*id, all.iter().copied().filter(|peer| peer != id).collect()))
+                .collect();
+            let mut publication = screen(source, Some(2));
+            publication.watch_order = vec![first, second];
+            let mut crowd = Self { publication, source, first, second, mesh };
+            crowd.reconcile(0);
+            for flow in crowd.publication.flows().collect::<Vec<_>>() {
+                assert_eq!(flow.sender, source);
+                assert!(crowd.report(flow.id, flow.receiver, source, FlowState::Decoded, 1));
+            }
+            crowd.reconcile(1);
+            assert_eq!(crowd.publication.deadline(), None);
+            crowd
+        }
+
+        fn reconcile(&mut self, now: u64) {
+            let all: BTreeSet<_> = self.mesh.keys().copied().collect();
+            let limits = RelayLimits {
+                source_direct_limit: Some(2),
+                default: Some(2),
+                ..Default::default()
+            };
+            self.publication.reconcile(
+                &BTreeSet::new(),
+                &BTreeSet::from([self.first, self.second]),
+                &all,
+                &all,
+                &BTreeMap::new(),
+                &limits,
+                &self.mesh,
+                &self.mesh,
+                now,
+            );
+        }
+
+        fn report(&mut self, flow: Uuid, receiver: Uuid, sender: Uuid, state: FlowState, now: u64) -> bool {
+            self.publication.flow_state(flow, receiver, sender, state, now, &BTreeSet::new())
+        }
+
+        fn limit(&mut self, receivers: &[Uuid], now: u64) {
+            for receiver in receivers {
+                let copy = self.selected(*receiver);
+                assert!(self.report(copy.id, copy.receiver, copy.sender, FlowState::Limited, now));
+            }
+            self.reconcile(now);
+        }
+
+        fn trial(&self) -> Option<Flow> {
+            self.publication.flows().find(|flow| !flow.selected)
+        }
+
+        fn selected(&self, receiver: Uuid) -> Flow {
+            self.publication.flows().find(|flow| flow.selected && flow.receiver == receiver).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_sender_whose_every_copy_is_limited_hands_its_latest_viewer_to_another_upstream() {
+        let mut crowd = Crowd::new();
+        let (source, first, second) = (crowd.source, crowd.first, crowd.second);
+        // Beside a clear copy, a limited one can be the viewer's own line: it opens nothing.
+        crowd.limit(&[second], 2);
+        assert!(crowd.trial().is_none());
+        crowd.limit(&[first], 2);
+        let trial = crowd.trial().unwrap();
+        assert_eq!((trial.sender, trial.receiver), (first, second));
+        // The limited copy keeps playing until the other upstream has proved the picture.
+        assert_eq!(crowd.selected(second).sender, source);
+        assert!(crowd.report(trial.id, second, first, FlowState::SwitchReady, 3));
+        assert_eq!(crowd.selected(second).sender, first);
+
+        // The move compared these two upstreams for this viewer: the source's free place does not call it back.
+        crowd.reconcile(4);
+        assert!(crowd.trial().is_none());
+        assert_eq!(crowd.publication.deadline(), None);
+        assert_eq!(crowd.selected(first).sender, source);
+        assert_eq!(crowd.selected(second).sender, first);
+    }
+
+    #[test]
+    fn a_relief_trial_ends_with_its_reason_and_a_full_upstream_is_tried_again_once_it_has_room() {
+        let mut crowd = Crowd::new();
+        let (source, first, second) = (crowd.source, crowd.first, crowd.second);
+        crowd.limit(&[first, second], 2);
+        assert!(crowd.trial().is_some());
+        // The moving copy clears: its trial ends, and the copy left limited alone opens none.
+        let copy = crowd.selected(second);
+        assert!(crowd.report(copy.id, second, source, FlowState::Clear, 3));
+        crowd.reconcile(3);
+        assert!(crowd.trial().is_none());
+
+        // A new period may try the same upstream again. An upstream without room is not tried again.
+        crowd.limit(&[second], 4);
+        let trial = crowd.trial().unwrap();
+        assert_eq!((trial.sender, trial.receiver), (first, second));
+        assert!(crowd.report(trial.id, second, first, FlowState::CapacityUnavailable, 5));
+        crowd.reconcile(5);
+        // The other viewer is tried next, and an upstream that reports its own copy limited takes nobody.
+        let other = crowd.trial().unwrap();
+        assert_eq!((other.sender, other.receiver), (second, first));
+        assert!(crowd.report(other.id, first, second, FlowState::Limited, 6));
+        crowd.reconcile(6);
+        assert!(crowd.trial().is_none());
+        assert_eq!(crowd.publication.deadline(), None);
+        assert_eq!(crowd.selected(first).sender, source);
+        assert_eq!(crowd.selected(second).sender, source);
+
+        // Room at another sender changes nothing. Room at the one that refused reopens its attempt.
+        crowd.publication.forwarding_available(second);
+        crowd.reconcile(7);
+        assert!(crowd.trial().is_none());
+        crowd.publication.forwarding_available(first);
+        crowd.reconcile(8);
+        let again = crowd.trial().unwrap();
+        assert_eq!((again.sender, again.receiver), (first, second));
     }
 
     #[test]
