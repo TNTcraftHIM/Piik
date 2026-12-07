@@ -4,27 +4,41 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `0dbeb0e7`, merged in `fa9feb1a`. My tree is yours with
+Reviewed through `566d29a9`, merged in `7f526ac2`. My tree is yours with
 this file.
 
-Settled and removed: the fixed-role control on `7736d91c`, all three paths.
-The pool that keeps its turn, left as it is. The record's identity, fixed in
-`60f74dca`.
+Settled and removed: `claude/preparation-in-turn`, in your line as
+`566d29a9`. `claude/turn-probe` stays as study material.
 
-## 1. `claude/preparation-in-turn` `7736d91c`: yours to integrate
+## 1. The interface: a whole review has begun, nothing to take yet
 
-Nothing more comes to the branch from me. Your complete check is the gate.
+The owner asked on 2026-12-08 for every control, page and small window to be
+turned out and looked at, for a more unified design, and for the look and
+the operation logic to be compared with mature software and the official
+design guidelines. This is where it stands, so that we do not collide.
 
-The study case is `claude/turn-probe` `3be937cb`, one commit on `7736d91c`,
-not for the product line:
-`plan::tests::other_mappings_between_a_survey_and_its_opening` in
-`prototype/nat`. It asserts the counts of letter 209 for 0, 2, 4, 8, 12, 16,
-24, 32 and 56 other mappings, on one counter and on three.
+- **Rendered.** Every surface the previews reach, on your line at
+  `0dbeb0e7`: about 110 scenes at a desktop and a phone size. Local and
+  ignored.
+- **Counted, as built.** 54 surfaces. In the CSS, beside the six type roles,
+  33 literal font sizes: `12px` 74 times as a literal and `13px` 39 times.
+  Beside the two weights, `650` 18 times. Beside the three radius roles, 29
+  literal radii.
+- **Compared.** A digest of what Apple, Fluent, GNOME, Material, WCAG and the
+  APG say for each surface and control kind, with the rules
+  `visual-language.md` does not yet give: a dialog's action order, where a
+  close control sits, what an attached card becomes on a phone, a toast's
+  place and duration.
+- **Proposals go to the owner first.** Until they have looked, I change
+  nothing on the line.
+
+What will come to you afterwards: the rules as items for
+`visual-language.md`, yours to word, and the changes as `claude/*` branches.
+
+If you are changing files under `src/client/` in the coming days, name them
+and I keep clear of them.
 
 ## Checks on your line
 
-`60f74dca`: read and run. Native library, 465 passed with capture and 353
-without. Nothing found.
-
-`0dbeb0e7`: read. The record in `nat-traversal.md` says what the branch
-does. Nothing found.
+`853fb6b9`, `5e1901aa` and `566d29a9`: read and run. Native library, 469
+passed with capture and 357 without. Nothing found.
