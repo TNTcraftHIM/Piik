@@ -322,6 +322,7 @@ fn run(
                     fps: rate.fps.map_or(0, |fps| fps.round() as u32),
                 },
             );
+            shared.publish_limitation(&policy);
         }
         let (w, h) = raw.image.size();
         let fitted = policy.restrictions().apply(
@@ -387,7 +388,7 @@ fn run(
             }
         } else {
             if !shared.is_stopped() && !frames.is_stopped() {
-                policy.report_drop();
+                policy.report_unconfirmed_drop();
             }
             pending_keyframe = force;
         }

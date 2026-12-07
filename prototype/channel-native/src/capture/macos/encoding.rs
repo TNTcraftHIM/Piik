@@ -169,7 +169,7 @@ impl Codec {
         duration: cm::Time,
         force: bool,
         clock: Clock,
-    ) -> Result<Option<EncodedFrame>> {
+    ) -> Result<EncodeOutcome> {
         // VT may retain an input after its AU callback. Its pool alone decides
         // when that pixel buffer can be reused; never overwrite a submitted image.
         let pool = self
@@ -201,9 +201,12 @@ impl Codec {
             move |status, flags, sample| {
                 let output = checked(status.result()).and_then(|_| {
                     if flags.contains(vt::EncodeInfoFlags::FRAME_DROPPED) {
-                        return Ok(None);
+                        return Ok(EncodeOutcome::Dropped);
                     }
-                    sample.map(|sample| access_unit(sample, clock, format)).transpose()
+                    match sample {
+                        Some(sample) => access_unit(sample, clock, format).map(EncodeOutcome::Frame),
+                        None => Ok(EncodeOutcome::NoOutput),
+                    }
                 });
                 let _ = reply.send(output);
             },
@@ -276,6 +279,12 @@ fn access_unit(sample: &cm::SampleBuf, clock: Clock, codec: VideoCodec) -> Resul
     })
 }
 
+enum EncodeOutcome {
+    Frame(EncodedFrame),
+    Dropped,
+    NoOutput,
+}
+
 enum WorkerCodec {
     VideoToolbox(Codec),
     Av1(SoftwareAv1),
@@ -334,6 +343,7 @@ fn run(
                         fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
                     },
                 );
+                shared.publish_limitation(&policy);
             }
             let restrictions = policy.restrictions();
             let fitted = restrictions.apply(fitted, requested_max);
@@ -397,16 +407,23 @@ fn run(
                         let unit = unsafe { encoder.encode_planes(y, ys, uv, uvs, pts, duration.max(1), force) }?;
                         if unit.is_some() { usage.completed(id, input, started.elapsed().as_micros() as i64, &mut policy); }
                         Ok(unit)
-                    })?.map(|unit| EncodedFrame {
+                    })?.map_or(EncodeOutcome::NoOutput, |unit| EncodeOutcome::Frame(EncodedFrame {
                         bytes: unit.bytes, presentation_time: time, keyframe: unit.keyframe, vp8: None,
-                    })
+                    }))
                 }
             };
             submitted = Some((raw.time, time));
-            let Some(frame) = frame else {
-                policy.report_drop();
-                pending_keyframe = force;
-                continue;
+            let frame = match frame {
+                EncodeOutcome::Frame(frame) => frame,
+                other => {
+                    if matches!(other, EncodeOutcome::Dropped) {
+                        policy.report_drop();
+                    } else {
+                        policy.report_unconfirmed_drop();
+                    }
+                    pending_keyframe = force;
+                    continue;
+                }
             };
             policy.report_encoded(
                 match codec { WorkerCodec::VideoToolbox(vt) if format == VideoCodec::H264 => vt.qp.parse(&frame.bytes), _ => None },

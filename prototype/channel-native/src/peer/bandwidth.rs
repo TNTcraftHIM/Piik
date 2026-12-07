@@ -9,12 +9,12 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(super) struct LimitedReadings(
     BTreeMap<(Uuid, Uuid), (u64, Option<bool>)>,
-    #[cfg(all(windows, feature = "capture"))] BTreeMap<(Uuid, Uuid), EncoderReading>,
+    #[cfg(feature = "capture")] BTreeMap<(Uuid, Uuid), EncoderReading>,
 );
 
 /// One reading of a copy this runtime encodes: its encoder's record, whether its grant was
 /// under the copy's ceiling, and the window the reading closed.
-#[cfg(all(windows, feature = "capture"))]
+#[cfg(feature = "capture")]
 struct EncoderReading {
     video: crate::media::video::Video,
     record: crate::capture::LimitationReading,
@@ -22,7 +22,7 @@ struct EncoderReading {
     window: Option<Window>,
 }
 
-#[cfg(all(windows, feature = "capture"))]
+#[cfg(feature = "capture")]
 impl EncoderReading {
     /// The reading of `record` that follows `previous`. The same record read again is the same
     /// reading and closes no other window, as a Browser sender's unchanged report does.
@@ -127,7 +127,7 @@ pub(super) struct BandwidthPlan {
     /// before the floor keeps a representation, carries less than the supply's full rate.
     pub(super) limited: HashMap<Uuid, bool>,
     /// A copy this runtime encodes, with a measured grant and a ceiling: whether the grant is under it.
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     under_ceiling: HashMap<Uuid, bool>,
 }
 impl BandwidthPlan {
@@ -371,7 +371,7 @@ impl Driver {
         let copies = self.screen_copy_limits(&plans);
         let missed = tokio::time::Instant::now() >= next_due;
         let mut windows = self.limited_readings.report_window(now, copies, missed);
-        #[cfg(all(windows, feature = "capture"))]
+        #[cfg(feature = "capture")]
         self.encoder_windows(&plans, &mut windows);
         for command in self.limited_copies.observe(&windows) {
             self.send(command).await;
@@ -381,7 +381,7 @@ impl Driver {
     /// The producer accumulates its record, so a reading covers what its encoder counted since
     /// the last one, however late it is read, and a read that finds nothing new leaves the last
     /// window standing.
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     fn encoder_windows(&mut self, plans: &HashMap<Uuid, BandwidthPlan>,
         windows: &mut BTreeMap<(Uuid, Uuid), Option<Window>>) {
         let mut next = BTreeMap::new();
@@ -682,7 +682,7 @@ fn allocate(estimate: transport::Estimate, requests: &[Request]) -> BandwidthPla
         else {
             continue;
         };
-        #[cfg(all(windows, feature = "capture"))]
+        #[cfg(feature = "capture")]
         if let Some(ceiling) = video.ceiling_bps.filter(|ceiling| !video.supplied && *ceiling > 0 && allocation.encoder_bps > 0) {
             plan.under_ceiling.insert(request.id, allocation.encoder_bps < ceiling);
         }
@@ -1252,7 +1252,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     #[test]
     fn encoder_window_is_the_time_one_encoder_counted_under_one_reason_and_one_grant() {
         use crate::capture::{LimitationDurations, LimitationReading};

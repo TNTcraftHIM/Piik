@@ -113,8 +113,10 @@ pub use macos::{
 pub(crate) use macos::{Decoder, Frames};
 #[cfg(all(feature = "capture", target_os = "windows"))]
 pub use process::{Encoding, EncodingControl};
-#[cfg(all(feature = "capture", windows))]
-pub(crate) use adaptation::{LimitationDurations, LimitationReading};
+#[cfg(feature = "capture")]
+pub(crate) use adaptation::LimitationReading;
+#[cfg(all(feature = "capture", test))]
+pub(crate) use adaptation::LimitationDurations;
 #[cfg(all(feature = "capture", target_os = "windows"))]
 pub use windows::targets;
 #[cfg(all(feature = "capture", target_os = "windows"))]

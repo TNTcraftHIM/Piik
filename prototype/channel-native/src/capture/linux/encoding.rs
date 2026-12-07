@@ -22,6 +22,7 @@ use tokio::sync::Notify;
 struct State {
     stop: bool,
     done: bool,
+    limitation: Option<crate::capture::adaptation::LimitationDurations>,
     error: Option<String>,
     force: bool,
     bitrate: Option<u32>,
@@ -61,6 +62,15 @@ impl Shared {
 #[derive(Clone)]
 pub struct EncodingControl(Arc<Shared>);
 impl EncodingControl {
+    pub(crate) fn limitation_reader(&self) -> impl Fn() -> Option<crate::capture::adaptation::LimitationReading> + Send + Sync {
+        let worker = Arc::downgrade(&self.0);
+        move || {
+            let worker = worker.upgrade()?;
+            let state = worker.state.lock().ok()?;
+            if state.stop { return None; }
+            Some(crate::capture::adaptation::LimitationReading { encoder: 0, durations: state.limitation? })
+        }
+    }
     pub fn stop(&self) {
         self.0.stop();
     }
@@ -660,12 +670,11 @@ async fn run(
     let completed = feedback.clone();
     output_pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
         if let Some(buffer) = info.buffer() {
-            let bytes = buffer.map_readable().ok();
+            let Ok(bytes) = buffer.map_readable() else { return gst::PadProbeReturn::Ok };
+            if bytes.is_empty() { return gst::PadProbeReturn::Ok; }
             let time = started.elapsed().as_micros() as u64;
             let mut feedback = completed.lock().unwrap();
-            let qp = bytes
-                .as_ref()
-                .and_then(|bytes| feedback.qp.as_mut()?.parse(bytes.as_slice()));
+            let qp = feedback.qp.as_mut().and_then(|parser| parser.parse(bytes.as_slice()));
             feedback.policy.report_encoded(qp, time);
             feedback.dropper.fill(
                 buffer.size(),
@@ -756,6 +765,7 @@ async fn run(
                         fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
                     },
                 );
+                shared.state.lock().unwrap().limitation = Some(feedback.policy.limitation());
             }
             feedback.policy.restrictions()
         };
