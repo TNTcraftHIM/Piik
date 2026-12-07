@@ -16,12 +16,16 @@ export function recordLinearCandidate(connection: RTCPeerConnection, candidate: 
 export function remoteCandidateTraversalPath(connection: RTCPeerConnection | undefined,
   remote: Record<string, unknown> | null | undefined): NatTraversalPath {
   const known = connection && linearCandidates.get(connection);
+  return candidateTraversalPath(known, candidate => currentCandidateGeneration(connection!, candidate), remote);
+}
+function candidateTraversalPath(known: RTCIceCandidateInit[] | undefined, current: (candidate: RTCIceCandidateInit) => boolean,
+  remote: Record<string, unknown> | null | undefined): NatTraversalPath {
   if (known?.length) {
     const address = remote?.address ?? remote?.ip;
     if (typeof address !== "string" || typeof remote?.port !== "number" || typeof remote.protocol !== "string") return "unknown";
     const tuple = JSON.stringify([remote.protocol.toLowerCase(), address, remote.port]);
     const matching = known.filter(candidate => linearCandidateTuple(candidate) === tuple);
-    if (matching.length) return matching.some(candidate => currentCandidateGeneration(connection!, candidate)
+    if (matching.length) return matching.some(candidate => current(candidate)
       && (remote.usernameFragment == null || remote.usernameFragment === candidate.usernameFragment)) ? "predicted" : "unknown";
   }
   return typeof remote?.foundation !== "string" ? "unknown" : "ordinary";
@@ -40,13 +44,16 @@ const statsTypes = new Set([
 // These listeners add no polling or transport actions.
 export function observeDebugConnection(connection: RTCPeerConnection, identity: object): () => void {
   connections.set(connection, identity);
+  const lifetime = new AbortController();
+  let terminal: Promise<void> | undefined;
   const live = () => connection.connectionState !== "closed";
   const release = registerDebugCollector("webrtc", async current => {
-    if (!live()) return;
+    if (terminal) { await terminal; return; }
+    if (lifetime.signal.aborted || !live()) return;
     const report = await connection.getStats();
-    if (current() && live()) debugRtcStats(connection, report);
+    if (current() && !lifetime.signal.aborted && live()) debugRtcStats(connection, report);
+    else if (terminal) await terminal;
   });
-  const lifetime = new AbortController();
   const transports = new Set<RTCDtlsTransport>();
   const snapshot = (event: string) => {
     try {
@@ -76,7 +83,30 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
     }, { signal: lifetime.signal });
   } catch (error) { debugError("webrtc", "collector-failed", error, { ...identity, collector: "connection-events" }); }
   snapshot("created");
-  return () => { lifetime.abort(); linearCandidates.delete(connection); connections.delete(connection); release(); };
+  return () => {
+    if (lifetime.signal.aborted) return;
+    lifetime.abort();
+    let context: object = { lifecycle: "retired" };
+    try {
+      // Snapshot getters before the business owner clears its tracks; do not await its close.
+      context = { ...identity, lifecycle: "retired", requestedAt: new Date().toISOString(),
+        connectionState: connection.connectionState, iceConnectionState: connection.iceConnectionState,
+        iceGatheringState: connection.iceGatheringState, signalingState: connection.signalingState };
+      const known = linearCandidates.get(connection);
+      const current = new Set(known?.filter(candidate => currentCandidateGeneration(connection, candidate)));
+      terminal = connection.getStats().then(report => {
+        debugEvent("webrtc", "retired-stats", { ...context,
+          ice: rtcConnectivity(report, remote => candidateTraversalPath(known, candidate => current.has(candidate), remote)),
+          stats: rtcRecords(report) });
+      }).catch(error => {
+        debugError("webrtc", "collector-failed", error, { ...context, collector: "getStats", statsState: "unavailable" });
+      }).finally(release);
+    } catch (error) {
+      debugError("webrtc", "collector-failed", error, { ...context, collector: "getStats", statsState: "unavailable" });
+      release();
+    }
+    linearCandidates.delete(connection); connections.delete(connection); paths.delete(connection);
+  };
 }
 
 const PLAYBACK_FRAME_SAMPLE_WAIT_MS = 250;
@@ -120,16 +150,7 @@ export function observeDebugPlayback(video: HTMLVideoElement, context: () => { s
   return () => { lifetime.abort(); unregister(); };
 }
 
-/**
- * Called with each statistics sample its owner already takes. The history records the path of the
- * connection when it changes: how its candidate pairs stand and which one carries it. The raw
- * sample is a sample, see `debugSample`.
- */
-export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsReport): void {
-  const identity = connections.get(connection);
-  if (!identity) return;
-  // Preserve a small connectivity summary before the bounded raw array. With
-  // many interfaces, raw pairs can otherwise push the selected path past it.
+function rtcConnectivity(report: RTCStatsReport, traversal: (remote: Record<string, unknown> | undefined) => NatTraversalPath) {
   const pairs = { total: 0, waiting: 0, "in-progress": 0, succeeded: 0, failed: 0, frozen: 0, unknown: 0 };
   const selected: object[] = [];
   report.forEach((record) => {
@@ -147,12 +168,29 @@ export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsRep
       localType: local?.candidateType ?? null, remoteType: remote?.candidateType ?? null,
       protocol: local?.protocol ?? null,
       localFamily: addressFamily(local?.address ?? local?.ip), remoteFamily: addressFamily(remote?.address ?? remote?.ip),
-      natTraversalPath: remoteCandidateTraversalPath(connection, remote),
+      natTraversalPath: traversal(remote),
       requestsSent: pair.requestsSent ?? null, responsesReceived: pair.responsesReceived ?? null,
       currentRoundTripTime: pair.currentRoundTripTime ?? null,
     });
   });
-  const ice = { pairs, selected };
+  return { pairs, selected };
+}
+
+function rtcRecords(report: RTCStatsReport): object[] {
+  const stats: object[] = [];
+  report.forEach(record => {
+    if (!statsTypes.has(record.type)) return;
+    stats.push(record.type === "local-candidate" || record.type === "remote-candidate"
+      ? { ...record, addressFamily: addressFamily(record.address ?? record.ip) } : record);
+  });
+  return stats;
+}
+
+/** Existing live samples enter history only when their path changes; retirement keeps its final sample. */
+export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsReport): void {
+  const identity = connections.get(connection);
+  if (!identity) return;
+  const ice = rtcConnectivity(report, remote => remoteCandidateTraversalPath(connection, remote));
   // Counters and the round-trip time move with every sample; the path is the rest.
   const path = JSON.stringify(ice, (key, value) =>
     key === "requestsSent" || key === "responsesReceived" || key === "currentRoundTripTime" ? undefined : value);
@@ -160,11 +198,7 @@ export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsRep
     paths.set(connection, path);
     debugEvent("webrtc", "path", { ...identity, ice });
   }
-  debugSample("webrtc", "stats", () => {
-    const stats: object[] = [];
-    report.forEach((record) => { if (statsTypes.has(record.type)) stats.push(record); });
-    return { ...identity, ice, stats };
-  });
+  debugSample("webrtc", "stats", () => ({ ...identity, lifecycle: "live", ice, stats: rtcRecords(report) }));
 }
 
 export function debugRtcFailure(connection: RTCPeerConnection, error: unknown): void {
