@@ -177,8 +177,8 @@ One personal **Forwarding limit** applies independently to files, room voice
 and shared screens (including source audio). Auto (`-1`) leaves the number to the program.
 Off (`0`) withdraws
 third-party business forwarding. A positive value limits distinct downstream peers
-for **each kind**. The baseline accounts for the peers of a Browser page or
-App runtime across the rooms it serves. When the user lowers this limit, the
+for **each kind**. A standalone runtime accounts across the rooms it serves;
+approved linked runtimes share the participant's allowance. When the user lowers this limit, the
 runtime immediately stops excess forwarding for each kind. Among its admitted
 media peers, it retains those carrying a selected path before peers carrying
 only preparation paths. Off stops all third-party forwarding immediately.
@@ -197,10 +197,14 @@ Forwarding for other participants still uses the applicable contribution limit.
 
 While linked, the App owns the participant's saved contribution setting. The
 Browser keeps its standalone preference unchanged and uses it again after
-unlinking. One positive limit must cover the linked participants' combined
-external assignments; applying it independently in each runtime does not provide
-that bound. This setting and aggregate-accounting transition remains in
-[TODO](../todo.md#active-work). The installed companion owning a shared setting
+unlinking. The App declares its current setting on its authenticated site session.
+The Domain admits the linked group's finite external assignments once per turn,
+deduplicated by kind and downstream peer across its rooms and linked pages.
+Runtimes apply the same decision and return refusals to the room writer through
+the existing media/file lifecycle; available capacity wakes waiting work.
+The planner's linked setting supersedes a stale standalone room hint without
+overwriting that saved preference. Auto retains the runtimes' own RTC-based
+admission. The installed companion owning a shared setting
 follows [1Password's integration model](https://support.1password.com/unlock-auto-lock/);
 it does not prescribe Piik's allocation algorithm.
 

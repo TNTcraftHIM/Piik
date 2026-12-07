@@ -46,13 +46,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   Compare capture and playback process ownership on both supported lines with
   isolated generated audio. Verify what the exclusion actually removes before
   attributing this to acoustic echo cancellation or declaring a field cause.
-- [ ] **Share the linked participant's contribution setting and budget.**
-  The App owns the setting while linked; the Browser retains its standalone
-  preference for unlinking. Count actual external assignments across the linked
-  runtimes so a positive limit is not applied twice. Preserve the verified
-  [local-carriage exemption](./research/channel-forwarding-plan.md#contribution-budget),
-  third-party refusal at zero and room/source limits. Coordinate multiple linked
-  pages through existing authority and admission owners, without a second planner.
 - [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
   sparse Native output access units despite OBS reporting 60 fps; most received
   Browser bytes are RTX and the local pair stays connected. Retest the field

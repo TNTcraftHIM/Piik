@@ -164,8 +164,12 @@ screen video, duplex Opus, a hash-verified file and authenticated webpage video
 in the same Windows run. A third viewer whose only route required the receiving
 App to contribute was refused while those activities continued. Core controls
 also cover a Native source carried outward by its own viewing Browser, removal
-of the approved relation and non-author cached files. Positive combined limits
-for the linked runtimes remain [unfinished](./todo.md#active-work).
+of the approved relation and non-author cached files. A subsequent matched run
+bound two Browser pages to one App with a shared limit of one. Two rooms could
+send to the same external receiver through one Browser while another receiver
+waited. After both initial transfers completed with matching hashes, the waiting
+receiver received its complete file through the other Browser. Admission updates
+and the room writer's reassignment were observed on those actual paths.
 
 Combined Windows App reports were exercised with two rooms, duplex voice,
 a cancelled file transfer and another continuing download. Both export modes
