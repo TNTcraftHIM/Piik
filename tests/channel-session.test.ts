@@ -13045,6 +13045,24 @@ test.each(["watch", "voice", "voice and watch"])("live room interactions follow 
   } finally { session.close(); }
 });
 
+test("rapid browsing back to the first room resumes its cancelled initial history", async () => {
+  const { session, socket, peer } = await setup(1000, false);
+  try {
+    const first = socket.sent.findLast(command => command.type === "browse" && command.active)!;
+    socket.receive({ type: "reply", requestId: first.requestId, result: { type: "done" } });
+    const cancelled = await peer.next();
+    session.browse("second");
+    session.browse("first");
+    peer.page(cancelled, [message(1)]);
+    expect(session.getSnapshot().messagesByRoom.first).toBeUndefined();
+    const resumed = await peer.next();
+    expect(resumed).toMatchObject({ type: "history", roomId: "first" });
+    peer.page(resumed, [message(2)]);
+    await vi.waitFor(() => expect(session.getSnapshot().messagesByRoom.first).toEqual([message(2)]));
+    expect(peer.sent).toHaveLength(2);
+  } finally { session.close(); }
+});
+
 test.each(["before", "after"])("rapid browsing retires unprojected intents only after the selected room is ready (old reply %s)", async order => {
   const { session, socket, peer } = await setup();
   try {

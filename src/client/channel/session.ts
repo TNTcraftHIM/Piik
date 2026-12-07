@@ -1666,7 +1666,7 @@ export class ChannelSession {
         const refresh: HistoryRefresh | undefined = rows?.length ? { from: rows[0].seq,
           through: latest ? Math.max(room.lastMessageSeq, rows.at(-1)!.seq) : rows.at(-1)!.seq, latest, window: [] } : undefined;
         let before = !latest && refresh ? refresh.through + 1 : undefined;
-        current.history = this.action(`history:${id}`, async () => {
+        const loading = current.history = this.action(`history:${id}`, async () => {
           try {
             do {
               await current.reader.readPage({ before, replace: before !== undefined, refresh });
@@ -1678,7 +1678,13 @@ export class ChannelSession {
             if (this.readings.get(id) === current && this.socket === current.socket) throw error;
           }
         }, true, { clearError: false });
-        void current.history.catch(() => {});
+        void loading.catch(error => {
+          // Returning before the replacement browse is admitted reuses this reading.
+          if (!(error instanceof DOMException && error.name === "AbortError")
+            || this.readings.get(id) !== current || current.history !== loading) return;
+          delete current.history;
+          if (this.roomId === id) this.browseRooms();
+        });
       }, error => {
         if (this.readings.get(id) === current && this.socket === current.socket && this.view.connection === "connected") {
           current.reader.close(); this.readings.delete(id);

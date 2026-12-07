@@ -29,13 +29,11 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
-- [ ] **This week's expanded 3.0 beta.** Package the integrated NAT and
-  uploader-owned attachment changes as a Windows x64 App, Linux x64 Server and
-  universal Android APK from one revision and shared Web receipt. Use the matched
-  packages to check room entry, prepared Native media delivery, local access to a
-  downloaded attachment and source withdrawal for a fresh recipient. Check public
-  invitation and address replacement through the actual App. Point the current
-  beta shortcuts and instructions at that verified set, then collect field reports.
+- [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows
+  x64 App, Linux x64 Server and universal Android candidate. Prioritize first
+  invitation, actual picture and voice, continued use and attachment access.
+  Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
+  do not need repeating unless affected code or conditions change.
 - [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
   Edge attempt across browser handoff, App request admission, system consent
   and capture-service startup using the correlated permission stages in the

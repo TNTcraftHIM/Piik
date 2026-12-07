@@ -7,6 +7,22 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
+  packages share one frozen revision and Web bundle. In the combined fixture,
+  the Android App's system-selected synthetic screen reached an independent
+  Windows viewer and decoded continuously. A downloaded file matched its source.
+  With the uploader's App fully stopped and the Server-owned room still online,
+  a fresh recipient could not download the original; the Android recipient
+  could still open its saved copy. Reopening the uploader's same profile restored
+  download with the same bytes. Android runtime coverage used an x86_64 emulator;
+  ARM64 passed package checks, not a physical-device run.
+  The final invitation-only change reused that unchanged media/file evidence.
+  Actual App registration made the invitation copyable in about 4.5 seconds;
+  two independent servers reached its document and health endpoint over verified
+  TLS while the host's later local check failed. Address replacement retired the
+  old provider and preserved the local room, but the next provider allocation
+  returned HTTP 429. Successful replacement used the unchanged earlier provider
+  flow. These HTTP checks do not establish remote Browser admission or media.
 - **Independent Native shares.** Two owned Windows test windows delivered
   simultaneous H.264 pictures to an independent Browser. Replacing, cancelling
   a replacement and stopping one publication preserved the other's capture and
