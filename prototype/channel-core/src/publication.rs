@@ -607,24 +607,29 @@ impl Publication {
         });
     }
 
-    /// The viewer's copy, when every copy its sender sends out is limited and there are two or
-    /// more: that places the limit on the sender's side, where one copy fewer relieves the rest.
-    /// Beside a clear copy, a limited one is held down on its own path or by the viewer's own
-    /// line, which no other upstream improves. Linked senders share one uplink and count as one.
+    /// The viewer's copy, when every copy of this publication its sender sends out is limited
+    /// and there are two or more: enough to try one viewer on another upstream. It does not say
+    /// where the limit is, and it counts this publication's copies only, not what the sender
+    /// sends for its other publications and rooms. The trial decides. Beside a clear copy, a
+    /// limited one opens nothing. Linked senders share one uplink and count as one.
     fn crowded(&self, receiver: Uuid, limits: &RelayLimits) -> Option<&Flow> {
         let copy = self.leases.get(&receiver)?;
         let source = self.plan.source;
+        let leaves = |flow: &Flow| {
+            let input = flow.input_flow_id.and_then(|id| self.leases.values().find(|other| other.id == id));
+            limits.output(source, flow.sender, flow.receiver, input.map(|other| other.sender)) != OutputClass::Internal
+        };
         let mut copies = self.leases.values().filter(|other| {
-            let input = other.input_flow_id.and_then(|id| self.leases.values().find(|flow| flow.id == id));
-            (other.sender == copy.sender || limits.activity_scope.linked(other.sender, copy.sender))
-                && limits.output(source, other.sender, other.receiver, input.map(|flow| flow.sender))
-                    != OutputClass::Internal
+            (other.sender == copy.sender || limits.activity_scope.linked(other.sender, copy.sender)) && leaves(other)
         });
-        (copies.clone().count() >= 2 && copies.all(|other| self.limited.contains(&other.id))).then_some(copy)
+        // A copy between linked runtimes does not leave their machine: its receiver is not a viewer to move.
+        (leaves(copy) && copies.clone().count() >= 2 && copies.all(|other| self.limited.contains(&other.id)))
+            .then_some(copy)
     }
 
     /// A crowded sender keeps its copy until another upstream has proved the picture.
-    /// The smallest branch moves, and among equals the viewer that came last.
+    /// The smallest branch moves, and among equals the viewer that came last. The incumbent's
+    /// linked sibling is no other upstream: a copy from it leaves through the same uplink.
     fn relieve(
         &mut self,
         requested: &BTreeSet<Uuid>,
@@ -652,6 +657,7 @@ impl Publication {
             });
             let parent = self.plan.candidate_parent_where(root, connected, helpers, limits, |parent| {
                 parent != incumbent
+                    && !limits.activity_scope.linked(parent, incumbent)
                     && (parent == self.plan.source || relays.contains(&parent))
                     && available.get(&parent).is_some_and(|peers| peers.contains(&root))
                     && !self.relief_tried.contains_key(&(flow, parent))
@@ -1253,6 +1259,45 @@ mod tests {
         crowd.reconcile(8);
         let again = crowd.trial().unwrap();
         assert_eq!((again.sender, again.receiver), (first, second));
+    }
+
+    #[test]
+    fn a_crowded_page_does_not_hand_its_viewer_to_its_own_app() {
+        let [page, app, first, second, third] = [1, 2, 3, 4, 5].map(Uuid::from_u128);
+        let all: BTreeSet<_> = [page, app, first, second, third].into();
+        let requested: BTreeSet<_> = [first, second, third].into();
+        let (down, helpers) = (BTreeSet::new(), BTreeMap::from([(page, app)]));
+        let limits = RelayLimits::default().for_activity(&helpers, &requested);
+        let mut neighbors = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
+        let confirm = |graph: &mut BTreeMap<Uuid, BTreeSet<Uuid>>, a, b| {
+            graph.entry(a).or_default().insert(b);
+            graph.entry(b).or_default().insert(a);
+        };
+        // The page sends to two viewers itself and its App carries the picture to a third.
+        for (a, b) in [(page, app), (page, first), (page, second), (app, third), (app, second)] {
+            confirm(&mut neighbors, a, b);
+        }
+        let mut publication = screen(page, None);
+        publication.watch_order = vec![first, second, third];
+        for now in 0..4 {
+            publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, now);
+            for flow in publication.flows().collect::<Vec<_>>() {
+                let state = if flow.receiver == app { FlowState::Forwardable } else { FlowState::Decoded };
+                publication.flow_state(flow.id, flow.receiver, flow.sender, state, now, &down);
+            }
+        }
+        for (viewer, sender) in [(first, page), (second, page), (third, app)] {
+            let copy = publication.flows().find(|flow| flow.selected && flow.receiver == viewer).unwrap();
+            assert_eq!(copy.sender, sender);
+            assert!(publication.flow_state(copy.id, viewer, sender, FlowState::Limited, 5, &down));
+        }
+        // The App is the only other upstream within reach, and a copy from it leaves through the page's own uplink.
+        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 5);
+        assert_eq!(publication.flows().filter(|flow| !flow.selected).map(|flow| (flow.sender, flow.receiver)).collect::<Vec<_>>(), []);
+        confirm(&mut neighbors, first, second);
+        publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 6);
+        let trial = publication.flows().find(|flow| !flow.selected).unwrap();
+        assert_eq!((trial.sender, trial.receiver), (first, second));
     }
 
     #[test]
