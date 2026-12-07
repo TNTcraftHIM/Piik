@@ -1027,22 +1027,26 @@ impl Plan {
         });
     }
 
-    pub fn can_shortcut(
+    /// The best admitted parent that would place `child`'s proven branch
+    /// strictly nearer the source than its present parent does.
+    pub fn nearer_parent(
         &self,
         child: Uuid,
+        connected: &BTreeSet<Uuid>,
         helpers: &BTreeMap<Uuid, Uuid>,
         limits: &RelayLimits,
-    ) -> bool {
-        self.parents
-            .get(&child)
-            .is_some_and(|parent| *parent != self.source)
-            && self.ready.contains_key(&child)
-            && !self.is_display(child, helpers, limits)
-            && self.admitted_output(self.source, child, limits)
-            && !self
-                .failed_parents
-                .get(&child)
-                .is_some_and(|failed| failed.contains_key(&self.source))
+        allowed: impl Fn(Uuid) -> bool,
+    ) -> Option<Uuid> {
+        let hops = |node: Uuid| {
+            std::iter::successors(Some(node), |node| self.parents.get(node).copied()).count()
+        };
+        let present = hops(*self.parents.get(&child)?);
+        if !self.ready.contains_key(&child) || self.is_display(child, helpers, limits) {
+            return None;
+        }
+        self.candidate_parent_where(child, connected, helpers, limits, |parent| {
+            hops(parent) < present && allowed(parent)
+        })
     }
 
     pub fn subtree(&self, root: Uuid) -> Vec<Uuid> {
@@ -1060,17 +1064,13 @@ impl Plan {
         nodes
     }
 
-    pub fn shortcut_candidates(
-        &self,
-        helpers: &BTreeMap<Uuid, Uuid>,
-        limits: &RelayLimits,
-    ) -> Vec<Uuid> {
-        let mut candidates = self.subtree(self.source);
-        candidates.retain(|child| self.can_shortcut(*child, helpers, limits));
-        // Preserve shallow-first order within each class; moving a branch
-        // benefits its descendants without spending another source output.
-        candidates.sort_by_key(|child| !self.parents.values().any(|parent| parent == child));
-        candidates
+    /// Placed receivers in the order an optional move is offered: shallow
+    /// first, and branch roots before leaves, since moving a branch benefits
+    /// its descendants without spending another output.
+    pub fn branches_first(&self) -> Vec<Uuid> {
+        let mut placed = self.subtree(self.source);
+        placed.sort_by_key(|child| !self.parents.values().any(|parent| parent == child));
+        placed
     }
 
     pub fn readiness(&self, child: Uuid) -> Option<Readiness> {
@@ -1801,9 +1801,9 @@ mod tests {
             id(3),
             "the display leaf cannot become a WAN parent"
         );
-        assert!(!plan
-            .shortcut_candidates(&helpers, &Default::default())
-            .contains(&id(2)));
+        assert!(plan
+            .nearer_parent(id(2), &connected, &helpers, &Default::default(), |_| true)
+            .is_none());
         assert!(plan
             .through_relay(id(2), id(6), &connected, &helpers, &Default::default())
             .is_none());
@@ -1993,7 +1993,9 @@ mod tests {
         );
         assert_eq!(plan.parents[&id(4)], id(1));
         assert_eq!(plan.parents[&id(3)], id(2));
-        assert!(!plan.can_shortcut(id(3), &BTreeMap::new(), &Default::default()));
+        assert!(plan
+            .nearer_parent(id(3), &available, &BTreeMap::new(), &Default::default(), |_| true)
+            .is_none());
         assert!(!plan.needs_repair(&requested, &available));
     }
 
