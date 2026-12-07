@@ -117,6 +117,12 @@ Delivery readiness and published 2.x verification have separate records.
 - **Live encoding changes.** Real Chrome room controls changed H264 and VP8
   while retaining the publication, external connection and media section. A
   VP8-only viewing connection continued using VP8 after an H264 preference.
+  Two independent Chrome profiles also took a Browser share from H264 through
+  an accepted AV1 candidate to actual decoding and presentation, with AV1
+  output from the encoding pool. The old video retired only after that proof;
+  the original audio continued across promotion and pause/resume. A real
+  answer excluding AV1 retained the compatible picture and audio. These local
+  controls do not establish upgrade cost on a constrained network.
   Windows App controls changed the actual capture codec and selected software
   execution with generated window content and source sound. Decoded frames and
   audio continued on the same tracks and SSRC. Linux capture tests covered

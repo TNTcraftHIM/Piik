@@ -232,6 +232,14 @@ pool's from 1.68 to 2.28 seconds. This single corrected comparison establishes
 neither a completion advantage nor lower resource use, so it does not replace
 the per-task policy. Concurrent media impact remains unmeasured.
 
+A separate late-mapping control compared the existing Named-plus-fallback
+order with one repeated target replaced. In both arms the first Named packet
+preceded the Pool mapping by over 300 ms. The Pool's first request then caused
+an authenticated triggered check, and both endpoints completed before the
+scheduled revisit. Deduplication showed no useful gain in this loss-free
+control, so the search order stays unchanged. The result does not cover loss
+of that initial Pool request or measure field success rates.
+
 At `7fcb906fc`, a Linux ABBA resource control compared 512 and 768 Pool
 sockets across three pairs in one process, with a soft descriptor limit of
 1,024. The third pool waited 1.597–1.614 seconds at 512 and 24–35 milliseconds
