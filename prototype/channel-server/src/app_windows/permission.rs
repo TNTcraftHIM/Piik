@@ -289,6 +289,10 @@ pub(super) struct Prompt {
     owner: Rc<Window>,
 }
 impl Prompt {
+    pub(super) fn audio_process(&self, target: &piik_channel_native::capture::Target) -> Option<anyhow::Result<piik_channel_native::capture::AudioProcess>> {
+        super::audio::process(target, &self.window, &self.webview)
+    }
+
     pub(super) fn new(
         target: &EventLoopWindowTarget<ServiceEvent>,
         events: EventLoopProxy<ServiceEvent>,

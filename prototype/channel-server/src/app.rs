@@ -248,7 +248,7 @@ struct App {
 }
 
 impl CaptureTargetReader {
-    async fn read(&self, kind: CaptureCatalogKind) -> CaptureTargets {
+    async fn read(&self, kind: CaptureCatalogKind, windows: Option<&page::Dispatcher>) -> CaptureTargets {
         let mut active = self.active.lock().await;
         if let Some(result) = active.upgrade() {
             if result.borrow().is_none() {
@@ -260,14 +260,15 @@ impl CaptureTargetReader {
         *active = Arc::downgrade(&result);
         #[cfg(test)]
         let test_read = self.test_read.clone();
+        let windows = windows.cloned();
         tokio::spawn(async move {
             #[cfg(test)]
             let catalog = match test_read {
                 Some(read) => read().await,
-                None => kind.read().await,
+                None => kind.read(windows.as_ref()).await,
             };
             #[cfg(not(test))]
-            let catalog = kind.read().await;
+            let catalog = kind.read(windows.as_ref()).await;
             result.send_replace(Some(catalog.map_err(|error| error.to_string())));
         });
         read
@@ -275,9 +276,9 @@ impl CaptureTargetReader {
 }
 
 impl CaptureCatalogKind {
-    async fn read(self) -> Result<Value> {
+    async fn read(self, windows: Option<&page::Dispatcher>) -> Result<Value> {
         match self {
-            Self::Targets => capture_targets().await,
+            Self::Targets => capture_targets(windows).await,
             Self::Microphones => tokio::task::spawn_blocking(|| {
                 Ok(serde_json::to_value(piik_channel_native::capture::microphones()?)?)
             }).await?,
@@ -2079,7 +2080,7 @@ async fn connection(
                             Operation::Targets => (CaptureCatalogKind::Targets, &app.capture_targets, &mut targets),
                             _ => (CaptureCatalogKind::Microphones, &app.capture_microphones, &mut microphones),
                         };
-                        if let Some((id, _)) = pending.replace((request.id, reader.read(kind).await)) {
+                        if let Some((id, _)) = pending.replace((request.id, reader.read(kind, app.config.page_player.as_ref()).await)) {
                             let response = control_reply(id, Err(anyhow!("request_cancelled")));
                             send_control(&mut writer, response).await?;
                         }
@@ -2135,6 +2136,7 @@ async fn connection(
                             encoding_execution,
                             audio,
                             exclude_audio,
+                            audio_process: Ok(None),
                             render_endpoint_id,
                             show_capture_border,
                             show_cursor,
@@ -2147,6 +2149,7 @@ async fn connection(
                             options,
                             audio_settings,
                             picker,
+                            app.config.page_player.as_ref(),
                         ) {
                             Ok(()) => continue,
                             Err(error) => Err(error),
@@ -2435,10 +2438,10 @@ fn empty_capture_catalog() -> Value {
     json!({"sources": [], "codecs": [], "softwareEncodingCodecs": [], "processAudio": false, "processAudioExclusion": false, "systemAudio": false, "captureBorderControl": false, "videoAdaptation": false, "liveEncoding": false})
 }
 
-async fn capture_targets() -> Result<Value> {
+async fn capture_targets(windows: Option<&page::Dispatcher>) -> Result<Value> {
     #[cfg(feature = "capture")]
     {
-        tokio::task::spawn_blocking(|| {
+        let (result, sources) = tokio::task::spawn_blocking(|| {
             use piik_channel_native::capture::{self, VideoCodec};
             let names = |codecs: Vec<VideoCodec>| codecs.into_iter().map(|codec| match codec {
                 VideoCodec::H264 => "h264",
@@ -2467,20 +2470,69 @@ async fn capture_targets() -> Result<Value> {
             if let Some(activation) = piik_channel_native::capture::activation_url()? {
                 result["activationURL"] = json!(activation);
             }
-            Ok(result)
-        }).await?
+            Ok::<_, anyhow::Error>((result, sources))
+        }).await??;
+        #[cfg(target_os = "windows")]
+        let mut result = result;
+        #[cfg(target_os = "windows")]
+        if let Some(windows) = windows {
+            result["sources"] = json!(capture_audio_groups(sources, windows).await);
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = (windows, sources);
+        Ok(result)
     }
     #[cfg(not(feature = "capture"))]
     {
+        let _ = windows;
         Ok(
             empty_capture_catalog(),
         )
     }
 }
 
+#[cfg(target_os = "windows")]
+async fn capture_audio_groups(sources: Vec<Target>, windows: &page::Dispatcher) -> Vec<Value> {
+    let mut catalog = Vec::with_capacity(sources.len());
+    for source in sources {
+        // An owned window may retire between enumeration and its UI-thread lookup.
+        let Ok(process) = page::audio_process(&source, windows).await else { continue };
+        let mut value = serde_json::to_value(source).unwrap();
+        if let Some(process) = process {
+            value["audioGroup"] = json!(format!("{}:{}", process.pid, process.creation_time));
+        }
+        catalog.push(value);
+    }
+    catalog
+}
+
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    async fn retired_owned_audio_window_does_not_fail_the_remaining_source_catalog() {
+        use piik_channel_native::capture::{AudioProcess, TargetKind};
+        let target = |id: &str, pid| Target { kind: TargetKind::Window, source_id: id.into(), title: id.into(),
+            pid, creation_time: Some("1".into()) };
+        let own = std::process::id();
+        let sources = vec![target("closed", own), target("alive", own), target("external", own.wrapping_add(1)),
+            Target { kind: TargetKind::Display, source_id: "display".into(), title: "Screen".into(), pid: 0, creation_time: None }];
+        let dispatch: page::Dispatcher = Arc::new(|command| {
+            let page::Command::AudioProcess { target, reply } = command else { panic!("audio process request") };
+            let result = if target.source_id == "closed" { Err("audio_window_closed".into()) }
+                else { Ok(Some(AudioProcess { pid: 42, creation_time: 123 })) };
+            let _ = reply.send(result);
+            true
+        });
+        let catalog = capture_audio_groups(sources, &dispatch).await;
+        assert_eq!(catalog.iter().map(|source| source["sourceId"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["alive", "external", "display"]);
+        assert_eq!(catalog[0]["audioGroup"], "42:123");
+        assert!(catalog[1].get("audioGroup").is_none());
+        assert!(catalog[2].get("audioGroup").is_none());
+    }
 
     #[cfg(not(target_os = "android"))]
     #[tokio::test]
@@ -2585,7 +2637,9 @@ mod lifecycle_tests {
         assert_eq!(audio_settings, SourceAudioSettings { bitrate: 192_000, gain: 0.5 });
         let publication = serde_json::from_value(wire["publicationId"].clone()).unwrap();
         let settings: Settings = serde_json::from_value(wire["settings"].clone()).unwrap();
-        socket.send(Message::Text(wire.to_string().into())).await.unwrap();
+        let mut sent = wire.clone();
+        sent["excludeAudio"]["audioGroup"] = json!("999:999");
+        socket.send(Message::Text(sent.to_string().into())).await.unwrap();
         let HostCommand::PrepareCapture(request) = timeout(IO_TIMEOUT, received.recv()).await.unwrap().unwrap() else {
             panic!("expected producer command");
         };
@@ -2594,6 +2648,7 @@ mod lifecycle_tests {
         let options = request.options;
         assert_eq!(serde_json::to_value(&options.target).unwrap(), wire["target"]);
         assert!(options.audio);
+        assert_eq!(options.audio_process, Ok(None), "catalog grouping never authorizes a process target");
         assert!(options.show_capture_border);
         assert_eq!(options.show_cursor, Some(false));
         assert_eq!(options.codec_mode, VideoCodecMode::Vp8);

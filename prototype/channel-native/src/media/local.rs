@@ -264,7 +264,7 @@ impl Producer {
         #[cfg(not(target_os = "windows"))]
         let input = match scope {
             crate::capture::AudioScope::Off => Ok(None),
-            crate::capture::AudioScope::Source => capture.audio(target).map(Some),
+            crate::capture::AudioScope::Source(_) => capture.audio(target).map(Some),
             _ => Err(anyhow!("audio exclusion unavailable")),
         };
         let (input, failure) = match input {

@@ -1395,6 +1395,7 @@ fn projection_capture(result: oneshot::Sender<Result<CaptureLease, String>>) -> 
             show_capture_border: false,
             show_cursor: None,
             exclude_audio: None,
+            audio_process: Ok(None),
             render_endpoint_id: None,
         },
         replaces: None,

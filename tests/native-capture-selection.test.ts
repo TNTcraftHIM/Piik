@@ -8,6 +8,8 @@ import { CameraSources } from "../src/client/components/living/CameraSources";
 import { setCopy, t } from "../src/client/ui/copy";
 
 import {
+  audioApplications,
+  audioApplicationKey,
   nativeCaptureTargetKey,
 } from "../src/client/native/capture-selection";
 import type {
@@ -30,6 +32,23 @@ function target(
 describe("native capture source selection", () => {
   const game = target("My Game", "1");
   afterEach(() => setCopy({ lang: "en" }));
+
+  it("groups owned WebView windows by their audio root without merging independent page players", () => {
+    const main = { ...target("Piik", "1"), audioGroup: "20:200" };
+    const popout = { ...target("Room tools", "2"), audioGroup: "20:200" };
+    const player = { ...target("Video page", "3"), audioGroup: "30:300" };
+    const external = { ...target("External browser", "4"), pid: 40 };
+    const externalOtherWindow = { ...external, sourceId: "5" };
+    const grouped = audioApplications([main, popout, player, external, externalOtherWindow]);
+    expect(grouped).toEqual([popout, player, externalOtherWindow]);
+    expect(audioApplicationKey(main)).not.toBe(audioApplicationKey(player));
+    expect(nativeCaptureTargetKey(main)).toBe("window:1:10:123456");
+    const html = renderToStaticMarkup(createElement(AudioExclusionSelect, {
+      sources: [main, player], value: main, onChange() {},
+    }));
+    expect(html).toContain('value="20:200" selected=""');
+    expect(html).toContain('value="30:300"');
+  });
 
   it("lets a host clear a previous exclusion when the App only offers system audio", () => {
     setCopy({ lang: "en" });
