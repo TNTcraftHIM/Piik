@@ -28,6 +28,14 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
+- [ ] **Complete linked capacity ownership.** Share Auto's startup copies and
+  additional-copy check across the linked participant, while retaining each
+  sender's own RTC evidence. For manual limits, count an explicitly linked
+  recipient once across its physical endpoints and wake refused work when that
+  recipient links again. A saved local decrease must withdraw the App's own
+  outputs before a blocked signaling write and must not be undone by an older
+  Domain snapshot. Keep actual flow identities and room authority unchanged.
+
 - [ ] **Android self-preview loses its video track.** A beta.108 report on a
   Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
   phone. Its local ICE/DTLS connection succeeds,
