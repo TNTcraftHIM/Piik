@@ -250,3 +250,27 @@ unknown, actual satisfied ceiling can clear. Real OS child→Driver and focused
 controls pass. This is Windows mono only; other platforms, layered inputs and
 frequent real grant changes remain open. Please assess its total ownership
 before generalizing it, rather than treating a compiled path as universal.
+
+## Independent-relay congestion now has a positive result
+
+R990 holds the source and the alternate's supply outside the constrained
+uplink: S feeds Native A and B; A initially serves V1 and V2; B already has
+the same H264 publication and a confirmed path to V2. Only A's two outgoing
+copies share the measured 2.223 Mbps class. Both matched arms satisfied the
+bandwidth and initial-topology controls.
+
+On 02fa, A's actual reports opened the comparison. V2 decoded B's candidate
+and sent the production switch_ready at about 20.45s; no report or proof was
+injected. At approval the incumbent was 320 pixels wide / 36 decoded frames
+and the candidate 640 / 48 in the compared window. The selected-frame gap
+at handoff was 133.4 ms. Over the same final segment, V2 delivered 23.6 fps
+at 640 width without a new freeze; the baseline delivered 16.1 fps at
+320–640 width with one 0.932s freeze. V1 continued through A and the source
+retained its two original copies. Both runners and cleanup checks passed.
+
+This supports the current proof for an impaired intermediate relay with an
+independently supplied alternate. It does not settle source congestion or
+justify a default quarter-hold/rollback rule. The current product/02fa merge
+is being verified in isolation, preserving the already accepted Browser AV1
+and diagnostic paths. Source relief remains a separate unresolved design and
+acceptance item.
