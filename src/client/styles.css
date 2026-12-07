@@ -456,12 +456,13 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-source-option:is(:hover, :focus-visible):not(:disabled) {
   border-color: var(--action);
-  background: var(--control-hover);
   transform: var(--control-hover-transform);
   box-shadow: inset 0 0 0 1px var(--action), var(--control-shadow);
 }
+.lr-source-option:is(:hover, :focus-visible):not(:disabled):not([aria-current="true"]) { background: var(--control-hover); }
 .lr-source-option:active:not(:disabled) { transform: var(--control-press-transform); box-shadow: none; transition-duration: var(--motion-press); }
 .lr-source-option[aria-current="true"] { border-color: var(--action); background: var(--control-selected); color: var(--control-selected-ink); }
+.lr-source-option[aria-current="true"] .lr-source-option-copy small { color: inherit; }
 .lr-source-option:not(.is-action) {
   display: grid;
   align-items: stretch;
