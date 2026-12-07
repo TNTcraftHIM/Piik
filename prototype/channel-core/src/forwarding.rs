@@ -143,7 +143,7 @@ pub struct ForwardingBudget {
     previous_link: Option<(Uuid, BTreeMap<ForwardingKind, u64>)>,
     screen_copies: BTreeSet<(Uuid, Uuid)>,
     screen_check: Option<ScreenCheck>,
-    previous_extra: Option<Uuid>,
+    previous_standalone_extra: Option<Uuid>,
     reported_candidate: Option<PendingScreenCopy>,
     declined_screen: BTreeSet<(Uuid, Uuid)>,
     pending_capacity: BTreeMap<Uuid, (Uuid, Option<u32>)>,
@@ -484,9 +484,9 @@ impl ForwardingBudget {
         }
         if let Some(completed) = self.reported_candidate {
             if self.screen_copies.contains(&(completed.pair_id, completed.flow_id)) {
-                self.previous_extra = Some(completed.flow_id);
+                self.previous_standalone_extra = Some(completed.flow_id);
             }
-            // Keep the candidate identity while its estimate may be delegated.
+            // The admitted copy may still be awaiting proof when this runtime unlinks.
             if !proposed.contains_key(&(completed.pair_id, completed.flow_id))
                 || self.screen_copies.contains(&(completed.pair_id, completed.flow_id))
                 || shared.checking.is_some_and(|check| matches!(check,
@@ -495,7 +495,7 @@ impl ForwardingBudget {
                 self.reported_candidate = None;
             }
         }
-        self.previous_extra = self.previous_extra.filter(|id| self.screen_copies.iter().any(|(_, flow)| flow == id));
+        self.previous_standalone_extra = self.previous_standalone_extra.filter(|id| self.screen_copies.iter().any(|(_, flow)| flow == id));
         let checking = shared.checking.filter(|_| current);
         self.screen_check = match checking {
             Some(ScreenCopyCheck::Candidate { flow_id: checking_flow, check_id }) => {
@@ -504,7 +504,7 @@ impl ForwardingBudget {
                         && self.reported_candidate.is_none_or(|done| done.check_id != Some(check_id));
                     current.then(|| {
                         let pending = PendingScreenCopy {
-                            pair_id, flow_id, publication_id, previous_flow_id: self.previous_extra,
+                            pair_id, flow_id, publication_id, previous_flow_id: None,
                             check_id: Some(check_id),
                         };
                         match self.screen_check {
@@ -594,7 +594,7 @@ impl ForwardingBudget {
         // it holds neither a check nor a refusal until it resumes.
         let paused = |key: &(Uuid, Uuid)| proposed.get(key).is_some_and(|request| request.3);
         self.declined_screen.retain(|key| proposed.contains_key(key) && !paused(key));
-        self.previous_extra = self.previous_extra.filter(|id| self.screen_copies.iter().any(|(_, flow)| flow == id));
+        self.previous_standalone_extra = self.previous_standalone_extra.filter(|id| self.screen_copies.iter().any(|(_, flow)| flow == id));
         if current {
             self.screen_copies.extend(proposed.iter().filter_map(|(&key, (_, _, manual, _))| manual.then_some(key)));
         }
@@ -612,14 +612,14 @@ impl ForwardingBudget {
             let key = (pending.pair_id, pending.flow_id);
             if !current || !proposed.contains_key(&key) || paused(&key) || self.screen_copies.contains(&key) {
                 self.screen_check = None;
-            } else if pending.previous_flow_id != self.previous_extra {
-                let pending = PendingScreenCopy { previous_flow_id: self.previous_extra, ..pending };
+            } else if pending.previous_flow_id != self.previous_standalone_extra {
+                let pending = PendingScreenCopy { previous_flow_id: self.previous_standalone_extra, ..pending };
                 self.screen_check = Some(ScreenCheck::Candidate(pending, None));
             } else if let Some(CandidateResult::Measured(fits)) = result {
                 self.screen_check = None;
                 if fits || self.screen_copies.len() < AUTO_SCREEN_STARTUP_COPIES {
                     self.screen_copies.insert(key);
-                    self.previous_extra = Some(key.1);
+                    self.previous_standalone_extra = Some(key.1);
                 } else {
                     self.declined_screen.insert(key);
                     let (_, room, _, _) = proposed[&key];
@@ -642,7 +642,7 @@ impl ForwardingBudget {
                     }
                 } else if self.screen_check.is_none() && !paused(&key) {
                     let pending = PendingScreenCopy {
-                        pair_id: key.0, flow_id: key.1, publication_id, previous_flow_id: self.previous_extra, check_id: None,
+                        pair_id: key.0, flow_id: key.1, publication_id, previous_flow_id: self.previous_standalone_extra, check_id: None,
                     };
                     self.screen_check = Some(ScreenCheck::Candidate(pending, None));
                 }
@@ -707,13 +707,78 @@ mod tests {
         snapshot.checking = Some(ScreenCopyCheck::Candidate { check_id: id(8), flow_id: id(5) });
         budget.apply_linked_screen(&snapshot, &proposals, true);
         let next = budget.pending_screen_copy().unwrap();
-        assert_eq!(next.previous_flow_id, Some(candidate.flow_id));
+        assert_eq!(next.previous_flow_id, None, "the Domain sequences linked copies");
+        assert_eq!(budget.previous_standalone_extra, Some(candidate.flow_id),
+            "a linked grant still supplies the local proof requirement on unlink");
         assert!(!budget.resolve_screen_copy(candidate, true));
         assert!(budget.resolve_screen_copy(next, true));
         budget.reconnected();
         assert!(budget.pending_screen_copy().is_none());
         assert!(budget.pending_screen_reference().is_none());
         assert!(budget.reported_candidate.is_none());
+    }
+
+    #[test]
+    fn unlink_before_linked_extra_media_preserves_standalone_send_proof() {
+        use crate::wire::{FlowBinding, LinkedForwarding, LinkedScreenAdmission, PairInfo, PublicationInfo};
+        let id = Uuid::from_u128;
+        let mut state = crate::channel::Channel::new("owner".into(), vec![]).snapshot(id(1));
+        state.publications.push(PublicationInfo {
+            screen: None, id: id(2), room_id: "r".into(), session_id: id(1), user_id: id(1),
+            kind: Kind::Screen, paused: false, audience: vec![], video_settings: None,
+        });
+        state.pairs.extend((0..4).map(|offset| PairInfo {
+            id: id(10 + offset), peer_id: id(20 + offset), udp_preparation: None,
+            can_receive_video_layers: false, rooms: vec!["r".into()], incoming: vec![],
+            outgoing: vec![FlowBinding {
+                id: id(30 + offset), publication_id: id(2), input_flow_id: None,
+                selected: true, presentation: false,
+            }],
+        }));
+        state.linked_forwarding = Some(LinkedForwarding {
+            app_session_id: id(3), limit: None, admitted: BTreeSet::new(), wake: BTreeMap::new(),
+            screen: Some(LinkedScreenAdmission {
+                granted: [id(30), id(31)].into(),
+                checking: Some(ScreenCopyCheck::Candidate { flow_id: id(32), check_id: id(4) }),
+            }),
+        });
+        let mut budget = ForwardingBudget::default();
+        let host = crate::room::RoomRuntime::new(crate::RoomState::new(
+            "r".into(), "Room".into(), Default::default(), id(1),
+            crate::wire::RoomAccess::Public, false, None,
+        ).unwrap());
+        state.channel.rooms.push(host.snapshot(crate::identity::Member { user_id: id(1) }, id(1)).unwrap().room);
+
+        assert!(budget.apply(None, id(1), &mut state.clone()).is_empty());
+        let third = budget.pending_screen_copy().unwrap();
+        assert_eq!(third.flow_id, id(32));
+        assert!(budget.resolve_screen_copy(third, true));
+        assert!(matches!(budget.apply(None, id(1), &mut state.clone()).as_slice(), [Command::ScreenCopyChecked { .. }]));
+        let granted = state.linked_forwarding.as_mut().unwrap().screen.as_mut().unwrap();
+        granted.granted.insert(third.flow_id);
+        granted.checking = None;
+        let mut sending = state.clone();
+        assert!(budget.apply(None, id(1), &mut sending).is_empty());
+        assert_eq!(sending.pairs.iter().map(|p| p.outgoing.len()).sum::<usize>(), 3);
+        assert!(budget.pending_screen_copy().is_none());
+
+        // The linked grant has reached this runtime but its first RTP has not.
+        // On unlink the room still proposes the same copies.
+        state.linked_forwarding = None;
+        let mut standalone = state.clone();
+        assert!(budget.apply(None, id(1), &mut standalone).is_empty());
+        let fourth = budget.pending_screen_copy().unwrap();
+        assert_eq!(fourth.flow_id, id(33));
+        assert_eq!(fourth.previous_flow_id, Some(third.flow_id));
+        let mut rates = SenderRates {
+            paths: [(id(10), PathRate { available_bps: Some(300), sent_bps: Some(100) })].into(),
+            outputs: [(id(30), 100)].into(),
+            sent_outputs: [id(30)].into(),
+            ..Default::default()
+        };
+        assert_eq!(rates.screen_copy_fits(&state, fourth, id(10)), None);
+        rates.sent_outputs.insert(third.flow_id);
+        assert_eq!(rates.screen_copy_fits(&state, fourth, id(10)), Some(true));
     }
 
     #[test]
