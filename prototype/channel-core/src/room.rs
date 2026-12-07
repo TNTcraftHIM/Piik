@@ -3,7 +3,7 @@ use crate::{
     history::{HistoryRequest, MessageDraft, MAX_HISTORY_SEQ},
     identity::{Endpoint, Member},
     publication::Publication,
-    routes::{ByteTree, RelayLimits},
+    routes::{ActivityScope, ByteTree, RelayLimits},
     transport::{pair, Flow},
     wire::{
         ViewSource, validate_video_settings, AudienceState, FlowState, Kind, PublicationAudience,
@@ -290,7 +290,7 @@ impl RoomRuntime {
                 .iter()
                 .filter_map(|(session, endpoint)| {
                     self.recipient(endpoint.member, *session, endpoint.connected, site_owner, |key| {
-                        self.files.available(key, endpoints, &limits)
+                        self.files.available(key, *session, endpoints, &limits, &self.helpers)
                     })
                     .map(|view| (*session, view))
                 })
@@ -494,6 +494,7 @@ impl RoomRuntime {
             fallback: self.selected_service().map(|service| service.session_id),
             shared: Default::default(),
             source_direct_limit: None,
+            source_contributes: false,
             default: self.policy.relay_capacity.map(|n| n as usize),
             overrides: self
                 .activity
@@ -1519,9 +1520,10 @@ impl RoomRuntime {
         let mut participating = self.forwarding_participants();
         participating.extend(self.files.requested_holders());
         participating.extend(self.activity.iter().filter_map(|(id, activity)| activity.reading.then_some(*id)));
-        self.helpers = participating.into_iter().filter_map(|session| {
-            let helper = endpoints.get(&session)?.helper_session_id?;
-            (peers.contains(&session) && peers.contains(&helper)).then_some((session, helper))
+        self.helpers = endpoints.iter().filter_map(|(&session, endpoint)| {
+            let helper = endpoint.helper_session_id?;
+            (peers.contains(&session) && peers.contains(&helper)
+                && (participating.contains(&session) || participating.contains(&helper))).then_some((session, helper))
         }).collect();
         let requested: BTreeMap<_, _> = self
             .activity
@@ -1558,17 +1560,19 @@ impl RoomRuntime {
         }
         let available = without_pairs(&neighbors, &self.disconnected_pairs);
         new_relays.retain(|id| routable.contains(id));
-        let relays: BTreeSet<_> = new_relays
-            .union(&active)
-            .filter(|id| routable.contains(id))
-            .copied()
+        let mut activity_relays = new_relays.clone();
+        activity_relays.extend(self.helpers.iter().flat_map(|(&page, &app)| [page, app])
+            .filter(|id| routable.contains(id)));
+        let relays: BTreeSet<_> = activity_relays
+            .iter().copied()
+            .chain(active.into_iter().filter(|id| routable.contains(id)))
             .collect();
         // The service relays only the kinds its operator offers.
         let policy = self.transit_policy;
         let offered = |relays: &BTreeSet<Uuid>, carried: bool| -> BTreeSet<Uuid> {
             relays.iter().copied().filter(|id| carried || Some(*id) != service).collect()
         };
-        let byte_relays = offered(&new_relays, policy.files != crate::host::TransitMode::Off);
+        let byte_relays = offered(&activity_relays, policy.files != crate::host::TransitMode::Off);
         let byte_limits = limits.for_kind(policy.files);
         self.failed_data_pairs
             .retain(|pair| !repair_due && confirmed_pairs.contains(pair));
@@ -1576,7 +1580,7 @@ impl RoomRuntime {
         let unavailable = &self.failed_data_pairs | &self.disconnected_pairs;
         self.files
             .route(endpoints, &byte_neighbors, &byte_relays, &byte_limits, &self.helpers);
-        self.files.collect_frontiers(endpoints, &byte_neighbors, &byte_relays, &byte_limits, &unavailable, &mut self.delivery_frontiers);
+        self.files.collect_frontiers(endpoints, &byte_neighbors, &byte_relays, &byte_limits, &self.helpers, &unavailable, &mut self.delivery_frontiers);
         let mut waiting_bytes = self.files.waiting();
         for (id, watch) in &mut self.watch_activities {
             let receivers: BTreeSet<_> = Self::watch_receivers(&self.activity, *id).collect();
@@ -1588,16 +1592,21 @@ impl RoomRuntime {
                 .unwrap_or_default();
             watch.bytes.commit(source, parents);
             watch.bytes.collect_frontiers(&receivers, &unavailable, &byte_neighbors, &byte_relays,
-                &byte_limits, &mut self.delivery_frontiers);
+                &activity_limits, &mut self.delivery_frontiers);
             waiting_bytes |= watch.bytes.waiting(&receivers);
         }
+        let consumers: BTreeMap<Uuid, BTreeSet<Uuid>> = self.publications.keys().map(|id| {
+            (*id, requested.iter().filter_map(|(session, ids)| ids.contains(id).then_some(*session)).collect())
+        }).collect();
+        for publication in self.publications.values_mut() {
+            publication.retain_sessions(&routable);
+        }
         let mut reserved = BTreeMap::<(Uuid, Uuid), usize>::new();
-        for flow in self.flows().filter(|flow| {
-            !flow.presentation
-                && flow.input_flow_id.is_some()
-                && self.publications[&flow.publication_id].info.kind == Kind::Screen
-        }) {
-            *reserved.entry((flow.sender, flow.receiver)).or_default() += 1;
+        for (id, publication) in self.publications.iter().filter(|(_, p)| p.info.kind == Kind::Screen) {
+            let scope = ActivityScope::new(&self.helpers, &consumers[id]);
+            for flow in publication.contributions(scope) {
+                *reserved.entry((flow.sender, flow.receiver)).or_default() += 1;
+            }
         }
         // Over-budget reservations cannot protect one another across screens.
         // Rebuild only those senders' reservations in publication order.
@@ -1610,7 +1619,6 @@ impl RoomRuntime {
             .collect();
         reserved.retain(|(sender, _), _| !over_budget.contains(sender));
         for (id, publication) in &mut self.publications {
-            publication.retain_sessions(&routable);
             let helpers = self
                 .activity
                 .iter()
@@ -1623,22 +1631,20 @@ impl RoomRuntime {
                         .map(|helper| (*viewer, helper))
                 })
                 .collect();
-            let subscribers: BTreeSet<_> = requested
-                .iter()
-                .filter_map(|(session, ids)| ids.contains(id).then_some(*session))
-                .collect();
+            let subscribers = &consumers[id];
             if repair_due {
-                publication.retry_required(&subscribers, &connected);
+                publication.retry_required(subscribers, &connected);
             }
+            let mode = policy.media(publication.info.kind);
+            let mut screen_limits = limits.for_kind(mode).for_activity(&self.helpers, subscribers);
+            let scope = screen_limits.activity_scope;
             if publication.info.kind == Kind::Screen {
-                for flow in publication.relay_flows(&helpers) {
-                    if !over_budget.contains(&flow.sender) {
-                        *reserved.get_mut(&(flow.sender, flow.receiver)).unwrap() -= 1;
+                for flow in publication.contributions(scope) {
+                    if let Some(count) = reserved.get_mut(&(flow.sender, flow.receiver)) {
+                        *count -= 1;
                     }
                 }
             }
-            let mode = policy.media(publication.info.kind);
-            let mut screen_limits = limits.for_kind(mode).for_activity(&self.helpers, &subscribers);
             if publication.info.kind == Kind::Screen {
                 // A screen source owns its outputs. Forwarders share their
                 // remaining capacity across all other screens in the room.
@@ -1661,7 +1667,7 @@ impl RoomRuntime {
             let carried = mode != crate::host::TransitMode::Off;
             publication.reconcile(
                 &self.disconnected_pairs,
-                &subscribers,
+                subscribers,
                 &connected,
                 &offered(&relays, carried),
                 &helpers,
@@ -1671,15 +1677,15 @@ impl RoomRuntime {
                 now,
             );
             if !publication.info.paused && mode != crate::host::TransitMode::Required {
-                publication.collect_frontiers(&subscribers, &available, &self.disconnected_pairs,
-                    &offered(&new_relays, carried), &helpers, &screen_limits, &mut self.delivery_frontiers);
+                publication.collect_frontiers(subscribers, &available, &self.disconnected_pairs,
+                    &offered(&activity_relays, carried), &helpers, &screen_limits, &mut self.delivery_frontiers);
             }
             if publication.info.kind == Kind::Screen {
-                for flow in publication.relay_flows(&helpers) {
+                for flow in publication.contributions(scope) {
                     *reserved.entry((flow.sender, flow.receiver)).or_default() += 1;
                 }
             }
-            needs_repair |= publication.needs_repair(&subscribers, &connected);
+            needs_repair |= publication.needs_repair(subscribers, &connected);
         }
         if !waiting_bytes {
             self.failed_data_pairs.clear();
@@ -4225,16 +4231,16 @@ mod tests {
     #[test]
     fn screen_repair_admits_permitted_service_instead_of_using_a_presentation_leaf() {
         let id = Uuid::from_u128;
-        let [source, display, viewer, service] = [1, 2, 3, 4].map(id);
+        let [source, display, viewer, service, remote_app, remote_page] = [1, 2, 3, 4, 5, 6].map(id);
         let publication = id(10);
-        let mut endpoints: BTreeMap<_, _> = (1..=4)
+        let mut endpoints: BTreeMap<_, _> = (1..=6)
             .map(|value| {
                 (
                     id(value),
                     Endpoint {
                         helper_session_id: None,
                         member: Member {
-                            user_id: id(if value == 2 { 1 } else { value }),
+                            user_id: id(match value { 2 => 1, 6 => 5, other => other }),
                         },
                         can_use_peer_transport: true,
                         connected: true,
@@ -4308,13 +4314,20 @@ mod tests {
             flow.publication_id == publication && flow.receiver == display && flow.presentation
         }));
 
-        room.subscribe(endpoints[&viewer].member, viewer, publication, true)
-            .unwrap();
-        pairs.insert((source, viewer));
+        endpoints.get_mut(&remote_page).unwrap().helper_session_id = Some(remote_app);
+        room.subscribe(endpoints[&remote_page].member, remote_page, publication, true).unwrap();
+        room.subscribe(endpoints[&viewer].member, viewer, publication, true).unwrap();
+        pairs.extend([(source, viewer), (source, remote_app), (remote_app, remote_page)]);
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        let remote_input = room.flows().find(|flow| flow.sender == source && flow.receiver == remote_app).unwrap();
+        room.flow_state(remote_input.id, remote_app, source, FlowState::Forwardable, 2, &BTreeSet::new()).unwrap();
+        room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        let remote_preview = room.flows().find(|flow| flow.sender == remote_app
+            && flow.receiver == remote_page && flow.presentation).unwrap();
+        room.flow_state(remote_preview.id, remote_page, remote_app, FlowState::Decoded, 2, &BTreeSet::new()).unwrap();
         assert!(!room.flows().any(|flow| flow.receiver == service));
         pairs.remove(&(source, viewer));
-        pairs.extend([(display, viewer), (source, service), (viewer, service)]);
+        pairs.extend([(viewer, remote_page), (source, service), (viewer, service)]);
         let mut denied = room.clone();
         denied.set_service_relay_preference(false);
         denied.failed_pair(source, viewer);

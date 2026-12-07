@@ -1553,6 +1553,7 @@ impl Channel {
                     || binding.session() == *recipient
                     || view.transit_endpoint.is_some()
                     || projection.participant_session_ids.contains(recipient)
+                    || view.helper_session_id.is_some()
                     || projection.views.values().any(|view| view.helper_session_id == Some(*recipient))
                     || view.receives_or_supplies_bytes(*recipient))
             {
@@ -2007,12 +2008,14 @@ impl Channel {
         let mut watch_subscriptions = BTreeSet::new();
         let mut voice = Vec::new();
         let mut files = Vec::new();
+        let mut linked_outputs = crate::wire::LinkedOutputs::default();
         let mut subscriptions = BTreeSet::new();
         if let Some(member) = member {
             for room in self.directory_rooms(member) {
                 if let Some(projection) =
                     room.projection().filter(|_| room.is_bound())
                 {
+                    projection.collect_linked_outputs(session_id, &self.identity, &mut linked_outputs);
                     if let Some(view) = projection
                         .views
                         .get(&session_id)
@@ -2087,6 +2090,7 @@ impl Channel {
             .chain(std::iter::once(self.identity.owner_id))
             .collect();
         Snapshot {
+            linked_outputs,
             watch_activities,
             watch_bytes,
             watch_subscriptions: watch_subscriptions.into_iter().collect(),

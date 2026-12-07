@@ -1622,7 +1622,8 @@ impl Driver {
             let Some(snapshot) = snapshot.as_ref() else { return Some(None) };
             if !snapshot.pairs.iter().any(|pair| pair.id == pending.pair_id
                 && pair.outgoing.iter().any(|flow| flow.id == pending.flow_id
-                    && flow.publication_id == pending.publication_id && !flow.presentation))
+                    && flow.publication_id == pending.publication_id && !flow.presentation
+                    && !snapshot.linked_outputs.local_media.contains(&flow.id)))
             {
                 return Some(None);
             }
@@ -1652,7 +1653,8 @@ impl Driver {
                 sample.path.available_bps?;
                 let extra_bps = rates.screen_copy_cost(snapshot, publication, id)?;
                 let (preferred, bps, flow, output) = pair.plan.outgoing.iter()
-                    .filter(|flow| flow.selected && !flow.presentation)
+                    .filter(|flow| flow.selected && !flow.presentation
+                        && !snapshot.linked_outputs.local_media.contains(&flow.id))
                     .filter_map(|flow| {
                         let bps = rates.outputs.get(&flow.id).copied().unwrap_or(0);
                         let output = pair.outputs.get(&(flow.id, MediaKind::Video))?.id;
@@ -1670,7 +1672,11 @@ impl Driver {
     }
 
     async fn sender_rates(&self) -> Result<(SenderRates, HashMap<Uuid, metrics::TransportSendRates>)> {
+        let snapshot = self.snapshot.borrow().clone();
+        let internal = |id| snapshot.as_ref().is_some_and(|s| s.linked_outputs.local_media.contains(&id));
         let requested = self.pairs.iter()
+            .filter(|(_, pair)| pair.plan.outgoing.is_empty()
+                || pair.plan.outgoing.iter().any(|flow| !internal(flow.id)))
             .map(|(id, pair)| (*id, pair.pc.instance))
             .collect();
         let mut rates = SenderRates::default();
@@ -1681,7 +1687,7 @@ impl Driver {
         for (&pair_id, measured) in &measured {
             rates.paths.insert(pair_id, measured.path);
             let pair = &self.pairs[&pair_id];
-            for flow in pair.plan.outgoing.iter().filter(|flow| !flow.presentation) {
+            for flow in pair.plan.outgoing.iter().filter(|flow| !flow.presentation && !internal(flow.id)) {
                 let Some(publication) = self.publications.get(&flow.publication_id) else { continue };
                 if publication.paused {
                     continue;

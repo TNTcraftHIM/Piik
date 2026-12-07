@@ -22044,8 +22044,8 @@ test("Browser sender rates use the same external paths and leased output tracks 
     Array.from({ length: 11 }, () => crypto.randomUUID());
   const flow = { id: flowId, publicationId, selected: true, inputFlowId: null };
   const sitePair = { ...state.pairs[0], id: pairId, peerId: crypto.randomUUID(), outgoing: [flow] };
-  const localEndpoints = new Set([appPeer]);
-  const rates = () => media.senderRates(localEndpoints);
+  const localOutputs = new Set([appFlow]);
+  const rates = () => media.senderRates(localOutputs);
   const rtc = (time: number, values: { id: string; type: string; [field: string]: unknown }[]) =>
     new Map(values.map(value => [value.id, { ...value, timestamp: time }])) as unknown as RTCStatsReport;
   const path = (sent: number, available?: number, generation = 1) => [

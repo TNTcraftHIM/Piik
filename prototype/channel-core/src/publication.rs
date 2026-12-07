@@ -1,5 +1,5 @@
 use crate::{
-    routes::{Plan, Readiness, RelayLimits},
+    routes::{OutputClass, Plan, Readiness, RelayLimits},
     transport::Flow,
     wire::{FlowState, Kind, PublicationInfo},
 };
@@ -193,32 +193,48 @@ impl Publication {
         }
     }
 
-    fn switch_fits(
-        &self,
-        legs: &BTreeMap<Uuid, Shadow>,
-        limits: &RelayLimits,
-        helpers: &BTreeMap<Uuid, Uuid>,
-    ) -> bool {
-        let mut outputs = limits.shared.clone();
-        for flow in self.leases.values().chain(legs.values().map(|leg| &leg.flow)) {
-            if helpers.get(&flow.receiver) != Some(&flow.sender) {
-                outputs.entry(flow.sender).or_default().insert(flow.receiver);
+    fn switch_fits(&self, legs: &BTreeMap<Uuid, Shadow>, limits: &RelayLimits) -> bool {
+        let mut forwarding = limits.shared.clone();
+        let mut originating = BTreeSet::new();
+        let source = self.plan.source;
+        let flows: BTreeMap<_, _> = self.leases.values().chain(legs.values().map(|leg| &leg.flow))
+            .map(|flow| (flow.id, flow)).collect();
+        let class = |flow: &Flow| {
+            let input = flow.input_flow_id.and_then(|id| flows.get(&id)).map(|input| input.sender);
+            limits.output(source, flow.sender, flow.receiver, input)
+        };
+        for flow in flows.values() {
+            match class(flow) {
+                OutputClass::Internal => {}
+                OutputClass::Origin => {
+                    originating.insert(flow.receiver);
+                }
+                OutputClass::Contribution => {
+                    forwarding.entry(flow.sender).or_default().insert(flow.receiver);
+                }
             }
         }
         legs.values().all(|leg| {
             let Flow { sender, receiver, .. } = leg.flow;
-            limits.permits(self.plan.source, sender, receiver)
-                && (helpers.get(&receiver) == Some(&sender)
-                    || limits.get(sender, self.plan.source).is_none_or(|limit| outputs[&sender].len() <= limit))
+            let class = class(&leg.flow);
+            limits.permits(source, sender, receiver)
+                && limits.output_limit(class, sender).is_none_or(|limit| {
+                    match class {
+                        OutputClass::Internal => true,
+                        OutputClass::Origin => originating.len() <= limit,
+                        OutputClass::Contribution => forwarding[&sender].len() <= limit,
+                    }
+                })
         })
     }
 
-    pub fn relay_flows<'a>(
-        &'a self,
-        helpers: &'a BTreeMap<Uuid, Uuid>,
-    ) -> impl Iterator<Item = Flow> + 'a {
-        self.flows().filter(|flow| {
-            flow.input_flow_id.is_some() && helpers.get(&flow.receiver) != Some(&flow.sender)
+    pub(crate) fn contributions<'a>(&self, scope: crate::routes::ActivityScope<'a>) -> impl Iterator<Item = Flow> + 'a + use<'a> {
+        let flows: Vec<_> = self.flows().collect();
+        let inputs: BTreeMap<_, _> = flows.iter().map(|flow| (flow.id, flow.sender)).collect();
+        let source = self.info.session_id;
+        flows.into_iter().filter(move |flow| {
+            let input = flow.input_flow_id.and_then(|id| inputs.get(&id).copied());
+            scope.output(source, flow.sender, flow.receiver, input, false) == OutputClass::Contribution
         })
     }
 
@@ -321,8 +337,8 @@ impl Publication {
                                 || relays.contains(&l.flow.sender))
                             && requested.contains(r) == l.viewing
                     })
-                    && proposed.within_capacity(helpers, limits)
-                    && self.switch_fits(legs, limits, helpers);
+                    && proposed.within_capacity(limits)
+                    && self.switch_fits(legs, limits);
                 if valid {
                     let mut remaining = requested.clone();
                     let mut available = relays.clone();
@@ -407,7 +423,7 @@ impl Publication {
                     OperationKind::Switch { legs, .. } => {
                         self.current_switch(legs)
                             && Self::branch_inputs_current(&self.plan, &self.leases, legs)
-                            && self.switch_fits(legs, limits, helpers)
+                            && self.switch_fits(legs, limits)
                     }
                     _ => false,
                 });
@@ -422,7 +438,7 @@ impl Publication {
                 OperationKind::Prepare { flow } => self.preparing_flows().any(|id| id == *flow),
                 OperationKind::Switch { root, helper, legs } => {
                     self.current_switch(legs)
-                        && self.switch_fits(legs, limits, helpers)
+                        && self.switch_fits(legs, limits)
                         && match helper {
                             Some(parent) if helpers.get(root) != Some(parent) => {
                                 alternate(&self.plan, *root, Some(*parent)).is_some()
@@ -453,7 +469,7 @@ impl Publication {
             }
             if !current {
                 if let OperationKind::Switch { root, helper: None, legs } = &operation.kind {
-                    if !self.switch_fits(legs, limits, helpers) {
+                    if !self.switch_fits(legs, limits) {
                         self.shortcut_incumbents.remove(root);
                     }
                 }
@@ -471,7 +487,7 @@ impl Publication {
                 let mut parents = self.plan.parents.clone();
                 parents.insert(root, parent);
                 let legs = self.branch(&parents, requested);
-                if self.switch_fits(&legs, limits, helpers)
+                if self.switch_fits(&legs, limits)
                     && legs.values().all(|leg| confirmed(leg.flow.sender, leg.flow.receiver))
                 {
                     self.operation = Some(RouteOperation {
@@ -492,7 +508,7 @@ impl Publication {
                 .through_relay(*viewer, *helper, connected, helpers, limits)?;
             let legs = self.branch(&parents, requested);
             (!legs.is_empty()
-                && self.switch_fits(&legs, limits, helpers)
+                && self.switch_fits(&legs, limits)
                 && legs
                     .iter()
                     .all(|(&receiver, leg)| confirmed(leg.flow.sender, receiver)
@@ -534,7 +550,7 @@ impl Publication {
         let mut parents = self.plan.parents.clone();
         parents.insert(root, self.plan.source);
         let legs = self.branch(&parents, requested);
-        if !self.switch_fits(&legs, limits, helpers) {
+        if !self.switch_fits(&legs, limits) {
             return;
         }
         self.shortcut_incumbents.insert(root, self.plan.parents[&root]);

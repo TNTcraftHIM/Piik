@@ -218,10 +218,11 @@ impl Discovery<'_> {
         scope: &BTreeSet<Uuid>,
         projection: &RoomProjection,
     ) -> ConfirmedTails<'a> {
+        let relays = projection.frontier_relays();
         frontier.confirmed_tails(|a, b| {
             scope.contains(&a)
                 && scope.contains(&b)
-                && projection.relay_session_ids.contains(&a)
+                && relays.contains(&a)
                 && self.confirmed.contains(&pair(a, b))
         })
     }
@@ -864,7 +865,7 @@ mod tests {
             for (index, left) in peers.iter().enumerate() {
                 for &right in &peers[index + 1..] {
                     let key = pair(*left, right);
-                    if [spare, direct].contains(&key) || (!source_leg_confirmed &&
+                    if [spare, direct, pair(viewer, display)].contains(&key) || (!source_leg_confirmed &&
                         [required, pair(publisher, display), pair(publisher, relay)].contains(&key)) { continue; }
                     let edge = DiscoveryEdge::current(key, &ch.identity).unwrap();
                     interests.insert(edge.clone(), Interest::Activity);

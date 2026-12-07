@@ -26,6 +26,19 @@ pub struct PendingScreenCopy {
     pub previous_flow_id: Option<Uuid>,
 }
 
+fn file_contribution(plan: &crate::file_room::FilePlan, user: Uuid) -> Option<ByteBranchTarget> {
+    let source_id = plan.source_id?;
+    (plan.author_id != user || plan.upstream.is_some()).then_some(ByteBranchTarget::File {
+        message_seq: plan.message_seq, attachment_id: plan.attachment.id, source_id,
+    })
+}
+
+fn watch_contribution(plan: &crate::wire::WatchBytePlan) -> Option<ByteBranchTarget> {
+    plan.upstream.map(|_| ByteBranchTarget::Watch {
+        activity_id: plan.activity_id, source: plan.source.clone(),
+    })
+}
+
 /// One owner per sending runtime. Callers supply every current or preparing
 /// third-party assignment across rooms, coalesced by kind and downstream peer.
 #[derive(Default)]
@@ -41,7 +54,6 @@ pub struct ForwardingBudget {
     screen_reply: Option<bool>,
     previous_extra: Option<Uuid>,
     declined_screen: BTreeSet<(Uuid, Uuid)>,
-    local_screen_peers: BTreeSet<Uuid>,
     pending_capacity: BTreeMap<Uuid, (Uuid, Option<u32>)>,
 }
 
@@ -60,10 +72,6 @@ impl ForwardingBudget {
         }
         self.screen_reply = Some(fits);
         true
-    }
-
-    pub fn set_local_screen_peers(&mut self, peers: BTreeSet<Uuid>) {
-        self.local_screen_peers = peers;
     }
 
     pub fn reconnected(&mut self) {
@@ -170,11 +178,16 @@ impl ForwardingBudget {
                 )
             })
             .collect();
+        let linked = &snapshot.linked_outputs;
+        let media_contributes = |flow: &crate::wire::FlowBinding| {
+            flow.input_flow_id.is_some() && !flow.presentation
+                && !linked.local_media.contains(&flow.id) && !linked.source_media.contains(&flow.id)
+        };
         let mut requested = BTreeSet::new();
         let mut selected = BTreeSet::new();
         for pair in &snapshot.pairs {
             for flow in &pair.outgoing {
-                if flow.input_flow_id.is_some() && !flow.presentation {
+                if media_contributes(flow) {
                     if let Some(kind) = kinds.get(&flow.publication_id) {
                         let slot = (*kind, pair.peer_id);
                         requested.insert(slot);
@@ -186,21 +199,19 @@ impl ForwardingBudget {
             }
         }
         for plan in &snapshot.files {
-            if plan.author_id != user_id || plan.upstream.is_some() {
-                requested.extend(
-                    plan.downstream
-                        .iter()
-                        .map(|peer| (ForwardingKind::File, *peer)),
-                );
+            if let Some(target) = file_contribution(plan, user_id) {
+                requested.extend(plan.downstream.iter().filter_map(|&peer| {
+                    (!linked.bytes.contains(&(plan.room_id.clone(), target.clone(), peer)))
+                        .then_some((ForwardingKind::File, peer))
+                }));
             }
         }
         for plan in &snapshot.watch_bytes {
-            if plan.upstream.is_some() {
-                requested.extend(
-                    plan.downstream
-                        .iter()
-                        .map(|peer| (ForwardingKind::File, *peer)),
-                );
+            if let Some(target) = watch_contribution(plan) {
+                requested.extend(plan.downstream.iter().filter_map(|&peer| {
+                    (!linked.bytes.contains(&(plan.room_id.clone(), target.clone(), peer)))
+                        .then_some((ForwardingKind::File, peer))
+                }));
             }
         }
         if !current {
@@ -234,7 +245,7 @@ impl ForwardingBudget {
         let mut refused = BTreeSet::new();
         for pair in &mut snapshot.pairs {
             pair.outgoing.retain(|flow| {
-                let allowed = flow.input_flow_id.is_none() || flow.presentation
+                let allowed = !media_contributes(flow)
                     || kinds
                         .get(&flow.publication_id)
                         .is_some_and(|kind| admitted.contains(&(*kind, pair.peer_id)));
@@ -254,7 +265,9 @@ impl ForwardingBudget {
         }
         let mut refused_bytes = BTreeSet::new();
         let mut allow = |room: &str, target: &ByteBranchTarget, peer: Uuid| {
-            if admitted.contains(&(ForwardingKind::File, peer)) {
+            if admitted.contains(&(ForwardingKind::File, peer))
+                || linked.bytes.contains(&(room.to_owned(), target.clone(), peer))
+            {
                 return true;
             }
             if current {
@@ -264,17 +277,13 @@ impl ForwardingBudget {
             false
         };
         for plan in &mut snapshot.watch_bytes {
-            if plan.upstream.is_some() {
-                let target = ByteBranchTarget::Watch { activity_id: plan.activity_id, source: plan.source.clone() };
+            if let Some(target) = watch_contribution(plan) {
                 plan.downstream.retain(|peer| allow(&plan.room_id, &target, *peer));
             }
         }
         for plan in &mut snapshot.files {
-            if plan.author_id != user_id || plan.upstream.is_some() {
-                if let Some(source_id) = plan.source_id {
-                    let target = ByteBranchTarget::File { message_seq: plan.message_seq, attachment_id: plan.attachment.id, source_id };
-                    plan.downstream.retain(|peer| allow(&plan.room_id, &target, *peer));
-                }
+            if let Some(target) = file_contribution(plan, user_id) {
+                plan.downstream.retain(|peer| allow(&plan.room_id, &target, *peer));
             }
         }
         let mut commands = self.screen_admission(limit, snapshot, current);
@@ -312,19 +321,20 @@ impl ForwardingBudget {
     ) -> Vec<Command> {
         let mut proposed = BTreeMap::new();
         for pair in &snapshot.pairs {
-            if self.local_screen_peers.contains(&pair.peer_id) {
-                continue;
-            }
-            for flow in pair.outgoing.iter().filter(|flow| !flow.presentation) {
+            for flow in pair.outgoing.iter().filter(|flow| {
+                !flow.presentation && !snapshot.linked_outputs.local_media.contains(&flow.id)
+            }) {
                 let Some(publication) = snapshot.publications.iter()
                     .find(|p| p.id == flow.publication_id && p.kind == Kind::Screen) else { continue };
-                let manual = if self.service && flow.input_flow_id.is_some() {
+                let contributes = flow.input_flow_id.is_some()
+                    && !snapshot.linked_outputs.source_media.contains(&flow.id);
+                let manual = if self.service && contributes {
                     // The service may carry a private publication without a readable room.
                     personal_limit.is_some()
                 } else {
                     let Some(room) = snapshot.channel.rooms.iter().find(|r| r.id == publication.room_id)
                         else { continue };
-                    if flow.input_flow_id.is_some() {
+                    if contributes {
                         personal_limit
                     } else {
                         publication.screen.as_ref().and_then(|s| s.direct_limit)
