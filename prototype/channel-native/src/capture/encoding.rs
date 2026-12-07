@@ -18,6 +18,7 @@ const OUTPUT_FRAMES: usize = 2;
 struct State {
     stop: bool,
     done: bool,
+    limitation: Option<crate::capture::adaptation::LimitationDurations>,
     error: Option<String>,
     force: bool,
     bitrate: Option<u32>,
@@ -36,6 +37,9 @@ pub(super) enum Work<Frame> {
     Frame(Frame, bool),
 }
 impl Shared {
+    pub(super) fn publish_limitation(&self, policy: &crate::capture::adaptation::QualityPolicy) {
+        self.state.lock().unwrap().limitation = Some(policy.limitation());
+    }
     fn new(name: &'static str) -> Self {
         Self {
             name,
@@ -134,6 +138,15 @@ impl Shared {
 #[derive(Clone)]
 pub struct EncodingControl(Arc<Shared>);
 impl EncodingControl {
+    pub(crate) fn limitation_reader(&self) -> impl Fn() -> Option<crate::capture::adaptation::LimitationReading> + Send + Sync {
+        let worker = Arc::downgrade(&self.0);
+        move || {
+            let worker = worker.upgrade()?;
+            let state = worker.state.lock().ok()?;
+            if state.stop { return None; }
+            Some(crate::capture::adaptation::LimitationReading { encoder: 0, durations: state.limitation? })
+        }
+    }
     pub fn stop(&self) {
         self.0.stop();
     }

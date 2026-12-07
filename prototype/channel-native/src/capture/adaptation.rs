@@ -216,8 +216,6 @@ pub(crate) struct LimitationDurations {
 impl LimitationDurations {
     /// The time this record has counted, from its policy's start through its last tick: each
     /// millisecond of it is under exactly one reason.
-    // Only the Windows worker publishes the record so far.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn counted(&self) -> u64 {
         self.none + self.bandwidth + self.cpu
     }
@@ -226,7 +224,7 @@ impl LimitationDurations {
 /// One reading of an encoding's record, and which of the encoding's encoders kept it. An
 /// encoder that replaces another begins its own record, so a reader subtracts only the
 /// readings of one encoder.
-#[cfg_attr(not(all(feature = "capture", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(not(feature = "capture"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LimitationReading {
     pub encoder: u64,
@@ -358,6 +356,11 @@ impl QualityPolicy {
 
     pub fn report_drop(&mut self) {
         self.limitation.count(true);
+        self.report_unconfirmed_drop();
+    }
+
+    /// An empty encoder result still supplies the scaler with its usual drop sample.
+    pub fn report_unconfirmed_drop(&mut self) {
         if self.mode == Mode::MaintainResolution {
             return;
         }
@@ -366,8 +369,6 @@ impl QualityPolicy {
     }
 
     /// What has held this encoding's picture down, through its last tick.
-    // Only the Windows worker publishes it so far.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn limitation(&self) -> LimitationDurations {
         self.limitation.durations
     }
