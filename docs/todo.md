@@ -29,15 +29,18 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
+- [ ] **This week's expanded 3.0 beta.** Package the integrated NAT and
+  uploader-owned attachment changes as a Windows x64 App, Linux x64 Server and
+  universal Android APK from one revision and shared Web receipt. Use the matched
+  packages to check room entry, prepared Native media delivery, local access to a
+  downloaded attachment and source withdrawal for a fresh recipient. Check public
+  invitation and address replacement through the actual App. Point the current
+  beta shortcuts and instructions at that verified set, then collect field reports.
 - [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
   Edge attempt across browser handoff, App request admission, system consent
   and capture-service startup using the correlated permission stages in the
   browser diagnostic report. The reported spinner alone does not identify
   which owner is waiting; the reporting device has not been retested.
-- [ ] **Uploader-owned attachment sources.** Apply the owner's decision that
-  ordinary recipients' downloaded or cached copies do not become sources for
-  other members. Keep those copies usable locally, retain ordinary live relay,
-  and align source admission, reconnection and the attachment card.
 - [ ] **Android self-preview loses its video track.** A beta.108 report on a
   Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
   phone. Its local ICE/DTLS connection succeeds,
@@ -137,21 +140,13 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **App path-preparation field acceptance.** On independent networks, verify
   preparation feedback through App-assisted viewing and Native voice relay paths.
   Correlate the displayed result with the selected path and actual playback.
-- [ ] **Native preparation resource policy.** Derive socket allowance from the
-  process's actual resources and validate aggregate probe pacing. Establish the
-  active-phase deadline separately from queue wait; the Pool socket budget
-  and five-second active deadline still need their basis. Complete the three
-  simultaneous App-viewer controls in both irregular-NAT directions. A
-  predictable dual-NAT voice control connected two of three pairs initially;
-  concurrent mappings consumed the third pair's predicted port. A later
-  three-pair run retained valid delivery spares but only one pair authenticated;
-  two peers predicted the same source port. Compare local allocation coordination
-  with fixed endpoint identities and roles; it remains experimental. Keep the
-  intervening route attempts separate from any single preparation deadline.
-  Measure admitted external mappings and authenticated completion under the
-  priming schedule on owned NATs. Keep transaction initiation distinct from
-  responses and existing-mapping traffic; loopback scheduling does not establish
-  a mapping success rate.
+- [ ] **Native preparation resource policy.** Establish the Pool socket allowance
+  from measured process resources and validate the five-second active deadlines.
+  Run three simultaneous App viewers in both irregular-NAT directions on owned
+  NATs. Measure admitted external mappings, authenticated completion and effects
+  on concurrent media under aggregate probe traffic. Distinguish new mapping
+  requests from replies and traffic on existing mappings.
+  [Preparation controls](./research/nat-traversal.md#random-mapping-collision-control)
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
   activity demand. Field-test initial ICE retirement with finite candidate work,

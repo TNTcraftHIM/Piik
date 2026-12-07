@@ -17,12 +17,17 @@ hosted channel. The public Demo profile admits guest-created rooms by
 invitation. [Hosting and moderation](./research/server-hosting-plan.md)
 
 Conversation reaches the room writer through the site WebSocket. Each screen,
-voice source, file holder and forwarded webpage source uses its own delivery
+voice source, attachment source and forwarded webpage source uses its own delivery
 paths on authorized connections. Site forwarding uses the Server's Native
 endpoint for eligible traffic in rooms that allow it. A site can require it
 for screen, voice and byte delivery between participants.
 [Network model](./research/channel-network-design.md) ·
 [Forwarding](./research/channel-forwarding-plan.md)
+
+An attachment's uploader supplies its original, including through their approved
+linked runtimes. Recipients keep their own downloaded copies for local use;
+they do not supply those copies to other members. Live relay remains separate
+from original-file ownership. [Attachments](./research/channel-storage-and-identity.md)
 
 Automatic screen admission uses current RTC estimates across the participant's
 rooms. Approved linked runtimes share startup copies and one additional-copy

@@ -45,7 +45,7 @@ export function attachmentDownloadDocument(surface?: Document | null): Document 
 }
 
 interface Download { key: ChannelFileKey; attachment: ChannelAttachment; controller: AbortController; promise: Promise<void>; status: { busy: boolean; error: string | null; outcome?: DownloadOutcome; saveProgress?: DownloadProgress } }
-interface Source { key: ChannelFileKey; attachment: ChannelAttachment; file: File; selectedFile?: File; status: typeof idle; storage: "original" | "restored" | "retained" | "session-cache"; offer?: Promise<void> }
+interface Source extends RetainedFile { selectedFile?: File; status: typeof idle; storage: "original" | "restored" | "retained" | "session-cache"; offer?: Promise<void> }
 interface CacheClear { revision: number; pending?: Promise<void> }
 const idle: Download["status"] = { busy: false, error: null };
 const cacheRoom = (scope: FileScope, roomId: string) => JSON.stringify([scope.domainId, scope.userId, roomId]);
@@ -211,10 +211,10 @@ export class ChannelAttachments implements FileOwner {
         // A rejected offer can retire the saved receipt as soon as a source is installed.
         if (receiptsLoaded) await receiptsLoaded;
         if (this.store !== store) return;
-        for (const { key, attachment, file } of files) if (this.cacheReadable(scope, key, revision)
+        for (const { key, attachment, file, authorId } of files) if (this.cacheReadable(scope, key, revision)
           && (this.cacheClears.get(cacheRoom(scope, key.roomId))?.revision ?? 0) <= revision
           && !this.messageRemoved(key) && this.rooms.some(room => room.id === key.roomId && can(room, "read")) && !this.sources.has(fileKeyString(key))) {
-          this.installSource({ key, attachment, file, status: idle, storage: "retained" });
+          this.installSource({ key, attachment, file, authorId, status: idle, storage: "retained" });
         }
       }).catch(() => {});
     }
@@ -333,11 +333,11 @@ export class ChannelAttachments implements FileOwner {
     const key = source.key;
     if (this.sources.get(fileKeyString(key)) !== source) return;
     this.sources.delete(fileKeyString(key));
-    void this.command({ type: "file_offer", ...key, sha256: source.attachment.sha256, available: false }).catch(() => {});
+    if (source.offer) void this.command({ type: "file_offer", ...key, sha256: source.attachment.sha256, available: false }).catch(() => {});
     if (removeStored) void this.store?.remove(key, source.attachment).catch(() => {});
     this.changed();
   }
-  private async retain(key: ChannelFileKey, attachment: ChannelAttachment, file: File, ownsFile: () => boolean): Promise<File | null> {
+  private async retain({ key, attachment, file, authorId }: RetainedFile, ownsFile: () => boolean): Promise<File | null> {
     const store = this.store, scope = this.scope;
     if (!store || !scope) return null;
     const revision = this.cacheRevision;
@@ -350,7 +350,7 @@ export class ChannelAttachments implements FileOwner {
     try {
       const limits: FileRetentionLimits = await this.limits();
       if (!allowed()) return null;
-      const retained = await store.retain({ key, attachment, file }, limits, allowed);
+      const retained = await store.retain({ key, attachment, file, authorId }, limits, allowed);
       if (this.messageRemoved(key)) { await store.remove(key, attachment); return null; }
       if (this.store !== store) return null;
       for (const key of retained.evicted) {
@@ -372,7 +372,7 @@ export class ChannelAttachments implements FileOwner {
     for (const { key, attachment, file, storage } of this.sources.values()) {
       if (key.roomId === roomId && (storage === "original" || this.cacheReadable(scope, key, this.cacheRevision)) && !this.cacheClears.get(cacheRoom(scope, roomId))?.pending) available.set(fileKeyString(key), { key, attachment, file });
     }
-    return [...available.values()];
+    return [...available.values()].map(({ key, attachment, file }) => ({ key, attachment, file }));
   }
   /** Called after authority commit with archive-verified bytes; cache failure keeps live sources. */
   async restoreRetained(roomId: string, files: RetainedFile[]): Promise<boolean> {
@@ -381,14 +381,14 @@ export class ChannelAttachments implements FileOwner {
       && this.rooms.some(room => room.id === roomId && can(room, "read"));
     if (!store || !scope || !current() || files.some(file => file.key.roomId !== roomId)) return false;
     let saved = true;
-    for (const { key, attachment, file } of files) {
+    for (const { key, attachment, file, authorId } of files) {
       if (!current()) return false;
       if (!this.cacheReadable(scope, key, revision) || this.messageRemoved(key)) { saved = false; continue; }
       const previous = this.sources.get(fileKeyString(key));
       const selectedFile = previous && sameContent(previous.attachment, attachment) ? previous.selectedFile : undefined;
-      const source: Source = { key, attachment, file, selectedFile, status: idle, storage: "restored" };
+      const source: Source = { key, attachment, file, authorId, selectedFile, status: idle, storage: "restored" };
       this.installSource(source);
-      const retained = await this.retain(key, attachment, file, () => this.sources.get(fileKeyString(key)) === source);
+      const retained = await this.retain(source, () => this.sources.get(fileKeyString(key)) === source);
       if (!current()) return false;
       if (this.sources.get(fileKeyString(key)) !== source) { saved = false; continue; }
       if (retained) { source.file = retained; source.storage = "retained"; }
@@ -442,12 +442,15 @@ export class ChannelAttachments implements FileOwner {
     this.reofferKey(source.key);
     this.changed();
   }
+  private uploaderCopy(source: Source): boolean {
+    return !!source.authorId && source.authorId === this.scope?.userId;
+  }
   private reofferKey(key: ChannelFileKey) {
     if (this.messageRemoved(key)) return;
     const id = fileKeyString(key), source = this.sources.get(id);
     if (source && !this.matchesPlan(source)) { this.withdraw(source, true); return; }
     const room = this.rooms.find(room => room.id === key.roomId);
-    if (!source || !room?.available || !can(room, "read")) return;
+    if (!source || !this.uploaderCopy(source) || !room?.available || !can(room, "read")) return;
     const bindingId = room.delivery?.bindingId;
     const offer = source.offer = this.command({ type: "file_offer", ...key, sha256: source.attachment.sha256, available: true });
     const current = () => this.sources.get(id) === source && source.offer === offer && this.ownsRoomBinding(key.roomId, bindingId);
@@ -528,9 +531,9 @@ export class ChannelAttachments implements FileOwner {
       const selected = files.find(file => file.attachment.id === attachment.id && sameContent(file.attachment, attachment));
       if (!selected) continue;
       const key = { roomId, messageSeq: message.seq, attachmentId: attachment.id };
-      const source: Source = { key, attachment, file: selected.file, selectedFile: selected.file, status: idle, storage: "original" };
+      const source: Source = { key, attachment, authorId: message.userId, file: selected.file, selectedFile: selected.file, status: idle, storage: "original" };
       this.installSource(source);
-      void this.retain(key, attachment, selected.file, () => this.sources.get(fileKeyString(key)) === source).then(copy => {
+      void this.retain(source, () => this.sources.get(fileKeyString(key)) === source).then(copy => {
         // The page keeps its live offer even if this saved copy is later evicted.
         if (copy && this.sources.get(fileKeyString(key)) === source) {
           source.file = copy;
@@ -678,7 +681,7 @@ export class ChannelAttachments implements FileOwner {
   /** Reads a held file for the engine. A file this session can no longer read is withdrawn. */
   async read(key: ChannelFileKey, offset: number, length: number): Promise<Uint8Array> {
     const id = fileKeyString(key), source = this.sources.get(id);
-    if (!source) throw new Error("file_source_unavailable");
+    if (!source || !this.uploaderCopy(source)) throw new Error("file_source_unavailable");
     const original = source.file;
     const read = async (file: File) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
     try { return await read(original); }
@@ -716,13 +719,13 @@ export class ChannelAttachments implements FileOwner {
       if (this.sinks.get(fileKeyString(key)) !== entry) return;
       if (file.size !== entry.attachment.size) throw new Error("file_size_mismatch");
       sink.complete = true;
-      const retained = await this.retain(key, entry.attachment, file,
-        () => this.sinks.get(fileKeyString(key)) === entry);
+      const copy = { key, file, attachment: entry.attachment, authorId: this.filePlan(key)?.authorId };
+      const retained = await this.retain(copy, () => this.sinks.get(fileKeyString(key)) === entry);
       sink.lifetime.signal.throwIfAborted();
       if (this.sinks.get(fileKeyString(key)) !== entry || entry.clearing || this.messageRemoved(key)) return;
       const readable = retained ?? file;
       entry.progress = null;
-      this.installSource({ key, attachment: entry.attachment, file: readable, status: idle, storage: retained ? "retained" : "session-cache" });
+      this.installSource({ ...copy, file: readable, status: idle, storage: retained ? "retained" : "session-cache" });
       void this.command({ type: "file_receive", ...key, enabled: false }).catch(() => {}); sink.resolve(readable);
       if (retained) {
         try {

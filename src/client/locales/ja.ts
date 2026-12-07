@@ -409,7 +409,7 @@ export const ja = {
   "channel.attachment.revealSaved": "フォルダーに表示",
   "channel.attachment.waitingData": "ファイルのデータを待っています…",
   "channel.attachment.connecting": "ファイルの接続を待っています…",
-  "channel.attachment.waitingSource": "利用可能なファイルのコピーを待っています…",
+  "channel.attachment.waitingSource": "オリジナルを待っています…",
   "channel.attachment.receiving": "ファイルを受信中",
   "channel.attachment.finishing": "受信したファイルを準備中…",
   "channel.attachment.downloadSent": "進行状況はブラウザーのダウンロード一覧で確認してください",

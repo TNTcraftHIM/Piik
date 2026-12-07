@@ -262,7 +262,7 @@ impl Publication {
         let source = self.info.session_id;
         flows.into_iter().filter(move |flow| {
             let input = flow.input_flow_id.and_then(|id| inputs.get(&id).copied());
-            scope.output(source, flow.sender, flow.receiver, input, false) == OutputClass::Contribution
+            scope.output(source, flow.sender, flow.receiver, input) == OutputClass::Contribution
         })
     }
 

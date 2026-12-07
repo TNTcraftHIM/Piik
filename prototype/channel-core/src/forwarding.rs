@@ -104,9 +104,9 @@ pub struct PendingScreenReference {
     pub cost_bps: u64,
 }
 
-pub(crate) fn file_contribution(plan: &crate::file_room::FilePlan, user: Uuid) -> Option<ByteBranchTarget> {
+pub(crate) fn file_contribution(plan: &crate::file_room::FilePlan) -> Option<ByteBranchTarget> {
     let source_id = plan.source_id?;
-    (plan.author_id != user || plan.upstream.is_some()).then_some(ByteBranchTarget::File {
+    plan.upstream.is_some().then_some(ByteBranchTarget::File {
         message_seq: plan.message_seq, attachment_id: plan.attachment.id, source_id,
     })
 }
@@ -259,10 +259,9 @@ impl ForwardingBudget {
     pub fn apply(
         &mut self,
         limit: Option<u32>,
-        user_id: Uuid,
         snapshot: &mut Snapshot,
     ) -> Vec<Command> {
-        self.apply_snapshot(limit, user_id, snapshot, true, None)
+        self.apply_snapshot(limit, snapshot, true, None)
     }
 
     /// The App owns its saved setting. It may withdraw before the Domain
@@ -271,27 +270,25 @@ impl ForwardingBudget {
         &mut self,
         limit: Option<u32>,
         session: Uuid,
-        user_id: Uuid,
         snapshot: &mut Snapshot,
     ) -> Vec<Command> {
-        self.apply_snapshot(limit, user_id, snapshot, true, Some(session))
+        self.apply_snapshot(limit, snapshot, true, Some(session))
     }
 
     /// While signaling is recovering, only withdraw from the existing grants.
-    pub fn apply_retained(&mut self, limit: Option<u32>, user_id: Uuid, snapshot: &mut Snapshot) {
-        self.apply_snapshot(limit, user_id, snapshot, false, None);
+    pub fn apply_retained(&mut self, limit: Option<u32>, snapshot: &mut Snapshot) {
+        self.apply_snapshot(limit, snapshot, false, None);
     }
 
     /// A locally lowered App limit can withdraw existing sends before its
     /// persisted setting can reach the Domain again.
-    pub fn withdraw_to(&mut self, limit: Option<u32>, session: Uuid, user_id: Uuid, snapshot: &mut Snapshot) {
-        self.apply_snapshot(limit, user_id, snapshot, false, Some(session));
+    pub fn withdraw_to(&mut self, limit: Option<u32>, session: Uuid, snapshot: &mut Snapshot) {
+        self.apply_snapshot(limit, snapshot, false, Some(session));
     }
 
     fn apply_snapshot(
         &mut self,
         limit: Option<u32>,
-        user_id: Uuid,
         snapshot: &mut Snapshot,
         current: bool,
         local_app: Option<Uuid>,
@@ -340,7 +337,7 @@ impl ForwardingBudget {
             }
         }
         for plan in &snapshot.files {
-            if let Some(target) = file_contribution(plan, user_id) {
+            if let Some(target) = file_contribution(plan) {
                 requested.extend(plan.downstream.iter().filter_map(|&peer| {
                     (!linked.bytes.contains(&(plan.room_id.clone(), target.clone(), peer)))
                         .then_some((ForwardingKind::File, peer))
@@ -440,7 +437,7 @@ impl ForwardingBudget {
             }
         }
         for plan in &mut snapshot.files {
-            if let Some(target) = file_contribution(plan, user_id) {
+            if let Some(target) = file_contribution(plan) {
                 plan.downstream.retain(|peer| allow(&plan.room_id, &target, *peer));
             }
         }
@@ -751,16 +748,16 @@ mod tests {
         ).unwrap());
         state.channel.rooms.push(host.snapshot(crate::identity::Member { user_id: id(1) }, id(1)).unwrap().room);
 
-        assert!(budget.apply(None, id(1), &mut state.clone()).is_empty());
+        assert!(budget.apply(None, &mut state.clone()).is_empty());
         let third = budget.pending_screen_copy().unwrap();
         assert_eq!(third.flow_id, id(32));
         assert!(budget.resolve_screen_copy(third, true));
-        assert!(matches!(budget.apply(None, id(1), &mut state.clone()).as_slice(), [Command::ScreenCopyChecked { .. }]));
+        assert!(matches!(budget.apply(None, &mut state.clone()).as_slice(), [Command::ScreenCopyChecked { .. }]));
         let granted = state.linked_forwarding.as_mut().unwrap().screen.as_mut().unwrap();
         granted.granted.insert(third.flow_id);
         granted.checking = None;
         let mut sending = state.clone();
-        assert!(budget.apply(None, id(1), &mut sending).is_empty());
+        assert!(budget.apply(None, &mut sending).is_empty());
         assert_eq!(sending.pairs.iter().map(|p| p.outgoing.len()).sum::<usize>(), 3);
         assert!(budget.pending_screen_copy().is_none());
 
@@ -768,7 +765,7 @@ mod tests {
         // On unlink the room still proposes the same copies.
         state.linked_forwarding = None;
         let mut standalone = state.clone();
-        assert!(budget.apply(None, id(1), &mut standalone).is_empty());
+        assert!(budget.apply(None, &mut standalone).is_empty());
         let fourth = budget.pending_screen_copy().unwrap();
         assert_eq!(fourth.flow_id, id(33));
         assert_eq!(fourth.previous_flow_id, Some(third.flow_id));
@@ -807,7 +804,7 @@ mod tests {
         plan.upstream = Some(id(6));
         plan.receiving = true;
         snapshot.watch_bytes.push(plan);
-        ForwardingBudget::default().apply(Some(0), id(1), &mut snapshot);
+        ForwardingBudget::default().apply(Some(0), &mut snapshot);
         assert_eq!(snapshot.watch_bytes[0].downstream, vec![id(5)]);
         assert!(snapshot.watch_bytes[1].downstream.is_empty());
         assert!(snapshot.watch_bytes[1].receiving);
@@ -853,22 +850,22 @@ mod tests {
         });
         let mut budget = ForwardingBudget::default();
         let mut filtered = raw.clone();
-        let reports = budget.apply(Some(0), id(1), &mut filtered);
+        let reports = budget.apply(Some(0), &mut filtered);
         assert!(
             matches!(reports.as_slice(), [Command::FlowState {pair_id, flow_id, state:FlowState::Failed}] if *pair_id == id(8) && *flow_id == relay.id)
         );
         assert_eq!(filtered.pairs[0].outgoing, vec![own]);
         assert!(budget
-            .apply(Some(0), id(1), &mut raw.clone())
+            .apply(Some(0), &mut raw.clone())
             .is_empty());
         let mut absent = raw.clone();
         absent.pairs[0].outgoing = vec![own];
-        assert!(budget.apply(Some(0), id(1), &mut absent).is_empty());
+        assert!(budget.apply(Some(0), &mut absent).is_empty());
         assert!(
-            matches!(budget.apply(Some(1),id(1),&mut absent).as_slice(),[Command::ForwardingAvailable{room_id,kind:None}] if room_id=="r")
+            matches!(budget.apply(Some(1),&mut absent).as_slice(),[Command::ForwardingAvailable{room_id,kind:None}] if room_id=="r")
         );
         assert_eq!(absent.pairs[0].outgoing, vec![own]);
-        assert!(budget.apply(Some(1), id(1), &mut raw).is_empty());
+        assert!(budget.apply(Some(1), &mut raw).is_empty());
         assert_eq!(raw.pairs[0].outgoing, vec![own, relay]);
     }
     #[test]
@@ -892,7 +889,7 @@ mod tests {
             udp_preparation: None,
             can_receive_video_layers: false,
         });
-        let wakes = budget.apply(Some(1), id(1), &mut raw);
+        let wakes = budget.apply(Some(1), &mut raw);
         assert!(
             matches!(wakes.as_slice(),[Command::ForwardingAvailable{room_id,kind:Some(ForwardingKind::Voice)}] if room_id=="active")
         );
@@ -900,7 +897,7 @@ mod tests {
             budget.limited_rooms,
             BTreeMap::from([(("active".into(), ForwardingKind::File), BTreeSet::new())])
         );
-        assert!(budget.apply(Some(1), id(1), &mut raw).is_empty());
+        assert!(budget.apply(Some(1), &mut raw).is_empty());
     }
     #[test]
     fn lowering_limit_keeps_selected_screen_forwarding_on_a_shared_pair() {
@@ -942,8 +939,8 @@ mod tests {
             });
 
             let mut budget = ForwardingBudget::default();
-            assert!(budget.apply(Some(2), id(1), &mut snapshot).is_empty());
-            let commands = budget.apply(Some(1), id(1), &mut snapshot);
+            assert!(budget.apply(Some(2), &mut snapshot).is_empty());
+            let commands = budget.apply(Some(1), &mut snapshot);
             assert_eq!(snapshot.pairs[0].outgoing, [selected, shared_preparation]);
             assert_eq!(snapshot.pairs[1].outgoing, [voice]);
             assert_eq!(snapshot.files[0].downstream, [preparing_peer]);
@@ -991,14 +988,14 @@ mod tests {
             wake: Default::default() });
         raw.recipient_owners = [(page, peer)].into();
         let mut budget = ForwardingBudget::default();
-        budget.apply_app(Some(2), app, user, &mut raw.clone());
+        budget.apply_app(Some(2), app, &mut raw.clone());
         let mut smaller = raw.clone();
-        budget.withdraw_to(Some(1), app, user, &mut smaller);
+        budget.withdraw_to(Some(1), app, &mut smaller);
         assert_eq!(smaller.pairs[0].outgoing, [own, relay]);
         assert_eq!(smaller.pairs[1].outgoing, [page_relay]);
         assert!(smaller.pairs[2].outgoing.is_empty());
         let mut replayed = raw.clone();
-        budget.apply_app(Some(1), app, user, &mut replayed);
+        budget.apply_app(Some(1), app, &mut replayed);
         assert_eq!(replayed.pairs[0].outgoing, [own, relay]);
         assert_eq!(replayed.pairs[1].outgoing, [page_relay]);
         assert!(replayed.pairs[2].outgoing.is_empty());
@@ -1006,25 +1003,25 @@ mod tests {
         shared.limit = Some(1);
         shared.admitted.remove(&(ForwardingKind::Voice, other));
         let mut confirmed = raw.clone();
-        budget.apply_app(Some(1), app, user, &mut confirmed);
+        budget.apply_app(Some(1), app, &mut confirmed);
         assert_eq!(confirmed.pairs[0].outgoing, [own, relay]);
         assert_eq!(confirmed.pairs[1].outgoing, [page_relay]);
         let mut withdrawn = raw.clone();
-        budget.withdraw_to(Some(0), app, user, &mut withdrawn);
+        budget.withdraw_to(Some(0), app, &mut withdrawn);
         assert_eq!(withdrawn.pairs[0].outgoing, [own]);
         let mut replayed = raw.clone();
-        budget.apply_app(Some(0), app, user, &mut replayed);
+        budget.apply_app(Some(0), app, &mut replayed);
         assert_eq!(replayed.pairs[0].outgoing, [own]);
         let shared = raw.linked_forwarding.as_mut().unwrap();
         shared.limit = Some(0);
         shared.admitted.clear();
         let mut raised = raw.clone();
-        budget.apply_app(Some(1), app, user, &mut raised);
+        budget.apply_app(Some(1), app, &mut raised);
         assert_eq!(raised.pairs[0].outgoing, [own]);
         let shared = raw.linked_forwarding.as_mut().unwrap();
         shared.limit = Some(1);
         shared.admitted.extend([peer, page].map(|peer| (ForwardingKind::Voice, peer)));
-        budget.apply_app(Some(1), app, user, &mut raw);
+        budget.apply_app(Some(1), app, &mut raw);
         assert_eq!(raw.pairs[0].outgoing, [own, relay]);
         assert_eq!(raw.pairs[1].outgoing, [page_relay]);
     }

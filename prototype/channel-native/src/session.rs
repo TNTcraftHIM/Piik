@@ -3476,9 +3476,8 @@ impl Session {
         if let Some(live) = &mut self.live {
             let mut current = live.room.snapshot.borrow().clone();
             if let Some(state) = current.as_mut().or(live.room.retained_forwarding.as_mut()) {
-                let user_id = state.sessions.iter().find(|session| session.id == live.session)
-                    .ok_or_else(|| anyhow!("session_expired"))?.user_id;
-                live.forwarding_budget.withdraw_to(limit, live.session, user_id, state);
+                anyhow::ensure!(state.sessions.iter().any(|session| session.id == live.session), "session_expired");
+                live.forwarding_budget.withdraw_to(limit, live.session, state);
                 let (pairs, files, watches) = (state.pairs.clone(), state.files.clone(), state.watch_bytes.clone());
                 // Local withdrawal must not wait for a writable site connection.
                 live.drive_peer(&self.pending_captures, None, |peers| peers.withdraw_forwarding(pairs, files, watches)).await?;
@@ -3876,12 +3875,9 @@ impl Live {
         captures: &BTreeMap<String, PendingCapture>,
         socket: &mut Writer<'_>,
     ) -> Result<()> {
-        let user_id = state.sessions.iter()
-            .find(|session| session.id == self.session)
-            .ok_or_else(|| anyhow!("session_expired"))?
-            .user_id;
+        anyhow::ensure!(state.sessions.iter().any(|session| session.id == self.session), "session_expired");
         let updates = self.forwarding_budget.capacity_updates(self.session, limit, &state);
-        let commands = self.forwarding_budget.apply_app(limit, self.session, user_id, &mut state);
+        let commands = self.forwarding_budget.apply_app(limit, self.session, &mut state);
         let wanted = self.forwarding_budget.pending_screen_copy().map(ScreenCheck::Candidate)
             .or_else(|| self.forwarding_budget.pending_screen_reference().map(ScreenCheck::Reference));
         let replace_check = self.screen_copy.as_ref().map(|(pending, _)| *pending) != wanted;

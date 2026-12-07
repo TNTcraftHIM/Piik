@@ -409,9 +409,9 @@ voice or file transfer fails, check that activity below.
 If Piik reports that storage is full, free up space on the device that is
 downloading, then choose **Download** again.
 
-1. Keep the sending page, or another participant holding a readable copy, online. A saved attachment card alone does not provide its file content.
+1. Ask the sender to keep the page with the original online or send the file again. If you already saved a copy, use it on your device.
 2. Try **Download** or **View image**. Use **Cancel download** to stop a pending transfer, then retry when the source or connection is available.
-3. If messages arrive but downloads do not, check [peer connectivity](./network.md). File content use P2P even though their descriptions arrived through chat.
+3. If messages arrive but downloads do not, check [peer connectivity](./network.md). File bytes and chat descriptions use separate delivery paths.
 4. If the browser reports a failed save, check its download list, free space and chosen folder permissions. Include the exact browser error in your report.
 
 A failed or canceled file transfer does not end room chat. Do not clear site

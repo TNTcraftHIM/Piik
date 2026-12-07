@@ -409,7 +409,7 @@ export const ko = {
   "channel.attachment.revealSaved": "폴더에서 보기",
   "channel.attachment.waitingData": "파일 데이터 기다리는 중…",
   "channel.attachment.connecting": "파일 연결 기다리는 중…",
-  "channel.attachment.waitingSource": "사용 가능한 파일 사본 기다리는 중…",
+  "channel.attachment.waitingSource": "원본 파일을 기다리는 중…",
   "channel.attachment.receiving": "파일 수신 중",
   "channel.attachment.finishing": "받은 파일 준비 중…",
   "channel.attachment.downloadSent": "브라우저 다운로드 목록에서 진행 상황을 확인하세요",

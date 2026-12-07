@@ -682,7 +682,6 @@ impl RoomProjection {
     pub(crate) fn collect_linked_outputs(
         &self,
         sender: Uuid,
-        identity: &crate::identity::Identity,
         result: &mut crate::wire::LinkedOutputs,
     ) {
         use crate::routes::{ActivityScope, OutputClass};
@@ -697,7 +696,7 @@ impl RoomProjection {
             }).map(|_| flow.receiver).into_iter().collect();
             let scope = ActivityScope::new(&helpers, &consumers);
             let input = self.flows.iter().find(|input| Some(input.id) == flow.input_flow_id).map(|input| input.sender);
-            match scope.output(p.session_id, sender, flow.receiver, input, false) {
+            match scope.output(p.session_id, sender, flow.receiver, input) {
                 OutputClass::Internal => { result.local_media.insert(flow.id); }
                 OutputClass::Origin if sender != p.session_id => { result.source_media.insert(flow.id); }
                 _ => {}
@@ -705,7 +704,6 @@ impl RoomProjection {
         }
         for file in &view.files {
             let Some(source_id) = file.source_id else { continue; };
-            let source_contributes = identity.sessions.get(&source_id).is_none_or(|source| source.user_id != file.author_id);
             let target = crate::wire::ByteBranchTarget::File {
                 message_seq: file.message_seq, attachment_id: file.attachment.id, source_id,
             };
@@ -717,8 +715,8 @@ impl RoomProjection {
             }).collect();
             let scope = ActivityScope::new(&helpers, &receivers);
             result.bytes.extend(file.downstream.iter().copied().filter(|&peer| {
-                (source_contributes || sender != source_id)
-                    && scope.output(source_id, sender, peer, file.upstream, source_contributes) != OutputClass::Contribution
+                sender != source_id
+                    && scope.output(source_id, sender, peer, file.upstream) != OutputClass::Contribution
             }).map(|peer| (file.room_id.clone(), target.clone(), peer)));
         }
         for plan in &view.watch_bytes {
@@ -732,7 +730,7 @@ impl RoomProjection {
             let scope = ActivityScope::new(&helpers, &receivers);
             let source = plan.source.session_id;
             result.bytes.extend(plan.downstream.iter().copied().filter(|&peer| {
-                sender != source && scope.output(source, sender, peer, plan.upstream, false) != OutputClass::Contribution
+                sender != source && scope.output(source, sender, peer, plan.upstream) != OutputClass::Contribution
             }).map(|peer| (plan.room_id.clone(), target.clone(), peer)));
         }
     }
@@ -2348,7 +2346,13 @@ impl RoomHost {
             let HostAction::Command { context, command } = &pending.action else {
                 unreachable!()
             };
+            let authority = self.authority.as_ref().expect("dispatched room input");
             let result = match command {
+                Command::FileOffer { available: true, .. }
+                    if authority.endpoints[&context.session_id].member.user_id != author_id =>
+                {
+                    Err("forbidden")
+                }
                 Command::FileOffer { sha256, .. }
                     if !attachment.sha256.eq_ignore_ascii_case(sha256) =>
                 {
@@ -2375,7 +2379,6 @@ impl RoomHost {
             if let Err(code) = result {
                 pending.reply.as_mut().unwrap().result = RoomResult::Error { code: code.into() };
             }
-            let authority = self.authority.as_ref().expect("dispatched room input");
             self.room.reconcile_with_pairs(
                 &authority.endpoints,
                 context.now,

@@ -1,11 +1,11 @@
-//! Live complete-copy offers and recipient demand on confirmed room paths.
+//! Live uploader endpoints and recipient demand on confirmed room paths.
 use crate::{
     attachment::AttachmentDescriptor,
     identity::Endpoint,
     routes::{ActivityScope, ByteTree, RelayLimits},
 };
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, collections::{BTreeMap, BTreeSet}};
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
@@ -36,23 +36,6 @@ struct File {
     receivers: BTreeSet<Uuid>,
     bytes: ByteTree,
 }
-impl File {
-    fn source_contributes(&self, endpoint: &Endpoint) -> bool {
-        self.author_id != endpoint.member.user_id
-    }
-
-    fn source_receivers(&self, source: Uuid, endpoint: &Endpoint, limits: &RelayLimits,
-        helpers: &BTreeMap<Uuid, Uuid>) -> Option<Cow<'_, BTreeSet<Uuid>>> {
-        if self.source_contributes(endpoint) && limits.relay_limit(source) == Some(0) {
-            let scope = ActivityScope::new(helpers, &self.receivers);
-            let local: BTreeSet<_> = self.receivers.iter().copied().filter(|&receiver| {
-                receiver == source || scope.final_delivery(source, receiver)
-            }).collect();
-            return (!local.is_empty()).then_some(Cow::Owned(local));
-        }
-        Some(Cow::Borrowed(&self.receivers))
-    }
-}
 #[derive(Clone, Default)]
 pub(crate) struct FileRoom {
     files: BTreeMap<(u64, Uuid), File>,
@@ -64,7 +47,7 @@ impl FileRoom {
         let scope = ActivityScope::new(helpers, &receivers);
         self.files.get(key).is_some_and(|file| file.holders.iter().copied().any(|source| {
             endpoints.get(&source).is_some_and(|endpoint| {
-                let class = scope.output(source, source, receiver, None, file.source_contributes(endpoint));
+                let class = scope.output(source, source, receiver, None);
                 endpoint.connected && (source == receiver || limits.output_limit(class, source) != Some(0))
             })
         }))
@@ -197,12 +180,8 @@ impl FileRoom {
                 let Some(endpoint) = endpoints.get(&source) else {
                     continue;
                 };
-                let Some(receivers) = file.source_receivers(source, endpoint, limits, helpers) else { continue; };
-                let mut grants = limits.clone().for_activity(helpers, &receivers);
-                grants.source_contributes = file.source_contributes(endpoint);
-                let direct_only = BTreeSet::new();
-                let relays = if matches!(receivers, Cow::Owned(_)) { &direct_only } else { relays };
-                let parents = file.bytes.branches(source, &receivers, neighbors, relays, &grants);
+                let grants = limits.clone().for_activity(helpers, &file.receivers);
+                let parents = file.bytes.branches(source, &file.receivers, neighbors, relays, &grants);
                 if parents.is_empty() && !endpoint.connected {
                     continue;
                 }
@@ -223,7 +202,6 @@ impl FileRoom {
     }
     pub(crate) fn collect_frontiers(
         &self,
-        endpoints: &BTreeMap<Uuid, Endpoint>,
         neighbors: &BTreeMap<Uuid, BTreeSet<Uuid>>,
         relays: &BTreeSet<Uuid>,
         limits: &RelayLimits,
@@ -232,14 +210,8 @@ impl FileRoom {
         frontiers: &mut Vec<crate::host::DeliveryFrontier>,
     ) {
         for file in self.files.values() {
-            let Some(source) = file.bytes.source() else { continue; };
-            let Some(endpoint) = endpoints.get(&source) else { continue; };
-            let Some(receivers) = file.source_receivers(source, endpoint, limits, helpers) else { continue; };
-            if matches!(receivers, Cow::Borrowed(_)) {
-                let mut limits = limits.clone().for_activity(helpers, &receivers);
-                limits.source_contributes = file.source_contributes(endpoint);
-                file.bytes.collect_frontiers(&receivers, unavailable, neighbors, relays, &limits, frontiers);
-            }
+            let limits = limits.clone().for_activity(helpers, &file.receivers);
+            file.bytes.collect_frontiers(&file.receivers, unavailable, neighbors, relays, &limits, frontiers);
         }
     }
     pub fn plans(&self, room_id: &str, session: Uuid) -> Vec<FilePlan> {
@@ -333,7 +305,7 @@ mod tests {
             wire::{Command, PairInfo},
         };
         let id = Uuid::from_u128;
-        let holder = id(1);
+        let relay = id(1);
         let author = id(99);
         let attachment = AttachmentDescriptor {
             id: id(10),
@@ -345,20 +317,20 @@ mod tests {
         let room = |reader| {
             let mut files = FileRoom::default();
             files
-                .install(holder, 1, author, attachment.clone(), true)
+                .install(author, 1, author, attachment.clone(), true)
                 .unwrap();
             files
                 .install(reader, 1, author, attachment.clone(), false)
                 .unwrap();
-            let online = BTreeSet::from([holder, reader]);
+            let online = BTreeSet::from([author, relay, reader]);
             files.reconcile(&online, None);
-            route(&mut files, &[(holder, reader)], &Default::default());
+            route(&mut files, &[(author, relay), (relay, reader)], &Default::default());
             files
         };
         let mut first = room(id(2));
         let mut waiting = room(id(3));
         let mut budget = ForwardingBudget::default();
-        let mut raw = crate::channel::Channel::new("owner".into(), vec![]).snapshot(holder);
+        let mut raw = crate::channel::Channel::new("owner".into(), vec![]).snapshot(relay);
         raw.pairs.push(PairInfo {
             id: id(9),
             peer_id: id(3),
@@ -368,10 +340,10 @@ mod tests {
             udp_preparation: None,
             can_receive_video_layers: false,
         });
-        raw.files = first.plans("first", holder);
-        assert!(budget.apply(Some(1), holder, &mut raw).is_empty());
-        raw.files.extend(waiting.plans("waiting", holder));
-        let reports = budget.apply(Some(1), holder, &mut raw);
+        raw.files = first.plans("first", relay);
+        assert!(budget.apply(Some(1), &mut raw).is_empty());
+        raw.files.extend(waiting.plans("waiting", relay));
+        let reports = budget.apply(Some(1), &mut raw);
         let [Command::ByteBranchRefused {
             target: crate::wire::ByteBranchTarget::File { source_id, .. },
             downstream_id,
@@ -381,75 +353,36 @@ mod tests {
             panic!("expected a targeted refusal")
         };
         waiting
-            .refuse_branch(1, attachment.id, *source_id, holder, *downstream_id)
+            .refuse_branch(1, attachment.id, *source_id, relay, *downstream_id)
             .unwrap();
-        route(&mut waiting, &[(holder, id(3))], &Default::default());
-        raw.files = first.plans("first", holder);
-        raw.files.extend(waiting.plans("waiting", holder));
+        route(&mut waiting, &[(author, relay), (relay, id(3))], &Default::default());
+        raw.files = first.plans("first", relay);
+        raw.files.extend(waiting.plans("waiting", relay));
         assert!(raw
             .files
             .iter()
             .filter(|p| p.room_id == "waiting")
             .all(|p| p.downstream.is_empty()));
-        assert!(budget.apply(Some(1), holder, &mut raw).is_empty());
-        let key = FileKey {
-            room_id: "waiting".into(),
-            message_seq: 1,
-            attachment_id: attachment.id,
-        };
-        use crate::byte_delivery::{ByteDelivery, ByteEffect, BytePlan, ByteReply};
-        let plans = |files: Vec<FilePlan>, session| -> Vec<BytePlan> {
-            files
-                .iter()
-                .map(|plan| BytePlan::file(plan, session))
-                .collect()
-        };
-        let mut receiver = ByteDelivery::new();
-        let peers = vec![(holder, vec!["waiting".to_string()])];
-        receiver.update(plans(waiting.plans("waiting", id(3)), id(3)), peers.clone());
-        assert!(receiver.start_download(key.clone()).is_empty());
+        assert!(budget.apply(Some(1), &mut raw).is_empty());
         first.remove(id(2), 1, attachment.id, false);
-        raw.files = first.plans("first", holder);
-        raw.files.extend(waiting.plans("waiting", holder));
+        route(&mut first, &[(author, relay), (relay, id(2))], &Default::default());
+        raw.files = first.plans("first", relay);
+        raw.files.extend(waiting.plans("waiting", relay));
         assert!(
-            matches!(budget.apply(Some(1),holder,&mut raw).as_slice(),[Command::ForwardingAvailable{room_id,kind:Some(crate::forwarding::ForwardingKind::File)}] if room_id=="waiting")
+            matches!(budget.apply(Some(1),&mut raw).as_slice(),[Command::ForwardingAvailable{room_id,kind:Some(crate::forwarding::ForwardingKind::File)}] if room_id=="waiting")
         );
-        assert!(budget.apply(Some(1), holder, &mut raw).is_empty());
+        assert!(budget.apply(Some(1), &mut raw).is_empty());
         for tree in waiting.byte_trees_mut() {
-            tree.forwarding_available(holder);
+            tree.forwarding_available(relay);
         }
-        route(&mut waiting, &[(holder, id(3))], &Default::default());
-        raw.files = waiting.plans("waiting", holder);
-        assert!(budget.apply(Some(1), holder, &mut raw).is_empty());
+        route(&mut waiting, &[(author, relay), (relay, id(3))], &Default::default());
+        raw.files = waiting.plans("waiting", relay);
+        assert!(budget.apply(Some(1), &mut raw).is_empty());
         assert_eq!(raw.files[0].downstream, vec![id(3)]);
-        let mut sender = ByteDelivery::new();
-        sender.update(plans(raw.files, holder), vec![(id(3), vec!["waiting".into()])]);
-        let resumed = receiver.update(plans(waiting.plans("waiting", id(3)), id(3)), peers);
-        let [ByteEffect::SendControl { control, .. }] = resumed.as_slice() else {
-            panic!("pending receiver should request without another start")
-        };
-        let reads = sender.control(id(3), control.clone());
-        let [ByteEffect::Read { request_id, .. }] = reads.as_slice() else {
-            panic!("resumed source read")
-        };
-        let reply = ByteReply {
-            bytes: b"abc".to_vec(),
-            ..ByteReply::default()
-        };
-        let sends = sender.read_result(*request_id, reply);
-        let [ByteEffect::SendReply { frames, .. }] = sends.as_slice() else {
-            panic!("resumed sender chunk")
-        };
-        assert!(
-            matches!(receiver.chunk(holder, &frames.clone().next().unwrap()).unwrap().as_slice(),[ByteEffect::Write{bytes,..}] if bytes==b"abc")
-        );
-        assert!(matches!(
-            receiver.written(&key, 0, 3).as_slice(),
-            [ByteEffect::Complete { .. }]
-        ));
+        assert_eq!(raw.files[0].upstream, Some(author));
     }
     #[test]
-    fn refused_transit_moves_to_a_live_copy_with_a_file_grant() {
+    fn refused_transit_moves_to_another_uploader_endpoint() {
         let [author, transit, copy, reader] = [1, 2, 3, 4].map(Uuid::from_u128);
         let edges = [(author, transit), (transit, reader), (copy, reader)];
         let members = [author, transit, copy, reader].into();
@@ -481,12 +414,6 @@ mod tests {
         files
             .refuse_branch(1, attachment.id, author, transit, reader)
             .unwrap();
-        route(&mut files, &edges, &limits);
-        let waiting = &files.plans("room", reader)[0];
-        assert!(waiting.receiving);
-        assert_eq!(waiting.source_id, Some(author));
-        assert_eq!(waiting.upstream, None);
-        limits.overrides.insert(copy, 1);
         route(&mut files, &edges, &limits);
         assert_eq!(files.plans("room", reader)[0].upstream, Some(copy));
         for tree in files.byte_trees_mut() {

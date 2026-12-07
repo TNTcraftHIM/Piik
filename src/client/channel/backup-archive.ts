@@ -4,7 +4,7 @@ import { validBackupSequence, type BackupHistoryRow } from "../../../prototype/c
 import type { ChannelAttachment, ChannelCommand, RoomSettings, RoomSummary } from "./protocol";
 import type { FileEntry } from "@zip.js/zip.js";
 
-export interface RetainedBackupFile { messageSeq: number; attachment: ChannelAttachment }
+export interface RetainedBackupFile { authorId?: string; messageSeq: number; attachment: ChannelAttachment }
 export type RoomCopyInfo = Pick<RoomSettings, "name" | "icon" | "picture"> & { voiceBitrate: number; relayCapacity: number | null };
 export type BackupMetadata =
   | { kind: "domain"; version: 4; state: { id: string; name: string; icon: string; ownerId: string; hostedRooms: Record<string, { summary: RoomSummary; installation: string | null }> }; ownerKey: string }
@@ -100,8 +100,15 @@ async function readArchive(blob: Blob, visitor?: BackupVisitor, hosted?: HostedA
       const input = JSON.stringify(metadata);
       const importer = visitor.copyHistory ? new module.CopyHistoryImport(input) : new module.BackupHistoryImport(input);
       try {
-        await readRecords(entries.get(history)!, limit, line => visitor.row(JSON.parse(importer.accept(line)) as BackupHistoryRow));
+        // Obtain authorship from the same validated history the writer restores.
+        const authors = new Map<number, string | undefined>(metadata.retainedFiles.map(file => [file.messageSeq, undefined]));
+        await readRecords(entries.get(history)!, limit, line => {
+          const row = JSON.parse(importer.accept(line)) as BackupHistoryRow;
+          if (metadata.kind === "room" && "attachments" in row && authors.has(row.seq)) authors.set(row.seq, row.userId);
+          return visitor.row(row);
+        });
         importer.finish();
+        for (const entry of metadata.retainedFiles) entry.authorId = authors.get(entry.messageSeq);
       } finally { importer.free(); }
       for (const [hash, retained] of files) {
         const descriptor = retained.attachment;

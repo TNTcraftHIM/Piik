@@ -365,7 +365,7 @@ impl GeneratedBytes {
 }
 
 #[test]
-fn file_only_app_helpers_follow_receive_intent_and_verified_holders() {
+fn file_only_app_helpers_relay_the_uploaders_original_after_reconnect() {
     let mut peers = FourPeers::new();
     peers.bind_helpers();
     peers.settle();
@@ -405,13 +405,13 @@ fn file_only_app_helpers_follow_receive_intent_and_verified_holders() {
     delivery.run(false);
     assert!(delivery.complete.contains(&peers.sessions[3]));
     assert_eq!(delivery.sinks[&peers.sessions[3]], delivery.bytes);
-    delivery.sources.insert(peers.sessions[3]);
-    peers.offer(3, &key, &attachment, true);
-    peers.receive(3, &key, false);
-    peers.no_file_demand();
 
     let departed = peers.sessions[0];
     command(&mut peers.net, peers.sockets[0], json!({"type":"leave"}));
+    peers.settle();
+    let waiting = &peers.net.state(peers.sockets[3]).files[0];
+    assert!(waiting.receiving && waiting.source_id.is_none() && waiting.upstream.is_none());
+    for helper in [1, 2] { assert!(peers.net.state(peers.sockets[helper]).files.is_empty()); }
     delivery.sources.remove(&departed);
     delivery.engines.remove(&departed);
     peers.sockets[0] = Uuid::new_v4();
@@ -422,13 +422,15 @@ fn file_only_app_helpers_follow_receive_intent_and_verified_holders() {
         peers.sockets[0],
         json!({"type":"set_helper","helperSessionId":peers.sessions[1]}),
     );
-    peers.receive(0, &key, true);
-    peers.assert_path(&key, &[3, 2, 1, 0]);
+    delivery.sources.insert(rejoined);
+    peers.offer(0, &key, &attachment, true);
+    peers.receive(3, &key, true);
+    peers.assert_path(&key, &[0, 1, 2, 3]);
     delivery.project(&peers);
-    delivery.start(rejoined, &key);
+    delivery.start(peers.sessions[3], &key);
     delivery.run(false);
-    assert!(delivery.complete.contains(&rejoined));
-    assert_eq!(delivery.sinks[&rejoined], delivery.bytes);
-    peers.receive(0, &key, false);
+    assert!(delivery.complete.contains(&peers.sessions[3]));
+    assert_eq!(delivery.sinks[&peers.sessions[3]], delivery.bytes);
+    peers.receive(3, &key, false);
     peers.no_file_demand();
 }

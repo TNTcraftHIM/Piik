@@ -28,23 +28,34 @@ or cached copies to others. The uploader remains the source. Local downloaded
 copies remain usable by their holder; live forwarding of the uploader's bytes
 is a separate responsibility and remains supported.
 
-This replaces the earlier complete-copy supplier policy. Implementation is
-underway at room source admission and Browser announcements, including
+This replaces the earlier complete-copy supplier policy. Implemented at room
+source admission, route projection and Browser announcements, including
 reconnection and linked App/Browser identity. Restored originals belonging to
 another author remain locally readable; restoration does not authorize their
-automatic redistribution. No Server original-storage facility is added.
+automatic redistribution. No Server original-storage facility or private-cache
+migration is added. Core/SQLite, Native composition and real Chrome/WASM/IndexedDB
+checks passed. Live relay and local reads remain covered.
 
 ## Native automatic encoding: still experimental
 
 The allocation experiment uses the active flow's existing grant rather than
 reserving its entire configured ceiling. Exact allocator and Driver controls
 pass; constrained playback and representation coverage remain outstanding.
-The Native load-return candidate now binds its existing pending intent to the
-actual Video, worker identity and settings revision. It still needs compilation
-and real switch acceptance, including an intervening manual edit. Neither
+The Native load-return candidate binds its existing pending intent to the actual
+Video, worker identity and settings revision. It still needs real decoded-playback
+comparison under the same workload, including an intervening manual edit. Neither
 experiment is integrated, and no second budget governor is accepted.
 
 Maintenance Android diagnostics now carry consent-stage events into the
-existing Browser report. Documentation is being aligned with Android 2.x's
-JSON export and desktop ZIP export. Final Android packaging and the reporting
+existing Browser report. Documentation now follows Android 2.x's JSON export
+and desktop ZIP export. Final Android packaging and the reporting
 device's retest remain outstanding; diagnostic coverage is not a field fix.
+
+## This week's internal beta
+
+The owner wants a larger private beta this week. We are preparing matching
+Windows, Linux and Android packages with one Web bundle. Existing valid checks
+are reused; package acceptance covers the changed main paths and actual public
+invitations. Native load/trial experiments and the public 3.0 cutover remain
+separate work. No additional speculative mechanisms or repeated full suites are
+part of this milestone.

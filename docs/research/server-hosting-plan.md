@@ -13,7 +13,7 @@ action. Public or private access is a separate room setting. The
 | Channel service | Channel identity and picture, member identities, room directory, signaling and peer coordination | The same channel service, plus the room host for every room |
 | Room authority | The creator's hosting process handles admission, room settings, messages and attachment descriptions | The Server runs the same room authority. The creator remains the room's manager |
 | Creator's device goes offline | The room goes offline when its hosting process stops. Its entry leaves the public lobby. Its own host can reopen its local data | The room stays available to permitted members while the Server runs |
-| Attachment originals | Participants provide the bytes during a live share. Recipients can save a local copy | The same participant file path |
+| Attachment originals | The sender provides the bytes. Recipients can save a local copy | The same sender-to-reader file path |
 
 An App starts a lightweight channel and follows the selected mode when joining
 another channel. For room $r$ at time $t$, let $W(r,t)$ be the set of valid
@@ -77,8 +77,12 @@ The original's MIME essence describes its format independently of preview
 support. A thumbnail is validated by its own raster format, attachment binding
 and the limits above; its availability does not imply that the device can preview the original.
 
-An original is obtained from an eligible live holder or an explicitly saved local copy. The sender announces the attachment to the room. A recipient can fetch it over peer edges or an authorized server relay's reliable file channel. The room creator's role alone assigns no relay traffic. Offering transit spends bandwidth, while durable originals remain with file holders or an external provider. The [routing proposal](./channel-forwarding-plan.md#server-transit-by-payload) owns which traffic the service admits.
-[Jami group file transfers](https://jami.net/swarm-file-transfers/)
+The recipient can fetch the sender’s original over peer edges or an authorized
+server relay’s reliable file channel. The room creator’s role alone assigns no
+relay traffic. Downloaded and cached copies are for local use. The
+[room-data model](./channel-storage-and-identity.md#file-sources-and-reachability)
+owns source eligibility. The [routing proposal](./channel-forwarding-plan.md#server-transit-by-payload)
+owns which traffic the service admits.
 
 A person can share a cloud-drive link today. A future bot or integration can copy an accessible original to WebDAV or S3-compatible storage on the operator's behalf and publish the resulting reference after the copy succeeds. The external service owns that copy's access, retention and space. A pasted link works as an ordinary chat link. Native adapters and a plugin framework are separate product work.
 
@@ -86,10 +90,10 @@ A person can share a cloud-drive link today. A future bot or integration can cop
 
 | Evidence available to this reader | Action |
 | --- | --- |
-| A Windows App download completed on this device | Offer **Reveal in folder**. On confirmation, the App selects the saved file in Explorer. If the saved copy is missing, offer **Download** again |
+| A Windows App download completed on this device | Offer **Reveal in folder**. On confirmation, the App selects the saved file in Explorer. If the saved copy is missing, clear that saved-file action and allow another download when file bytes are available |
 | A Browser accepted a download request | Direct the recipient to browser downloads for its progress and save location |
-| An authorized live holder can supply the original | Download or download again. A verified local copy may help other readers during the live share |
-| The room currently has no readable source for a download | Show that the original is temporarily unavailable. Keep the filename and thumbnail visible and allow a retry when a holder returns |
+| The sender can supply the original, or Piik can read a verified local copy | Download or view the original on this device |
+| No original can be fetched or read locally | Show that the original is temporarily unavailable. Keep the filename and thumbnail visible and allow a retry when the sender’s original becomes available |
 | A member published a separate external link | Open the link under its provider's access rules |
 
 The Windows App records the path and file identity of a completed download.
@@ -97,9 +101,9 @@ Opening its location checks that the path still contains the saved file.
 The attachment card stores an opaque reference scoped to the receiver's site,
 identity, room and attachment. Clearing the room cache preserves the card's reference to the saved download.
 Deleting the message removes that reference. The recipient keeps their saved file.
-A sender going offline removes its offer. Another admitted holder can still
-serve the same original. A future **Expired** status would require the room
-writer to record that the share ended.
+A sender going offline removes its offer. A readable local copy remains usable
+on that device. A future **Expired** status would require the room writer to
+record that the share ended.
 
 ## Room maintenance
 
@@ -144,6 +148,7 @@ file originals from this device** is enabled by default. The export packages
 matching originals the exporting device can read from local sources or cache.
 The file inventory counts message attachments with an included original. Two
 messages can reference the same original, which the ZIP stores once by digest.
-Other attachments are identified by their descriptors in message history. On restore, a readable
-original can become a live source again. Channel backups contain channel data
-and permitted room summaries.
+Other attachments are identified by their descriptors in message history.
+Restored files are readable locally. A restored original can be offered under the
+same [sender rule](./channel-storage-and-identity.md#file-sources-and-reachability).
+Channel backups contain channel data and permitted room summaries.

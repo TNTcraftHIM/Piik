@@ -12,8 +12,8 @@ The channel binds a room ID to its creator, who manages the room. The room write
 | Room name, icon, access and grants | Room runtime's durable data. The domain directory holds only its authorized summary. |
 | Identity images | Small retained metadata at their domain or room owner; independent of the uploader's live session. The directory carries the authorized room summary. |
 | Messages, attachment descriptions and bounded image renditions | The room writer saves confirmed history. Readers keep bounded windows in page memory. |
-| New attachment originals | The sender and recipients that retain complete copies. The site operator does not automatically receive or store them. |
-| Presence, available file holders and active activities | Current authenticated sessions. Rebuild these facts when participants reconnect; a saved record does not prove present availability. |
+| Attachment originals | The sender keeps the source. Recipients may retain copies for local use. The site operator does not automatically receive or store them. |
+| Presence, available file sources and active activities | Current authenticated sessions. Rebuild these facts when participants reconnect; a saved record does not prove present availability. |
 | Live sessions, voice, pictures and route plans | Their active runtimes. Reconnection reconciles existing work; a runtime restart establishes new sessions and activities. Saved data does not restore a call. |
 | Drafts and display preferences | The local client, separate from domain/room authority. |
 
@@ -144,7 +144,7 @@ can have a caption. Store descriptions inside the confirmed message, rather
 than creating an upload/pending/commit lifecycle for metadata. The room writer
 saves the message transactionally and restores it on ordinary restart.
 Serving availability is derived from current
-readable copies, not a permanent `available` flag on the saved message.
+sender offers. The saved message carries no availability flag.
 
 All sixteen reactions count accepted actions, including repeated actions by the
 same person. The room writer confirms each action once and emits its live effect
@@ -255,18 +255,17 @@ from transaction durability and participant attachment retention.
 Attachment records and bounded thumbnails are distributed with chat through the domain WebSocket; other file
 bytes and pull control use the existing room peer network. A readable description
 does not prove that its bytes are currently reachable. The sender prepares a readable source before submitting the description.
-A complete, verified copy can become another source while its holder remains
-admitted and able to read it. The room runtime keeps this source index in live
-state; holders announce their actual copies again after reconnecting. The original
-sender has no permanent priority over other usable copies.
+The room writer accepts original-file offers from the message’s authenticated
+sender. The sender can renew an offer after reconnecting while the original is
+still readable. A recipient’s downloaded or cached copy is available for local
+use only.
 
 ### File Identity And Untrusted Copies
 
-A holder announcement is a claim of availability, not evidence of correct bytes.
-The original sender supplies the content identity through its authenticated send;
-the room writer confirms it with the attachment record. The receiver authenticates
-that record through the shared room-control boundary, independently of the holder
-or intermediate relays. A provider cannot replace the expected size, digest or
+The sender’s offer indicates availability. Its authenticated message supplies
+the content identity, which the room writer confirms with the attachment record.
+The receiver authenticates that record through the shared room-control boundary,
+independently of the serving endpoint or intermediate relays. A provider cannot replace the expected size, digest or
 verification data. Changing file contents creates a new attachment, not an update
 to copies of the existing one.
 
@@ -282,14 +281,13 @@ transport units, not independently verified pieces. Splitting a large transfer
 into bounded messages does not require fetching different pieces from several
 providers. A relay may forward the stream before receiving the whole file;
 a receiving client keeps its copy temporary until its final size and digest match.
-Only then may it open or preview that copy, publish it as a complete source, or
-mark the download successful.
+Only then may it open or preview that copy or mark the download successful.
 No per-piece verification metadata is required for this model.
 
 ### Shared Delivery On Existing Room Paths
 
-For each active file, select paths from its authorized holder to the interested
-recipients over confirmed connections. The [network model](./channel-network-design.md#room-bootstrap-and-activity-paths)
+Select paths from the sender’s serving endpoint to interested recipients over
+confirmed connections. The [network model](./channel-network-design.md#room-bootstrap-and-activity-paths)
 owns route admission and repair; file work adds range demand and progress.
 
 One Core byte-delivery engine serves file and forwarded-media ranges under their
@@ -299,18 +297,15 @@ the physical control and bulk channels.
 
 1. Authorize message attachments against current room access and the retained
    message. A digest identifies bytes, not permission.
-2. Reuse an active distribution or a suitable complete cached source using known
-   room connectivity and capacity. Keep a working flow. Source changes are
-   explicit and admitted; an intermediate peer cannot silently substitute its
-   copy or expected digest. If the current source has no ready path to any remote
-   recipient, select an admitted complete copy that does over confirmed room edges. With no ready alternative, retain the source while ordinary route repair
-   continues; holder signaling alone does not establish file reachability.
+2. Reuse an active distribution from the sender using known room connectivity
+   and capacity. Keep a working flow. If its path fails, repair the path or wait
+   for a readable source from the sender. An offer alone does not establish file
+   reachability.
 3. Aggregate concurrent requests for the same attachment, range and authorized
    distribution. A shared upstream path carries one response, copied only at
    branches with demand. Keep recipients' progress separate from this shared work.
-4. Forward through bounded windows and buffers. A relay need not download or
-   retain the whole file to forward it; an interested recipient may retain its
-   completed copy and later become a source.
+4. Forward through bounded windows and buffers. Relays pass along bytes during
+   the transfer. Recipients may retain verified copies for their own use.
 5. Repair a broken edge through the room controller and reconcile the affected
    range requests. Cancel removes that recipient's demand; it does not retire
    delivery still needed by others. Release a shared flow after its last demand.
@@ -328,23 +323,20 @@ of each range over S-R; R forwards to the three branches. Independent downloads
 from S would send three copies over S-R. This is a topology example, not a measured
 speedup. When S itself has several required outgoing branches, its upload follows
 that fan-out; the sender uploads one copy per required branch.
-If all usable paths pass through S, changing file sources alone cannot remove
-that transit work.
 
 One-copy sharing applies to overlapping range demand while the data remains in
 flight or cached. A late recipient may require another read. Keep per-branch
-windows bounded: a slow recipient resumes from its retained offset or an available
-complete cache instead of forcing every other branch to wait or retain unlimited
-data. File traffic still consumes the real forwarding capacity of each endpoint.
+windows bounded so a slow recipient can resume from its retained offset without
+forcing other branches to wait or retain unlimited data. File traffic still consumes the real forwarding capacity of each endpoint.
 
 An admitted download keeps its written offset while its source or upstream
-changes. When an authorized replacement becomes reachable, it resumes from
+changes. When a route from the sender becomes reachable again, it resumes from
 that offset. Cancelling or withdrawing the receiving plan releases the
 temporary file. Final digest failure discards the temporary
 copy and reports failure; whole-file verification cannot identify a good prefix or
 the particular source/relay responsible for corruption. Retrying starts a new
-download, without a second automatic source-recovery policy. Do not promote bad content or ban a
-claimed holder solely from an end-to-end mismatch.
+download, without a second automatic source-recovery policy. An end-to-end
+mismatch alone cannot identify which endpoint to penalize.
 
 The [WebRTC DataChannel API](https://www.w3.org/TR/webrtc/#rtcdatachannel) supplies
 per-hop queue signals; each recipient's bounded pull limits its in-flight demand.
@@ -361,22 +353,21 @@ connection loss; persistent downloads across process restart are not required
 for the first transfer implementation.
 
 The [attachment card contract](./server-hosting-plan.md#what-an-attachment-card-promises)
-owns availability and local-copy actions when holders leave or return. Stopping
+owns availability and local-copy actions when the sender leaves or returns. Stopping
 the room runtime pauses remote operations and delivery. Removing access or
 withdrawing an attachment stops authorized delivery. These events do not erase
 recipients' existing local copies.
 
 An active reader can observe the original availability of the attachments in
-view. The room writer answers from its connected holders, returning one
+view. The room writer answers from current sender offers, returning one
 boolean per requested key. The advertised limit covers one history page at
 the maximum attachment count per message. Changing the room binding or
 leaving the read session retires its observation. A local original can be
 opened immediately.
 
-[Jami's file transfers](https://jami.net/swarm-file-transfers/) demonstrate the
-separation between a file announcement, on-demand download and retained peer
-copies. The selected distribution path supplies the carrier; it does not adopt Jami's
-discovery or replicated-history architecture.
+[Jami's file transfers](https://jami.net/swarm-file-transfers/) informed the
+separation between a file announcement, on-demand download and retained local
+copies.
 
 ### Torrent Comparison And Scope
 
@@ -388,39 +379,38 @@ Adopting a full swarm would add scheduling and discovery alongside Piik's room
 network. Exchanging incomplete copies would also benefit from verified piece
 identities; a whole-file hash only identifies corruption after assembly.
 
-This initial model borrows cooperative distribution, while using Piik's
-authorized graph and complete-copy cache index. Concurrent request aggregation has
+Piik shares overlapping requests over its authorized room graph. Concurrent request aggregation has
 a separate published precedent in [CCNx section 2.4.2](https://www.rfc-editor.org/rfc/rfc8569.html#section-2.4.2);
 this is an experimental protocol reference, not a proposed Piik dependency.
 
 Publish attachment metadata to the room, but request large file bodies only for
 interested consumers and necessary relays. Proactively filling every participant's
 cache would spend bandwidth and storage even when nobody wants the file. Keep
-whole-room push and a torrent-style multi-source piece scheduler out of the initial
-recommendation; discuss them only if shared range delivery leaves a concrete gap.
+whole-room push and a torrent-style multi-source piece scheduler out of this model.
 
 ### Retained Files And Images
 
-A retained file survives a session. Offering it again requires an admitted holder that can still read it. Restoring a descriptor alone cannot establish availability.
+A retained file can survive a session. The sender can offer a retained original
+again while admitted to the room and able to read it.
 
 The Browser participant retains confirmed sent files and verified completed
 downloads in one IndexedDB store, scoped to its domain and user identity. File
 bytes and their confirmed descriptions commit together. The cache retains at
-most 256 files and 256 MiB, reclaiming oldest entries first. Reopening offers
-readable copies only in rooms the participant can still access; reclamation
-withdraws cache-only source announcements and leaves history intact. An active
+most 256 files and 256 MiB, reclaiming oldest entries first. Reopening can make both kinds of copy
+available to the local reader. Reclamation withdraws offers that depended on
+reclaimed sender files and leaves history intact. An active
 sender adopts its committed readable copy, so moving the originally selected
 file does not break that source. Cache eviction does not retire the copy already
 held by that active page. Explicitly saved user files remain outside cache cleanup.
 
 OPFS holds temporary streamed downloads. A retained IndexedDB copy must be
-independently readable before its temporary source is removed. A linked App or
-Server owns room policy and history and can forward file ranges; hosting a room
-does not make it a permanent holder of every participant's files.
+independently readable before its temporary file is removed. A linked App or
+Server can own room policy and history and relay file ranges. Hosting a room
+confers no authority to offer participants’ originals.
 
 Saving a browser download into the system's Downloads directory does not give
-the page automatic future read access. It can offer a source only through a
-currently readable selection, retained copy or granted handle. Browser-managed
+the page automatic future read access. A sender needs a readable selection,
+retained original or granted handle to offer the file. Browser-managed
 storage follows [origin, quota and persistence rules](https://storage.spec.whatwg.org/).
 A session-only source must not be presented as a retained copy.
 
@@ -428,8 +418,8 @@ The [attachment contract](./server-hosting-plan.md#sending-and-storing-an-attach
 owns thumbnail persistence and limits. The sender encodes a still frame for PNG,
 JPEG, WebP and GIF input, trying smaller dimensions when necessary. Images that
 cannot produce a distinct thumbnail keep their ordinary attachment card. Opening
-or downloading the original uses the local or live holder's verified file,
-including animation.
+or downloading the original uses a verified local copy or bytes delivered from
+the sender, including animation.
 
 Conversation operations use a 30-second confirmation deadline, covering upload
 and the room host's response within the bounded image format. Control operations

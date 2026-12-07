@@ -30,7 +30,7 @@ A message can contain up to 2,000 characters. Code is displayed as text; HTML in
 
 To download a file, select **Download** on its card. For an image, select the thumbnail to enlarge it, **View original** to open the full-size image or animation, or **Download original** to save it. After a download in a supported desktop App, **Reveal in folder** opens its location.
 
-**Note:** An original file needs someone who can provide it. If it isn't available, ask the sender to come online or send it again. An existing thumbnail can still be opened. See [An attachment will not open or download](./troubleshooting.md#if-an-attachment-wont-open-or-download).
+**Note:** To fetch the original, the sender needs to be online with the file available. You can still open an existing thumbnail or use your saved copy on this device. If you need the original, ask the sender to come online or send it again. See [An attachment will not open or download](./troubleshooting.md#if-an-attachment-wont-open-or-download).
 
 To interact with a person on the couch, select them and choose an expression or prop. These effects appear live; they aren't added to the chat history.
 

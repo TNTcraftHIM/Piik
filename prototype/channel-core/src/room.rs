@@ -496,7 +496,6 @@ impl RoomRuntime {
             fallback: self.selected_service().map(|service| service.session_id),
             shared: Default::default(),
             source_direct_limit: None,
-            source_contributes: false,
             default: self.policy.relay_capacity.map(|n| n as usize),
             overrides: self.activity.iter().filter_map(|(&session, activity)| {
                 if endpoints.get(&session).is_some_and(|endpoint| endpoint.linked_forwarding_limit.is_some()) {
@@ -1575,7 +1574,7 @@ impl RoomRuntime {
         let unavailable = &self.failed_data_pairs | &self.disconnected_pairs;
         self.files
             .route(endpoints, &byte_neighbors, &byte_relays, &byte_limits, &self.helpers);
-        self.files.collect_frontiers(endpoints, &byte_neighbors, &byte_relays, &byte_limits, &self.helpers, &unavailable, &mut self.delivery_frontiers);
+        self.files.collect_frontiers(&byte_neighbors, &byte_relays, &byte_limits, &self.helpers, &unavailable, &mut self.delivery_frontiers);
         let mut waiting_bytes = self.files.waiting();
         for (id, watch) in &mut self.watch_activities {
             let receivers: BTreeSet<_> = Self::watch_receivers(&self.activity, *id).collect();
@@ -1932,8 +1931,8 @@ mod tests {
             media_type: "application/octet-stream".into(),
             sha256: crate::attachment::sha256_hex(b"abc"),
         };
-        room.files.install(id(4), 1, owner.user_id, file.clone(), true).unwrap();
-        room.files.install(id(3), 1, owner.user_id, file, false).unwrap();
+        room.files.install(id(4), 1, endpoints[&id(4)].member.user_id, file.clone(), true).unwrap();
+        room.files.install(id(3), 1, endpoints[&id(4)].member.user_id, file, false).unwrap();
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
         assert_eq!(room.files.plans("watch", id(3))[0].upstream, Some(id(1)));
         assert!(room.room_data_state(id(3), id(1), false));
@@ -2528,11 +2527,11 @@ mod tests {
     }
 
     #[test]
-    fn file_observation_and_delivery_follow_copy_forwarding_permission() {
+    fn file_observation_and_delivery_follow_the_uploaders_offer() {
         let id = Uuid::from_u128;
         let (fixture, endpoints) = screen_room();
         let mut room = RoomRuntime::new(fixture.policy);
-        let (reader, copy, author) = (id(1), id(2), id(3));
+        let (reader, author) = (id(1), id(3));
         room.set_writer(reader, crate::wire::HostingMode::Lightweight);
         let file = crate::AttachmentDescriptor {
             id: id(30),
@@ -2544,15 +2543,13 @@ mod tests {
         let member = endpoints[&reader].member;
         room.browse(member, reader, true).unwrap();
         room.observe_files(member, reader, id(31), vec![(1, file.id)]).unwrap();
-        room.finish_file(copy, 1, author, file.clone(), true, true).unwrap();
+        room.finish_file(author, 1, author, file.clone(), true, true).unwrap();
         room.finish_file(reader, 1, author, file.clone(), false, true).unwrap();
         let pairs = confirmed_pairs(&[(1, 2), (1, 3)]);
-        for (step, limit, expected_source) in [(1, 0, None), (2, 1, Some(copy)), (3, 0, Some(author))] {
-            room.set_relay_capacity(endpoints[&copy].member, copy, Some(limit)).unwrap();
-            if step == 3 {
-                room.set_relay_capacity(endpoints[&author].member, author, Some(0)).unwrap();
-                room.finish_file(author, 1, author, file.clone(), true, true).unwrap();
-            }
+        for step in 1..=2 {
+            room.set_relay_capacity(endpoints[&author].member, author, Some(0)).unwrap();
+            if step == 2 { room.finish_file(author, 1, author, file.clone(), true, false).unwrap(); }
+            let expected_source = (step == 1).then_some(author);
             room.reconcile_with_pairs(&endpoints, step, &pairs);
             let view = room.projection(&endpoints, Uuid::nil()).snapshot(reader, true).unwrap();
             assert_eq!(view.files[0].upstream, expected_source);
@@ -3329,7 +3326,7 @@ mod tests {
                     Endpoint {
                         helper_session_id: None,
                         linked_forwarding_limit: None,
-                        member: Member { user_id: id(value) },
+                        member: Member { user_id: if value == 1 { id(3) } else { id(value) } },
                         can_use_peer_transport: true,
                         connected: true,
                     },
@@ -3677,7 +3674,7 @@ mod tests {
         for (limit, expected) in [(None, 2), (Some(3), 3)] {
             let mut budget = ForwardingBudget::new(true);
             let mut projected = raw.clone();
-            assert!(budget.apply(limit, service, &mut projected).is_empty());
+            assert!(budget.apply(limit, &mut projected).is_empty());
             assert_eq!(projected.pairs.iter().map(|p| p.outgoing.len()).sum::<usize>(), expected);
             assert_eq!(budget.pending_screen_copy().map(|p| p.flow_id), limit.is_none().then(|| id(33)));
         }
@@ -3729,7 +3726,7 @@ mod tests {
         let mut budget = ForwardingBudget::default();
         let apply = |budget: &mut ForwardingBudget, raw: &crate::wire::Snapshot| {
             let mut projected = raw.clone();
-            assert!(budget.apply(None, sender, &mut projected).is_empty());
+            assert!(budget.apply(None, &mut projected).is_empty());
             projected.pairs.iter().map(|p| p.outgoing.len()).sum::<usize>()
         };
         assert_eq!(apply(&mut budget, &raw), 2);
@@ -3789,7 +3786,7 @@ mod tests {
         room.reconcile_with_pairs(&endpoints, 1, &pairs);
         let mut budget = ForwardingBudget::default();
         let mut projected = snapshot(&room);
-        assert!(budget.apply(None, source, &mut projected).is_empty());
+        assert!(budget.apply(None, &mut projected).is_empty());
         let live: Vec<_> = projected.pairs.iter().flat_map(|pair| pair.outgoing.iter().map(|f| (pair.peer_id, f.id))).collect();
         assert_eq!(live.len(), 2);
         for &(viewer, flow) in &live {
@@ -3797,7 +3794,7 @@ mod tests {
         }
         let pending = budget.pending_screen_copy().unwrap();
         assert!(budget.resolve_screen_copy(pending, false));
-        let commands = budget.apply(None, source, &mut snapshot(&room));
+        let commands = budget.apply(None, &mut snapshot(&room));
         assert!(matches!(commands.as_slice(), [Command::FlowState { state: FlowState::CapacityUnavailable, .. }]));
         room.flow_state(pending.flow_id, pending.pair_id, source, FlowState::CapacityUnavailable, 2, &BTreeSet::new()).unwrap();
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
@@ -3807,17 +3804,17 @@ mod tests {
         assert_eq!(audience(&room).waiting_reason, Some(WaitingReason::Capacity));
         let deadline = room.next_route_deadline().unwrap();
         room.reconcile_with_pairs(&endpoints, deadline - 1, &pairs);
-        budget.apply(None, source, &mut snapshot(&room));
+        budget.apply(None, &mut snapshot(&room));
         assert!(budget.pending_screen_copy().is_none());
         room.reconcile_with_pairs(&endpoints, deadline, &pairs);
-        budget.apply(None, source, &mut snapshot(&room));
+        budget.apply(None, &mut snapshot(&room));
         let retry = budget.pending_screen_copy().unwrap();
         assert_eq!(retry.pair_id, pending.pair_id);
         assert_ne!(retry.flow_id, pending.flow_id);
         assert!(!budget.resolve_screen_copy(pending, true));
         assert!(budget.resolve_screen_copy(retry, true));
         let mut admitted = snapshot(&room);
-        assert!(budget.apply(None, source, &mut admitted).is_empty());
+        assert!(budget.apply(None, &mut admitted).is_empty());
         assert_eq!(admitted.pairs.iter().map(|pair| pair.outgoing.len()).sum::<usize>(), 3);
         for (peer, flow) in live {
             assert!(room.flows().any(|f| f.receiver == peer && f.id == flow && f.proof == Some(FlowState::Decoded)));
@@ -3847,19 +3844,19 @@ mod tests {
         room.reconcile_with_pairs(&endpoints, 1, &confirmed_pairs(&[(1, 3), (2, 3), (3, 4)]));
         let snapshot = |room: &RoomRuntime| sender_snapshot(room, &endpoints, source);
         let mut budget = ForwardingBudget::default();
-        assert!(budget.apply(None, source, &mut snapshot(&room)).is_empty());
+        assert!(budget.apply(None, &mut snapshot(&room)).is_empty());
         let pending = budget.pending_screen_copy().unwrap();
         room.set_paused(source, publication, true).unwrap();
         // The check in flight finds nothing sent. Its answer is no reading of capacity.
         assert!(budget.resolve_screen_copy(pending, false));
-        assert!(budget.apply(None, source, &mut snapshot(&room)).is_empty());
+        assert!(budget.apply(None, &mut snapshot(&room)).is_empty());
         assert!(budget.pending_screen_copy().is_none());
         room.set_paused(source, publication, false).unwrap();
-        assert!(budget.apply(None, source, &mut snapshot(&room)).is_empty());
+        assert!(budget.apply(None, &mut snapshot(&room)).is_empty());
         assert_eq!(budget.pending_screen_copy(), Some(pending));
         assert!(budget.resolve_screen_copy(pending, true));
         let mut admitted = snapshot(&room);
-        assert!(budget.apply(None, source, &mut admitted).is_empty());
+        assert!(budget.apply(None, &mut admitted).is_empty());
         assert_eq!(admitted.pairs.iter().map(|pair| pair.outgoing.len()).sum::<usize>(), 3);
     }
 

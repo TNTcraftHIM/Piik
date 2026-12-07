@@ -685,7 +685,7 @@ Text supports Markdown emphasis, lists, quotes, links, inline code and fenced co
 blocks with a copy action. Formatting preserves the saved message and confirmed
 mention identities; code remains literal and message HTML is not executed.
 Room history keeps a [bounded static thumbnail](../../docs/research/channel-storage-and-identity.md#retained-files-and-images).
-Original pictures and animations come from a local copy or an available file holder.
+Original pictures and animations come from a readable local copy or the sender’s file source.
 Read pages and drafts stay in memory; refreshing retrieves history from the host.
 There is no separate offline history database or peer history replication.
 

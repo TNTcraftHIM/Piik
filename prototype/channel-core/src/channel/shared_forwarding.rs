@@ -87,7 +87,7 @@ impl Groups {
                     owners.contains_key(endpoint) && (view.reads() || view.transit_endpoint.is_some())
                 }) {
                     let mut linked = LinkedOutputs::default();
-                    projection.collect_linked_outputs(endpoint, identity, &mut linked);
+                    projection.collect_linked_outputs(endpoint, &mut linked);
                     let owner = owners[&endpoint];
                     let limit = groups[&owner].limit;
                     let entries = requested.entry(endpoint).or_default();
@@ -119,9 +119,8 @@ impl Groups {
                         }
                     }
                     if limit.is_none() { continue; }
-                    let user = identity.sessions[&endpoint].user_id;
                     for (room, target, downstream) in view.files.iter().filter_map(|plan| {
-                        Some((&plan.room_id, file_contribution(plan, user)?, &plan.downstream))
+                        Some((&plan.room_id, file_contribution(plan)?, &plan.downstream))
                     }).chain(view.watch_bytes.iter().filter_map(|plan| {
                         Some((&plan.room_id, watch_contribution(plan)?, &plan.downstream))
                     })) {
