@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>codec cost: receiver</title>
+<body style="margin:0;background:#000">
+<video id="view" autoplay muted playsinline style="width:100%"></video>
+<script>
+"use strict";
+// Evidence harness, not part of the product: the viewer's side, in a process of its own.
+const PARENT = "http://127.0.0.1:8799";
+let pc, described;
+const capturing = navigator.mediaDevices.getUserMedia({ video: { width: 160, height: 120, frameRate: 5 } }).catch(() => null);
+function loopback(candidate) {
+  const parts = candidate.candidate.split(" ");
+  if (parts[2] !== "udp" || parts[7] !== "host") return null;
+  // A loopback candidate passes as it is, a name stands for the any-address socket and is reached on
+  // loopback, and an interface's own address is dropped.
+  if (!parts[4].startsWith("127.")) {
+    if (!parts[4].endsWith(".local")) return null;
+    parts[4] = "127.0.0.1";
+  }
+  return { candidate: parts.join(" "), sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex };
+}
+addEventListener("message", async event => {
+  if (event.origin !== PARENT) return;
+  const message = event.data;
+  const reply = value => parent.postMessage({ reply: message.id, value }, PARENT);
+  if (message.type === "offer") {
+    const connection = pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: "max-bundle" });
+    let describedResolve; described = new Promise(resolve => { describedResolve = resolve; });
+    connection.onicecandidate = e => {
+      const candidate = e.candidate && e.candidate.candidate && loopback(e.candidate);
+      if (candidate) parent.postMessage({ type: "candidate", candidate }, PARENT);
+    };
+    connection.ontrack = e => { document.getElementById("view").srcObject = new MediaStream([e.track]); };
+    await connection.setRemoteDescription(message.value); describedResolve();
+    await connection.setLocalDescription();
+    reply({ type: connection.localDescription.type, sdp: connection.localDescription.sdp });
+  } else if (message.type === "reoffer") {
+    // The same pair takes another sender: a candidate picture beside the first.
+    await pc.setRemoteDescription(message.value);
+    await pc.setLocalDescription();
+    reply({ type: pc.localDescription.type, sdp: pc.localDescription.sdp });
+  } else if (message.type === "candidate") {
+    const target = pc; described?.then(() => target?.addIceCandidate(message.candidate)).catch(() => {});
+  } else if (message.type === "stats") {
+    let inbound = null;
+    if (pc) (await pc.getStats()).forEach(row => { if (row.type === "inbound-rtp" && row.kind === "video") inbound = { ...row }; });
+    reply(inbound);
+  } else if (message.type === "close") {
+    pc?.close(); pc = undefined; document.getElementById("view").srcObject = null; reply(true);
+  } else if (message.type === "spin") {
+    const end = performance.now() + message.value; while (performance.now() < end); reply(true);
+  }
+});
+capturing.then(() => parent.postMessage({ type: "ready" }, PARENT));
+</script>

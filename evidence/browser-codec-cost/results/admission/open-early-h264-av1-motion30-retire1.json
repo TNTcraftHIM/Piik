@@ -1,0 +1,240 @@
+{
+ "floor": "h264",
+ "candidate": "av1",
+ "workload": "motion",
+ "fps": 30,
+ "maxBitrate": 5000000,
+ "hint": "motion",
+ "ramp": 0,
+ "settle": 0,
+ "before": 1,
+ "after": 6,
+ "retire": 1,
+ "added": 1.02,
+ "retired": 2.03,
+ "cap": 5000000,
+ "rows": [
+  {
+   "t": 0,
+   "floor": {
+    "target": 4167,
+    "sent": null,
+    "fps": null,
+    "height": 1080,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 5858,
+   "pairChanges": 1
+  },
+  {
+   "t": 0.51,
+   "floor": {
+    "target": 4167,
+    "sent": 6573,
+    "fps": 2,
+    "height": 1080,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 6109,
+   "pairChanges": 1
+  },
+  {
+   "t": 1.02,
+   "candidate": {
+    "target": 0,
+    "sent": null,
+    "fps": null,
+    "reason": "none"
+   },
+   "floor": {
+    "target": 2527,
+    "sent": 6793,
+    "fps": 0,
+    "height": 1080,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 6334,
+   "pairChanges": 1
+  },
+  {
+   "t": 1.52,
+   "candidate": {
+    "target": 2584,
+    "sent": 2988,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "floor": {
+    "target": 2621,
+    "sent": 3648,
+    "fps": 6,
+    "height": 1080,
+    "reason": "bandwidth",
+    "encoder": "D3D12VideoEncodeAccelerator"
+   },
+   "available": 6583,
+   "pairChanges": 1
+  },
+  {
+   "t": 2.03,
+   "candidate": {
+    "target": 2686,
+    "sent": null,
+    "fps": null,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": null,
+   "pairChanges": 0
+  },
+  {
+   "t": 2.53,
+   "candidate": {
+    "target": 4167,
+    "sent": 4576,
+    "fps": 30,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": 6974,
+   "pairChanges": 1
+  },
+  {
+   "t": 3.03,
+   "candidate": {
+    "target": 4167,
+    "sent": 4073,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": 7317,
+   "pairChanges": 1
+  },
+  {
+   "t": 3.53,
+   "candidate": {
+    "target": 5000,
+    "sent": 4736,
+    "fps": 30,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": 7317,
+   "pairChanges": 1
+  },
+  {
+   "t": 4.04,
+   "candidate": {
+    "target": 5000,
+    "sent": 4564,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": 7354,
+   "pairChanges": 1
+  },
+  {
+   "t": 4.54,
+   "candidate": {
+    "target": 5000,
+    "sent": 4398,
+    "fps": 26,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": 7389,
+   "pairChanges": 1
+  },
+  {
+   "t": 5.04,
+   "candidate": {
+    "target": 5000,
+    "sent": 4839,
+    "fps": 30,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": 7460,
+   "pairChanges": 1
+  },
+  {
+   "t": 5.54,
+   "candidate": {
+    "target": 5000,
+    "sent": 5070,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": 7606,
+   "pairChanges": 1
+  },
+  {
+   "t": 6.04,
+   "candidate": {
+    "target": 5000,
+    "sent": 4996,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": 7903,
+   "pairChanges": 1
+  },
+  {
+   "t": 6.55,
+   "candidate": {
+    "target": 5000,
+    "sent": 4557,
+    "fps": 26,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": 7996,
+   "pairChanges": 1
+  },
+  {
+   "t": 7.05,
+   "candidate": {
+    "target": 5000,
+    "sent": 5240,
+    "fps": 30,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": 7996,
+   "pairChanges": 1
+  },
+  {
+   "t": 7.55,
+   "candidate": {
+    "target": 5000,
+    "sent": 5185,
+    "fps": 28,
+    "height": 1080,
+    "reason": "none",
+    "encoder": "libaom"
+   },
+   "available": 8151,
+   "pairChanges": 1
+  }
+ ]
+}

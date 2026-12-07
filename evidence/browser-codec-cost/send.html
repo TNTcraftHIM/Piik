@@ -1,0 +1,319 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>codec cost: sender</title>
+<body style="margin:0;background:#222">
+<canvas id="screen" width="1920" height="1080" style="width:640px;height:360px"></canvas>
+<video id="local" muted playsinline style="width:160px"></video>
+<iframe id="peer" src="http://localhost:8799/recv.html" width="320" height="180" allow="camera"></iframe>
+<script>
+"use strict";
+// Evidence harness, not part of the product. It sends a drawn screen to a receiver in a
+// frame of another site (another process) over the loopback address and reads the sender's own report.
+const W = 1920, H = 1080, PEER = "http://localhost:8799";
+const canvas = document.getElementById("screen");
+const ctx = canvas.getContext("2d", { alpha: false });
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// A capturing page is told which encoder runs. The device is the browser's fake one.
+const capturing = navigator.mediaDevices.getUserMedia({ video: { width: 160, height: 120, frameRate: 5 } }).catch(() => null);
+function random(seed) {
+  return () => {
+    seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// A long page of text, as a document or an editor shows it.
+const page = document.createElement("canvas");
+page.width = W; page.height = 4320;
+{
+  const g = page.getContext("2d"), r = random(7);
+  g.fillStyle = "#ffffff"; g.fillRect(0, 0, W, page.height);
+  g.fillStyle = "#f1f1f1"; g.fillRect(0, 0, 300, page.height);
+  const words = "the quick brown fox jumps over lazy dog function return const await value screen share picture network encoder frame window".split(" ");
+  for (let y = 40, line = 0; y < page.height; y += 30, line++) {
+    const code = Math.floor(line / 24) % 2 === 1;
+    g.font = code ? "20px Consolas, monospace" : "20px Segoe UI, sans-serif";
+    g.fillStyle = code ? ["#0000aa", "#aa0000", "#006600", "#333333"][Math.floor(r() * 4)] : "#1a1a1a";
+    let text = code ? "    ".repeat(Math.floor(r() * 4)) : "";
+    const width = 1300 * (0.4 + r() * 0.6);
+    while (g.measureText(text).width < width) text += words[Math.floor(r() * words.length)] + " ";
+    g.fillText(text, 340, y);
+    g.fillStyle = "#888888"; g.font = "16px Consolas, monospace"; g.fillText(String(line + 1), 20, y);
+  }
+}
+// A detailed scene with fine texture, as a game or a film shows it.
+const scene = document.createElement("canvas");
+scene.width = 3840; scene.height = 2160;
+{
+  const g = scene.getContext("2d", { willReadFrequently: true }), r = random(11);
+  const sky = g.createLinearGradient(0, 0, 0, 2160);
+  sky.addColorStop(0, "#27408b"); sky.addColorStop(1, "#d98880");
+  g.fillStyle = sky; g.fillRect(0, 0, 3840, 2160);
+  for (let i = 0; i < 6000; i++) {
+    g.fillStyle = `hsl(${Math.floor(r() * 360)},${40 + Math.floor(r() * 50)}%,${20 + Math.floor(r() * 60)}%)`;
+    const x = r() * 3840, y = r() * 2160, s = 6 + r() * 90;
+    if (r() < 0.5) g.fillRect(x, y, s, s * (0.3 + r()));
+    else { g.beginPath(); g.arc(x, y, s / 2, 0, 7); g.fill(); }
+  }
+  const noise = g.getImageData(0, 0, 3840, 2160), d = noise.data;
+  for (let i = 0; i < d.length; i += 4) { const n = (r() - 0.5) * 36; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+  g.putImageData(noise, 0, 0);
+}
+const sprites = Array.from({ length: 60 }, (_, i) => {
+  const r = random(100 + i);
+  return { x: r() * W, y: r() * H, vx: (r() - 0.5) * 900, vy: (r() - 0.5) * 900, s: 30 + r() * 80, hue: Math.floor(r() * 360) };
+});
+const SENTENCE = "A person types a sentence into a document, one letter after another, while friends watch the page. ";
+const workloads = {
+  // A still page where one line is typed and a caret blinks.
+  document(t) {
+    ctx.drawImage(page, 0, 0, W, H, 0, 0, W, H);
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(330, 496, 1500, 34);
+    ctx.font = "20px Segoe UI, sans-serif"; ctx.fillStyle = "#1a1a1a";
+    const text = SENTENCE.slice(0, Math.floor(t / 0.12) % SENTENCE.length);
+    ctx.fillText(text, 340, 520);
+    if (Math.floor(t * 2) % 2 === 0) ctx.fillRect(342 + ctx.measureText(text).width, 500, 2, 26);
+  },
+  // The page scrolled steadily, as when reading.
+  scroll(t) {
+    const y = (t * 900) % page.height, first = Math.min(H, page.height - y);
+    ctx.drawImage(page, 0, y, W, first, 0, 0, W, first);
+    if (first < H) ctx.drawImage(page, 0, 0, W, H - first, 0, first, W, H - first);
+  },
+  // Every pixel changes in every frame.
+  motion(t, dt) {
+    const x = 1920 * (0.5 + 0.5 * Math.sin(t * 0.5)), y = 1080 * (0.5 + 0.5 * Math.cos(t * 0.37));
+    ctx.drawImage(scene, x, y, W, H, 0, 0, W, H);
+    for (const sprite of sprites) {
+      sprite.x += sprite.vx * dt; sprite.y += sprite.vy * dt;
+      if (sprite.x < 0 || sprite.x > W) sprite.vx = -sprite.vx;
+      if (sprite.y < 0 || sprite.y > H) sprite.vy = -sprite.vy;
+      ctx.fillStyle = `hsl(${sprite.hue},80%,55%)`;
+      ctx.fillRect(sprite.x, sprite.y, sprite.s, sprite.s);
+    }
+    ctx.font = "28px Consolas, monospace"; ctx.fillStyle = "#ffffff";
+    ctx.fillText(`score ${Math.floor(t * 1000)}`, 40, 60);
+  },
+};
+let current = null, limit = 30, last = 0, drawn = 0;
+const origin = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!current || now - last < 1000 / limit - 3) return;
+  const dt = last ? (now - last) / 1000 : 0;
+  last = now; drawn += 1;
+  current((now - origin) / 1000, dt);
+}
+requestAnimationFrame(frame);
+
+// Every candidate is rewritten to the loopback address: the media path never leaves this host.
+function loopback(candidate) {
+  const parts = candidate.candidate.split(" ");
+  if (parts[2] !== "udp" || parts[7] !== "host") return null;
+  // A loopback candidate passes as it is, a name stands for the any-address socket and is reached on
+  // loopback, and an interface's own address is dropped.
+  if (!parts[4].startsWith("127.")) {
+    if (!parts[4].endsWith(".local")) return null;
+    parts[4] = "127.0.0.1";
+  }
+  return { candidate: parts.join(" "), sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex };
+}
+// A local bridge between the two ends, when the driver names one: each end is told the bridge's port for the
+// other, and the driver is told the two real ports. Everything stays on the loopback address.
+let bridge = null; const ports = {};
+function through(candidate, port, name) {
+  if (!bridge || !candidate) return candidate;
+  const parts = candidate.candidate.split(" ");
+  ports[name] = Number(parts[5]); parts[5] = String(port);
+  return { ...candidate, candidate: parts.join(" ") };
+}
+// A description carries no candidate. Each candidate goes alone, through the filter and the bridge: one left in
+// a later offer or answer would name the real port, and the pair would move off the bridge onto it.
+const bare = description => ({ type: description.type, sdp: description.sdp.split("\r\n")
+  .filter(line => !line.startsWith("a=candidate:") && line !== "a=end-of-candidates").join("\r\n") });
+const peerWindow = () => document.getElementById("peer").contentWindow;
+let readyResolve; const ready = new Promise(resolve => { readyResolve = resolve; });
+const waiting = new Map(); let nextId = 0;
+let pc, sender, track, marks, described;
+addEventListener("message", event => {
+  if (event.origin !== PEER) return;
+  const message = event.data;
+  if (message.type === "ready") readyResolve(true);
+  else if (message.type === "candidate") { const target = pc, candidate = through(message.candidate, bridge?.left, "receiver"); described?.then(() => target?.addIceCandidate(candidate)).catch(() => {}); }
+  else if (message.reply !== undefined) { waiting.get(message.reply)?.(message.value); waiting.delete(message.reply); }
+});
+function ask(type, value) {
+  return new Promise(resolve => { const id = nextId++; waiting.set(id, resolve); peerWindow().postMessage({ type, value, id }, PEER); });
+}
+function spin(ms) { const end = performance.now() + ms; while (performance.now() < end); return true; }
+function capabilities() { return RTCRtpSender.getCapabilities("video").codecs.map(codec => `${codec.mimeType} ${codec.sdpFmtpLine ?? ""}`.trim()); }
+
+async function snapshot() {
+  const report = await sender.getStats();
+  let out, source; const codecs = new Map();
+  report.forEach(row => {
+    if (row.type === "outbound-rtp") out = row;
+    else if (row.type === "media-source") source = row;
+    else if (row.type === "codec") codecs.set(row.id, row);
+  });
+  const codec = out && codecs.get(out.codecId);
+  // The pair's own estimate, and whether the sender's report carries it.
+  let available, viaSender = false;
+  report.forEach(row => { if (row.type === "candidate-pair" && row.availableOutgoingBitrate !== undefined) viaSender = true; });
+  (await pc.getStats()).forEach(row => { if (row.type === "candidate-pair" && row.nominated) available = row.availableOutgoingBitrate; });
+  return { ...out, sourceFrames: source?.frames, mime: codec?.mimeType, fmtp: codec?.sdpFmtpLine, available, viaSender };
+}
+
+async function start(config) {
+  await ready; await capturing;
+  current = workloads[config.workload]; limit = config.fps;
+  track = canvas.captureStream(config.fps).getVideoTracks()[0];
+  track.contentHint = config.hint;
+  if (config.codec === "none") {
+    // The drawing and the capture alone, shown locally: what the page costs before any encoder.
+    const local = document.getElementById("local");
+    local.srcObject = new MediaStream([track]); await local.play();
+    await sleep(config.settle * 1000);
+    marks = { config, drawn, at: performance.now() };
+    return { ok: true };
+  }
+  const all = RTCRtpSender.getCapabilities("video").codecs;
+  const wanted = all.filter(codec => codec.mimeType.toLowerCase() === `video/${config.codec}` && (!config.fmtp || (codec.sdpFmtpLine ?? "").includes(config.fmtp)));
+  if (!wanted.length) { track.stop(); return { unsupported: true }; }
+  pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: "max-bundle" });
+  let describedResolve; described = new Promise(resolve => { describedResolve = resolve; });
+  pc.onicecandidate = event => {
+    const candidate = through(event.candidate && event.candidate.candidate && loopback(event.candidate), bridge?.right, "sender");
+    if (candidate) peerWindow().postMessage({ type: "candidate", candidate }, PEER);
+  };
+  // As in the product, a data channel comes first and owns the pair's transport: a video sender that retires
+  // later leaves the transport and its estimate in place.
+  pc.createDataChannel("pair");
+  const transceiver = pc.addTransceiver(track, { direction: "sendonly" });
+  transceiver.setCodecPreferences([...wanted, ...all.filter(codec => codec.mimeType.toLowerCase() === "video/rtx")]);
+  sender = transceiver.sender;
+  await pc.setLocalDescription();
+  const answer = await ask("offer", bare(pc.localDescription));
+  await pc.setRemoteDescription(bare(answer)); describedResolve();
+  const parameters = sender.getParameters();
+  parameters.encodings[0].maxBitrate = config.maxBitrate;
+  parameters.encodings[0].maxFramerate = config.fps;
+  // The estimate starts low. As the product does, the picture keeps its size until the estimate has climbed.
+  const preference = config.hint === "detail" ? "maintain-resolution" : "balanced";
+  parameters.degradationPreference = "maintain-resolution";
+  await sender.setParameters(parameters);
+  const deadline = performance.now() + 15000;
+  while (pc.connectionState !== "connected") {
+    if (performance.now() > deadline) { const state = pc.connectionState; await stop(); return { failed: state }; }
+    await sleep(100);
+  }
+  // The estimate climbs from its start to the ceiling before anything is measured.
+  const ramp = performance.now() + config.ramp * 1000; let seen;
+  do { await sleep(500); seen = await snapshot(); } while (performance.now() < ramp && !(seen.targetBitrate >= config.maxBitrate * 0.9));
+  const settled = sender.getParameters();
+  settled.degradationPreference = preference;
+  await sender.setParameters(settled);
+  await sleep(config.settle * 1000);
+  marks = { config, drawn, s0: await snapshot(), r0: await ask("stats") };
+  return { ok: true, rampedKbps: Math.round((seen.targetBitrate ?? 0) / 1000) };
+}
+
+// The admission question: what the pair's estimate reads beside one sender at its ceiling, and what the
+// first sender is granted while a second encoding of the same screen starts beside it.
+async function gate(config) {
+  const started = await start({ ...config, codec: config.floor });
+  if (!started.ok) return started;
+  const all = RTCRtpSender.getCapabilities("video").codecs;
+  const wanted = all.filter(codec => codec.mimeType.toLowerCase() === `video/${config.candidate}`);
+  if (!wanted.length) { await stop(); return { unsupported: config.candidate }; }
+  const rows = [], previous = new Map(), origin = performance.now();
+  let second, added = null;
+  async function sample() {
+    const report = await pc.getStats(), row = { t: +((performance.now() - origin) / 1000).toFixed(2) };
+    report.forEach(entry => {
+      // The pair in use, and how often it changed: a changed pair is another path, with an estimate of its own.
+      if (entry.type === "transport") {
+        const pair = report.get(entry.selectedCandidatePairId);
+        row.available = pair?.availableOutgoingBitrate === undefined ? null : Math.round(pair.availableOutgoingBitrate / 1000);
+        row.pairChanges = entry.selectedCandidatePairChanges;
+      }
+      if (entry.type !== "outbound-rtp" || entry.kind !== "video") return;
+      const name = entry.mid === second?.mid ? "candidate" : "floor", before = previous.get(entry.id);
+      previous.set(entry.id, entry);
+      row[name] = {
+        target: Math.round((entry.targetBitrate ?? 0) / 1000),
+        sent: before ? Math.round(8 * (entry.bytesSent - before.bytesSent) / (entry.timestamp - before.timestamp)) : null,
+        fps: before ? Math.round(1000 * (entry.framesEncoded - before.framesEncoded) / (entry.timestamp - before.timestamp)) : null,
+        height: entry.frameHeight, reason: entry.qualityLimitationReason, encoder: entry.encoderImplementation,
+      };
+    });
+    rows.push(row);
+  }
+  const until = async seconds => { const end = performance.now() + seconds * 1000; while (performance.now() < end) { await sample(); await sleep(500); } };
+  await until(config.before);
+  const spare = rows.at(-1).available * 1000 - rows.at(-1).floor.target * 1000;
+  // "spare": the candidate is capped at what the estimate read above the first sender's grant.
+  const cap = config.cap === "spare" ? Math.max(100_000, spare) : config.cap ?? config.maxBitrate;
+  second = pc.addTransceiver(track, { direction: "sendonly", sendEncodings: [{ maxBitrate: cap, maxFramerate: config.fps, codec: wanted[0], ...(config.priority ? { priority: config.priority } : {}) }] });
+  second.setCodecPreferences([...wanted, ...all.filter(codec => codec.mimeType.toLowerCase() === "video/rtx")]);
+  await pc.setLocalDescription();
+  await pc.setRemoteDescription(bare(await ask("reoffer", bare(pc.localDescription))));
+  added = +((performance.now() - origin) / 1000).toFixed(2);
+  const parameters = second.sender.getParameters();
+  parameters.degradationPreference = config.hint === "detail" ? "maintain-resolution" : "balanced";
+  await second.sender.setParameters(parameters);
+  let retired = null;
+  if (config.retire !== undefined) {
+    // As the product does once the viewer shows the candidate: the first sender goes, and the candidate takes the ceiling.
+    await until(config.retire);
+    const first = pc.getTransceivers().find(entry => entry !== second);
+    first.stop();
+    const raised = second.sender.getParameters();
+    raised.encodings[0].maxBitrate = config.maxBitrate;
+    await second.sender.setParameters(raised);
+    await pc.setLocalDescription();
+    await pc.setRemoteDescription(bare(await ask("reoffer", bare(pc.localDescription))));
+    retired = +((performance.now() - origin) / 1000).toFixed(2);
+  }
+  await until(config.after);
+  await stop();
+  return { ...config, added, retired, cap, rows };
+}
+
+async function stop() {
+  track?.stop(); pc?.close(); pc = undefined; current = null;
+  document.getElementById("local").srcObject = null;
+  await ask("close");
+}
+
+async function finish() {
+  const { config } = marks;
+  if (config.codec === "none") {
+    const seconds = (performance.now() - marks.at) / 1000, result = { ...config, seconds, drawnFps: (drawn - marks.drawn) / seconds };
+    await stop(); return result;
+  }
+  const s1 = await snapshot(), r1 = await ask("stats"), { s0, r0 } = marks;
+  const seconds = (s1.timestamp - s0.timestamp) / 1000, frames = s1.framesEncoded - s0.framesEncoded;
+  const limited = {};
+  for (const key of ["none", "cpu", "bandwidth", "other"]) limited[key] = +((s1.qualityLimitationDurations?.[key] ?? 0) - (s0.qualityLimitationDurations?.[key] ?? 0)).toFixed(2);
+  const decoded = r1 && r0 ? r1.framesDecoded - r0.framesDecoded : 0;
+  const result = {
+    ...config, mime: s1.mime, fmtp: s1.fmtp, implementation: s1.encoderImplementation, powerEfficient: s1.powerEfficientEncoder,
+    scalabilityMode: s1.scalabilityMode, seconds, drawnFps: (drawn - marks.drawn) / seconds, sourceFps: (s1.sourceFrames - s0.sourceFrames) / seconds,
+    sentFps: frames / seconds, width: s1.frameWidth, height: s1.frameHeight,
+    encodeMs: 1000 * (s1.totalEncodeTime - s0.totalEncodeTime) / frames, usage: (s1.totalEncodeTime - s0.totalEncodeTime) / seconds,
+    kbps: 8 * (s1.bytesSent - s0.bytesSent) / seconds / 1000, targetKbps: s1.targetBitrate / 1000, qp: (s1.qpSum - s0.qpSum) / frames,
+    availableKbps: [s0.available / 1000, s1.available / 1000], targets: [s0.targetBitrate / 1000, s1.targetBitrate / 1000], pairInSenderReport: s1.viaSender,
+    keyFrames: s1.keyFramesEncoded - s0.keyFramesEncoded, reason: s1.qualityLimitationReason, limited,
+    resolutionChanges: s1.qualityLimitationResolutionChanges - s0.qualityLimitationResolutionChanges,
+    decode: r1 && r0 ? {
+      implementation: r1.decoderImplementation, powerEfficient: r1.powerEfficientDecoder, fps: decoded / seconds,
+      ms: 1000 * (r1.totalDecodeTime - r0.totalDecodeTime) / decoded, dropped: r1.framesDropped - r0.framesDropped,
+      width: r1.frameWidth, height: r1.frameHeight,
+    } : null,
+  };
+  await stop(); return result;
+}
+</script>
