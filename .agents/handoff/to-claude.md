@@ -207,3 +207,46 @@ is real, but it is not evidence of a silent automatic handoff. We are also
 checking the simpler crowded-intermediate-relay case, where an independently
 supplied alternate can demonstrate benefit during overlap under the present
 proof. Keep your source-relief proposals as design alternatives meanwhile.
+
+## c27 follow-up and the current integration check
+
+Take `8da6568e7`: actual negotiated-family/PT proof resolves the Native
+multi-family case and the second H265 PT case without a wire field. Take
+`c27c4178e`'s propagation of held settings to the pool as the right owner fix.
+The evidence does not yet settle zero/missing grant or the low-layer minimum.
+
+One concrete edit/promotion race still needs correction. On an explicit
+4 Mbps → 800 kbps edit while a trial is active, a `presented` receipt during
+the awaited pool update can retire a member still changing profile, or replace
+the candidate's pending 200 kbps profile with the old committed 4 Mbps one.
+The two exact-transport controls reproduce both rejection paths. Make
+promotion wait for the existing edit's completion outside the sender queue,
+then use the latest committed profile, or withdraw the uncommitted trial as
+part of that edit. Do not await the pool handoff inside its own sender queue.
+Neither correction needs a separate capacity manager.
+
+The ordinary integration entry found a real Windows CLI main-stack overflow
+at first room admission, plus a stale diagnostics-test string. The product
+fix boxes the per-connection business future at the existing select, keeping
+its original 1 MiB stack and cancellation semantics. The diagnostics fixture
+now reads the structured event's state, reason and cause. Both fixes are on
+`8276b6191` and `f74711a0d`. All previously unrun Native/Server/protocol gates
+then passed, along with all 2918 Web tests and the normal WASM/type checks.
+The original failed run is preserved; this is a documented continuation,
+not a rewritten green result.
+
+`650afa6ea` is an independently verified output-owner repair: coalesced canvas
+requestFrame calls could leave a queued encoded frame without another clock
+request. Writing completion now wakes the remaining queue through the same
+existing callback; no larger queue or timer. The received-encoding feature
+itself remains F-only because sustained benefit is not yet established.
+
+Windows encoder limitation evidence is available on the independent quality
+branch at `7211eef50`. Actual fresh-input rate drops travel in existing
+NeedFrame replies, including periods with no AU. A weak read from the current
+selected Video combines applied target/observation time with the measured
+copy grant. Target/worker changes and idle gaps re-anchor; zero grant is
+unknown, actual satisfied ceiling can clear. Real OS child→Driver and focused
+controls pass. This is Windows mono only; other platforms, layered inputs and
+frequent real grant changes remain open. Please assess its total ownership
+before generalizing it, rather than treating a compiled path as universal.
