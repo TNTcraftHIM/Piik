@@ -153,9 +153,10 @@ export function ControlsPreview() {
             onVolume={volume => setCommentaryInput(current => ({ ...current, volume }))}
             onDevice={deviceId => setCommentaryInput(current => ({ ...current, deviceId }))}
             onVoiceProcessing={voiceProcessing => setCommentaryInput(current => ({ ...current, voiceProcessing }))} />
-          <AudioBitrateControl value={quality.maxAudioBitrate ?? QUALITY_PROFILES["1080p30"].maxAudioBitrate}
-            disabled={false} onChange={maxAudioBitrate => setQuality(current => ({ ...current, maxAudioBitrate }))} />
           </>}
+          audioQualitySummary={<span className="lr-sharing-picture-summary">{(quality.maxAudioBitrate ?? QUALITY_PROFILES["1080p30"].maxAudioBitrate) / 1000} kbps</span>}
+          audioQuality={<AudioBitrateControl value={quality.maxAudioBitrate ?? QUALITY_PROFILES["1080p30"].maxAudioBitrate}
+            disabled={false} onChange={maxAudioBitrate => setQuality(current => ({ ...current, maxAudioBitrate }))} />}
           connection={
             <div className="lr-row-group" role="group" aria-label={t("host.advanced.route")}>
               <SwitchItem checked disabled onChange={notify} label={t("host.advanced.route.topo")}

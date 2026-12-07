@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "
 import { LanguageControl } from "../../components/living/LanguageControl";
 import { SegmentedChoice } from "../../components/living/primitives";
 import { PlaybackSettings } from "../../components/living/PlaybackSettings";
+import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { applyTheme, currentTheme, subscribeTheme } from "../../ui/theme";
 import { useCopy } from "../../ui/copy";
 import { useSurfaceDocument } from "../../ui/panel-window";
@@ -69,26 +70,29 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
       <ChannelSettingsTabs<PersonalSettingsSection> id={id} label={t("personal.settings")} tasks={tasks} selected={section} onSelect={select} />
       <div className="c3-settings-panels c3-personal-settings-panels">
         <div role="tabpanel" id={`${id}-interface`} aria-labelledby={`${id}-interface-tab`} hidden={section !== "interface"}>
-          {visited.has("interface") && <>
+          {visited.has("interface") && <div className="c3-personal-setting-list">
             <section className="c3-personal-setting-row"><h3>{t("mode.language")}</h3><LanguageControl /></section>
             <section className="c3-personal-setting-row"><h3>{t("personal.theme")}</h3>
               <SegmentedChoice label={t("personal.theme")} value={theme} onChange={applyTheme}
                 options={[{ value: "light", label: t("theme.light.short"), icon: "sun" }, { value: "dark", label: t("theme.dark.short"), icon: "moon" }]} />
             </section>
-            <section><h3>{t("personal.layout")}</h3><p>{t("personal.layoutHint")}</p>
+            <section className="c3-personal-setting-row"><div><h3>{t("personal.layout")}</h3><p>{t("personal.layoutHint")}</p></div>
               <SegmentedChoice label={t("personal.layout")} value={layout} onChange={onLayout}
                 options={[{ value: "full", label: t("channel.interfaceControl.full"), icon: "sidebar" }, { value: "minimal", label: t("channel.interfaceControl.minimal"), icon: "tv" }]} />
             </section>
-          </>}
+          </div>}
         </div>
         <div role="tabpanel" id={`${id}-audio`} aria-labelledby={`${id}-audio-tab`} hidden={section !== "audio"}>
           {visited.has("audio") && <div className="c3-audio-settings">
-            <section className="lr-audio-settings" aria-label={t("voice.output.device")}><PlaybackDeviceSelect /></section>
-            <ChannelFeedbackSounds channel={channel} />
+            <section className="lr-audio-settings">
+              <PlaybackDeviceSelect />
+              <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
+            </section>
             <div ref={microphone} className="c3-audio-settings c3-personal-voice">
               <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} run={run} />
               <ChannelSettingsError error={error} />
             </div>
+            <ChannelFeedbackSounds channel={channel} />
           </div>}
         </div>
         <div role="tabpanel" id={`${id}-playback`} aria-labelledby={`${id}-playback-tab`} hidden={section !== "playback"}>
@@ -96,7 +100,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
             <section>
               <PlaybackSettings buffering={{ target: channel.screenBufferTargetMs, status: channel.screenBufferStatus, onChange: channel.setScreenBufferTarget }} reconnect={null} />
             </section>
-            {channel.self && <section><h3>{t("channel.forwarding.title")}</h3>
+            {channel.self && <section>
               <ChannelForwardingSettingsForm channel={channel} />
             </section>}
           </>}

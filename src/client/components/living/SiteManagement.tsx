@@ -135,6 +135,12 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
   }
   // Device-operation failures belong to the caller's accessError.
   const accessAction = (work: Promise<void>) => { void work.catch(() => {}); };
+  const bookmarkForm = detail && siteDetails && selected === detail.origin && <form className="lr-site-form" onSubmit={event => { event.preventDefault(); void save(); }}>
+    <label><span>{t("client.bookmarks.name")}</span><span className="lr-input"><Glyph name="pencil" size={18} /><input autoComplete="off" maxLength={40} disabled={busy} value={detail.draft.name} onChange={event => setDetail({ ...detail, draft: { ...detail.draft, name: event.target.value } })} /></span></label>
+    <label><span>{t("client.connect.siteAddress")}</span><span className="lr-input"><Glyph name="globe" size={18} /><input inputMode="url" autoComplete="url" autoCapitalize="none" spellCheck={false} dir="ltr" required placeholder="https://friends.example" disabled={busy} value={detail.draft.origin} onChange={event => setDetail({ ...detail, draft: { ...detail.draft, origin: event.target.value } })} /></span></label>
+    <p aria-live="polite">{t(temporary ? "client.bookmarks.temporaryAddress" : "client.bookmarks.addressHint")}</p>
+    <div className="lr-site-form-actions">{detail.draft.id && <Btn icon="linkOff" quiet tone="danger" size="compact" title="client.bookmarks.remove" cap="client.bookmarks.remove" disabled={busy} busy={pending === "remove"} onClick={() => void save(true)} />}{canSaveBookmark && <Btn icon="check" type="submit" tone="primary" size="compact" title="client.bookmarks.save" cap="client.bookmarks.save" disabled={busy} busy={pending === "save"} />}</div>
+  </form>;
   return <section ref={panel} className="c3-settings-panels lr-site-management" aria-label={t("client.sites.title")} aria-busy={busy}>
     {detail || addressEntry ? <>
       <div className="lr-site-back"><BackButton onClick={back} disabled={busy} /></div>
@@ -145,14 +151,6 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
         <h4><Glyph name="link" size={18} /><span>{t("client.launch.publicAddress")}</span></h4>
         {automatic && temporaryAddress ? temporaryAddress : <p role="status">{t("client.launch.address.notHostedHere")}</p>}
       </section>}
-      {detail && siteDetails && selected === detail.origin && <form className="lr-site-section lr-site-form" onSubmit={event => { event.preventDefault(); void save(); }}>
-        <h4><Glyph name="star" size={18} /><span>{t("client.sites.bookmark")}</span></h4>
-        <label><span>{t("client.bookmarks.name")}</span><span className="lr-input"><Glyph name="pencil" size={18} /><input autoComplete="off" maxLength={40} disabled={busy} value={detail.draft.name} onChange={event => setDetail({ ...detail, draft: { ...detail.draft, name: event.target.value } })} /></span></label>
-        <label><span>{t("client.connect.siteAddress")}</span><span className="lr-input"><Glyph name="globe" size={18} /><input inputMode="url" autoComplete="url" autoCapitalize="none" spellCheck={false} dir="ltr" required placeholder="https://friends.example" disabled={busy} value={detail.draft.origin} onChange={event => setDetail({ ...detail, draft: { ...detail.draft, origin: event.target.value } })} /></span></label>
-        <p aria-live="polite">{t(temporary ? "client.bookmarks.temporaryAddress" : "client.bookmarks.addressHint")}</p>
-        {bookmarkError && <Pill icon="alert" tone="bad" comic="signal-failed" alert label={t(bookmarkError)} />}
-        <div className="lr-site-form-actions">{detail.draft.id && <Btn icon="linkOff" quiet tone="danger" size="compact" title="client.bookmarks.remove" cap="client.bookmarks.remove" disabled={busy} busy={pending === "remove"} onClick={() => void save(true)} />}{canSaveBookmark && <Btn icon="check" type="submit" tone="primary" size="compact" title="client.bookmarks.save" cap="client.bookmarks.save" disabled={busy} busy={pending === "save"} />}</div>
-      </form>}
       {siteDetails && selected && <section key={`access:${selected}`} className="lr-site-section">
         <h4><Glyph name="lock" size={18} /><span>{t("client.sites.appAccess")}</span></h4>
         <p>{t(automatic ? "client.sites.automaticHint" : "client.sites.appHint")}</p>
@@ -164,12 +162,16 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
             }} /> : <Btn icon="check" size="compact" title="client.sites.allow" cap="client.sites.allow"
             disabled={busy} onClick={() => accessAction(onApprove(selected))} />)}</div>
       </section>}
-      {siteDetails && selected && onResetWebsitePermissions &&
-        <WebsitePermissions key={selected} busy={busy} reset={() => onResetWebsitePermissions(selected)} />}
       {siteDetails && approved && selected && <section className="lr-site-section">
-        <h4><Glyph name="play" size={18} /><span>{t("client.sites.startup")}</span></h4>
         <label className="lr-client-approval-startup"><input type="checkbox" checked={opensOnStart(selected)} disabled={busy} onChange={() => accessAction(onStartup(selected, !opensOnStart(selected)))} /><Glyph name="play" size={18} /><span>{t("client.connect.openOnStart")}</span></label>
       </section>}
+      {bookmarkForm && (selected ? <details key={`bookmark:${selected}`} className="lr-site-section lr-client-access-options lr-site-bookmark">
+        <summary className="lr-btn is-quiet"><Glyph name="star" size={17} />{t(selectedBookmark ? "client.bookmarks.edit" : "client.bookmarks.add")}<Glyph name="chevron" size={15} /></summary>
+        {bookmarkForm}
+      </details> : bookmarkForm)}
+      {bookmarkForm && bookmarkError && <Pill icon="alert" tone="bad" comic="signal-failed" alert label={t(bookmarkError)} />}
+      {siteDetails && selected && onResetWebsitePermissions &&
+        <WebsitePermissions key={selected} busy={busy} reset={() => onResetWebsitePermissions(selected)} />}
     </> : <>
       <header className="lr-site-list-header"><p>{t("client.sites.hint")}</p><span data-site-add><Btn id={`${id}-add`} icon="plus" size="compact" title="client.bookmarks.add" cap="client.bookmarks.add" disabled={busy} onClick={() => edit()} /></span></header>
       {origins.length ? <ul className="lr-site-list">{origins.map((origin, index) => {

@@ -4,6 +4,7 @@ import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy } from "../../ui/copy";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { isComposingOrAltGraph } from "../../ui/shortcut-key";
+import "./channel-settings-dialog.css";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import {
   matchesVoiceShortcut, voiceShortcutActions, voiceShortcutFromEvent, voiceShortcutLabel,
@@ -50,15 +51,15 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
       : background.pending && !recording ? "voice.shortcuts.backgroundPending" : undefined;
   const hasBackgroundBinding = background.report?.microphone === "registered" || background.report?.listening === "registered";
 
-  return <section className="c3-voice-shortcuts" aria-labelledby={id}>
+  return <details className="c3-voice-shortcuts c3-settings-details" open={pushToTalk || undefined}
+    onToggle={event => { if (event.target === event.currentTarget && !event.currentTarget.open) finish(); }}>
+    <summary id={id}>{t("voice.shortcuts.title")}</summary>
+    <div className="c3-voice-shortcuts-body">
+    {background.available && <SwitchItem checked={background.enabled} onChange={background.enable} label={t("voice.shortcuts.background")} />}
     <header>
-      <h3 id={id}>{t("voice.shortcuts.title")}</h3>
+      <p role="status">{backgroundStatus ? t(backgroundStatus) : hasBackgroundBinding || recording ? "" : t("voice.shortcuts.scope")}</p>
       <Btn icon="refresh" title="voice.shortcuts.reset" textTooltip quiet size="compact" onClick={reset} />
     </header>
-    {background.available ? <>
-      <SwitchItem checked={background.enabled} onChange={background.enable} label={t("voice.shortcuts.background")} />
-      <p role="status">{backgroundStatus ? t(backgroundStatus) : hasBackgroundBinding || recording ? "" : t("voice.shortcuts.scope")}</p>
-    </> : <p>{t("voice.shortcuts.scope")}</p>}
     {voiceShortcutActions.filter(action => action !== "talk" || pushToTalk).map(action => {
       const name = actionName(action);
       const binding = bindings[action];
@@ -93,5 +94,6 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
                 : action === "talk" && hasBackgroundBinding ? t("voice.shortcuts.scope") : ""}</p>
       </div>;
     })}
-  </section>;
+    </div>
+  </details>;
 }

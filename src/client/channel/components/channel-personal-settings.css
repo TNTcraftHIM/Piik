@@ -4,11 +4,15 @@
 .c3-personal-settings-panels > [role="tabpanel"] > section { display: grid; gap: 12px; padding-block: 18px; }
 .c3-personal-settings-panels > [role="tabpanel"] > section + section { border-block-start: 1px solid var(--line); }
 .c3-personal-settings-panels > [role="tabpanel"] > section:first-child { padding-block-start: 8px; }
-.c3-personal-setting-row { grid-template-columns: minmax(0, 1fr) max-content; align-items: center; }
-.c3-personal-setting-row > .lr-toggle { min-inline-size: 220px; }
-.c3-personal-settings .c3-personal-voice { border-block-start: 1px solid var(--line); padding-block-start: 18px; }
-.c3-personal-settings .c3-audio-settings { gap: 18px; }
-.c3-personal-settings .c3-personal-voice > section + section { padding-block-start: 18px; }
+.c3-personal-setting-list { display: grid; }
+.c3-personal-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 12px 24px; padding-block: 12px; }
+.c3-personal-setting-row + .c3-personal-setting-row { border-block-start: 1px solid var(--line); }
+.c3-personal-setting-row h3 { font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.c3-personal-setting-row p { margin-block-start: 4px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-personal-setting-row > .lr-toggle { inline-size: 220px; --selection-item-size: var(--control-dense-size); }
+.c3-personal-settings .c3-personal-voice { border-block-start: 1px solid var(--line); padding-block-start: 14px; }
+.c3-personal-settings .c3-audio-settings { gap: 12px; }
+.c3-personal-settings .c3-personal-voice > .c3-voice-shortcuts { border-block-start: 1px solid var(--line); }
 .c3-personal-settings .c3-voice-mode > .lr-toggle { max-inline-size: none; }
 .c3-personal-settings .lr-viewer-settings { padding: 0; background: transparent; border: 0; box-shadow: none; }
 /* Inside the editor a playback group is headed like the groups beside it. */
@@ -16,7 +20,21 @@
 .c3-personal-settings .lr-viewer-settings h3 > svg { display: none; }
 .c3-personal-settings .lr-viewer-settings h3 > .lr-cap { font: inherit; }
 .c3-personal-settings .c3-forwarding-form { display: grid; gap: 14px; }
+.c3-personal-settings .c3-settings-details > summary { min-height: var(--control-dense-size); padding-block: 8px; font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.c3-personal-settings .c3-settings-details > summary:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; border-radius: 4px; }
+.c3-personal-settings .c3-settings-value { float: inline-end; margin-inline-start: 16px; color: var(--muted); font-weight: var(--type-weight-regular); }
+.c3-personal-settings .c3-feedback-customize[open] { padding-block-end: 8px; }
+.c3-personal-settings .c3-feedback-clip { grid-template-columns: minmax(0, 1fr) max-content; align-items: center; row-gap: 4px; }
+.c3-personal-settings .c3-feedback-clip-name { grid-column: 1; }
+.c3-personal-settings .c3-feedback-clip-actions { grid-column: 2; grid-row: 1 / 3; }
+.c3-personal-settings .c3-feedback-customize > p { margin-block-start: 12px; }
+@media (min-width: 601px) {
+  .c3-personal-settings .lr-capture-device { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; column-gap: 20px; }
+  .c3-personal-settings .lr-capture-device > small { grid-column: 2; }
+}
 @media (max-width: 520px) {
   .c3-personal-setting-row { grid-template-columns: minmax(0, 1fr); justify-items: start; }
   .c3-personal-setting-row > .lr-toggle { inline-size: 100%; min-inline-size: 0; }
+  .c3-personal-settings .c3-feedback-clip { grid-template-columns: minmax(0, 1fr); }
+  .c3-personal-settings .c3-feedback-clip-actions { grid-column: 1; grid-row: auto; }
 }

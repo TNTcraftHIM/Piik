@@ -336,8 +336,12 @@ sound, publication and RTP timeline. The encoding pool continues to allocate
 derived representations from current bandwidth demand; a moving bitrate is
 not codec incompatibility. Allocation failure affects that representation's
 consumers under the existing failure boundary. Selecting Auto during Native
-sharing retains the working codec family. Automatic switching under load
-requires separate evidence.
+sharing currently retains the working codec family. The first public release
+includes automatic codec/execution changes under load and AV1/HEVC sending
+through Browser and supported platform adapters. Use mature implementations
+and actual encoder/receiver capabilities; device labels do not establish
+availability. The switching policy and platform acceptance remain unfinished,
+including a compatible software path when hardware encoding is unavailable.
 
 ## Framework-Owned Adaptation
 

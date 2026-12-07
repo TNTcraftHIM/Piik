@@ -5,15 +5,16 @@ import { navigateTabs } from "../../ui/tab-navigation";
 import { Cap } from "./primitives";
 
 // Presentation only. Capture, preferences and pending operations stay with the Host.
-export function SharingSettings({ id, open, busy, presets, picture, pictureSummary, audio, connection }: {
+export function SharingSettings({ id, open, busy, presets, picture, pictureSummary, audio, audioQuality, audioQualitySummary, connection }: {
   id: string; open: boolean; busy?: boolean;
-  presets: ReactNode; picture?: ReactNode; pictureSummary?: ReactNode; audio?: ReactNode; connection?: ReactNode;
+  presets: ReactNode; picture?: ReactNode; pictureSummary?: ReactNode; audio?: ReactNode; audioQuality?: ReactNode; audioQualitySummary?: ReactNode; connection?: ReactNode;
 }) {
   const { t } = useCopy();
+  const hasSound = Boolean(audio || audioQuality);
   const [tab, setTab] = useState<"picture" | "sound">("picture");
   return <div id={id} className={`lr-sharing-settings lr-door-reveal${open ? " is-open" : ""}`}>
     <div>{open ? <section className="lr-sharing-panel" aria-label={t("host.advanced")} aria-busy={busy}>
-      {audio !== undefined && <div className="lr-toggle lr-sharing-tabs" role="tablist" aria-label={t("host.advanced")} onKeyDown={navigateTabs}>
+      {hasSound && <div className="lr-toggle lr-sharing-tabs" role="tablist" aria-label={t("host.advanced")} onKeyDown={navigateTabs}>
         {(["picture", "sound"] as const).map(value => <button key={value} type="button" role="tab"
           id={`${id}-${value}-tab`} className={tab === value ? "is-selected" : undefined}
           aria-label={t(`host.settings.${value}`)} aria-selected={tab === value}
@@ -21,9 +22,9 @@ export function SharingSettings({ id, open, busy, presets, picture, pictureSumma
           <Glyph name={value === "picture" ? "tv" : "speaker"} size={18} /><Cap k={`host.settings.${value}`} />
         </button>)}
       </div>}
-      <section id={`${id}-picture`} className="lr-sharing-section" role={audio === undefined ? undefined : "tabpanel"} tabIndex={0}
-        aria-label={audio === undefined ? t("host.settings.picture") : undefined}
-        aria-labelledby={audio === undefined ? undefined : `${id}-picture-tab`} hidden={audio !== undefined && tab !== "picture"}>
+      <section id={`${id}-picture`} className="lr-sharing-section" role={hasSound ? "tabpanel" : undefined} tabIndex={0}
+        aria-label={hasSound ? undefined : t("host.settings.picture")}
+        aria-labelledby={hasSound ? `${id}-picture-tab` : undefined} hidden={hasSound && tab !== "picture"}>
         {presets}
         {picture ? <details className="lr-sharing-picture-details">
           <summary aria-label={t("host.settings.pictureDetails")}>
@@ -34,9 +35,17 @@ export function SharingSettings({ id, open, busy, presets, picture, pictureSumma
           <div>{picture}</div>
         </details> : null}
       </section>
-      {audio !== undefined && <section id={`${id}-sound`} className="lr-sharing-section" role="tabpanel" tabIndex={0}
+      {hasSound && <section id={`${id}-sound`} className="lr-sharing-section" role="tabpanel" tabIndex={0}
         aria-labelledby={`${id}-sound-tab`} hidden={tab !== "sound"}>
-        {tab === "sound" && <div className="lr-sharing-audio-controls">{audio}</div>}
+        {tab === "sound" && <div className="lr-sharing-audio-controls">
+          {audio}
+          {audio && audioQuality ? <details className="lr-sharing-audio-details">
+            <summary><span><Glyph name="sliders" size={17} /><Cap k="host.advanced.audio" /></span>
+              {audioQualitySummary}
+              <Glyph name="chevron" size={17} className="lr-sharing-chevron" /></summary>
+            <div>{audioQuality}</div>
+          </details> : audioQuality}
+        </div>}
       </section>}
       {connection ? <details className="lr-sharing-connection">
         <summary aria-label={t("host.settings.connection")}>

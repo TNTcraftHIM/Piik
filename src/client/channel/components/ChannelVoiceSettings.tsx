@@ -1,6 +1,5 @@
 import { useCallback, useId } from "react";
 import { MicrophoneSettings } from "../../components/living/MicrophoneSettings";
-import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { WrappingSegmentedControl } from "../../components/living/WrappingSegmentedControl";
 import { supportsStrongerSuppression } from "../../media/microphone-input";
 import { dbfsFromLevel, microphoneModes, VOICE_ACTIVATION_RANGE_DBFS, type MicrophoneMode } from "../../media/voice-gate";
@@ -42,10 +41,6 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, run, a
         disabled={!available || busy || !channel.voiceInput.strongerSuppression && (!channel.voiceInput.voiceProcessing || !supportsEnhanced)}
         label={t("voice.noise.enhanced")} hint="hint-voice-microphone-processing" note={t("voice.noise.enhancedHint")} />
       {!supportsEnhanced && <p role="status">{t("voice.noise.unsupported")}</p>}
-    </section>
-    <section className="lr-audio-settings" aria-labelledby={`${id}-listening`}>
-      <h3 id={`${id}-listening`}>{t("voice.listening")}</h3>
-      <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
     </section>
     <ChannelVoiceShortcutSettings pushToTalk={channel.voiceTransmission.mode === "push"} {...shortcuts} />
   </>;

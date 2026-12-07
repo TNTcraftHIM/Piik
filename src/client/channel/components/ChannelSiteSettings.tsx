@@ -70,7 +70,7 @@ export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: Cha
         iconOverlay={<ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} />}
         onClick={() => { resetDraft(); setTask("site"); setOpen(true); }} />
     </Tooltip> : <Tooltip overflow={{ text: current?.name ?? "Piik", selector: "strong" }}><span className="c3-site-name-readonly"><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{current?.name ?? "Piik"}</strong></span></Tooltip>}
-    {open && (manages || restoring) && <ChannelSettingsDialog connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={task === "site" ? siteError : task === "rooms" ? roomsError : null} onClose={formResult.close}>
+    {open && (manages || restoring) && <ChannelSettingsDialog compact connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={task === "site" ? siteError : task === "rooms" ? roomsError : null} onClose={formResult.close}>
       <div className="c3-settings-body">
         {manages && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}
         <div className="c3-settings-panels">
@@ -103,14 +103,18 @@ export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: Cha
               void runRoomsSave(() => formResult.submit(current?.name ?? title, () => channel.setRoomCreationPolicy(policy),
                 () => "common.saved"), () => { setPolicyDraft(null); setRoomsSaved(true); });
             }}>
-              <fieldset className="c3-site-creation-options" disabled={disabled}>
+              <fieldset className="c3-settings-choices" aria-describedby={`${id}-policy-note`} disabled={disabled}>
                 <legend>{t("channel.siteSettings.guestCreation")}</legend>
                 {roomCreationPolicySchema.options.map(option => <label className="c3-check" key={option}>
                   <input type="radio" name="roomCreation" checked={policy === option} onChange={() => { setRoomsSaved(false); setPolicyDraft(option); }} />
                   {t(`channel.siteSettings.creation.${option}`)}
                 </label>)}
+                <div className="c3-settings-choice-note" id={`${id}-policy-note`}>
+                  {roomCreationPolicySchema.options.map(option => <p key={option} aria-hidden={option !== policy}>
+                    {t(`channel.siteSettings.creationNote.${option}`)}
+                  </p>)}
+                </div>
               </fieldset>
-              <p>{t(`channel.siteSettings.creationNote.${policy}`)}</p>
               <div className="c3-form-actions">
                 <ChannelAction icon="x" quiet label={t(busy && submittedForm ? "common.close" : "common.cancel")} onClick={formResult.close} />
                 <ChannelAction icon="check" primary type="submit" label={t("channel.siteSettings.save")} busy={busy && submittedForm === "rooms"}

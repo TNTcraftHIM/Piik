@@ -16,9 +16,11 @@
 .lr-site-detail-heading > svg { flex: none; }
 .lr-site-detail-heading > div { min-width: 0; display: grid; gap: 5px; }
 .lr-site-detail-heading h3 { line-height: 1.5; }
-.lr-site-section { display: grid; gap: 14px; padding-top: 20px; margin-top: 20px; border-top: 1px solid var(--line); }
+.lr-site-section { display: grid; gap: 8px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--line); }
 .lr-site-section h4 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; }
 .lr-site-section p, .lr-site-empty { font-size: 12px; line-height: 1.65; }
+.lr-site-form { display: grid; gap: 12px; padding-top: 12px; }
+.lr-site-bookmark > summary { margin-inline: 0 auto; }
 .lr-site-form > label { display: grid; gap: 8px; font-size: 13px; }
 .lr-site-form .lr-input { width: 100%; box-sizing: border-box; }
 .lr-site-form input { width: 100%; min-width: 0; }
