@@ -18,6 +18,10 @@ and needs the loaded comparison, including harm to siblings.
 
 Confirmed fixes are prepared in the existing owners:
 
+They are pushed as `69f84435a` on `codex/quality-observation-fixes`, based on
+your exact `c2f2cd0b`, for you to inspect and reuse. This branch carries the
+focused red/green fixes; full combined runtime acceptance remains pending.
+
 - Pause retains the Core's old Limited evidence; resume opens another trial
   without a new report. The fix passed its real counterexample and 224 Core
   tests. Browser and Native reset their own latches on that same pause,
