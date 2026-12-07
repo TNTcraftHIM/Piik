@@ -30,6 +30,20 @@ impl ForwardingKind {
     }
 }
 
+/// Physical grants remain distinct; only the manual admission count folds linked recipients.
+pub(crate) fn admit_recipient_slots(
+    limit: Option<u32>,
+    previous: &BTreeSet<Slot>,
+    requested: BTreeSet<Slot>,
+    selected: &BTreeSet<Slot>,
+    owners: &BTreeMap<Uuid, Uuid>,
+) -> BTreeSet<Slot> {
+    let canonical = |&(kind, peer): &Slot| (kind, owners.get(&peer).copied().unwrap_or(peer));
+    let logical = admit_slots(limit, &previous.iter().map(canonical).collect(),
+        requested.iter().map(canonical).collect(), &selected.iter().map(canonical).collect());
+    requested.into_iter().filter(|slot| logical.contains(&canonical(slot))).collect()
+}
+
 pub(crate) fn admit_slots(
     limit: Option<u32>,
     previous: &BTreeSet<Slot>,
@@ -180,6 +194,18 @@ impl ForwardingBudget {
         self.apply_snapshot(limit, user_id, snapshot, true, None)
     }
 
+    /// The App owns its saved setting. It may withdraw before the Domain
+    /// confirms it, but may not expand a linked grant before that confirmation.
+    pub fn apply_app(
+        &mut self,
+        limit: Option<u32>,
+        session: Uuid,
+        user_id: Uuid,
+        snapshot: &mut Snapshot,
+    ) -> Vec<Command> {
+        self.apply_snapshot(limit, user_id, snapshot, true, Some(session))
+    }
+
     /// While signaling is recovering, only withdraw from the existing grants.
     pub fn apply_retained(&mut self, limit: Option<u32>, user_id: Uuid, snapshot: &mut Snapshot) {
         self.apply_snapshot(limit, user_id, snapshot, false, None);
@@ -197,7 +223,7 @@ impl ForwardingBudget {
         user_id: Uuid,
         snapshot: &mut Snapshot,
         current: bool,
-        app_withdrawal: Option<Uuid>,
+        local_app: Option<Uuid>,
     ) -> Vec<Command> {
         self.limited_rooms.retain(|(room, _)| {
             snapshot.channel.rooms.iter().any(|r| &r.id == room)
@@ -207,16 +233,11 @@ impl ForwardingBudget {
                 || snapshot.watch_bytes.iter().any(|w| &w.room_id == room)
         });
         let shared = snapshot.linked_forwarding.as_ref();
-        let limit = shared.map_or(limit, |decision| {
-            if app_withdrawal == Some(decision.app_session_id) {
-                match (limit, decision.limit) {
-                    (Some(local), Some(remote)) => Some(local.min(remote)),
-                    (local, remote) => local.or(remote),
-                }
-            } else {
-                decision.limit
-            }
+        let local_withdrawal = shared.is_some_and(|decision| {
+            local_app == Some(decision.app_session_id)
+                && limit.is_some_and(|local| decision.limit.is_none_or(|remote| local < remote))
         });
+        let limit = if local_withdrawal { limit } else { shared.map_or(limit, |decision| decision.limit) };
         let link = shared.map(|decision| (decision.app_session_id, decision.wake.clone()));
         let link_changed = self.previous_link.as_ref().map(|(app, _)| app) != link.as_ref().map(|(app, _)| app);
         let increased = self
@@ -294,7 +315,9 @@ impl ForwardingBudget {
         if let Some(decision) = shared.filter(|decision| decision.limit.is_some()) {
             requested.retain(|slot| decision.admitted.contains(slot));
         }
-        self.admitted = if shared.is_none() || app_withdrawal.is_some() {
+        self.admitted = if let Some(decision) = shared.filter(|_| local_withdrawal) {
+            admit_recipient_slots(limit, &self.admitted, requested, &selected, &decision.recipient_owners)
+        } else if shared.is_none() {
             admit_slots(limit, &self.admitted, requested, &selected)
         } else {
             requested
@@ -651,6 +674,72 @@ mod tests {
             admit_slots(Some(1), &BTreeSet::new(), [preparing, selected].into(), &[selected].into()),
             [selected].into(),
         );
+    }
+
+    #[test]
+    fn app_saved_limit_withdraws_old_grants_but_growth_waits_for_the_domain() {
+        use crate::wire::{FlowBinding, LinkedForwarding, PairInfo, PublicationInfo};
+        let id = Uuid::from_u128;
+        let (app, user, peer, page, other) = (id(1), id(2), id(3), id(4), id(5));
+        let mut raw = crate::channel::Channel::new("owner".into(), vec![]).snapshot(app);
+        let publication = |n| PublicationInfo {
+            id: id(n), session_id: if n == 10 { app } else { peer }, user_id: if n == 10 { user } else { peer },
+            room_id: "r".into(), kind: Kind::Voice,
+            screen: None, paused: false, audience: vec![], video_settings: None,
+        };
+        raw.publications = vec![publication(10), publication(11)];
+        let own = FlowBinding { id: id(20), publication_id: id(10), input_flow_id: None, presentation: false, selected: true };
+        let relay = FlowBinding { id: id(21), publication_id: id(11), input_flow_id: Some(id(30)), presentation: false, selected: true };
+        raw.pairs.push(PairInfo { id: id(40), peer_id: peer, outgoing: vec![own, relay], incoming: vec![],
+            rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false });
+        let page_relay = FlowBinding { id: id(22), ..relay };
+        let other_relay = FlowBinding { id: id(23), ..relay };
+        raw.pairs.extend([
+            PairInfo { id: id(41), peer_id: page, outgoing: vec![page_relay], incoming: vec![],
+                rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
+            PairInfo { id: id(42), peer_id: other, outgoing: vec![other_relay], incoming: vec![],
+                rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
+        ]);
+        raw.linked_forwarding = Some(LinkedForwarding { app_session_id: app, limit: Some(2),
+            admitted: [peer, page, other].map(|peer| (ForwardingKind::Voice, peer)).into(),
+            recipient_owners: [(page, peer)].into(), wake: Default::default() });
+        let mut budget = ForwardingBudget::default();
+        budget.apply_app(Some(2), app, user, &mut raw.clone());
+        let mut smaller = raw.clone();
+        budget.withdraw_to(Some(1), app, user, &mut smaller);
+        assert_eq!(smaller.pairs[0].outgoing, [own, relay]);
+        assert_eq!(smaller.pairs[1].outgoing, [page_relay]);
+        assert!(smaller.pairs[2].outgoing.is_empty());
+        let mut replayed = raw.clone();
+        budget.apply_app(Some(1), app, user, &mut replayed);
+        assert_eq!(replayed.pairs[0].outgoing, [own, relay]);
+        assert_eq!(replayed.pairs[1].outgoing, [page_relay]);
+        assert!(replayed.pairs[2].outgoing.is_empty());
+        let shared = raw.linked_forwarding.as_mut().unwrap();
+        shared.limit = Some(1);
+        shared.admitted.remove(&(ForwardingKind::Voice, other));
+        let mut confirmed = raw.clone();
+        budget.apply_app(Some(1), app, user, &mut confirmed);
+        assert_eq!(confirmed.pairs[0].outgoing, [own, relay]);
+        assert_eq!(confirmed.pairs[1].outgoing, [page_relay]);
+        let mut withdrawn = raw.clone();
+        budget.withdraw_to(Some(0), app, user, &mut withdrawn);
+        assert_eq!(withdrawn.pairs[0].outgoing, [own]);
+        let mut replayed = raw.clone();
+        budget.apply_app(Some(0), app, user, &mut replayed);
+        assert_eq!(replayed.pairs[0].outgoing, [own]);
+        let shared = raw.linked_forwarding.as_mut().unwrap();
+        shared.limit = Some(0);
+        shared.admitted.clear();
+        let mut raised = raw.clone();
+        budget.apply_app(Some(1), app, user, &mut raised);
+        assert_eq!(raised.pairs[0].outgoing, [own]);
+        let shared = raw.linked_forwarding.as_mut().unwrap();
+        shared.limit = Some(1);
+        shared.admitted.extend([peer, page].map(|peer| (ForwardingKind::Voice, peer)));
+        budget.apply_app(Some(1), app, user, &mut raw);
+        assert_eq!(raw.pairs[0].outgoing, [own, relay]);
+        assert_eq!(raw.pairs[1].outgoing, [page_relay]);
     }
 
     #[test]

@@ -199,7 +199,12 @@ While linked, the App owns the participant's saved contribution setting. The
 Browser keeps its standalone preference unchanged and uses it again after
 unlinking. The App declares its current setting on its authenticated site session.
 The Domain admits the linked group's finite external assignments once per turn,
-deduplicated by kind and downstream peer across its rooms and linked pages.
+deduplicated by kind and logical recipient across its rooms and linked pages.
+An explicitly linked recipient's App and Browser use one slot; unrelated
+endpoints remain distinct. Each admitted delivery keeps its physical endpoint
+and flow identities. When the App saves a lower limit, it withdraws its own
+excess outputs before sending that setting to the site. An older site snapshot
+cannot restore them; an increase waits for the Domain's updated admission.
 Runtimes apply the same decision and return refusals to the room writer through
 the existing media/file lifecycle; available capacity wakes waiting work.
 The planner's linked setting supersedes a stale standalone room hint without
@@ -221,9 +226,10 @@ when its capture source changes and expires when sharing stops. Changes use
 the existing route transition. The user's other publications, voice, file
 transfers and contributions keep their own limits.
 
-For sending endpoint $v$ and kind $k$, let $R_{v,k}$ be the set of distinct
-downstream endpoint IDs in proposed third-party forwarding assignments across
-its rooms in one snapshot. This includes assignments in preparation.
+For sending participant $v$ and kind $k$, let $R_{v,k}$ be the set of distinct
+logical recipients in proposed third-party forwarding assignments across
+its rooms in one snapshot. Explicitly linked endpoints count as one recipient.
+This includes assignments in preparation.
 In the current implementation, with personal limit $L$, the admitted set
 $D_{v,k}$ satisfies
 $D_{v,k}\subseteq R_{v,k}$ and $|D_{v,k}|=\min(L,|R_{v,k}|)$. Auto removes

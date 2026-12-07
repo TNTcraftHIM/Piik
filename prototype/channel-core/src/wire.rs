@@ -1416,6 +1416,9 @@ impl LinkedOutputs {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedForwarding {
+    /// Current site-approved quota owner for assigned physical peers that have a different ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recipient_owners: BTreeMap<Uuid, Uuid>,
     pub app_session_id: Uuid,
     pub limit: Option<u32>,
     pub admitted: BTreeSet<(crate::forwarding::ForwardingKind, Uuid)>,

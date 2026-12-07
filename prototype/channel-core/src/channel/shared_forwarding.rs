@@ -1,6 +1,6 @@
 
 use crate::{
-    forwarding::{admit_slots, file_contribution, media_is_contribution, watch_contribution, ForwardingKind, Slot},
+    forwarding::{admit_recipient_slots, file_contribution, media_is_contribution, watch_contribution, ForwardingKind, Slot},
     identity::Identity,
     remote::RemoteRoom,
     wire::{LinkedForwarding, LinkedOutputs},
@@ -96,14 +96,26 @@ impl Groups {
         for (&endpoint, slots) in &requested {
             demand.entry(owners[&endpoint]).or_default().extend(slots);
         }
+        // Room grants and runtime projections identify actual peers. Count only the
+        // explicitly linked recipient once when allocating a manual group's slots.
+        let recipient = |owners: &BTreeMap<Uuid, Uuid>, (kind, peer): Slot| {
+            (kind, owners.get(&peer).copied().unwrap_or(peer))
+        };
+        let changed_recipients: BTreeSet<_> = owners.keys().chain(self.owners.keys()).copied()
+            .filter(|peer| owners.get(peer).copied().unwrap_or(*peer)
+                != self.owners.get(peer).copied().unwrap_or(*peer)).collect();
         let empty = BTreeSet::new();
         for (&app, group) in &mut groups {
             let previous = self.groups.get(&app);
             let previous_slots = previous.map_or(&empty, |last| &last.slots);
             if let Some(limit) = group.limit {
+                let actual = demand.remove(&app).unwrap_or_default();
                 let shrinking = previous.is_none_or(|last| last.limit.is_none_or(|old| limit < old));
-                let selected = if shrinking { selected.get(&app).unwrap_or(&empty) } else { &empty };
-                group.slots = admit_slots(Some(limit), previous_slots, demand.remove(&app).unwrap_or_default(), selected);
+                let selected = selected.get(&app).into_iter().flatten().filter_map(|&s| {
+                    (shrinking || !changed_recipients.is_empty() && previous_slots.contains(&s))
+                        .then_some(s)
+                }).collect();
+                group.slots = admit_recipient_slots(Some(limit), previous_slots, actual, &selected, &owners);
             }
             if let Some(last) = previous {
                 group.wake = last.wake.clone();
@@ -111,7 +123,12 @@ impl Groups {
                 for kind in ForwardingKind::ALL {
                     let current = group.slots.iter().filter(|slot| slot.0 == kind);
                     let retired = last.slots.iter().filter(|slot| slot.0 == kind);
-                    if increased || current.ne(retired) {
+                    // A previously refused room may have relinquished its physical branch.
+                    // Its recipient joining an admitted group makes it eligible again.
+                    let joined_admitted = changed_recipients.iter().filter(|peer| owners.contains_key(peer)).any(|peer| {
+                        group.slots.iter().any(|&s| s.0 == kind && recipient(&owners, s) == recipient(&owners, (kind, *peer)))
+                    });
+                    if increased || current.ne(retired) || joined_admitted {
                         *group.wake.entry(kind).or_default() += 1;
                     }
                 }
@@ -122,12 +139,14 @@ impl Groups {
         self.requested = requested;
     }
 
-    pub fn snapshot(&self, session: Uuid) -> Option<LinkedForwarding> {
+    pub fn snapshot(&self, session: Uuid, downstream: impl Iterator<Item = Uuid>) -> Option<LinkedForwarding> {
         let app = *self.owners.get(&session)?;
         let group = &self.groups[&app];
         Some(LinkedForwarding {
             app_session_id: app,
             limit: group.limit,
+            recipient_owners: downstream.filter_map(|peer| self.owners.get(&peer).copied()
+                .filter(|owner| *owner != peer).map(|owner| (peer, owner))).collect(),
             admitted: self.requested.get(&session).map(|slots| {
                 group.slots.intersection(slots).copied().collect()
             }).unwrap_or_default(),

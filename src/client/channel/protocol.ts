@@ -144,6 +144,7 @@ const flowBindingSchema = z.object({ id, publicationId: id, selected: z.boolean(
 const forwardingKinds = ["file", "voice", "screen"] as const;
 export const snapshotSchema = z.object({
   linkedForwarding: z.object({
+    recipientOwners: z.record(z.uuid(), z.uuid()).optional(),
     appSessionId: z.uuid(),
     limit: z.uint32().nullable(),
     admitted: z.array(z.tuple([z.enum(forwardingKinds), z.uuid()])),

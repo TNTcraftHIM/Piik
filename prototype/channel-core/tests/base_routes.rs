@@ -5954,8 +5954,11 @@ fn linked_runtimes_share_file_recipients_across_rooms_and_retry_after_release() 
     let (other_source, _) = join(&mut net, other_author, None);
     let (browser, credential) = join(&mut net, page, None);
     let (second, _) = join(&mut net, second_page, Some(&credential));
-    let (recipient_x, _) = join(&mut net, x, None);
-    let (recipient_y, _) = join(&mut net, y, None);
+    let (recipient_y, recipient_credential) = join(&mut net, y, None);
+    let recipient_x = net.command(x, json!({"type":"join","name":"Recipient App","credential":recipient_credential,"appForwardingLimit":1}))
+        .events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, .. } => Some(session_id), _ => None,
+        }).unwrap();
     let native = net.command(app, json!({"type":"join", "name":"App", "credential":credential, "appForwardingLimit":1}))
         .events.into_iter().find_map(|(_, event)| match event {
             Event::Welcome { session_id, .. } => Some(session_id),
@@ -6010,6 +6013,49 @@ fn linked_runtimes_share_file_recipients_across_rooms_and_retry_after_release() 
     assert_eq!(commands.len(), 1);
     command(&mut net, page, serde_json::to_value(&commands[0]).unwrap());
     assert_eq!(upstream(&net, y, file2.id), None);
+
+    // Same-account sessions were separate until this explicit receiver binding.
+    command(&mut net, y, json!({"type":"set_helper","helperSessionId":recipient_x}));
+    let wake = budget.apply(Some(0), user, &mut net.state(page).clone());
+    assert_eq!(wake.len(), 1, "binding wakes the already-refused room without a new download request");
+    command(&mut net, page, serde_json::to_value(&wake[0]).unwrap());
+    assert_eq!(upstream(&net, y, file2.id), Some(browser));
+    assert_eq!(upstream(&net, x, file1.id), Some(native));
+    let mut state = net.state(page).clone();
+    assert!(budget.apply(Some(0), user, &mut state).is_empty());
+    assert!(retained(&state), "manual one covers both physical outputs to the linked receiver");
+    assert_eq!(state.linked_forwarding.as_ref().unwrap().recipient_owners.get(&recipient_y), Some(&recipient_x));
+    command(&mut net, app, json!({"type":"set_app_forwarding_limit","limit":null}));
+    let auto = net.state(page);
+    let shared = auto.linked_forwarding.as_ref().unwrap();
+    assert_eq!(shared.limit, None);
+    assert_eq!(shared.recipient_owners.get(&recipient_y), Some(&recipient_x));
+    command(&mut net, app, json!({"type":"set_app_forwarding_limit","limit":1}));
+    command(&mut net, y, json!({"type":"set_helper","helperSessionId":null}));
+    let granted = |net: &RoomNetwork, socket, peer| net.state(socket).linked_forwarding.as_ref()
+        .is_some_and(|decision| decision.admitted.contains(&(ForwardingKind::File, peer)));
+    assert_ne!(granted(&net, app, recipient_x), granted(&net, page, recipient_y));
+    let winner_is_app = granted(&net, app, recipient_x);
+    let loser = if winner_is_app { page } else { app };
+    let mut split_budget = ForwardingBudget::default();
+    for refusal in split_budget.apply(Some(1), user, &mut net.state(loser).clone()) {
+        command(&mut net, loser, serde_json::to_value(refusal).unwrap());
+    }
+    assert_eq!(upstream(&net, y, file2.id).is_some(), !winner_is_app);
+    assert_eq!(upstream(&net, x, file1.id).is_some(), winner_is_app);
+    command(&mut net, y, json!({"type":"set_helper","helperSessionId":recipient_x}));
+    let wake = split_budget.apply(Some(1), user, &mut net.state(loser).clone());
+    assert_eq!(wake.len(), 1);
+    command(&mut net, loser, serde_json::to_value(&wake[0]).unwrap());
+    assert_eq!(upstream(&net, y, file2.id), Some(browser));
+    assert_eq!(upstream(&net, x, file1.id), Some(native));
+    command(&mut net, y, json!({"type":"set_helper","helperSessionId":null}));
+    // Continue the release control with X holding the slot, independent of UUID ordering at split.
+    command(&mut net, y, receive(&two, seq2, &file2, false));
+    command(&mut net, y, receive(&two, seq2, &file2, true));
+    let refused = budget.apply(Some(0), user, &mut net.state(page).clone());
+    assert_eq!(refused.len(), 1);
+    command(&mut net, page, serde_json::to_value(&refused[0]).unwrap());
 
     command(&mut net, x, receive(&one, seq1, &file1, false));
     assert!(budget.apply(Some(0), user, &mut net.state(page).clone()).is_empty(),

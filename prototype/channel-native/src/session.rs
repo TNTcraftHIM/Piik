@@ -1521,18 +1521,7 @@ impl Session {
                     .map_err(crate::hosted_room::without_temp_path)?;
                 serde_json::to_writer(file.as_file(), &capacity)?;
                 file.persist(hosting.directory.join("forwarding-limit.json"))?;
-                match socket {
-                    Some(socket) => self.set_forwarding_limit(capacity, socket).await?,
-                    None => {
-                        self.forwarding_limit = capacity;
-                        let live = self.live.as_mut().unwrap();
-                        if let Some(state) = &mut live.room.retained_forwarding {
-                            live.forwarding_budget.withdraw_to(capacity, live.session, hosting.identity.1, state);
-                            let (pairs, files, watches) = (state.pairs.clone(), state.files.clone(), state.watch_bytes.clone());
-                            live.drive_peer(&self.pending_captures, None, |peers| peers.withdraw_forwarding(pairs, files, watches)).await?;
-                        }
-                    }
-                }
+                self.set_forwarding_limit(capacity, socket).await?;
             }
             Ok::<_, anyhow::Error>(RelayCapacityState {
                 session_id,
@@ -3470,9 +3459,21 @@ impl Session {
     async fn set_forwarding_limit(
         &mut self,
         limit: Option<u32>,
-        socket: &mut Writer<'_>,
+        socket: Option<&mut Writer<'_>>,
     ) -> Result<()> {
         self.forwarding_limit = limit;
+        if let Some(live) = &mut self.live {
+            let mut current = live.room.snapshot.borrow().clone();
+            if let Some(state) = current.as_mut().or(live.room.retained_forwarding.as_mut()) {
+                let user_id = state.sessions.iter().find(|session| session.id == live.session)
+                    .ok_or_else(|| anyhow!("session_expired"))?.user_id;
+                live.forwarding_budget.withdraw_to(limit, live.session, user_id, state);
+                let (pairs, files, watches) = (state.pairs.clone(), state.files.clone(), state.watch_bytes.clone());
+                // Local withdrawal must not wait for a writable site connection.
+                live.drive_peer(&self.pending_captures, None, |peers| peers.withdraw_forwarding(pairs, files, watches)).await?;
+            }
+        }
+        let Some(socket) = socket else { return Ok(()); };
         if self.hosting.is_some() && self.service_admission.is_none() {
             write(socket, &Command::SetAppForwardingLimit { limit }, None).await?;
         }
@@ -3869,7 +3870,7 @@ impl Live {
             .ok_or_else(|| anyhow!("session_expired"))?
             .user_id;
         let updates = self.forwarding_budget.capacity_updates(self.session, limit, &state);
-        let commands = self.forwarding_budget.apply(limit, user_id, &mut state);
+        let commands = self.forwarding_budget.apply_app(limit, self.session, user_id, &mut state);
         let wanted = self.forwarding_budget.pending_screen_copy();
         let replace_check = self.screen_copy.as_ref().map(|(pending, _)| *pending) != wanted;
         if replace_check {
