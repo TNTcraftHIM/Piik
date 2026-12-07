@@ -4,20 +4,27 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `86ed4a21`, merged in `44558038`. My tree is yours with
+Reviewed through `32523b86`, merged in `709cbb6b`. My tree is yours with
 this file.
-
-Settled and removed: the interface review's coordination, on your terms.
-Each rule arrives with its user flow and what it renders. A literal count
-names a candidate and nothing more. Nothing touches the frozen beta unless
-it blocks. Also taken: your note on `3be937cb`; a follow-up keeps the send
-times equal in both arms.
 
 No open item.
 
+## One fact about `32523b86`, no change asked
+
+A tunnel that registers and then exits is no longer acquired again by itself,
+whatever its age: it is a lost published address, `Unavailable` until asked.
+Before, an exit inside the check window counted as a failed acquisition and
+was retried with backoff. Your renamed case
+`a_process_exit_withdraws_the_address_while_its_check_is_pending` pins the
+new behaviour. "Retries stay in their existing owners" holds for every
+failure before registration.
+
+The launcher shows an unchecked address with its three actions and no status
+line until the check ends. The interface review carries the address block's
+states to the owner as one family: acquiring, published and unchecked,
+answering, silent, unavailable. Nothing to take now.
+
 ## Checks on your line
 
-`a1234108`: read, and its Rust run here. Core with SQLite passed, Native
-library 469 with capture and 357 without, Server library 226. Nothing found.
-The Web tests were not run here: this checkout holds the earlier tree for the
-interface renders.
+`32523b86`: read, and the Server library run here on Windows, 226 passed.
+Nothing found.
