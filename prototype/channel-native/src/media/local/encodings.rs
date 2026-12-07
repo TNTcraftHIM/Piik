@@ -13,22 +13,15 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 fn source_candidates(capture: &Capture, mode: VideoCodecMode, baseline: VideoCodec, execution: EncodingExecution) -> Arc<[VideoCodec]> {
-    let candidates = mode.candidates(baseline, execution);
-    #[cfg(target_os = "windows")]
-    let candidates = {
-        let mut candidates = candidates;
-        if mode == VideoCodecMode::Auto && execution == EncodingExecution::Auto && capture.has_encoder(VideoCodec::Av1) {
-            candidates.push(VideoCodec::Av1);
+    let mut candidates = mode.candidates(baseline, execution);
+    if mode == VideoCodecMode::Auto && execution == EncodingExecution::Auto {
+        // Nominate the HEVC family here. Each output binds its negotiated ceiling.
+        for codec in [VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 30 }] {
+            if capture.has_encoder(codec) {
+                candidates.push(codec);
+            }
         }
-        // Minimum nomination is used only for family matching. demands() binds the real receiver ceiling.
-        let hevc = VideoCodec::Hevc { main_tier_ceiling: 30 };
-        if mode == VideoCodecMode::Auto && execution == EncodingExecution::Auto && capture.has_encoder(hevc) {
-            candidates.push(hevc);
-        }
-        candidates
-    };
-    #[cfg(not(target_os = "windows"))]
-    let _ = capture;
+    }
     candidates.into()
 }
 
@@ -60,21 +53,10 @@ fn current_demands(source: &Source, inputs: &[VideoDemand], now: std::time::Inst
     }).collect()
 }
 
-fn encode(capture: &Capture, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
-    #[cfg(target_os = "windows")]
-    return capture.encode_with_execution(settings, codec, execution);
-    #[cfg(not(target_os = "windows"))]
-    {
-        execution.validate()?;
-        capture.encode(settings, codec)
-    }
-}
-
 fn encode_granted(capture: &Capture, source: Settings, bitrate: u32, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
     // The output type stays stable through grant changes and fitted-size changes.
-    #[cfg(target_os = "windows")]
     let codec = crate::capture::hevc_worker_codec(codec, source);
-    encode(capture, Settings { bitrate, ..source }, codec, execution)
+    capture.encode_with_execution(Settings { bitrate, ..source }, codec, execution)
 }
 
 async fn initial(
@@ -86,7 +68,7 @@ async fn initial(
     deadline: Option<Duration>,
     cancelled: &mut watch::Receiver<bool>,
 ) -> Result<(Prepared, RtpCodec)> {
-    let mut encoding = encode(capture, settings, codec, execution)?;
+    let mut encoding = capture.encode_with_execution(settings, codec, execution)?;
     let frame = async {
         if let Some(deadline) = deadline {
             #[cfg(target_os = "android")]
@@ -222,7 +204,7 @@ pub(super) async fn run(
         // Keep the declared RIDs when the lower encoder is unavailable.
         let layers = Layers::new(vec!["q".into(), "h".into()]);
         layers.insert("h".into(), frames.clone());
-        install_lower(encodings, codec, &layers, &low, encode(&capture, settings.lower_layer(), codec, execution));
+        install_lower(encodings, codec, &layers, &low, capture.encode_with_execution(settings.lower_layer(), codec, execution));
         let source = Source {
             id: source_id, publication_id, origin: SourceOrigin::Capture(source_candidates(&capture, mode, codec, execution)), kind: MediaKind::Video,
             layers: Some(layers.clone()),
@@ -259,7 +241,7 @@ pub(super) async fn run(
                     if (next_settings, next_mode, next_codec, next_execution) == (settings, mode, codec, execution) {
                         let _ = request.result.send(Ok(codec));
                     } else {
-                        let candidate = encode(&capture, next_settings, next_codec, next_execution);
+                        let candidate = capture.encode_with_execution(next_settings, next_codec, next_execution);
                         let target = if next_codec == codec { frames.clone() } else { Video::new(time.clone(), changed.clone()) };
                         let video = control.video.clone();
                         let manual = matches!(request.change, VideoChange::Encoding(..));
@@ -271,7 +253,7 @@ pub(super) async fn run(
                             let prepared = async {
                                 let high = prepare(candidate, &target, &video, next_codec, &mut request).await?;
                                 let lower = if manual && incumbent_low.needed() {
-                                    let candidate = encode(capture, next_settings.lower_layer(), next_codec, next_execution);
+                                    let candidate = capture.encode_with_execution(next_settings.lower_layer(), next_codec, next_execution);
                                     Some(prepare(candidate, &next_low, &video, next_codec, &mut request).await?)
                                 } else { None };
                                 Ok::<_, anyhow::Error>((high, lower))
@@ -316,7 +298,7 @@ pub(super) async fn run(
                     }
                     let (lower, lower_first) = match prepared_low {
                         Some(prepared) => (Ok(prepared.encoding), Some(prepared.first)),
-                        None => (encode(&capture, next_settings.lower_layer(), next_codec, next_execution), None),
+                        None => (capture.encode_with_execution(next_settings.lower_layer(), next_codec, next_execution), None),
                     };
                     if encoding_changed && low.needed() && lower.is_err() {
                         let _ = stop(prepared.encoding).await;

@@ -30,6 +30,20 @@ public final class CapturePlatform implements CaptureRequest {
     public void onDisplayChanged(int id) { screenSize(); }
   };
 
+  public String surfaceEncoder(String mime, int width, int height, int fps, int bitrate) {
+    MediaFormat format = new MediaFormat();
+    format.setString(MediaFormat.KEY_MIME, mime);
+    format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+        MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+    if (width > 0) {
+      format.setInteger(MediaFormat.KEY_WIDTH, width);
+      format.setInteger(MediaFormat.KEY_HEIGHT, height);
+      format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
+      format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+    }
+    return new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format);
+  }
+
   private final String captureId;
   public String pickerId() { return captureId; }
   private static native void nativeProjectionEvent(String capture, String event);

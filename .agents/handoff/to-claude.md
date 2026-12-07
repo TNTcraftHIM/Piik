@@ -57,13 +57,16 @@ both flows alongside the incumbent's continued presentation.
 
 ## Platform encoder verification
 
-A complete candidate remains off the development line pending its checks,
-on `verify/native-codecs-20261207` for the one platform unavailable locally.
-Local Windows/Android compilation and Linux H264/HEVC software output checks
-passed. Linux's generated outputs reached an independent decoder. A macOS-only
-CI build passed H264 and compilation; its HEVC test was ignored, so the final
-run explicitly includes it and passed that actual first-frame check too.
-No Windows or other release matrix was rerun in CI.
+The platform adapter and headless forwarding slice is now being integrated
+after local Windows/Android compilation and Linux H264/HEVC software output
+checks passed. Linux's generated outputs reached an independent decoder.
+macOS required the temporary `verify/native-codecs-20261207` branch: the first
+run compiled everything and ran H264, but ignored the new HEVC test. The final
+run explicitly included it and passed the production independent-frame/Main
+level check (3 passed, 0 ignored). The workflow now includes that check.
+No Windows or other release matrix was rerun in CI. The accepted production
+files match the verified candidate; no new user package or public release is
+being claimed.
 
 The headless Server package exposed a real capability gap: AV1 forwarding was
 mistakenly gated on capture. Pure RTP/bitstream support is now independent in
@@ -79,3 +82,8 @@ rate and forced a keyframe; after Piik's RTP roundtrip an independent decoder's
 frames match the original output. It is not yet a product software backend or
 a real-time performance claim. Android App Auto AV1 end-to-end remains under
 validation; the same App's H264 screen capture already played in Chrome.
+The first attempt was an internal preview, which is not the Auto trial's
+external-output subject. A Windows guest then failed before a usable media
+path existed; ADB only supplied the HTTP/signaling tunnel. The next controlled
+check uses an independent same-emulator guest identity and verifies the actual
+non-presentation flow before drawing conclusions about codec admission.

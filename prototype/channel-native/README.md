@@ -7,7 +7,9 @@ str0m endpoint carries room DataChannels, encoded media and requested file
 ranges without retaining file contents in SQLite. Opus and compatible original
 video are forwarded without decoding. Capture-enabled desktop Apps derive
 constrained H264 outputs through one demand-driven decoder; Windows also supports
-VP8. The original encoded feed remains available. Server forwarding builds without capture.
+VP8. The original encoded feed remains available. Server forwarding builds without capture,
+including compatible AV1 Main and HEVC encoded streams. Parsing and RTP forwarding
+do not imply a local decoder or encoder.
 
 The [network design](../../docs/research/channel-network-design.md) owns the model.
 This executable is an explicitly started development host. Chat/history
@@ -65,14 +67,14 @@ describes.
 Windows hardware H264 uses CBR so live bitrate updates also restore encoding quality
 after low-rate startup. The [encoder assessment](../../docs/research/webrtc-encoder-pool.md#h264-burst-and-recovery)
 records the rejected low-delay VBR control. Live updates keep the same owner.
-The macOS 13+ adapter uses ScreenCaptureKit and VideoToolbox through the published
+The macOS 13+ adapter uses ScreenCaptureKit and VideoToolbox H264/HEVC through the published
 MIT-licensed `cidre` bindings. It plugs into the same producer, source picker,
 encoding demand and page lease; it does not use the Windows worker process.
 [Platform verification](../../docs/verification-status.md#device-evidence-boundary)
 owns SDK builds and native acceptance on every platform.
 
 Linux uses the system Portal picker through `ashpd` and one PipeWire capture.
-Each H264 encoding has its own GStreamer pipeline; system-output audio
+Each encoding has its own GStreamer pipeline; system-output audio
 uses the PulseAudio monitor, including PipeWire's PulseAudio compatibility service.
 The App enables the Native `capture`
 Cargo feature; Server disables it so forwarding does not require desktop media
@@ -90,14 +92,21 @@ manual stop remain available.
 Hardware selection uses the VA/VA-API, NVENC, MSDK and QSV plugins only when the installed encoder exposes
 live bitrate control. Selection opens the actual device and skips unavailable encoders.
 An installed `x264enc` is tried after the hardware candidates, with low-latency
-software settings and the same live bitrate control. Its GPL-licensed plugin
-remains a system dependency; Piik does not bundle or install it.
+software settings and the same live bitrate control. Optional AV1/HEVC uses
+matching installed encoder and parser plugins; `x265enc` supplies a software
+HEVC path. Hardware discovery is a hint: the actual pipeline and independent
+first frame must still succeed. GPL-licensed encoder plugins remain system
+dependencies; Piik does not bundle or install them. Linux software AV1 is not
+yet part of the adapter.
 `ashpd` and the `reis` input bindings use MIT licensing;
 the GStreamer Rust bindings use MIT/Apache-2.0. GStreamer and system-installed
 plugins retain their own licenses.
 
-Android uses MediaProjection and independent H264/VP8 NDK MediaCodec encodings through
-the Rust JNI, NDK and EGL bindings. The [Android runtime](../../mobile/README.md)
+Android uses MediaProjection and independent NDK MediaCodec encodings through
+the Rust JNI, NDK and EGL bindings. H264/VP8 remain the startup formats;
+Auto can nominate AV1/HEVC from the device's actual Surface encoder capabilities.
+The named provider must accept the requested format and emit an independent
+frame before use. The [Android runtime](../../mobile/README.md)
 owns the system-browser shell and build inputs; source permission and capture
 retain the same selecting-page lease.
 

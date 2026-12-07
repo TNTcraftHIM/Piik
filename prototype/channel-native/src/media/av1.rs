@@ -44,22 +44,45 @@ impl OperatingPoint {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ObuInput {
+    Received,
+    #[cfg(any(feature = "capture", test))]
+    CaptureFrame,
+    #[cfg(any(feature = "capture", test))]
+    CaptureConfiguration,
+}
+
 #[derive(Default)]
 pub(crate) struct Sequence {
     header: Option<(Vec<u8>, OperatingPoint, bool)>,
 }
 
 impl Sequence {
+    /// Install a separate codec-configuration OBU sequence before its first frame.
+    #[cfg(any(feature = "capture", test))]
+    pub(crate) fn configure(&mut self, obus: &[u8]) -> Result<()> {
+        ensure!(obus.len() <= super::MAX_AU, "AV1 codec configuration exceeds media limit");
+        let mut next = Self::default();
+        ensure!(
+            next.inspect(obus, ObuInput::CaptureConfiguration)?.is_none(),
+            "invalid AV1 codec configuration"
+        );
+        *self = next;
+        Ok(())
+    }
+
     /// Validate native low-overhead OBUs and prime a clean displayed key for a cold reader.
+    #[cfg(any(feature = "capture", test))]
     pub(crate) fn prepare(&mut self, au: &mut Vec<u8>, clean: bool) -> Result<bool> {
         let (key, insert_at, received_header) = self
-            .inspect(au)?
+            .inspect(au, ObuInput::CaptureFrame)?
             .ok_or_else(|| anyhow!("AV1 frame before sequence header"))?;
         self.prime(au, clean && key, insert_at, received_header)
     }
 
     pub(super) fn receive(&mut self, au: &mut Vec<u8>) -> Result<Option<bool>> {
-        let Some((key, at, header)) = self.inspect(au)? else {
+        let Some((key, at, header)) = self.inspect(au, ObuInput::Received)? else {
             return Ok(None);
         };
         self.prime(au, key, at, header).map(Some)
@@ -87,7 +110,7 @@ impl Sequence {
         self.header.as_ref().map(|h| h.1)
     }
 
-    fn inspect(&mut self, au: &[u8]) -> Result<Option<(bool, usize, bool)>> {
+    fn inspect(&mut self, au: &[u8], input: ObuInput) -> Result<Option<(bool, usize, bool)>> {
         let mut position = 0;
         let mut insert_at = 0;
         let mut received_header = false;
@@ -97,6 +120,11 @@ impl Sequence {
             let start = position;
             let mut cursor = Cursor::new(&au[start..]);
             let header = ObuHeader::parse(&mut cursor)?;
+            #[cfg(any(feature = "capture", test))]
+            if input == ObuInput::CaptureConfiguration {
+                ensure!(matches!(header.obu_type, ObuType::SequenceHeader | ObuType::Metadata |
+                    ObuType::TemporalDelimiter | ObuType::Padding), "picture data in AV1 codec configuration");
+            }
             position += usize::try_from(cursor.position())?;
             let size = header
                 .size
@@ -122,6 +150,7 @@ impl Sequence {
                         !received_header && !saw_frame && header.extension_header.is_none(),
                         "unexpected AV1 sequence header"
                     );
+                    let sized = header.size.is_some();
                     let seq = SequenceHeaderObu::parse(header, &mut data)?;
                     let op = seq
                         .operating_points
@@ -134,19 +163,36 @@ impl Sequence {
                     let color = seq.color_config;
                     ensure!(
                         seq.seq_profile == 0
-                            && color.bit_depth == 8
-                            && !color.mono_chrome
+                            && matches!(color.bit_depth, 8 | 10)
                             && color.subsampling_x
                             && color.subsampling_y,
-                        "unexpected AV1 capture format"
+                        "unsupported AV1 Main sequence format"
                     );
+                    if input != ObuInput::Received {
+                        ensure!(color.bit_depth == 8 && !color.mono_chrome,
+                            "unexpected AV1 capture format");
+                    }
                     let point = OperatingPoint {
                         profile: seq.seq_profile,
                         level: op.seq_level_idx,
                         tier: u8::from(op.seq_tier),
                     };
+                    // A standalone unsized header must be delimited before another OBU follows it.
+                    let prefix = if sized {
+                        au[start..end].to_vec()
+                    } else {
+                        let mut prefix = vec![au[start] | 2];
+                        let mut length = size;
+                        while length >= 128 {
+                            prefix.push(length as u8 | 0x80);
+                            length >>= 7;
+                        }
+                        prefix.push(length as u8);
+                        prefix.extend_from_slice(&au[position..end]);
+                        prefix
+                    };
                     self.header = Some((
-                        au[start..end].to_vec(),
+                        prefix,
                         point,
                         seq.reduced_still_picture_header,
                     ));
@@ -175,10 +221,11 @@ impl Sequence {
     }
 }
 
+#[cfg(any(feature = "capture", test))]
 pub(super) fn independent_format(au: &[u8]) -> Result<OperatingPoint> {
     let mut sequence = Sequence::default();
     let (key, _, _) = sequence
-        .inspect(au)?
+        .inspect(au, ObuInput::CaptureFrame)?
         .ok_or_else(|| anyhow!("AV1 frame before sequence header"))?;
     ensure!(key, "expected independent AV1 frame");
     Ok(sequence.header.unwrap().1)
@@ -194,6 +241,20 @@ mod tests {
         0x0a, 0x0f, 0, 0, 0, 0x4e, 0xab, 0xbf, 0xc3, 0x7e, 0, 0x10, 0xcc, 0x81, 0, 0x83, 2, 0x32,
         1, 0x10,
     ];
+
+    #[test]
+    fn main10_is_a_relay_format_and_not_an_nv12_capture() -> Result<()> {
+        // Sequence header from a generated libaom Main 10-bit 4:2:0 keyframe.
+        let header = [10, 10, 0, 0, 0, 3, 55, 248, 230, 215, 206, 2];
+        let mut sequence = Sequence::default();
+        assert_eq!(sequence.receive(&mut header.to_vec())?, None);
+        assert_eq!(sequence.point().unwrap().profile, 0);
+        assert!(Sequence::default().configure(&header).is_err());
+        let frame = [&header[..], &[0x32, 1, 0x10]].concat();
+        assert!(Sequence::default().receive(&mut frame.clone())? == Some(true));
+        assert!(independent_format(&frame).is_err());
+        Ok(())
+    }
 
     #[test]
     fn sequence_header_selects_its_own_level_and_tier() -> Result<()> {
@@ -223,6 +284,29 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn separate_configuration_primes_a_displayed_key() -> Result<()> {
+        let mut sequence = Sequence::default();
+        let split = KEY.len() - 3;
+        // Empty configOBUs leaves sequence discovery to the samples.
+        sequence.configure(&[])?;
+        assert!(sequence.prepare(&mut KEY[split..].to_vec(), true).is_err());
+        assert!(sequence.configure(&[0x22, 1, 0]).is_err()); // Tile group.
+        sequence.configure(&KEY[..split])?;
+        assert!(sequence.configure(KEY).is_err());
+        let mut picture = KEY[split..].to_vec();
+        assert!(sequence.prepare(&mut picture, true)?);
+        assert_eq!(picture, KEY);
+        let mut unsized_header = vec![KEY[0] & !2];
+        unsized_header.extend_from_slice(&KEY[2..split]);
+        sequence.configure(&unsized_header)?;
+        let mut picture = KEY[split..].to_vec();
+        assert!(sequence.prepare(&mut picture, true)?);
+        assert_eq!(picture, KEY);
+        Ok(())
+    }
+
+    #[cfg(all(windows, feature = "capture"))]
     #[tokio::test]
     async fn primed_av1_admission_is_per_reader() -> Result<()> {
         use crate::{
@@ -365,6 +449,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(all(windows, feature = "capture"))]
     #[tokio::test]
     async fn shared_worker_format_change_preserves_presented_and_pending_readers() -> Result<()> {
         use crate::capture::{Encoding, VideoCodec};
@@ -443,6 +528,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "capture")]
     #[tokio::test]
     async fn rejected_h_rid_cannot_keep_more_than_its_own_grant() -> Result<()> {
         use crate::capture::VideoCodec;

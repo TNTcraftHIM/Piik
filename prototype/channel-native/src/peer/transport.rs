@@ -250,7 +250,6 @@ fn transport_codecs(local_input: bool, can_derive_h264: bool) -> str0m::format::
         );
     }
     codecs.enable_vp8(!local_input);
-    #[cfg(all(windows, feature = "capture"))]
     codecs.enable_av1(!local_input);
     // Normal peers can relay in-band HEVC; external local input remains H264.
     codecs.enable_h265(!local_input);
@@ -2032,7 +2031,6 @@ fn codec(params: &PayloadParams) -> RtpCodecParameters {
     let spec = params.spec();
     let mime = match spec.codec {
         Codec::Opus => "audio/opus",
-        #[cfg(all(windows, feature = "capture"))]
         Codec::Av1 => "video/AV1",
         Codec::Vp8 => "video/VP8",
         Codec::H265 => "video/H265",

@@ -13,6 +13,10 @@ pub use encoding::{Encoding, EncodingControl};
 use jni::{jni_sig, jni_str, objects::JString};
 pub use source::{Capture, Control};
 
+pub(crate) fn software_video_codecs() -> Result<Vec<crate::capture::VideoCodec>> {
+    Ok(Vec::new())
+}
+
 pub fn targets() -> Result<Vec<Target>> {
     Ok(vec![Target {
         kind: TargetKind::Picker,

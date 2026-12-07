@@ -26,7 +26,7 @@ impl Picture {
         }
     }
     fn source_is_current(&self, source: &Source) -> bool {
-        #[cfg(all(windows, feature = "capture"))]
+        #[cfg(feature = "capture")]
         {
             source
                 .video()
@@ -35,7 +35,7 @@ impl Picture {
                     .encoder_candidates()
                     .contains(&crate::capture::VideoCodec::Av1)
         }
-        #[cfg(not(all(windows, feature = "capture")))]
+        #[cfg(not(feature = "capture"))]
         {
             let _ = source;
             false
@@ -48,7 +48,7 @@ impl Picture {
     }
 }
 
-#[cfg(all(windows, feature = "capture"))]
+#[cfg(feature = "capture")]
 fn live_capture(producers: &HashMap<Uuid, PreparedSource>, id: Uuid) -> Option<Source> {
     let owner = producers.get(&id)?;
     if !owner.selected || owner.producer.is_stopped() {
@@ -65,7 +65,7 @@ fn live_capture(producers: &HashMap<Uuid, PreparedSource>, id: Uuid) -> Option<S
         .cloned()
 }
 
-#[cfg(all(windows, feature = "capture"))]
+#[cfg(feature = "capture")]
 pub(super) fn picture_slot(
     pair: &Pair,
     producers: &HashMap<Uuid, PreparedSource>,
@@ -101,7 +101,7 @@ pub(super) fn picture_slot(
     })
 }
 
-#[cfg(all(windows, feature = "capture"))]
+#[cfg(feature = "capture")]
 impl Pair {
     pub(super) fn clear_trial_attempt(&mut self, trial: &Picture) {
         if let Some(old) = self
@@ -127,7 +127,7 @@ impl Driver {
         } else {
             true
         };
-        #[cfg(all(windows, feature = "capture"))]
+        #[cfg(feature = "capture")]
         let authoritative = self
             .pairs
             .get(&pair)
@@ -136,7 +136,7 @@ impl Driver {
                 live_capture(&self.local_producers, trial.output.source)
                     .is_some_and(|s| trial.source_is_current(&s))
             });
-        #[cfg(not(all(windows, feature = "capture")))]
+        #[cfg(not(feature = "capture"))]
         let authoritative = false;
         let Some(p) = self.pairs.get_mut(&pair) else {
             return;
@@ -183,7 +183,7 @@ impl Driver {
                 let trial = p.picture.take().unwrap();
                 let selected = p.outputs.get_mut(&key).unwrap();
                 let old = std::mem::replace(selected, trial.output);
-                #[cfg(all(windows, feature = "capture"))]
+                #[cfg(feature = "capture")]
                 {
                     // The selected carrier inherits this source's attempt, including after encoder failure.
                     selected.trial_attempt = Some(trial.source_feed);
@@ -193,7 +193,7 @@ impl Driver {
             }
             PictureState::Failed | PictureState::Presented => {
                 let trial = p.picture.take().unwrap();
-                #[cfg(all(windows, feature = "capture"))]
+                #[cfg(feature = "capture")]
                 if !grant {
                     p.clear_trial_attempt(&trial);
                 }
@@ -203,7 +203,7 @@ impl Driver {
         }
     }
 
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     pub(super) async fn update_pictures(
         &mut self,
         plans: &HashMap<Uuid, bandwidth::BandwidthPlan>,

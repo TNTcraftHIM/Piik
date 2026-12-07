@@ -16,7 +16,6 @@ mod output;
 pub(crate) mod packetizer;
 pub(crate) mod video;
 pub(crate) mod vp8;
-#[cfg(all(windows, feature = "capture"))]
 pub(crate) mod av1;
 pub(crate) mod hevc;
 use anyhow::Result;
@@ -76,10 +75,8 @@ pub(crate) fn derived_codec(codec: &RtpCodec) -> Option<crate::capture::VideoCod
 impl crate::capture::VideoCodec {
     #[cfg(feature = "capture")]
     pub(crate) fn accepts_actual(self, actual: &RtpCodec) -> bool {
-        #[cfg(all(windows, feature = "capture"))]
         if self == Self::Av1 {
-            // The source candidate does not prescribe a level or tier. The AU
-            // parser admitted Main and the MFT read-back verified its output subtype.
+            // The first independent AU supplies the encoder's actual level and tier.
             return actual.mime_type.eq_ignore_ascii_case("video/AV1");
         }
         compatible(actual, &self.matching_format())
@@ -88,10 +85,10 @@ impl crate::capture::VideoCodec {
     /// Representative family/profile for matching the existing adapters. The first AU owns the actual format and H264 level.
     pub(crate) fn matching_format(self) -> RtpCodec {
         match self {
-            #[cfg(all(windows, feature = "capture"))]
+            #[cfg(feature = "capture")]
             // Minimum Main-format nomination only. Never assign it to Video or advertise it.
             Self::Hevc { main_tier_ceiling } => hevc::format(0, 1, 0, main_tier_ceiling),
-            #[cfg(all(windows, feature = "capture"))]
+            #[cfg(feature = "capture")]
             Self::Av1 => av1::OperatingPoint { profile: 0, level: 0, tier: 0 }.rtp(),
             Self::H264 => RtpCodec::h264([0x42, 0xe0, 0x1f]),
             Self::Vp8 => RtpCodec { mime_type: "video/VP8".into(), clock_rate: 90_000, ..Default::default() },
@@ -223,7 +220,6 @@ fn h264_level(codec: &RtpCodec) -> Option<u8> {
 }
 /// Only a scoped AV1 picture trial may exceed a receiver's level or tier declaration.
 pub(crate) fn picture_compatible(actual: &RtpCodec, remote: &RtpCodec) -> bool {
-    #[cfg(all(windows, feature = "capture"))]
     if actual.mime_type.eq_ignore_ascii_case("video/AV1") && remote.mime_type.eq_ignore_ascii_case("video/AV1")
         && actual.clock_rate == 90000 && remote.clock_rate == 90000 {
         return av1::OperatingPoint::receive(actual).zip(av1::OperatingPoint::receive(remote))
@@ -242,7 +238,6 @@ pub(crate) fn compatible(source: &RtpCodec, negotiated: &RtpCodec) -> bool {
             .zip(hevc::main_tier_level(negotiated))
             .is_some_and(|(actual, ceiling)| actual <= ceiling);
     }
-    #[cfg(all(windows, feature = "capture"))]
     if source.mime_type.eq_ignore_ascii_case("video/AV1") {
         return av1::OperatingPoint::receive(source).zip(av1::OperatingPoint::receive(negotiated)).is_some_and(|(actual,remote)|actual.fits(remote));
     }
@@ -372,8 +367,8 @@ impl Source {
         match self.video().and_then(|_| derived_codec(self.codec())) {
             Some(VideoCodec::H264) => &[VideoCodec::H264],
             Some(VideoCodec::Vp8) => &[VideoCodec::Vp8],
-            #[cfg(all(windows, feature = "capture"))]
-            Some(VideoCodec::Av1 | VideoCodec::Hevc { .. }) => &[], // No AV1 decoding/derivation from incoming RTP.
+            #[cfg(feature = "capture")]
+            Some(VideoCodec::Av1 | VideoCodec::Hevc { .. }) => &[],
             None => &[],
         }
     }

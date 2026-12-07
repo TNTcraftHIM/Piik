@@ -86,7 +86,7 @@ impl Control {
         self.change_video(VideoChange::Quality(settings)).await.map(|_| ())
     }
     pub async fn configure_encoding(&self, mode: VideoCodecMode, execution: EncodingExecution) -> Result<VideoCodec> {
-        execution.validate()?;
+        execution.validate(mode)?;
         self.change_video(VideoChange::Encoding(mode, execution)).await
     }
     async fn change_video(&self, change: VideoChange) -> Result<VideoCodec> {

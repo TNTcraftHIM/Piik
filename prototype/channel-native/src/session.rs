@@ -2325,7 +2325,7 @@ impl Session {
         if request.result.is_closed() {
             return Ok(());
         }
-        if let Err(error) = request.options.encoding_execution.validate() {
+        if let Err(error) = request.options.encoding_execution.validate(request.options.codec_mode) {
             let _ = request.result.send(Err(error.to_string()));
             return Ok(());
         }

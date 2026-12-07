@@ -391,7 +391,7 @@ async fn stalled_handshake_drains_peer_events_and_keeps_the_endpoint_for_join() 
     session.release().await.unwrap();
 }
 
-#[cfg(not(all(feature = "capture", target_os = "windows")))]
+#[cfg(not(feature = "capture"))]
 #[tokio::test]
 async fn unsupported_software_execution_rejects_before_room_or_capture_effects() {
     use crate::capture::{EncodingExecution, Settings, Target, TargetKind, VideoCodecMode};

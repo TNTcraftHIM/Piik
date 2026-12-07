@@ -2439,7 +2439,14 @@ async fn capture_targets() -> Result<Value> {
     #[cfg(feature = "capture")]
     {
         tokio::task::spawn_blocking(|| {
-            let codecs = piik_channel_native::capture::video_codecs()?;
+            use piik_channel_native::capture::{self, VideoCodec};
+            let names = |codecs: Vec<VideoCodec>| codecs.into_iter().map(|codec| match codec {
+                VideoCodec::H264 => "h264",
+                VideoCodec::Vp8 => "vp8",
+                VideoCodec::Av1 => "av1",
+                VideoCodec::Hevc { .. } => "hevc",
+            }).collect::<Vec<_>>();
+            let codecs = names(capture::video_codecs()?);
             let sources = if codecs.is_empty() {
                 Vec::new()
             } else {
@@ -2449,7 +2456,7 @@ async fn capture_targets() -> Result<Value> {
                     .collect()
             };
             let audio = piik_channel_native::capture::audio_capabilities();
-            let mut result = json!({"sources": sources, "codecs": codecs, "softwareEncodingCodecs": piik_channel_native::capture::software_video_codecs()?, "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion, "systemAudio": audio.system_audio, "captureBorderControl": piik_channel_native::capture::capture_border_control(), "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
+            let mut result = json!({"sources": sources, "codecs": codecs, "softwareEncodingCodecs": names(capture::software_video_codecs()?), "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion, "systemAudio": audio.system_audio, "captureBorderControl": piik_channel_native::capture::capture_border_control(), "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
             #[cfg(target_os = "windows")]
             {
                 if piik_channel_native::capture::capture_cursor_control() {

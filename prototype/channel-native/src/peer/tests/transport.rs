@@ -1283,6 +1283,7 @@ fn transit_without_derivation_advertises_cb_while_local_input_keeps_all_profiles
         let mut vp8 = false;
         let mut opus = false;
         let mut hevc = false;
+        let mut av1 = false;
         for params in offer.media_lines.iter().flat_map(|line| line.rtp_params()) {
             match params.spec().codec {
                 Codec::H264 => {
@@ -1297,6 +1298,7 @@ fn transit_without_derivation_advertises_cb_while_local_input_keeps_all_profiles
                 }
                 Codec::H265 => hevc = params.spec().format.h265_profile_tier_level.is_some_and(|p| p.profile_id() == 1 && p.tier_flag() == 0 && p.level_id() == 180),
                 Codec::Vp8 => vp8 = true,
+                Codec::Av1 => av1 = true,
                 Codec::Opus => opus = true,
                 _ => {}
             }
@@ -1305,6 +1307,7 @@ fn transit_without_derivation_advertises_cb_while_local_input_keeps_all_profiles
         ensure!(profiles == expected_profiles);
         ensure!(vp8 == !local_input && opus);
         ensure!(hevc == !local_input);
+        ensure!(av1 == !local_input);
     }
     Ok(())
 }

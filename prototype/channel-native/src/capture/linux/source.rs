@@ -1,5 +1,5 @@
 use super::{frames, message_error, Encoding, Frames, Pipeline, RawFrame};
-use crate::capture::{FrameTiming, FramerateRequest, Settings, Target, TargetKind, VideoCodec};
+use crate::capture::{EncodingExecution, FrameTiming, FramerateRequest, Settings, Target, TargetKind, VideoCodec};
 use crate::input::{linux::Connection as Eis, Source as InputSource};
 use crate::portal;
 use anyhow::{anyhow, ensure, Context as _, Result};
@@ -136,6 +136,12 @@ impl Capture {
     }
     pub fn encode(&self, settings: Settings, codec: VideoCodec) -> Result<Encoding> {
         self.frames.encode(settings, codec)
+    }
+    pub(crate) fn has_encoder(&self, codec: VideoCodec) -> bool {
+        super::encoding::available(codec, EncodingExecution::Auto).unwrap_or(false)
+    }
+    pub fn encode_with_execution(&self, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
+        self.frames.encode_with_execution(settings, codec, execution)
     }
     pub fn control(&self) -> Control {
         self.control.clone()
