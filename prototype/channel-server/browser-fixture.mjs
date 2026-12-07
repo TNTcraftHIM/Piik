@@ -1,6 +1,16 @@
 // Shared owned-canvas/audio fixture for normal and kernel-NAT Browser acceptance.
 import assert from "node:assert/strict";
 
+export function describeError(error, seen = new WeakSet()) {
+  if (!(error instanceof Error)) return String(error);
+  if (seen.has(error)) return "[Circular error cause]";
+  seen.add(error);
+  return {
+    name: error.name, message: error.message, stack: error.stack,
+    cause: error.cause === undefined ? undefined : describeError(error.cause, seen),
+  };
+}
+
 export function fixture(browser) {
 async function evaluate(index, expression) {
   const script = `(async () => JSON.stringify(await (${expression})))()`;
@@ -67,6 +77,15 @@ function captureProbe(name) {
     const voicePlayers = new Map();
     const record = (direction, data) => {
       const event = JSON.parse(data);
+      const trace = window.__leaveTrace ??= [];
+      if (direction === 'sent' && event.type === 'voice' && event.joined === false && event.requestId) {
+        trace.push({now: performance.timeOrigin + performance.now(), type: 'leave-sent',
+          requestId: event.requestId, roomId: event.roomId});
+      }
+      if (direction === 'received' && event.type === 'reply' && trace.some(entry => entry.type === 'leave-sent' && entry.requestId === event.requestId)) {
+        trace.push({now: performance.timeOrigin + performance.now(), type: 'leave-reply',
+          requestId: event.requestId, result: event.result?.type, code: event.result?.code});
+      }
       const conversation = event.type === 'conversation' ? event.packet : undefined;
       const command = conversation?.command ?? event.input?.action?.command;
       const conversationRecord = conversation?.record ?? conversation?.notice;

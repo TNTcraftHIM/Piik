@@ -47,6 +47,10 @@ that design can be replaced by a better one that serves the same statement.
   [Room data](./research/channel-storage-and-identity.md)
 - **One implementation of the rules.** The same rules run in every runtime
   from one shared core. A runtime owns only its local resources.
+- **One participant across linked runtimes.** A Browser and its approved App
+  are one logical participant. Each retains its own capabilities and resource
+  responsibilities; their contribution limit applies to their combined work.
+  [Contribution](./research/channel-forwarding-plan.md#contribution-budget)
 - **Two planes.** Light data travels on the channel connection and is handled
   by the authority of the channel or room. Heavy data travels on routes of its
   own and is distributed by the activity that originates it.
