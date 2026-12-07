@@ -115,6 +115,84 @@ impl Pair {
 }
 
 impl Driver {
+    /// Project current owner facts without advancing sampling windows or publishing demand.
+    pub(super) fn picture_diagnostics(&self) -> Vec<serde_json::Value> {
+        self.pairs.values().flat_map(|pair| {
+            #[cfg(feature = "capture")]
+            let slot = picture_slot(pair, &self.local_producers, &self.publications);
+            #[cfg(not(feature = "capture"))]
+            let slot: Option<(Uuid, Uuid)> = None;
+            let estimate = *pair.bandwidth.borrow();
+            pair.plan.outgoing.iter().filter(|flow| flow.selected).filter_map(move |flow| {
+                let output = pair.outputs.get(&(flow.id, MediaKind::Video))?;
+                let trial = pair.picture.as_ref().filter(|trial| trial.flow == flow.id);
+                #[cfg(feature = "capture")]
+                let capture = live_capture(&self.local_producers, output.source);
+                #[cfg(feature = "capture")]
+                let attempted = capture.as_ref().and_then(Source::video)
+                    .zip(output.trial_attempt.as_ref())
+                    .is_some_and(|(feed, previous)| previous.same(feed));
+                #[cfg(feature = "capture")]
+                let live_capture = capture.is_some();
+                #[cfg(not(feature = "capture"))]
+                let (attempted, live_capture) = (false, false);
+                let grants = |out: &Output| {
+                    #[cfg(feature = "capture")]
+                    {
+                        let collect = |demands: &[crate::media::encodings::VideoDemand]| {
+                            demands.iter().filter(|demand| demand.output == out.id).map(|demand| {
+                                let (kind, codec, bps) = match demand.encoding {
+                                    crate::media::encodings::EncodingRequest::Forward => ("forward", None, None),
+                                    crate::media::encodings::EncodingRequest::Paused => ("paused", None, None),
+                                    crate::media::encodings::EncodingRequest::Encode(codec, bps) => ("encode", Some(codec), Some(bps.get())),
+                                };
+                                serde_json::json!({"rid":demand.rid, "allocationEncoderBps":demand.allocation.encoder_bps,
+                                    "request":kind, "encoder":codec, "requestedEncoderBps":bps})
+                            }).collect::<Vec<_>>()
+                        };
+                        if let Some(producer) = self.local_producers.get(&out.source)
+                            .filter(|source| source.selected && !source.producer.is_stopped())
+                            .and_then(|source| source.producer.capture())
+                        {
+                            return Some(collect(&producer.producer.diagnostics_demands()));
+                        }
+                        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+                        if let Some(grants) = self.derived.get(&out.source)
+                            .and_then(|producer| producer.with_diagnostic_demands(collect))
+                        {
+                            return Some(grants);
+                        }
+                    }
+                    let _ = out;
+                    None::<Vec<serde_json::Value>>
+                };
+                let formats = |out: &Output| out.codecs().iter().map(|codec| {
+                    crate::media::diagnostic_format(&codec.rtp_codec)
+                }).collect::<Vec<_>>();
+                let trial_state = trial.map(|trial| serde_json::json!({
+                    "outputId":trial.output.id, "incumbentOutputId":trial.incumbent,
+                    "sourceId":trial.output.source, "exchangeId":trial.exchange,
+                    "accepted":trial.accepted, "candidateFormatNegotiated":trial.output.has_trial_codec(),
+                    "floorFormatNegotiated":trial.has_floor(),
+                    "negotiatedFormats":formats(&trial.output), "publishedGrants":grants(&trial.output),
+                }));
+                Some(serde_json::json!({
+                    "pairId":pair.plan.id, "flowId":flow.id, "outputId":output.id, "sourceId":output.source,
+                    "connected":pair.connected(), "feedbackBps":estimate.feedback(),
+                    "pendingOffer":pair.pending_offer.is_some(),
+                    "hasUnselectedFlow":pair.plan.outgoing.iter().any(|flow| !flow.selected),
+                    "publicationPaused":self.publications.get(&flow.publication_id).map(|info|info.paused),
+                    "stableOutput":pair.stable_outputs.as_ref().map(|stable|stable.contains(&output.id)),
+                    "deliveredFloor":output.delivered.load(Ordering::Relaxed),
+                    "wantsAv1":output.wants_av1(), "liveCaptureSource":live_capture, "attemptedForCurrentFeed":attempted,
+                    "selectedPictureSlot":slot == Some((flow.id, output.id)),
+                    "trialAllocationState":if trial.is_some() {"created"} else {"not_created"},
+                    "negotiatedFormats":formats(output), "publishedGrants":grants(output), "trial":trial_state,
+                }))
+            })
+        }).collect()
+    }
+
     pub(super) async fn picture_receipt(&mut self, pair: Uuid, event: Av1Picture) {
         let grant = if event.state == PictureState::Presented {
             let Some(trial) = self.pairs.get(&pair).and_then(|p| p.picture.as_ref()) else {
@@ -393,6 +471,20 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         pair.bandwidth = watch::channel(transport::Estimate::Feedback(3_000_000.)).1;
 
         let drive = |driver: &Driver| driver.bandwidth_plans(Instant::now());
+        let plan = drive(&fixture.driver);
+        fixture.driver.reconcile_producers(&plan).await;
+        let sampled = fixture.driver.local_diagnostics().await?;
+        let row = sampled["pictureEligibility"].as_array().unwrap().iter()
+            .find(|row| row["outputId"] == id.to_string()).unwrap();
+        assert_eq!(row["feedbackBps"], 3_000_000.0);
+        assert_eq!(row["selectedPictureSlot"], true);
+        assert_eq!(row["trialAllocationState"], "not_created");
+        assert_eq!(row["publishedGrants"][0]["allocationEncoderBps"],
+            plan[&fixture.sink].video[&key.0].encoder_bps);
+        let source_row = sampled["sources"].as_array().unwrap().iter()
+            .find(|row| row["sourceId"] == source.id.to_string()).unwrap();
+        assert_eq!(source_row["encoderCandidates"], serde_json::json!(["vp8", "av1"]));
+
         let plans = drive(&fixture.driver);
         fixture.driver.update_pictures(&plans).await;
         let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
@@ -498,6 +590,15 @@ async fn failed_outputs_keep_their_join_after_retirement() -> Result<()> {
         let source = live.source;
         let stale = Uuid::new_v4();
         let current = fixture.driver.sources[&source].clone();
+        let before = fixture.driver.local_diagnostics().await?;
+        let selected = |snapshot: &serde_json::Value| snapshot["pictureEligibility"].as_array().unwrap()
+            .iter().find(|item| item["outputId"] == floor.to_string()).cloned().unwrap();
+        let recorded = selected(&before);
+        anyhow::ensure!(recorded["sourceId"] == source.to_string());
+        anyhow::ensure!(recorded["trialAllocationState"] == "not_created" && recorded["trial"].is_null());
+        let source_row = before["sources"].as_array().unwrap().iter()
+            .find(|item| item["sourceId"] == source.to_string()).unwrap();
+        anyhow::ensure!(source_row["encoderCandidates"].is_array() && source_row["format"]["mime"].is_string());
         let pc = fixture.driver.pairs[&pair].pc.clone();
         let output = Output::new(&pc, &current, Uuid::new_v4().to_string(), pair, key,
             fixture.driver.events.clone(), Default::default(), false, false).await?;
@@ -507,6 +608,18 @@ async fn failed_outputs_keep_their_join_after_retirement() -> Result<()> {
             flow, incumbent: floor, source_feed: Video::new(SourceTime::local(now, SystemInstant::now(now)), Default::default()),
             output, exchange: None, accepted: false, deadline: now + Duration::from_secs(5),
         });
+
+        let sampled = fixture.driver.local_diagnostics().await?;
+        let recorded = selected(&sampled);
+        anyhow::ensure!(recorded["trial"]["outputId"] == trial.to_string());
+        anyhow::ensure!(recorded["trial"]["publishedGrants"].is_null());
+        let mut picture_zip = Vec::new();
+        crate::diagnostics::snapshot().with_app_state(sampled)
+            .write_archive(&mut picture_zip, "test", "test", "fixture", crate::diagnostics::ExportOptions::default())?;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(picture_zip))?;
+        let exported: serde_json::Value = serde_json::from_reader(zip.by_name("app-state.json")?)?;
+        anyhow::ensure!(selected(&exported) == recorded);
+        anyhow::ensure!(!recorded.to_string().contains("candidate:") && !recorded.to_string().contains("sprop-parameter-sets"));
 
         fixture.driver.output_failed(pair, key, stale, trial).await;
         anyhow::ensure!(fixture.driver.pairs[&pair].picture.is_some());

@@ -19,7 +19,7 @@ pub(crate) mod vp8;
 pub(crate) mod av1;
 pub(crate) mod hevc;
 use anyhow::Result;
-pub(crate) use output::Output;
+pub(crate) use output::{diagnostic_format, Output};
 use rtc_rtp as rtp;
 use std::{
     collections::HashMap,

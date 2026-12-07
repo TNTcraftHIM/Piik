@@ -420,7 +420,7 @@ impl Driver {
     }
 
     #[cfg(feature = "capture")]
-    async fn reconcile_producers(&mut self, plans: &HashMap<Uuid, BandwidthPlan>) {
+    pub(super) async fn reconcile_producers(&mut self, plans: &HashMap<Uuid, BandwidthPlan>) {
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
         {
             let retired: Vec<_> = self

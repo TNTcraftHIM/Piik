@@ -197,6 +197,10 @@ impl Producer {
         self.demands.subscribe()
     }
 
+    pub(crate) fn diagnostics_demands(&self) -> watch::Ref<'_, Vec<VideoDemand>> {
+        self.demands.borrow()
+    }
+
     pub fn set_demands(&self, next: Vec<VideoDemand>) {
         self.demands.send_if_modified(|current| {
             if *current == next {

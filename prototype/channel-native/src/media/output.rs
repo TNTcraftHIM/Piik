@@ -578,18 +578,49 @@ impl Output {
 }
 
 // These formats come from the local AU parser or normalized SDK payloads,
-// not raw SDP. Retain only the AVC parameters relevant to the failed match.
-fn diagnostic_format(codec: &RtpCodec) -> serde_json::Value {
+// not raw SDP. Retain only normalized codec fields relevant to matching.
+pub(crate) fn diagnostic_format(codec: &RtpCodec) -> serde_json::Value {
     let profile = super::fmtp(codec, "profile-level-id")
         .and_then(|value| u32::from_str_radix(value, 16).ok()).map(|value| format!("{value:06x}"));
     let packetization = super::fmtp(codec, "packetization-mode").and_then(|value| value.parse::<u8>().ok());
-    serde_json::json!({"mime": codec.mime_type, "clock_rate": codec.clock_rate,
-        "profile_level_id": profile, "packetization_mode": packetization})
+    let mut format = serde_json::json!({"mime": codec.mime_type, "clock_rate": codec.clock_rate,
+        "profile_level_id": profile, "packetization_mode": packetization});
+    let keys = if codec.mime_type.eq_ignore_ascii_case("video/AV1") {
+        ["profile", "level-idx", "tier"]
+    } else if codec.mime_type.eq_ignore_ascii_case("video/H265") {
+        ["profile-id", "level-id", "tier-flag"]
+    } else {
+        return format;
+    };
+    for key in keys {
+        format[key] = serde_json::json!(super::fmtp(codec, key)
+            .and_then(|value| value.parse::<u8>().ok()));
+    }
+    format
 }
 
 #[cfg(test)]
 mod diagnostics_tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_hevc_format_retains_numeric_profile_tier_level() {
+        let mut codec = RtpCodec {
+            mime_type: "video/H265".into(),
+            sdp_fmtp_line: "profile-id=1;level-id=120;tier-flag=0;sprop-vps=private-bits".into(),
+            ..Default::default()
+        };
+        let format = diagnostic_format(&codec);
+        assert_eq!(format["profile-id"], 1);
+        assert_eq!(format["level-id"], 120);
+        assert_eq!(format["tier-flag"], 0);
+        assert!(!format.to_string().contains("private-bits"));
+        codec.sdp_fmtp_line = "profile-id=private;level-id=256;tier-flag=-1".into();
+        let format = diagnostic_format(&codec);
+        for key in ["profile-id", "level-id", "tier-flag"] {
+            assert!(format[key].is_null());
+        }
+    }
 
     #[test]
     fn rejected_output_format_keeps_profile_without_sdp_or_extension_fields() {
