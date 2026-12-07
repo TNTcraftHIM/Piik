@@ -49,7 +49,9 @@ test("room creation keeps its optional forwarding default and validates the crea
     onClose() {}, onCreated() {},
   });
   const markup = renderToStaticMarkup(dialog());
-  expect(markup).toMatch(/<details class="c3-settings-details"><summary>(?:<span[^>]*>[^<]+<\/span>){2}<\/summary>(?:(?!<\/details>).)*name="relay-capacity"/);
+  expect(markup).toMatch(/<details[^>]*><summary>[^]*?<\/summary>(?:(?!<\/details>).)*name="relay-capacity"/);
+  const forwarding = markup.match(/<details\b[^>]*>.*?<\/details>/g)?.find(section => section.includes('name="relay-capacity"'));
+  expect(forwarding?.match(/<summary>(.*?)<\/summary>/)?.[1]).toContain(say("channel.forwarding.auto"));
   expect(markup).not.toContain('name="audioBitrate"');
   try {
     await act(() => root.render(dialog()));
