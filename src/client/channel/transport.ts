@@ -15,7 +15,7 @@ import { samePictureAttempt } from "./picture-proof";
 import { DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
 import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
 import { BrowserEncodingOutput, supportsBrowserEncoding } from "../media/browser-encoding-output";
-import { nativeVideoBudget, videoOutbound } from "../media/browser-encoding-stats";
+import { nativeVideoBudget, supportsPoolCodec, videoOutbound } from "../media/browser-encoding-stats";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../media/browser-encoding-pool";
 import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "../media/sender-video-track";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
@@ -747,13 +747,13 @@ export class ChannelTransport {
       const transceiver = this.pc.addTransceiver(track, { direction: "sendonly", streams: [owner.stream],
         ...(video ? { sendEncodings: encodings } : {}) });
       const sender = transceiver.sender;
-      const actual = switchable && sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }> | undefined;
+      const actual = (switchable || pooled) ? sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }> : undefined;
       const codecSelection = !!(actual && codec && actual.length === encodings.length && actual.every(e => e.codec && matchesVideoCodec(e.codec, codec.primary)));
       binding = { sender, transceiver, source, codecSelection,
         initialCodec: codecSelection ? codec : undefined, lifetime: new AbortController() };
       if (switchable && codecSelection) transceiver.setCodecPreferences(switchable);
       else if (video && codec && !applyVideoCodecPreference(transceiver, codec)) throw new Error("video_codec_unsupported");
-      if (pooled) {
+      if (pooled && supportsPoolCodec(actual?.[0]?.codec)) {
         // Attach synchronously while the encoded stream is still claimable.
         const active = binding;
         try {
@@ -854,7 +854,7 @@ export class ChannelTransport {
       const actual = sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }>;
       if (actual.length !== 1 || !actual[0].codec || !matchesVideoCodec(actual[0].codec, family)) throw new Error("video_codec_unsupported");
       const candidate: SenderBinding = { sender, transceiver, source: floor.source, codecSelection: true, lifetime: new AbortController(), stream };
-      if (this.options.videoPool && supportsBrowserEncoding()) candidate.encoded = new BrowserEncodingOutput(sender, () => {
+      if (this.options.videoPool && supportsBrowserEncoding() && supportsPoolCodec(actual[0].codec)) candidate.encoded = new BrowserEncodingOutput(sender, () => {
         if (this.ownsSender(id, owner, candidate)) this.failSender(id, owner, candidate);
       }, { flowId: id });
       owner.senders.push(candidate);

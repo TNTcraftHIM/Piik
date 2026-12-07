@@ -16,13 +16,18 @@ export function videoOutbound(report: RTCStatsReport, activeOnly = true): RTCOut
   return videos.length === 1 ? videos[0] : undefined;
 }
 
+export function supportsPoolCodec(codec: RTCRtpCodec | undefined): boolean {
+  const mime = codec?.mimeType?.toLowerCase();
+  return mime === "video/vp8" || mime === "video/av1"
+    || (mime === "video/h264" && normalizeFmtp(codec?.sdpFmtpLine).split(";").includes("packetization-mode=1"));
+}
+
 export function negotiatedCodec(report: RTCStatsReport): RTCRtpCodec | undefined {
   // A paused sender retains its codec. Prefer its active stream, or the only
   // reported stream; multiple inactive histories cannot identify that codec.
   const outbound = videoOutbound(report) ?? videoOutbound(report, false);
   const codec = outbound?.codecId ? report.get(outbound.codecId) : undefined;
-  if (!codec || !["video/vp8", "video/h264", "video/av1"].includes(codec.mimeType?.toLowerCase())) return;
-  if (codec.mimeType.toLowerCase() === "video/h264" && !normalizeFmtp(codec.sdpFmtpLine).split(";").includes("packetization-mode=1")) return;
+  if (!codec || !supportsPoolCodec(codec)) return;
   return RTCRtpSender.getCapabilities("video")?.codecs.find((candidate) => codecIdentity(candidate) === codecIdentity(codec));
 }
 
