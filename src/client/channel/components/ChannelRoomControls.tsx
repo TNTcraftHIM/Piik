@@ -177,7 +177,8 @@ function RoomCreationForm({ channel, inviteOnly, closeOnly, run, onSave, onClose
         <ChannelAction icon="x" quiet label={t("room.copy.remove")} disabled={busy || backupBusy || inspecting} onClick={() => setCopy(null)} />
       </section>}
       <p><RoomHostingNote channel={channel} /></p>
-      <details className="c3-settings-details"><summary>{t("room.relay.default")}</summary>
+      <details className="c3-settings-details">
+        <summary><span>{t("room.relay.default")}</span><span className="c3-settings-value">{draft.relayCapacity ?? t("channel.forwarding.auto")}</span></summary>
         <RoomForwardingDefault value={draft.relayCapacity} disabled={disabled} onChange={relayCapacity => change({ relayCapacity })} />
       </details>
     </RoomForm>
