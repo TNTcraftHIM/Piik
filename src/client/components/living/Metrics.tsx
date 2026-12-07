@@ -20,7 +20,7 @@ interface MetricValue {
   tone?: ComicTone;
 }
 
-interface MetricGroup { label: CopyKey; values: MetricValue[] }
+interface MetricGroup { label: CopyKey; values: MetricValue[]; note?: string }
 
 // One value for each observed sender reason. Unknown reasons remain explicit;
 // none describes this field, not a verdict about the whole connection.
@@ -46,10 +46,12 @@ export function secondaryMetrics(
   direction: "send" | "receive",
   t: (key: CopyKey, vars?: Record<string, string>) => string,
   media: "video" | "audio",
+  presentation?: { metrics: ConnectionMetrics; note?: string },
 ): MetricGroup[] {
   const groups: MetricGroup[] = [];
   let values: MetricValue[] = [];
-  const group = (label: CopyKey) => { values = []; groups.push({ label, values }); };
+  const sampleCaption = (sample: ConnectionMetrics, source?: string) => [source, sample.sampleWindowMs === null ? undefined : t("connection.sampleWindow", { ms: String(Math.round(sample.sampleWindowMs)) })].filter(Boolean).join(" · ");
+  const group = (label: CopyKey, note?: string) => { values = []; groups.push({ label, values, note }); };
   const readable = (value: number | null, digits = 0): string =>
     value === null || !Number.isFinite(value) ? t("stats.unknown") : value.toFixed(digits);
   const addNumber = (
@@ -74,7 +76,7 @@ export function secondaryMetrics(
     }
     return groups.filter(group => group.values.length);
   }
-  group("stats.group.network");
+  group("stats.group.network", presentation ? sampleCaption(metrics) : undefined);
   addNumber("stats.rtt", metrics.rttMs, "ms");
   if (direction === "send") addNumber("stats.outgoing", metrics.availableOutgoingKbps, "kbps");
   else addNumber("stats.jitter", metrics.jitterMs, "ms", 1);
@@ -132,12 +134,13 @@ export function secondaryMetrics(
     }
     addNumber("stats.encodeMs", metrics.intervalEncodeMs, "ms", 1);
   } else {
-    group("stats.group.playback");
-    addNumber("stats.dropped", metrics.intervalFramesDropped, "", 0);
-    addNumber("stats.decodeMs", metrics.intervalDecodeMs, "ms", 1);
-    addNumber("stats.freezeCount", metrics.intervalFreezeCount, "", 0);
-    addNumber("stats.freezeDuration", metrics.intervalFreezeDurationMs, "ms", 1);
-    addNumber("stats.videoBuffer", metrics.videoJitterBufferDelayMs, "ms", 1);
+    const playback = presentation?.metrics ?? metrics;
+    group("stats.group.playback", presentation && sampleCaption(playback, presentation.note ?? t("connection.localDisplaySample")));
+    addNumber("stats.dropped", playback.intervalFramesDropped, "", 0);
+    addNumber("stats.decodeMs", playback.intervalDecodeMs, "ms", 1);
+    addNumber("stats.freezeCount", playback.intervalFreezeCount, "", 0);
+    addNumber("stats.freezeDuration", playback.intervalFreezeDurationMs, "ms", 1);
+    addNumber("stats.videoBuffer", playback.videoJitterBufferDelayMs, "ms", 1);
   }
 
   group("stats.group.sourceAudio");
@@ -151,15 +154,17 @@ export function secondaryMetrics(
   addNumber("stats.audioJitter", metrics.audioJitterMs, "ms", 1);
 
   if (direction === "receive") {
-    addNumber("stats.playoutDelta", metrics.audioVideoPlayoutDeltaMs, "ms", 1);
-    addNumber("stats.audioBuffer", metrics.audioJitterBufferDelayMs, "ms", 1);
-    if (metrics.audioConcealedSamplesPercent !== null) {
+    const playback = presentation?.metrics ?? metrics;
+    if (presentation) group("stats.group.localAudioPlayback", sampleCaption(playback, presentation.note ?? t("connection.localDisplaySample")));
+    addNumber("stats.playoutDelta", playback.audioVideoPlayoutDeltaMs, "ms", 1);
+    addNumber("stats.audioBuffer", playback.audioJitterBufferDelayMs, "ms", 1);
+    if (playback.audioConcealedSamplesPercent !== null) {
       values.push({
         label: "stats.audioConcealedRate",
-        value: formatPacketLossPercent(metrics.audioConcealedSamplesPercent, t("stats.unknown")),
+        value: formatPacketLossPercent(playback.audioConcealedSamplesPercent, t("stats.unknown")),
       });
     }
-    addNumber("stats.audioConcealed", metrics.intervalAudioConcealmentEvents, "", 0);
+    addNumber("stats.audioConcealed", playback.intervalAudioConcealmentEvents, "", 0);
   }
 
   return groups.filter(group => group.values.length);
@@ -170,7 +175,7 @@ export function MetricGroups({ groups, id }: { groups: readonly MetricGroup[]; i
   if (!groups.length) return null;
   return <div id={id} className="lr-metric-groups" role="group" aria-label={t("stats.more")}>
     {groups.map(group => <section className="lr-metric-group" key={group.label} aria-label={t(group.label)}>
-      <h4 className="lr-metric-group-label">{t(group.label)}</h4>
+      <h4 className="lr-metric-group-label">{t(group.label)}{group.note && <small> · {group.note}</small>}</h4>
       <div className="lr-meter">{group.values.map(value => <MetricCell key={value.label} {...value} />)}</div>
     </section>)}
   </div>;
@@ -225,7 +230,7 @@ function connectionFpsLabel(direction: "send" | "receive", range = false): Metri
 }
 
 export function MetricCells({
-  metrics,
+  metrics, presentation,
   direction,
   expanded,
   onToggle,
@@ -233,6 +238,7 @@ export function MetricCells({
   primary = true,
 }: {
   metrics: ConnectionMetrics;
+  presentation?: { metrics: ConnectionMetrics; note?: string };
   direction: "send" | "receive";
   expanded: boolean;
   onToggle?: (expanded: boolean) => void;
@@ -240,18 +246,19 @@ export function MetricCells({
   primary?: boolean;
 }) {
   const { t } = useCopy();
+  const picture = presentation?.metrics ?? metrics;
   const primaryValues: MetricValue[] = media === "audio" ? [
     { label: "stats.audio", value: metrics.bitrateKbps === null ? t("stats.unknown") : `${metrics.bitrateKbps.toFixed(0)} kbps` },
     { label: "stats.rtt", value: metrics.rttMs === null ? t("stats.unknown") : `${metrics.rttMs.toFixed(0)} ms` },
     { label: "stats.audioLoss", value: formatPacketLossPercent(metrics.packetLossPercent, t("stats.unknown")) },
     { label: "stats.audioJitter", value: metrics.jitterMs === null ? t("stats.unknown") : `${metrics.jitterMs.toFixed(1)} ms` },
   ] : [
-    { label: "stats.resolution", value: metrics.resolution ?? t("stats.unknown") },
+    { label: "stats.resolution", value: picture.resolution ?? t("stats.unknown") },
     {
       label: connectionFpsLabel(direction),
-      value: metrics.framesPerSecond === null || !Number.isFinite(metrics.framesPerSecond)
+      value: picture.framesPerSecond === null || !Number.isFinite(picture.framesPerSecond)
         ? t("stats.unknown")
-        : `${metrics.framesPerSecond.toFixed(1)} fps`,
+        : `${picture.framesPerSecond.toFixed(1)} fps`,
     },
     {
       label: "stats.bitrate",
@@ -261,7 +268,7 @@ export function MetricCells({
     },
     { label: "stats.loss", value: formatPacketLossPercent(metrics.packetLossPercent, t("stats.unknown")) },
   ];
-  const secondary = secondaryMetrics(metrics, direction, t, media);
+  const secondary = secondaryMetrics(metrics, direction, t, media, presentation);
   const warnings = audioCodecWarnings(metrics, t);
   const secondaryId = useId();
 

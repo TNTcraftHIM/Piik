@@ -5,7 +5,7 @@ import type { ChannelConnectionSample } from "../types";
 import type { ConnectionDetail } from "../../components/living/ConnectionDetails";
 import { mergeRouteEdges, type RouteGraphNode } from "../../components/living/route-tree-layout";
 import type { CopyKey } from "../../ui/copy";
-import { EMPTY_METRICS, type ConnectionMetrics } from "../../types";
+import { EMPTY_METRICS } from "../../types";
 
 type Translate = (key: CopyKey, vars?: Record<string, string>) => string;
 
@@ -91,27 +91,20 @@ export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, s
   return { nodes, rootId: screen ? whole(screen.sourceSessionId) : null, edges };
 }
 
-/** What a decoder and a player measure of a received picture, as distinct from what its connection carries. */
-const SHOWN = ["frameWidth", "frameHeight", "resolution", "framesPerSecond", "intervalFramesDecoded", "intervalFramesDropped",
-  "intervalFreezeCount", "intervalFreezeDurationMs", "intervalPauseCount", "intervalPauseDurationMs", "intervalDecodeMs",
-  "videoJitterBufferDelayMs", "audioVideoPlayoutDeltaMs", "audioJitterBufferDelayMs", "audioConcealedSamplesPercent",
-  "intervalAudioConcealmentEvents"] as const satisfies readonly (keyof ConnectionMetrics)[];
-
 export function channelConnectionRows(state: ChannelSnapshot, sessionId: string,
   topology: ChannelTopology | null, samples: readonly ChannelConnectionSample[], t: Translate): ConnectionDetail[] {
   const whole = linkedParticipant(state, topology);
   const presents = (sender: string, receiver: string, publicationId: string) => topology?.screen?.publicationId === publicationId
-    && topology.screen.edges.some(edge => edge.presentation && edge.sender === sender && edge.receiver === receiver);
+    ? topology.screen.edges.find(edge => edge.presentation && edge.sender === sender && edge.receiver === receiver) : undefined;
   // The page's own sample counts while its flow is the selected one.
-  const current = (sample: ChannelConnectionSample) => {
-    if (sample.ownerSessionId !== sessionId) return true;
-    const pair = state.pairs.find(pair => pair.id === sample.pairId);
+  const currentFlow = (sample: ChannelConnectionSample) => {
+    const pair = state.pairs.find(pair => pair.id === sample.pairId && pair.peerId === sample.peerId);
     const flows = sample.direction === "send" ? pair?.outgoing : pair?.incoming;
-    return !!flows?.some(flow => flow.id === sample.flowId && flow.publicationId === sample.publicationId && flow.selected);
+    return flows?.find(flow => flow.id === sample.flowId && flow.publicationId === sample.publicationId && flow.selected);
   };
   return samples.flatMap(sample => {
     const publication = state.publications.find(publication => publication.id === sample.publicationId);
-    if (!publication || !current(sample)) return [];
+    if (!publication || sample.ownerSessionId === sessionId && !currentFlow(sample)) return [];
     const video = publication.kind === "screen" ? samples.find(other => other.connectionId === sample.connectionId
       && other.flowId === sample.flowId && other.direction === sample.direction && other.media === "video") : undefined;
     const sourceSound = publication.kind === "screen" ? samples.find(other => other.connectionId === sample.connectionId
@@ -123,12 +116,22 @@ export function channelConnectionRows(state: ChannelSnapshot, sessionId: string,
     const from = sample.direction === "send" ? sample.ownerSessionId : sample.peerId;
     const to = sample.direction === "send" ? sample.peerId : sample.ownerSessionId;
     const localDisplay = presents(from, to, sample.publicationId);
-    // A linked pair receives a picture on the App's connection and shows it in the page: the row keeps
-    // what that connection carries and takes what is decoded and shown from the page's display.
-    const display = sample.direction === "receive" && sample.media === "video" && presents(to, sessionId, sample.publicationId)
-      ? samples.find(other => other.ownerSessionId === sessionId && other.peerId === to && current(other)
-        && other.publicationId === sample.publicationId && other.direction === "receive" && other.media === "video")?.metrics
+    // The selected presentation names the upstream it actually consumes. A preparing
+    // route for the same publication has no claim to the current page's playback.
+    const display = sample.ownerSessionId !== sessionId && sample.selected
+      && sample.direction === "receive" && sample.media === "video"
+      && presents(to, sessionId, sample.publicationId)?.selected
+      ? samples.find(other => {
+        if (other.ownerSessionId !== sessionId || other.peerId !== to || !other.selected
+          || other.publicationId !== sample.publicationId || other.direction !== "receive" || other.media !== "video") return false;
+        const flow = currentFlow(other);
+        return flow?.presentation && flow.inputFlowId === sample.flowId;
+      })
       : undefined;
+    // Browser RTCStats uses performance.timeOrigin + now; Native timestamps use
+    // their own connection clock and retain the age reported by that runtime.
+    const displayAge = display && (display.sampleAgeMs ?? (display.metrics.sampleTimestampMs === null ? undefined
+      : Math.max(0, performance.timeOrigin + performance.now() - display.metrics.sampleTimestampMs)));
     const source = connectionSessionName(state, publication.sessionId, t);
     const peer = sample.peerId === topology?.transitSession ? t("connection.siteForwarding") : connectionSessionName(state, sample.peerId, t);
     const label = localDisplay ? t("connection.localDisplay")
@@ -138,9 +141,10 @@ export function channelConnectionRows(state: ChannelSnapshot, sessionId: string,
     // Without picture topology, a sample may be the App's local display hop.
     return [{ key: `${sample.ownerSessionId}/${sample.flowId}/${sample.metrics.rtpStatsId}`, connectionId: sample.connectionId,
       media: publication.kind === "voice" ? "audio" : "video", direction: sample.direction,
-      note: sample.sampleAgeMs === undefined ? undefined : t("connection.streamSampleAge", { ms: String(Math.round(sample.sampleAgeMs)) }),
-      route: topology && !localDisplay ? hopRoute(topology, from, to) : undefined, label,
-      metrics: display ? { ...metrics, ...Object.fromEntries(SHOWN.map(key => [key, display[key]])) } : metrics,
+      note: sample.sampleAgeMs === undefined ? undefined : t(display ? "connection.networkSampleAge" : "connection.streamSampleAge", { ms: String(Math.round(sample.sampleAgeMs)) }),
+      route: topology && !localDisplay ? hopRoute(topology, from, to) : undefined, label, metrics,
+      ...(display && { presentation: { metrics: display.metrics, flowId: display.flowId, connectionId: display.connectionId,
+        sampleAgeMs: displayAge, note: displayAge === undefined ? undefined : t("connection.displaySampleAge", { ms: String(Math.round(displayAge)) }) } }),
       detailOnly: publication.kind === "screen" && !topology?.screen || !!localDisplay || !sample.selected || undefined }];
   });
 }

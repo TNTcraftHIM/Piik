@@ -4,6 +4,7 @@ import { packetLossPercentFromDeltas } from "../../shared/packet-loss";
 export interface ConnectionMetricSample {
   connectionId: string;
   metrics: ConnectionMetrics;
+  presentation?: ConnectionMetrics;
 }
 
 // Presentation-only totals. Receive loss uses packet counts; send loss retains
@@ -18,11 +19,12 @@ export function summarizeConnectionMetrics(samples: readonly ConnectionMetricSam
     if (sample.metrics.rttMs !== null && !rtts.has(sample.connectionId)) rtts.set(sample.connectionId, sample.metrics.rttMs);
   }
   const packetSamples = metrics.filter(metric => metric.intervalPacketsReceived !== null && metric.intervalPacketsLost !== null);
-  const measuredResolutions = metrics.map(metric => metric.resolution).filter((value): value is string => value !== null);
+  const pictures = samples.map(sample => sample.presentation ?? sample.metrics);
+  const measuredResolutions = pictures.map(metric => metric.resolution).filter((value): value is string => value !== null);
   const resolutions = [...new Set(measuredResolutions)]
     .sort((a, b) => a.split("x").reduce((area, value) => area * Number(value), 1) - b.split("x").reduce((area, value) => area * Number(value), 1));
   const bitrates = numbers(metrics.map(metric => metric.bitrateKbps));
-  const frames = numbers(metrics.map(metric => metric.framesPerSecond));
+  const frames = numbers(pictures.map(metric => metric.framesPerSecond));
   return {
     bitrateKbps: bitrates.length === metrics.length ? sum(bitrates) : null,
     rttMs: mean([...rtts.values()]),
