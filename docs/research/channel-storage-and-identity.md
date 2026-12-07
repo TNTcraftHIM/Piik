@@ -468,8 +468,8 @@ These are reference points, not Piik presets.
 ## Persistence And Recovery
 
 Keep durable domain and room data for the 3.0 communication model, stored
-outside program/update files. This does not change the published 2.x App's
-process-only room behavior.
+outside program/update files. This does not change the published
+[2.x App's process-only room behavior](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/rooms-access.md#persistence-modes).
 
 The [network model](./channel-network-design.md#activity-and-lifecycle) owns
 hosting availability, signaling recovery and participant lifetimes. When the
@@ -478,7 +478,7 @@ same data restores that room's identity and history while its directory entry
 remains admitted, without resuming captures or calls. Recreating a same-named
 room without its data creates a new room.
 
-The channel retains a bounded recovery registration while withdrawing an offline
+The channel retains a recovery registration while withdrawing an offline
 room from public discovery. The creator can manage that registration, and a
 known link can show the room's offline status.
 It does not automatically become a substitute room host or recover data it never
