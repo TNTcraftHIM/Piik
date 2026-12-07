@@ -90,6 +90,8 @@ export const ko = {
   "room.chat.export": "채팅 텍스트 내보내기 (TXT)",
   "room.chat.purgeHistory": "방 기록 지우기",
   "room.chat.confirmPurgeHistory": "“{name}”의 모든 메시지와 첨부 파일을 영구 삭제할까요? 이미 다운로드한 파일은 그대로 남아요.",
+  "room.relay.awaitingSite": "앱에 저장했습니다. 사이트 확인을 기다리는 중입니다.",
+  "room.relay.linked": "이 웹페이지와 앱",
   "room.relay.webpage": "이 웹페이지",
   "room.relay.app": "연결된 App",
   "channel.forwarding.title": "다른 참가자를 위한 중계",

@@ -89,6 +89,8 @@ export const zhHant = {
   "room.chat.export": "匯出文字記錄（TXT）",
   "room.chat.purgeHistory": "清空房間記錄",
   "room.chat.confirmPurgeHistory": "要永久清空「{name}」的所有訊息及附件嗎？已下載的檔案仍會保留。",
+  "room.relay.awaitingSite": "App 已儲存，等待網站確認。",
+  "room.relay.linked": "此網頁和 App",
   "room.relay.webpage": "此網頁",
   "room.relay.app": "已連線的 App",
   "channel.forwarding.title": "協助轉傳",

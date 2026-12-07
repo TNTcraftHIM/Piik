@@ -113,6 +113,8 @@ export const en: Record<CopyKey, string> = {
   "room.chat.export": "Export chat text (TXT)",
   "room.chat.purgeHistory": "Clear room history",
   "room.chat.confirmPurgeHistory": "Permanently clear all messages and their attachments from “{name}”? Saved downloads are kept.",
+  "room.relay.awaitingSite": "Saved in the App. Waiting for the site to confirm.",
+  "room.relay.linked": "This webpage and App",
   "room.relay.webpage": "This webpage",
   "room.relay.app": "Connected App",
   "channel.forwarding.title": "Forwarding for others",
