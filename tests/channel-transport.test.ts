@@ -2,6 +2,9 @@ import * as browserDiagnostics from "../src/client/lib/debug";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ChannelSignal, PictureSignal } from "../src/client/channel/protocol";
 import { ChannelTransport } from "../src/client/channel/transport";
+import * as encodingOutput from "../src/client/media/browser-encoding-output";
+import type { BrowserEncodingPool, BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
+import type { VideoSenderProfile } from "../src/client/media/quality";
 import { automaticVideoCodecPreference } from "../src/client/webrtc/video-codec";
 import { SCREEN_PREPARE_MS } from "../src/shared/core-limits";
 
@@ -25,6 +28,7 @@ function setup(offers = false, viewer: Partial<ConstructorParameters<typeof Chan
     let parameters: Omit<RTCRtpSendParameters, "codecs" | "headerExtensions" | "rtcp" | "transactionId"> = { encodings: init.sendEncodings ?? [] };
     const transceiver = {
       sender: { track: typeof media === "string" ? null : media, setStreams() {}, async replaceTrack(next: MediaStreamTrack) { this.track = next; }, stream: init.streams![0],
+        createEncodedStreams: () => ({ readable: new ReadableStream(), writable: new WritableStream() }),
         getParameters: () => ({ ...parameters, encodings: parameters.encodings.map(encoding => ({ ...encoding })), codecs: globalThis.RTCRtpSender?.getCapabilities("video")?.codecs ?? [] }),
         async setParameters({ codecs: _, ...next }: RTCRtpSendParameters) { parameters = next; } },
       receiver: { track: { kind: typeof media === "string" ? media : media.kind } }, mid: null as string | null,
@@ -182,8 +186,8 @@ const h265 = { mimeType: "video/H265", clockRate: 90000, sdpFmtpLine: "level-id=
 const knows = (...codecs: RTCRtpCodec[]) => vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs }) });
 
 /** A screen with its sound, shared under the automatic choice, and what drives its pair. */
-function sharedScreen(codecs: RTCRtpCodec[] = [vp8, h264, av1]) {
-  const context = setup(true), { send, transport } = context;
+function sharedScreen(codecs: RTCRtpCodec[] = [vp8, h264, av1], videoPool?: BrowserEncodingPool) {
+  const context = setup(true, { videoPool }), { send, transport } = context;
   knows(...codecs);
   const source = new MediaStream([track("video"), track("audio")]);
   /** null: the viewer is not on the flow, or its sharer fixed the format. */
@@ -346,6 +350,36 @@ test("a candidate is held to a quarter of what its floor is granted where the pa
     await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
     await transport.configureVideo("screen", profile());
     expect(candidate.sender.getParameters().encodings[0].maxBitrate).toBe(300_000);
+  } finally { transport.close(); }
+});
+
+// The pool budgets a member from the profile it is given, so a candidate on trial tells it the trial's ceiling
+// and a producer is chosen for no more than that.
+test("a pool that may encode for a candidate is given the trial's ceiling, and the flow's once the viewer shows it", async () => {
+  vi.spyOn(encodingOutput, "supportsBrowserEncoding").mockReturnValue(true);
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({}), captureStream: () => ({ getVideoTracks: () => [track("video")] }) }) });
+  const asked = new Map<RTCRtpSender, number[]>();
+  const create = vi.fn((_source: MediaStreamTrack, sender: RTCRtpSender, _pc: RTCPeerConnection, profile: VideoSenderProfile) => {
+    asked.set(sender, [profile.maxBitrate]);
+    return { changeCodec: apply => apply(), updateProfile: async next => { asked.get(sender)!.push(next.maxBitrate); }, carrierScale: () => undefined,
+      setPaused() {}, metrics: value => value, dispose() {} } satisfies BrowserPooledSender;
+  });
+  const { add, send, transport, profile, publish, offer, answer } = sharedScreen(undefined, { create, dispose() {} } as unknown as BrowserEncodingPool);
+  try {
+    publish();
+    answer(await offer());
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    const floor = add.mock.results[0].value.sender, candidate = add.mock.results[2].value.sender, offered = await offer();
+    answer(offered, { ...offered.picture!, state: "accepted" });
+    await vi.waitFor(() => expect(asked.get(candidate)).toBeDefined());
+    await transport.configureVideo("screen", profile());
+    expect(new Set(asked.get(candidate))).toEqual(new Set([1_000_000]));
+    expect(new Set(asked.get(floor))).toEqual(new Set([4_000_000]));
+
+    const sent = send.mock.calls.length;
+    transport.signal({ picture: { ...offered.picture!, state: "presented" } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    expect(asked.get(candidate)!.at(-1)).toBe(4_000_000);
   } finally { transport.close(); }
 });
 

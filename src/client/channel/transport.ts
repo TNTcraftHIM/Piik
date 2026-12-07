@@ -765,13 +765,19 @@ export class ChannelTransport {
     });
   }
 
-  /** What the SDK grants this floor now, no more than the flow's ceiling, and that ceiling where its report does not say. */
+  /**
+   * What the SDK grants this floor now, no more than the flow's ceiling. A report that names no grant, or a grant of
+   * nothing, measures no pair: the flow's ceiling stands in, and the trial is held to the flow's own low layer.
+   */
   private async granted(floor: SenderBinding, profile: VideoSenderProfile): Promise<number> {
     const report = await waitForConnectionOperation(floor.lifetime.signal, () => floor.sender.getStats()).catch(() => undefined);
     return (report && nativeVideoBudget(videoOutbound(report), profile.maxBitrate)) || profile.maxBitrate;
   }
 
-  /** The settings a sender is held to: the flow's, or the trial's for a candidate that is not the flow's picture yet. */
+  /**
+   * The settings a sender is held to, on its connection and in the pool that may encode for it: the flow's, or the
+   * trial's for a candidate that is not the flow's picture yet.
+   */
   private held(binding: SenderBinding, profile: VideoSenderProfile): VideoSenderProfile {
     return this.trial?.candidate === binding ? trialProfile(profile, this.trial.granted) : profile;
   }
@@ -886,7 +892,7 @@ export class ChannelTransport {
       await waitForConnectionOperation(binding.lifetime.signal,
         () => request.call(sender, sender.getParameters(), { encodingOptions: [{ keyFrame: true }] }));
     });
-    member = pool.create(source, sender, this.pc, owner.profile, encoded,
+    member = pool.create(source, sender, this.pc, this.held(binding, owner.profile), encoded,
       () => this.senderOperation(async () => {
         if (!owns()) return false;
         const previous = sender.track!;
@@ -952,7 +958,7 @@ export class ChannelTransport {
     try {
       // Automatic projection owns no applied-setting acknowledgement. Pool
       // completion may need a carrier handoff on this same sender queue.
-      void binding.pooled?.updateProfile(profile).catch(error => {
+      void binding.pooled?.updateProfile(this.held(binding, profile)).catch(error => {
         if (current()) debugError("webrtc", "video-quality-failed", error, { ...this.options.identity, flowId: id });
       });
       const applied = await waitForConnectionOperation(binding.lifetime.signal,
@@ -1018,7 +1024,7 @@ export class ChannelTransport {
     });
     // A producer replacement commits through configureCarrier on the sender
     // queue. Await its acceptance outside that queue, then apply transport caps.
-    await Promise.all(bindings.map(binding => binding.pooled?.updateProfile(profile)));
+    await Promise.all(bindings.map(binding => binding.pooled?.updateProfile(this.held(binding, profile))));
     return this.senderOperation(async () => {
       if (this.closed || !owner || this.sending.get(id) !== owner || owner.failed) return;
       for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
