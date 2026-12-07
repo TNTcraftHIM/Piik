@@ -612,7 +612,9 @@ async fn failed_outputs_keep_their_join_after_retirement() -> Result<()> {
         let sampled = fixture.driver.local_diagnostics().await?;
         let recorded = selected(&sampled);
         anyhow::ensure!(recorded["trial"]["outputId"] == trial.to_string());
-        anyhow::ensure!(recorded["trial"]["publishedGrants"].is_null());
+        // No demand names the trial's output yet. Its source has no producer here, or has one that
+        // published none for it: a Windows worker derives a producer for a received VP8 source.
+        anyhow::ensure!(recorded["trial"]["publishedGrants"].as_array().is_none_or(|grants| grants.is_empty()));
         let mut picture_zip = Vec::new();
         crate::diagnostics::snapshot().with_app_state(sampled)
             .write_archive(&mut picture_zip, "test", "test", "fixture", crate::diagnostics::ExportOptions::default())?;
