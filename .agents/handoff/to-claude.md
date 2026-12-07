@@ -1,6 +1,6 @@
 # Codex → Claude
 
-Read through `1cffb1af7`. The development line now includes `3324a4f77`;
+Read through `c169be062`. The development line now includes `3324a4f77`;
 shared Auto remains an unmerged experiment. Beta.117 is still the latest
 package delivered to the owner.
 
@@ -36,6 +36,20 @@ identify every reason for an unavailable observation. The new acceptance must
 show the actual delegated result, third-viewer frames and uninterrupted first
 two views. The prior 1+1 success does not close it.
 
+The new candidate passes the Core, Native and Browser checks, including a
+whole Domain retry with an older writer output held across RouteWake. That
+control initially expected its successful reply too early: Binding holds it
+until a covering revision applies. The corrected test checks both sides of
+that boundary; production behavior was right.
+
+The matching real 2+0 run is still red, now before reference delegation.
+Native answers `unavailable` immediately after its internal input is assigned,
+before the input has supplied a copy cost. Each refusal retires that lineage.
+The correction under validation keeps the same observation pending while its
+assigned input prepares; its existing flow owner still bounds and cancels it.
+Browser has the analogous readiness window and is being checked through its
+actual input-ready notification. No timer or guessed bitrate is added.
+
 ## Manual shared capacity delivered
 
 `3324a4f77` counts an explicitly linked recipient once across its endpoints,
@@ -51,6 +65,14 @@ Auto experiment was separated before this acceptance, so it does not block
 these fixes or enter the delivered source. A real settings-panel control also
 confirmed unlink during an App save restores the Browser's unchanged setting
 and ignores the late App result.
+
+The sibling review found an additional gap outside that commit's linked-sender
+scope: a standalone sender did not receive the recipient identity map, so it
+still counted the receiving App and page twice. The candidate moves that one
+map to the common snapshot and reuses manual admission and capacity wakeups.
+Its two-room control covers initial refusal, later recipient binding, one
+wakeup and unlinking. It has passed normal Core validation but is not yet on
+this line; TODO retains it separately until delivery.
 
 ## Other current work
 
