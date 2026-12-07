@@ -290,9 +290,11 @@ test.each(["person", "site"])("the room creation draft and unsubmitted archives 
       sessionId, connection: "connected", pending: new Set(), inspectRoomCopy, restoreRoomBackup } as unknown as ChannelController;
     root.render(createElement(ChannelRoomCreateDialog, { channel, creationPolicy: "ordinary", onClose, onCreated }));
   });
-  const select = (sectionClass: string, name: string) => {
-    const section = Array.from(container.getElementsByTagName("section")).find(node => node.getAttribute("class") === sectionClass)!;
-    const input = section.getElementsByTagName("input")[0]!;
+  const select = (owner: "restore" | "copy", name: string) => {
+    const home = owner === "restore"
+      ? Array.from(container.getElementsByTagName("section")).find(node => node.getAttribute("class") === "c3-backup-controls")!
+      : Array.from(container.getElementsByTagName("details")).find(node => node.getElementsByTagName("summary")[0]?.textContent === say("room.copy.load"))!;
+    const input = home.getElementsByTagName("input")[0]!;
     Object.assign(input, { type: "file", files: [new File(["fixture"], name)] });
     return act(() => dispatch("change", input));
   };
@@ -300,15 +302,15 @@ test.each(["person", "site"])("the room creation draft and unsubmitted archives 
     .some(node => (node as unknown as HTMLInputElement).value === value);
   try {
     await render("visitor", "home", "old");
-    await select("c3-backup-controls", "unsubmitted-backup.zip");
-    await select("c3-room-copy-load", "room-copy.zip");
+    await select("restore", "unsubmitted-backup.zip");
+    await select("copy", "room-copy.zip");
     await act(() => finishInspection({ settings: { name: "Personal draft" }, retainedFileCount: 2 }));
     await render("visitor", "home", "readmitted");
     expect(hasInput("Personal draft")).toBe(true);
     expect(container.textContent).toContain("room-copy.zip");
     expect(container.textContent).toContain("unsubmitted-backup.zip");
 
-    await select("c3-room-copy-load", "still-inspecting.zip");
+    await select("copy", "still-inspecting.zip");
     await render(replacement === "person" ? "new-visitor" : "visitor", replacement === "site" ? "studio" : "home", "new");
     expect(hasInput("Personal draft")).toBe(false);
     expect(container.textContent).not.toContain("room-copy.zip");
