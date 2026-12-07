@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn rejects_incomplete_draw_bucket_and_returns_source_error() {
-        // Seven final u16 values are outside complete buckets for width 63.
+        // Sixteen final u16 values are outside complete buckets for width 63.
         let mut draws = [Ok(u16::MAX), Ok(0), Err("RNG unavailable")].into_iter();
         let mut ports = order(1024, 0, || draws.next().unwrap());
         assert_eq!(ports.next(), Some(Ok(LOWEST_PORT)));
