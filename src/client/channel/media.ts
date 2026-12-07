@@ -1,5 +1,5 @@
-import { observeAv1Picture, samePictureAttempt } from "./av1-picture-proof";
-import type { Av1PictureSignal } from "./protocol";
+import { observePicture, samePictureAttempt } from "./picture-proof";
+import type { PictureSignal } from "./protocol";
 import type { LaneData } from "./byte-delivery";
 import { currentCandidateGeneration } from "../webrtc/linear-ice-candidate";
 import { observeDecodedFrameProof } from "../media/decoded-frame-proof";
@@ -21,8 +21,8 @@ interface Peer {
   plan: ChannelPair;
   transport: ChannelTransport;
   inputs: Map<string, MediaInput>;
-  picture?: { binding: Av1PictureSignal; stream: MediaStream; floor: MediaInput;
-    proof: ReturnType<typeof observeAv1Picture>; foreground: boolean; pendingAck: boolean };
+  picture?: { binding: PictureSignal; stream: MediaStream; floor: MediaInput;
+    proof: ReturnType<typeof observePicture>; foreground: boolean; pendingAck: boolean };
   roomDataReady: Set<string>;
 }
 
@@ -230,7 +230,7 @@ export class ChannelMedia {
             videoPool: this.videoPool,
             send: payload => this.send({ type: "signal", pairId: plan.id, payload }),
             receive: (flowId, stream) => this.receive(plan.id, flowId, stream),
-            picture: (binding, stream, receiver, mid, pt) => this.preparePicture(plan.id, binding, stream, receiver, mid, pt),
+            picture: (binding, stream, receiver, mid, format) => this.preparePicture(plan.id, binding, stream, receiver, mid, format),
             pictureRemoved: (binding, promoted) => {
               const peer = this.peers.get(plan.id);
               if (!peer) return;
@@ -396,11 +396,11 @@ export class ChannelMedia {
     this.refresh();
   }
 
-  private preparePicture(pairId: string, binding: Av1PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, pt: number): boolean {
+  private preparePicture(pairId: string, binding: PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, formats: readonly RTCRtpCodecParameters[]): boolean {
     const peer = this.peers.get(pairId), floor = peer?.inputs.get(binding.flowId);
     const flow = peer?.plan.incoming.find(f => f.id === binding.flowId && f.selected);
     const decline = (reason: string): false => {
-      debugEvent("channel", "av1-picture-admission-declined", {
+      debugEvent("channel", "picture-admission-declined", {
         pairId, exchangeId: binding.exchangeId, flowId: binding.flowId, streamId: binding.streamId, reason,
       });
       return false;
@@ -421,7 +421,7 @@ export class ChannelMedia {
       && this.ownsInput(peer,flow.id,floor) && receiver.track.readyState === "live";
     const picture = {binding,stream,floor,foreground:false,pendingAck:false,proof: {composited() {},stop() {}}};
     peer.picture = picture;
-    picture.proof = observeAv1Picture(receiver,mid,pt,owns,() => {
+    picture.proof = observePicture(receiver,mid,formats,owns,() => {
       if (!owns()) return;
       peer.picture!.foreground = true;
       peer.picture!.pendingAck = true;
@@ -770,11 +770,11 @@ export class ChannelMedia {
         }
         // A better picture is for a viewer that goes on with this flow under the automatic choice. It is offered once
         // the viewer has proved this picture, while the pair compares no other route.
-        const av1 = !local?.codec?.automatic || publication.kind !== "screen" || !flow.selected || (local.paused ?? publication.paused) ? undefined
+        const better = !local?.codec?.automatic || publication.kind !== "screen" || !flow.selected || (local.paused ?? publication.paused) ? undefined
           : peer.plan.outgoing.every(other => other.selected)
             && publication.audience.some(viewer => viewer.sessionId === peer.plan.peerId && viewer.state === "active") ? "offer" : "hold";
         outgoing.set(flow.id, { kind: publication.kind, stream: stream ?? null,
-          profile, av1,
+          profile, better,
           audioBitrate: local?.profile?.maxAudioBitrate, codec, paused: local?.paused ?? publication.paused,
           voiceBitrate: this.rooms.find(room => room.id === publication.roomId)?.voiceBitrate });
       }

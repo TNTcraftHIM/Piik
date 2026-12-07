@@ -123,6 +123,13 @@ Delivery readiness and published 2.x verification have separate records.
   the original audio continued across promotion and pause/resume. A real
   answer excluding AV1 retained the compatible picture and audio. These local
   controls do not establish upgrade cost on a constrained network.
+  A subsequent real Chrome pair sent and presented H265 Main through an
+  ordinary sender, outside the encoding pool. The trial completed in 428 ms;
+  a user quality edit reached 1.8 Mbps and 24 fps while retaining source audio.
+  The browser did not expose encoder implementation or hardware efficiency.
+  Integration checks retained the earlier pool path when an engine cannot
+  read back its selected per-encoding codec; a known unsupported pool format
+  still uses ordinary sending.
   Windows App controls changed the actual capture codec and selected software
   execution with generated window content and source sound. Decoded frames and
   audio continued on the same tracks and SSRC. Linux capture tests covered
