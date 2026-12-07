@@ -72,6 +72,29 @@ ordinary forwarding retains its observed-cost cap; a required conversion uses
 only an explicit configured ceiling, when present, and otherwise the available
 connection allocation.
 
+### Large H264 Reassembly
+
+A December 2026 local control replayed FFmpeg-decodable 3840×2160 H264 through
+Chrome 156.0.8078.80 directly and through the Native service. The compared
+streams had the same profile and level: negotiated `42e01f`, with actual
+`42c033` SPS. This tests observed delivery, not negotiated level-5.1 support.
+
+| Access unit | Observed result |
+| --- | --- |
+| 633,769 bytes | Decoded and presented through both paths. |
+| 2,786,375 bytes | Native forwarded it, but neither Browser path recorded a complete frame. |
+| 4,634,907 bytes, including a 4,634,298-byte IDR NAL | Neither path presented it. The single NAL also exceeds locked rtc-rtp 0.21.2's 4 MiB FU-A reassembly bound, before Piik's complete-AU admission; the run did not identify that bound as the first loss. |
+
+One follow-up changed only the viewer's generic WebRTC packet-buffer maximum
+to 4096 slots. The same 2,786,375-byte input then produced complete, decoded
+and presented frames. The matching [receiver source](https://webrtc.googlesource.com/src/+/19576e37870bfe5a0a910a32f98ff411f722f43a/video/rtp_video_stream_receiver2.cc)
+uses a 512-slot initial buffer and 2048-slot default maximum, supporting a
+receive-buffer boundary on that build. Cumulative RTP counters include repeated
+frames and retransmissions; they do not measure one frame's sequence span.
+No Browser buffer-clear trace was captured. The experiment changed no product
+setting, packetization or admission limit, and removing only Piik's byte limit
+would not address the observed failure below it.
+
 ### Codec Interoperability Boundary
 
 Prefer compatible output at the sender and reuse encoded data before considering

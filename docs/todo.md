@@ -79,7 +79,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   quality-driven improvement through the existing Switch, beyond the implemented
   nearer-parent comparison. Complete the sender observation lifecycle across
   pause, source replacement and incomplete measurement windows before accepting
-  the quality-triggered candidate. Define the sustained opportunity and proof of benefit, accounting for harm
+  the quality-triggered candidate. Complete the Native encoder-side limitation
+  fact through its existing worker and selected-output owners. Define the
+  sustained opportunity and proof of benefit, accounting for harm
   during a rejected trial, receiver-side limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
   Separately compare stable downstream senders during input replacement, measuring
@@ -89,13 +91,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
   of a requested recovery frame and continued playback on other outputs.
-  Locate large-H264 reassembly failure before changing encoded-unit admission.
-  Generated 4K controls decoded a 633,769-byte keyframe through both Browser
-  direct and Native service paths; a 2,786,375-byte unit reached the Browser
-  without a completed frame. Trace its actual packet span and the receiver's
-  assembly boundary. A larger single NAL also exceeds the locked RTP library's
-  FU-A bound; it is not evidence that removing only Piik's byte limit repairs
-  delivery.
+  Locate the actual per-frame packet span and receiver reassembly boundary
+  before changing large-H264 admission; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
+  do not show that removing only Piik's byte limit repairs delivery.
 - [ ] **Additional codecs from actual demand.** Complete Browser HEVC sending
   and the remaining first-release AV1/HEVC paths in Android, macOS and Linux,
   using mature encoders and actual platform capabilities, with a compatible
@@ -437,6 +435,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   the actual startup, clone and pool paths. Compare pooled and ordinary
   Host/relay delivery at matching quality, separating sender encoding from
   receiver and measurement cost.
+  Verify received-encoding reuse through the existing output owner, including
+  compatible payload mapping, keyframe recovery and source retirement, before
+  turning the isolated legacy-API H264 proof into a product path.
 - [ ] **Native representation selection.** Compare forwarding an available
   lower layer with encoding full-size output at the granted rate, on the
   existing encoder grants. Measure readability, cadence and resource cost.

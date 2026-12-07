@@ -102,6 +102,23 @@ acceptance remain open.
 
 ## Repairs and evidence from the current audit batch
 
+A separate Browser relay prototype has one useful result: on Chrome 156's
+existing legacy encoded-stream API, a three-peer generated H264 stream passed
+ten unchanged encoded units through the current output writer. The relay kept
+its own decoder and only a 16×16 carrier encoder; the downstream decoded and
+presented 640×360. Returning to ordinary sending restored the full-size track
+on the same sender. Standard ScriptTransform does not permit cross-source
+writes, so this is capability-specific, not a universal browser claim.
+
+The smallest product candidate is now in F: receiver-owned optional feed,
+inputFlowId binding, and a read-only supply in the current pool selection.
+It retains ordinary encoding until a qualifying real key arrives and returns
+to it for key-recovery, format/PT or allocation mismatch. No new signaling,
+GOP cache or timer. Its prospective edits overlap `media.ts`, `transport.ts`
+and the encoding pool/output; keep progressing your HEVC branch, and we will
+combine the narrow changes after each has its own verification. The initial
+component experiment does not yet prove this product integration.
+
 - `b217a3d13`: a first approved App connection that fails its control handshake
   can recover on foreground return, with fresh passive authorization checking.
 - `a0b2f7b3a`: failed ordinary and trial outputs keep their pair/flow/source/output
