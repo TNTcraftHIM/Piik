@@ -931,7 +931,8 @@ tests, core tests with and without SQLite, Native
 forwarding tests, Server tests including `native_session`, the shared Web/WASM
 build, Browser-adapter TypeScript and the finite WebSocket protocol check. The
 Web build uses development identity. It builds Native before
-the process-lock tests and supplies that executable to them. `CARGO_TARGET_DIR`
+the process-lock tests and supplies the executable reported by that Cargo build.
+The protocol check likewise uses the Server executable from its build receipt. `CARGO_TARGET_DIR`
 selects the shared build directory; the working directory selects the source tree.
 It leaves capture disabled, so shared checks need no desktop media SDK or Linux
 GStreamer installation. Capture-enabled compilation belongs to platform packaging;

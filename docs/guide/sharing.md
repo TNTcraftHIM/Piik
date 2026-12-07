@@ -69,7 +69,7 @@ Closing or refreshing the Piik page ends the activities started by that page. To
 Piik adjusts picture quality within your chosen settings as the content and network change.
 
 
-To set your own values, expand **Fine-tune picture**. **Resolution limit** keeps the picture's proportions; **FPS limit** and **Bitrate limit** set the other ceilings. Choose the video codec before starting the share. Available choices depend on the browser or connected App.
+To set your own values, expand **Fine-tune picture**. **Resolution limit** keeps the picture's proportions; **FPS limit** and **Bitrate limit** set the other ceilings. Choose the video codec here. You can change it during sharing when the current source supports it; otherwise it keeps its current codec, and you can choose another before starting the next share.
 
 ### Name your share
 

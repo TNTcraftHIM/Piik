@@ -2,7 +2,7 @@
 use crate::{
     forwarding::{admit_recipient_slots, file_contribution, manual_screen_copy, media_is_contribution, watch_contribution, ForwardingKind, Slot},
     transport::{pair, TransportBook},
-    identity::Identity,
+    identity::{Identity, LinkedForwardingLimit},
     remote::RemoteRoom,
     wire::{LinkedForwarding, LinkedOutputs, ScreenCopyAnswer},
 };
@@ -46,9 +46,11 @@ impl Groups {
         (owners, limits)
     }
 
-    pub fn endpoint_limits(identity: &Identity) -> BTreeMap<Uuid, Option<u32>> {
+    pub fn endpoint_limits(identity: &Identity) -> BTreeMap<Uuid, LinkedForwardingLimit> {
         let (owners, limits) = Self::membership(identity);
-        owners.into_iter().map(|(session, app)| (session, limits[&app])).collect()
+        owners.into_iter().map(|(session, owner)| {
+            (session, LinkedForwardingLimit { owner, limit: limits[&owner] })
+        }).collect()
     }
 
     pub fn reconcile<'a>(&mut self, identity: &Identity, rooms: impl Iterator<Item = &'a RemoteRoom>, transports: &TransportBook) -> Vec<CopyLease> {

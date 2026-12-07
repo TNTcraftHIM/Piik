@@ -1,6 +1,60 @@
 //! Protect selected media when a physical connection also carries route trials.
 use super::*;
 use crate::media::video::{EncodingDemand, VideoAllocation};
+use piik_channel_core::forwarding::Window;
+use std::collections::BTreeMap;
+
+/// What every reading since the last report said of each selected screen copy, and since when.
+/// A reading is made at each allocation, so at every estimate the driver saw.
+#[derive(Default)]
+pub(super) struct LimitedReadings(BTreeMap<(Uuid, Uuid), (u64, Option<bool>)>);
+
+impl LimitedReadings {
+    pub(super) fn read(&mut self, now: u64, copies: &BTreeMap<(Uuid, Uuid), Option<bool>>) {
+        self.0.retain(|key, _| copies.contains_key(key));
+        for (key, reading) in copies {
+            self.0
+                .entry(*key)
+                .and_modify(|(_, agreed)| {
+                    if agreed != reading {
+                        *agreed = None;
+                    }
+                })
+                .or_insert((now, *reading));
+        }
+    }
+
+    fn report_window(
+        &mut self,
+        now: u64,
+        copies: BTreeMap<(Uuid, Uuid), Option<bool>>,
+        missed_tick: bool,
+    ) -> BTreeMap<(Uuid, Uuid), Option<Window>> {
+        let mut windows = self.window(now, copies);
+        // A later tick was already due. The latest watch value cannot speak for the gap.
+        if missed_tick {
+            windows.values_mut().for_each(|window| *window = None);
+        }
+        windows
+    }
+
+    /// The window each copy's readings vouch for up to `now`: one where they all agreed. The
+    /// next window begins with `copies`, read at `now`.
+    pub(super) fn window(
+        &mut self,
+        now: u64,
+        copies: BTreeMap<(Uuid, Uuid), Option<bool>>,
+    ) -> BTreeMap<(Uuid, Uuid), Option<Window>> {
+        self.read(now, &copies);
+        let windows = self
+            .0
+            .iter()
+            .map(|(key, (from, agreed))| (*key, agreed.map(|limited| Window { from: *from, to: now, limited })))
+            .collect();
+        self.0 = copies.into_iter().map(|(key, reading)| (key, (now, reading))).collect();
+        windows
+    }
+}
 
 const PAUSED: VideoAllocation = VideoAllocation {
     forwarding: EncodingDemand::Paused,
@@ -12,6 +66,9 @@ pub(super) struct BandwidthPlan {
     pub waiting: HashSet<Uuid>,
     pub rejected: HashSet<Uuid>,
     pub(super) video: HashMap<Uuid, VideoAllocation>,
+    /// Selected original supply under a measured estimate: whether the estimate alone,
+    /// before the floor keeps a representation, carries less than the supply's full rate.
+    pub(super) limited: HashMap<Uuid, bool>,
 }
 impl BandwidthPlan {
     /// An optional flow that does not fit ends its trial or waits to start one.
@@ -148,6 +205,7 @@ impl Driver {
                                     full_bps,
                                     floor_bps: floor.map(|bps| bps.min(u64::from(u32::MAX)) as u32),
                                     requires_conversion,
+                                    supplied: configured.is_none() && !requires_conversion,
                                     ceiling_bps: configured.or_else(|| {
                                         self.publications[&flow.publication_id]
                                             .video_settings
@@ -196,7 +254,7 @@ impl Driver {
                             requests.push(Request { id:slot, selected:false, present:true,
                                 started, opaque_bps:0, measured:base.measured,
                                 video:Some(VideoRequest {full_bps:None,floor_bps:None,requires_conversion:true,
-                                    ceiling_bps:ceiling,stable:true}) });
+                                    supplied:false,ceiling_bps:ceiling,stable:true}) });
                         }
                     }
                 }
@@ -229,6 +287,31 @@ impl Driver {
                 (*id, plan)
             })
             .collect()
+    }
+
+    /// One reading of every selected screen copy under these plans, for the route owner. A copy
+    /// an encoder feeds stays untold: its limit is the encoder's own reduction, not its grant.
+    pub(super) fn screen_copy_limits(&self, plans: &HashMap<Uuid, BandwidthPlan>) -> BTreeMap<(Uuid, Uuid), Option<bool>> {
+        let mut copies = BTreeMap::new();
+        for (id, pair) in &self.pairs {
+            for flow in pair.plan.outgoing.iter().filter(|flow| flow.selected) {
+                let publication = &self.publications[&flow.publication_id];
+                if publication.kind == Kind::Screen && !publication.paused {
+                    let limited = plans[id].limited.get(&flow.id).copied();
+                    copies.insert((*id, flow.id), limited);
+                }
+            }
+        }
+        copies
+    }
+
+    pub(super) async fn report_limited_copies(&mut self, next_due: tokio::time::Instant) {
+        let now = self.started.elapsed().as_millis() as u64;
+        let copies = self.screen_copy_limits(&self.bandwidth_plans(Instant::now()));
+        let windows = self.limited_readings.report_window(now, copies, tokio::time::Instant::now() >= next_due);
+        for command in self.limited_copies.observe(&windows) {
+            self.send(command).await;
+        }
     }
 
     fn configured_bitrate(&self, source: &Source, preserve_layers: bool) -> Option<u32> {
@@ -426,6 +509,9 @@ struct VideoRequest {
     /// complete observation, zero while idle or when an encoder serves any grant.
     floor_bps: Option<u32>,
     requires_conversion: bool,
+    /// The full rate is the measured rate of original supply. An encoder's is its ceiling,
+    /// which a quiet screen never reaches, so a grant below it says nothing of the network.
+    supplied: bool,
     ceiling_bps: Option<u32>,
     stable: bool,
 }
@@ -511,6 +597,9 @@ fn allocate(estimate: transport::Estimate, requests: &[Request]) -> BandwidthPla
         else {
             continue;
         };
+        if let Some(full) = video.full_bps.filter(|bps| video.supplied && *bps > 0) {
+            plan.limited.insert(request.id, allocation.encoder_bps < full);
+        }
         if let Some(floor) = video.floor_bps.filter(|bps| *bps > allocation.encoder_bps) {
             *allocation = video.allocation(u64::from(floor), floor);
         }
@@ -740,6 +829,46 @@ mod tests {
         video::{Layers, Video},
     };
     use rtc_shared::time::SystemInstant;
+
+    #[test]
+    fn a_window_is_vouched_for_only_where_every_reading_in_it_agreed() {
+        let copy = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let reading = |limited| BTreeMap::from([(copy, limited)]);
+        let window = |from, to| Some(Window { from, to, limited: true });
+        let mut readings = LimitedReadings::default();
+        // A copy first read at a report has covered no time yet.
+        assert_eq!(readings.window(1_000, reading(Some(true)))[&copy], window(1_000, 1_000));
+        readings.read(1_400, &reading(Some(true)));
+        assert_eq!(readings.window(2_000, reading(Some(true)))[&copy], window(1_000, 2_000));
+        // One estimate that carried the copy, or one reading that could not tell, and the window says nothing.
+        readings.read(2_300, &reading(Some(false)));
+        assert_eq!(readings.window(3_000, reading(Some(true)))[&copy], None);
+        readings.read(3_500, &reading(None));
+        assert_eq!(readings.window(4_000, reading(Some(true)))[&copy], None);
+        assert_eq!(readings.window(5_000, reading(Some(true)))[&copy], window(4_000, 5_000));
+        // A copy no longer sent takes its readings with it.
+        assert!(readings.window(6_000, BTreeMap::new()).is_empty());
+        assert_eq!(readings.window(7_000, reading(Some(true)))[&copy], window(7_000, 7_000));
+    }
+
+    #[test]
+    fn missed_report_breaks_coverage_without_withdrawing_a_report() {
+        let key = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut readings = LimitedReadings::default();
+        let mut copies = LimitedCopies::default();
+        let mut report = |now, limited, missed| {
+            copies.observe(&readings.report_window(now, BTreeMap::from([(key, Some(limited))]), missed))
+        };
+        assert!(report(10, true, false).is_empty());
+        // While the driver was stalled the watch could coalesce clear -> limited.
+        assert!(report(8_050, true, true).is_empty());
+        for tick in 9..14 {
+            assert!(report(tick * 1000 + 50, true, false).is_empty());
+        }
+        assert_eq!(report(14_050, true, false).len(), 1);
+        assert!(report(25_100, false, true).is_empty());
+        assert_eq!(report(26_100, false, false).len(), 1);
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn optional_original_picture_and_sound_wait_then_admit_without_replacing_selected() -> Result<()> {
@@ -1094,6 +1223,10 @@ mod tests {
                 desired_bps: None,
             }
         );
+        // Supply without a measured rate tells the route owner nothing.
+        let copy = (f.sink, flow_id);
+        let limits = |driver: &Driver, at| driver.screen_copy_limits(&driver.bandwidth_plans(at));
+        assert_eq!(limits(&f.driver, epoch), BTreeMap::from([(copy, None)]));
         original.write(crate::EncodedFrame {
             bytes: vec![1; 512_000],
             presentation_time: epoch,
@@ -1116,6 +1249,16 @@ mod tests {
                 desired_bps: Some(original_bps),
             }
         );
+        // The route owner still learns that the estimate alone does not carry the copy,
+        // and that it does once the estimate covers the measured supply.
+        assert_eq!(limits(&f.driver, measured), BTreeMap::from([(copy, Some(true))]));
+        let pair = f.driver.pairs.get_mut(&f.sink).unwrap();
+        let limited = std::mem::replace(
+            &mut pair.bandwidth,
+            watch::channel(transport::Estimate::Feedback(original_bps as f64)).1,
+        );
+        assert_eq!(limits(&f.driver, measured), BTreeMap::from([(copy, Some(false))]));
+        f.driver.pairs.get_mut(&f.sink).unwrap().bandwidth = limited;
         // A different publication has a real copy cost but no output yet.
         use piik_channel_core::wire::{ChannelInfo, HostingMode, RoomCreationPolicy};
         let mut pending_publication = f.publication.clone();
@@ -1421,6 +1564,7 @@ mod tests {
                 full_bps: Some(cap_bps),
                 floor_bps: None,
                 requires_conversion: false,
+                supplied: true,
                 ceiling_bps: None,
                 stable,
             }),

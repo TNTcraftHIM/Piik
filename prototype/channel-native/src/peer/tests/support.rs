@@ -57,6 +57,9 @@ impl Fixture {
         let fixed = server_udp::ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?;
         let driver = Driver {
             screen_copy: None,
+            limited_copies: Default::default(),
+            limited_readings: Default::default(),
+            started: Instant::now(),
             transport: transport::Runtime::new(Some(fixed.clone())),
             session: Uuid::nil(),
             ice: vec![],

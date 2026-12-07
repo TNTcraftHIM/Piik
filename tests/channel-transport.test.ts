@@ -364,7 +364,7 @@ test("a pool that may encode for a candidate is given the trial's ceiling, and t
   const create = vi.fn((_source: MediaStreamTrack, sender: RTCRtpSender, _pc: RTCPeerConnection, profile: VideoSenderProfile) => {
     asked.set(sender, [profile.maxBitrate]);
     return { changeCodec: apply => apply(), updateProfile: async next => { asked.get(sender)!.push(next.maxBitrate); }, carrierScale: () => undefined,
-      setPaused() {}, metrics: value => value, dispose() {} } satisfies BrowserPooledSender;
+      limited: () => undefined, setPaused() {}, metrics: value => value, dispose() {} } satisfies BrowserPooledSender;
   });
   const { add, send, transport, publish, offer, answer } = sharedScreen(undefined, { create, dispose() {} } as unknown as BrowserEncodingPool);
   try {
@@ -398,7 +398,7 @@ test("an explicit edit of a screen's settings withdraws the better picture on tr
     const finish = (error?: Error) => { const done = change; change = undefined; if (error) done?.reject(error); else done?.resolve(); };
     const asked = [profile.maxBitrate];
     members.set(sender, { asked, accept: () => finish() });
-    return { changeCodec: apply => apply(), carrierScale: () => undefined, setPaused() {}, metrics: value => value,
+    return { changeCodec: apply => apply(), carrierScale: () => undefined, limited: () => undefined, setPaused() {}, metrics: value => value,
       updateProfile(next) {
         if (retired) return Promise.reject(new DOMException("retired", "AbortError"));
         if (videoQualitySettingsEqual(current, next)) return change?.promise ?? Promise.resolve();
@@ -602,5 +602,119 @@ test.each([
         payloadTypes.map(payloadType => expect.objectContaining({ payloadType })));
       expect(answered.picture).toEqual({ ...offered, state: "accepted" });
     }
+  } finally { transport.close(); }
+});
+
+test("a screen's sender vouches for a window that bandwidth reduced throughout under its ceiling", async () => {
+  const { add, transport } = setup();
+  const report = (timestamp: number, reason: string, targetBitrate: number, seconds: Record<string, number>) => new Map([["video", {
+    id: "video", type: "outbound-rtp", kind: "video", timestamp, targetBitrate, qualityLimitationReason: reason,
+    qualityLimitationDurations: { none: 0, bandwidth: 0, cpu: 0, other: 0, ...seconds },
+  }]]) as unknown as RTCStatsReport;
+  try {
+    const screen = { kind: "screen" as const, stream: new MediaStream([track("video")]) };
+    transport.setOutgoing(new Map([["screen", screen]]));
+    const sender = add.mock.results[0].value.sender as unknown as { getStats(): Promise<RTCStatsReport>; getParameters(): unknown };
+    sender.getParameters = () => ({ encodings: [{ maxBitrate: 4_000_000 }] });
+    Object.assign(transport.pc, { connectionState: "connected" });
+    const window = (...row: Parameters<typeof report>) => { sender.getStats = async () => report(...row); return transport.screenLimited("screen"); };
+    // The first reading has no window to measure.
+    expect(await window(1_000, "none", 4_000_000, { none: 5 })).toBeNull();
+    expect(await window(2_000, "none", 4_000_000, { none: 6 })).toEqual([1_000, 2_000, false]);
+    // An allocation that crossed its ceiling inside a reduced window cannot tell, and under it at both ends is limited.
+    expect(await window(3_000, "bandwidth", 1_500_000, { none: 6, bandwidth: 1 })).toBeNull();
+    expect(await window(4_000, "bandwidth", 1_500_000, { none: 6, bandwidth: 2 })).toEqual([3_000, 4_000, true]);
+    // The same report read again closes no other window.
+    expect(await window(4_000, "bandwidth", 1_500_000, { none: 6, bandwidth: 2 })).toEqual([3_000, 4_000, true]);
+    // Reduced at its ceiling, the picture is held by the sharer's setting, and reduced for CPU by the encoder.
+    expect(await window(5_000, "bandwidth", 4_000_000, { none: 6, bandwidth: 3 })).toBeNull();
+    expect(await window(6_000, "bandwidth", 4_000_000, { none: 6, bandwidth: 4 })).toEqual([5_000, 6_000, false]);
+    expect(await window(7_000, "cpu", 1_500_000, { none: 6, bandwidth: 4, cpu: 1 })).toEqual([6_000, 7_000, false]);
+    // A window that changed its reason cannot tell.
+    expect(await window(8_000, "bandwidth", 1_500_000, { none: 6.5, bandwidth: 4.5, cpu: 1 })).toBeNull();
+    // A window covers only time the copy was sent: a pause begins the readings again.
+    for (const paused of [true, false]) transport.setOutgoing(new Map([["screen", { ...screen, paused }]]));
+    expect(await window(9_000, "bandwidth", 1_500_000, { none: 6.5, bandwidth: 5.5, cpu: 1 })).toBeNull();
+    expect(await window(10_000, "bandwidth", 1_500_000, { none: 6.5, bandwidth: 6.5, cpu: 1 })).toEqual([9_000, 10_000, true]);
+    expect(await transport.screenLimited("voice")).toBeNull();
+  } finally { transport.close(); }
+});
+
+test("a statistics completion after pause is not a current limitation window", async () => {
+  const { add, transport } = setup();
+  const source = new MediaStream([track("video")]);
+  const report = (time: number, limited: number) => new Map([["video", {
+    id: "video", type: "outbound-rtp", kind: "video", timestamp: time, targetBitrate: 1_000_000,
+    qualityLimitationReason: "bandwidth", qualityLimitationDurations: { none: 0, cpu: 0, other: 0, bandwidth: limited },
+  }]]) as unknown as RTCStatsReport;
+  try {
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: source }]]));
+    Object.assign(transport.pc, { connectionState: "connected" });
+    const sender = add.mock.results[0].value.sender as unknown as RTCRtpSender;
+    sender.getParameters = () => ({ encodings: [{ maxBitrate: 4_000_000 }] } as RTCRtpSendParameters);
+    sender.getStats = async () => report(1000, 1);
+    expect(await transport.screenLimited("screen")).toBeNull();
+    let finish!: (value: RTCStatsReport) => void;
+    sender.getStats = () => new Promise(resolve => { finish = resolve; });
+    const reading = transport.screenLimited("screen");
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: source, paused: true }]]));
+    finish(report(2000, 2));
+    const result = await reading;
+    expect(result).toBeNull();
+  } finally { transport.close(); }
+});
+
+test("replacing the source starts a new limitation interval on the retained sender", async () => {
+  const { add, transport } = setup();
+  const report = (time: number, limited: number) => new Map([["video", {
+    id: "video", type: "outbound-rtp", kind: "video", timestamp: time, targetBitrate: 1_000_000,
+    qualityLimitationReason: "bandwidth", qualityLimitationDurations: { none: 0, cpu: 0, other: 0, bandwidth: limited },
+  }]]) as unknown as RTCStatsReport;
+  try {
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([track("video")]) }]]));
+    Object.assign(transport.pc, { connectionState: "connected" });
+    const sender = add.mock.results[0].value.sender as unknown as RTCRtpSender;
+    sender.getParameters = () => ({ encodings: [{ maxBitrate: 4_000_000 }] } as RTCRtpSendParameters);
+    sender.getStats = async () => report(1000, 1);
+    expect(await transport.screenLimited("screen")).toBeNull();
+    const previousTrack = sender.track;
+    const replacement = track("video");
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([replacement]) }]]));
+    await vi.waitFor(() => expect(sender.track).not.toBe(previousTrack));
+    sender.getStats = async () => report(2000, 2);
+    const result = await transport.screenLimited("screen");
+    expect(result).toBeNull();
+  } finally { transport.close(); }
+});
+
+test("quality windows follow the selected picture and start fresh when AV1 replaces its floor", async () => {
+  const { add, transport, answer, offered, picture, candidate } = await offeredPicture();
+  const report = (timestamp: number, seconds: number) => new Map([["video", {
+    id: "video", type: "outbound-rtp", kind: "video", timestamp, targetBitrate: 1_000_000,
+    qualityLimitationReason: "bandwidth",
+    qualityLimitationDurations: { none: 0, cpu: 0, other: 0, bandwidth: seconds },
+  }]]) as unknown as RTCStatsReport;
+  const floor = add.mock.results[0].value.sender;
+  const floorStats = vi.fn(async () => report(1_000, 1));
+  const trialStats = vi.fn(async () => report(3_000, 3));
+  Object.assign(floor, { getStats: floorStats });
+  Object.assign(candidate.sender, { getStats: trialStats });
+  try {
+    expect(await transport.screenLimited("screen")).toBeNull();
+    floorStats.mockResolvedValue(report(2_000, 2));
+    expect(await transport.screenLimited("screen")).toEqual([1_000, 2_000, true]);
+
+    answer(offered, { ...picture, state: "accepted" });
+    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    expect(await transport.screenLimited("screen")).toEqual([1_000, 2_000, true]);
+    expect(trialStats).not.toHaveBeenCalled();
+
+    transport.signal({ picture: { ...picture, state: "presented" } });
+    await vi.waitFor(() => expect(add.mock.results[0].value.stop).toHaveBeenCalledOnce());
+    const floorReads = floorStats.mock.calls.length;
+    expect(await transport.screenLimited("screen")).toBeNull();
+    expect(floorStats).toHaveBeenCalledTimes(floorReads);
+    trialStats.mockResolvedValue(report(4_000, 4));
+    expect(await transport.screenLimited("screen")).toEqual([3_000, 4_000, true]);
   } finally { transport.close(); }
 });

@@ -310,10 +310,18 @@ async fn screen_pause_stops_both_outputs_and_resumes_the_same_source_clock() -> 
     let video_source = f.driver.pairs[&sink].outputs[&(flow, MediaKind::Video)].source;
     let source = f.driver.sources[&video_source].video().unwrap().clone();
     let before = f.observed(&video.1, MediaKind::Video).unwrap();
+    let evidence = |from, to| {
+        let window = piik_channel_core::forwarding::Window { from, to, limited: true };
+        std::collections::BTreeMap::from([((sink, flow), Some(window))])
+    };
+    assert!(f.driver.limited_copies.observe(&evidence(0, 5_999)).is_empty());
+    assert_eq!(f.driver.limited_copies.observe(&evidence(5_999, 6_000)).len(), 1);
     f.publication.paused = true;
     f.driver
         .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
         .await;
+    let plans = f.driver.bandwidth_plans(std::time::Instant::now());
+    assert!(!f.driver.screen_copy_limits(&plans).contains_key(&(sink, flow)));
     f.driver.reconcile_encodings().await;
     // Drain the already-transmitted AU; the upstream fixture keeps producing AV.
     let drained = f.frame + 10;
@@ -338,6 +346,9 @@ async fn screen_pause_stops_both_outputs_and_resumes_the_same_source_clock() -> 
     f.driver
         .update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![])
         .await;
+    // No limitation sample was taken during the pause. The projection itself ended the run.
+    assert!(f.driver.limited_copies.observe(&evidence(36_000, 41_999)).is_empty());
+    assert_eq!(f.driver.limited_copies.observe(&evidence(41_999, 42_000)).len(), 1);
     f.driver.reconcile_encodings().await;
     f.until(|f| {
         f.observed(&video.1, MediaKind::Video)

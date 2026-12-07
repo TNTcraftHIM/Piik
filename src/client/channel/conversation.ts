@@ -39,6 +39,7 @@ export class ChannelConversation {
 
 
   forwardingBudget() { return this.runtime && new this.runtime.ForwardingBudget(); }
+  limitedCopies() { return this.runtime && new this.runtime.LimitedCopies(); }
 
   async send(command: ConversationCommand, requestId: string, bindingId?: string): Promise<void> {
     await this.ready();
