@@ -115,11 +115,11 @@ The recorder extracts these fixed facts without copying provider text or URLs.
 
 [HTTP 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/)
 means Cloudflare cannot find a healthy tunnel connector. A temporary public
-entry is published after cloudflared assigns an origin and registers a
-connection. Registration starts a 30-second window for the App to ask the public
-origin for its own health marker: an answer publishes it as reachable, and an origin still silent
-at the deadline is published as unreachable. A cloudflared exit while the
-origin is being asked publishes nothing.
+entry is available to copy as soon as cloudflared assigns a valid origin and
+registers a connection. The App asks the public origin for its own health marker
+in the background for up to 30 seconds. The launcher shows whether it answered
+from this computer once that check finishes. Replacing the tunnel or losing
+its process retires the check with the address.
 
 Before an address is published, the App retries a failed provider attempt with
 exponential backoff, until success or cancellation. Invitations and address

@@ -88,15 +88,9 @@ impl Console {
     pub fn invitation(&self, address: &super::tunnel::Address) {
         use super::tunnel::Address;
         match address {
-            Address::Published { origin, reachable } => {
+            Address::Published { origin, .. } => {
                 eprintln!("\n {}", self.paint(32, &self.text("Public address", "公网地址")));
                 eprintln!("  {origin}");
-                if !reachable {
-                    eprintln!(" {}", self.text(
-                        "It has not answered from this computer. It may still work for others.",
-                        "从这台电脑还打不开它，别人仍可能打得开。",
-                    ));
-                }
             }
             Address::Acquiring { .. } => eprintln!(
                 "\n {}",
@@ -111,6 +105,13 @@ impl Console {
                 )
             ),
         }
+    }
+
+    pub fn invitation_unanswered(&self) {
+        eprintln!(" {}", self.text(
+            "The public address has not answered from this computer. It may still work for others.",
+            "从这台电脑还打不开公网地址，别人仍可能打得开。",
+        ));
     }
 
     pub fn failed(&self, port: u16) {

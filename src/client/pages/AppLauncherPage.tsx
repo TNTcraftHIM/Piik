@@ -43,7 +43,7 @@ const launcherStateSchema = z.object({
   // The temporary public address of a running site: on its way, there, or gone, said by the App.
   invitation: z.discriminatedUnion("state", [
     z.object({ state: z.literal("acquiring"), lastFailure: addressFailureSchema.optional() }),
-    z.object({ state: z.literal("published"), origin: z.string().url(), reachable: z.boolean() }),
+    z.object({ state: z.literal("published"), origin: z.string().url(), reachable: z.boolean().nullable() }),
     addressFailureSchema.extend({ state: z.literal("unavailable") }),
   ]).optional(),
   starting: z.boolean().optional(),

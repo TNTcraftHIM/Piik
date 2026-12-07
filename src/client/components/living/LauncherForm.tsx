@@ -33,7 +33,7 @@ export function LocalConnectionDetails({ certificate }: { certificate: LocalCert
 /** The temporary public address of this device's site, as the App states it. */
 type AddressFailure = { reason: string; status?: number | null; provider?: { stage: string; httpStatus?: number } };
 export type TemporaryAddress = { state: "acquiring"; lastFailure?: AddressFailure }
-  | { state: "published"; origin: string; reachable: boolean }
+  | { state: "published"; origin: string; reachable: boolean | null }
   | ({ state: "unavailable" } & AddressFailure);
 
 const ADDRESS_REASONS: Record<string, CopyKey> = {
@@ -92,9 +92,9 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
   return <div className="lr-launcher-address" data-state="published">
     <p className="lr-launcher-public-address"><span>{t("client.launch.temporaryAddress")}</span>{" "}
       <a href={address.origin} target="_blank" rel="noopener noreferrer">{address.origin}</a></p>
-    <p role="status" data-reachable={address.reachable}>
+    {address.reachable !== null && <p role="status" data-reachable={address.reachable}>
       <Glyph name={address.reachable ? "check" : "alert"} size={16} />
-      <span>{t(address.reachable ? "client.launch.address.reachable" : "client.launch.address.unreachable")}</span></p>
+      <span>{t(address.reachable ? "client.launch.address.reachable" : "client.launch.address.unreachable")}</span></p>}
     <div className="lr-launcher-address-actions">
       <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} />
       <Btn icon="refresh" size="dense" quiet title="client.launch.address.check" cap="client.launch.address.check"
