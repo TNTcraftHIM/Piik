@@ -44,7 +44,7 @@
 .c3-host-media-result p[data-result="failed"] { color: var(--danger-ink); }
 .c3-room-copy-load { display: grid; gap: 8px; padding-block: 12px; border-block: 1px solid var(--line); }
 .c3-room-copy-load > p { overflow-wrap: anywhere; }
-.c3-room-copy-load .lr-btn, .c3-backup-controls > .lr-btn { justify-self: start; }
+.c3-room-copy-load .lr-btn, .c3-backup-controls > .lr-btn, .c3-room-transcript > .lr-btn { justify-self: start; }
 
 
 .c3-settings-panels :is(.c3-room-relay, .c3-room-transcript) { margin-top: 0; padding-top: 0; border-top: 0; }
