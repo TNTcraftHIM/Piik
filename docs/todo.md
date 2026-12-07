@@ -31,10 +31,14 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 - [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
   Edge attempt across browser handoff, App request admission, system consent
-  and capture-service startup. The reported spinner alone does not identify
-  which owner is waiting. Preserve cancellation and retries on the original
-  request; no arbitrary picker timeout or browser-specific workaround is
-  justified yet.
+  and capture-service startup using the correlated permission stages in the
+  browser diagnostic report. The reported spinner alone does not identify
+  which owner is waiting; the reporting device has not been retested.
+- [ ] **Attachment source boundary.** Confirm whether an online member's
+  independent, complete Browser cache may supply the original when the uploader
+  is offline, no hosted original exists and the member's system-saved copy has
+  been removed. The saved-copy action already checks the actual file. Keep the
+  current supplier policy pending the owner's answer; only this boundary is open.
 - [ ] **Android self-preview loses its video track.** A beta.108 report on a
   Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
   phone. Its local ICE/DTLS connection succeeds,
@@ -83,9 +87,9 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
   behavior beyond the implemented nearer-parent and sustained-limitation
   comparisons. Establish source-uplink relief and the effect of overlap where
-  the alternate inherits the same constrained supply. Extend worker-owned
-  Native encoder limitation records beyond Windows and validate their selected
-  output attribution under real network pressure. Define the
+  the alternate inherits the same constrained supply. Validate worker-owned
+  Native encoder limitation attribution under real network pressure and on the
+  reported Android and Apple hardware. Define the
   sustained opportunity and proof of benefit, accounting for harm
   during a rejected trial, receiver-side limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)

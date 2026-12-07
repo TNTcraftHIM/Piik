@@ -32,7 +32,7 @@ struct State {
     restart: Option<HRESULT>,
     independent: bool,
     last_qpc: Option<i64>,
-    /// Which child this is, counting every one begun, and its record as of its last reply.
+    /// The current child's identity and record as of its last reply.
     child: u64,
     limitation: Option<super::adaptation::LimitationDurations>,
 }
@@ -50,7 +50,7 @@ impl State {
         self.read_sent = false;
         self.frame = None;
         self.independent = false;
-        self.child += 1;
+        self.child = super::adaptation::next_encoder_id();
         self.limitation = None;
         self.keyframe = true;
         self.restart = None;
@@ -718,6 +718,17 @@ mod tests {
         let next = read().unwrap();
         assert_eq!((first.durations, next.durations), (record, record));
         assert_ne!(first.encoder, next.encoder);
+    }
+    #[test]
+    fn first_children_of_replacement_encodings_have_distinct_record_identities() {
+        let first = proxy();
+        let replacement = proxy();
+        let begin = |encoding: &Encoding| {
+            let mut state = encoding.shared.state.lock().unwrap();
+            state.begin_child();
+            state.child
+        };
+        assert_ne!(begin(&first), begin(&replacement));
     }
     #[tokio::test]
     async fn child_replacement_retains_demand_clock_and_requires_a_fresh_independent_au() {

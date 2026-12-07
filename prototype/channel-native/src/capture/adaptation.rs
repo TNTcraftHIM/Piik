@@ -231,6 +231,14 @@ pub(crate) struct LimitationReading {
     pub durations: LimitationDurations,
 }
 
+/// Identifies one record writer across replacement encodings and supervised child restarts.
+#[cfg(any(feature = "capture", test))]
+pub(super) fn next_encoder_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LimitationReason {
     None,

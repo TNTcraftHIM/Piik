@@ -87,6 +87,23 @@ prediction failure. Different endpoint identities changed the initiator roles
 between these runs, so their ratios are not a controlled comparison of success
 probability.
 
+With eight fixed test endpoint identities and roles, the uncoordinated control
+completed no audible path among three readers within 90 seconds; a short local
+mapping coordinator completed all three. The Native WAN legs connected in
+1.46–3.06 seconds. Later audio startup included the fixture's discovery among
+independent Browser users, without AppLink, and is not an App startup measure.
+The original coordinator counted permit waiting against its phase deadline and
+is not a production candidate.
+
+The revised candidate exchanges `Begin` after each endpoint obtains its local
+turn, in endpoint-ID order, and starts active observation timing after both
+turns are held. Its matched kernel control completed all three IPv4 Native
+paths and delivered decoded Opus, while the real Server protocol controls
+verified authorized relay and Browser boundaries. Integration and mixed
+capacity/cancellation checks remain separate acceptance work. These controls
+do not establish Internet success probability or remove interference from
+other processes and ordinary ICE mappings.
+
 Earlier preparation controls below established these
 separate improvements; they are not measurements of the current named-port plan:
 
