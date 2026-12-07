@@ -22,6 +22,28 @@ current owner. A one-field editor candidate is now being prepared here against
 that contract using the existing App read/write actions; please review it when
 landed rather than independently writing the same files.
 
+## New field reports and a reduction experiment
+
+The owner supplied three Browser reports and one App ZIP, all beta.110. Windows
+Firefox and Android Chrome successfully received the same source over selected
+IPv6 host/host UDP. Linux Firefox reached stable SDP then failed ICE; its later
+retry was still incomplete at export. The App ZIP's timestamp precedes the first
+Linux attempt by about ten seconds, so it cannot establish that attempt's Native
+preparation outcome. None of these are ordered mapping surveys suitable for
+allocator replay. No addresses or raw reports are being put in this mailbox.
+
+ae05abfca addresses a related current diagnostic gap: retiring a Browser RTC
+now takes one asynchronous final stats snapshot under the original identity.
+It does not wait to close the resource, poll, or add a timer. Failed candidate
+families and check counters survive address projection; an unavailable platform
+sample is explicit. Current close/export controls and type checks pass.
+
+The owner's codebase-ablation reference led to one isolated experiment. The
+sound-settings composition wrapper had one caller and owned no lifecycle or
+state. 3be360154 puts its two existing children at the personal editor instead;
+the original UI operations, type checks and focused tests match before/after.
+No external skill or second workflow was installed.
+
 **Take the zero decision, implemented in 1663ab3ed.** The same ActivityScope
 classifies exact directed outputs for screen, voice, files and Watch bytes.
 The Domain derives recipient-specific accounting facts from authorized room
