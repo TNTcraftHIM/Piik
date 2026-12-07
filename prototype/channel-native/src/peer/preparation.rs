@@ -33,7 +33,7 @@ use std::{
 };
 use tokio::{
     net::UdpSocket,
-    sync::{mpsc, Semaphore, SemaphorePermit},
+    sync::{mpsc, Mutex, OwnedMutexGuard, Semaphore, SemaphorePermit},
     task::JoinHandle,
     time::{sleep_until, timeout_at},
 };
@@ -63,6 +63,11 @@ static POOL_SOCKETS: Semaphore = Semaphore::const_new(2 * RANDOM_PORTS);
 // Counts active observation/negotiation or search work, never a permit wait.
 const PHASE_BOUND: Duration = Duration::from_secs(5);
 // A ready pool follows peer outcomes and its pair/session grant rather than a queue deadline.
+
+/// A runtime's preparations make their mappings one after another. A survey reads where its NAT
+/// gives the next ports and tells the peer where this side's new sockets will land. The survey
+/// or the new sockets of another pair in between take those ports.
+pub(super) type InTurn = std::sync::Arc<Mutex<()>>;
 
 /// Waits for a budget with no clock of its own. The wait ends with capacity, with
 /// whatever the peer says meanwhile or its input closing, or with the task.
@@ -119,14 +124,14 @@ impl Pending {
         pc: &super::Transport,
         servers: Vec<StunServer>,
         commands: mpsc::Sender<NativeEvent>,
+        in_turn: InTurn,
     ) -> Self {
         let (input, incoming) = mpsc::channel(4);
         let pair = plan.id;
         let initiator = local < plan.peer_id;
         rtc_pair(pair, RtcPairEvent::PreparationStarted { initiator, connection_id: pc.instance });
-        let deadline = Instant::now() + PHASE_BOUND;
         // The Driver tells the peer when this task ends without a result.
-        let task = tokio::spawn(negotiate(pair, initiator, servers, commands, incoming, deadline));
+        let task = tokio::spawn(negotiate(pair, initiator, servers, commands, incoming, in_turn));
         Self::for_transport(pc, pair, input, task)
     }
 
@@ -179,14 +184,40 @@ pub(super) async fn next(
         .await
 }
 
+/// Takes both runtimes' turns for the pair: the lower id its own and then, by asking, the peer's.
+/// A turn that is held so waits only for a higher id, and no ring of pairs waits on itself. The
+/// waits have no clock of their own: they end with the turn, with the peer's refusal or with
+/// the task.
+async fn take_turns(
+    pair: Uuid,
+    initiator: bool,
+    in_turn: InTurn,
+    commands: &mpsc::Sender<NativeEvent>,
+    incoming: &mut mpsc::Receiver<UdpSignal>,
+) -> Result<OwnedMutexGuard<()>> {
+    if initiator {
+        let turn = in_turn.lock_owned().await;
+        send(commands, pair, UdpSignal::Begin {}).await?;
+        ensure!(matches!(incoming.recv().await, Some(UdpSignal::Begin {})), "expected the peer's turn");
+        Ok(turn)
+    } else {
+        ensure!(matches!(incoming.recv().await, Some(UdpSignal::Begin {})), "expected the peer's turn");
+        let turn = in_turn.lock_owned().await;
+        send(commands, pair, UdpSignal::Begin {}).await?;
+        Ok(turn)
+    }
+}
+
 async fn negotiate(
     pair: Uuid,
     initiator: bool,
     servers: Vec<StunServer>,
     commands: mpsc::Sender<NativeEvent>,
     mut incoming: mpsc::Receiver<UdpSignal>,
-    deadline: Instant,
+    in_turn: InTurn,
 ) -> Result<Prepared> {
+    let turn = take_turns(pair, initiator, in_turn, &commands, &mut incoming).await?;
+    let deadline = Instant::now() + PHASE_BOUND;
     rtc_pair(
         pair,
         RtcPairEvent::Preparation {
@@ -197,7 +228,7 @@ async fn negotiate(
         tokio::net::lookup_host((server.host, server.port)).await
     });
     let (survey, remote) = timeout_at(deadline.into(), exchange_observations(
-        pair, initiator, servers, &commands, &mut incoming, deadline,
+        pair, initiator, servers, &commands, &mut incoming, deadline, turn,
     )).await??;
     survey.check(remote, &commands, &mut incoming).await
 }
@@ -209,8 +240,11 @@ async fn exchange_observations(
     commands: &mpsc::Sender<NativeEvent>,
     incoming: &mut mpsc::Receiver<UdpSignal>,
     deadline: Instant,
+    turn: OwnedMutexGuard<()>,
 ) -> Result<(Survey, Observation)> {
     let (local, observation, retained) = observe(pair, servers, deadline).await?;
+    // Only ports that were named can be taken before this side's sockets have them.
+    let turn = matches!(observation, Observation::Named { .. }).then_some(turn);
     let (secret, remote) = if initiator {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret)
@@ -258,7 +292,9 @@ async fn exchange_observations(
         .await?;
         (secret, remote)
     };
-    Ok((Survey { preparation: Preparation::new(pair,secret,local,Instant::now() + PHASE_BOUND)?, observation,retained },remote))
+    let mut preparation = Preparation::new(pair, secret, local, Instant::now() + PHASE_BOUND)?;
+    preparation.turn = turn;
+    Ok((Survey { preparation, observation, retained }, remote))
 }
 
 async fn send(commands: &mpsc::Sender<NativeEvent>, pair: Uuid, udp: UdpSignal) -> Result<()> {
@@ -332,6 +368,9 @@ pub struct Preparation {
     /// The ordinary check deadline after observation exchange. A search resets
     /// its window when the pool is ready; a pool follows its owner's lifetime.
     expires: Instant,
+    /// Its runtime's turn, kept by a side that named its ports until each of its new sockets has
+    /// sent once or one of them is answered.
+    turn: Option<OwnedMutexGuard<()>>,
 }
 pub struct Survey {
     preparation: Preparation,
@@ -355,6 +394,7 @@ impl Preparation {
             secret,
             local,
             expires,
+            turn: None,
         })
     }
 }
@@ -626,10 +666,11 @@ impl Survey {
         incoming: &mut mpsc::Receiver<UdpSignal>,
     ) -> Result<Prepared> {
         let Survey {
-            preparation,
+            mut preparation,
             retained,
             ..
         } = self;
+        let mut turn = preparation.turn.take();
         rtc_pair(
             preparation.pair,
             RtcPairEvent::Preparation {
@@ -741,6 +782,7 @@ impl Survey {
         let mut peer_complete = false;
         let run = async {
             Ok::<_, anyhow::Error>(loop {
+                if turn.is_some() && (primed == sockets.len() || winner.is_some()) { turn = None; }
                 if peer_complete { if let Some(index) = winner { break index; } }
                 let random_probe = random && winner.is_none() && probe < probe_limit && requests_left > 0
                     && if is_pool { probe < primed } else { selected.is_none() };
@@ -3077,7 +3119,7 @@ mod tests {
         let (commands, mut events) = mpsc::channel(2);
         let (input, mut incoming) = mpsc::channel(2);
         let deadline = Instant::now() + Duration::from_secs(1);
-        let exchange = exchange_observations(pair, true, stream::iter([address]), &commands, &mut incoming, deadline);
+        let exchange = exchange_observations(pair, true, stream::iter([address]), &commands, &mut incoming, deadline, InTurn::default().lock_owned().await);
         let answer = async {
             let Some(UdpSignal::Offer { observation, secret }) = udp(events.recv().await) else { bail!("missing offer") };
             input.send(UdpSignal::Answer { observation }).await?;
@@ -3138,7 +3180,7 @@ mod tests {
             let (commands, mut events) = mpsc::channel(1);
             let (answers, mut incoming) = mpsc::channel(1);
             let deadline = Instant::now() + Duration::from_secs(5);
-            let exchange = exchange_observations(pair, true, destinations, &commands, &mut incoming, deadline);
+            let exchange = exchange_observations(pair, true, destinations, &commands, &mut incoming, deadline, InTurn::default().lock_owned().await);
             let answer = async {
                 let Some(NativeEvent::Command(Command::Signal { pair_id, payload })) = events.recv().await else {
                     bail!("expected preparation offer");
@@ -3287,6 +3329,110 @@ mod tests {
         drop(pool);
         assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS);
         Ok(())
+    }
+
+    /// Starts a preparation as the lower id, answers its `Begin` and returns it with what its
+    /// survey told the peer.
+    async fn surveyed(addresses: Vec<SocketAddrV4>, in_turn: InTurn) -> Result<(Side, Observation)> {
+        let (commands, mut events) = mpsc::channel(4);
+        let (input, incoming) = mpsc::channel(4);
+        let servers = addresses.iter().map(|address| StunServer { host: address.ip().to_string(), port: address.port() }).collect();
+        let task = tokio::spawn(negotiate(Uuid::new_v4(), true, servers, commands, incoming, in_turn));
+        ensure!(matches!(udp(events.recv().await), Some(UdpSignal::Begin {})), "the lower id did not say its turn");
+        input.send(UdpSignal::Begin {}).await?;
+        let Some(UdpSignal::Offer { observation, .. }) = udp(events.recv().await) else { bail!("missing offer") };
+        Ok(((task, events, input), observation))
+    }
+
+    #[tokio::test]
+    async fn a_runtimes_turn_passes_on_from_one_port_and_stays_with_named_ports() -> Result<()> {
+        let in_turn = InTurn::default();
+        // One port: the survey's socket has its mapping, and the peer's observation is awaited
+        // with the turn passed on.
+        let (addresses, _destinations) = behind_nat(|_, _, _| 42000, |_| Ipv4Addr::new(203, 0, 113, 5)).await?;
+        let (one_port, observation) = surveyed(addresses, in_turn.clone()).await?;
+        ensure!(matches!(observation, Observation::Stable { .. }), "{observation:?}");
+        drop(tokio::time::timeout(Duration::from_secs(1), in_turn.lock()).await.context("one port kept the turn")?);
+        one_port.0.abort();
+
+        // Named ports: the turn stays, and another pair of this runtime does not begin.
+        let (addresses, _destinations) = behind_nat(|_, all, _| 42000 + 2 * all as u16, |_| Ipv4Addr::new(203, 0, 113, 5)).await?;
+        let (named, observation) = surveyed(addresses, in_turn.clone()).await?;
+        ensure!(matches!(observation, Observation::Named { .. }), "{observation:?}");
+        let (commands, mut events) = mpsc::channel(4);
+        let (_input, incoming) = mpsc::channel(4);
+        let next = tokio::spawn(negotiate(Uuid::new_v4(), true, Vec::new(), commands, incoming, in_turn.clone()));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        ensure!(events.try_recv().is_err() && in_turn.try_lock().is_err(), "another pair began beside named ports");
+        // It ends, and the next pair begins.
+        named.0.abort();
+        ensure!(matches!(udp(events.recv().await), Some(UdpSignal::Begin {})), "the next pair did not begin");
+        next.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_meeting_side_keeps_its_runtimes_turn_until_each_new_socket_has_sent() -> Result<()> {
+        let peer = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(target) = peer.local_addr()? else { unreachable!() };
+        let in_turn = InTurn::default();
+        let (commands, _events) = mpsc::channel(4);
+        let (_input, mut incoming) = mpsc::channel(4);
+        let mut preparation = Preparation::new(Uuid::new_v4(), [81; 32], Ipv4Addr::LOCALHOST, Instant::now() + PHASE_BOUND)?;
+        preparation.turn = Some(in_turn.clone().lock_owned().await);
+        let survey = Survey { preparation, observation: Observation::Unknown, retained: None };
+        let task = tokio::spawn(async move { survey.check_target(target, &commands, &mut incoming).await });
+        let mut sources = HashSet::new();
+        let mut bytes = [0; 1024];
+        sources.insert(peer.recv_from(&mut bytes).await?.1);
+        ensure!(in_turn.try_lock().is_err(), "the turn passed on at the first new socket");
+        while sources.len() < usize::from(MEET_SOCKETS) {
+            sources.insert(peer.recv_from(&mut bytes).await?.1);
+        }
+        // Unanswered, it goes on checking with the turn passed on.
+        drop(tokio::time::timeout(Duration::from_secs(1), in_turn.lock()).await.context("the turn stayed after the last new socket")?);
+        ensure!(!task.is_finished(), "the checks ended unanswered");
+        task.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn three_runtimes_that_prepare_with_each_other_all_have_their_turns() -> Result<()> {
+        fn carry(mut events: mpsc::Receiver<NativeEvent>, peer: mpsc::Sender<UdpSignal>) {
+            tokio::spawn(async move {
+                while let Some(signal) = udp(events.recv().await) {
+                    if peer.send(signal).await.is_err() { break; }
+                }
+            });
+        }
+        // Each runtime starts first its pair with the next one round the ring: the order in which
+        // turns taken one runtime at a time, each before it hears its peer, wait on each other.
+        let turns: [InTurn; 3] = Default::default();
+        let mut sides = tokio::task::JoinSet::new();
+        let mut later = Vec::new();
+        for [first, second] in [[0, 1], [1, 2], [2, 0]] {
+            let (to_first, at_first) = mpsc::channel(4);
+            let (to_second, at_second) = mpsc::channel(4);
+            let mut ends = Vec::new();
+            for (runtime, peer, to_peer, mut incoming) in [(first, second, to_second, at_first), (second, first, to_first, at_second)] {
+                let (commands, events) = mpsc::channel(4);
+                carry(events, to_peer);
+                let in_turn = turns[runtime].clone();
+                ends.push(async move {
+                    let turn = take_turns(Uuid::nil(), runtime < peer, in_turn, &commands, &mut incoming).await?;
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    drop(turn);
+                    Ok::<_, anyhow::Error>(())
+                });
+            }
+            later.push(ends.pop().unwrap());
+            sides.spawn(ends.pop().unwrap());
+        }
+        for side in later { sides.spawn(side); }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(side) = sides.join_next().await { side??; }
+            Ok::<_, anyhow::Error>(())
+        }).await.context("the turns waited on each other")?
     }
 
     #[tokio::test]

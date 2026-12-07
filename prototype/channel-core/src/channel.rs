@@ -348,7 +348,8 @@ impl Channel {
                         || !match udp {
                             UdpSignal::Offer { .. } => session_id < peer,
                             UdpSignal::Answer { .. } => session_id > peer,
-                            UdpSignal::Ready {}
+                            UdpSignal::Begin {}
+                            | UdpSignal::Ready {}
                             | UdpSignal::Unavailable {}
                             | UdpSignal::Complete
                             | UdpSignal::Unknown => true,

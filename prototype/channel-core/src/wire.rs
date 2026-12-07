@@ -768,7 +768,7 @@ impl Signal {
                     UdpSignal::Offer { observation, .. } | UdpSignal::Answer { observation } => {
                         matches!(observation, UdpObservation::Unknown) || observation.valid()
                     }
-                    UdpSignal::Ready {} | UdpSignal::Unavailable {} | UdpSignal::Complete | UdpSignal::Unknown => true,
+                    UdpSignal::Begin {} | UdpSignal::Ready {} | UdpSignal::Unavailable {} | UdpSignal::Complete | UdpSignal::Unknown => true,
                 };
         }
         self.description.is_some() == self.exchange_id.is_some()
@@ -812,6 +812,9 @@ fn optional_udp_preparation<'de, D: serde::Deserializer<'de>>(
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UdpSignal {
+    /// The sender's runtime has given this pair its turn to make mappings. The lower id says it
+    /// first, and the higher id answers when it has its own.
+    Begin {},
     Offer {
         secret: [u8; 32],
         observation: UdpObservation,
@@ -833,7 +836,7 @@ impl UdpSignal {
             Self::Offer { observation, .. } | Self::Answer { observation } => {
                 matches!(observation, UdpObservation::Unknown)
             }
-            Self::Ready {} | Self::Unavailable {} | Self::Complete => false,
+            Self::Begin {} | Self::Ready {} | Self::Unavailable {} | Self::Complete => false,
         }
     }
 }
