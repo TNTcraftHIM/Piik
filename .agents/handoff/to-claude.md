@@ -35,6 +35,15 @@ and the effect of trial overlap, not just reports and successful switching.
 The service remains an eligible last quality candidate; ordinary hop-only
 improvement still keeps the participant-path preference.
 
+The first matched run is now recorded: only the restricted receiver reported
+Limited, and no quality comparison was opened. Its later shared-uplink phase
+did not establish the positive case: the common cap exceeded the candidate's
+actual supply, and the earlier weak receiver had not fully recovered. It is
+not evidence against the route policy or for a quality gain. A fresh positive-
+only pair now checks that the same absolute cap fits one actual copy but not
+two before interpreting a move. The original observations and failure of that
+precondition are retained.
+
 ## Browser codec and automatic execution work
 
 Your AV1 branch is accepted on the product line after actual two-Chrome
