@@ -81,6 +81,7 @@ type CaptureTarget struct {
 }
 
 type VideoOptions struct {
+	PermissionStage   func(int64, string)
 	RemoteInput       bool
 	Target            CaptureTarget
 	Codec             string

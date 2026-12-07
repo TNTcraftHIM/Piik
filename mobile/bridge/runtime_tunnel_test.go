@@ -464,7 +464,7 @@ func TestLauncherRetriesFailedStartupAndKeepsSuccessfulRoom(t *testing.T) {
 		t.Fatal("launcher reopening replaced a successful room")
 	}
 	r.configMu.Unlock()
-	siteCapture := r.capture.stream(r.ctx, nil)
+	siteCapture := r.capture.stream(r.ctx, nil, nil)
 	if err := tunnel.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +513,7 @@ func TestPublicLinkSharesServerAndRetiresOnDependencyExit(t *testing.T) {
 	if _, err := r.approveSite("https://site.example"); err != nil {
 		t.Fatal(err)
 	}
-	siteCapture := r.capture.stream(r.ctx, nil)
+	siteCapture := r.capture.stream(r.ctx, nil, nil)
 	target, err := r.startLocal(launcher.Selection{Mode: launcher.ModeLink}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -580,7 +580,7 @@ func TestRoomListenerFailureRetiresOnlyRoom(t *testing.T) {
 	if _, err := r.approveSite("https://site.example"); err != nil {
 		t.Fatal(err)
 	}
-	siteCapture := r.capture.stream(r.ctx, nil)
+	siteCapture := r.capture.stream(r.ctx, nil, nil)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

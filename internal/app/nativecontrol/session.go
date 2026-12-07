@@ -390,6 +390,7 @@ func (session *Session) Handle(ctx context.Context, payload []byte) (result any,
 			"adapterIndex", request.AdapterIndex, "encoderIndex", request.EncoderIndex)
 		result = session.runHostOperation(host, envelope, nil, func() (any, error) {
 			err := host.ReplaceSource(nativecapture.VideoOptions{
+				PermissionStage:   session.permissionStage(envelope.ID, request.ReportPermissionStages),
 				Target:            request.Source,
 				ShowCaptureBorder: request.ShowCaptureBorder && session.capabilities.CaptureBorderControl,
 				HideCursor:        session.capabilities.CaptureCursorControl && request.ShowCursor != nil && !*request.ShowCursor,
@@ -722,6 +723,7 @@ func (session *Session) startShare(
 		CaptureProcess: session.captureProcess,
 		Capture:        session.capture,
 		Video: nativecapture.VideoOptions{
+			PermissionStage:   session.permissionStage(envelope.ID, request.ReportPermissionStages),
 			Target:            request.Source,
 			ShowCaptureBorder: request.ShowCaptureBorder && session.capabilities.CaptureBorderControl,
 			HideCursor:        session.capabilities.CaptureCursorControl && request.ShowCursor != nil && !*request.ShowCursor,
@@ -1069,6 +1071,19 @@ func viewerEventMessage(event nativeviewer.Event) any {
 		return qualityEvent(base, event.Quality)
 	default:
 		return edgeStateEvent{eventEnvelope: base, State: event.State}
+	}
+}
+
+func (session *Session) permissionStage(requestID string, enabled bool) func(int64, string) {
+	if !enabled {
+		return nil
+	}
+	return func(id int64, stage string) {
+		select {
+		case session.events <- map[string]any{"version": loopback.ProtocolVersion, "type": "capture-permission-stage",
+			"requestId": requestID, "captureId": id, "stage": stage}:
+		default:
+		}
 	}
 }
 

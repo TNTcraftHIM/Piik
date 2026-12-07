@@ -132,7 +132,7 @@ public final class CaptureService extends Service {
             .build();
     startForeground(1, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
     foregroundTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
-    AppRuntimeService.permissionStage(intent.getLongExtra("id", 0), "foreground_promoted");
+    AppRuntimeService.permissionStage(runtime, intent.getLongExtra("id", 0), "foreground_promoted");
     Intent consent = intent.getParcelableExtra("data");
     int result = intent.getIntExtra("result", 0);
     long id = intent.getLongExtra("id", 0);

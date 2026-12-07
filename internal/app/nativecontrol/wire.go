@@ -39,6 +39,7 @@ type sourcePreviewRequest struct {
 type qualitySettings = protocol.QualitySettings
 
 type startShareRequest struct {
+	ReportPermissionStages   bool                         `json:"reportPermissionStages,omitempty"`
 	ReportSourceCancellation bool                         `json:"reportSourceCancellation,omitempty"`
 	ReportCaptureFailure     bool                         `json:"reportCaptureFailure,omitempty"`
 	Version                  int                          `json:"version"`
@@ -132,6 +133,7 @@ type updateShareRequest struct {
 }
 
 type replaceShareSourceRequest struct {
+	ReportPermissionStages   bool                         `json:"reportPermissionStages,omitempty"`
 	ReportSourceCancellation bool                         `json:"reportSourceCancellation,omitempty"`
 	Version                  int                          `json:"version"`
 	ID                       string                       `json:"id"`

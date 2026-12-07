@@ -98,6 +98,7 @@ func Start(platform Platform, lanAddress string, codecCapabilities string, dataD
 	mediaCapabilities.Microphone = capabilities.Microphone
 	mediaCapabilities.SourceCancellation = true
 	mediaCapabilities.CaptureFailureDetails = true
+	mediaCapabilities.CapturePermissionStages = true
 	r.control, err = loopback.Start(ctx, loopback.Options{
 		ActivationURL:      activationURL,
 		MaxControlSessions: 1,

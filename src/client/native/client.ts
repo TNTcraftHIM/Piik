@@ -31,6 +31,7 @@ import {
   publicationResponseSchema,
   receiveAnswerResponseSchema,
   readyResponseSchema,
+  capturePermissionStageSchema,
   requestFailedResponseSchema,
   shareStartedResponseSchema,
   shareSourceReplacedResponseSchema,
@@ -362,6 +363,7 @@ export class NativeClient {
         ...(this.health.nativeMedia.remoteInput ? { remoteInput: true } : {}),
         ...(this.health.nativeMedia.captureBorderControl ? { showCaptureBorder } : {}),
         ...(this.health.nativeMedia.captureCursorControl && showCursor !== undefined ? { showCursor } : {}),
+        ...(this.health.nativeMedia.capturePermissionStages ? { reportPermissionStages: true } : {}),
         ...(this.health.nativeMedia.sourceCancellation ? { reportSourceCancellation: true } : {}),
         ...(this.health.nativeMedia.captureFailureDetails ? { reportCaptureFailure: true } : {}),
       },
@@ -418,6 +420,7 @@ export class NativeClient {
         encoderIndex: path.encoderIndex,
         ...(this.health.nativeMedia.captureBorderControl ? { showCaptureBorder } : {}),
         ...(this.health.nativeMedia.captureCursorControl && showCursor !== undefined ? { showCursor } : {}),
+        ...(this.health.nativeMedia.capturePermissionStages ? { reportPermissionStages: true } : {}),
         ...(this.health.nativeMedia.sourceCancellation ? { reportSourceCancellation: true } : {}),
       },
       shareSourceReplacedResponseSchema,
@@ -863,6 +866,16 @@ export class NativeClient {
     } catch {
       debugEvent("native", "protocol-failed", { stage: "json-invalid" });
       this.failConnection();
+      return;
+    }
+    if (value && typeof value === "object" && "type" in value && value.type === "capture-permission-stage") {
+      const parsed = capturePermissionStageSchema.safeParse(value);
+      if (parsed.success && this.pending.has(parsed.data.requestId)) {
+        const stage = parsed.data;
+        debugEvent("native", "capture-permission-stage", {
+          requestId: stage.requestId, captureId: stage.captureId, stage: stage.stage,
+        });
+      }
       return;
     }
     const id = requestId(value);

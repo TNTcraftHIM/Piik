@@ -347,7 +347,7 @@ func TestCommentaryWaitsForPlatformAdmissionAndRetiresIndependently(t *testing.T
 			platform := &testPlatform{started: make(chan int64, 1)}
 			capture := &capture{platform: platform, streams: make(map[int64]*captureStream)}
 			runtime := &Runtime{capture: capture}
-			source := capture.stream(t.Context(), nil)
+			source := capture.stream(t.Context(), nil, nil)
 			defer source.Close()
 			type result struct {
 				stream nativehost.CaptureStream
@@ -410,7 +410,7 @@ func TestRetiredCaptureUnblocksProducerAndCannotReachReplacement(t *testing.T) {
 	p := &testPlatform{}
 	c := &capture{platform: p, streams: make(map[int64]*captureStream)}
 	r := &Runtime{capture: c}
-	old := c.stream(context.Background(), nil)
+	old := c.stream(context.Background(), nil, nil)
 	for range cap(old.frames) {
 		old.push(nativecapture.Frame{Kind: nativecapture.FramePCM})
 	}
@@ -423,7 +423,7 @@ func TestRetiredCaptureUnblocksProducerAndCannotReachReplacement(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("retired capture left JNI producer blocked")
 	}
-	next := c.stream(context.Background(), nil)
+	next := c.stream(context.Background(), nil, nil)
 	defer next.Close()
 	r.Audio(old.id, make([]byte, nativeaudio.FrameBytes))
 	if r.CaptureCurrent(old.id) || !r.CaptureCurrent(next.id) {
@@ -662,6 +662,9 @@ func TestSourceCancellationRequiresTheActualRequestOptIn(t *testing.T) {
 				r := &Runtime{capture: c}
 				p.videoStarted = func(id int64, configuration string) {
 					if kind == "start-share" || id > 1 {
+						r.CaptureDiagnostic(id, "chooser_launch_failed cause=SecurityException")
+						r.CaptureDiagnostic(id, "chooser_result code=42")
+						r.CaptureDiagnostic(id, "chooser_result code=2147483648")
 						r.CaptureCanceled(id)
 						return
 					}
@@ -674,6 +677,7 @@ func TestSourceCancellationRequiresTheActualRequestOptIn(t *testing.T) {
 				}
 				control := nativecontrol.NewWithCapture(nativecapture.Capabilities{SoftwareVP8: true}, false, nil, c)
 				defer control.Close()
+				var stages []map[string]any
 				handle := func(payload string) map[string]any {
 					t.Helper()
 					value, err := control.Handle(t.Context(), []byte(payload))
@@ -712,6 +716,9 @@ func TestSourceCancellationRequiresTheActualRequestOptIn(t *testing.T) {
 						if err = json.Unmarshal(data, &result); err != nil {
 							t.Fatal(err)
 						}
+						if result["type"] == "capture-permission-stage" {
+							stages = append(stages, result)
+						}
 						if result["id"] == request.ID {
 							return result
 						}
@@ -727,9 +734,17 @@ func TestSourceCancellationRequiresTheActualRequestOptIn(t *testing.T) {
 					payload = `{"version":10,"id":"request_replace","type":"replace-share-source","shareId":"share_123456","source":{"kind":"picker","sourceId":"1","title":"Fixture"},"audio":false}`
 				}
 				if optedIn {
-					payload = strings.TrimSuffix(payload, "}") + `,"reportSourceCancellation":true}`
+					payload = strings.TrimSuffix(payload, "}") + `,"reportSourceCancellation":true,"reportPermissionStages":true}`
 				}
 				result := handle(payload)
+				if optedIn {
+					if len(stages) != 2 || stages[0]["requestId"] != result["id"] || stages[1]["requestId"] != result["id"] ||
+						stages[0]["stage"] != "chooser_launch_failed cause=SecurityException" || stages[1]["stage"] != "chooser_result code=42" {
+						t.Fatalf("permission stages mismatch: %v", stages)
+					}
+				} else if len(stages) != 0 {
+					t.Fatalf("unexpected permission stages: %v", stages)
+				}
 				want := "operation-failed"
 				if optedIn {
 					want = "source-canceled"
