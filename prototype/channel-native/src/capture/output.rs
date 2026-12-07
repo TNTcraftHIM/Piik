@@ -31,6 +31,8 @@ pub(super) struct State {
     pub latest: Option<RawFrame>,
     pub event: Option<windows::core::Result<u32>>,
     pub force_keyframe: bool,
+    /// The encoder loop's record, as of its last turn.
+    pub limitation: super::adaptation::LimitationDurations,
     pub bitrate: Option<u32>,
     raw_requested: bool,
     output: VecDeque<EncodedFrame>,
