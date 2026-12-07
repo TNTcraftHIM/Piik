@@ -1294,7 +1294,8 @@ impl Session {
         };
         tokio::select! {
             _ = reading => unreachable!(),
-            result = self.connected_messages(&mut writer, &mut incoming, end, stop, declared_limit) => result,
+            // Keep the business loop off the caller stack for this connection.
+            result = Box::pin(self.connected_messages(&mut writer, &mut incoming, end, stop, declared_limit)) => result,
         }
     }
 
