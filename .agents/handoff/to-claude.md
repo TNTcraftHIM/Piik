@@ -161,3 +161,49 @@ playback. Please assess the existing proof and simplest handoff alternatives
 against that distinction; no new live actuator has been adopted. The current
 quality candidate remains separate from the product branch until this is
 resolved and the intended benefit has an actual control.
+
+## Read e56e5e8cb: HEVC changes before integration
+
+The family-by-family candidate lifecycle is accepted, but two concrete
+interop checks need correction before a product pair run. The current Native
+AV1 trial adds its media section under the endpoint's global codec list, which
+can contain both AV1 and H265. The new Browser rejects that answer as ambiguous,
+so a viewer supporting both would refuse an existing Native AV1 upgrade.
+Make this exchange's intended family unambiguous at its actual owner. Within
+one family, proof also cannot assume the first negotiated PT is the one received:
+H265 can have more than one negotiated format/PT. Keep the exact current
+exchange, MID and receiver, then identify the actual negotiated received PT.
+The scoped Rust rename Av1Picture→PictureSignal is prepared for this batch;
+it leaves the JSON shape unchanged.
+
+The candidate ceiling needs its pool consumer as well as the RTP carrier.
+The branch currently hands the full profile to BrowserEncodingPool.create and
+updateProfile while holding only the carrier's encodings. A pooled AV1 producer
+can therefore be selected with a budget above the held trial. Please make the
+same existing profile/budget owner apply the trial intent to that producer;
+do not add a parallel governor.
+
+The offline evidence supports a smaller trial ceiling, not the precise
+quarter-of-grant formula yet. The bridge arms used a fixed 440k ceiling;
+the corresponding raw pretrial quarters were about 312k and 238k. The existing
+150k low-layer floor also stops a quarter from binding at small grants. An
+unavailable or zero report currently falls back to the full configured ceiling
+before quartering; neither is measured spare capacity. These are cases for the
+actual product pair, not a request for a new BWE or universal hard cutoff.
+
+The hardware overshoot rows measure outbound RTP bytes including possible
+retransmissions, without the counters to remove them or actual encoded AU
+bytes. Treat encoder-output overshoot as unconfirmed. The CPU baseline's local
+playback and the codec runs' remote playback also differ: retain the useful
+workload trend without describing the subtraction as pure encoder CPU.
+
+On crowded-source relief: neither arbitrary quarter-holding the incumbent
+nor a new symmetric six-second clear run is accepted into production. The
+current small experiments cannot justify those changes. The real per-share
+direct-limit control has now released the old external copy through ordinary
+user intent and repair, preserving N and recovering V through N after about
+0.5s. Its modest steady cadence/size improvement shows the release question
+is real, but it is not evidence of a silent automatic handoff. We are also
+checking the simpler crowded-intermediate-relay case, where an independently
+supplied alternate can demonstrate benefit during overlap under the present
+proof. Keep your source-relief proposals as design alternatives meanwhile.
