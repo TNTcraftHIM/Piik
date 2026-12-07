@@ -64,6 +64,23 @@ targeted localhost control and one repeat of the kernel recovery scenario later
 completed all three leaves, with matched request/reply IDs and converged room
 membership. These passing checks do not identify the earlier error's cause.
 
+An additional control on `ad9591a93` independently recorded Named on both
+ends: increasing and decreasing endpoint-dependent IPv4 mappings, with
+address-and-port-dependent filtering. A 352 ms delayed observation still
+completed authenticated preparation, selected the prepared IPv4 route and
+delivered decoded video and reverse RTCP. This establishes that bilateral
+predictable mappings can work; it does not establish a field success rate.
+
+Sharing one source allocator across three concurrent voice preparations
+exposed interference. Two connected on the first attempt. The third peer's
+predicted source port had been allocated to another peer, so its strict filter
+could not form a mutually reachable tuple. It later connected after ordinary
+route replacement; all three independent receivers decoded advancing Opus.
+The third first-audio delay was about 68 seconds, including intervening route
+attempts, not one preparation timeout. Coordinate the local prediction and
+allocation phase before increasing probe counts; ordinary ICE and selected
+media paths have separate lifetimes. This remains an experimental correction.
+
 Earlier preparation controls below established these
 separate improvements; they are not measurements of the current named-port plan:
 

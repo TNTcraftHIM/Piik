@@ -29,6 +29,12 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
+- [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
+  Edge attempt across browser handoff, App request admission, system consent
+  and capture-service startup. The reported spinner alone does not identify
+  which owner is waiting. Preserve cancellation and retries on the original
+  request; no arbitrary picker timeout or browser-specific workaround is
+  justified yet.
 - [ ] **Android self-preview loses its video track.** A beta.108 report on a
   Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
   phone. Its local ICE/DTLS connection succeeds,
@@ -130,8 +136,12 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Native preparation resource policy.** Derive socket allowance from the
   process's actual resources and validate aggregate probe pacing. Establish the
   active-phase deadline separately from queue wait; the Pool socket budget
-  and five-second active deadline still need their basis. Verify three
-  simultaneous App viewers in both irregular-NAT directions.
+  and five-second active deadline still need their basis. Complete the three
+  simultaneous App-viewer controls in both irregular-NAT directions. A
+  predictable dual-NAT voice control connected two of three pairs initially;
+  concurrent mappings consumed the third pair's predicted port. Coordinate
+  that local allocation phase and trace its intervening route attempts before
+  attributing the eventual 68-second recovery to any single deadline.
   Measure admitted external mappings and authenticated completion under the
   priming schedule on owned NATs. Keep transaction initiation distinct from
   responses and existing-mapping traffic; loopback scheduling does not establish

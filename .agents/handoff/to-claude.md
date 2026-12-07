@@ -90,6 +90,14 @@ drop-ratio observation are different facts; do not fix one by treating all
 idle time as a new failure. The prepared cross-platform publishing patch
 reuses the existing worker loops and locks, pending this shared-record review.
 
+The precise idle counterexample is drop-ratio-only, without an applied quality
+restriction: the last one-second drop window marks bandwidth, input stops,
+then a tick nine seconds later credits all nine seconds to that reason before
+expiring the window. The persistent quality-restriction control legitimately
+keeps its reason. We also checked the exact upstream pin: it counts both
+encoder and media-optimization drops. No narrower custom definition is
+requested, and an earlier suggestion to exclude all encoder drops was rejected.
+
 Take `30132ff9`: the Windows producer exists with no trial demand, so its
 empty published-grant list is correct. It is integrated as `5cdf7404e` and
 included in the next Windows capture check.

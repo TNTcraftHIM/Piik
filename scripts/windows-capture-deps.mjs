@@ -61,9 +61,10 @@ export function windowsCaptureEnvironment(repositoryRoot, outputDirectory = join
     "Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe"]);
   const git = run("git", ["--exec-path"]);
   const perl = join(resolve(git, "..", "..", ".."), "usr", "bin");
-  const toolPaths = [dirname(nasm), ...(cmake ? [dirname(cmake.split(/\r?\n/)[0])] : []), perl];
+  const toolPaths = [dirname(nasm), ...(cmake ? [dirname(cmake.split(/\r?\n/)[0])] : [])];
   return {
-    PATH: [...toolPaths, process.env.PATH].join(";"),
+    // Git's Perl directory also contains link.exe; keep the caller's MSVC linker first.
+    PATH: [...toolPaths, process.env.PATH, perl].join(";"),
     ...vpx,
   };
 }
