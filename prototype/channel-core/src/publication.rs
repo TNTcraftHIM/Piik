@@ -492,7 +492,9 @@ impl Publication {
                                             && (parent == self.plan.source || relays.contains(&parent))
                                     })
                                     .is_some()
-                                    || self.crowded(*root, limits).is_some()
+                                    || self.crowded(*root, limits).is_some_and(|copy| {
+                                        limits.participant(copy.sender) != limits.participant(nearer)
+                                    })
                             }
                         }
                         && connected.contains(&self.plan.source)
@@ -609,16 +611,15 @@ impl Publication {
         });
     }
 
-    /// The viewer's copy, when every copy its sender sends out is limited and there are two or
-    /// more: that places the limit on the sender's side, where one copy fewer relieves the rest.
-    /// Beside a clear copy, a limited one is held down on its own path or by the viewer's own
-    /// line, which no other upstream improves. Linked senders share one uplink and count as one.
+    /// Consider load relief when at least two external copies of this publication
+    /// from one logical participant are limited, and none of its copies is clear.
     fn crowded(&self, receiver: Uuid, limits: &RelayLimits) -> Option<&Flow> {
         let copy = self.leases.get(&receiver)?;
         let source = self.plan.source;
+        let owner = limits.participant(copy.sender);
         let mut copies = self.leases.values().filter(|other| {
             let input = other.input_flow_id.and_then(|id| self.leases.values().find(|flow| flow.id == id));
-            (other.sender == copy.sender || limits.activity_scope.linked(other.sender, copy.sender))
+            limits.participant(other.sender) == owner
                 && limits.output(source, other.sender, other.receiver, input.map(|flow| flow.sender))
                     != OutputClass::Internal
         });
@@ -653,7 +654,7 @@ impl Publication {
                         || self.plan.readiness(*receiver) == Some(Readiness::Decoded))
             });
             let parent = self.plan.candidate_parent_where(root, connected, helpers, limits, |parent| {
-                parent != incumbent
+                limits.participant(parent) != limits.participant(incumbent)
                     && (parent == self.plan.source || relays.contains(&parent))
                     && available.get(&parent).is_some_and(|peers| peers.contains(&root))
                     && !self.relief_tried.contains_key(&(flow, parent))
@@ -1208,6 +1209,70 @@ mod tests {
         crowd.publication.set_paused(false);
         crowd.reconcile(30000);
         assert!(crowd.trial().is_none(), "pre-pause observations reopened a quality experiment");
+    }
+
+    #[test]
+    fn relief_counts_all_same_participant_copies_and_moves_to_another_owner() {
+        let [source, first, second, app, spare, left, right, app_viewer] = [1, 2, 3, 4, 5, 6, 7, 8].map(Uuid::from_u128);
+        let all: BTreeSet<_> = [source, first, second, app, spare, left, right, app_viewer].into();
+        let viewers: BTreeSet<_> = [app_viewer, spare, left, right].into();
+        let linked: BTreeMap<_, _> = [(first, app), (second, app)].into();
+        let external = BTreeMap::new();
+        let mut connections = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
+        let mut connect = |a, b| {
+            connections.entry(a).or_default().insert(b);
+            connections.entry(b).or_default().insert(a);
+        };
+        for (a, b) in [(source, first), (source, second), (source, app), (source, spare),
+            (first, left), (second, right), (app, right), (spare, right), (app, app_viewer)]
+        {
+            connect(a, b);
+        }
+        let mut publication = screen(source, None);
+        publication.plan.parents = [
+            (first, source), (second, source), (app, source), (spare, source),
+            (left, first), (right, second), (app_viewer, app),
+        ].into();
+        publication.watch_order = vec![left, right];
+        publication.reconcile_leases();
+        for flow in publication.flows().collect::<Vec<_>>() {
+            assert!(publication.flow_state(flow.id, flow.receiver, flow.sender, FlowState::Decoded, 1, &BTreeSet::new()));
+        }
+        let mut endpoints: BTreeMap<_, _> = [first, second, app].map(|session| (session, crate::identity::Endpoint {
+            member: crate::identity::Member { user_id: app },
+            connected: true, can_use_peer_transport: true,
+            helper_session_id: linked.get(&session).copied(),
+            linked_forwarding_limit: Some(crate::identity::LinkedForwardingLimit { owner: app, limit: None }),
+        })).into();
+        let run = |publication: &mut Publication, endpoints: &BTreeMap<Uuid, crate::identity::Endpoint>, now| {
+            let limits = RelayLimits { endpoints: Some(endpoints), ..Default::default() }
+                .for_activity(&linked, &viewers);
+            publication.reconcile(
+                &BTreeSet::new(), &viewers, &all, &all, &external,
+                &limits, &connections, &connections, now);
+        };
+        let selected = |publication: &Publication, viewer| publication.flows()
+            .find(|flow| flow.selected && flow.receiver == viewer).unwrap();
+        let report = |publication: &mut Publication, viewer| {
+            let flow = selected(publication, viewer);
+            assert!(publication.flow_state(flow.id, flow.receiver, flow.sender, FlowState::Limited, 2, &BTreeSet::new()));
+        };
+        report(&mut publication, right);
+        run(&mut publication, &endpoints, 2);
+        assert!(publication.flows().all(|flow| flow.selected), "the first page is still clear");
+        report(&mut publication, left);
+        run(&mut publication, &endpoints, 3);
+        assert!(publication.flows().all(|flow| flow.selected), "the App still sends a clear copy");
+        report(&mut publication, app_viewer);
+        run(&mut publication, &endpoints, 4);
+        let trial = publication.flows().find(|flow| !flow.selected).expect("both pages' copies are now limited");
+        assert_eq!((trial.sender, trial.receiver), (spare, right), "the App shares the incumbent's participant");
+        assert_eq!(selected(&publication, right).sender, second, "the playing copy stays during the trial");
+
+        // A canonical group change during comparison cannot turn its sibling into relief.
+        endpoints.insert(spare, endpoints[&app].clone());
+        run(&mut publication, &endpoints, 5);
+        assert!(publication.flows().all(|flow| flow.selected));
     }
 
     #[test]
