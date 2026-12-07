@@ -1,4 +1,9 @@
 {
+  "libaom@3.15.3": {
+    "file": "libaom-3.15.3.txt",
+    "source": "https://static.crates.io/crates/libaom-sys/libaom-sys-0.18.1+libaom.3.15.3.crate",
+    "sha256": "edf87309dd2c0e751f54a4d9704e52e6347371cb1fa3540fd97c653e973fe0e4"
+  },
   "webview2-rs@0.39.1": {
     "file": "webview2-rs-0.39.1.txt",
     "source": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE",

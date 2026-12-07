@@ -2,14 +2,13 @@
 use super::{
     frames::{Clock, Frames, RawFrame},
     graphics::Graphics,
-    platform::Platform,
 };
 pub use crate::capture::encoding::{Encoding, EncodingControl};
 use crate::{
     capture::{
         adaptation::{Input, QualityPolicy},
         encoding::{Shared, Work},
-        qp, Settings, VideoCodec,
+        qp, EncodingExecution, Settings, VideoCodec,
     },
     media::clock::VIDEO_RTP_TICK_NS,
     EncodedFrame,
@@ -32,7 +31,7 @@ pub(super) fn mime(codec: VideoCodec) -> &'static str {
 
 impl Encoding {
     pub(super) fn start(
-        frames: Frames, platform: Platform, settings: Settings, codec: VideoCodec, capture_id: uuid::Uuid,
+        frames: Frames, settings: Settings, codec: VideoCodec, execution: EncodingExecution, capture_id: uuid::Uuid,
     ) -> Result<Self> {
         settings.validate()?;
         ensure!(settings.fps <= i32::MAX as u32, "invalid encoder FPS");
@@ -42,8 +41,8 @@ impl Encoding {
         );
         let runtime = tokio::runtime::Handle::try_current()?;
         Self::spawn("piik-android-encoding", move |shared| {
-            log::info!(target: "piik.encoder", "Android encoder requested capture={capture_id} tid={} codec={codec:?}", unsafe { libc::gettid() });
-            let result = run(shared, frames, platform, settings, codec, &runtime);
+            log::info!(target: "piik.encoder", "Android encoder requested capture={capture_id} tid={} codec={codec:?} execution={execution:?}", unsafe { libc::gettid() });
+            let result = run(shared, frames, settings, codec, execution, &runtime);
             match &result {
                 Ok(()) => log::info!(target: "piik.encoder", "Android encoder finished tid={} codec={codec:?}", unsafe { libc::gettid() }),
                 Err(error) => log::warn!(target: "piik.encoder", "Android encoder failed tid={} codec={codec:?}: {error:#}", unsafe { libc::gettid() }),
@@ -67,21 +66,18 @@ struct Codec {
     first_output: bool,
 }
 impl Codec {
-    fn new(frames: &Frames, platform: &Platform, settings: Settings, video_codec: VideoCodec) -> Result<Self> {
+    fn new(frames: &Frames, settings: Settings, video_codec: VideoCodec, execution: EncodingExecution) -> Result<Self> {
         let mime = mime(video_codec);
-        let codec = match video_codec {
-            VideoCodec::Hevc { .. } | VideoCodec::Av1 => {
-                let name = platform.surface_encoder(mime, Some(settings))?
-                    .ok_or_else(|| anyhow!("{video_codec:?} Surface encoder unavailable for requested format"))?;
-                MediaCodec::from_codec_name(&name)
-            }
-            _ => MediaCodec::from_encoder_type(mime),
-        }
+        let codec = if execution == EncodingExecution::Software || matches!(video_codec, VideoCodec::Hevc { .. } | VideoCodec::Av1) {
+            let name = super::platform::surface_encoder(mime, Some(settings), execution)?
+                .ok_or_else(|| anyhow!("{video_codec:?} {execution:?} Surface encoder unavailable for requested format"))?;
+            MediaCodec::from_codec_name(&name)
+        } else { MediaCodec::from_encoder_type(mime) }
             .ok_or_else(|| anyhow!("{video_codec:?} encoder unavailable"))?;
         let name = codec.name().context("read Android encoder name")?;
         let cbr = super::platform::supports_cbr(&name, mime)?;
         log::info!(target: "piik.encoder",
-            "Android encoder create tid={} codec={video_codec:?} size={}x{} fps={} bitrate={} mode={} provider={name}",
+            "Android encoder create tid={} codec={video_codec:?} execution={execution:?} size={}x{} fps={} bitrate={} mode={} provider={name}",
             unsafe { libc::gettid() },
             settings.width,
             settings.height,
@@ -289,9 +285,9 @@ fn av1_config(sequence: &mut crate::media::av1::Sequence, data: &[u8]) -> Result
 fn run(
     shared: &Shared,
     frames: Frames,
-    platform: Platform,
     settings: Settings,
     video_codec: VideoCodec,
+    execution: EncodingExecution,
     runtime: &tokio::runtime::Handle,
 ) -> Result<()> {
     let mut codec: Option<Codec> = None;
@@ -365,7 +361,7 @@ fn run(
             .is_none_or(|codec| codec.size != (fitted.width, fitted.height))
         {
             drop(codec.take());
-            codec = Some(Codec::new(&frames, &platform, fitted, video_codec)?);
+            codec = Some(Codec::new(&frames, fitted, video_codec, execution)?);
             force = true;
         }
         let mut nanos = raw.nanos;

@@ -3076,8 +3076,17 @@ impl Driver {
                 let offered = p.pending_offer.take().unwrap().outputs;
                 p.answer = None;
                 p.confirm_outputs(offered, capture_source).await?;
-                if p.picture.as_ref().is_some_and(|t|t.exchange==Some(exchange) && (signal.picture.is_none() || !t.has_floor() || !t.output.has_trial_codec())) {
-                    p.picture.take().unwrap().output.close(&p.pc).await;
+                if let Some(trial) = p.picture.as_ref().filter(|trial| trial.exchange == Some(exchange)) {
+                    let picture_received = signal.picture.is_some();
+                    let has_floor = trial.has_floor();
+                    let has_trial_codec = trial.output.has_trial_codec();
+                    if !picture_received || !has_floor || !has_trial_codec {
+                        let trial = p.picture.take().unwrap();
+                        log::info!(target: "piik.rtc",
+                            "AV1 picture answer retired pair={id} exchange={exchange} flow={} stream={} output={} picture_received={picture_received} has_floor={has_floor} has_trial_codec={has_trial_codec}",
+                            trial.flow, trial.output.stream, trial.output.id);
+                        trial.output.close(&p.pc).await;
+                    }
                 }
                 if let Some(receipt)=signal.picture { self.picture_receipt(id,receipt).await; }
             }

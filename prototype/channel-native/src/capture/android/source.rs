@@ -5,7 +5,7 @@ use super::{
     graphics::Graphics,
     platform::Platform,
 };
-use crate::capture::{cadence::Cadence, Settings, Target, TargetKind, VideoCodec};
+use crate::capture::{cadence::Cadence, EncodingExecution, Settings, Target, TargetKind, VideoCodec};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use jni::{jni_sig, jni_str};
 use ndk::surface_texture::SurfaceTexture;
@@ -86,17 +86,17 @@ impl Capture {
         AudioCapture::start(self.platform.clone(), self.frames.clock)
     }
     pub fn encode(&self, settings: Settings, codec: VideoCodec) -> Result<Encoding> {
-        Encoding::start(self.frames.clone(), self.platform.clone(), settings, codec, self.capture_id)
+        self.encode_with_execution(settings, codec, EncodingExecution::Auto)
     }
     pub(crate) fn has_encoder(&self, codec: VideoCodec) -> bool {
-        self.platform.surface_encoder(super::encoding::mime(codec), None)
+        super::platform::surface_encoder(super::encoding::mime(codec), None, EncodingExecution::Auto)
             .is_ok_and(|name| name.is_some())
     }
     pub(crate) fn encode_with_execution(
-        &self, settings: Settings, codec: VideoCodec, execution: crate::capture::EncodingExecution,
+        &self, settings: Settings, codec: VideoCodec, execution: EncodingExecution,
     ) -> Result<Encoding> {
-        ensure!(execution == crate::capture::EncodingExecution::Auto, "unsupported_encoding_execution");
-        self.encode(settings, codec)
+        // The source owns projection permission; Frames retains the encoder's immutable images and EGL display.
+        Encoding::start(self.frames.clone(), settings, codec, execution, self.capture_id)
     }
     pub(crate) async fn wait_for_input(&self) -> Result<()> {
         self.frames

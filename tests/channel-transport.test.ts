@@ -132,3 +132,27 @@ test("manual H264 with no local FMTP uses the existing single-family offer", asy
     expect(await transport.configureVideoCodec("screen", "vp8")).toEqual(["refused"]);
   } finally { transport.close(); }
 });
+
+test.each([["current", "exchange", "missing-receiver"], ["obsolete", "prior", undefined]] as const)(
+  "AV1 picture diagnostics handle a %s offer", async (label, pictureExchange, reason) => {
+    const caseExchange = label === "current" ? "exchange" : "obsolete-exchange";
+    const { send, transport } = setup();
+    try {
+      transport.signal({
+        exchangeId: caseExchange,
+        description: { type: "offer", sdp: "private-fixture-sdp" },
+        tracks: [{ flowId: "flow", streamId: "floor" }],
+        picture: { flowId: "flow", streamId: "trial", exchangeId: pictureExchange, state: "offered" },
+      });
+      await vi.waitFor(() => expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ exchangeId: caseExchange }),
+      ));
+      const report = await browserDiagnostics.exportBrowserDebug();
+      const events = JSON.parse(report).events;
+      const declined = events.filter((event: { event: string; details?: { exchangeId: string } }) => event.event === "av1-picture-answer-declined" && event.details?.exchangeId === caseExchange).at(-1);
+      if (reason) expect(declined?.details).toMatchObject({ exchangeId: caseExchange, flowId: "flow", streamId: "trial", reason });
+      if (!reason) expect(declined).toBeUndefined();
+      expect(report).not.toContain("private-fixture-sdp");
+    } finally { transport.close(); }
+  },
+);

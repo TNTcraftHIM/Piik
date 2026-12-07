@@ -198,11 +198,23 @@ decoding in an independent Chrome viewer. Diagnostic export saved a combined
 ZIP with page and Native records through the integrated WebView2 menu, with
 matching build identity and no collector errors. A disconnected App retained
 page-only export. Physical audio and independent-network checks remain open.
+The Windows software AV1 worker encoded generated D3D11 content through the
+existing NV12 converter, including a live bitrate change and a requested
+keyframe. An independent decoder read every emitted frame and confirmed the
+limited-range colour samples and their positions. The worker also checked
+that libaom borrowed the mapped input rather than allocating another image.
+These short controls do not establish sustained real-time throughput.
 
 On an API 35 x86_64 emulator, Android App checks covered system-browser
 startup, local chat, image preview, system Back, notification Stop and saved
 room/history restoration. The page saved a combined diagnostic ZIP to
 MediaStore Downloads with matching App and page identities.
+
+A later API 35 run queried software encoder capabilities before projection,
+then explicitly selected the named software H264 provider for real projection.
+An independent Browser guest decoded that output and a subsequent Auto share.
+The run did not start an AV1 trial, so it does not settle the earlier AV1
+admission failure.
 
 With matched beta.94 packages, Android Browser chat reached the Windows room,
 and the Android Browser displayed an image sent from Windows. It decoded

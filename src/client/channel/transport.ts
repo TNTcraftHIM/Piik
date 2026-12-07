@@ -1029,14 +1029,27 @@ export class ChannelTransport {
           const answer = await waitForConnectionOperation(this.lifetime.signal, () => this.pc.createAnswer());
           operation = "set-local-answer";
           await waitForConnectionOperation(this.lifetime.signal, () => this.pc.setLocalDescription(preferOpusStereoReceive(answer)));
-          if (!this.closed && picture && [...remoteIds.values()].includes(picture.flowId)) {
-            const stream = this.receiving.get(picture.streamId), track = stream?.getVideoTracks()[0];
-            const tr = track && this.pc.getTransceivers().find(t => t.receiver.track === track);
-            const format = tr?.receiver.getParameters().codecs.find(c => c.mimeType.toLowerCase() === "video/av1");
-            if (stream && tr?.mid && format && tr.currentDirection === "recvonly" && this.options.picture?.(picture, stream, tr.receiver, tr.mid, format.payloadType)) {
-              this.remotePicture = picture;
-              accepted = { ...picture, state: "accepted" };
+          if (!this.closed && picture) {
+            let reason: string | undefined;
+            if (![...remoteIds.values()].includes(picture.flowId)) {
+              reason = "unmapped-flow";
+            } else {
+              const stream = this.receiving.get(picture.streamId), track = stream?.getVideoTracks()[0];
+              const tr = track && this.pc.getTransceivers().find(t => t.receiver.track === track);
+              const format = tr?.receiver.getParameters().codecs.find(c => c.mimeType.toLowerCase() === "video/av1");
+              if (!stream || !tr?.mid) reason = "missing-receiver";
+              else if (!format) reason = "av1-not-negotiated";
+              else if (tr.currentDirection !== "recvonly") reason = "unexpected-direction";
+              else if (!this.options.picture?.(picture, stream, tr.receiver, tr.mid, format.payloadType)) reason = "picture-admission-declined";
+              else {
+                this.remotePicture = picture;
+                accepted = { ...picture, state: "accepted" };
+              }
             }
+            if (reason) debugEvent("webrtc", "av1-picture-answer-declined", {
+              ...this.options.identity, exchangeId: payload.exchangeId,
+              flowId: picture.flowId, streamId: picture.streamId, reason,
+            });
           }
           if (!this.closed) { this.confirmSenders(senders); this.sendDescription(senders, tracks, payload.exchangeId!, accepted); }
           this.offerChangedTracks(tracks);

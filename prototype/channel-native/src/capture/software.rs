@@ -1,6 +1,7 @@
 //! One synchronous NV12/readback/adaptation owner for CPU encoders.
 use super::{
     adaptation::{Input, QualityPolicy},
+    aom_software,
     cadence::{AdmissionRate, Cadence},
     converter::Converter,
     frame_dropper::FrameDropper,
@@ -20,6 +21,7 @@ struct AccessUnit {
     vp8: Option<crate::Vp8FrameMetadata>,
 }
 enum Encoder {
+    Av1(aom_software::Encoder),
     Vp8(vp8::Encoder),
     H264(mf_software::Encoder, qp::H264),
 }
@@ -27,7 +29,7 @@ impl Encoder {
     fn new(codec: VideoCodec, settings: Settings) -> Result<Self> {
         Ok(match codec {
             VideoCodec::Hevc { .. } => anyhow::bail!("no software HEVC encoder"),
-            VideoCodec::Av1 => anyhow::bail!("no software AV1 encoder"),
+            VideoCodec::Av1 => Self::Av1(aom_software::Encoder::new(settings)?),
             VideoCodec::Vp8 => Self::Vp8(vp8::Encoder::new(settings)?),
             VideoCodec::H264 => {
                 Self::H264(mf_software::Encoder::new(settings)?, qp::H264::default())
@@ -36,6 +38,7 @@ impl Encoder {
     }
     fn set_bitrate(&mut self, bitrate: u32) -> Result<()> {
         match self {
+            Self::Av1(encoder) => encoder.set_bitrate(bitrate),
             Self::Vp8(encoder) => encoder.set_bitrate(bitrate),
             Self::H264(encoder, _) => encoder.set_bitrate(bitrate),
         }
@@ -49,6 +52,14 @@ impl Encoder {
         force: bool,
     ) -> Result<Option<AccessUnit>> {
         match self {
+            Self::Av1(encoder) => Ok(encoder
+                .encode_nv12(pixels, pitch, pts, duration, force)?
+                .map(|unit| AccessUnit {
+                    bytes: unit.bytes,
+                    keyframe: unit.keyframe,
+                    qp: None,
+                    vp8: None,
+                })),
             Self::Vp8(encoder) => {
                 Ok(encoder
                     .encode(pixels, pitch, pts, duration, force)?
@@ -359,7 +370,10 @@ mod tests {
     }
 
     fn image(device: &ID3D11Device, gray: u8) -> Result<ID3D11Texture2D> {
-        let pixels = [gray, gray, gray, 255].repeat(640 * 360);
+        image_pixels(device, &[gray, gray, gray, 255].repeat(640 * 360))
+    }
+
+    fn image_pixels(device: &ID3D11Device, pixels: &[u8]) -> Result<ID3D11Texture2D> {
         let mut texture = None;
         unsafe {
             device.CreateTexture2D(
@@ -385,6 +399,79 @@ mod tests {
             )?;
         }
         Ok(texture.unwrap())
+    }
+
+    #[tokio::test]
+    async fn software_av1_worker_accepts_rate_update_and_independent_unit() -> Result<()> {
+        let _runtime = Runtime::new()?;
+        let device = decoder::device()?;
+        let pixels: Vec<_> = (0..640 * 360)
+            .flat_map(|i| {
+                if i / 640 < 180 {
+                    [0, 0, 255, 255]
+                } else {
+                    [128, 128, 128, 255]
+                }
+            })
+            .collect();
+        let texture = image_pixels(&device, &pixels)?;
+        let mut encoded = Vec::new();
+        let clock = CaptureClock::new()?;
+        let origin = clock.now()?;
+        let (requests, mut pending) = mpsc::channel(1);
+        let (mut encoding, _) = Encoding::start(
+            Settings {
+                width: 640,
+                height: 360,
+                fps: 30,
+                bitrate: 2_000_000,
+                degradation_preference: DegradationPreference::Balanced,
+            },
+            VideoCodec::Av1,
+            EncodingExecution::Software,
+            clock,
+            FrameTiming::Capture,
+            requests,
+        )?;
+        let exercise = async {
+            assert_eq!(pending.recv().await, Some(None));
+            for index in 0..3 {
+                if index == 1 {
+                    encoding.control().set_bitrate(1_000_000)?;
+                }
+                let qpc = origin + index * 10_000_000 / 30;
+                encoding.shared.input(
+                    Some(RawFrame {
+                        texture: texture.clone(),
+                        color_space: DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
+                        qpc,
+                    }),
+                    index == 2,
+                )?;
+                assert_eq!(pending.recv().await, Some(Some(qpc)));
+                let mut frame = encoding
+                    .recv()
+                    .now_or_never()
+                    .flatten()
+                    .transpose()?
+                    .expect("worker output");
+                assert_eq!(clock.presentation_qpc(frame.presentation_time), qpc);
+                encoded.extend_from_slice(&frame.bytes);
+                if index != 1 {
+                    assert!(frame.keyframe);
+                    let mut sequence = crate::media::av1::Sequence::default();
+                    assert!(sequence.prepare(&mut frame.bytes, true)?);
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let result = tokio::time::timeout(Duration::from_secs(10), exercise).await;
+        encoding.stop()?;
+        result??;
+        if let Some(output) = std::env::var_os("PIIK_TEST_AV1_OUTPUT") {
+            std::fs::write(output, encoded)?;
+        }
+        Ok(())
     }
 
     #[tokio::test]

@@ -6,15 +6,22 @@ mod graphics;
 mod platform;
 mod source;
 
-use crate::capture::{AudioCapabilities, AudioDevice, Target, TargetKind};
+use crate::capture::{AudioCapabilities, AudioDevice, EncodingExecution, Target, TargetKind, VideoCodec};
 use anyhow::Result;
 pub use audio::{AudioCapture, AudioControl};
 pub use encoding::{Encoding, EncodingControl};
 use jni::{jni_sig, jni_str, objects::JString};
 pub use source::{Capture, Control};
 
-pub(crate) fn software_video_codecs() -> Result<Vec<crate::capture::VideoCodec>> {
-    Ok(Vec::new())
+pub(crate) fn software_video_codecs() -> Result<Vec<VideoCodec>> {
+    [VideoCodec::H264, VideoCodec::Vp8, VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 30 }]
+        .into_iter().filter_map(|codec| {
+            match platform::surface_encoder(encoding::mime(codec), None, EncodingExecution::Software) {
+                Ok(Some(_)) => Some(Ok(codec)),
+                Ok(None) => None,
+                Err(error) => Some(Err(error)),
+            }
+        }).collect()
 }
 
 pub fn targets() -> Result<Vec<Target>> {
