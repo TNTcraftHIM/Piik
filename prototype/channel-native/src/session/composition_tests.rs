@@ -182,8 +182,8 @@ async fn changing_native_limit_rechecks_a_verified_holder_and_reports_one_refusa
     ];
     let mut native = session(&mut core, state);
     let mut writer = RecordedSink::default();
-    native.set_forwarding_limit(Some(0), &mut writer).await?;
-    native.set_forwarding_limit(Some(0), &mut writer).await?;
+    native.set_forwarding_limit(Some(0), Some(&mut writer)).await?;
+    native.set_forwarding_limit(Some(0), Some(&mut writer)).await?;
     let declines: Vec<_> = writer
         .messages
         .iter()
@@ -214,17 +214,50 @@ async fn changing_native_limit_rechecks_a_verified_holder_and_reports_one_refusa
             )]
     );
     writer.messages.clear();
-    native.set_forwarding_limit(None, &mut writer).await?;
+    native.set_forwarding_limit(None, Some(&mut writer)).await?;
     ensure!(writer.messages.iter().all(|message| !message
         .to_text()
         .unwrap_or("")
         .contains("byte_branch_refused")));
     let directory = tempfile::tempdir()?;
-    let raw = native.live.as_ref().unwrap().room.snapshot.borrow().clone().unwrap();
+    let mut raw = native.live.as_ref().unwrap().room.snapshot.borrow().clone().unwrap();
     native.hosting = Some(Hosting {
         preparation: None, directory: directory.path().into(), identity: (raw.channel.id, core.user),
         commands: mpsc::channel(1).1, ready: watch::channel(None).0, desktop: None,
     });
+    raw.linked_forwarding = Some(piik_channel_core::wire::LinkedForwarding {
+        app_session_id: core.session, limit: Some(1),
+        admitted: [(piik_channel_core::forwarding::ForwardingKind::File, plan.downstream[0])].into(),
+        recipient_owners: Default::default(),
+        wake: Default::default(),
+    });
+    native.forwarding_limit = Some(1);
+    native.state(raw.clone(), &mut writer, BTreeSet::new()).await?;
+    let mut blocked_writer = RecordedSink { block_after: Some(0), ..Default::default() };
+    let blocked = blocked_writer.blocked.clone();
+    let (result, _response) = oneshot::channel();
+    {
+        let changing = native.relay_capacity(
+            RelayCapacityRequest::Set { session_id: core.session, capacity: Some(0) },
+            result, Some(&mut blocked_writer),
+        );
+        tokio::pin!(changing);
+        tokio::select! {
+            _ = blocked.notified() => {},
+            result = &mut changing => { result?; anyhow::bail!("expected blocked site write"); },
+        }
+        // Cancel the blocked write after its local setting was persisted.
+    }
+    ensure!(Hosting::forwarding_limit(directory.path())? == Some(0));
+    let mut retained = raw.clone();
+    native.live.as_mut().unwrap().forwarding_budget.apply_retained(Some(0), core.user, &mut retained);
+    ensure!(retained.files[0].downstream.is_empty() && retained.files[1].downstream == plan.downstream,
+        "local forwarding did not stop before the site writer blocked");
+    // A still-current but older shared grant must not reopen the withdrawn send.
+    native.state(raw.clone(), &mut writer, BTreeSet::new()).await?;
+    let mut replayed = raw.clone();
+    native.live.as_mut().unwrap().forwarding_budget.apply_retained(Some(0), core.user, &mut replayed);
+    ensure!(replayed.files[0].downstream.is_empty() && replayed.files[1].downstream == plan.downstream);
     native.live.as_mut().unwrap().room.disconnected();
     for capacity in [0, 2] {
         let (result, response) = oneshot::channel();

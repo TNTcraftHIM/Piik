@@ -2111,8 +2111,21 @@ impl Channel {
             .chain(rooms.iter().map(|room| room.creator_id))
             .chain(std::iter::once(self.identity.owner_id))
             .collect();
+        let pairs = self.transports.snapshot(
+                session_id,
+                |peer| self.can_prepare_udp(session_id, peer),
+                |peer| {
+                    self.identity
+                        .sessions
+                        .get(&peer)
+                        .is_some_and(|session| session.capabilities.can_receive_video_layers)
+                },
+            );
         Snapshot {
-            linked_forwarding: self.shared_forwarding.snapshot(session_id),
+            linked_forwarding: self.shared_forwarding.snapshot(session_id,
+                pairs.iter().filter(|pair| !pair.outgoing.is_empty()).map(|pair| pair.peer_id)
+                    .chain(files.iter().flat_map(|plan| plan.downstream.iter().copied()))
+                    .chain(watch_bytes.iter().flat_map(|plan| plan.downstream.iter().copied()))),
             linked_outputs,
             watch_activities,
             watch_bytes,
@@ -2162,16 +2175,7 @@ impl Channel {
             publications,
             voice,
             subscriptions: subscriptions.into_iter().collect(),
-            pairs: self.transports.snapshot(
-                session_id,
-                |peer| self.can_prepare_udp(session_id, peer),
-                |peer| {
-                    self.identity
-                        .sessions
-                        .get(&peer)
-                        .is_some_and(|session| session.capabilities.can_receive_video_layers)
-                },
-            ),
+            pairs,
             ice_servers: self.ice_servers.clone(),
             invitation_origin: None,
             invitation_status: None,
