@@ -79,7 +79,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   quality-driven improvement through the existing Switch, beyond the implemented
   nearer-parent comparison. Complete the sender observation lifecycle across
   pause, source replacement and incomplete measurement windows before accepting
-  the quality-triggered candidate. Define the sustained opportunity and proof of benefit, accounting for harm
+  the quality-triggered candidate. Complete the Native encoder-side limitation
+  fact through its existing worker and selected-output owners. Define the
+  sustained opportunity and proof of benefit, accounting for harm
   during a rejected trial, receiver-side limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
   Separately compare stable downstream senders during input replacement, measuring
@@ -433,6 +435,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   the actual startup, clone and pool paths. Compare pooled and ordinary
   Host/relay delivery at matching quality, separating sender encoding from
   receiver and measurement cost.
+  Verify received-encoding reuse through the existing output owner, including
+  compatible payload mapping, keyframe recovery and source retirement, before
+  turning the isolated legacy-API H264 proof into a product path.
 - [ ] **Native representation selection.** Compare forwarding an available
   lower layer with encoding full-size output at the granted rate, on the
   existing encoder grants. Measure readability, cadence and resource cost.
