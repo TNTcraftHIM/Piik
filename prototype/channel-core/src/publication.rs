@@ -21,11 +21,17 @@ pub(crate) struct Publication {
     operation: Option<RouteOperation>,
     pub(crate) watch_order: Vec<Uuid>,
     // (Viewer, nearer parent) -> the incumbent parent it was compared with.
-    compared: BTreeMap<(Uuid, Uuid), Uuid>,
+    compared: BTreeMap<(Uuid, Uuid), Comparison>,
     transit_helpers: BTreeSet<Uuid>,
     // A route retry does not erase the watching page's last delivery result.
     failed_receivers: BTreeSet<Uuid>,
     capacity_waiters: BTreeSet<Uuid>,
+}
+
+#[derive(Clone)]
+struct Comparison {
+    incumbent: Uuid,
+    capacity_refused_by: Option<Uuid>,
 }
 
 #[derive(Clone)]
@@ -104,7 +110,7 @@ impl Publication {
     pub fn retain_sessions(&mut self, authorized: &BTreeSet<Uuid>) {
         self.transit_helpers.retain(|id| authorized.contains(id));
         self.compared.retain(|(child, nearer), incumbent| {
-            [child, nearer, &*incumbent].into_iter().all(|id| authorized.contains(id))
+            [child, nearer, &incumbent.incumbent].into_iter().all(|id| authorized.contains(id))
         });
     }
 
@@ -153,6 +159,7 @@ impl Publication {
     }
     pub fn forwarding_available(&mut self, sender: Uuid) {
         self.plan.retry_parent(sender);
+        self.compared.retain(|_, comparison| comparison.capacity_refused_by != Some(sender));
     }
 
     pub fn waiting_for_capacity(&self, receiver: Uuid) -> bool {
@@ -412,7 +419,7 @@ impl Publication {
         self.plan.parents.retain(|child, _| needed.contains(child));
         self.compared.retain(|(child, nearer), incumbent| {
             confirmed(*nearer, *child)
-                && self.plan.parents.get(child).is_none_or(|parent| *parent == *incumbent)
+                && self.plan.parents.get(child).is_none_or(|parent| *parent == incumbent.incumbent)
         });
         self.reconcile_leases();
         let recovery_pending = recovery_placement.is_some()
@@ -565,7 +572,7 @@ impl Publication {
         if !self.switch_fits(&legs, limits) {
             return;
         }
-        self.compared.insert((root, parent), self.plan.parents[&root]);
+        self.compared.insert((root, parent), Comparison { incumbent: self.plan.parents[&root], capacity_refused_by: None });
         self.operation = Some(RouteOperation {
             deadline: now.saturating_add(SCREEN_PREPARE_MS),
             kind: OperationKind::Switch {
@@ -840,10 +847,15 @@ impl Publication {
             ..
         }) = &mut self.operation
         {
+            let nearer = legs[root].flow.sender;
             if let Some(leg) = legs.get_mut(&receiver).filter(|leg| leg.flow.id == id) {
                 if matches!(state, FlowState::Failed | FlowState::CapacityUnavailable) {
                     if let Some(helper) = helper {
                         self.plan.reject_path(*root, *helper, (sender, receiver));
+                    } else if state == FlowState::CapacityUnavailable {
+                        if let Some(comparison) = self.compared.get_mut(&(*root, nearer)) {
+                            comparison.capacity_refused_by = Some(sender);
+                        }
                     }
                     self.operation = None;
                     return true;
@@ -912,6 +924,35 @@ mod tests {
     }
 
     #[test]
+    fn optional_shortcut_does_not_spend_auto_service_for_a_served_participant() {
+        let [s,a,b,v,f,x] = [1,2,3,4,5,6].map(Uuid::from_u128);
+        let all = [s,a,b,v,f,x].into();
+        let requested = [a,b,v,x].into();
+        let (down, helpers) = (BTreeSet::new(), BTreeMap::new());
+        let limits = RelayLimits { fallback: Some(f), ..Default::default() };
+        let mut neighbors = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
+        let confirm = |g: &mut BTreeMap<Uuid,BTreeSet<Uuid>>, p, c| {
+            g.entry(p).or_default().insert(c);
+            g.entry(c).or_default().insert(p);
+        };
+        for (p,c) in [(s,a),(a,b),(b,v),(s,f),(f,x)] { confirm(&mut neighbors,p,c); }
+        let mut publication = screen(s,None);
+        for now in 0..5 {
+            publication.reconcile(&down,&requested,&all,&all,&helpers,&limits,&neighbors,&neighbors,now);
+            for flow in publication.flows().collect::<Vec<_>>() {
+                publication.flow_state(flow.id,flow.receiver,flow.sender,
+                    if flow.receiver == f { FlowState::Forwardable } else { FlowState::Decoded },now,&down);
+            }
+        }
+        assert!(publication.flows().any(|q| q.selected && q.sender==b && q.receiver==v));
+        assert!(publication.flows().any(|q| q.selected && q.sender==f && q.receiver==x));
+        confirm(&mut neighbors,f,v);
+        publication.reconcile(&down,&requested,&all,&all,&helpers,&limits,&neighbors,&neighbors,6);
+        assert!(!publication.flows().any(|q| !q.selected && q.sender==f && q.receiver==v),
+            "a playing participant branch cannot consume fallback capacity for hop count alone");
+    }
+
+    #[test]
     fn playing_viewer_is_compared_once_with_each_nearer_parent() {
         let [source, first, second, viewer] = [1, 2, 3, 4].map(Uuid::from_u128);
         let all = [source, first, second, viewer].into();
@@ -945,7 +986,20 @@ mod tests {
         publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 3);
         let (nearer, trial) = incoming(&publication, false).unwrap();
         assert_eq!(nearer, first);
+        let mut no_capacity = publication.clone();
+        assert!(no_capacity.flow_state(trial, viewer, first, FlowState::CapacityUnavailable, 4, &down));
+        no_capacity.forwarding_available(second);
+        no_capacity.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 4);
+        assert!(incoming(&no_capacity, false).is_none());
+        no_capacity.forwarding_available(first);
+        no_capacity.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 5);
+        let (sender, renewed) = incoming(&no_capacity, false).expect("sender capacity reopened");
+        assert_eq!(sender, first);
+        assert_ne!(renewed, trial);
+        assert_eq!(incoming(&no_capacity, true).unwrap().0, second);
+
         assert!(publication.flow_state(trial, viewer, first, FlowState::Failed, 4, &down));
+        publication.forwarding_available(first);
         publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, 4);
         assert_eq!(incoming(&publication, false), None);
         assert_eq!(incoming(&publication, true).unwrap().0, second);

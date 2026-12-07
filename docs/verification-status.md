@@ -277,6 +277,16 @@ sequence header and retained the negotiated tier restriction.
 
 ## Adaptation Boundaries
 
+An owned-kernel comparison established a playing S→A→B→V path and a separate
+real file connection between A and V. The corrected nearer-parent candidate
+automatically moved the picture to S→A→V after the Browser's ordinary proof;
+the baseline stayed with B. In a subsequent candidate observation at about
+10 fps, same-page frame callbacks measured 116.7 ms across the handoff and
+202.7 ms as the largest selected-frame interval over 38.38 seconds. Reported
+freeze/pause counters did not increase. The independent 16 KiB file completed
+with the expected hash. These are generated Chromium presentations on that
+topology, not a physical-display or general network-latency guarantee.
+
 Loopback and conditioned networks exercised UDP recovery, relay departure,
 cold file/voice relay through an idle room peer and optional packaged Linux
 Server forwarding with room-scoped leases. An Android App delivered signed

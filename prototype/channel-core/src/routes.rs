@@ -1046,6 +1046,8 @@ impl Plan {
         }
         self.candidate_parent_where(child, connected, helpers, limits, |parent| {
             hops(parent) < present && allowed(parent)
+                && (!self.path_uses_fallback(parent, limits.fallback)
+                    || self.path_uses_fallback(child, limits.fallback))
         })
     }
 

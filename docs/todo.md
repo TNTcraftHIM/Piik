@@ -76,8 +76,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
 - [ ] **3.0 playable-route improvement.** Implement the accepted first-release
-  improvement of an already playable upstream through the existing Switch.
-  Define the sustained opportunity and proof of benefit, accounting for harm
+  quality-driven improvement through the existing Switch, beyond the implemented
+  nearer-parent comparison. Define the sustained opportunity and proof of benefit, accounting for harm
   during a rejected trial, receiver-side limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
   Separately compare stable downstream senders during input replacement, measuring
@@ -97,6 +97,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
+  Verify Android Auto through an independent subscribed receiver. A controlled
+  run negotiated a secondary AV1 track but retired it before encoder startup;
+  determine the actual receiver/Native admission decision while retaining H264.
   Compare one-flow Browser codec changes with ordinary keyframe recovery on
   a constrained uplink. Prove decoder failure separately from queued or priming
   frames before choosing a fallback; keep experiments outside the candidate.
