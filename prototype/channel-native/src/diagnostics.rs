@@ -164,6 +164,7 @@ pub(crate) enum TransportFailure {
 }
 #[derive(Clone, Copy, Default, Serialize)]
 pub(crate) struct PreparationChecks {
+    pub socket_count: usize,
     pub pool_opened: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bind_os_error: Option<i32>,
@@ -171,6 +172,8 @@ pub(crate) struct PreparationChecks {
     pub search_targets_sent: usize,
     pub checks_sent: usize,
     pub authenticated_reply: bool,
+    /// The check owner's final observation, absent if its future was cancelled before returning.
+    pub peer_complete: Option<bool>,
     pub ready_sent: bool,
     pub ready_received: bool,
 }
@@ -180,6 +183,7 @@ pub(crate) struct PreparationChecks {
 pub(crate) enum RtcPairEvent {
     PreparationStarted {
         initiator: bool,
+        connection_id: Uuid,
     },
     Preparation {
         step: PreparationStep,
@@ -198,6 +202,10 @@ pub(crate) enum RtcPairEvent {
     PreparationChecksFinished {
         #[serde(flatten)]
         checks: PreparationChecks,
+    },
+    PreparedPathSelected {
+        connection_id: Uuid,
+        selected: bool,
     },
     TransportCreated,
     PairSetupFailed,
@@ -799,6 +807,45 @@ impl Snapshot {
 mod tests {
     use super::*;
     #[test]
+    fn preparation_failure_causes_reach_the_export_in_both_detail_modes() -> Result<()> {
+        let recorder = Recorder::new();
+        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        let pair = Uuid::new_v4();
+        let connection = Uuid::new_v4();
+        for phase in ["task", "preparation", "adoption"] {
+            let error = anyhow!("synthetic I/O failure errno=10051 cookie=preparation-private-value")
+                .context(format!("{phase} failed"));
+            let fact = serde_json::json!({"event":"preparation_failed", "pairId":pair,
+                "connectionId":connection, "phase":phase, "error":format!("{error:#}")});
+            recorder.log(&Record::builder().target("piik.rtc").level(log::Level::Warn)
+                .args(format_args!("{fact}")).build());
+        }
+        for include_network_addresses in [false, true] {
+            let mut bytes = Vec::new();
+            recorder.snapshot().write_archive(&mut bytes, "test", "revision", "fixture",
+                ExportOptions { include_network_addresses })?;
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+            let text = std::io::read_to_string(archive.by_name("events.ndjson")?)?;
+            let records = text.lines().map(serde_json::from_str::<serde_json::Value>)
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            assert_eq!(records.len(), 3);
+            for (record, phase) in records.iter().zip(["task", "preparation", "adoption"]) {
+                assert_eq!(record["target"], "piik.rtc");
+                assert_eq!(record["level"], "WARN");
+                let fact: serde_json::Value = serde_json::from_str(record["message"].as_str().unwrap())?;
+                assert_eq!(fact["event"], "preparation_failed");
+                assert_eq!(fact["pairId"], pair.to_string());
+                assert_eq!(fact["connectionId"], connection.to_string());
+                assert_eq!(fact["phase"], phase);
+                let cause = fact["error"].as_str().unwrap();
+                assert!(cause.contains(&format!("{phase} failed")) && cause.contains("synthetic I/O failure errno=10051"));
+            }
+            assert!(!text.contains("preparation-private-value"));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn session_tail_keeps_the_last_failure_without_persisting_long_info_messages() {
         let recorder = Recorder::new();
         recorder.0.lock().unwrap().buffer = Some(Buffer::new());
@@ -852,7 +899,7 @@ mod tests {
     fn a_pair_keeps_the_last_fact_of_each_stage_and_the_oldest_pair_gives_its_place() {
         let mut pairs = Pairs::new();
         let first = Uuid::new_v4();
-        pairs.note(first, RtcPairEvent::PreparationStarted { initiator: true });
+        pairs.note(first, RtcPairEvent::PreparationStarted { initiator: true, connection_id: first });
         pairs.note(
             first,
             RtcPairEvent::Mappings {
@@ -874,19 +921,21 @@ mod tests {
             },
         );
         pairs.note(first, RtcPairEvent::SelectedPair { ipv6: false });
+        pairs.note(first, RtcPairEvent::PreparedPathSelected { connection_id: first, selected: true });
         let state = serde_json::to_value(&pairs.snapshot()[0].1).unwrap();
         assert_eq!(
             state,
             serde_json::json!([
-                {"stage":"preparation_started","initiator":true},
+                {"stage":"preparation_started","initiator":true,"connection_id":first},
                 {"stage":"mappings","local":"stable","remote":"irregular"},
                 {"stage":"preparation_finished","outcome":"succeeded"},
                 {"stage":"selected_pair","ipv6":false},
+                {"stage":"prepared_path_selected","connection_id":first,"selected":true},
             ])
         );
         // A closed pair keeps how it ended; it leaves only when newer pairs need its place.
         pairs.note(first, RtcPairEvent::TransportClosed);
-        assert_eq!(pairs.snapshot()[0].1.len(), 5);
+        assert_eq!(pairs.snapshot()[0].1.len(), 6);
         for _ in 0..MAX_PAIRS {
             pairs.note(Uuid::new_v4(), RtcPairEvent::TransportCreated);
         }
