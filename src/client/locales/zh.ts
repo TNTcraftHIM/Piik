@@ -563,7 +563,7 @@ export const zh = {
   "shareHelp.source": "先换一个普通窗口或屏幕重试，确认来源仍然打开，并允许系统请求的录屏权限。",
   "shareHelp.compare": "点「浏览器」，再选同一个窗口。如果只有 Windows App 分享失败，可在分享设置中将视频编码换为「自动」或 VP8。",
   "shareHelp.report": "如果还是失败，点「复制失败信息」，反馈时附上这段文字。",
-  "shareHelp.appDebug": "需要 App 日志时，在 App 启动页开启「诊断启动」。",
+  "shareHelp.appDebug": "用下方按钮收集网页报告。需要桌面 App 日志时，在 App 启动页开启「诊断启动」。",
   "shareHelp.site": "确认打开的是正确的站点，并且你有权创建房间。如果仍无法继续，请联系站点运营者。",
   "shareHelp.appConnection": "确认 App 仍在运行，点击页面顶部的 App 完成连接；浏览器询问本地网络权限时，请允许访问。",
   "shareHelp.mediaConnection": "用另一款浏览器打开同一站点再试。如果浏览器询问是否允许访问本地网络，请允许。",

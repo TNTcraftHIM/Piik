@@ -39,6 +39,11 @@ Android can control a desktop through the shared browser controls; it does not
 accept remote keyboard, mouse or virtual-gamepad input itself. Detached tool
 windows depend on the browser's Document Picture-in-Picture support.
 
+## Diagnostics
+
+For Android App 2.x, [collect a Web report (JSON)](../docs/guide/troubleshooting.md#reporting-a-problem)
+from the Piik page in your browser.
+
 ## Build
 
 Use JDK 17, Gradle 8.14.8, Android platform/build-tools 35, platform-tools and

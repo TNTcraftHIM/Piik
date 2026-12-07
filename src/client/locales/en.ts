@@ -563,7 +563,7 @@ export const en: Record<CopyKey, string> = {
   "shareHelp.source": "Try another ordinary window or screen. Keep the source open and allow screen recording when your system asks.",
   "shareHelp.compare": "Select Browser and share the same window. If sharing fails only in the Windows App, try Auto or VP8 in Sharing settings.",
   "shareHelp.report": "If sharing still fails, select Copy failure details and include the message when you report the problem.",
-  "shareHelp.appDebug": "For App logs, turn on Debug launch on the App start page.",
+  "shareHelp.appDebug": "Use the button below to collect a Web report. For desktop App logs, turn on Debug launch on the App start page.",
   "shareHelp.site": "Check that you opened the right site and that you’re allowed to create a room. If you still can’t continue, ask the site operator.",
   "shareHelp.appConnection": "Keep the App running and click App at the top of this page to connect. Allow local-network access if your browser asks.",
   "shareHelp.mediaConnection": "Open the same site in another browser and try again. If the browser asks for local network access, allow it.",
