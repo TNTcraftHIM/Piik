@@ -28,7 +28,7 @@ import { ChannelRemovableRoom } from "../channel/components/ChannelRemovableRoom
 import { can, viewSourceKey, type ChannelPublication } from "../channel/protocol";
 import { type ClosedFormOutcome, type ClosedFormSuccess, settingsActionFailure, useKeyedSettingsAction, useSettingsAction } from "../ui/use-settings-action";
 import { WatchEmbedPreview } from "../channel/components/WatchEmbedPreview";
-import { ChannelShareControl, ChannelShareListDisclosure, type PublicationActions, type ShareStartAction, WatchSourceDialog } from "../channel/components/ChannelShareControl";
+import { ChannelShareControl, ChannelShareListDisclosure, type PublicationActions, type ShareStartAction, useWatchSourceDialog, WatchSourceDialog } from "../channel/components/ChannelShareControl";
 import { ChannelExternalInput } from "../channel/components/ChannelExternalInput";
 import { ChannelConversation } from "../channel/components/ChannelConversation";
 import { ChannelJoinVoice } from "../channel/components/ChannelJoinVoice";
@@ -124,13 +124,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const stageShareButton = useRef<HTMLButtonElement>(null);
   const focusRoomListOnOpen = useRef(false);
   const [appWatchId, setAppWatchId] = useState<string | null>(null);
-  const [watchSource, setWatchSource] = useState<{ roomId: string; target: SourceTarget; onOtherSources?(): void; restoreFocus?(): void } | null>(null);
   const [externalSource, setExternalSource] = useState<{ roomId: string; target: SourceTarget } | null>(null);
-  const watchRoomId = watchSource?.roomId;
-  const watchTarget = watchSource?.target;
-  const watchCommitting = !!watchRoomId && !!watchTarget && channel.sourceSelectionCommitting(watchRoomId, watchTarget);
-  const openWatchSource = (roomId: string, target: SourceTarget, onOtherSources?: () => void, restoreFocus?: () => void) =>
-    setWatchSource({ roomId, target, onOtherSources, restoreFocus });
   const externalSourceScope = useMemo(() => ({}), [selected, channel.sessionId]);
   const currentExternalSourceScope = useRef(externalSourceScope);
   useLayoutEffect(() => { currentExternalSourceScope.current = externalSourceScope; }, [externalSourceScope]);
@@ -146,15 +140,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     onSelect(id); setSourceView(null); setMobilePane("room", id);
     void channel.reopenRoom(id).catch(() => {});
   }, [onSelect, setMobilePane, channel.reopenRoom]);
-  useEffect(() => {
-    const open = (event: Event) => {
-      const { roomId, activityId } = (event as CustomEvent<{ roomId: string; activityId: string }>).detail;
-      selectRoom(roomId);
-      setWatchSource({ roomId, target: { kind: "watch", id: activityId } });
-    };
-    window.addEventListener("piik-watch-source-picker", open);
-    return () => window.removeEventListener("piik-watch-source-picker", open);
-  }, [selectRoom]);
+  const { watchSource, setWatchSource, openWatchSource } = useWatchSourceDialog(channel.cancelScreenSelection, selectRoom);
+  const watchRoomId = watchSource?.roomId;
+  const watchTarget = watchSource?.target;
+  const watchCommitting = !!watchRoomId && !!watchTarget && channel.sourceSelectionCommitting(watchRoomId, watchTarget);
   useEffect(() => { creatingRoom.current = null; }, [selected]);
   useEffect(() => { if (pickerRoom && pickerRoom !== selected) setPickerRoom(null); }, [selected, pickerRoom]);
   useLayoutEffect(() => { setWatchSource(null); }, [channel.state?.channel.id, channel.self?.id]);

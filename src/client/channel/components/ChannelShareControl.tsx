@@ -6,7 +6,7 @@ import { directWatchFormat } from "../../../shared/watch-format";
 import { WatchIndexedTrackPicker, WatchMpdSourcePicker } from "./WatchIndexedTrackPicker";
 import { defaultIndexedTracks, type WatchOffer } from "../watch-plan";
 import { indexedMediaSelection } from "../watch-indexed-source";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CaptureSourcePicker, RenderEndpointSelect, type NativeSourceList } from "../../components/living/CaptureSourcePicker";
 import { Btn, SwitchItem } from "../../components/living/primitives";
 import { ForwardingLimit } from "./ChannelForwardingSettings";
@@ -653,6 +653,26 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
       </>}
     {failure && <p className="c3-settings-error" role="alert">{channelErrorPresentation(failure, t).message}</p>}
   </div>;
+}
+
+/** The room page shows one source dialog, opened here or from a published App webpage. */
+export function useWatchSourceDialog(cancelSelection: ChannelController["cancelScreenSelection"], selectRoom: (id: string) => void) {
+  const [watchSource, setWatchSource] = useState<{ roomId: string; target: SourceTarget; onOtherSources?(): void; restoreFocus?(): void } | null>(null);
+  const openWatchSource = (roomId: string, target: SourceTarget, onOtherSources?: () => void, restoreFocus?: () => void) => {
+    if (watchSource && sourceActionKey(watchSource.roomId, watchSource.target) !== sourceActionKey(roomId, target))
+      void cancelSelection(watchSource.roomId, watchSource.target).catch(() => {});
+    setWatchSource({ roomId, target, onOtherSources, restoreFocus });
+  };
+  const requested = useEffectEvent((event: Event) => {
+    const { roomId, activityId } = (event as CustomEvent<{ roomId: string; activityId: string }>).detail;
+    selectRoom(roomId);
+    openWatchSource(roomId, { kind: "watch", id: activityId });
+  });
+  useEffect(() => {
+    window.addEventListener("piik-watch-source-picker", requested);
+    return () => window.removeEventListener("piik-watch-source-picker", requested);
+  }, []);
+  return { watchSource, setWatchSource, openWatchSource };
 }
 
 export function WatchSourceDialog({ channel, roomId, target, initialURL = "", operationOwner, onOtherSources, onAddInterrupted, onClose }: {
