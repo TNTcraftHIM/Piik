@@ -1,6 +1,6 @@
 import { debugError, debugEvent, debugSample } from "../lib/debug";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
-import { captureMetrics, collectConnectionMetricsFromReport, createStatsAccumulator } from "../webrtc/stats";
+import { bandwidthLimited, captureMetrics, collectConnectionMetricsFromReport, createStatsAccumulator, type OutboundLimitation } from "../webrtc/stats";
 import type { SenderCodecOutcome } from "../webrtc/sender-codec";
 import { matchesVideoCodec, type BrowserVideoCodec } from "../webrtc/video-codec";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
@@ -39,6 +39,7 @@ type Member = {
   paused: boolean; disabled: boolean; readonly disposed: boolean; abort: AbortController; mixed: boolean; carrier: boolean;
   codec?: RTCRtpCodec; codecKey?: string; budget?: number; raw?: RTCOutboundRtpStreamStats;
   encoderStats: ReturnType<typeof createStatsAccumulator>;
+  limitation?: { group: Group; sample: OutboundLimitation };
   current?: Group; pending?: { group: Group; selecting?: boolean };
   output?: Output; previousOutput?: Output; replacement?: Promise<void>;
   profileChange?: { promise: Promise<void>; resolve(): void; reject(error: Error): void };
@@ -85,6 +86,7 @@ export class BrowserEncodingPool {
         if (member.disposed || member.paused === paused) return;
         member.paused = paused;
         member.previousOutput = undefined;
+        member.limitation = undefined;
         this.updatePauses();
       },
       metrics: (transport) => this.metrics(member, transport),
@@ -154,6 +156,7 @@ export class BrowserEncodingPool {
     if (videoQualitySettingsEqual(member.profile, next)) return member.profileChange?.promise ?? member.replacement ?? Promise.resolve();
     this.finishProfile(member, new DOMException("Browser encoding profile replaced", "AbortError"));
     member.profile = { ...next };
+    member.limitation = undefined;
     member.encoderStats = createStatsAccumulator(); member.previousOutput = undefined;
     // Before first output there is only accepted source intent. A quality edit
     // must not wait for a new connection, a paused share or unknown allocation.
@@ -524,11 +527,16 @@ export class BrowserEncodingPool {
   /** The producer reduced the picture for rate, at a budget this member's own allocation holds under its ceiling. */
   private limited(member: Member): boolean | null | undefined {
     const group = member.current;
-    if (member.disposed || (!group && !member.carrier)) return;
-    const reason = group && !group.failed && !group.updating && !member.pending && !member.mixed && !member.paused &&
-      this.compatible(member, group) ? group.output?.reason : undefined;
-    if (!reason || member.budget === undefined) return null;
-    return reason === "bandwidth" && member.budget < member.profile.maxBitrate;
+    if (member.disposed || (!group && !member.carrier)) { member.limitation = undefined; return; }
+    if (!group?.report || !group.output || group.failed || group.updating || member.pending || member.mixed || member.paused || member.replacement
+      || member.connection.connectionState !== "connected" || !this.compatible(member, group) || member.budget === undefined) {
+      member.limitation = undefined;
+      return null;
+    }
+    const previous = member.limitation?.group === group ? member.limitation.sample : undefined;
+    const { limited, sample } = bandwidthLimited(group.report, previous, member.profile.maxBitrate);
+    member.limitation = { group, sample };
+    return limited === null ? null : limited && member.budget < member.profile.maxBitrate;
   }
 
   private remove(member: Member): void {

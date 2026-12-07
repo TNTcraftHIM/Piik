@@ -552,6 +552,13 @@ impl LimitedCopies {
         Self::default()
     }
 
+    pub fn forget(&mut self, pair: &str, flow: &str) -> Result<(), JsValue> {
+        let pair = Uuid::parse_str(pair).map_err(|_| error("invalid_pair"))?;
+        let flow = Uuid::parse_str(flow).map_err(|_| error("invalid_flow"))?;
+        self.0.forget(pair, flow);
+        Ok(())
+    }
+
     /// `copies` is one window of every selected screen copy the page sends: `[pairId, flowId, limited]`,
     /// with `null` where the window could not tell. Returns the reports to send.
     pub fn observe(&mut self, now_ms: f64, copies: &str) -> Result<String, JsValue> {

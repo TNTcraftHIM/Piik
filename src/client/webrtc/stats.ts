@@ -222,7 +222,7 @@ export type OutboundLimitation = ReadonlyMap<
 /**
  * Whether the network held a sender's picture below what its encoder had to
  * send between two readings: the encoder reduced the picture for bandwidth
- * over the whole window while its allocation stayed under the configured
+ * over the whole window and its current allocation is under the configured
  * ceiling. A reduction at the ceiling is the sharer's own setting, and one for
  * CPU is the encoder's. null where the window cannot tell, as in a Browser
  * that does not report the limitation.

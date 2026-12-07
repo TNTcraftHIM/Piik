@@ -15,6 +15,12 @@ pub struct LimitedCopies {
 }
 
 impl LimitedCopies {
+    /// A paused copy no longer owns a run or a report, even between sampling ticks.
+    pub fn forget(&mut self, pair: Uuid, flow: Uuid) {
+        self.since.remove(&(pair, flow));
+        self.reported.remove(&(pair, flow));
+    }
+
     /// `copies` names every selected screen copy this runtime sends now by pair and flow:
     /// whether the network held it below its source in this window, or `None` when the
     /// window could not tell. An untold window breaks a run and keeps a report.

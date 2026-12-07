@@ -244,9 +244,9 @@ impl Driver {
         for (id, pair) in &self.pairs {
             for flow in pair.plan.outgoing.iter().filter(|flow| flow.selected) {
                 let publication = &self.publications[&flow.publication_id];
-                if publication.kind == Kind::Screen {
+                if publication.kind == Kind::Screen && !publication.paused {
                     let limited = plans[id].limited.get(&flow.id).copied();
-                    copies.insert((*id, flow.id), limited.filter(|_| !publication.paused));
+                    copies.insert((*id, flow.id), limited);
                 }
             }
         }

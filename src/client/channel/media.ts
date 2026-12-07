@@ -898,10 +898,16 @@ export class ChannelMedia {
 
   /** One window of every selected screen copy this page sends to another runtime, for the shared run rule. */
   screenCopyLimits(localOutputs: ReadonlySet<string>): Promise<Array<[pairId: string, flowId: string, limited: boolean | null]>> {
-    const screens = new Set(this.publications.filter(publication => publication.kind === "screen").map(publication => publication.id));
-    return Promise.all([...this.peerRuntimes()].flatMap(({ plan, transport }) => plan.outgoing
+    const screens = new Set(this.publications.filter(publication => publication.kind === "screen" && !publication.paused).map(publication => publication.id));
+    return Promise.all([...this.peerRuntimes()].flatMap(peer => peer.plan.outgoing
       .filter(flow => flow.selected && !flow.presentation && !localOutputs.has(flow.id) && screens.has(flow.publicationId))
-      .map(async (flow): Promise<[string, string, boolean | null]> => [plan.id, flow.id, await transport.screenLimited(flow.id)])));
+      .map(async (flow): Promise<Array<[string, string, boolean | null]>> => {
+        const limited = await peer.transport.screenLimited(flow.id);
+        return this.peers.get(peer.plan.id) === peer && peer.plan.outgoing.some(current => current.id === flow.id
+          && current.publicationId === flow.publicationId && current.inputFlowId === flow.inputFlowId && current.selected && !current.presentation)
+          && this.publications.some(publication => publication.id === flow.publicationId && !publication.paused)
+          ? [[peer.plan.id, flow.id, limited]] : [];
+      }))).then(copies => copies.flat());
   }
 
   private outgoingProfile(publication: ChannelSnapshot["publications"][number], local?: QualityProfile) {

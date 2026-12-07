@@ -150,6 +150,8 @@ impl Publication {
     pub fn set_paused(&mut self, paused: bool) {
         self.info.paused = paused;
         if paused {
+            self.limited.clear();
+            self.relief_tried.clear();
             // A deliberate pause withdraws an unproved change, not the live tree.
             match self.operation.as_mut().map(|op| &mut op.kind) {
                 Some(OperationKind::Switch {
@@ -1192,6 +1194,20 @@ mod tests {
         fn selected(&self, receiver: Uuid) -> Flow {
             self.publication.flows().find(|flow| flow.selected && flow.receiver == receiver).unwrap()
         }
+    }
+
+    #[test]
+    fn resumed_screen_waits_for_current_content_evidence() {
+        let mut crowd = Crowd::new();
+        let (first,second)=(crowd.first,crowd.second);
+        crowd.limit(&[first,second],2);
+        assert!(crowd.trial().is_some());
+        crowd.publication.set_paused(true);
+        crowd.reconcile(3);
+        assert!(crowd.trial().is_none());
+        crowd.publication.set_paused(false);
+        crowd.reconcile(30000);
+        assert!(crowd.trial().is_none(), "pre-pause observations reopened a quality experiment");
     }
 
     #[test]
