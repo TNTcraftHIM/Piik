@@ -58,9 +58,11 @@ progress. After an approximately 50-second UDP interruption, the two viewers
 resumed in about 15.6 and 15.3 seconds. These are controlled mapping and recovery
 results, not a public-network success rate. Only the participant's Named
 classification was independently logged; the controls do not prove both sides
-classified themselves as Named. The separate Browser-relay control recovered
-media but failed its final leave-voice step; that unresolved outcome remains in
-[TODO](../todo.md#active-work).
+classified themselves as Named. A separate Browser-relay recovery run initially
+failed its final leave-voice step without preserving the original error. A
+targeted localhost control and one repeat of the kernel recovery scenario later
+completed all three leaves, with matched request/reply IDs and converged room
+membership. These passing checks do not identify the earlier error's cause.
 
 Earlier preparation controls below established these
 separate improvements; they are not measurements of the current named-port plan:

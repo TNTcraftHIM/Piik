@@ -6,12 +6,17 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
-import { fixture } from '../../prototype/channel-server/browser-fixture.mjs';
+import { describeError, fixture } from '../../prototype/channel-server/browser-fixture.mjs';
 import { readPacketFlows } from './packets';
 import { connectedNativePair } from './scenarios';
 import { command } from './network';
 import type { LabNetwork } from './network';
 import type { LabProcess } from './process';
+
+async function diagnosticResults<T>(tasks: Promise<T>[]) {
+  return (await Promise.allSettled(tasks)).map(result => result.status === 'fulfilled'
+    ? result : { status: result.status, reason: describeError(result.reason) });
+}
 
 export interface MediaLab {
   network: LabNetwork; output: string; source: string; executable: string; signal: AbortSignal;
@@ -220,20 +225,41 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
     result.final = await Promise.all(indices.map(index => f.view(index)));
     await f.action(sourceBrowser, `stopScreen(${JSON.stringify(publication)})`);
     await f.until('source retirement reaches viewer', () => f.view(viewerBrowser), (value: any) => !value.state.publications.some((entry: any) => entry.id === publication));
-    for (const index of indices) await f.action(index, `leaveVoice('${room}')`);
+    result.voiceLeaves = [];
+    for (const index of indices) {
+      const entry: any = { index, atMs: Date.now(), room };
+      result.voiceLeaves.push(entry);
+      try {
+        entry.operation = await f.evaluate(index, `(async()=>{
+          const serialize = ${describeError.toString()};
+          try { await ${f.hook}.session.leaveVoice(${JSON.stringify(room)}); return {ok:true}; }
+          catch(e) { return {ok:false, productError:serialize(e)}; }
+        })()`);
+      } catch (error) {
+        entry.driverError = describeError(error);
+      }
+      entry.evidence = await Promise.all(indices.map(async observer => {
+        try {
+          return await f.evaluate(observer, `(() => { const s=${f.hook}.snapshot(); return {connection:s.connection,
+            sessionId:s.sessionId, voice:s.state?.voice.map(v=>({room:v.roomId,id:v.sessionId})),
+            trace:window.__leaveTrace??[]}; })()`);
+        } catch (error) { return { observer, driverError:describeError(error) }; }
+      }));
+      if (!entry.operation?.ok) throw Error(`Browser ${index} leaveVoice failed`);
+    }
     for (const index of indices) await f.assertNoError(index, 'kernel NAT media');
     result.stop = await Promise.all(indices.map(index => f.sample(index)));
     assert(result.stop.every((value: any) => value.captures.every((track: any) => track.state === 'ended')));
   } catch (error) {
-    result.failure = { atMs: Date.now(), phase: result.phase,
+    result.failure = { atMs: Date.now(), phase: result.phase, error: describeError(error),
       memory: command('cat', ['/proc/meminfo']),
       memoryPressure: existsSync('/proc/pressure/memory') ? command('cat', ['/proc/pressure/memory']) : null,
       cpuPressure: existsSync('/proc/pressure/cpu') ? command('cat', ['/proc/pressure/cpu']) : null,
-      processes: await Promise.allSettled(network.namespaces.map(async namespace => {
+      processes: await diagnosticResults(network.namespaces.map(async namespace => {
         const pids = command('ip', ['netns', 'pids', namespace]).split(/\s+/).filter(Boolean);
         return { namespace, pids, status: pids.length ? command('ps', ['-o', 'pid,ppid,stat,rss,etime,comm']).split('\n').filter(line => pids.includes(line.trim().split(/\s+/)[0]!)).join('\n') : '' };
       })),
-      cdp: await Promise.allSettled([...cdp].map(async ([index, url]) => ({ index,
+      cdp: await diagnosticResults([...cdp].map(async ([index, url]) => ({ index,
         // Standard CDP, independently of an agent command or awaited page Promise.
         health: JSON.parse(network.exec(network.endpoint(index + (nativeTransit ? 2 : 1)), process.execPath, ['--input-type=module', '-e', `
           const ws=new WebSocket(process.argv[1]), replies=[];let done=false;
@@ -247,10 +273,10 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
           ws.onerror=()=>{clearTimeout(timer);finish();};
         `, url])),
       }))),
-      browsers: await Promise.allSettled([...browserOpened].map(async index => ({
+      browsers: await diagnosticResults([...browserOpened].map(async index => ({
       index, view: await f.view(index), sample: await f.sample(index), ice: await ice(index),
     }))) };
-    if (relayed && result.roles) result.failure.routers = await Promise.allSettled(indices.map(async index => ({ index: index + 1,
+    if (relayed && result.roles) result.failure.routers = await diagnosticResults(indices.map(async index => ({ index: index + 1,
       counters: network.counters(index + 1),
       nat: JSON.parse(network.exec(network.router(index + 1), 'nft', ['-j', 'list', 'table', 'ip', 'lab_nat'])),
     })));
