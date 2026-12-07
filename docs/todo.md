@@ -89,13 +89,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   output waiting under the same workload before choosing a switching policy.
   Trace encoded-frame overflow under sender backpressure, including delivery
   of a requested recovery frame and continued playback on other outputs.
-  Locate large-H264 reassembly failure before changing encoded-unit admission.
-  Generated 4K controls decoded a 633,769-byte keyframe through both Browser
-  direct and Native service paths; a 2,786,375-byte unit reached the Browser
-  without a completed frame. Trace its actual packet span and the receiver's
-  assembly boundary. A larger single NAL also exceeds the locked RTP library's
-  FU-A bound; it is not evidence that removing only Piik's byte limit repairs
-  delivery.
+  Locate the actual per-frame packet span and receiver reassembly boundary
+  before changing large-H264 admission; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
+  do not show that removing only Piik's byte limit repairs delivery.
 - [ ] **Additional codecs from actual demand.** Complete Browser HEVC sending
   and the remaining first-release AV1/HEVC paths in Android, macOS and Linux,
   using mature encoders and actual platform capabilities, with a compatible
