@@ -357,6 +357,26 @@ test("a candidate is held to a quarter of what its floor is granted where the pa
 
 // The pool budgets a member from the profile it is given, so a candidate on trial tells it the trial's ceiling
 // and a producer is chosen for no more than that.
+test("a candidate outside the encoding pool sends through the ordinary video sender", async () => {
+  vi.spyOn(encodingOutput, "supportsBrowserEncoding").mockReturnValue(true);
+  const createElement = vi.fn(() => ({ getContext: () => ({}), captureStream: () => ({ getVideoTracks: () => [track("video")] }) }));
+  vi.stubGlobal("document", { createElement });
+  const create = vi.fn(() => null);
+  const { add, transport, publish, offer, answer } = sharedScreen([h264, vp8, h265, av1], { create, dispose() {} } as unknown as BrowserEncodingPool);
+  try {
+    publish();
+    answer(await offer());
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    const candidate = add.mock.results[2].value.sender;
+    const offered = await offer();
+    answer(offered, { ...offered.picture!, state: "accepted" });
+    await vi.waitFor(() => expect(candidate.track?.kind).toBe("video"));
+    expect(candidate.getParameters().encodings[0].codec).toMatchObject({ mimeType: "video/H265" });
+    expect(createElement).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls).toHaveLength(1);
+  } finally { transport.close(); }
+});
+
 test("a pool that may encode for a candidate is given the trial's ceiling, and the flow's once the viewer shows it", async () => {
   vi.spyOn(encodingOutput, "supportsBrowserEncoding").mockReturnValue(true);
   vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({}), captureStream: () => ({ getVideoTracks: () => [track("video")] }) }) });
