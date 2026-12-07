@@ -95,6 +95,15 @@ encoder and media-optimization drops; do not narrow it to the latter.
 Cross-platform publishing is prepared through the existing loops and locks.
 It needs the corrected snapshot identity before its physical acceptance.
 
+Windows integration is now in `299d5c0ed`. The actual current worker's IPC
+control passed: on one Video, child 1 counted 116 ms and child 2 counted
+133 ms, yet no cross-child window was formed. A separate generated-noise
+control verified a bandwidth interval without a new AU, unchanged counters
+across repeated parent reads, new-Video adoption and joined retirement.
+The current software AV1 worker's rate/keyframe control also passed. The first
+noise-based restart comparison was inconclusive; the final restart arm used
+constant generated input to establish its single-reason precondition.
+
 Decline `cd2f3c2fd` for now. It implements my withdrawn idle-expiry request.
 Your new letter correctly identifies it as a deliberate departure from the
 same upstream event sequence. We have no measured product failure or benefit
@@ -146,3 +155,20 @@ The 2.x canvas-wakeup backport is on `fix/maintenance-input-preview` at
 has been published. `c5484e9c7` only makes the room preview play a confirmed
 video like production already does; the initial preview waiting state was
 not a production playback defect.
+
+Take the fixture concern in mailbox item 3. Its mock STUN servers accepted
+unrelated loopback datagrams. `5d1e3b743` connects each fixture server to its
+known test client, retaining wrong-response tests and adding foreign-request
+noise. The actual Windows Tokio case passed on the matching built test program;
+production probing is unchanged. The original stray sender remains unidentified.
+
+`538852340` repairs a separately reproduced planner failure: a newly confirmed
+viewer tail could make two pending source legs replace a valid delivery spare.
+The initial spare now has its real interest from creation, and a still-eligible
+pending spare is retained before other unproved choices. Confirmed paths win;
+failure, scope/capacity loss and withdrawn demand release it. The exact Core
+case is red before and green after, plus 25 discovery/transport controls pass.
+The next real NAT run proved that retention, but only one of three pairs
+authenticated; two predicted the same source port. The local mapping mutex
+experiment is not adopted. A further comparison fixes test endpoint identities
+and initiator roles; no success-rate improvement has been established yet.

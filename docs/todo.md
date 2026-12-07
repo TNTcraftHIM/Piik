@@ -83,8 +83,9 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
   behavior beyond the implemented nearer-parent and sustained-limitation
   comparisons. Establish source-uplink relief and the effect of overlap where
-  the alternate inherits the same constrained supply. Complete the Native encoder-side limitation
-  fact through its existing worker and selected-output owners. Define the
+  the alternate inherits the same constrained supply. Extend worker-owned
+  Native encoder limitation records beyond Windows and validate their selected
+  output attribution under real network pressure. Define the
   sustained opportunity and proof of benefit, accounting for harm
   during a rejected trial, receiver-side limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
@@ -139,9 +140,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   and five-second active deadline still need their basis. Complete the three
   simultaneous App-viewer controls in both irregular-NAT directions. A
   predictable dual-NAT voice control connected two of three pairs initially;
-  concurrent mappings consumed the third pair's predicted port. Coordinate
-  that local allocation phase and trace its intervening route attempts before
-  attributing the eventual 68-second recovery to any single deadline.
+  concurrent mappings consumed the third pair's predicted port. A later
+  three-pair run retained valid delivery spares but only one pair authenticated;
+  two peers predicted the same source port. Compare local allocation coordination
+  with fixed endpoint identities and roles; it remains experimental. Keep the
+  intervening route attempts separate from any single preparation deadline.
   Measure admitted external mappings and authenticated completion under the
   priming schedule on owned NATs. Keep transaction initiation distinct from
   responses and existing-mapping traffic; loopback scheduling does not establish
