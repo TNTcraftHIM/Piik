@@ -50,12 +50,16 @@ export function matchesVideoCodec(codec: RTCRtpCodec, family: SenderVideoCodec):
     && (family !== "h264" || /(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(codec.sdpFmtpLine ?? ""));
 }
 
+/** A floor's families in the order its sender prefers them: the chosen one, then the other. */
+export function floorVideoCodecs(primary: BrowserVideoCodec): [BrowserVideoCodec, BrowserVideoCodec] {
+  return [primary, primary === "h264" ? "vp8" : "h264"];
+}
+
 export function switchableCodecPreferences(primary: BrowserVideoCodec) {
   const all = videoCapabilities();
-  const first = all.filter(codec => matchesVideoCodec(codec, primary));
+  const [first, second] = floorVideoCodecs(primary).map(family => all.filter(codec => matchesVideoCodec(codec, family)));
   if (!first.length) return;
-  return [...first, ...all.filter(codec => matchesVideoCodec(codec, primary === "h264" ? "vp8" : "h264")),
-    ...repairCodecs(all)];
+  return [...first, ...second, ...repairCodecs(all)];
 }
 
 /** A better picture's own sender: its family first, then what a floor negotiates, so the sender can return to a floor family in place. */

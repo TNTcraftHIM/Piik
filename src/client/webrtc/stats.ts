@@ -213,6 +213,52 @@ function qualityLimitationDurationsValue(
   return result;
 }
 
+/** A sender's outbound video at one reading, kept to measure the next window from. */
+export type OutboundDurations = {
+  timestamp: number;
+  rows: ReadonlyMap<string, { durations: QualityLimitationDurations; timestamp: number }>;
+};
+
+/**
+ * Whether the encoder held the picture down for its own load through the whole time between two readings of a
+ * sender, by the durations its report accumulates. Null where the readings cannot tell, as at a first reading, a
+ * reason that changed within the window, another encoder's rows, or a Browser that reports no limitation.
+ */
+export function encoderLoaded(
+  report: RTCStatsReport,
+  previous: OutboundDurations | undefined,
+): { loaded: boolean | null; reading: OutboundDurations | undefined } {
+  const rows = new Map<string, { durations: QualityLimitationDurations; timestamp: number }>();
+  let timestamp = 0;
+  let loaded: boolean | null = false;
+  report.forEach((row: StatsRecord) => {
+    if (row.type !== "outbound-rtp" || row.kind !== "video" || row.active === false) {
+      return;
+    }
+    timestamp = Math.max(timestamp, row.timestamp);
+    const durations = qualityLimitationDurationsValue(row);
+    if (durations) {
+      rows.set(row.id, { durations, timestamp: row.timestamp });
+    }
+    const before = previous?.rows.get(row.id);
+    const reason = stringValue(row, "qualityLimitationReason");
+    const state = nativeEdgeQualityState(
+      reason,
+      durations,
+      before?.durations ?? null,
+      !!before && row.timestamp > before.timestamp,
+    );
+    if (state === "unknown") {
+      loaded = null;
+    } else if (loaded !== null && state === "degraded" && reason === "cpu") {
+      loaded = true;
+    }
+  });
+  return rows.size
+    ? { loaded, reading: { timestamp, rows } }
+    : { loaded: null, reading: undefined };
+}
+
 function nativeEdgeQualityState(
   reason: string | null,
   current: QualityLimitationDurations | null,

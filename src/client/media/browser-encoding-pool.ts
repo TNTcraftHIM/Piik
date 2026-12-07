@@ -14,6 +14,8 @@ export interface BrowserPooledSender {
   changeCodec(apply: () => Promise<SenderCodecOutcome>, family: SenderVideoCodec): Promise<SenderCodecOutcome>;
   updateProfile(profile: VideoSenderProfile): Promise<void>;
   carrierScale(): number | undefined;
+  /** The latest report of the producer that encodes this member's picture, or undefined while its own sender does. */
+  encoderReport(): RTCStatsReport | undefined;
   setPaused(paused: boolean): void;
   metrics(transport: ConnectionMetrics): ConnectionMetrics;
   dispose(): void;
@@ -74,6 +76,7 @@ export class BrowserEncodingPool {
         const width = member.sender.track?.getSettings().width ?? member.profile.resolution.width;
         return Math.max(1, width / BROWSER_CARRIER_SIZE);
       },
+      encoderReport: () => member.current?.report,
       changeCodec: (apply, family) => this.changeCodec(member, apply, family),
       updateProfile: next => this.updateProfile(member, next),
       setPaused: (paused) => {
