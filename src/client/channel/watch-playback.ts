@@ -367,8 +367,8 @@ export class WatchPlayer {
     const readStart = performance.now();
     const state = await this.media.read(), now = performance.now();
     if (this.failure === retiredSource) return false;
-    // A host command received during this periodic read owns the next alignment.
-    if (!force && this.alignmentRequest?.force) return false;
+    // A host command or original-page seek received during this read owns the next alignment.
+    if (!force && (this.alignmentRequest?.force || this.alignmentRequest?.seeked)) return false;
     const previous = this.localState, ready = state.readyState >= HAVE_FUTURE_DATA;
     const driftTolerance = this.media.seekTolerance ?? DRIFT_TOLERANCE_SECONDS;
     const issued = this.issuedSeek;
@@ -422,7 +422,7 @@ export class WatchPlayer {
       this.blockedReason = null; this.changed();
     }
     // An iframe can report a shared seek one observation after dispatch.
-    if (!force && displaced && (localSeek || !resumed && movedLocally && (bothPaused || previous.readyState >= HAVE_FUTURE_DATA))) {
+    if (!positionCommand && displaced && (localSeek || !resumed && movedLocally && (bothPaused || previous.readyState >= HAVE_FUTURE_DATA))) {
       this.blockedReason = "local-seek"; this.changed();
     }
     const followPosition = explicit || this.blockedReason !== "local-seek";

@@ -762,10 +762,9 @@ export class ChannelTransport {
         initialCodec: codecSelection ? codec : undefined, lifetime: new AbortController() };
       if (switchable && codecSelection) transceiver.setCodecPreferences(switchable);
       else if (video && codec && !applyVideoCodecPreference(transceiver, codec)) throw new Error("video_codec_unsupported");
-      // A format the pool does not admit stays on the ordinary sender. One the sender does not name yet is settled by
-      // negotiation, and the pool reads it there.
-      const named = actual?.[0]?.codec;
-      if (pooled && (!named || supportsPoolCodec(named))) {
+      const selectedCodec = actual?.[0]?.codec;
+      // Without per-encoding codec readback, the pool checks the negotiated codec from its stats.
+      if (pooled && (!selectedCodec || supportsPoolCodec(selectedCodec))) {
         // Attach synchronously while the encoded stream is still claimable.
         const active = binding;
         try {

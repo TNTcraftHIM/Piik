@@ -1866,8 +1866,11 @@ impl Driver {
                 SourceOrigin::Capture(_) => ("capture", None, None),
             };
             serde_json::json!({"sourceId":source.id, "publicationId":source.publication_id,
-                "origin":origin, "pairId":pair, "flowId":flow})
+                "origin":origin, "pairId":pair, "flowId":flow,
+                "format":crate::media::diagnostic_format(source.codec()),
+                "encoderCandidates":source.encoder_candidates()})
         }).collect();
+        let picture_eligibility = self.picture_diagnostics();
         let outputs: Vec<_> = self.pairs.values().flat_map(|pair| {
             pair.outputs.iter().map(|((flow, _), output)| (*flow, output))
                 .chain(pair.picture.iter().map(|picture| (picture.flow, &picture.output)))
@@ -1876,7 +1879,7 @@ impl Driver {
                 }))
         }).collect();
         Ok(serde_json::json!({"connections": connections, "publications": publications,
-            "sources": sources, "outputs": outputs}))
+            "sources": sources, "outputs": outputs, "pictureEligibility": picture_eligibility}))
     }
 
     async fn collect_connection_metrics(

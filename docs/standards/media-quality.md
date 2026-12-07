@@ -295,12 +295,19 @@ the existing external connection and media section. Browsers without this
 sender capability retain initial codec selection.
 
 After a Browser viewer proves its compatible picture, an automatic share can
-offer AV1 on the same connection. The candidate sends no track until accepted;
-the existing video remains until the receiver decodes and presents AV1. Audio
-keeps its original sender. Refusal or failed preparation retires only the
-candidate, and the same source/settings are not offered again on that flow.
-Pause, manual selection and route comparison withdraw an uncommitted trial.
-Browser HEVC sending and load-aware upgrade admission remain unfinished.
+offer H265 where the sender advertises it, then AV1, on the same connection.
+Only one family is tried at a time. The candidate sends no track until accepted;
+the existing video remains until the receiver decodes and presents a negotiated
+candidate format. Audio keeps its original sender. Refusal or failed
+preparation retires only that candidate, and the same family is not offered
+again for those source/settings on that flow. Pause, manual selection, an
+explicit quality edit and route comparison withdraw an uncommitted trial.
+Formats outside the encoding pool use the ordinary sender. The pool and RTP
+sender share the candidate's effective ceiling while it is on trial.
+That ceiling uses the current low-layer policy applied to the observed grant,
+or the configured ceiling when no positive grant is available; it does not
+prove spare capacity. Low-grant acceptance and the return under encoder load
+remain unfinished.
 
 Codec selection preserves the negotiated repair stream associated with the
 selected primary codec. Codec restrictions must not strip recovery or disable

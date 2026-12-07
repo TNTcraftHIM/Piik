@@ -62,6 +62,10 @@ impl Producer {
             }
         });
     }
+    pub(crate) fn with_diagnostic_demands<T>(&self, read: impl FnOnce(&[VideoDemand]) -> T) -> Option<T> {
+        self.demands.as_ref().map(|demands| read(&demands.borrow().demands))
+    }
+
     pub async fn stop(&mut self) {
         self.demands.take();
         let _ = (&mut self.task).await;

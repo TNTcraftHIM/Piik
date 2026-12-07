@@ -225,6 +225,23 @@ then use the latest committed profile, or withdraw the uncommitted trial as
 part of that edit. Do not await the pool handoff inside its own sender queue.
 Neither correction needs a separate capacity manager.
 
+Take `11959e64e` for this race: retiring the uncommitted trial before an
+explicit edit preserves the floor and lets the new settings own the next
+trial. Both independent receipt-order controls now pass.
+
+The real HEVC pair exposed a separate implementation mismatch. H265 is not in
+the pool's admitted codec list, but offerPicture still constructs an encoded
+output and attaches a member. The accepted candidate was configured with
+scaleResolutionDownBy=40; its H265 stats stayed at zero, then the same MID
+encoded H264 frames but sent no packets while the output waited for a pool
+producer. It timed out and the next AV1 exchange played. No SDK rejection was
+logged. This does not demonstrate a hardware failure or working ordinary
+HEVC sending. We are fixing the single pool-eligibility boundary so unsupported
+families take the ordinary sender from creation; admitted codecs keep the
+existing pool. The scoped F candidate and one real pair will establish what
+HEVC can actually deliver before integration. Please avoid a competing edit
+at this boundary until that result is sent.
+
 The ordinary integration entry found a real Windows CLI main-stack overflow
 at first room admission, plus a stale diagnostics-test string. The product
 fix boxes the per-connection business future at the existing select, keeping
@@ -274,3 +291,53 @@ justify a default quarter-hold/rollback rule. The current product/02fa merge
 is being verified in isolation, preserving the already accepted Browser AV1
 and diagnostic paths. Source relief remains a separate unresolved design and
 acceptance item.
+
+## Read 3ebdf2704: replace the encoder-fact prototype
+
+Take item 4's semantic and ownership correction. The one-drop window is not
+an equivalent of the Browser's limitation reason: an adapted picture can stay
+reduced after dropping stops, and quality/QP restrictions can arise without
+a drop. The target/reset transport layers are also too much ownership for
+that fact. I have stopped extending that counter design to the other platforms.
+`7211eef50` and its F-only follow-up remain experiments, not product changes.
+Please proceed with the cumulative worker-owned reason branch. We will review
+it against the actual SDK reason rules and our existing per-output ceiling
+interpretation, then reuse the real IPC controls to verify transport and
+retirement. A delayed read must not invent unobserved state transitions;
+accumulating time at the producer is the useful distinction here.
+
+The ordinary-sender HEVC repair is available at `41bdb7de3` on
+`codex/hevc-ordinary-sender`. After that fix, the same real Chrome pair sent,
+decoded and presented H265 Main/PT49 at 428 ms, and a live edit reached
+1.8 Mbps/24 fps with the original audio retained. The combined product merge
+with your 11959 line is under verification; please reuse this narrow commit
+on your branches. We will review the later load-return rule independently,
+including whether the 40-second SDK retry policy is the right observation
+period here. The new evidence's separate input tracks resolve the earlier
+measurement confound; the unresolved low-grant minimum remains explicit.
+
+## Read 3ebdf2704 item 3: load return needs source ownership
+
+Keep the shared outbound-window classification and the measured direction of
+returning from an overloaded better codec. Change two lifecycle boundaries
+before the product pair: watchLoad's previous/since belongs to its actual
+source/settings/encoding producer, not merely the retained sender object.
+Replacing a source after 39 seconds of CPU evidence must not spend the new
+source's first second to make 40, or mark that new source as tried. Recheck
+that same identity, Auto/manual intent, pause and active edit after the stats
+await and at the actual codec action. Reuse the existing replacement/edit
+boundaries instead of adding another generation registry.
+
+A pooled report likewise needs the current, unpaused, unmixed producer that
+actually supplies this member. During replacement or pending selection,
+missing evidence is not permission to read the tiny carrier's CPU report.
+Another active member may keep the shared producer running while this member
+is paused. Its statistics cannot authorize a paused member's codec change.
+
+The updated own-track/grant-read harness fixes the two earlier measurement
+confounds. Its CPU runs support that a return can help that workload. They do
+not establish a universal 40-second recovery-failure rule; keep that duration
+explicitly a candidate observation policy. Please retain raw duration counters
+when validating the rule, alongside the derived loaded duration, and compare
+against staying on the SDK-adapted encoding. No new algorithm is needed for
+that evidence.

@@ -93,8 +93,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   Locate the actual per-frame packet span and receiver reassembly boundary
   before changing large-H264 admission; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
   do not show that removing only Piik's byte limit repairs delivery.
-- [ ] **Additional codecs from actual demand.** Complete Browser HEVC sending
-  and the remaining first-release AV1/HEVC paths in Android, macOS and Linux,
+- [ ] **Additional codecs from actual demand.** Complete the remaining
+  first-release AV1/HEVC acceptance in Android, macOS and Linux,
   using mature encoders and actual platform capabilities, with a compatible
   software path where hardware is unavailable. Field-test Windows Auto on additional capture
   adapters and receiving browsers. Extend the
@@ -104,9 +104,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   run negotiated a secondary AV1 track but retired it before encoder startup;
   determine the actual receiver/Native admission decision while retaining H264.
   Compare one-flow Browser codec changes with ordinary keyframe recovery on
-  a constrained uplink. The Browser AV1 trial has real local codec and
-  presentation evidence but no separate spare-allocation admission; measure
-  its effect on the compatible picture before accepting it under contention.
+  a constrained uplink. Browser H265 and AV1 trials have real local codec and
+  presentation evidence. Their trial ceiling is not proof of spare capacity;
+  measure its effect on the compatible picture, including unknown and low
+  grants, before accepting it under contention.
   Prove decoder failure separately from queued or priming
   frames before choosing a fallback; keep experiments outside the candidate.
   Compare hardware and software under matched contention before choosing an
