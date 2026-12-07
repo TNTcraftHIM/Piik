@@ -317,3 +317,54 @@ fn processing_uses_the_requested_degradation_preference() {
     );
     assert_eq!(detail.restrictions(), Restrictions::default());
 }
+
+#[test]
+fn limitation_durations_count_a_fifth_of_a_seconds_frames_dropped_as_bandwidth() {
+    // Detail keeps its size and reports no QP, so only the dropper holds the picture.
+    // One frame each 100 ms: `dropped` names the turns whose frame the dropper refused.
+    let run = |dropped: &[u64]| {
+        let mut policy = QualityPolicy::new(Codec::H264, Mode::MaintainResolution, 0);
+        for turn in 1..=30 {
+            policy.tick(turn * 100, Input { pixels: 230_400, fps: 10 });
+            if dropped.contains(&turn) {
+                policy.report_drop();
+            } else {
+                policy.report_encoded(None, turn * 100_000);
+            }
+        }
+        policy.limitation()
+    };
+    assert_eq!(run(&[11]), LimitationDurations { none: 3_000, bandwidth: 0, cpu: 0 });
+    // Two of a second's ten frames are found at the 13th tick and leave it at the 22nd.
+    assert_eq!(run(&[11, 12]), LimitationDurations { none: 2_100, bandwidth: 900, cpu: 0 });
+}
+
+#[test]
+fn limitation_durations_follow_adaptations_with_bandwidth_before_processing() {
+    let full = Input { pixels: 230_400, fps: 30 };
+    let reduced = Input { pixels: 138_240, fps: 30 };
+    let mut policy = QualityPolicy::new(Codec::H264, Mode::MaintainFramerate, 0);
+    samples(&mut policy, 45, 0);
+    // The check at 2 s reduces the picture for quality, and the next tick finds it reduced.
+    for now in [2_000, 3_000, 5_000] {
+        policy.tick(now, full);
+    }
+    assert_eq!(policy.limitation(), LimitationDurations { none: 3_000, bandwidth: 2_000, cpu: 0 });
+    // A reduced picture that drops nothing is still held for bandwidth, until its check restores it.
+    samples(&mut policy, 10, 6_000);
+    policy.tick(7_000, reduced);
+    assert_eq!(policy.restrictions(), Restrictions::default());
+    policy.report_processing(UsageSignal::Overuse, full);
+    for now in [8_000, 9_000] {
+        policy.tick(now, reduced);
+    }
+    assert_eq!(policy.limitation(), LimitationDurations { none: 3_000, bandwidth: 5_000, cpu: 1_000 });
+    // Both hold from the check at 12 s.
+    samples(&mut policy, 45, 9_000);
+    for now in [12_000, 13_000, 14_000] {
+        policy.tick(now, full);
+    }
+    assert_eq!(policy.limitation(), LimitationDurations { none: 3_000, bandwidth: 6_000, cpu: 5_000 });
+    // Every millisecond through the last tick is under one reason.
+    assert_eq!(policy.limitation().counted(), 14_000);
+}

@@ -1,9 +1,12 @@
 /*
- * Copyright (c) 2011, 2014, 2018, 2019, 2020 The WebRTC project authors.
+ * Copyright (c) 2011, 2013, 2014, 2015, 2018, 2019, 2020 The WebRTC project authors.
  * All Rights Reserved.
  *
  * Rust semantic port of QualityScaler, VideoStreamAdapter and the default
- * BalancedDegradationSettings at 3710345e71ad3a7c1f4ed4efef152fd4fc24869a.
+ * BalancedDegradationSettings at 3710345e71ad3a7c1f4ed4efef152fd4fc24869a,
+ * and of the quality limitation reason and its durations in SendStatisticsProxy,
+ * RateTracker and QualityLimitationReasonTracker at
+ * 8991c9a3c51f4dff78f3d5dfb1946e2c22691a01, which counts dropped frames.
  * Sources, scope and BSD licensing: native/third_party/webrtc-adaptation/.
  */
 use super::encode_usage::UsageSignal;
@@ -15,6 +18,11 @@ const MIN_SAMPLES: usize = 60;
 const SAMPLE_PERIOD_MS: u64 = 2_000;
 const DROP_PERCENT_THRESHOLD: u32 = 60;
 const UNLIMITED: u32 = i32::MAX as u32;
+// SendStatisticsProxy's frame rate trackers: 100 ms buckets over one second.
+const RATE_BUCKET_MS: u64 = 100;
+const RATE_BUCKETS: usize = 10;
+// kIsBandwidthLimitedFrameDropThreshold, in percent of that second's frames.
+const BANDWIDTH_DROP_PERCENT: u64 = 20;
 
 // Exact BalancedDegradationSettings::DefaultConfigs, not Piik quality tiers.
 // Codec-specific QP/FPS and bitrate overrides are unset in those defaults.
@@ -183,15 +191,122 @@ struct Adaptation {
     fps_adaptations: u32,
 }
 
+impl Adaptation {
+    fn reduced(&self) -> bool {
+        self.resolution_adaptations > 0 || self.fps_adaptations > 0
+    }
+}
+
 #[derive(Default)]
 struct ProcessingRestriction {
     adaptation: Adaptation,
     awaiting_size: Option<(bool, u32)>,
 }
 
+/// Milliseconds an encoding has spent under each quality limitation reason since its policy
+/// began, as a Browser's sender gives them in `qualityLimitationDurations`. They only grow:
+/// a reader subtracts two readings to learn what held the picture between them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LimitationDurations {
+    pub none: u64,
+    pub bandwidth: u64,
+    pub cpu: u64,
+}
+
+impl LimitationDurations {
+    /// The time this record has counted, from its policy's start through its last tick: each
+    /// millisecond of it is under exactly one reason.
+    // Only the Windows worker publishes the record so far.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn counted(&self) -> u64 {
+        self.none + self.bandwidth + self.cpu
+    }
+}
+
+/// One reading of an encoding's record, and which of the encoding's encoders kept it. An
+/// encoder that replaces another begins its own record, so a reader subtracts only the
+/// readings of one encoder.
+#[cfg_attr(not(all(feature = "capture", target_os = "windows")), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LimitationReading {
+    pub encoder: u64,
+    pub durations: LimitationDurations,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LimitationReason {
+    None,
+    Bandwidth,
+    Cpu,
+}
+
+/// SendStatisticsProxy::UpdateAdaptationStats for one stream, with its frame rate trackers
+/// and QualityLimitationReasonTracker. Upstream finds the reason at each frame and this at
+/// each tick, where the worker has its clock.
+struct Limitation {
+    /// Frames encoded and dropped in each bucket of the last second; `newest` numbers the latest.
+    frames: [(u32, u32); RATE_BUCKETS + 1],
+    newest: u64,
+    reason: LimitationReason,
+    /// Up to when the durations hold the time under the reason in force.
+    accounted_ms: u64,
+    durations: LimitationDurations,
+}
+
+impl Limitation {
+    fn new(start_ms: u64) -> Self {
+        Self {
+            frames: [(0, 0); RATE_BUCKETS + 1],
+            newest: start_ms / RATE_BUCKET_MS,
+            reason: LimitationReason::None,
+            accounted_ms: start_ms,
+            durations: LimitationDurations::default(),
+        }
+    }
+
+    fn count(&mut self, dropped: bool) {
+        let frames = &mut self.frames[(self.newest % self.frames.len() as u64) as usize];
+        if dropped {
+            frames.1 += 1;
+        } else {
+            frames.0 += 1;
+        }
+    }
+
+    /// The time since the last tick passed under the reason found then. Bandwidth comes
+    /// before processing where both hold, because upstream reports one reason.
+    fn advance(&mut self, now_ms: u64, quality_reduced: bool, processing_reduced: bool) {
+        let elapsed = now_ms.saturating_sub(self.accounted_ms);
+        self.accounted_ms += elapsed;
+        match self.reason {
+            LimitationReason::None => self.durations.none += elapsed,
+            LimitationReason::Bandwidth => self.durations.bandwidth += elapsed,
+            LimitationReason::Cpu => self.durations.cpu += elapsed,
+        }
+        let buckets = self.frames.len() as u64;
+        let newest = (now_ms / RATE_BUCKET_MS).max(self.newest);
+        for expired in 1..=(newest - self.newest).min(buckets) {
+            self.frames[((self.newest + expired) % buckets) as usize] = (0, 0);
+        }
+        self.newest = newest;
+        let (encoded, dropped) = self.frames.iter().fold((0, 0), |sum, frames| {
+            (sum.0 + u64::from(frames.0), sum.1 + u64::from(frames.1))
+        });
+        let starved = dropped > 0 && dropped * 100 >= (encoded + dropped) * BANDWIDTH_DROP_PERCENT;
+        self.reason = if quality_reduced || starved {
+            LimitationReason::Bandwidth
+        } else if processing_reduced {
+            LimitationReason::Cpu
+        } else {
+            LimitationReason::None
+        };
+    }
+}
+
 /// One policy belongs to one encoding with trusted codec QP when present.
 /// MaintainResolution disables this quality resource, as in the upstream manager;
-/// detail keeps its existing FrameDropper. Retire the policy with its worker.
+/// detail keeps its existing FrameDropper. In every mode the policy also says what holds
+/// the picture down, as upstream's sender statistics do. Retire the policy with its worker.
 /// Calls are serialized by the worker; all timestamps share a monotonic epoch.
 pub(super) struct QualityPolicy {
     codec: Codec,
@@ -205,6 +320,7 @@ pub(super) struct QualityPolicy {
     // Like upstream, the wait is directional: reversing an adaptation is allowed.
     awaiting_size: Option<(bool, u32)>,
     processing: Option<ProcessingRestriction>,
+    limitation: Limitation,
 }
 
 impl QualityPolicy {
@@ -220,6 +336,7 @@ impl QualityPolicy {
             adaptation: Adaptation::default(),
             awaiting_size: None,
             processing: None,
+            limitation: Limitation::new(start_ms),
         }
     }
 
@@ -227,6 +344,7 @@ impl QualityPolicy {
     /// not create a sample or reuse the preceding frame's QP. VP8 uses its
     /// internal 0..127 quantizer; H264 uses the 0..51 slice-QP scale.
     pub fn report_encoded(&mut self, qp: Option<i32>, time_sent_us: u64) {
+        self.limitation.count(false);
         let Some(qp) = qp.filter(|qp| *qp >= 0) else {
             return;
         };
@@ -239,11 +357,19 @@ impl QualityPolicy {
     }
 
     pub fn report_drop(&mut self) {
+        self.limitation.count(true);
         if self.mode == Mode::MaintainResolution {
             return;
         }
         // The pinned non-iOS default sets use_all_drop_reasons=true.
         self.drops.add(100);
+    }
+
+    /// What has held this encoding's picture down, through its last tick.
+    // Only the Windows worker publishes it so far.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn limitation(&self) -> LimitationDurations {
+        self.limitation.durations
     }
 
     pub fn restrictions(&self) -> Restrictions {
@@ -284,7 +410,7 @@ impl QualityPolicy {
             &mut state.adaptation,
             &mut state.awaiting_size,
         );
-        if state.adaptation.resolution_adaptations == 0 && state.adaptation.fps_adaptations == 0 {
+        if !state.adaptation.reduced() {
             self.processing = None;
         }
     }
@@ -294,6 +420,13 @@ impl QualityPolicy {
     /// The worker applies the resulting restriction before its next input; pass the
     /// actual applied input size on later ticks, not the requested target size.
     pub fn tick(&mut self, now_ms: u64, input: Input) {
+        self.limitation.advance(
+            now_ms,
+            self.adaptation.reduced(),
+            self.processing
+                .as_ref()
+                .is_some_and(|processing| processing.adaptation.reduced()),
+        );
         if self.mode == Mode::MaintainResolution || now_ms < self.next_check_ms {
             return;
         }

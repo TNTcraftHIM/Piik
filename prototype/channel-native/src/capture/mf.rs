@@ -382,6 +382,7 @@ impl Encoder {
         loop {
             let work = {
                 let mut state = shared.state.lock().unwrap();
+                state.limitation = policy.limitation();
                 loop {
                     if state.stop {
                         break Work::Stop;

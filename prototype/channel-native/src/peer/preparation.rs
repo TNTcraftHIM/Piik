@@ -2828,6 +2828,8 @@ mod tests {
     }
     #[tokio::test]
     async fn survey_keeps_transaction_order_with_late_and_lost_replies() -> Result<()> {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let client = socket.local_addr()?;
         let mut addresses = Vec::new();
         let mut servers = tokio::task::JoinSet::new();
         let (sources, mut seen_sources) = mpsc::channel(3);
@@ -2836,10 +2838,16 @@ mod tests {
         for (index, delay) in [600, 0, 0].into_iter().enumerate() {
             let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
             let SocketAddr::V4(address) = socket.local_addr()? else { unreachable!() };
+            // Other parallel checks use loopback too; this fixture serves only its own survey socket.
+            socket.connect(client).await?;
             addresses.push(address);
             let sources = sources.clone();
             let release = if index == 0 { release_third.take() } else { None };
             servers.spawn(async move {
+                let other = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+                let mut unrelated = Message::new();
+                unrelated.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
+                other.send_to(&unrelated.raw, address).await?;
                 let mut bytes = [0; 1024];
                 let (n, peer) = socket.recv_from(&mut bytes).await?;
                 let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
@@ -2848,6 +2856,7 @@ mod tests {
                 let transaction = request.transaction_id;
                 if index == 1 {
                     // One request is lost; the client's existing retry owns recovery.
+                    other.send_to(&unrelated.raw, address).await?;
                     let (n, retried_peer) = socket.recv_from(&mut bytes).await?;
                     request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
                     request.decode()?;
@@ -2863,7 +2872,6 @@ mod tests {
                 let valid = response(transaction, 42000 + 2 * index as u16)?;
                 // Neither an unexpected transaction nor a different sender supplies a sample.
                 socket.send_to(&response(TransactionId::new(), 50000)?.raw, peer).await?;
-                let other = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
                 other.send_to(&valid.raw, peer).await?;
                 tokio::time::sleep(Duration::from_millis(delay)).await;
                 socket.send_to(&valid.raw, peer).await?;
@@ -2888,7 +2896,6 @@ mod tests {
             }
         });
         let started = Instant::now();
-        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let (mut asked, mut observations) = (Vec::new(), [None; 3]);
         tokio::pin!(destinations);
         tokio::time::timeout(Duration::from_secs(5), bindings(&socket, destinations, &mut asked, &mut observations)).await??;

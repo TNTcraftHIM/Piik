@@ -252,6 +252,8 @@ impl Encodings {
         external: Option<(&Arc<Input>, DecodedFormat)>,
     ) -> Entry {
         let control = encoding.control();
+        #[cfg(windows)]
+        video.attach_limitation_reader(control.limitation_reader());
         self.pumps.push(pump(
             encoding,
             video.clone(),

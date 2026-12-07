@@ -79,7 +79,13 @@ route replacement; all three independent receivers decoded advancing Opus.
 The third first-audio delay was about 68 seconds, including intervening route
 attempts, not one preparation timeout. Coordinate the local prediction and
 allocation phase before increasing probe counts; ordinary ICE and selected
-media paths have separate lifetimes. This remains an experimental correction.
+media paths have separate lifetimes. Coordination remains experimental.
+After the delivery-spare retention correction, one three-reader run completed
+only one pair; the other two kept their spares until actual failure and named
+the same source port. That separates premature route withdrawal from remaining
+prediction failure. Different endpoint identities changed the initiator roles
+between these runs, so their ratios are not a controlled comparison of success
+probability.
 
 Earlier preparation controls below established these
 separate improvements; they are not measurements of the current named-port plan:
