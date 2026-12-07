@@ -115,6 +115,21 @@ pub(crate) fn watch_contribution(plan: &crate::wire::WatchBytePlan) -> Option<By
     })
 }
 
+#[derive(Clone, Copy)]
+enum CandidateResult {
+    Measured(bool),
+    NeedsReference(u64),
+    Unavailable,
+}
+
+#[derive(Clone, Copy)]
+enum ScreenCheck {
+    Candidate(PendingScreenCopy, Option<CandidateResult>),
+    Reference(PendingScreenReference),
+    ReferenceReady(PendingScreenReference, Option<bool>),
+    ReferenceReported(Uuid),
+}
+
 /// One owner per sending runtime. Callers supply every current or preparing
 /// third-party assignment across rooms, coalesced by kind and downstream peer.
 #[derive(Default)]
@@ -127,14 +142,9 @@ pub struct ForwardingBudget {
     previous_limit: Option<u32>,
     previous_link: Option<(Uuid, BTreeMap<ForwardingKind, u64>)>,
     screen_copies: BTreeSet<(Uuid, Uuid)>,
-    pending_screen: Option<PendingScreenCopy>,
-    screen_reply: Option<bool>,
+    screen_check: Option<ScreenCheck>,
     previous_extra: Option<Uuid>,
-    completed_linked_check: Option<PendingScreenCopy>,
-    screen_reference: Option<PendingScreenReference>,
-    screen_reference_reply: Option<Option<bool>>,
-    screen_no_reference: Option<Option<u64>>,
-    completed_reference: Option<Uuid>,
+    reported_candidate: Option<PendingScreenCopy>,
     declined_screen: BTreeSet<(Uuid, Uuid)>,
     pending_capacity: BTreeMap<Uuid, (Uuid, Option<u32>)>,
 }
@@ -145,45 +155,51 @@ impl ForwardingBudget {
     }
 
     pub fn pending_screen_copy(&self) -> Option<PendingScreenCopy> {
-        self.pending_screen.filter(|_| self.screen_reply.is_none() && self.screen_no_reference.is_none())
+        match self.screen_check {
+            Some(ScreenCheck::Candidate(pending, None)) => Some(pending),
+            _ => None,
+        }
     }
 
     pub fn resolve_screen_copy(&mut self, pending: PendingScreenCopy, fits: bool) -> bool {
-        if self.pending_screen_copy() != Some(pending) {
-            return false;
-        }
-        self.screen_reply = Some(fits);
-        true
+        self.resolve_candidate(pending, CandidateResult::Measured(fits))
     }
 
     pub fn resolve_screen_copy_without_reference(&mut self, pending: PendingScreenCopy, cost_bps: Option<u64>) -> bool {
-        if pending.check_id.is_none() || self.pending_screen_copy() != Some(pending) {
+        if pending.check_id.is_none() {
             return false;
         }
-        self.screen_no_reference = Some(cost_bps.filter(|cost| *cost > 0));
+        let result = cost_bps.filter(|cost| *cost > 0)
+            .map_or(CandidateResult::Unavailable, CandidateResult::NeedsReference);
+        self.resolve_candidate(pending, result)
+    }
+
+    fn resolve_candidate(&mut self, pending: PendingScreenCopy, result: CandidateResult) -> bool {
+        if self.pending_screen_copy() != Some(pending) {
+            return false;
+        }
+        self.screen_check = Some(ScreenCheck::Candidate(pending, Some(result)));
         true
     }
 
     pub fn pending_screen_reference(&self) -> Option<PendingScreenReference> {
-        self.screen_reference.filter(|_| self.screen_reference_reply.is_none())
+        match self.screen_check {
+            Some(ScreenCheck::Reference(pending)) => Some(pending),
+            _ => None,
+        }
     }
 
     pub fn resolve_screen_reference(&mut self, pending: PendingScreenReference, fits: Option<bool>) -> bool {
         if self.pending_screen_reference() != Some(pending) {
             return false;
         }
-        self.screen_reference_reply = Some(fits);
+        self.screen_check = Some(ScreenCheck::ReferenceReady(pending, fits));
         true
     }
 
     pub fn reconnected(&mut self) {
-        self.completed_linked_check = None;
-        self.screen_reference = None;
-        self.screen_reference_reply = None;
-        self.screen_no_reference = None;
-        self.completed_reference = None;
-        self.pending_screen = None;
-        self.screen_reply = None;
+        self.reported_candidate = None;
+        self.screen_check = None;
         self.declined_screen.clear();
         self.pending_capacity.clear();
         self.refused.clear();
@@ -466,7 +482,7 @@ impl ForwardingBudget {
         if current {
             self.screen_copies.extend(proposed.keys().filter(|key| allowed(key)).copied());
         }
-        if let Some(completed) = self.completed_linked_check {
+        if let Some(completed) = self.reported_candidate {
             if self.screen_copies.contains(&(completed.pair_id, completed.flow_id)) {
                 self.previous_extra = Some(completed.flow_id);
             }
@@ -476,65 +492,63 @@ impl ForwardingBudget {
                 || shared.checking.is_some_and(|check| matches!(check,
                     ScreenCopyCheck::Candidate { check_id, .. } if Some(check_id) != completed.check_id))
             {
-                self.completed_linked_check = None;
+                self.reported_candidate = None;
             }
         }
         self.previous_extra = self.previous_extra.filter(|id| self.screen_copies.iter().any(|(_, flow)| flow == id));
         let checking = shared.checking.filter(|_| current);
-        let next = match checking {
+        self.screen_check = match checking {
             Some(ScreenCopyCheck::Candidate { flow_id: checking_flow, check_id }) => {
                 proposed.iter().find_map(|(&(pair_id, flow_id), &(publication_id, _, manual, paused))| {
-                    (flow_id == checking_flow && !manual && !paused
-                        && self.completed_linked_check.is_none_or(|done| done.check_id != Some(check_id)))
-                        .then_some(PendingScreenCopy {
+                    let current = flow_id == checking_flow && !manual && !paused
+                        && self.reported_candidate.is_none_or(|done| done.check_id != Some(check_id));
+                    current.then(|| {
+                        let pending = PendingScreenCopy {
                             pair_id, flow_id, publication_id, previous_flow_id: self.previous_extra,
                             check_id: Some(check_id),
-                        })
+                        };
+                        match self.screen_check {
+                            Some(check @ ScreenCheck::Candidate(old, _)) if old == pending => check,
+                            _ => ScreenCheck::Candidate(pending, None),
+                        }
+                    })
                 })
             }
-            _ => None,
-        };
-        let reference = match checking {
-            Some(ScreenCopyCheck::Reference { check_id, cost_bps }) if self.completed_reference != Some(check_id) => {
-                Some(PendingScreenReference { check_id, cost_bps })
+            Some(ScreenCopyCheck::Reference { check_id, cost_bps }) => {
+                let pending = PendingScreenReference { check_id, cost_bps };
+                Some(match self.screen_check {
+                    Some(check @ ScreenCheck::ReferenceReady(old, _)) if old == pending => check,
+                    Some(check @ ScreenCheck::ReferenceReported(old)) if old == check_id => check,
+                    _ => ScreenCheck::Reference(pending),
+                })
             }
-            _ => None,
+            None => None,
         };
-        if self.screen_reference != reference {
-            self.screen_reference = reference;
-            self.screen_reference_reply = None;
-        }
-        if !matches!(checking, Some(ScreenCopyCheck::Reference { .. })) {
-            self.completed_reference = None;
-        }
-        if let (Some(pending), Some(fits)) = (self.screen_reference, self.screen_reference_reply.take()) {
-            self.screen_reference = None;
-            self.completed_reference = Some(pending.check_id);
-            return vec![Command::ScreenCopyChecked {
-                check_id: pending.check_id, answer: ScreenCopyAnswer::Reference { fits },
-            }];
-        }
-        if self.pending_screen != next {
-            self.pending_screen = next;
-            self.screen_reply = None;
-            self.screen_no_reference = None;
-        }
-        let Some(pending) = self.pending_screen else { return Vec::new(); };
-        let pair_id = pending.pair_id;
-        let flow_id = pending.flow_id;
-        let answer = match (self.screen_reply.take(), self.screen_no_reference.take()) {
-            (Some(fits), _) => ScreenCopyAnswer::Candidate { pair_id, flow_id, fits },
-            (None, Some(Some(cost_bps))) => ScreenCopyAnswer::NeedsReference { pair_id, flow_id, cost_bps },
-            (None, Some(None)) => ScreenCopyAnswer::Unavailable { pair_id, flow_id },
-            (None, None) => return Vec::new(),
+        let (check_id, answer) = match self.screen_check {
+            Some(ScreenCheck::Candidate(pending, Some(result))) => {
+                self.screen_check = None;
+                self.reported_candidate = Some(pending);
+                let pair_id = pending.pair_id;
+                let flow_id = pending.flow_id;
+                let answer = match result {
+                    CandidateResult::Measured(fits) => ScreenCopyAnswer::Candidate { pair_id, flow_id, fits },
+                    CandidateResult::NeedsReference(cost_bps) => ScreenCopyAnswer::NeedsReference { pair_id, flow_id, cost_bps },
+                    CandidateResult::Unavailable => ScreenCopyAnswer::Unavailable { pair_id, flow_id },
+                };
+                if !matches!(result, CandidateResult::Measured(true)) {
+                    let (_, room, _, _) = proposed[&(pair_id, flow_id)];
+                    self.limited_rooms.entry((room.to_owned(), ForwardingKind::Screen)).or_default();
+                }
+                (pending.check_id.unwrap(), answer)
+            }
+            Some(ScreenCheck::ReferenceReady(pending, fits)) => {
+                let check_id = pending.check_id;
+                self.screen_check = Some(ScreenCheck::ReferenceReported(check_id));
+                (check_id, ScreenCopyAnswer::Reference { fits })
+            }
+            _ => return Vec::new(),
         };
-        self.pending_screen = None;
-        self.completed_linked_check = Some(pending);
-        if !matches!(answer, ScreenCopyAnswer::Candidate { fits: true, .. }) {
-            let (_, room, _, _) = proposed[&(pair_id, flow_id)];
-            self.limited_rooms.entry((room.to_owned(), ForwardingKind::Screen)).or_default();
-        }
-        vec![Command::ScreenCopyChecked { check_id: pending.check_id.unwrap(), answer }]
+        vec![Command::ScreenCopyChecked { check_id, answer }]
     }
 
     fn screen_admission(
@@ -567,23 +581,13 @@ impl ForwardingBudget {
             .filter(|_| personal_limit.is_none()).and_then(|group| group.screen.as_ref())
         {
             let commands = self.apply_linked_screen(shared, &proposed, current);
-            for pair in &mut snapshot.pairs {
-                pair.outgoing.retain(|flow| {
-                    let key = (pair.id, flow.id);
-                    !proposed.contains_key(&key) || self.screen_copies.contains(&key)
-                });
-            }
+            self.retain_screen_copies(&mut snapshot.pairs, &proposed);
             return commands;
         }
-        self.completed_linked_check = None;
-        self.screen_reference = None;
-        self.screen_reference_reply = None;
-        self.completed_reference = None;
-        self.screen_no_reference = None;
-        if self.pending_screen.is_some_and(|check| check.check_id.is_some()) {
-            self.pending_screen = None;
-            self.screen_reply = None;
-        }
+        self.reported_candidate = None;
+        self.screen_check = self.screen_check.filter(|check| {
+            matches!(check, ScreenCheck::Candidate(pending, _) if pending.check_id.is_none())
+        });
         let previously_used = self.screen_copies.len();
         self.screen_copies.retain(|key| proposed.contains_key(key));
         // A paused screen sends nothing to measure and its room takes no capacity report:
@@ -604,16 +608,15 @@ impl ForwardingBudget {
                 true
             });
         }
-        if let Some(pending) = self.pending_screen {
+        if let Some(ScreenCheck::Candidate(pending, result)) = self.screen_check {
             let key = (pending.pair_id, pending.flow_id);
             if !current || !proposed.contains_key(&key) || paused(&key) || self.screen_copies.contains(&key) {
-                self.pending_screen = None;
-                self.screen_reply = None;
+                self.screen_check = None;
             } else if pending.previous_flow_id != self.previous_extra {
-                self.pending_screen = Some(PendingScreenCopy { previous_flow_id: self.previous_extra, ..pending });
-                self.screen_reply = None;
-            } else if let Some(fits) = self.screen_reply.take() {
-                self.pending_screen = None;
+                let pending = PendingScreenCopy { previous_flow_id: self.previous_extra, ..pending };
+                self.screen_check = Some(ScreenCheck::Candidate(pending, None));
+            } else if let Some(CandidateResult::Measured(fits)) = result {
+                self.screen_check = None;
                 if fits || self.screen_copies.len() < AUTO_SCREEN_STARTUP_COPIES {
                     self.screen_copies.insert(key);
                     self.previous_extra = Some(key.1);
@@ -632,23 +635,30 @@ impl ForwardingBudget {
                 }
                 if self.screen_copies.len() < AUTO_SCREEN_STARTUP_COPIES {
                     self.screen_copies.insert(key);
-                    if self.pending_screen.is_some_and(|p| (p.pair_id,p.flow_id) == key) {
-                        self.pending_screen = None;
+                    if matches!(self.screen_check, Some(ScreenCheck::Candidate(pending, _))
+                        if (pending.pair_id, pending.flow_id) == key)
+                    {
+                        self.screen_check = None;
                     }
-                } else if self.pending_screen.is_none() && !paused(&key) {
-                    self.pending_screen = Some(PendingScreenCopy {
+                } else if self.screen_check.is_none() && !paused(&key) {
+                    let pending = PendingScreenCopy {
                         pair_id: key.0, flow_id: key.1, publication_id, previous_flow_id: self.previous_extra, check_id: None,
-                    });
+                    };
+                    self.screen_check = Some(ScreenCheck::Candidate(pending, None));
                 }
             }
         }
-        for pair in &mut snapshot.pairs {
+        self.retain_screen_copies(&mut snapshot.pairs, &proposed);
+        commands
+    }
+
+    fn retain_screen_copies(&self, pairs: &mut [crate::wire::PairInfo], proposed: &BTreeMap<(Uuid, Uuid), (Uuid, &str, bool, bool)>) {
+        for pair in pairs {
             pair.outgoing.retain(|flow| {
                 let key = (pair.id, flow.id);
                 !proposed.contains_key(&key) || self.screen_copies.contains(&key)
             });
         }
-        commands
     }
 
 
@@ -657,6 +667,55 @@ impl ForwardingBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_screen_check_state_rejects_stale_replies_and_keeps_delegated_candidate_receipt() {
+        use crate::wire::LinkedScreenAdmission;
+        let id = Uuid::from_u128;
+        let proposals = [
+            ((id(1), id(2)), (id(3), "room", false, false)),
+            ((id(4), id(5)), (id(3), "room", false, false)),
+        ].into();
+        let mut budget = ForwardingBudget::default();
+        let first = ScreenCopyCheck::Candidate { check_id: id(6), flow_id: id(2) };
+        let mut snapshot = LinkedScreenAdmission { checking: Some(first), ..Default::default() };
+        assert!(budget.apply_linked_screen(&snapshot, &proposals, true).is_empty());
+        let candidate = budget.pending_screen_copy().unwrap();
+        assert!(budget.resolve_screen_copy_without_reference(candidate, Some(50)));
+        assert!(!budget.resolve_screen_copy(candidate, true));
+        assert!(matches!(budget.apply_linked_screen(&snapshot, &proposals, true).as_slice(), [
+            Command::ScreenCopyChecked { answer: ScreenCopyAnswer::NeedsReference { cost_bps: 50, .. }, .. }
+        ]));
+        assert!(budget.apply_linked_screen(&snapshot, &proposals, true).is_empty());
+        assert!(budget.pending_screen_copy().is_none());
+
+        snapshot.checking = Some(ScreenCopyCheck::Reference { check_id: id(7), cost_bps: 60 });
+        budget.apply_linked_screen(&snapshot, &proposals, true);
+        let reference = budget.pending_screen_reference().unwrap();
+        assert!(budget.resolve_screen_reference(reference, None));
+        assert!(matches!(budget.apply_linked_screen(&snapshot, &proposals, true).as_slice(), [
+            Command::ScreenCopyChecked { answer: ScreenCopyAnswer::Reference { fits: None }, .. }
+        ]));
+        assert!(budget.apply_linked_screen(&snapshot, &proposals, true).is_empty());
+        assert!(!budget.resolve_screen_reference(reference, Some(true)));
+
+        snapshot.granted.insert(candidate.flow_id);
+        snapshot.checking = None;
+        assert!(budget.apply_linked_screen(&snapshot, &proposals, false).is_empty());
+        assert!(budget.pending_screen_copy().is_none());
+        assert!(!budget.screen_copies.contains(&(candidate.pair_id, candidate.flow_id)));
+        snapshot.checking = Some(ScreenCopyCheck::Candidate { check_id: id(8), flow_id: id(5) });
+        budget.apply_linked_screen(&snapshot, &proposals, true);
+        let next = budget.pending_screen_copy().unwrap();
+        assert_eq!(next.previous_flow_id, Some(candidate.flow_id));
+        assert!(!budget.resolve_screen_copy(candidate, true));
+        assert!(budget.resolve_screen_copy(next, true));
+        budget.reconnected();
+        assert!(budget.pending_screen_copy().is_none());
+        assert!(budget.pending_screen_reference().is_none());
+        assert!(budget.reported_candidate.is_none());
+    }
+
     #[test]
     fn own_watch_source_and_local_receipt_survive_off() {
         use crate::{
