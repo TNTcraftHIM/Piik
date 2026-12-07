@@ -1323,6 +1323,10 @@ pub struct FlowBinding {
 pub enum FlowState {
     Failed,
     CapacityUnavailable,
+    /// The network toward this receiver holds the copy below what its sender has to send.
+    Limited,
+    /// It no longer does.
+    Clear,
     Forwardable,
     Decoded,
     SwitchReady,
@@ -1335,6 +1339,8 @@ impl From<String> for FlowState {
         match value.as_str() {
             "failed" => Self::Failed,
             "capacity_unavailable" => Self::CapacityUnavailable,
+            "limited" => Self::Limited,
+            "clear" => Self::Clear,
             "forwardable" => Self::Forwardable,
             "decoded" => Self::Decoded,
             "switch_ready" => Self::SwitchReady,
@@ -1346,7 +1352,7 @@ impl From<String> for FlowState {
 impl FlowState {
     pub(crate) fn permits_report(self, reporter: Uuid, sender: Uuid, receiver: Uuid) -> bool {
         match self {
-            Self::CapacityUnavailable => reporter == sender,
+            Self::CapacityUnavailable | Self::Limited | Self::Clear => reporter == sender,
             Self::Failed => reporter == sender || reporter == receiver,
             _ => reporter == receiver,
         }

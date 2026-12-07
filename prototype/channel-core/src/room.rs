@@ -488,10 +488,11 @@ impl RoomRuntime {
         Ok(())
     }
 
-    fn relay_limits(&self, endpoints: &BTreeMap<Uuid, Endpoint>) -> RelayLimits<'static> {
+    fn relay_limits<'a>(&self, endpoints: &'a BTreeMap<Uuid, Endpoint>) -> RelayLimits<'a> {
         RelayLimits {
             activity_path: Default::default(),
             activity_scope: Default::default(),
+            endpoints: Some(endpoints),
             fallback: self.selected_service().map(|service| service.session_id),
             shared: Default::default(),
             source_direct_limit: None,
@@ -503,7 +504,7 @@ impl RoomRuntime {
                 }
                 activity.relay_capacity.map(|capacity| (session, capacity as usize))
             }).chain(endpoints.iter().filter_map(|(&session, endpoint)| {
-                endpoint.linked_forwarding_limit.flatten().map(|limit| (session, limit as usize))
+                endpoint.linked_forwarding_limit.and_then(|group| group.limit).map(|limit| (session, limit as usize))
             })).collect(),
         }
     }

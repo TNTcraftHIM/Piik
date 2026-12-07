@@ -213,6 +213,87 @@ function qualityLimitationDurationsValue(
   return result;
 }
 
+/**
+ * What a sender vouches for the time between two of its readings, in whole
+ * milliseconds: through all of it the network held the picture below what the
+ * encoder had to send, or through all of it did not.
+ */
+export type LimitedWindow = [from: number, to: number, limited: boolean];
+
+/** A sender's outbound video at one reading, kept to measure the next window from. */
+export type OutboundLimitation = {
+  timestamp: number;
+  /** Whether the sender's allocation was under its ceiling at this reading. */
+  held: boolean | null;
+  rows: ReadonlyMap<string, { durations: QualityLimitationDurations; timestamp: number }>;
+  /** The window this reading closed. */
+  window: LimitedWindow | null;
+};
+
+/**
+ * The window between two readings of a sender. It is limited where the encoder
+ * reduced the picture for bandwidth through the whole of it and the sender's
+ * allocation was under its ceiling at both ends: `under` says so from the
+ * target the report gives. A reduction at the ceiling is the sharer's own
+ * setting, and one for CPU is the encoder's: both are clear. There is no
+ * window where the readings cannot tell, as at a first reading, a change of
+ * reason, an allocation that crossed the ceiling, or a Browser that does not
+ * report the limitation.
+ */
+export function bandwidthLimited(
+  report: RTCStatsReport,
+  previous: OutboundLimitation | undefined,
+  under: (target: number) => boolean | null,
+): { window: LimitedWindow | null; sample: OutboundLimitation | undefined } {
+  const sample = new Map<
+    string,
+    { durations: QualityLimitationDurations; timestamp: number }
+  >();
+  let rows = 0;
+  let untold = false;
+  let reduced = false;
+  let target = 0;
+  let timestamp = 0;
+  report.forEach((row: StatsRecord) => {
+    if (row.type !== "outbound-rtp" || row.kind !== "video" || row.active === false) {
+      return;
+    }
+    rows += 1;
+    timestamp = Math.max(timestamp, row.timestamp);
+    const durations = qualityLimitationDurationsValue(row);
+    if (durations) {
+      sample.set(row.id, { durations, timestamp: row.timestamp });
+    }
+    const before = previous?.rows.get(row.id);
+    const reason = stringValue(row, "qualityLimitationReason");
+    const state = nativeEdgeQualityState(
+      reason,
+      durations,
+      before?.durations ?? null,
+      !!before && row.timestamp > before.timestamp,
+    );
+    if (state === "unknown") {
+      untold = true;
+    } else if (state === "degraded" && reason === "bandwidth") {
+      reduced = true;
+    }
+    target += typeof row.targetBitrate === "number" ? row.targetBitrate : Number.NaN;
+  });
+  if (!rows) {
+    return { window: null, sample: undefined };
+  }
+  // The same report read again closes no other window.
+  if (timestamp === previous?.timestamp) {
+    return { window: previous.window, sample: previous };
+  }
+  const held = under(target);
+  const limited =
+    !previous || untold ? null : !reduced ? false : held === null || held !== previous.held ? null : held;
+  const window: LimitedWindow | null =
+    previous && limited !== null ? [Math.round(previous.timestamp), Math.round(timestamp), limited] : null;
+  return { window, sample: { timestamp, held, rows: sample, window } };
+}
+
 function nativeEdgeQualityState(
   reason: string | null,
   current: QualityLimitationDurations | null,

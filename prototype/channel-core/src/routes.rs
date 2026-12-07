@@ -112,6 +112,7 @@ impl ActivityPath {
 pub(crate) struct RelayLimits<'a> {
     pub activity_path: ActivityPath,
     pub activity_scope: ActivityScope<'a>,
+    pub endpoints: Option<&'a BTreeMap<Uuid, crate::identity::Endpoint>>,
     /// A relay that a new assignment gives only receivers no participant path reaches,
     /// taking a scarce output from a participant path only when that serves more
     /// receivers. A complete incumbent path through it is kept like any other.
@@ -131,10 +132,12 @@ impl<'a> RelayLimits<'a> {
         }
     }
 
-    pub fn for_activity<'b>(self, helpers: &'b BTreeMap<Uuid, Uuid>, receivers: &'b BTreeSet<Uuid>) -> RelayLimits<'b> {
+    pub fn for_activity<'b>(self, helpers: &'b BTreeMap<Uuid, Uuid>, receivers: &'b BTreeSet<Uuid>) -> RelayLimits<'b>
+    where 'a: 'b {
         RelayLimits {
             activity_path: self.activity_path,
             activity_scope: ActivityScope::new(helpers, receivers),
+            endpoints: self.endpoints,
             fallback: self.fallback,
             shared: self.shared,
             source_direct_limit: self.source_direct_limit,
@@ -142,6 +145,12 @@ impl<'a> RelayLimits<'a> {
             default: self.default,
             overrides: self.overrides,
         }
+    }
+
+    pub fn participant(&self, session: Uuid) -> Uuid {
+        self.endpoints.and_then(|endpoints| endpoints.get(&session))
+            .and_then(|endpoint| endpoint.linked_forwarding_limit)
+            .map_or(session, |group| group.owner)
     }
 
     pub fn permits(&self, source: Uuid, sender: Uuid, receiver: Uuid) -> bool {
@@ -1616,6 +1625,7 @@ mod tests {
         let mut limits = RelayLimits {
             activity_path: Default::default(),
             activity_scope: Default::default(),
+            endpoints: None,
             fallback: None,
             shared: Default::default(),
             source_direct_limit: None,

@@ -1,6 +1,6 @@
 import { debugError, debugEvent, debugSample } from "../lib/debug";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
-import { captureMetrics, collectConnectionMetricsFromReport, createStatsAccumulator } from "../webrtc/stats";
+import { bandwidthLimited, captureMetrics, collectConnectionMetricsFromReport, createStatsAccumulator, type LimitedWindow, type OutboundLimitation } from "../webrtc/stats";
 import type { SenderCodecOutcome } from "../webrtc/sender-codec";
 import { matchesVideoCodec, type SenderVideoCodec } from "../webrtc/video-codec";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
@@ -16,6 +16,11 @@ export interface BrowserPooledSender {
   carrierScale(): number | undefined;
   setPaused(paused: boolean): void;
   metrics(transport: ConnectionMetrics): ConnectionMetrics;
+  /**
+   * The window this member vouches for since it last answered: whether the network held its picture below what its
+   * encoder had to send. undefined while the sender encodes for itself, and null where the member can vouch for none.
+   */
+  limited(): LimitedWindow | null | undefined;
   dispose(): void;
 }
 
@@ -36,6 +41,8 @@ type Member = {
   encoderStats: ReturnType<typeof createStatsAccumulator>;
   current?: Group; pending?: { group: Group; selecting?: boolean };
   output?: Output; previousOutput?: Output; replacement?: Promise<void>;
+  /** The reading of its producer this member's next window is measured from. */
+  limitation?: { group: Group; sample: OutboundLimitation };
   profileChange?: { promise: Promise<void>; resolve(): void; reject(error: Error): void };
 };
 
@@ -80,9 +87,11 @@ export class BrowserEncodingPool {
         if (member.disposed || member.paused === paused) return;
         member.paused = paused;
         member.previousOutput = undefined;
+        member.limitation = undefined;
         this.updatePauses();
       },
       metrics: (transport) => this.metrics(member, transport),
+      limited: () => this.limited(member),
       dispose: () => this.remove(member),
     };
   }
@@ -148,6 +157,7 @@ export class BrowserEncodingPool {
     if (videoQualitySettingsEqual(member.profile, next)) return member.profileChange?.promise ?? member.replacement ?? Promise.resolve();
     this.finishProfile(member, new DOMException("Browser encoding profile replaced", "AbortError"));
     member.profile = { ...next };
+    member.limitation = undefined;
     member.encoderStats = createStatsAccumulator(); member.previousOutput = undefined;
     // Before first output there is only accepted source intent. A quality edit
     // must not wait for a new connection, a paused share or unknown allocation.
@@ -513,6 +523,25 @@ export class BrowserEncodingPool {
     const qualityEligible = !!measured && !member.pending && !group.updating && this.compatible(member, group) &&
       (encoder.nativeEdgeQualityState === "degraded" || fits(group.output, member.budget));
     return projectEncodingMetrics(transport, encoder, measured ? sample : undefined, measured ? previous : undefined, qualityEligible);
+  }
+
+  /**
+   * The window between the two readings of its producer this member last answered from: rate reduced the picture
+   * through all of it, at a budget the member's own allocation held under its ceiling at both ends.
+   */
+  private limited(member: Member): LimitedWindow | null | undefined {
+    const group = member.current;
+    if (member.disposed || (!group && !member.carrier)) { member.limitation = undefined; return; }
+    const budget = member.budget;
+    if (!group?.report || !group.output || group.failed || group.updating || member.pending || member.mixed || member.paused || member.replacement
+      || member.connection.connectionState !== "connected" || !this.compatible(member, group) || budget === undefined) {
+      member.limitation = undefined;
+      return null;
+    }
+    const previous = member.limitation?.group === group ? member.limitation.sample : undefined;
+    const { window, sample } = bandwidthLimited(group.report, previous, () => budget < member.profile.maxBitrate);
+    member.limitation = sample && { group, sample };
+    return window;
   }
 
   private remove(member: Member): void {

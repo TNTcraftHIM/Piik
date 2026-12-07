@@ -241,6 +241,8 @@ export class ChannelSession {
   private readonly readMarkers = new RoomReadMarkers();
   private socket: WebSocket | null = null;
   private forwardingBudget: ReturnType<ChannelConversation["forwardingBudget"]>;
+  private limitedCopies: ReturnType<ChannelConversation["limitedCopies"]>;
+  private limitedWatch?: { timer?: ReturnType<typeof setTimeout> };
   private screenCopyRead?: { pending: PendingScreenCopy | PendingScreenReference; controller: AbortController };
   private roomSnapshot: ChannelSnapshot | undefined;
   private retry: ReturnType<typeof setTimeout> | null = null;
@@ -725,6 +727,7 @@ export class ChannelSession {
       this.profileLoads.clear(); this.missingProfiles.clear();
       const forwardingLimit = resumed ? this.view.forwardingLimit : readRoomPreferences("forwardingLimitByIdentity")[identityKey] ?? -1;
       this.forwardingBudget ??= this.conversation.forwardingBudget();
+      this.limitedCopies ??= this.conversation.limitedCopies();
       if (resumed) this.forwardingBudget?.reconnected();
       if (this.historyOwner !== undefined && this.historyOwner !== identityKey) {
         this.outgoingMessages.clear();
@@ -810,6 +813,14 @@ export class ChannelSession {
     const sessionId = this.view.sessionId;
     if (!sessionId) return;
     const previous = this.roomSnapshot;
+    if (previous && this.limitedCopies) {
+      const active = new Set(state.publications.filter(publication => !publication.paused).map(publication => publication.id));
+      const current = new Map(state.pairs.map(pair => [pair.id, new Set(pair.outgoing
+        .filter(flow => flow.selected && active.has(flow.publicationId)).map(flow => flow.id))]));
+      for (const pair of previous.pairs) for (const flow of pair.outgoing) {
+        if (flow.selected && !current.get(pair.id)?.has(flow.id)) this.limitedCopies.forget(pair.id, flow.id);
+      }
+    }
     // Keep room facts independently of the current view.
     this.roomSnapshot = withoutRoomPictures(state);
     for (const [roomId, stage] of this.stages) {
@@ -1009,7 +1020,31 @@ export class ChannelSession {
     for (const update of result.capacity) this.write(update);
     for (const command of result.commands) this.send(command);
     this.observeScreenCopy(sessionId, result.pending, result.pendingReference);
+    this.watchLimitedCopies();
     this.restoreNativePreviews();
+  }
+
+  /**
+   * While this page sends screen copies, each window of them goes to the shared run rule and its reports to the
+   * room. The watch rests when the page sends none or is disconnected, and the next plan starts it again.
+   */
+  private watchLimitedCopies(): void {
+    const rule = this.limitedCopies;
+    if (!rule || this.limitedWatch || this.view.connection !== "connected") return;
+    const watch: { timer?: ReturnType<typeof setTimeout> } = this.limitedWatch = {};
+    const read = async () => {
+      const copies = await this.media.screenCopyLimits(new Set(this.roomSnapshot?.linkedOutputs?.localMedia));
+      if (this.limitedWatch !== watch) return;
+      if (this.view.connection === "connected") {
+        for (const command of JSON.parse(rule.observe(JSON.stringify(copies))) as ChannelCommand[]) this.send(command);
+        if (copies.length) {
+          watch.timer = setTimeout(read, RTC_STATS_SAMPLE_MS);
+          return;
+        }
+      }
+      this.limitedWatch = undefined;
+    };
+    watch.timer = setTimeout(read, RTC_STATS_SAMPLE_MS);
   }
 
   private cancelScreenCopyRead(): void {
@@ -4260,6 +4295,10 @@ export class ChannelSession {
     this.offlineCandidates = [];
     this.forwardingBudget?.free();
     this.forwardingBudget = undefined;
+    clearTimeout(this.limitedWatch?.timer);
+    this.limitedWatch = undefined;
+    this.limitedCopies?.free();
+    this.limitedCopies = undefined;
     const previous = this.roomSnapshot;
     this.roomSnapshot = undefined;
     this.clearReadings();
@@ -4337,6 +4376,10 @@ export class ChannelSession {
 
   private beginRecovery(): void {
     this.cancelScreenCopyRead();
+    clearTimeout(this.limitedWatch?.timer);
+    this.limitedWatch = undefined;
+    const copies = this.roomSnapshot?.pairs.flatMap(pair => pair.outgoing.map(flow => [pair.id, flow.id, null])) ?? [];
+    this.limitedCopies?.observe(JSON.stringify(copies));
     for (const { reader } of this.readings.values()) reader.disconnect();
   }
 
