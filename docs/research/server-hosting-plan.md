@@ -38,12 +38,14 @@ ordinary rooms, limit members to invite-only unlisted rooms, or reserve
 creation for the owner. Check the policy at the channel authority on
 creation, renaming, visibility changes and host registration.
 
-The public Demo preset lets visitors create invite-only unlisted
-rooms. They can enter those rooms by invitation or existing admission.
+The [public Demo preset](../../deploy/systemd/piik-demo.conf.example) starts a
+lightweight channel and lets visitors create invite-only unlisted rooms.
+They can enter those rooms by invitation or existing admission.
 Their room titles, descriptions and images are absent from strangers'
 directory, search and invitation landing metadata. The operator can list
 their own public rooms in the shared lobby. A locked room that appears in
 a directory has different discovery behavior from an unlisted room.
+Media relay and STUN are configured independently of hosting mode.
 
 The channel reserves the room for its creating session until a writer binds.
 The session releases its reservation when creation fails before the writer
@@ -145,5 +147,3 @@ messages can reference the same original, which the ZIP stores once by digest.
 Other attachments are identified by their descriptors in message history. On restore, a readable
 original can become a live source again. Channel backups contain channel data
 and permitted room summaries.
-
-The [3.0 public Demo deployment profile](../../deploy/systemd/piik-demo.conf.example) starts a lightweight channel with invite-only guest creation. Visitor room histories and thumbnails stay with their own room hosts. The deployment separately controls media relay and STUN.

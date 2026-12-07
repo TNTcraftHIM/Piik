@@ -443,8 +443,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   and explicit audio selection on a real page with multiple AAC tracks.
   Retry girigirilove when its original player is accessible: a
   region-unavailable redirect blocked the supplied one.
-  Add the local website sign-in instruction to the Japanese, Korean
-  and Traditional Chinese picker text.
   [Playback and authority boundaries](./research/channel-network-design.md#synchronized-video-sources) ·
   [Website evidence](./verification-status.md#current-evidence)
 - [ ] **3.0 Native platform acceptance.** Complete same-room Windows/Android
