@@ -148,7 +148,8 @@ pub(super) fn normalize_level_1b(bytes: &mut [u8]) {
     }
 }
 
-/// Only an explicit unexpected MFT encode-operation failure permits software retry.
+/// An H264 initialization failure or an unexpected MFT encode-operation failure.
+/// The process owner handles device removal before considering software retry.
 #[derive(Debug)]
 pub(super) struct HardwareEncoderFailed;
 impl std::fmt::Display for HardwareEncoderFailed {

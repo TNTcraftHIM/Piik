@@ -348,7 +348,13 @@ impl Encoder {
             return Ok(());
         };
         let (mut current, initial_limit) = codec.encoding_settings(fitted_initial, requested_max);
-        let mut encoder = Self::new(&device, current, codec, shared.clone())?;
+        let mut encoder = Self::new(&device, current, codec, shared.clone()).map_err(|error| {
+            if codec == VideoCodec::H264 {
+                error.context(super::mf_common::HardwareEncoderFailed)
+            } else {
+                error
+            }
+        })?;
         let mut converter = Converter::new(&device, current)?;
         let mut need_input = 0;
         let mut resizing = false;
