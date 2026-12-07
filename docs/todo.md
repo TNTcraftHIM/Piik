@@ -370,8 +370,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   requested keyframes and rebuilding with the longer interval. Extend the
   Windows hardware control beyond the tested NVIDIA encoder and short sequence.
   Compare admitted input and actual output around forced frames and codec priming.
-  Verify the Android NDK output-buffer size and offset contract against the
-  binding and supported API levels before changing the encoder output reader.
+  Complete Android output-buffer acceptance across supported API levels. The
+  locked ndk binding still constructs a slice from the old NDK capacity value;
+  verify a binding fix that uses BufferInfo.size without reapplying its offset.
 - [ ] **Rust formatting and diagnostics.** Apply a mechanical format pass as
   its own change and review actionable Clippy findings by owner.
 - [ ] **3.0 documentation ownership.** Review remaining research files that

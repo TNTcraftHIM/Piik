@@ -158,13 +158,13 @@ impl Codec {
                 }
                 DequeuedOutputBufferInfoResult::Buffer(buffer) => {
                     let info = buffer.info();
-                    let offset: usize = info.offset().try_into()?;
                     let length: usize = info.size().try_into()?;
                     let flags = info.flags();
                     let pts = info.presentation_time_us();
+                    // MediaCodec's NDK output pointer already starts at the payload.
                     let data = buffer
                         .buffer()
-                        .get(offset..offset + length)
+                        .get(..length)
                         .ok_or_else(|| anyhow!("invalid codec buffer range"))?;
                     if flags & 2 != 0 {
                         if self.video_codec == VideoCodec::H264 {
