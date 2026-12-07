@@ -123,7 +123,7 @@ impl Pending {
         let (input, incoming) = mpsc::channel(4);
         let pair = plan.id;
         let initiator = local < plan.peer_id;
-        rtc_pair(pair, RtcPairEvent::PreparationStarted { initiator });
+        rtc_pair(pair, RtcPairEvent::PreparationStarted { initiator, connection_id: pc.instance });
         let deadline = Instant::now() + PHASE_BOUND;
         // The Driver tells the peer when this task ends without a result.
         let task = tokio::spawn(negotiate(pair, initiator, servers, commands, incoming, deadline));
@@ -659,12 +659,13 @@ impl Survey {
         let mut selected = (plan.targets.len() == 1).then_some(plan.targets[0]);
         let mut sockets = Vec::new();
         let retained_socket = retained.is_some();
-        if let Some(socket) = retained { sockets.push(socket); }
+        if let Some(socket) = retained { sockets.push(socket); checks.socket_count += 1; }
         else {
             for _ in 0..if random { RANDOM_PORTS } else { usize::from(MEET_SOCKETS) } {
                 let socket = UdpSocket::bind((preparation.local, 0)).await
                     .inspect_err(|error| checks.bind_os_error = error.raw_os_error())?;
                 sockets.push(socket);
+                checks.socket_count += 1;
                 checks.pool_opened += usize::from(is_pool);
             }
         }
@@ -847,10 +848,12 @@ impl Survey {
                 }
             })
         };
-        let index = match deadline {
-            Some(deadline) => timeout_at(deadline.into(), run).await??,
-            None => run.await?,
+        let result = match deadline {
+            Some(deadline) => timeout_at(deadline.into(), run).await.map_err(anyhow::Error::from).and_then(|result| result),
+            None => run.await,
         };
+        checks.peer_complete = Some(peer_complete);
+        let index = result?;
         let expires = if random { deadline } else { Some(preparation.expires) };
         ensure!(expires.is_none_or(|deadline| Instant::now() < deadline), "pair preparation retired");
         drop(reads);
@@ -1388,6 +1391,8 @@ mod tests {
         let [pool, search] = complete(pool, search).await?;
         assert!(pool.checks.ready_sent && pool.checks.authenticated_reply);
         assert!(search.checks.ready_received && search.checks.authenticated_reply);
+        assert_eq!((pool.checks.peer_complete, search.checks.peer_complete), (Some(true), Some(true)));
+        assert_eq!((pool.checks.socket_count, search.checks.socket_count), (RANDOM_PORTS, 1));
         assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS);
         Ok(())
     }
@@ -1771,11 +1776,13 @@ mod tests {
             "pairId": pair,
             "event": {
                 "stage": "preparation_checks_finished",
+                "socket_count": 1,
                 "pool_opened": 0,
                 "pool_primed": 0,
                 "search_targets_sent": 0,
                 "checks_sent": 0,
                 "authenticated_reply": false,
+                "peer_complete": null,
                 "ready_sent": false,
                 "ready_received": false,
             }

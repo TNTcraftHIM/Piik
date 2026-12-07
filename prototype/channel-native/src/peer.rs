@@ -1840,6 +1840,7 @@ impl Driver {
         for (id, measured, path) in self.transport.diagnostic_metrics(requested).await? {
             let pair = &self.pairs[&id];
             let mut connection = serde_json::to_value(pair.project_metrics(measured, |id| self.publications.contains_key(&id)))?;
+            connection["preparation"] = serde_json::to_value(self.preparation_state(pair))?;
             connection["selectedPath"] = match path {
                 Some(path) => {
                     let endpoint = |address: std::net::SocketAddr, kind: str0m::CandidateKind| serde_json::json!({
@@ -2855,13 +2856,25 @@ impl Driver {
             return;
         }
         pending.outcome = match result {
-            Err(_) => PreparationOutcome::TaskFailed,
+            Err(error) => {
+                log::warn!(target: "piik.rtc", "{}", serde_json::json!({"event":"preparation_failed",
+                    "pairId":id,"connectionId":pending.instance,"phase":"task","error":error.to_string()}));
+                PreparationOutcome::TaskFailed
+            },
             Ok(Err(error)) if error.is::<tokio::time::error::Elapsed>() => PreparationOutcome::TimedOut,
-            Ok(Err(_)) => PreparationOutcome::Failed,
+            Ok(Err(error)) => {
+                log::warn!(target: "piik.rtc", "{}", serde_json::json!({"event":"preparation_failed",
+                    "pairId":id,"connectionId":pending.instance,"phase":"preparation","error":format!("{error:#}")}));
+                PreparationOutcome::Failed
+            },
             Ok(Ok(prepared)) => match pair.pc.adopt(prepared).await {
                 Ok(true) => PreparationOutcome::Succeeded,
                 Ok(false) => PreparationOutcome::Superseded,
-                Err(_) => PreparationOutcome::CommitFailed,
+                Err(error) => {
+                    log::warn!(target: "piik.rtc", "{}", serde_json::json!({"event":"preparation_failed",
+                        "pairId":id,"connectionId":pending.instance,"phase":"adoption","error":format!("{error:#}")}));
+                    PreparationOutcome::CommitFailed
+                },
             },
         };
         pair.preparation_result = preparation_result(pending.outcome);
@@ -3576,6 +3589,9 @@ impl Driver {
                 if let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == instance
                     && matches!(pair.preparation_result, Some(PreparationState::Prepared | PreparationState::Selected))) {
                     pair.preparation_result = Some(if selected { PreparationState::Selected } else { PreparationState::Prepared });
+                    crate::diagnostics::rtc_pair(id, crate::diagnostics::RtcPairEvent::PreparedPathSelected {
+                        connection_id: instance, selected,
+                    });
                 }
             }
             Event::State(id, state) => {
