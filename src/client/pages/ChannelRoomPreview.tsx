@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { RoomLayout } from "../lib/room-preferences";
 import { ChannelRoomPage } from "./ChannelPage";
-import { previewForwardingOff, queryPreviewProfiles, sampleRoomTopology, useChannelGuideSample } from "./ChannelGuidePreview";
+import { appSessionId, previewForwardingOff, queryPreviewProfiles, sampleRoomTopology, useChannelGuideSample } from "./ChannelGuidePreview";
 import { Btn, Chip } from "../components/living/primitives";
 import { participantColor } from "../components/living/participant-color";
 import { Glyph } from "../ui/icons";
@@ -366,7 +366,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         ...(audienceSample && (publications.some(source => source.roomId === room.id) || watchActivity?.roomId === room.id)
           ? ["sample-gia-session", "sample-hana-session"] : []),
         ...(room.id === "friday" && (rosterSample === "crowded" || rosterSample === "four")
-          ? ["sample-ada-app-session", "sample-eli-session", ...(rosterSample === "crowded" ? ["sample-finn-session", "sample-gia-session"] : [])]
+          ? [appSessionId, "sample-eli-session", ...(rosterSample === "crowded" ? ["sample-finn-session", "sample-gia-session"] : [])]
           : []),
         ...publications.filter(publication => publication.roomId === room.id).flatMap(publication => [publication.sessionId, ...publication.audience.map(viewer => viewer.sessionId)]),
         ...(watchActivity?.roomId === room.id ? watchSessions : []),
