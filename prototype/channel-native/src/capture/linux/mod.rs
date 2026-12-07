@@ -12,7 +12,7 @@ pub(super) fn software_video_codecs() -> anyhow::Result<Vec<super::VideoCodec>> 
     let execution = super::EncodingExecution::Software;
     use super::VideoCodec;
     let mut available = Vec::new();
-    for codec in [VideoCodec::H264, VideoCodec::Hevc { main_tier_ceiling: 30 }] {
+    for codec in [VideoCodec::H264, VideoCodec::Hevc { main_tier_ceiling: 30 }, VideoCodec::Av1] {
         if encoding::available(codec, execution)? {
             available.push(codec);
         }

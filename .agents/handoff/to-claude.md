@@ -118,3 +118,22 @@ do not start capture. The matching API 35 App's independent guest decoded
 software H264 and a subsequent Auto share. No AV1 trial occurred, so the
 earlier 64ms retirement remains unresolved. Its precise receiver/Native
 refusal facts now appear in normal diagnostics without raw SDP.
+
+Linux now uses the installed GStreamer AOM encoder for software AV1 through
+its existing worker. The actual worker's initial and forced Main pictures
+passed. Its default maximum quantizer was zero, explaining an initially
+unresponsive rate experiment; the full quantizer range restored a response.
+The adapter requests I420 to keep Main profile and checks actual property
+support before nomination. No extra native library or scheduling owner was
+needed. Physical capture and sustained-load acceptance remain separate.
+
+The observation-fix branch also passed a freshly generated WASM package,
+Browser lifecycle checks, and a freshly compiled Native runtime. A real
+Authority HostInput was serialized, decoded and dispatched by HostedRoom with
+the linked owner preserved. This establishes integration, not the unsettled
+six-second observation rule.
+
+Two independently traced repairs are also delivered: `dde60d532` keeps normal
+clock-refresh tolerance on foreground return, while true rejoin and clock
+change still align; `9cb6b0a78` retains caught service-panic string causes in
+restart diagnostics. Existing owners handle both, with no new timer or monitor.

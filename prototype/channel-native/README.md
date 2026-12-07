@@ -95,11 +95,12 @@ Hardware selection uses the VA/VA-API, NVENC, MSDK and QSV plugins only when the
 live bitrate control. Selection opens the actual device and skips unavailable encoders.
 An installed `x264enc` is tried after the hardware candidates, with low-latency
 software settings and the same live bitrate control. Optional AV1/HEVC uses
-matching installed encoder and parser plugins; `x265enc` supplies a software
-HEVC path. Hardware discovery is a hint: the actual pipeline and independent
+matching installed encoder and parser plugins; `x265enc` supplies software
+HEVC and the AOM `av1enc` plugin supplies software AV1. The AOM path negotiates
+8-bit I420 Main profile and allows its quantizer to vary for live rate control.
+Hardware discovery is a hint: the actual pipeline and independent
 first frame must still succeed. GPL-licensed encoder plugins remain system
-dependencies; Piik does not bundle or install them. Linux software AV1 is not
-yet part of the adapter.
+dependencies; Piik does not bundle or install them.
 `ashpd` and the `reis` input bindings use MIT licensing;
 the GStreamer Rust bindings use MIT/Apache-2.0. GStreamer and system-installed
 plugins retain their own licenses.
@@ -347,6 +348,14 @@ through the existing domain protocol. An abrupt process loss uses the normal
 cargo +1.91.0 test --manifest-path prototype/channel-native/Cargo.toml
 cargo +1.91.0 build --manifest-path prototype/channel-native/Cargo.toml
 node prototype/channel-server/run-browser-check.mjs --native
+```
+
+With the system AOM encoder and AV1 parser installed, the Linux software-worker
+check generates its own input and checks initial and requested independent
+pictures after a live bitrate change:
+
+```sh
+cargo +1.91.0 test --manifest-path prototype/channel-native/Cargo.toml --features capture --lib av1_software_worker_produces_main_keyframes -- --ignored
 ```
 
 The optional Windows AV1 forwarding acceptance uses generated capture data:
