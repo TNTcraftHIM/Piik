@@ -178,8 +178,12 @@ describe("Browser diagnostics", () => {
       debug.debugError("playback", "failed", new Error("watch_media_unsupported"));
       debug.debugOperation("storage", "save")("failed", {}, new Error("file_storage_full"));
       connection.dispatchEvent(Object.assign(new Event("icecandidateerror"), {
-        errorCode: 701, errorText: "SYNTH-ICE-ERROR", address: "192.0.2.45", port: 39451,
+        errorCode: 701, errorText: "STUN host lookup received error. errno=-2 c2.android.avc.encoder token=SYNTH-ICE-TOKEN",
+        address: "192.0.2.45", port: 39451,
         url: "turn:private-user:private-pass@fixture-service.invalid:3478?token=private-turn-token&transport=tcp",
+      }));
+      connection.dispatchEvent(Object.assign(new Event("icecandidateerror"), {
+        errorCode: 701, errorText: "", address: null, port: null, url: "stun:fixture-service.invalid:3478",
       }));
       const { addRemoteIceCandidate } = await import("../src/client/webrtc/remote-ice-candidate");
       const rejected = Object.assign(connection, {
@@ -189,7 +193,7 @@ describe("Browser diagnostics", () => {
       const ordinary = await debug.exportBrowserDebug();
       const detailed = await debug.exportBrowserDebug({ includeNetworkAddresses: true });
       const records: ReturnType<NonNullable<Window["__PIIK_DEBUG__"]>["events"]> = JSON.parse(ordinary).events;
-      for (const marker of ["private-user", "private-pass", "private-turn-token", "SYNTH-MEDIA.mp4", "SYNTH-CUSTOM-NAME", "Synthetic stack", "SYNTH-TOKEN", "SYNTH-COOKIE", "SYNTH-FRAGMENT"]) {
+      for (const marker of ["private-user", "private-pass", "private-turn-token", "SYNTH-MEDIA.mp4", "SYNTH-CUSTOM-NAME", "Synthetic stack", "SYNTH-TOKEN", "SYNTH-COOKIE", "SYNTH-FRAGMENT", "SYNTH-ICE-TOKEN"]) {
         expect(ordinary).not.toContain(marker);
         expect(detailed).not.toContain(marker);
       }
@@ -198,6 +202,13 @@ describe("Browser diagnostics", () => {
         expect(detailed).toContain(marker);
       }
       expect(records.find(record => record.event === "ice-candidate-error")).toMatchObject({ details: { role: "receive", errorCode: 701, url: "turn:?transport=tcp" } });
+      for (const report of [ordinary, detailed]) {
+        const causes = JSON.parse(report).events.filter((record: { event: string }) => record.event === "ice-candidate-error");
+        expect(causes.map((record: { details: object }) => record.details)).toEqual([
+          expect.objectContaining({ errorCode: 701, errorText: "STUN host lookup received error. errno=-2 c2.android.avc.encoder [redacted credential]" }),
+          expect.objectContaining({ errorCode: 701, errorText: "" }),
+        ]);
+      }
       expect(detailed).toContain("turn://fixture-service.invalid:3478?transport=tcp");
       if (!probes) expect(records.filter(record => record.scope === "window").map(({ details }) => details)).toEqual([
         { error: { name: "Error" } },
