@@ -14,6 +14,12 @@ export interface BrowserPooledSender {
   changeCodec(apply: () => Promise<SenderCodecOutcome>, family: SenderVideoCodec): Promise<SenderCodecOutcome>;
   updateProfile(profile: VideoSenderProfile): Promise<void>;
   carrierScale(): number | undefined;
+  /**
+   * The latest report of the producer that supplies this member's picture now, with that producer's identity.
+   * undefined while the sender encodes for itself, and null where no one producer settled on this member does:
+   * the carrier's own report says nothing of the picture.
+   */
+  encoderReport(): { report: RTCStatsReport; producer: object } | null | undefined;
   setPaused(paused: boolean): void;
   metrics(transport: ConnectionMetrics): ConnectionMetrics;
   /**
@@ -80,6 +86,11 @@ export class BrowserEncodingPool {
         if (!member.carrier) return;
         const width = member.sender.track?.getSettings().width ?? member.profile.resolution.width;
         return Math.max(1, width / BROWSER_CARRIER_SIZE);
+      },
+      encoderReport: () => {
+        if (member.disposed || (!member.current && !member.carrier)) return;
+        const group = this.supplier(member);
+        return group ? { report: group.report, producer: group } : null;
       },
       changeCodec: (apply, family) => this.changeCodec(member, apply, family),
       updateProfile: next => this.updateProfile(member, next),
@@ -525,16 +536,21 @@ export class BrowserEncodingPool {
     return projectEncodingMetrics(transport, encoder, measured ? sample : undefined, measured ? previous : undefined, qualityEligible);
   }
 
+  /** The one producer that supplies this member's picture now: settled on it, reporting, unpaused and unmixed. */
+  private supplier(member: Member): (Group & { report: RTCStatsReport }) | undefined {
+    const group = member.current;
+    return group?.report && group.output && !group.failed && !group.updating && !member.pending && !member.mixed && !member.paused
+      && !member.replacement && member.connection.connectionState === "connected" && this.compatible(member, group) ? group as Group & { report: RTCStatsReport } : undefined;
+  }
+
   /**
    * The window between the two readings of its producer this member last answered from: rate reduced the picture
    * through all of it, at a budget the member's own allocation held under its ceiling at both ends.
    */
   private limited(member: Member): LimitedWindow | null | undefined {
-    const group = member.current;
-    if (member.disposed || (!group && !member.carrier)) { member.limitation = undefined; return; }
-    const budget = member.budget;
-    if (!group?.report || !group.output || group.failed || group.updating || member.pending || member.mixed || member.paused || member.replacement
-      || member.connection.connectionState !== "connected" || !this.compatible(member, group) || budget === undefined) {
+    if (member.disposed || (!member.current && !member.carrier)) { member.limitation = undefined; return; }
+    const group = this.supplier(member), budget = member.budget;
+    if (!group || budget === undefined) {
       member.limitation = undefined;
       return null;
     }

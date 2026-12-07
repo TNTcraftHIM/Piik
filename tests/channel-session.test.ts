@@ -9133,7 +9133,7 @@ function channelEncodingFixture() {
     const member: Member = { pool: this, source, sender, encoded, configure, requestKey, fatal, carrier: true,
       handle: { changeCodec: apply => apply(), updateProfile: vi.fn(async () => {}),
         carrierScale: () => member.carrier ? Math.max(1, (sender.track?.getSettings().width ?? profile.resolution.width) / 16) : undefined,
-        setPaused: vi.fn(), metrics: (value => value), limited: () => undefined, dispose: vi.fn(),
+        encoderReport: () => undefined, setPaused: vi.fn(), metrics: (value => value), limited: () => undefined, dispose: vi.fn(),
       } as BrowserPooledSender };
     members.push(member);
     return member.handle;
