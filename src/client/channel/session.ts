@@ -13,7 +13,7 @@ import { ByteDelivery } from "./byte-delivery";
 import { readWatchBytes, sameWatchByteSource } from "./watch-bytes";
 import { directWatchFormat } from "../../shared/watch-format";
 import { z } from "zod";
-import { WatchPlayer } from "./watch-playback";
+import { WatchPlayer, type WatchClockIntent } from "./watch-playback";
 import { canFollowInRoom, SourceFollowing } from "./source-following";
 import { Stage, captureSource, releasePreparedWatch, type BrowserPublication, type SourceSelection, type ScreenShare } from "./stage";
 import { HTMLVideoMedia, AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, needsPeerWatchProbe, probeWatchHls, waitForWatchMedia, type WatchMedia } from "./watch-media";
@@ -2885,18 +2885,18 @@ export class ChannelSession {
     this.write({ type: "report_watch_viewing", roomId: player.roomId, id, mode: player.mode, state });
     this.lastWatchViewing.set(player, state);
   }
-  private async joinWatchAndSyncClock(id: string, player: WatchPlayer, mode: WatchMode): Promise<void> {
+  private async joinWatchAndSyncClock(id: string, player: WatchPlayer, mode: WatchMode, clockIntent: WatchClockIntent = "join"): Promise<void> {
     player.mode = mode;
     this.following.unleave(id);
     const start = performance.now();
     await this.request({ type: "join_watch", roomId: player.roomId, id, mode }, event => {
-      if (!player.signal.aborted && event.type === "watch_ready") player.calibrate(event.serverTime, start);
+      if (!player.signal.aborted && event.type === "watch_ready") player.calibrate(event.serverTime, start, performance.now(), clockIntent);
     }, player.roomId, { signal: player.signal });
     player.signal.throwIfAborted();
     this.lastWatchViewing.set(player, null);
     this.reportWatchViewing(id, player);
   }
-  resumeWatches = async (): Promise<void> => {
+  resumeWatches = async (clockIntent: WatchClockIntent = "join"): Promise<void> => {
     if (this.view.connection !== "connected") return;
     await Promise.all([...this.watchPlayers()].map(async ([id, player]) => {
       // Once the candidate requests its mode, it owns the subscription until commit or cancellation.
@@ -2904,7 +2904,7 @@ export class ChannelSession {
         || this.stages.get(player.roomId)?.hasJoiningCandidate(id)
         || this.following.waitingFor(id)?.browser && this.pendingActions.has(`watch-video:${id}`)) return;
       try {
-        await this.joinWatchAndSyncClock(id, player, player.mode);
+        await this.joinWatchAndSyncClock(id, player, player.mode, clockIntent);
         if (player.owner && this.watchPlayer(id) === player) await this.reconcileWatchBytes(id, player);
         if (player.owner && this.watchPlayer(id) === player) await player.publish(true);
       }

@@ -94,7 +94,7 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
       if (active.current && !restore.current) active.current.start();
       else resumePage();
     };
-    const returned = () => { if (document.visibilityState === "visible") { void active.current?.resumeWatches(); } };
+    const returned = () => { if (document.visibilityState === "visible") { void active.current?.resumeWatches("refresh"); } };
     const refresh = (event: StorageEvent) => active.current?.refreshReadMarkers(event);
     window.addEventListener("hashchange", accept);
     window.addEventListener("pagehide", close);

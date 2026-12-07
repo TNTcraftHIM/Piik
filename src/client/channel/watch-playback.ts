@@ -12,6 +12,7 @@ const DRIFT_TOLERANCE_SECONDS = 0.35;
 const PLAYING_DRIFT_TOLERANCE_SECONDS = 1;
 const FORCED_SEEK_TOLERANCE_SECONDS = 0.12;
 const retiredSource = Symbol("selected source retired");
+export type WatchClockIntent = "join" | "refresh";
 
 export function watchPosition(playback: Omit<WatchPlayback, "timeline">, now: number): number {
   return playback.position + (playback.paused ? 0 : Math.max(0, now - playback.anchorTime) / 1000 * playback.rate);
@@ -253,13 +254,15 @@ export class WatchPlayer {
     const target = state.live ? watchSeekPosition(position, state.live.seekable) : Math.min(position, state.duration ?? Infinity);
     await this.media.patch({ position: target, rate: playback.rate, paused: playback.paused });
   }
-  calibrate(serverTime: number, start: number, end = performance.now()): void {
+  calibrate(serverTime: number, start: number, end = performance.now(), intent: WatchClockIntent = "join"): void {
     const offset = serverTime - (start + end) / 2, span = end - start;
     // Prefer the shorter round trip while the offset intervals overlap.
     const agrees = this.offset !== null && Math.abs(offset - this.offset) <= (span + this.offsetSpan) / 2;
     if (!agrees || span <= this.offsetSpan) { this.offset = offset; this.offsetSpan = span; }
-    this.alignedPlayback = null;
-    void this.align(true);
+    // Returning to an active page refreshes its clock without requesting a new seek.
+    const realign = intent === "join" || !agrees;
+    if (realign) this.alignedPlayback = null;
+    void this.align(realign);
   }
   async sample(): Promise<WatchPlayback> {
     if (this.offset === null) throw new Error("watch_clock_unavailable");
