@@ -112,6 +112,7 @@ pub(super) fn run(
     loop {
         let work = {
             let mut state = shared.state.lock().unwrap();
+            state.limitation = policy.limitation();
             loop {
                 if state.stop {
                     break Work::Stop;
@@ -175,9 +176,7 @@ pub(super) fn run(
         }
         if !repeated {
             if let Some(fps) = admission_rate.observe(frame.qpc) {
-                let dropped = dropper.should_drop_at_rate(current.bitrate as f32 / 1000.0, fps) && !force;
-                shared.state.lock().unwrap().rate_window.observe(current.bitrate, dropped, clock.now()?);
-                if dropped {
+                if dropper.should_drop_at_rate(current.bitrate as f32 / 1000.0, fps) && !force {
                     policy.report_drop();
                     continue;
                 }
@@ -268,21 +267,21 @@ mod tests {
     use windows::Win32::Graphics::Dxgi::Common::*;
 
     #[test]
-    fn software_h264_output_exercises_rate_dropper() -> Result<()> {
+    fn software_h264_output_over_its_target_reads_as_held_for_bandwidth() -> Result<()> {
         let _runtime = Runtime::new()?;
         let (width, height) = (640, 360);
         let settings = Settings {
             width, height, fps: 30, bitrate: 1_000_000,
-            degradation_preference: super::super::DegradationPreference::Balanced,
+            degradation_preference: DegradationPreference::Balanced,
         };
         let mut encoder = Encoder::new(VideoCodec::H264, settings)?;
         let mut dropper = FrameDropper::new();
         dropper.set_rates(1000.0, 30.0);
         let mut pixels = vec![128; width as usize * height as usize * 3 / 2];
         let mut rng = 1u32;
-        let mut fact = super::super::output::RateWindow::default();
+        let mut policy = QualityPolicy::new(VideoCodec::H264, settings.degradation_preference, 0);
         // Pressure varies with the MFT's rate-control reaction. Feed known actual output
-        // through the unchanged production dropper at each candidate input.
+        // through the unchanged production dropper and policy at each candidate input.
         for i in 0..120i64 {
             for pixel in &mut pixels {
                 rng ^= rng << 13;
@@ -290,15 +289,16 @@ mod tests {
                 rng ^= rng << 5;
                 *pixel = rng as u8;
             }
-            let dropped = dropper.should_drop_at_rate(1000.0, 30.0) && i != 0;
-            fact.observe(settings.bitrate, dropped, i);
-            if !dropped {
-                if let Some(unit) = encoder.encode(&pixels, width as usize, i * 333_333, 333_333, i == 0)? {
-                    dropper.fill(unit.bytes.len(), !unit.keyframe);
-                }
+            policy.tick(i as u64 * 33, Input { pixels: width * height, fps: 30 });
+            if dropper.should_drop_at_rate(1000.0, 30.0) && i != 0 {
+                policy.report_drop();
+            } else if let Some(unit) = encoder.encode(&pixels, width as usize, i * 333_333, 333_333, i == 0)? {
+                policy.report_encoded(unit.qp, i as u64 * 33_000);
+                dropper.fill(unit.bytes.len(), !unit.keyframe);
             }
         }
-        assert!(fact.dropped > 0, "actual encoder did not produce rate pressure: {fact:?}");
+        let held = policy.limitation();
+        assert!(held.bandwidth > 0, "actual encoder did not produce rate pressure: {held:?}");
         Ok(())
     }
 
@@ -441,7 +441,7 @@ mod tests {
                     height: 360,
                     fps: 60,
                     bitrate: 1_000,
-                    degradation_preference: super::super::DegradationPreference::Balanced,
+                    degradation_preference: DegradationPreference::Balanced,
                 },
                 VideoCodec::Vp8,
                 EncodingExecution::Software,

@@ -34,7 +34,7 @@ pub(super) enum Command {
 pub(super) enum Reply {
     NeedFrame {
         after: Option<i64>,
-        rate: super::output::RateWindow,
+        limitation: super::adaptation::LimitationDurations,
     },
     Au {
         qpc: i64,
@@ -178,8 +178,8 @@ async fn serve(
                     _ => bail!("duplicate encoding Start"),
                 },
                 Some(after) = frames.recv() => {
-                    let rate = std::mem::take(&mut encoding.shared.state.lock().unwrap().rate_window);
-                    write_json(stdout, &Reply::NeedFrame { after, rate }).await?;
+                    let limitation = encoding.shared.state.lock().unwrap().limitation;
+                    write_json(stdout, &Reply::NeedFrame { after, limitation }).await?;
                     stdout.flush().await?;
                 },
                 frame = encoding.recv(), if read => match frame {
@@ -227,12 +227,13 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn rate_drop_crosses_worker_ipc_without_access_unit() -> Result<()> {
+    async fn limitation_record_crosses_worker_ipc_without_access_unit() -> Result<()> {
         let (requests, frames) = mpsc::channel(1);
         let clock = CaptureClock::new()?;
         let at = clock.now()?;
+        let record = super::super::adaptation::LimitationDurations { none: 40, bandwidth: 900, cpu: 0 };
         let (encoding, ended) = output::Encoding::spawn(requests.clone(), move |worker| {
-            worker.state.lock().unwrap().rate_window.observe(1_000_000, true, at);
+            worker.state.lock().unwrap().limitation = record;
             requests.blocking_send(Some(at))?;
             let mut state = worker.state.lock().unwrap();
             while !state.stop { state = worker.changed.wait(state).unwrap(); }
@@ -243,10 +244,8 @@ mod tests {
         let run = serve(&mut receiver, &mut writer, frames, encoding, ended, clock);
         let read = async {
             let reply: Reply = read_json(&mut wire).await?;
-            let Reply::NeedFrame { after, rate } = reply else { anyhow::bail!("expected frame request without AU"); };
-            assert_eq!(after, Some(at));
-            assert_eq!((rate.target_bps, rate.fresh, rate.dropped, rate.last_observed_qpc),
-                (1_000_000, 1, 1, Some(at)));
+            let Reply::NeedFrame { after, limitation } = reply else { anyhow::bail!("expected frame request without AU"); };
+            assert_eq!((after, limitation), (Some(at), record));
             commands.send(Command::Stop).await?;
             Ok::<_, anyhow::Error>(())
         };

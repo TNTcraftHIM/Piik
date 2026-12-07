@@ -21,6 +21,23 @@ is a semantic port at WebRTC commit
   processing-usage window, 42/85 thresholds and overuse/recovery hysteresis.
   The Rust port selects SendProcessingUsage1, without field-trial estimator2.
 
+The quality limitation reason and its accumulated durations are a semantic port
+at WebRTC commit
+[`8991c9a3c51f4dff78f3d5dfb1946e2c22691a01`](https://webrtc.googlesource.com/src/+/8991c9a3c51f4dff78f3d5dfb1946e2c22691a01/),
+whose rule counts dropped frames where the commit above does not:
+
+- `video/send_statistics_proxy.cc` (`UpdateAdaptationStats`, `OnFrameDropped`)
+  owns the reason: bandwidth while a quality adaptation is in force or a fifth
+  of a second's frames are dropped by the encoder or the rate limiter, else
+  processing while a processing adaptation is in force, else none.
+- `rtc_base/rate_tracker.cc` owns the second of 100 ms buckets, and
+  `video/quality_limitation_reason_tracker.cc` the time under each reason.
+
+That port is for one stream. It omits layers the allocator holds back and an
+encoder's internal scaler, finds the reason at the worker's tick where upstream
+finds it at each frame, and counts whole buckets where upstream weighs the
+oldest.
+
 Each Windows/Android encoding worker owns one policy, its applied size/cadence
 and real encoder feedback. Synchronous Windows software H264/VP8 workers also
 measure admitted encode work through successful completion, before output waits;

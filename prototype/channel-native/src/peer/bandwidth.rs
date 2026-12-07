@@ -12,35 +12,42 @@ pub(super) struct LimitedReadings(
     #[cfg(all(windows, feature = "capture"))] BTreeMap<(Uuid, Uuid), EncoderReading>,
 );
 
+/// One reading of a copy this runtime encodes: its encoder's record, and whether its grant was
+/// under the copy's ceiling.
 #[cfg(all(windows, feature = "capture"))]
 struct EncoderReading {
     video: crate::media::video::Video,
-    target: u32,
-    fresh: u64,
-    dropped: u64,
-    from: u64,
-    start: Instant,
-    comparable: bool,
+    durations: crate::capture::LimitationDurations,
+    held: Option<bool>,
+    at: u64,
 }
 
 #[cfg(all(windows, feature = "capture"))]
 impl EncoderReading {
-    fn advance(&mut self, previous: &Self, missed: bool) -> Option<Window> {
-        if missed || (self.video.same(&previous.video) && self.start == previous.start
-            && self.target == previous.target && self.fresh <= previous.fresh) {
-            self.comparable = false;
-            return None;
-        }
-        self.window_from(previous)
-    }
-
+    /// The window between two readings, by the rule a Browser's sender is read with: limited
+    /// where the encoder was held for bandwidth through the whole of it and the grant was
+    /// under the ceiling at both ends, clear where bandwidth held none of it or the grant was
+    /// at the ceiling, and none where the reasons mixed, no time was counted or the record
+    /// is another encoder's.
     fn window_from(&self, previous: &Self) -> Option<Window> {
-        if !previous.comparable || !self.video.same(&previous.video) || self.target != previous.target
-            || self.fresh <= previous.fresh || self.dropped < previous.dropped
-            || self.from <= previous.from || self.start != previous.start {
+        let (now, before) = (self.durations, previous.durations);
+        if !self.video.same(&previous.video) || self.at <= previous.at {
             return None;
         }
-        Some(Window { from: previous.from, to: self.from, limited: self.dropped > previous.dropped })
+        let none = now.none.checked_sub(before.none)?;
+        let bandwidth = now.bandwidth.checked_sub(before.bandwidth)?;
+        let cpu = now.cpu.checked_sub(before.cpu)?;
+        let limited = if bandwidth == 0 {
+            if (none > 0) == (cpu > 0) {
+                return None;
+            }
+            false
+        } else if none > 0 || cpu > 0 || self.held != previous.held {
+            return None;
+        } else {
+            self.held?
+        };
+        Some(Window { from: previous.at, to: self.at, limited })
     }
 }
 
@@ -104,31 +111,10 @@ pub(super) struct BandwidthPlan {
     /// Selected original supply under a measured estimate: whether the estimate alone,
     /// before the floor keeps a representation, carries less than the supply's full rate.
     pub(super) limited: HashMap<Uuid, bool>,
+    /// A copy this runtime encodes, with a measured grant and a ceiling: whether the grant is under it.
     #[cfg(all(windows, feature = "capture"))]
-    network_targets: HashMap<Uuid, EncoderGrant>,
+    under_ceiling: HashMap<Uuid, bool>,
 }
-#[cfg(all(windows, feature = "capture"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EncoderGrant {
-    UnderCeiling(u32),
-    AtCeiling,
-}
-
-#[cfg(all(windows, feature = "capture"))]
-impl EncoderGrant {
-    fn measured(grant: u32, ceiling: Option<u32>) -> Option<Self> {
-        let ceiling = ceiling?;
-        if grant == 0 || ceiling == 0 {
-            return None;
-        }
-        Some(if grant < ceiling { Self::UnderCeiling(grant) } else { Self::AtCeiling })
-    }
-
-    fn clear(self, missed: bool) -> bool {
-        self == Self::AtCeiling && !missed
-    }
-}
-
 impl BandwidthPlan {
     /// An optional flow that does not fit ends its trial or waits to start one.
     fn decline(&mut self, request: &Request) {
@@ -371,48 +357,30 @@ impl Driver {
         let missed = tokio::time::Instant::now() >= next_due;
         let mut windows = self.limited_readings.report_window(now, copies, missed);
         #[cfg(all(windows, feature = "capture"))]
-        self.encoder_windows(now, &plans, missed, &mut windows);
+        self.encoder_windows(now, &plans, &mut windows);
         for command in self.limited_copies.observe(&windows) {
             self.send(command).await;
         }
     }
 
+    /// The producer accumulates its record, so a late reading still covers the time before it.
     #[cfg(all(windows, feature = "capture"))]
-    fn encoder_windows(&mut self, now: u64, plans: &HashMap<Uuid, BandwidthPlan>, missed: bool,
+    fn encoder_windows(&mut self, now: u64, plans: &HashMap<Uuid, BandwidthPlan>,
         windows: &mut BTreeMap<(Uuid, Uuid), Option<Window>>) {
-        #[cfg(all(windows, feature = "capture"))]
-        {
-            let mut next = BTreeMap::new();
-            for (&(pair_id, flow_id), window) in windows {
-                let pair = &self.pairs[&pair_id];
-                let target = match plans[&pair_id].network_targets.get(&flow_id).copied() {
-                    Some(EncoderGrant::UnderCeiling(target)) => target,
-                    Some(grant) if grant.clear(missed) => {
-                        if window.is_none() {
-                            *window = Some(Window { from: now, to: now, limited: false });
-                        }
-                        continue;
-                    }
-                    _ => continue,
-                };
-                let Some((video, snapshot)) = pair.outputs
-                    .get(&(flow_id, MediaKind::Video))
-                    .and_then(|output| output.video_input())
-                    .and_then(|input| input.upgrade())
-                    .and_then(|input| input.current_rate_drop()) else { continue; };
-                if snapshot.target_bps != target { continue; }
-                let from = snapshot.observed.saturating_duration_since(self.started).as_millis() as u64;
-                let mut reading = EncoderReading {
-                    video, target, fresh: snapshot.fresh, dropped: snapshot.dropped,
-                    from, start: snapshot.started, comparable: !missed,
-                };
-                if let Some(previous) = self.limited_readings.1.get(&(pair_id, flow_id)) {
-                    *window = reading.advance(previous, missed);
-                }
-                next.insert((pair_id, flow_id), reading);
-            }
-            self.limited_readings.1 = next;
+        let mut next = BTreeMap::new();
+        for (&(pair_id, flow_id), window) in windows {
+            let Some((video, durations)) = self.pairs[&pair_id].outputs
+                .get(&(flow_id, MediaKind::Video))
+                .and_then(|output| output.video_input())
+                .and_then(|input| input.upgrade())
+                .and_then(|input| input.current_limitation()) else { continue; };
+            let held = plans[&pair_id].under_ceiling.get(&flow_id).copied();
+            let reading = EncoderReading { video, durations, held, at: now };
+            *window = self.limited_readings.1.get(&(pair_id, flow_id))
+                .and_then(|previous| reading.window_from(previous));
+            next.insert((pair_id, flow_id), reading);
         }
+        self.limited_readings.1 = next;
     }
 
     fn configured_bitrate(&self, source: &Source, preserve_layers: bool) -> Option<u32> {
@@ -699,10 +667,8 @@ fn allocate(estimate: transport::Estimate, requests: &[Request]) -> BandwidthPla
             continue;
         };
         #[cfg(all(windows, feature = "capture"))]
-        if !video.supplied {
-            if let Some(grant) = EncoderGrant::measured(allocation.encoder_bps, video.ceiling_bps) {
-                plan.network_targets.insert(request.id, grant);
-            }
+        if let Some(ceiling) = video.ceiling_bps.filter(|ceiling| !video.supplied && *ceiling > 0 && allocation.encoder_bps > 0) {
+            plan.under_ceiling.insert(request.id, allocation.encoder_bps < ceiling);
         }
         if let Some(full) = video.full_bps.filter(|bps| video.supplied && *bps > 0) {
             plan.limited.insert(request.id, allocation.encoder_bps < full);
@@ -1272,28 +1238,34 @@ mod tests {
 
     #[cfg(all(windows, feature = "capture"))]
     #[test]
-    fn encoder_window_requires_new_input_on_same_output_and_target() {
+    fn encoder_window_follows_what_held_the_whole_of_it_and_the_grant_at_both_ends() {
+        use crate::capture::LimitationDurations;
         let epoch = Instant::now();
         let video = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
-        let make = |target, fresh, dropped, from| EncoderReading { video: video.clone(), target, fresh, dropped, from, start: epoch, comparable: true };
-        let initial = make(1_000_000, 4, 2, 1);
-        assert!(make(1_000_000, 4, 2, 2).window_from(&initial).is_none());
-        let delayed = EncoderReading { video: initial.video.clone(), from: 3, ..initial };
-        assert!(make(1_000_000, 5, 3, 2).window_from(&delayed).is_none());
-        assert!(make(2_000_000, 5, 3, 2).window_from(&initial).is_none());
-        assert!(make(1_000_000, 5, 3, 2).window_from(&initial).unwrap().limited);
-        assert!(!make(1_000_000, 5, 2, 2).window_from(&initial).unwrap().limited);
-        assert_eq!(EncoderGrant::measured(0, Some(1_000_000)), None);
-        assert!(EncoderGrant::measured(1_000_000, Some(1_000_000)).unwrap().clear(false));
-        assert!(!EncoderGrant::measured(1_000_000, Some(6_000_000)).unwrap().clear(false));
-        let mut idle = make(1_000_000, 4, 2, 1);
-        assert!(idle.advance(&initial, false).is_none());
-        let mut idle_again = make(1_000_000, 4, 2, 1);
-        assert!(idle_again.advance(&idle, false).is_none());
-        let mut fresh = make(1_000_000, 5, 3, 4);
-        assert!(fresh.advance(&idle_again, false).is_none());
-        let next = make(1_000_000, 6, 4, 5).advance(&fresh, false).unwrap();
-        assert_eq!((next.from, next.to, next.limited), (4, 5, true));
+        let other = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
+        let read = |video: &Video, none, bandwidth, cpu, held, at| EncoderReading {
+            video: video.clone(), durations: LimitationDurations { none, bandwidth, cpu }, held, at,
+        };
+        let first = read(&video, 1_000, 500, 0, Some(true), 2_000);
+        let window = |next: EncoderReading| next.window_from(&first).map(|window| (window.from, window.to, window.limited));
+        // Bandwidth through the whole window under the ceiling is limited; at the ceiling it is the sharer's setting.
+        assert_eq!(window(read(&video, 1_000, 2_500, 0, Some(true), 4_000)), Some((2_000, 4_000, true)));
+        let at_ceiling = read(&video, 1_000, 500, 0, Some(false), 2_000);
+        assert!(!read(&video, 1_000, 2_500, 0, Some(false), 4_000).window_from(&at_ceiling).unwrap().limited);
+        // A late reading covers the longer time its producer counted.
+        assert_eq!(window(read(&video, 1_000, 8_500, 0, Some(true), 10_000)), Some((2_000, 10_000, true)));
+        // No bandwidth in the window is clear, whatever the grant, also where the encoder's own load held it.
+        assert_eq!(window(read(&video, 3_000, 500, 0, None, 4_000)), Some((2_000, 4_000, false)));
+        assert_eq!(window(read(&video, 1_000, 500, 2_000, Some(true), 4_000)), Some((2_000, 4_000, false)));
+        // Mixed reasons, a grant that crossed the ceiling or is not measured, and no counted time tell nothing.
+        assert_eq!(window(read(&video, 1_100, 2_400, 0, Some(true), 4_000)), None);
+        assert_eq!(window(read(&video, 2_000, 500, 1_000, Some(true), 4_000)), None);
+        assert_eq!(window(read(&video, 1_000, 2_500, 0, Some(false), 4_000)), None);
+        assert_eq!(window(read(&video, 1_000, 2_500, 0, None, 4_000)), None);
+        assert_eq!(window(read(&video, 1_000, 500, 0, Some(true), 4_000)), None);
+        // Another encoder's record, or one that began again, is not subtracted from this one.
+        assert_eq!(window(read(&other, 1_000, 2_500, 0, Some(true), 4_000)), None);
+        assert_eq!(window(read(&video, 0, 600, 0, Some(true), 4_000)), None);
     }
 
     #[tokio::test]

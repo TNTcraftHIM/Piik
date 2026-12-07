@@ -22,28 +22,6 @@ impl std::fmt::Display for EncodingStopped {
 }
 impl std::error::Error for EncodingStopped {}
 
-#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub(super) struct RateWindow {
-    pub target_bps: u32,
-    pub fresh: u64,
-    pub dropped: u64,
-    pub first_observed_qpc: Option<i64>,
-    pub last_observed_qpc: Option<i64>,
-}
-
-impl RateWindow {
-    pub fn observe(&mut self, target_bps: u32, dropped: bool, observed_qpc: i64) {
-        if self.target_bps != target_bps {
-            *self = Self { target_bps, ..Self::default() };
-        }
-        self.fresh += 1;
-        self.dropped += u64::from(dropped);
-        self.first_observed_qpc.get_or_insert(observed_qpc);
-        self.last_observed_qpc = Some(observed_qpc);
-    }
-
-}
-
 #[derive(Default)]
 pub(super) struct State {
     pub stop: bool,
@@ -53,7 +31,8 @@ pub(super) struct State {
     pub latest: Option<RawFrame>,
     pub event: Option<windows::core::Result<u32>>,
     pub force_keyframe: bool,
-    pub rate_window: RateWindow,
+    /// The encoder loop's record, as of its last turn.
+    pub limitation: super::adaptation::LimitationDurations,
     pub bitrate: Option<u32>,
     raw_requested: bool,
     output: VecDeque<EncodedFrame>,

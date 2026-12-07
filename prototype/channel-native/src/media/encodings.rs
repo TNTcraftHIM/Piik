@@ -253,7 +253,7 @@ impl Encodings {
     ) -> Entry {
         let control = encoding.control();
         #[cfg(windows)]
-        video.attach_rate_reader(control.rate_reader());
+        video.attach_limitation_reader(control.limitation_reader());
         self.pumps.push(pump(
             encoding,
             video.clone(),
@@ -510,7 +510,6 @@ fn pump(
 ) -> Pump {
     Box::pin(async move {
         let control = encoding.control();
-
         let mut sps = H264Sps::default();
         let result = async {
             while !control.is_stopped() {
