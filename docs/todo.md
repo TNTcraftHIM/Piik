@@ -28,13 +28,14 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Active work
 
-- [ ] **Complete linked capacity ownership.** Share Auto's startup copies and
-  additional-copy check across the linked participant, while retaining each
-  sender's own RTC evidence. For manual limits, count an explicitly linked
-  recipient once across its physical endpoints and wake refused work when that
-  recipient links again. A saved local decrease must withdraw the App's own
-  outputs before a blocked signaling write and must not be undone by an older
-  Domain snapshot. Keep actual flow identities and room authority unchanged.
+- [ ] **Complete linked Auto admission.** Share startup copies and the single
+  additional-copy check across the linked participant. Let the assigned sender
+  use a linked member's current uplink reference when it has none, with the
+  requested copy's cost supplied by its actual sender. A measured refusal must
+  not be bypassed through another member. Verify the asymmetric case where two
+  Browser outputs are already playing before a Native-only viewer joins,
+  alongside the existing case with an active output on each runtime. Keep
+  physical flow identities, RTC adaptation and room authority unchanged.
 
 - [ ] **Android self-preview loses its video track.** A beta.108 report on a
   Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
@@ -48,6 +49,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   for [#578](https://github.com/TNTcraftHIM/Piik/issues/578), where input becomes
   unavailable while media continues. Identify the original close trigger and
   verify that a fresh control request remains available on the reporting setup.
+- [ ] **Linux VA encoding colour corruption (#580).** Compare the reported
+  Intel Arc low-resolution system-memory NV12 upload with packed-RGB input
+  converted to VA memory on the same device. Verify image geometry and format
+  negotiation before changing the maintenance pipeline or its 3.0 counterpart;
+  inserting a converter after the affected NV12 upload may preserve the fault.
 - [ ] **Desktop sharing recaptures room voice.** A version-unknown report says
   viewers hear their own voice through a full-desktop share, while the host
   does not; a single-window share avoids it and excluding Piik does not help.
