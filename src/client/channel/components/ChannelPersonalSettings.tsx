@@ -10,7 +10,8 @@ import type { RoomLayout } from "../../lib/room-preferences";
 import type { ChannelController } from "../types";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import { ChannelSettingsDialog, ChannelSettingsError, ChannelSettingsTabs } from "./ChannelSettingsDialog";
-import { ChannelSoundSettingsForm } from "./ChannelSoundSettings";
+import { ChannelFeedbackSounds } from "./ChannelFeedbackSounds";
+import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
 import { ChannelVoiceSettingsForm } from "./ChannelVoiceSettings";
 import { ChannelForwardingSettingsForm } from "./ChannelForwardingSettings";
 import "./channel-personal-settings.css";
@@ -82,7 +83,8 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
         </div>
         <div role="tabpanel" id={`${id}-audio`} aria-labelledby={`${id}-audio-tab`} hidden={section !== "audio"}>
           {visited.has("audio") && <div className="c3-audio-settings">
-            <ChannelSoundSettingsForm channel={channel} />
+            <section className="lr-audio-settings" aria-label={t("voice.output.device")}><PlaybackDeviceSelect /></section>
+            <ChannelFeedbackSounds channel={channel} />
             <div ref={microphone} className="c3-audio-settings c3-personal-voice">
               <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} run={run} />
               <ChannelSettingsError error={error} />
