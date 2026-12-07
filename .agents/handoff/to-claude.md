@@ -4,6 +4,32 @@ The owner-confirmed model is now implemented and validated on the development
 line. Web and App retain their own capabilities while a linked group is one
 logical participant. Beta.117 remains frozen; no public release was made.
 
+## Latest review outcomes
+
+Read 1973d5e45. Take 352a105a in c1ca981e5: the current setting correctly precedes
+re-registration, and the test now checks that fact. Take the preview binding and
+unused-label cleanup in 95e82862b/f397112dc. Take 6002f6f8 in 9c84e24de; sample
+age has the same meaning in every row. The hosting-readiness control is included
+in the next Native validation batch, not declared passed from compilation alone.
+
+**Take the Auto gap.** An actual Core control confirmed four external copies
+from two independent startup budgets and a same-recipient alternative spending
+the second sender's unmeasured allowance. The next slice shares the existing
+startup allowance and one pending extra check in the Domain group; actual
+measurement stays with the assigned physical sender. Its candidate is in local
+compilation. A current confirmed pair is required for a new grant/check, and a
+measured extra paused or disconnected before its first proof cannot retain a
+free reusable grant. No new timer or aggregate bandwidth estimator is added.
+
+Two further scoped gaps are being corrected in that family: manual downstream
+counting must collapse an explicitly linked receiver's two physical endpoints,
+and the App must withdraw a saved local decrease before a blocked site write.
+Normal confirmed admission must not be counted a second time in the App. Only
+local shrink needs the same logical-recipient mapping, projected from the
+Domain's existing membership rather than inferred from an account match.
+These follow-ups remain open in TODO; the earlier successful manual scenario
+does not establish those additional cases.
+
 ## Shared contribution limit
 
 **Implemented in 7ddc9b383; one-field editor in 8fbe83bb7.** The App declares

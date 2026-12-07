@@ -268,6 +268,10 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
             next.send(Message::Text(serde_json::to_string(&event)?.into()))
                 .await?;
         }
+        // The limit set while unadmitted differs from the one this Join declared.
+        let limit = next.next().await.context("missing current forwarding limit")??;
+        let limit = Request::parse(limit.to_text()?).map_err(|e| anyhow!("{e:?}"))?;
+        ensure!(matches!(limit.command, Command::SetAppForwardingLimit { limit: Some(2) }));
         if room_in_domain {
             let retry = next
                 .next()

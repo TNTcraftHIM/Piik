@@ -47,7 +47,8 @@ class GuideAttachments extends ChannelAttachments {
 
 const pending = new Set<string>();
 const roomBackupAvailable = async () => false;
-const appSessionId = "sample-ada-app-session";
+// A UUID, as the linked group's forwarding state names its App.
+export const appSessionId = "00000000-0000-4000-8000-00000000ada0";
 export const previewForwardingOff = { screen: "off", voice: "off", files: "off" } as const;
 const sources: NativeCaptureSources = { ...SOURCES, codecs: ["h264", "vp8"], softwareEncodingCodecs: ["h264", "vp8"], videoAdaptation: true,
   sources: SOURCES.sources.filter(source => source.kind === "display" || source.sourceId === "101" || source.sourceId === "102") };
@@ -190,6 +191,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     voice: [...Object.entries(voiceByRoom).map(([roomId, voice]) => ({ sessionId: "sample-ada-session", roomId, ...voice })),
       { sessionId: "sample-bo-session", roomId: "friday", muted: false, deafened: false }],
     subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [],
+    linkedForwarding: { appSessionId, limit: appRelayLimit, admitted: [], wake: {} },
   } satisfies z.input<typeof snapshotSchema>);
   const channel = {
     inspectRoomCopy: async (file: Blob) => {

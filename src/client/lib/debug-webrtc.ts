@@ -1,6 +1,6 @@
 import { currentCandidateGeneration, linearCandidateTuple } from "../webrtc/linear-ice-candidate";
 import type { NatTraversalPath } from "../../shared/nat-candidate";
-import { browserDebugProbes, debugError, debugEvent, debugSample, registerDebugCollector } from "./debug";
+import { debugError, debugEvent, debugSample, registerDebugCollector } from "./debug";
 
 const connections = new WeakMap<RTCPeerConnection, object>();
 // The path each connection last said it was on, so that the history records it when it changes.
@@ -76,10 +76,10 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
       connection.addEventListener(event, () => snapshot(event), { signal: lifetime.signal });
     }
     connection.addEventListener("icecandidateerror", (event) => {
-      // Endpoint fields follow export detail; probe mode alone adds the browser?s free-text explanation.
+      // The shared recorder sanitizes the cause; endpoint fields follow export detail.
       debugEvent("webrtc", "ice-candidate-error", { ...identity,
-        errorCode: event.errorCode, url: event.url, address: event.address, port: event.port,
-        ...(browserDebugProbes ? { errorText: event.errorText } : {}) });
+        errorCode: event.errorCode, errorText: event.errorText,
+        url: event.url, address: event.address, port: event.port });
     }, { signal: lifetime.signal });
   } catch (error) { debugError("webrtc", "collector-failed", error, { ...identity, collector: "connection-events" }); }
   snapshot("created");
