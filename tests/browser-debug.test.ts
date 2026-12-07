@@ -335,10 +335,80 @@ describe("Browser diagnostics", () => {
     const connection = transport.pc as unknown as Connection;
     expect(connection.getStats).toHaveBeenCalledTimes(1);
     transport.close();
-    await debug.exportBrowserDebug();
-    expect(connection.getStats).toHaveBeenCalledTimes(1);
+    const retired = JSON.parse(await debug.exportBrowserDebug());
+    expect(retired.events).toContainEqual(expect.objectContaining({ event: "retired-stats", details: expect.objectContaining({ lifecycle: "retired" }) }));
+    expect(connection.getStats).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
     release?.();
+  });
+
+  it.each([false, true])("a failed transport retains its final statistics under its original identity (stats rejected: %s)", async rejected => {
+    vi.useFakeTimers();
+    browser("");
+    let resolveStats!: (report: RTCStatsReport) => void;
+    let rejectStats!: (error: unknown) => void;
+    class Connection extends EventTarget {
+      connectionState = "failed";
+      iceConnectionState = "failed";
+      iceGatheringState = "complete";
+      signalingState = "stable";
+      getSenders = () => [];
+      getReceivers = () => [];
+      getStats = vi.fn(() => {
+        expect(this.connectionState).toBe("failed");
+        return new Promise<RTCStatsReport>((resolve, reject) => { resolveStats = resolve; rejectStats = reject; });
+      });
+      close() { this.connectionState = "closed"; this.iceConnectionState = "closed"; }
+    }
+    vi.stubGlobal("RTCPeerConnection", Connection);
+    const debug = await import("../src/client/lib/debug");
+    const { ChannelTransport } = await import("../src/client/channel/transport");
+    const transport = new ChannelTransport({ polite: true, iceServers: [],
+      identity: { sessionId: "page", pairId: "failed-pair", peerId: "remote" },
+      send: vi.fn(), receive: vi.fn(), connected: vi.fn(), roomData: vi.fn(), failed: vi.fn() });
+    const connection = transport.pc as unknown as Connection;
+    const outgoing = (transport as unknown as { sending: Map<string, { kind: string; senders: unknown[] }> }).sending;
+    outgoing.set("failed-flow", { kind: "screen", senders: [] });
+    expect(transport.close()).toBe(false);
+    expect(connection.connectionState).toBe("closed");
+    expect(outgoing.size).toBe(0);
+    expect(connection.getStats).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    const exporting = debug.exportBrowserDebug();
+    if (rejected) rejectStats(new DOMException("Final statistics unavailable", "InvalidStateError"));
+    else resolveStats(new Map<string, object>([
+      ["pair", { id: "pair", type: "candidate-pair", state: "failed", localCandidateId: "local", remoteCandidateId: "remote", requestsSent: 5, responsesReceived: 0 }],
+      ["local", { id: "local", type: "local-candidate", candidateType: "host", protocol: "udp", address: "192.0.2.7", port: 50000 }],
+      ["remote", { id: "remote", type: "remote-candidate", candidateType: "srflx", protocol: "udp", address: "203.0.113.7", port: 50001 }],
+      ["transport", { id: "transport", type: "transport", dtlsState: "new", iceState: "failed", selectedCandidatePairId: null }],
+    ]) as unknown as RTCStatsReport);
+    const report = JSON.parse(await exporting);
+    const event = report.events.find((event: { event: string }) => event.event === (rejected ? "collector-failed" : "retired-stats"));
+    expect(event).toMatchObject({ scope: "webrtc", details: {
+      pairId: "failed-pair", lifecycle: "retired", connectionState: "failed", iceConnectionState: "failed",
+      outgoing: [{ flowId: "failed-flow", trackIds: [] }],
+    } });
+    if (rejected) {
+      expect(event.details).toMatchObject({ collector: "getStats", statsState: "unavailable", error: { name: "InvalidStateError", message: "Final statistics unavailable" } });
+      expect(report.partial).toBe(true);
+      expect(report.collectorErrors).toContainEqual(expect.objectContaining({ collector: "getStats", pairId: "failed-pair", lifecycle: "retired" }));
+    } else {
+      expect(event.details.ice).toMatchObject({ pairs: { total: 1, failed: 1 }, selected: [] });
+      expect(event.details.stats).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: "candidate-pair", requestsSent: 5, responsesReceived: 0 }),
+        expect.objectContaining({ type: "local-candidate", candidateType: "host", addressFamily: "IPv4" }),
+        expect.objectContaining({ type: "remote-candidate", candidateType: "srflx", addressFamily: "IPv4" }),
+        expect.objectContaining({ type: "transport", dtlsState: "new", iceState: "failed" }),
+      ]));
+      expect(JSON.stringify(event)).not.toContain("192.0.2.7");
+      const detailed = JSON.parse(await debug.exportBrowserDebug({ includeNetworkAddresses: true }));
+      expect(JSON.stringify(detailed.events)).toContain("192.0.2.7");
+    }
+    const again = JSON.parse(await debug.exportBrowserDebug());
+    expect(again.state.filter((event: { event: string }) => event.event === "stats")).toEqual([]);
+    expect(again.events).toEqual(report.events);
+    expect(connection.getStats).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("records native video frame counters while retaining track facts when statistics are unavailable", async () => {
@@ -456,11 +526,14 @@ describe("Browser diagnostics", () => {
     releaseConnection(); // Browser close() need not dispatch a state-change event.
     releasePlayback();
     const retired = JSON.parse(await debug.exportBrowserDebug());
-    // Retired owners say nothing, and what the live ones said earlier never entered the history.
+    // Retirement keeps one final sample; it does not retain earlier live snapshots or keep polling.
     for (const said of [retired.state, retired.events]) {
       expect(said.filter((event: { event: string }) => event.event === "stats" || event.event === "snapshot")).toEqual([]);
     }
-    expect(connection.getStats).toHaveBeenCalledOnce();
+    expect(retired.events).toContainEqual(expect.objectContaining({ event: "retired-stats", details: expect.objectContaining({
+      role: "native-preview", lifecycle: "retired", stats: [expect.objectContaining({ framesDecoded: 8 })],
+    }) }));
+    expect(connection.getStats).toHaveBeenCalledTimes(2);
   });
 
   it("bounds a stalled export snapshot without changing its media owner", async () => {
@@ -937,14 +1010,16 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
     expect(updated.helperSessionId).toBeNull();
     expect(updated.sessions.every((endpoint: { helperSessionId: string | null }) => endpoint.helperSessionId === null)).toBe(true);
     expect(updated.voice).toEqual([]);
-    expect(Connection.all[1].getStats).toHaveBeenCalledTimes(2);
+    expect(Connection.all[1].getStats).toHaveBeenCalledTimes(3);
     session.close();
     const retired = await read();
     // A closed session says nothing, and none of the three earlier answers entered the history.
     for (const said of [retired.state, retired.events]) {
       expect(said.filter((e: any) => e.event === "media-snapshot")).toEqual([]);
     }
-    expect(Connection.all[0].getStats).toHaveBeenCalledTimes(3);
+    expect(retired.events.filter((e: any) => e.event === "retired-stats").map((e: any) => e.details.pairId))
+      .toEqual(["pair-1", "pair-0"]);
+    expect(Connection.all[0].getStats).toHaveBeenCalledTimes(4);
     expect(vi.getTimerCount()).toBe(0);
   } finally { session.close(); }
 });

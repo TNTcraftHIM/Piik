@@ -388,6 +388,8 @@ compatibility, runtime and failure cost. After a material module, remove any
 new state, dependency, branch or abstraction that the accepted behavior does
 not need. A small performance gain does not justify permanent complexity;
 do not reduce viewing quality or requested functionality merely to save lines.
+Count work moved into callers when judging a removal. Keep a boundary when
+removing it breaks required behavior or duplicates its responsibility elsewhere.
 
 A concrete reduction in duplicated writers, cross-module dependencies or
 repeated edit sites can justify structural refactoring without a reproduced

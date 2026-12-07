@@ -123,6 +123,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   against standby admission, activity demand and the App's own preparation.
   Find why a same-egress Android run received STUN replies and no peer
   datagrams.
+  For the reported Linux Browser ICE failures beside working IPv6 viewers,
+  compare both endpoints within the failed attempt's collection window before
+  attributing the failure to a NAT mapping class or changing the probe budget.
 - [ ] **Browser/App acceptance scripts.** Run the corrected long scenarios
   with matching newly built executables and record their outcomes.
 - [ ] **App entry and invitation feedback.** Verify first approval without a
