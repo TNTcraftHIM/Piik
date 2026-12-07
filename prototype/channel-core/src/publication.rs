@@ -150,6 +150,8 @@ impl Publication {
     pub fn set_paused(&mut self, paused: bool) {
         self.info.paused = paused;
         if paused {
+            self.limited.clear();
+            self.relief_tried.clear();
             // A deliberate pause withdraws an unproved change, not the live tree.
             match self.operation.as_mut().map(|op| &mut op.kind) {
                 Some(OperationKind::Switch {
@@ -490,7 +492,9 @@ impl Publication {
                                             && (parent == self.plan.source || relays.contains(&parent))
                                     })
                                     .is_some()
-                                    || self.crowded(*root, limits).is_some()
+                                    || self.crowded(*root, limits).is_some_and(|copy| {
+                                        limits.participant(copy.sender) != limits.participant(nearer)
+                                    })
                             }
                         }
                         && connected.contains(&self.plan.source)
@@ -607,29 +611,30 @@ impl Publication {
         });
     }
 
-    /// The viewer's copy, when every copy of this publication its sender sends out is limited
-    /// and there are two or more: enough to try one viewer on another upstream. It does not say
-    /// where the limit is, and it counts this publication's copies only, not what the sender
-    /// sends for its other publications and rooms. The trial decides. Beside a clear copy, a
-    /// limited one opens nothing. Linked senders share one uplink and count as one.
+    /// The viewer's copy, when at least two copies of this publication leave one logical
+    /// participant and every one of them is limited: enough to try one viewer on another
+    /// upstream. It does not say where the limit is, and it counts this publication's copies
+    /// only, not what the participant sends for its other publications and rooms. The trial
+    /// decides. Beside a clear copy, a limited one opens nothing.
     fn crowded(&self, receiver: Uuid, limits: &RelayLimits) -> Option<&Flow> {
         let copy = self.leases.get(&receiver)?;
         let source = self.plan.source;
+        let owner = limits.participant(copy.sender);
         let leaves = |flow: &Flow| {
             let input = flow.input_flow_id.and_then(|id| self.leases.values().find(|other| other.id == id));
             limits.output(source, flow.sender, flow.receiver, input.map(|other| other.sender)) != OutputClass::Internal
         };
         let mut copies = self.leases.values().filter(|other| {
-            (other.sender == copy.sender || limits.activity_scope.linked(other.sender, copy.sender)) && leaves(other)
+            limits.participant(other.sender) == owner && leaves(other)
         });
-        // A copy between linked runtimes does not leave their machine: its receiver is not a viewer to move.
+        // A copy between one participant's runtimes does not leave it: its receiver is not a viewer to move.
         (leaves(copy) && copies.clone().count() >= 2 && copies.all(|other| self.limited.contains(&other.id)))
             .then_some(copy)
     }
 
     /// A crowded sender keeps its copy until another upstream has proved the picture.
-    /// The smallest branch moves, and among equals the viewer that came last. The incumbent's
-    /// linked sibling is no other upstream: a copy from it leaves through the same uplink.
+    /// The smallest branch moves, and among equals the viewer that came last. Another runtime
+    /// of the incumbent's participant is no other upstream: its copy leaves through the same uplink.
     fn relieve(
         &mut self,
         requested: &BTreeSet<Uuid>,
@@ -656,8 +661,7 @@ impl Publication {
                         || self.plan.readiness(*receiver) == Some(Readiness::Decoded))
             });
             let parent = self.plan.candidate_parent_where(root, connected, helpers, limits, |parent| {
-                parent != incumbent
-                    && !limits.activity_scope.linked(parent, incumbent)
+                limits.participant(parent) != limits.participant(incumbent)
                     && (parent == self.plan.source || relays.contains(&parent))
                     && available.get(&parent).is_some_and(|peers| peers.contains(&root))
                     && !self.relief_tried.contains_key(&(flow, parent))
@@ -1201,6 +1205,84 @@ mod tests {
     }
 
     #[test]
+    fn resumed_screen_waits_for_current_content_evidence() {
+        let mut crowd = Crowd::new();
+        let (first,second)=(crowd.first,crowd.second);
+        crowd.limit(&[first,second],2);
+        assert!(crowd.trial().is_some());
+        crowd.publication.set_paused(true);
+        crowd.reconcile(3);
+        assert!(crowd.trial().is_none());
+        crowd.publication.set_paused(false);
+        crowd.reconcile(30000);
+        assert!(crowd.trial().is_none(), "pre-pause observations reopened a quality experiment");
+    }
+
+    #[test]
+    fn relief_counts_all_same_participant_copies_and_moves_to_another_owner() {
+        let [source, first, second, app, spare, left, right, app_viewer] = [1, 2, 3, 4, 5, 6, 7, 8].map(Uuid::from_u128);
+        let all: BTreeSet<_> = [source, first, second, app, spare, left, right, app_viewer].into();
+        let viewers: BTreeSet<_> = [app_viewer, spare, left, right].into();
+        let linked: BTreeMap<_, _> = [(first, app), (second, app)].into();
+        let external = BTreeMap::new();
+        let mut connections = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
+        let mut connect = |a, b| {
+            connections.entry(a).or_default().insert(b);
+            connections.entry(b).or_default().insert(a);
+        };
+        for (a, b) in [(source, first), (source, second), (source, app), (source, spare),
+            (first, left), (second, right), (app, right), (spare, right), (app, app_viewer)]
+        {
+            connect(a, b);
+        }
+        let mut publication = screen(source, None);
+        publication.plan.parents = [
+            (first, source), (second, source), (app, source), (spare, source),
+            (left, first), (right, second), (app_viewer, app),
+        ].into();
+        publication.watch_order = vec![left, right];
+        publication.reconcile_leases();
+        for flow in publication.flows().collect::<Vec<_>>() {
+            assert!(publication.flow_state(flow.id, flow.receiver, flow.sender, FlowState::Decoded, 1, &BTreeSet::new()));
+        }
+        let mut endpoints: BTreeMap<_, _> = [first, second, app].map(|session| (session, crate::identity::Endpoint {
+            member: crate::identity::Member { user_id: app },
+            connected: true, can_use_peer_transport: true,
+            helper_session_id: linked.get(&session).copied(),
+            linked_forwarding_limit: Some(crate::identity::LinkedForwardingLimit { owner: app, limit: None }),
+        })).into();
+        let run = |publication: &mut Publication, endpoints: &BTreeMap<Uuid, crate::identity::Endpoint>, now| {
+            let limits = RelayLimits { endpoints: Some(endpoints), ..Default::default() }
+                .for_activity(&linked, &viewers);
+            publication.reconcile(
+                &BTreeSet::new(), &viewers, &all, &all, &external,
+                &limits, &connections, &connections, now);
+        };
+        let selected = |publication: &Publication, viewer| publication.flows()
+            .find(|flow| flow.selected && flow.receiver == viewer).unwrap();
+        let report = |publication: &mut Publication, viewer| {
+            let flow = selected(publication, viewer);
+            assert!(publication.flow_state(flow.id, flow.receiver, flow.sender, FlowState::Limited, 2, &BTreeSet::new()));
+        };
+        report(&mut publication, right);
+        run(&mut publication, &endpoints, 2);
+        assert!(publication.flows().all(|flow| flow.selected), "the first page is still clear");
+        report(&mut publication, left);
+        run(&mut publication, &endpoints, 3);
+        assert!(publication.flows().all(|flow| flow.selected), "the App still sends a clear copy");
+        report(&mut publication, app_viewer);
+        run(&mut publication, &endpoints, 4);
+        let trial = publication.flows().find(|flow| !flow.selected).expect("both pages' copies are now limited");
+        assert_eq!((trial.sender, trial.receiver), (spare, right), "the App shares the incumbent's participant");
+        assert_eq!(selected(&publication, right).sender, second, "the playing copy stays during the trial");
+
+        // A canonical group change during comparison cannot turn its sibling into relief.
+        endpoints.insert(spare, endpoints[&app].clone());
+        run(&mut publication, &endpoints, 5);
+        assert!(publication.flows().all(|flow| flow.selected));
+    }
+
+    #[test]
     fn a_sender_whose_every_copy_is_limited_hands_its_latest_viewer_to_another_upstream() {
         let mut crowd = Crowd::new();
         let (source, first, second) = (crowd.source, crowd.first, crowd.second);
@@ -1267,7 +1349,14 @@ mod tests {
         let all: BTreeSet<_> = [page, app, first, second, third].into();
         let requested: BTreeSet<_> = [first, second, third].into();
         let (down, helpers) = (BTreeSet::new(), BTreeMap::from([(page, app)]));
-        let limits = RelayLimits::default().for_activity(&helpers, &requested);
+        // The page and its App are one participant.
+        let endpoints: BTreeMap<_, _> = [page, app].map(|session| (session, crate::identity::Endpoint {
+            member: crate::identity::Member { user_id: app },
+            connected: true, can_use_peer_transport: true,
+            helper_session_id: helpers.get(&session).copied(),
+            linked_forwarding_limit: Some(crate::identity::LinkedForwardingLimit { owner: app, limit: None }),
+        })).into();
+        let limits = RelayLimits { endpoints: Some(&endpoints), ..Default::default() }.for_activity(&helpers, &requested);
         let mut neighbors = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
         let confirm = |graph: &mut BTreeMap<Uuid, BTreeSet<Uuid>>, a, b| {
             graph.entry(a).or_default().insert(b);

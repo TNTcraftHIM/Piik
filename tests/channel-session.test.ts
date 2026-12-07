@@ -22610,3 +22610,37 @@ test.each(["ready", "cancelled", "standalone"] as const)("Auto candidate keeps p
     if (outcome === "standalone") expect(refused()).toHaveLength(1);
   } finally { session.close(); vi.useRealTimers(); }
 });
+
+test("pause forgets the sender report immediately and recovery breaks the measured run", async () => {
+  const { session, socket } = await setup(1000, false, "");
+  const observe = vi.fn<(copies: string) => string>(() => "[]"), forget = vi.fn(), free = vi.fn();
+  vi.spyOn(ChannelConversation.prototype, "limitedCopies").mockReturnValue({ observe, forget, free } as unknown as NonNullable<ReturnType<ChannelConversation["limitedCopies"]>>);
+  vi.spyOn(ChannelMedia.prototype, "update").mockImplementation(() => {});
+  const limits = vi.spyOn(ChannelMedia.prototype, "screenCopyLimits");
+  vi.spyOn(session.attachments, "update").mockImplementation(() => {});
+  const [userId, sessionId, pairId, flowId, publicationId, peerId] = Array.from({ length: 6 }, () => crypto.randomUUID());
+  const state = structuredClone(session.getSnapshot().state!);
+  state.users[0].id = userId;
+  state.sessions[0] = { ...state.sessions[0], id: sessionId, userId };
+  state.publications = [{ id: publicationId, sessionId, userId, roomId: "first", kind: "screen", audience: [],
+    paused: false, source: { kind: "screen", name: null }, title: null }];
+  state.pairs = [{ id: pairId, peerId, rooms: ["first"], incoming: [], canReceiveVideoLayers: false,
+    outgoing: [{ id: flowId, publicationId, selected: true, inputFlowId: null }] }];
+  limits.mockResolvedValue([[pairId, flowId, [0, 1_000, true]]]);
+  vi.useFakeTimers();
+  try {
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(JSON.parse(observe.mock.calls.at(-1)![0])).toEqual([[pairId, flowId, [0, 1_000, true]]]);
+    state.publications[0].paused = true;
+    socket.receive({ type: "state", state });
+    expect(forget).toHaveBeenCalledWith(pairId, flowId);
+    state.publications[0].paused = false;
+    socket.receive({ type: "state", state });
+    socket.close();
+    expect(JSON.parse(observe.mock.calls.at(-1)![0])).toEqual([[pairId, flowId, null]]);
+    const reads = limits.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5 * RTC_STATS_SAMPLE_MS);
+    expect(limits).toHaveBeenCalledTimes(reads);
+  } finally { session.close(); vi.useRealTimers(); }
+});

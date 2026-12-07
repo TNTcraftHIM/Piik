@@ -11,6 +11,7 @@ const profile = QUALITY_PROFILES["1080p30"];
 const source = { kind: "video", readyState: "live", enabled: true, id: "source" } as MediaStreamTrack;
 const producers = new Map<BrowserEncodingProducer, {
   budget: number; bitrate: number; bytes: number; frames: number; fps: number; width: number; height: number; reason: string;
+  durations?: Record<string, number>;
 }>();
 let pool: BrowserEncodingPool;
 
@@ -71,8 +72,10 @@ beforeEach(() => {
     const output = producers.get(this)!;
     output.bytes += output.bitrate / 16;
     output.frames += output.fps / 2;
+    const durations = output.durations ??= { none: 0, bandwidth: 0, cpu: 0, other: 0 };
+    durations[output.reason] += .5;
     return stats({ bytesSent: output.bytes, framesEncoded: output.frames, frameWidth: output.width, frameHeight: output.height,
-      qualityLimitationReason: output.reason });
+      targetBitrate: output.budget, qualityLimitationReason: output.reason, qualityLimitationDurations: { ...durations } });
   });
   vi.spyOn(BrowserEncodingProducer.prototype, "update").mockImplementation(async function (this: BrowserEncodingProducer, _profile, budget) {
     producers.get(this)!.budget = budget!;
@@ -91,14 +94,6 @@ afterEach(() => {
 
 describe("Browser encoding pool ownership", () => {
   it("vouches for a member's window that rate reduced throughout at its producer, under the member's own ceiling", async () => {
-    // How long each reason has held a producer's picture, as its report accounts for it.
-    const seconds = { none: 0, bandwidth: 0, cpu: 0, other: 0 };
-    const report = vi.mocked(BrowserEncodingProducer.prototype.report).getMockImplementation()!;
-    vi.mocked(BrowserEncodingProducer.prototype.report).mockImplementation(async function (this: BrowserEncodingProducer) {
-      const row = videoOutbound(await report.call(this))!;
-      seconds[producers.get(this)!.reason as keyof typeof seconds] += 0.5;
-      return stats({ ...row, qualityLimitationDurations: { ...seconds } });
-    });
     const held = member();
     const own = pool.create(source, held.sender, held.connection, profile,
       { ...held.encoded, snapshot: () => ({ ...held.encoded.snapshot(), frames: 1 }) } as BrowserEncodingOutput,
@@ -960,4 +955,24 @@ describe("Browser encoding pool ownership", () => {
     expect(weak.select).toHaveBeenCalledTimes(selections);
     expect(weak.fatal).not.toHaveBeenCalled();
   });
+});
+
+
+it("pooled copies do not turn mixed producer windows into sustained limitation", async () => {
+  const held = member();
+  await sample(4);
+  expect(held.producerId()).not.toBeNull();
+  held.handle.limited();
+  let time = Date.now(), counter = 0;
+  vi.mocked(BrowserEncodingProducer.prototype.report).mockImplementation(async function (this: BrowserEncodingProducer) {
+    counter += 1; time += 500;
+    return stats({ timestamp: time, bytesSent: 125_000 * counter, framesEncoded: 15 * counter,
+      frameWidth: 1280, frameHeight: 720, qualityLimitationReason: "bandwidth",
+      targetBitrate: 2_000_000, qualityLimitationDurations: { none: counter * .25, bandwidth: counter * .25, cpu: 0, other: 0 } });
+  });
+  await sample(2);
+  held.handle.limited();
+  await sample(2);
+  const result = held.handle.limited();
+  expect(result).toBeNull();
 });

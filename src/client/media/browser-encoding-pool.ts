@@ -86,7 +86,8 @@ export class BrowserEncodingPool {
       setPaused: (paused) => {
         if (member.disposed || member.paused === paused) return;
         member.paused = paused;
-        member.previousOutput = member.limitation = undefined;
+        member.previousOutput = undefined;
+        member.limitation = undefined;
         this.updatePauses();
       },
       metrics: (transport) => this.metrics(member, transport),
@@ -156,6 +157,7 @@ export class BrowserEncodingPool {
     if (videoQualitySettingsEqual(member.profile, next)) return member.profileChange?.promise ?? member.replacement ?? Promise.resolve();
     this.finishProfile(member, new DOMException("Browser encoding profile replaced", "AbortError"));
     member.profile = { ...next };
+    member.limitation = undefined;
     member.encoderStats = createStatsAccumulator(); member.previousOutput = undefined;
     // Before first output there is only accepted source intent. A quality edit
     // must not wait for a new connection, a paused share or unknown allocation.
@@ -529,13 +531,15 @@ export class BrowserEncodingPool {
    */
   private limited(member: Member): LimitedWindow | null | undefined {
     const group = member.current;
-    if (member.disposed || (!group && !member.carrier)) return;
-    const report = group && !group.failed && !group.updating && !member.pending && !member.mixed && !member.paused &&
-      this.compatible(member, group) ? group.report : undefined;
+    if (member.disposed || (!group && !member.carrier)) { member.limitation = undefined; return; }
     const budget = member.budget;
-    if (!group || !report || budget === undefined) { member.limitation = undefined; return null; }
-    const { window, sample } = bandwidthLimited(report,
-      member.limitation?.group === group ? member.limitation.sample : undefined, () => budget < member.profile.maxBitrate);
+    if (!group?.report || !group.output || group.failed || group.updating || member.pending || member.mixed || member.paused || member.replacement
+      || member.connection.connectionState !== "connected" || !this.compatible(member, group) || budget === undefined) {
+      member.limitation = undefined;
+      return null;
+    }
+    const previous = member.limitation?.group === group ? member.limitation.sample : undefined;
+    const { window, sample } = bandwidthLimited(group.report, previous, () => budget < member.profile.maxBitrate);
     member.limitation = sample && { group, sample };
     return window;
   }

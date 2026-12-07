@@ -2540,6 +2540,13 @@ impl Driver {
             }
         }
         self.publications = publications.into_iter().map(|p| (p.id, p)).collect();
+        for pair in self.pairs.values() {
+            for flow in &pair.plan.outgoing {
+                if self.publications.get(&flow.publication_id).is_some_and(|p| p.kind == Kind::Screen && p.paused) {
+                    self.limited_copies.forget(pair.plan.id, flow.id);
+                }
+            }
+        }
         let needed: HashSet<_> = plans
             .iter()
             .flat_map(|plan| plan.incoming.iter().map(|flow| flow.id))

@@ -167,3 +167,50 @@ test("a screen's sender vouches for a window that bandwidth reduced throughout u
     expect(await transport.screenLimited("voice")).toBeNull();
   } finally { transport.close(); }
 });
+
+test("a statistics completion after pause is not a current limitation window", async () => {
+  const { add, transport } = setup();
+  const source = new MediaStream([track("video")]);
+  const report = (time: number, limited: number) => new Map([["video", {
+    id: "video", type: "outbound-rtp", kind: "video", timestamp: time, targetBitrate: 1_000_000,
+    qualityLimitationReason: "bandwidth", qualityLimitationDurations: { none: 0, cpu: 0, other: 0, bandwidth: limited },
+  }]]) as unknown as RTCStatsReport;
+  try {
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: source }]]));
+    Object.assign(transport.pc, { connectionState: "connected" });
+    const sender = add.mock.results[0].value.sender as unknown as RTCRtpSender;
+    sender.getParameters = () => ({ encodings: [{ maxBitrate: 4_000_000 }] } as RTCRtpSendParameters);
+    sender.getStats = async () => report(1000, 1);
+    expect(await transport.screenLimited("screen")).toBeNull();
+    let finish!: (value: RTCStatsReport) => void;
+    sender.getStats = () => new Promise(resolve => { finish = resolve; });
+    const reading = transport.screenLimited("screen");
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: source, paused: true }]]));
+    finish(report(2000, 2));
+    const result = await reading;
+    expect(result).toBeNull();
+  } finally { transport.close(); }
+});
+
+test("replacing the source starts a new limitation interval on the retained sender", async () => {
+  const { add, transport } = setup();
+  const report = (time: number, limited: number) => new Map([["video", {
+    id: "video", type: "outbound-rtp", kind: "video", timestamp: time, targetBitrate: 1_000_000,
+    qualityLimitationReason: "bandwidth", qualityLimitationDurations: { none: 0, cpu: 0, other: 0, bandwidth: limited },
+  }]]) as unknown as RTCStatsReport;
+  try {
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([track("video")]) }]]));
+    Object.assign(transport.pc, { connectionState: "connected" });
+    const sender = add.mock.results[0].value.sender as unknown as RTCRtpSender;
+    sender.getParameters = () => ({ encodings: [{ maxBitrate: 4_000_000 }] } as RTCRtpSendParameters);
+    sender.getStats = async () => report(1000, 1);
+    expect(await transport.screenLimited("screen")).toBeNull();
+    const previousTrack = sender.track;
+    const replacement = track("video");
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([replacement]) }]]));
+    await vi.waitFor(() => expect(sender.track).not.toBe(previousTrack));
+    sender.getStats = async () => report(2000, 2);
+    const result = await transport.screenLimited("screen");
+    expect(result).toBeNull();
+  } finally { transport.close(); }
+});

@@ -813,6 +813,14 @@ export class ChannelSession {
     const sessionId = this.view.sessionId;
     if (!sessionId) return;
     const previous = this.roomSnapshot;
+    if (previous && this.limitedCopies) {
+      const active = new Set(state.publications.filter(publication => !publication.paused).map(publication => publication.id));
+      const current = new Map(state.pairs.map(pair => [pair.id, new Set(pair.outgoing
+        .filter(flow => flow.selected && active.has(flow.publicationId)).map(flow => flow.id))]));
+      for (const pair of previous.pairs) for (const flow of pair.outgoing) {
+        if (flow.selected && !current.get(pair.id)?.has(flow.id)) this.limitedCopies.forget(pair.id, flow.id);
+      }
+    }
     // Keep room facts independently of the current view.
     this.roomSnapshot = withoutRoomPictures(state);
     for (const [roomId, stage] of this.stages) {
@@ -4368,6 +4376,10 @@ export class ChannelSession {
 
   private beginRecovery(): void {
     this.cancelScreenCopyRead();
+    clearTimeout(this.limitedWatch?.timer);
+    this.limitedWatch = undefined;
+    const copies = this.roomSnapshot?.pairs.flatMap(pair => pair.outgoing.map(flow => [pair.id, flow.id, null])) ?? [];
+    this.limitedCopies?.observe(JSON.stringify(copies));
     for (const { reader } of this.readings.values()) reader.disconnect();
   }
 
