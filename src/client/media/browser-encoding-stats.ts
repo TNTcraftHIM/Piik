@@ -21,7 +21,7 @@ export function negotiatedCodec(report: RTCStatsReport): RTCRtpCodec | undefined
   // reported stream; multiple inactive histories cannot identify that codec.
   const outbound = videoOutbound(report) ?? videoOutbound(report, false);
   const codec = outbound?.codecId ? report.get(outbound.codecId) : undefined;
-  if (!codec || !["video/vp8", "video/h264"].includes(codec.mimeType?.toLowerCase())) return;
+  if (!codec || !["video/vp8", "video/h264", "video/av1"].includes(codec.mimeType?.toLowerCase())) return;
   if (codec.mimeType.toLowerCase() === "video/h264" && !normalizeFmtp(codec.sdpFmtpLine).split(";").includes("packetization-mode=1")) return;
   return RTCRtpSender.getCapabilities("video")?.codecs.find((candidate) => codecIdentity(candidate) === codecIdentity(codec));
 }

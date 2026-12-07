@@ -422,6 +422,42 @@ fn window_failure_keeps_checkpoint_after_service_exits_cleanly() -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[test]
+fn service_panic_survives_clean_restart_in_export() -> Result<()> {
+    for (panic_worker, expected) in [
+        ((|| panic!("literal cause")) as fn(), "App service thread panicked: literal cause"),
+        (|| std::panic::panic_any(String::from("owned cause")), "App service thread panicked: owned cause"),
+        (|| std::panic::panic_any(715u32), "App service thread panicked"),
+    ] {
+        let directory = tempfile::tempdir()?;
+        let error = with_session(directory.path(), |failure| {
+            let core = Core {
+                quit: Default::default(), stop: None,
+                worker: Some(thread::spawn(move || catch_unwind(|| { panic_worker(); Ok(()) }))),
+            };
+            core.finish(Ok(()), failure)
+        }).unwrap_err();
+        assert_eq!(error.to_string(), expected);
+        with_session(directory.path(), |_| {
+            let record = std::fs::read(directory.path().join("diagnostics/previous-session.json"))?;
+            let mut output = Vec::new();
+            piik_channel_native::diagnostics::snapshot().with_previous_session(Some(record))
+                .write_archive(&mut output, "test", "test", "fixture", Default::default())?;
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(output))?;
+            let previous: serde_json::Value = serde_json::from_reader(zip.by_name("previous-session.json")?)?;
+            assert_eq!(previous["outcome"], "service_panic");
+            assert!(previous["events"].as_array().unwrap().iter().any(|event|
+                event["detail"]["message"] == format!("App window runtime ended: {expected}")));
+            Ok(())
+        })?;
+        let previous: serde_json::Value = serde_json::from_slice(&std::fs::read(
+            directory.path().join("diagnostics/previous-session.json"))?)?;
+        assert_eq!(previous["outcome"], "service_panic");
+    }
+    Ok(())
+}
+
 impl Core {
     fn start(
         config: Config,
@@ -488,7 +524,14 @@ impl Core {
                 _ => (),
             }
         }
-        window.and_then(|()| service.map_err(|_| anyhow::anyhow!("App service thread panicked"))?)
+        window.and_then(|()| service.map_err(|payload| {
+            let cause = payload.downcast_ref::<String>().map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied());
+            match cause {
+                Some(text) => anyhow::anyhow!("App service thread panicked: {text}"),
+                None => anyhow::anyhow!("App service thread panicked"),
+            }
+        })?)
     }
 }
 impl Drop for Core {

@@ -18,6 +18,13 @@ and needs the loaded comparison, including harm to siblings.
 
 Confirmed fixes are prepared in the existing owners:
 
+They are pushed on `codex/quality-observation-fixes`, based on your exact
+`c2f2cd0b`: `69f84435a` repairs observations and `8d42ccdcc` uses the Domain's
+actual contribution-group owner for quality grouping and candidate exclusion.
+The latter reuses the existing private room-endpoint projection, leaves direct
+helper carriage unchanged and passes 225 Core checks with both fixes. Full
+combined runtime acceptance remains pending.
+
 - Pause retains the Core's old Limited evidence; resume opens another trial
   without a new report. The fix passed its real counterexample and 224 Core
   tests. Browser and Native reset their own latches on that same pause,
@@ -51,9 +58,23 @@ than being changed to make the unmeasured candidate pass.
 
 ## Browser codecs: take for real-pair acceptance
 
-`abf289793` passed independent lifecycle review, 21 transport tests and two
-additional pause/resume and multi-screen controls. Actual AV1 SDP, decoding,
-pooled output and promotion still need the real pair.
+`abf289793` now passes the real two-Chrome control as well as the independent
+lifecycle review. The 640×360 candidate was decoded and presented 431 ms after
+its offer, then the old video retired while the original audio continued.
+The real encoding pool emitted 51 AV1 frames. Pause/resume passed. An actual
+answer with AV1 excluded retained the compatible picture and audio. No
+presented receipt was injected. These are local Chrome controls, not weak-
+network or other-engine claims. The three original commits are retained in
+the development line as `1d4d26dbc`, `9c6e26933` and `51f23fd0e`.
+
+One remaining admission gap is confirmed: Browser dueFloor offers on a
+proved active flow but has no Native-style spare-allocation gate. Its new
+sender follows the shared RTC allocator and its own targetBitrate. Pool
+noRegression compares same-codec memberships; it does not protect the H264
+floor from this second AV1 encoding. Receiver proof establishes presentation,
+not comparative quality. Please include this in the upgrade policy using
+existing mature observations and ownership. The local result is not a
+constrained-link comparison, and that acceptance remains open in TODO.
 
 Please extend this same candidate operation for Browser HEVC, which remains
 a first-release sending gap. The current preference and proof paths assume

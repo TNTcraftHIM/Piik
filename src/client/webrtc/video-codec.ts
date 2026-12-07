@@ -2,26 +2,32 @@
 export type BrowserVideoCodec = "h264" | "vp8";
 export type BrowserVideoCodecMode = "vp8" | "auto" | "h264";
 
+/** What a sender can be asked to encode: a floor family, or the better picture a viewer has to prove first. */
+export type SenderVideoCodec = BrowserVideoCodec | "av1";
+
 export interface BrowserVideoCodecPreference {
   primary: BrowserVideoCodec;
   vp8Fallback: boolean;
+  /** The family is the page's choice and not the sharer's, so a viewer that shows it may be offered a better picture. */
+  automatic: boolean;
 }
 
 export const VP8_ONLY_VIDEO_CODEC: BrowserVideoCodecPreference = {
   primary: "vp8",
   vp8Fallback: false,
+  automatic: false,
 };
 
 export function automaticVideoCodecPreference(
   codec: BrowserVideoCodec,
 ): BrowserVideoCodecPreference {
-  return { primary: codec, vp8Fallback: codec === "h264" };
+  return { primary: codec, vp8Fallback: codec === "h264", automatic: true };
 }
 
 export function manualVideoCodecPreference(
   codec: BrowserVideoCodec,
 ): BrowserVideoCodecPreference {
-  return { primary: codec, vp8Fallback: false };
+  return { primary: codec, vp8Fallback: false, automatic: false };
 }
 
 const REPAIR_CODEC_MIME_TYPES = new Set([
@@ -31,7 +37,7 @@ const REPAIR_CODEC_MIME_TYPES = new Set([
   "video/flexfec-03",
 ]);
 
-export function matchesVideoCodec(codec: RTCRtpCodec, family: BrowserVideoCodec): boolean {
+export function matchesVideoCodec(codec: RTCRtpCodec, family: SenderVideoCodec): boolean {
   return codec.mimeType.toLowerCase() === "video/" + family
     && (family !== "h264" || /(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(codec.sdpFmtpLine ?? ""));
 }
@@ -42,6 +48,13 @@ export function switchableCodecPreferences(primary: BrowserVideoCodec) {
   if (!first.length) return;
   return [...first, ...all.filter(codec => matchesVideoCodec(codec, primary === "h264" ? "vp8" : "h264")),
     ...repairCodecs(all)];
+}
+
+/** A better picture's own sender: AV1 first, then what a floor negotiates, so the sender can return to a floor family in place. */
+export function av1CodecPreferences(floor: BrowserVideoCodec) {
+  const av1 = videoCapabilities().filter(codec => matchesVideoCodec(codec, "av1"));
+  const floors = switchableCodecPreferences(floor);
+  return av1.length && floors ? [...av1, ...floors] : undefined;
 }
 
 function videoCapabilities(): RTCRtpCodec[] {

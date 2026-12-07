@@ -9315,7 +9315,7 @@ async function receiveScreen(fixture: Awaited<ReturnType<typeof screenFixture>>,
   fixture.pc.ontrack?.({ streams: [stream] });
 }
 
-test.each(["promoted", "withdrawn", "failed-before-shown", "failed-after-shown"] as const)(
+test.each(["promoted", "offered-again", "withdrawn", "failed-before-shown", "failed-after-shown"] as const)(
   "a Native AV1 picture keeps the flow's source audio (%s)", async outcome => {
   const fixture = await screenFixture();
   const { media, session, state, pc, sent } = fixture;
@@ -9396,6 +9396,26 @@ test.each(["promoted", "withdrawn", "failed-before-shown", "failed-after-shown"]
     media.screenPresentation(binding.flowId, trial, "shown");
     expect(receipts()).toEqual([expect.objectContaining({ payload: { picture: { ...binding, state: "presented" } } })]);
 
+    if (outcome === "offered-again") {
+      // The sender names the same stream in a later offer of its own before it reads that report. The picture gives
+      // back the sound it borrowed, so its stream is taken again as a picture alone and proved anew.
+      const again = { ...binding, exchangeId: crypto.randomUUID() };
+      media.signal("pair", { exchangeId: again.exchangeId, description: { type: "offer", sdp: "again" },
+        tracks: [{ flowId: binding.flowId, streamId: floor.id }], picture: { ...again, state: "offered" } });
+      await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({
+        type: "signal", payload: expect.objectContaining({ picture: { ...again, state: "accepted" } }),
+      })));
+      expect(trial.getAudioTracks()).toEqual([]);
+      expect(inputs()?.find(input => input.selected)?.stream).toBe(floor);
+      observeChannelInputFrame(element as unknown as HTMLVideoElement, trial, binding.flowId,
+        () => media.screenPresentation(binding.flowId, trial, "prepared"));
+      requestFrame.mock.lastCall![0]();
+      frames++;
+      await vi.waitFor(() => expect(inputs()?.find(input => input.selected)?.stream).toBe(trial));
+      expect(trial.getAudioTracks()).toEqual([sound]);
+      media.screenPresentation(binding.flowId, trial, "shown");
+      expect(receipts()).toEqual([binding, again].map(attempt => expect.objectContaining({ payload: { picture: { ...attempt, state: "presented" } } })));
+    }
     if (outcome === "failed-after-shown") {
       media.screenPresentation(binding.flowId, trial, "failed");
       expect(inputs()?.find(input => input.selected)?.stream).toBe(floor);
@@ -10774,11 +10794,39 @@ test("a Browser codec edit reports a refused output without undoing a sibling's 
     media.setLocal("screen", remoteStream("source", [remoteTrack("video")]));
     media.update("a", state);
     await expect(media.configureLocalCodec("screen", codec)).rejects.toThrow("capture_codec_not_negotiated");
-    expect(apply.mock.calls).toEqual([["first-flow", "vp8"], ["other-flow", "vp8"]]);
+    expect(apply.mock.calls).toEqual([["first-flow", "vp8", false], ["other-flow", "vp8", false]]);
     expect(RoomPeerConnection.instances.every(pc => !pc.close.mock.calls.length)).toBe(true);
     expect(sent.some(command => command.type === "flow_state" && command.state === "failed")).toBe(false);
     apply.mockResolvedValue(["applied"]);
     await expect(media.configureLocalCodec("screen", codec)).resolves.toBeUndefined();
+  } finally { media.reset(); session.close(); }
+});
+
+test("a Browser sharer on the automatic choice offers a better picture to the viewer that shows its screen", async () => {
+  const { session, media, state } = await setupRoomMedia();
+  const outgoing = vi.spyOn(ChannelTransport.prototype, "setOutgoing");
+  const screen = { id: "screen-flow", publicationId: "screen", selected: true, inputFlowId: null };
+  /** What the pair is told of a better picture once the page has this state. */
+  const told = (viewer: string, flows = [screen]) => {
+    state.publications = [{ audience: [{ sessionId: "z", state: viewer }], id: "screen", roomId: "first", sessionId: "a", userId: "self", kind: "screen",
+      source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }];
+    state.pairs[0].outgoing = flows;
+    media.update("a", state);
+    return outgoing.mock.lastCall![0].get("screen-flow")?.av1;
+  };
+  try {
+    media.setLocal("screen", remoteStream("source", [remoteTrack("video")]), undefined, videoCodec.automaticVideoCodecPreference("h264"));
+    // The viewer has not shown the screen yet, or the pair is comparing another route for it.
+    expect(told("preparing")).toBe("hold");
+    expect(told("active")).toBe("offer");
+    expect(told("active", [screen, { ...screen, id: "trial-flow", selected: false }])).toBe("hold");
+    // A paused screen, or a format its sharer fixed, has no better picture to offer.
+    media.setLocalPaused("screen", true);
+    expect(told("active")).toBeUndefined();
+    media.setLocalPaused("screen", false);
+    expect(told("active")).toBe("offer");
+    media.setLocal("screen", remoteStream("source", [remoteTrack("video")]), undefined, videoCodec.manualVideoCodecPreference("h264"));
+    expect(told("active")).toBeUndefined();
   } finally { media.reset(); session.close(); }
 });
 

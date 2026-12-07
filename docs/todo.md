@@ -92,10 +92,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   Generate representative large H264 samples and replay them through actual
   Native and Browser receivers before changing encoded-unit admission; check
   NAL sizes and RTP span against their reassembly limits.
-- [ ] **Additional codecs from actual demand.** Complete first-release AV1 and
-  HEVC sending in Browser, Android, macOS and Linux adapters using mature
-  encoders and actual platform capabilities, with a compatible software path
-  where hardware is unavailable. Field-test Windows Auto on additional capture
+- [ ] **Additional codecs from actual demand.** Complete Browser HEVC sending
+  and the remaining first-release AV1/HEVC paths in Android, macOS and Linux,
+  using mature encoders and actual platform capabilities, with a compatible
+  software path where hardware is unavailable. Field-test Windows Auto on additional capture
   adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
@@ -103,7 +103,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   run negotiated a secondary AV1 track but retired it before encoder startup;
   determine the actual receiver/Native admission decision while retaining H264.
   Compare one-flow Browser codec changes with ordinary keyframe recovery on
-  a constrained uplink. Prove decoder failure separately from queued or priming
+  a constrained uplink. The Browser AV1 trial has real local codec and
+  presentation evidence but no separate spare-allocation admission; measure
+  its effect on the compatible picture before accepting it under contention.
+  Prove decoder failure separately from queued or priming
   frames before choosing a fallback; keep experiments outside the candidate.
   Compare hardware and software under matched contention before choosing an
   automatic execution policy. Settle H264 receive-level admission against the

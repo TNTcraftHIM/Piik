@@ -2,7 +2,7 @@ import { debugError, debugEvent, debugSample } from "../lib/debug";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
 import { captureMetrics, collectConnectionMetricsFromReport, createStatsAccumulator } from "../webrtc/stats";
 import type { SenderCodecOutcome } from "../webrtc/sender-codec";
-import { matchesVideoCodec, type BrowserVideoCodec } from "../webrtc/video-codec";
+import { matchesVideoCodec, type SenderVideoCodec } from "../webrtc/video-codec";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 import { BrowserEncodingProducer } from "./browser-encoding-producer";
 import { BROWSER_CARRIER_SIZE, type BrowserEncodingOutput } from "./browser-encoding-output";
@@ -11,7 +11,7 @@ import { codecIdentity, fits, nativeVideoBudget, negotiatedCodec, noRegression, 
 import { videoQualitySettingsEqual, type VideoSenderProfile } from "./quality";
 
 export interface BrowserPooledSender {
-  changeCodec(apply: () => Promise<SenderCodecOutcome>, family: BrowserVideoCodec): Promise<SenderCodecOutcome>;
+  changeCodec(apply: () => Promise<SenderCodecOutcome>, family: SenderVideoCodec): Promise<SenderCodecOutcome>;
   updateProfile(profile: VideoSenderProfile): Promise<void>;
   carrierScale(): number | undefined;
   setPaused(paused: boolean): void;
@@ -93,7 +93,7 @@ export class BrowserEncodingPool {
     this.prune();
   }
 
-  private async changeCodec(member: Member, apply: () => Promise<SenderCodecOutcome>, family: BrowserVideoCodec): Promise<SenderCodecOutcome> {
+  private async changeCodec(member: Member, apply: () => Promise<SenderCodecOutcome>, family: SenderVideoCodec): Promise<SenderCodecOutcome> {
     const signal = member.abort.signal;
     while (member.replacement) await waitForConnectionOperation(signal, () => member.replacement!);
     signal.throwIfAborted();
