@@ -11,7 +11,7 @@ product and is not meant for the main line.
 | `run.mjs` | Codec cost. One sender a cell, configured as the product configures a screen, with the browser's own CPU time for each process. |
 | `gate.mjs` | Trial admission and the return under load. A floor sender, then a candidate sender for the same source on the same connection, with an optional ceiling, followed or not by the floor's retirement, and then by the candidate's return to the floor's family once it has been held down for load. |
 | `shaper.mjs` | A loopback bridge that passes the sender's packets at a fixed rate. Each packet is released at its own time behind a 250 ms tail-drop queue. The return direction is not shaped. |
-| `table.py`, `admission_table.py`, `trial_table.py`, `load_table.py` | Print the cells of result files. `trial_table.py` sets the floor's level beside a candidate against its own swing before the candidate came. `load_table.py` prints a candidate's phases by encoder, height and limitation reason. |
+| `table.py`, `admission_table.py`, `trial_table.py`, `load_table.py`, `arm_table.py` | Print the cells of result files. `trial_table.py` sets the floor's level beside a candidate against its own swing before the candidate came. `load_table.py` prints a candidate's phases by encoder, height and limitation reason. `arm_table.py` prints what a candidate encoded from a given second to the end of each file, with the report's own counters over that stretch, so a return is read beside a stay. |
 | `results/cost`, `results/admission`, `results/load` | Raw counters, one file a run. |
 
 ## Identity
@@ -83,7 +83,9 @@ floor's section closes, which reads no pair. A pair that changed would be
 another path with an estimate of its own. `granted` is what the floor's report
 read when `cap` is `"grant"`. In a load file `returned` is when the sender
 took the floor's family, and a candidate row's `loaded` is the length of its
-unbroken run so far, in seconds.
+unbroken run so far, in seconds. `durations` in the same row is the report's
+`qualityLimitationDurations` as read, in seconds: the counters the run is
+derived from.
 
 A description sent between the two pages carries no candidate. Each candidate
 goes alone, filtered to the loopback address and rewritten to the bridge's
@@ -97,7 +99,10 @@ seconds before the floor retires, and `early` a floor that is still climbing.
 rate in kbps, `grant` the product's ceiling, `quarter` a quarter of the flow's
 ceiling, `flow` the flow's ceiling, `stay` a floor that does not retire, and
 `mode` the floor's degradation preference on a 500 kbps bridge. `load` files
-are the return under load, in `results/load`.
+are the return under load, in `results/load`. The `arm` files there are two
+arms on one load, each run twice: `return` takes the floor's family after an
+unbroken 40 s, and `stay` has no `load`, so its candidate keeps the encoding
+the SDK reduced.
 
 **The files without `own` put both senders on one track.** The SDK's source
 then serves every encoder at the smallest size any of them asks for, so a
@@ -111,7 +116,7 @@ track of its own, and the `own` files do the same.
 One machine and one browser build. Loopback only, so no real path, no loss
 but the bridge's queue, and no competing traffic. Synthetic screens, and the
 motion one is adversarial. One run a cell, two for the bridge cells that
-decide a ceiling. The processor constraint is affinity on the sender process,
+decide a ceiling and for each arm. The processor constraint is affinity on the sender process,
 which is not a slower processor. No other engine, no phone, no Native sender.
 
 On the bridge a floor's grant swings by itself. Over the seconds before a
