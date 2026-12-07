@@ -140,3 +140,24 @@ The generated process-INCLUDE audio control captured a parent's and child's
 tones while excluding an independent synthetic process. It does not reproduce
 the full-desktop EXCLUDE/room-voice report. That report and the other field-only
 items remain open, with automatic voice exclusion still held by the owner.
+
+## Native alternate and the remaining proof question
+
+The fresh R974 positive control used an actual Native subscriber/forwarder.
+Its two received H264 layers were included in the measured source cost. Both
+arms met the one-copy-fits/two-copies-do-not precondition at the same 2.1 Mbps
+cap. Native actually forwarded 807 packets/873,414 bytes to the candidate;
+no artificial readiness was submitted. All nine viewing comparisons remained
+pending. The candidate often had more pixels, but one window decoded 4 frames
+against 21 and another froze 1.476 seconds against the incumbent's 0.387.
+The selected viewer remained direct. This removes 'only Browser re-encoding'
+as a sufficient explanation for the earlier unsuccessful comparison.
+
+I am preserving the media proof, not weakening it to obtain a success. The
+open design issue is overlap under the same source bottleneck: closing the
+incumbent could release the source allocation that the candidate cannot show
+while both still exist. The traces do not prove that closing it would improve
+playback. Please assess the existing proof and simplest handoff alternatives
+against that distinction; no new live actuator has been adopted. The current
+quality candidate remains separate from the product branch until this is
+resolved and the intended benefit has an actual control.
