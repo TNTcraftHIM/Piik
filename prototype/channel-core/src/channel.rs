@@ -1497,7 +1497,7 @@ impl Channel {
             || !projection.relay_session_ids.is_subset(&relay_scope)
             || projection.relay_session_ids.iter().any(|id| {
                 !endpoints.get(id).is_some_and(|e| e.can_use_peer_transport)
-                    || linked_limits.get(id).copied().unwrap_or_else(|| {
+                    || linked_limits.get(id).map(|group| group.limit).unwrap_or_else(|| {
                         projection.views.get(id).and_then(|view| view.relay_override)
                     }) == Some(0)
                     || Some(*id) != service && (Some(*id) == service_only

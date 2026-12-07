@@ -488,7 +488,7 @@ export type ChannelCommand =
     | { kind: "needs_reference"; pairId: string; flowId: string; costBps: number }
     | { kind: "unavailable"; pairId: string; flowId: string }
     | { kind: "reference"; fits: boolean | null } }
-  | { type: "flow_state"; flowId: string; pairId: string; state: "failed" | "forwardable" | "decoded" | "switch_ready" | "capacity_unavailable" }
+  | { type: "flow_state"; flowId: string; pairId: string; state: "failed" | "forwardable" | "decoded" | "switch_ready" | "capacity_unavailable" | "limited" | "clear" }
   | { type: "room_data_state"; roomId: string; pairId: string; ready: boolean }
   | { type: "leave" };
 export type ProfileUpdate = Omit<Extract<ChannelCommand, { type: "set_profile" }>, "type">;

@@ -220,21 +220,39 @@ export type OutboundDurations = {
 };
 
 /**
- * Whether the encoder held the picture down for its own load through the whole time between two readings of a
- * sender, by the durations its report accumulates. Null where the readings cannot tell, as at a first reading, a
- * reason that changed within the window, another encoder's rows, or a Browser that reports no limitation.
+ * What a sender vouches for the time between two of its readings, in whole
+ * milliseconds: through all of it the network held the picture below what the
+ * encoder had to send, or through all of it did not.
  */
-export function encoderLoaded(
-  report: RTCStatsReport,
-  previous: OutboundDurations | undefined,
-): { loaded: boolean | null; reading: OutboundDurations | undefined } {
+export type LimitedWindow = [from: number, to: number, limited: boolean];
+
+/** A reading that also closes a limited window. */
+export type OutboundLimitation = OutboundDurations & {
+  /** Whether the sender's allocation was under its ceiling at this reading. */
+  held: boolean | null;
+  /** The window this reading closed. */
+  window: LimitedWindow | null;
+};
+
+/**
+ * What the encoder says reduced a sender's picture through the whole time
+ * between two of its readings, by the durations its report accumulates.
+ * `told` is false where the readings cannot tell, as at a first reading, a
+ * reason that changed within the window, or a Browser that does not report the
+ * limitation. `target` sums what the report gives its encodings.
+ */
+function outboundWindow(report: RTCStatsReport, previous: OutboundDurations | undefined) {
   const rows = new Map<string, { durations: QualityLimitationDurations; timestamp: number }>();
+  const reduced = new Set<string>();
+  let senders = 0;
+  let told = true;
+  let target = 0;
   let timestamp = 0;
-  let loaded: boolean | null = false;
   report.forEach((row: StatsRecord) => {
     if (row.type !== "outbound-rtp" || row.kind !== "video" || row.active === false) {
       return;
     }
+    senders += 1;
     timestamp = Math.max(timestamp, row.timestamp);
     const durations = qualityLimitationDurationsValue(row);
     if (durations) {
@@ -249,13 +267,55 @@ export function encoderLoaded(
       !!before && row.timestamp > before.timestamp,
     );
     if (state === "unknown") {
-      loaded = null;
-    } else if (loaded !== null && state === "degraded" && reason === "cpu") {
-      loaded = true;
+      told = false;
+    } else if (state === "degraded") {
+      reduced.add(reason!);
     }
+    target += typeof row.targetBitrate === "number" ? row.targetBitrate : Number.NaN;
   });
-  return rows.size
-    ? { loaded, reading: { timestamp, rows } }
+  return { senders, told, reduced, target, reading: { timestamp, rows } };
+}
+
+/**
+ * The window between two readings of a sender. It is limited where the encoder
+ * reduced the picture for bandwidth through the whole of it and the sender's
+ * allocation was under its ceiling at both ends: `under` says so from the
+ * target the report gives. A reduction at the ceiling is the sharer's own
+ * setting, and one for CPU is the encoder's: both are clear. There is no
+ * window where the readings cannot tell, or the allocation crossed the ceiling.
+ */
+export function bandwidthLimited(
+  report: RTCStatsReport,
+  previous: OutboundLimitation | undefined,
+  under: (target: number) => boolean | null,
+): { window: LimitedWindow | null; sample: OutboundLimitation | undefined } {
+  const { senders, told, reduced, target, reading } = outboundWindow(report, previous);
+  if (!senders) {
+    return { window: null, sample: undefined };
+  }
+  // The same report read again closes no other window.
+  if (reading.timestamp === previous?.timestamp) {
+    return { window: previous.window, sample: previous };
+  }
+  const held = under(target);
+  const limited =
+    !previous || !told ? null : !reduced.has("bandwidth") ? false : held === null || held !== previous.held ? null : held;
+  const window: LimitedWindow | null =
+    previous && limited !== null ? [Math.round(previous.timestamp), Math.round(reading.timestamp), limited] : null;
+  return { window, sample: { ...reading, held, window } };
+}
+
+/**
+ * Whether the encoder held the picture down for its own load through the whole
+ * time between two readings of a sender. Null where the readings cannot tell.
+ */
+export function encoderLoaded(
+  report: RTCStatsReport,
+  previous: OutboundDurations | undefined,
+): { loaded: boolean | null; reading: OutboundDurations | undefined } {
+  const { told, reduced, reading } = outboundWindow(report, previous);
+  return reading.rows.size
+    ? { loaded: told ? reduced.has("cpu") : null, reading }
     : { loaded: null, reading: undefined };
 }
 

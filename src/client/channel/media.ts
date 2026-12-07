@@ -3,7 +3,7 @@ import type { PictureSignal } from "./protocol";
 import type { LaneData } from "./byte-delivery";
 import { currentCandidateGeneration } from "../webrtc/linear-ice-candidate";
 import { observeDecodedFrameProof } from "../media/decoded-frame-proof";
-import { collectConnectionMetrics, collectTrackConnectionMetrics, createStatsAccumulator, decodedVideoFrameSamples, type StatsAccumulator } from "../webrtc/stats";
+import { collectConnectionMetrics, collectTrackConnectionMetrics, createStatsAccumulator, decodedVideoFrameSamples, type LimitedWindow, type StatsAccumulator } from "../webrtc/stats";
 import { P2pQualityProbe } from "../media/candidate-quality-probe";
 import { VIEWER_QUALITY_EVIDENCE_INTERVAL_MS } from "../../shared/protocol";
 import type { ChannelCommand, ChannelPair, ChannelSignal, ChannelSnapshot } from "./protocol";
@@ -909,6 +909,20 @@ export class ChannelMedia {
     }
     this.senderRateSamples = next;
     return rates;
+  }
+
+  /** The window each selected screen copy this page sends to another runtime vouches for, for the shared run rule. */
+  screenCopyLimits(localOutputs: ReadonlySet<string>): Promise<Array<[pairId: string, flowId: string, window: LimitedWindow | null]>> {
+    const screens = new Set(this.publications.filter(publication => publication.kind === "screen" && !publication.paused).map(publication => publication.id));
+    return Promise.all([...this.peerRuntimes()].flatMap(peer => peer.plan.outgoing
+      .filter(flow => flow.selected && !flow.presentation && !localOutputs.has(flow.id) && screens.has(flow.publicationId))
+      .map(async (flow): Promise<Array<[string, string, LimitedWindow | null]>> => {
+        const window = await peer.transport.screenLimited(flow.id);
+        return this.peers.get(peer.plan.id) === peer && peer.plan.outgoing.some(current => current.id === flow.id
+          && current.publicationId === flow.publicationId && current.inputFlowId === flow.inputFlowId && current.selected && !current.presentation)
+          && this.publications.some(publication => publication.id === flow.publicationId && !publication.paused)
+          ? [[peer.plan.id, flow.id, window]] : [];
+      }))).then(copies => copies.flat());
   }
 
   private outgoingProfile(publication: ChannelSnapshot["publications"][number], local?: QualityProfile) {

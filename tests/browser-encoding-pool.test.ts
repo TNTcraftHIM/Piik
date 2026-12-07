@@ -11,6 +11,7 @@ const profile = QUALITY_PROFILES["1080p30"];
 const source = { kind: "video", readyState: "live", enabled: true, id: "source" } as MediaStreamTrack;
 const producers = new Map<BrowserEncodingProducer, {
   budget: number; bitrate: number; bytes: number; frames: number; fps: number; width: number; height: number; reason: string;
+  durations?: Record<string, number>;
 }>();
 let pool: BrowserEncodingPool;
 
@@ -71,8 +72,10 @@ beforeEach(() => {
     const output = producers.get(this)!;
     output.bytes += output.bitrate / 16;
     output.frames += output.fps / 2;
+    const durations = output.durations ??= { none: 0, bandwidth: 0, cpu: 0, other: 0 };
+    durations[output.reason] += .5;
     return stats({ bytesSent: output.bytes, framesEncoded: output.frames, frameWidth: output.width, frameHeight: output.height,
-      qualityLimitationReason: output.reason });
+      targetBitrate: output.budget, qualityLimitationReason: output.reason, qualityLimitationDurations: { ...durations } });
   });
   vi.spyOn(BrowserEncodingProducer.prototype, "update").mockImplementation(async function (this: BrowserEncodingProducer, _profile, budget) {
     producers.get(this)!.budget = budget!;
@@ -90,6 +93,39 @@ afterEach(() => {
 });
 
 describe("Browser encoding pool ownership", () => {
+  it("vouches for a member's window that rate reduced throughout at its producer, under the member's own ceiling", async () => {
+    const held = member();
+    const own = pool.create(source, held.sender, held.connection, profile,
+      { ...held.encoded, snapshot: () => ({ ...held.encoded.snapshot(), frames: 1 }) } as BrowserEncodingOutput,
+      async () => true, async () => undefined, vi.fn())!;
+    // A sender that encodes for itself answers from its own report, and a fresh carrier has no producer to ask.
+    expect(own.limited()).toBeUndefined();
+    expect(held.handle.limited()).toBeNull();
+    own.dispose();
+
+    await sample(4);
+    expect(held.producerId()).not.toBeNull();
+    // A member's first answer from a producer has no window to measure.
+    expect(held.handle.limited()).toBeNull();
+    await sample(2);
+    const clear = held.handle.limited()!;
+    expect(clear[2]).toBe(false);
+    // Asked again before its producer's next reading, the member tells the same window.
+    expect(held.handle.limited()).toEqual(clear);
+    for (const output of producers.values()) output.reason = "bandwidth";
+    await sample(2);
+    // The next window begins where the last ended, whatever the pool's own cadence.
+    expect(held.handle.limited()).toEqual([clear[1], clear[1] + 1_000, true]);
+
+    // At the member's ceiling the reduction is the sharer's setting, not the network.
+    held.demand.budget = profile.maxBitrate;
+    await sample(2);
+    expect(held.handle.limited()).toBeNull();
+    await sample(2);
+    expect(held.handle.limited()).toEqual([clear[1] + 2_000, clear[1] + 3_000, false]);
+    expect([...producers.values()].map(output => output.reason)).toEqual(["bandwidth"]);
+  });
+
   it("hides startup clock picture metrics while preserving network, ordinary and paused sender metrics", async () => {
     const fresh = member();
     const metrics = { ...EMPTY_METRICS, frameWidth: 16, frameHeight: 16, resolution: "16x16",
@@ -919,4 +955,24 @@ describe("Browser encoding pool ownership", () => {
     expect(weak.select).toHaveBeenCalledTimes(selections);
     expect(weak.fatal).not.toHaveBeenCalled();
   });
+});
+
+
+it("pooled copies do not turn mixed producer windows into sustained limitation", async () => {
+  const held = member();
+  await sample(4);
+  expect(held.producerId()).not.toBeNull();
+  held.handle.limited();
+  let time = Date.now(), counter = 0;
+  vi.mocked(BrowserEncodingProducer.prototype.report).mockImplementation(async function (this: BrowserEncodingProducer) {
+    counter += 1; time += 500;
+    return stats({ timestamp: time, bytesSent: 125_000 * counter, framesEncoded: 15 * counter,
+      frameWidth: 1280, frameHeight: 720, qualityLimitationReason: "bandwidth",
+      targetBitrate: 2_000_000, qualityLimitationDurations: { none: counter * .25, bandwidth: counter * .25, cpu: 0, other: 0 } });
+  });
+  await sample(2);
+  held.handle.limited();
+  await sample(2);
+  const result = held.handle.limited();
+  expect(result).toBeNull();
 });

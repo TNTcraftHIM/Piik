@@ -419,7 +419,29 @@ froze once: keeping a lease does not make overlap free. With the limit removed
 at the trigger, the switch still committed and reached 640 pixels after
 14.53 s, while a matched arm without a Switch did so at its first 2.26 s
 sample. These controls establish one explicit switch, not an automatic trigger,
-and do not support enabling automatic quality trials.
+and do not support enabling automatic quality trials on their own.
+
+A later automatic comparison isolated congestion at an intermediate Native
+relay. The source fed A and B independently; A initially served both viewers,
+and B already held the publication and a confirmed path to the second viewer.
+Both arms met the measured one-copy-fits/two-copies-do-not condition at A's
+2.223 Mbps egress. Real sender reports opened the candidate and the Browser's
+unchanged quality proof committed B after about 20.45 seconds. The observed
+handoff gap was 133.4 ms. In the matched final segment, the moved viewer showed
+640-wide video at 23.6 fps without a new freeze; the baseline showed 320–640
+width at 16.1 fps with one 0.932-second freeze. The first viewer kept playing,
+and the source retained its two copies. This single controlled result supports
+improvement when the alternate has independent supply, not a general network
+success rate.
+
+Shared source-uplink controls have a different boundary. Browser and Native
+alternates carried actual candidate media, but neither obtained the required
+continuous non-regression proof. A separate ordinary user action reducing the
+share's direct limit released the old copy and recovered the viewer through
+Native in about half a second, with a modest subsequent cadence/size gain.
+That action measures release and repair; it does not prove a silent automatic
+handoff. Whether and how to change that case remains a policy and acceptance
+question rather than a reason to weaken the existing proof.
 
 ### Direct shortcut with a cross-room relay
 

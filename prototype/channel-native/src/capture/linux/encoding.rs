@@ -534,7 +534,7 @@ impl Codec {
             encoder,
         };
         codec.bitrate(settings.bitrate)?;
-        for property in ["key-int-max", "gop-size"] {
+        for property in ["key-int-max", "gop-size", "keyframe-max-dist"] {
             numeric(
                 &codec.encoder,
                 property,

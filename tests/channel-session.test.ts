@@ -9133,7 +9133,7 @@ function channelEncodingFixture() {
     const member: Member = { pool: this, source, sender, encoded, configure, requestKey, fatal, carrier: true,
       handle: { changeCodec: apply => apply(), updateProfile: vi.fn(async () => {}),
         carrierScale: () => member.carrier ? Math.max(1, (sender.track?.getSettings().width ?? profile.resolution.width) / 16) : undefined,
-        encoderReport: () => undefined, setPaused: vi.fn(), metrics: (value => value), dispose: vi.fn(),
+        encoderReport: () => undefined, setPaused: vi.fn(), metrics: (value => value), limited: () => undefined, dispose: vi.fn(),
       } as BrowserPooledSender };
     members.push(member);
     return member.handle;
@@ -22037,6 +22037,46 @@ test.each([false, true])("Browser Auto gates a real copy until its current stats
   } finally { session.close(); vi.useRealTimers(); }
 });
 
+test("a Browser sender tells the room once the network has held a screen copy down for a run, and when it no longer does", async () => {
+  const { session, socket } = await setup(1000, false, "");
+  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  vi.spyOn(ChannelConversation.prototype, "limitedCopies").mockImplementation(() => new core.LimitedCopies());
+  vi.spyOn(ChannelMedia.prototype, "update").mockImplementation(() => {});
+  vi.spyOn(session.attachments, "update").mockImplementation(() => {});
+  const limits = vi.spyOn(ChannelMedia.prototype, "screenCopyLimits");
+  vi.useFakeTimers();
+  try {
+    const [userId, sessionId, pairId, flowId] = Array.from({ length: 4 }, () => crypto.randomUUID());
+    const state = structuredClone(session.getSnapshot().state!);
+    state.users[0].id = userId;
+    state.sessions[0] = { ...state.sessions[0], id: sessionId, userId };
+    const reports = () => socket.sent.flatMap(command => command.type === "flow_state" && command.pairId === pairId && command.flowId === flowId ? [command.state] : []);
+    // Each reading tells the window since the last.
+    let at = 0;
+    const windows = (limited: boolean) => limits.mockImplementation(async () => [[pairId, flowId, [at, at += RTC_STATS_SAMPLE_MS, limited]]]);
+    windows(true);
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
+    // Six seconds of limited windows that leave no gap complete the run.
+    await vi.advanceTimersByTimeAsync(5 * RTC_STATS_SAMPLE_MS);
+    expect(reports()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(reports()).toEqual(["limited"]);
+    windows(false);
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(reports()).toEqual(["limited", "clear"]);
+
+    // A page that sends no screen copy rests its watch until its next plan.
+    limits.mockResolvedValue([]);
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    const read = limits.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5 * RTC_STATS_SAMPLE_MS);
+    expect(limits).toHaveBeenCalledTimes(read);
+    socket.receive({ type: "state", state });
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(limits).toHaveBeenCalledTimes(read + 1);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
 test.each([true, false])("Browser Auto costs the first copy from its configured layers and audio cap (fits: %s)", async fits => {
   const { session, socket } = await setup(1000, false, "");
   const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
@@ -22617,5 +22657,39 @@ test.each(["ready", "cancelled", "standalone"] as const)("Auto candidate keeps p
     expect(checked()).toEqual(outcome === "ready" ? [expect.objectContaining({ checkId,
       answer: { kind: "needs_reference", pairId: candidate.id, flowId: candidate.outgoing[0].id, costBps: readyCost } })] : []);
     if (outcome === "standalone") expect(refused()).toHaveLength(1);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test("pause forgets the sender report immediately and recovery breaks the measured run", async () => {
+  const { session, socket } = await setup(1000, false, "");
+  const observe = vi.fn<(copies: string) => string>(() => "[]"), forget = vi.fn(), free = vi.fn();
+  vi.spyOn(ChannelConversation.prototype, "limitedCopies").mockReturnValue({ observe, forget, free } as unknown as NonNullable<ReturnType<ChannelConversation["limitedCopies"]>>);
+  vi.spyOn(ChannelMedia.prototype, "update").mockImplementation(() => {});
+  const limits = vi.spyOn(ChannelMedia.prototype, "screenCopyLimits");
+  vi.spyOn(session.attachments, "update").mockImplementation(() => {});
+  const [userId, sessionId, pairId, flowId, publicationId, peerId] = Array.from({ length: 6 }, () => crypto.randomUUID());
+  const state = structuredClone(session.getSnapshot().state!);
+  state.users[0].id = userId;
+  state.sessions[0] = { ...state.sessions[0], id: sessionId, userId };
+  state.publications = [{ id: publicationId, sessionId, userId, roomId: "first", kind: "screen", audience: [],
+    paused: false, source: { kind: "screen", name: null }, title: null }];
+  state.pairs = [{ id: pairId, peerId, rooms: ["first"], incoming: [], canReceiveVideoLayers: false,
+    outgoing: [{ id: flowId, publicationId, selected: true, inputFlowId: null }] }];
+  limits.mockResolvedValue([[pairId, flowId, [0, 1_000, true]]]);
+  vi.useFakeTimers();
+  try {
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
+    await vi.advanceTimersByTimeAsync(RTC_STATS_SAMPLE_MS);
+    expect(JSON.parse(observe.mock.calls.at(-1)![0])).toEqual([[pairId, flowId, [0, 1_000, true]]]);
+    state.publications[0].paused = true;
+    socket.receive({ type: "state", state });
+    expect(forget).toHaveBeenCalledWith(pairId, flowId);
+    state.publications[0].paused = false;
+    socket.receive({ type: "state", state });
+    socket.close();
+    expect(JSON.parse(observe.mock.calls.at(-1)![0])).toEqual([[pairId, flowId, null]]);
+    const reads = limits.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5 * RTC_STATS_SAMPLE_MS);
+    expect(limits).toHaveBeenCalledTimes(reads);
   } finally { session.close(); vi.useRealTimers(); }
 });

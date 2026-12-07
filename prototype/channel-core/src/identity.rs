@@ -156,8 +156,15 @@ pub struct Endpoint {
     pub can_use_peer_transport: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper_session_id: Option<Uuid>,
-    #[serde(default, deserialize_with = "crate::wire::nullable_patch", skip_serializing_if = "Option::is_none")]
-    pub linked_forwarding_limit: Option<Option<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_forwarding_limit: Option<LinkedForwardingLimit>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedForwardingLimit {
+    pub owner: Uuid,
+    pub limit: Option<u32>,
 }
 
 impl Endpoint {
