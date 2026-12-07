@@ -1,7 +1,7 @@
 //! A temporary video carrier on an existing selected flow. The source generation
 //! and the receiver's exact SDP exchange belong to this Output, not to the room.
 use super::*;
-use piik_channel_core::wire::{Av1Picture, PictureState};
+use piik_channel_core::wire::{PictureSignal, PictureState};
 
 pub(super) struct Picture {
     pub(super) flow: Uuid,
@@ -17,8 +17,8 @@ impl Picture {
         self.output.has_floor(&self.source_feed)
     }
 
-    pub(super) fn binding(&self, exchange: Uuid) -> Av1Picture {
-        Av1Picture {
+    pub(super) fn binding(&self, exchange: Uuid) -> PictureSignal {
+        PictureSignal {
             flow_id: self.flow,
             stream_id: self.output.stream.clone(),
             exchange_id: exchange,
@@ -41,7 +41,7 @@ impl Picture {
             false
         }
     }
-    fn matches(&self, event: &Av1Picture) -> bool {
+    fn matches(&self, event: &PictureSignal) -> bool {
         self.flow == event.flow_id
             && self.exchange == Some(event.exchange_id)
             && self.output.stream == event.stream_id
@@ -193,7 +193,7 @@ impl Driver {
         }).collect()
     }
 
-    pub(super) async fn picture_receipt(&mut self, pair: Uuid, event: Av1Picture) {
+    pub(super) async fn picture_receipt(&mut self, pair: Uuid, event: PictureSignal) {
         let grant = if event.state == PictureState::Presented {
             let Some(trial) = self.pairs.get(&pair).and_then(|p| p.picture.as_ref()) else {
                 return;

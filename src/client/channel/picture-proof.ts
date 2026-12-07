@@ -16,8 +16,8 @@ export function samePictureAttempt(expected: PictureAttempt, receipt: PictureAtt
 
 // ChannelMedia owns the receiver and ChannelVideo owns the composited-frame
 // callback. Both callbacks must belong to this exact MediaStream until cleanup.
-export function observeAv1Picture(
-  receiver: RTCRtpReceiver, mid: string, payloadType: number,
+export function observePicture(
+  receiver: RTCRtpReceiver, mid: string, formats: ReadonlyArray<{ mimeType: string; payloadType: number }>,
   owns: () => boolean, presented: () => void,
 ) {
   let stopped = false;
@@ -34,7 +34,7 @@ export function observeAv1Picture(
     owns: () => !stopped && owns(),
     requireProgress: true,
     readFramesDecoded: async () => decodedVideoFrameSamples(await receiver.getStats(),
-      { trackIdentifier: receiver.track.id }, { mid, mimeType: "video/AV1", payloadType }),
+      { trackIdentifier: receiver.track.id }, { mid, formats }),
     onProof: () => {
       decoded = true;
       finish();

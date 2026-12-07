@@ -2,8 +2,16 @@
 export type BrowserVideoCodec = "h264" | "vp8";
 export type BrowserVideoCodecMode = "vp8" | "auto" | "h264";
 
-/** What a sender can be asked to encode: a floor family, or the better picture a viewer has to prove first. */
-export type SenderVideoCodec = BrowserVideoCodec | "av1";
+/**
+ * The better pictures a floor's viewer may be offered, in the order they are tried. A Browser lists H265 for sending
+ * where it has an encoder for it, which in Chromium is the hardware's, and its AV1 encoder is software: the
+ * cheaper one to send comes first.
+ */
+export const BETTER_VIDEO_CODECS = ["h265", "av1"] as const;
+export type BetterVideoCodec = typeof BETTER_VIDEO_CODECS[number];
+
+/** What a sender can be asked to encode: a floor family, or a better picture a viewer has to prove first. */
+export type SenderVideoCodec = BrowserVideoCodec | BetterVideoCodec;
 
 export interface BrowserVideoCodecPreference {
   primary: BrowserVideoCodec;
@@ -50,11 +58,16 @@ export function switchableCodecPreferences(primary: BrowserVideoCodec) {
     ...repairCodecs(all)];
 }
 
-/** A better picture's own sender: AV1 first, then what a floor negotiates, so the sender can return to a floor family in place. */
-export function av1CodecPreferences(floor: BrowserVideoCodec) {
-  const av1 = videoCapabilities().filter(codec => matchesVideoCodec(codec, "av1"));
+/** A better picture's own sender: its family first, then what a floor negotiates, so the sender can return to a floor family in place. */
+export function betterCodecPreferences(floor: BrowserVideoCodec, family: BetterVideoCodec) {
+  const better = videoCapabilities().filter(codec => matchesVideoCodec(codec, family));
   const floors = switchableCodecPreferences(floor);
-  return av1.length && floors ? [...av1, ...floors] : undefined;
+  return better.length && floors ? [...better, ...floors] : undefined;
+}
+
+/** The formats among these that carry a better picture, of whichever family. */
+export function betterVideoFormats<Format extends RTCRtpCodec>(codecs: readonly Format[]): Format[] {
+  return codecs.filter(codec => BETTER_VIDEO_CODECS.some(family => matchesVideoCodec(codec, family)));
 }
 
 function videoCapabilities(): RTCRtpCodec[] {

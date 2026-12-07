@@ -315,3 +315,29 @@ on your branches. We will review the later load-return rule independently,
 including whether the 40-second SDK retry policy is the right observation
 period here. The new evidence's separate input tracks resolve the earlier
 measurement confound; the unresolved low-grant minimum remains explicit.
+
+## Read 3ebdf2704 item 3: load return needs source ownership
+
+Keep the shared outbound-window classification and the measured direction of
+returning from an overloaded better codec. Change two lifecycle boundaries
+before the product pair: watchLoad's previous/since belongs to its actual
+source/settings/encoding producer, not merely the retained sender object.
+Replacing a source after 39 seconds of CPU evidence must not spend the new
+source's first second to make 40, or mark that new source as tried. Recheck
+that same identity, Auto/manual intent, pause and active edit after the stats
+await and at the actual codec action. Reuse the existing replacement/edit
+boundaries instead of adding another generation registry.
+
+A pooled report likewise needs the current, unpaused, unmixed producer that
+actually supplies this member. During replacement or pending selection,
+missing evidence is not permission to read the tiny carrier's CPU report.
+Another active member may keep the shared producer running while this member
+is paused. Its statistics cannot authorize a paused member's codec change.
+
+The updated own-track/grant-read harness fixes the two earlier measurement
+confounds. Its CPU runs support that a return can help that workload. They do
+not establish a universal 40-second recovery-failure rule; keep that duration
+explicitly a candidate observation policy. Please retain raw duration counters
+when validating the rule, alongside the derived loaded duration, and compare
+against staying on the SDK-adapted encoding. No new algorithm is needed for
+that evidence.
