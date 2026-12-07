@@ -22044,8 +22044,8 @@ test("Browser sender rates use the same external paths and leased output tracks 
     Array.from({ length: 11 }, () => crypto.randomUUID());
   const flow = { id: flowId, publicationId, selected: true, inputFlowId: null };
   const sitePair = { ...state.pairs[0], id: pairId, peerId: crypto.randomUUID(), outgoing: [flow] };
-  const localOutputs = new Set([appFlow]);
-  const rates = () => media.senderRates(localOutputs);
+  state.linkedOutputs = { localMedia: [appFlow] };
+  const rates = () => media.senderRates(new Set(snapshotSchema.parse(state).linkedOutputs?.localMedia));
   const rtc = (time: number, values: { id: string; type: string; [field: string]: unknown }[]) =>
     new Map(values.map(value => [value.id, { ...value, timestamp: time }])) as unknown as RTCStatsReport;
   const path = (sent: number, available?: number, generation = 1) => [
@@ -22329,4 +22329,69 @@ test("a late OBS transfer rejection leaves retired candidate feedback local and 
   } finally {
     session.close();
   }
+});
+
+
+test("Domain linked output classes survive Browser parsing and Off keeps only personal carriage", async () => {
+  const { session, socket } = await setup(1000, false, "");
+  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  vi.spyOn(ChannelConversation.prototype, "forwardingBudget").mockImplementation(() => new core.ForwardingBudget());
+  const media = vi.spyOn(ChannelMedia.prototype, "update").mockImplementation(() => {});
+  const files = vi.spyOn(session.attachments, "update").mockImplementation(() => {});
+  const bytes = vi.spyOn(ByteDelivery.prototype, "update").mockImplementation(() => {});
+  try {
+    const [userId, sessionId, helper, remote, other, picture, voice, relayedPicture, activityId, resourceId] =
+      Array.from({ length: 10 }, () => crypto.randomUUID());
+    const state = structuredClone(session.getSnapshot().state!);
+    state.channel.id = crypto.randomUUID(); state.channel.ownerId = state.users[0].id = userId;
+    state.sessions = [
+      { ...PRODUCT_VERSION, id: sessionId, userId, online: true, helperSessionId: helper },
+      { ...PRODUCT_VERSION, id: helper, userId, online: true },
+      { ...PRODUCT_VERSION, id: remote, userId: crypto.randomUUID(), online: true },
+    ];
+    for (const room of state.channel.rooms) {
+      room.creatorId = userId; room.relayCapacity = 4; room.participantSessionIds = [sessionId];
+      room.delivery = { hostSessionId: remote, bindingId: crypto.randomUUID() };
+    }
+    const publication = (id: string, owner: string, kind: "screen" | "voice") => publicationSchema.parse({
+      id, sessionId: owner, userId, roomId: "first", paused: false, audience: [], kind,
+      ...(kind === "screen" ? { source: { kind: "screen", name: null }, title: null } : {}),
+    });
+    state.publications = [publication(picture, helper, "screen"), publication(voice, remote, "voice"), publication(relayedPicture, remote, "screen")];
+    const output = (publicationId: string) => ({ id: crypto.randomUUID(), publicationId, selected: true, inputFlowId: crypto.randomUUID() });
+    const ownSource = output(picture), ownListening = output(voice), thirdParty = output(relayedPicture);
+    state.pairs = [
+      { id: crypto.randomUUID(), peerId: other, rooms: ["first"], incoming: [], outgoing: [ownSource], canReceiveVideoLayers: false },
+      { id: crypto.randomUUID(), peerId: helper, rooms: ["first"], incoming: [], outgoing: [ownListening, thirdParty], canReceiveVideoLayers: false },
+    ];
+    const attachment = { id: crypto.randomUUID(), name: "generated.bin", size: 3, mediaType: "application/octet-stream", sha256: "a".repeat(64) };
+    state.files = [{ roomId: "first", messageSeq: 1, authorId: crypto.randomUUID(), sourceId: remote,
+      upstream: remote, downstream: [helper, other], receiving: false, attachment }];
+    const watchSource = { sessionId: remote, resourceId, format: "file" as const };
+    state.watchBytes = [{ roomId: "first", activityId, source: watchSource, upstream: remote,
+      downstream: [helper, other], receiving: false }];
+    // These are the Domain's exact output classifications. The same approved
+    // peer also carries a third-party branch, which is deliberately not listed.
+    state.linkedOutputs = { localMedia: [ownListening.id], sourceMedia: [ownSource.id], bytes: [
+      ["first", { kind: "file", messageSeq: 1, attachmentId: attachment.id, sourceId: remote }, helper],
+      ["first", { kind: "watch", activityId, source: watchSource }, helper],
+    ] };
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
+    session.setForwardingLimit(0);
+    expect(session.getSnapshot().state?.linkedOutputs).toEqual(state.linkedOutputs);
+    expect(media.mock.lastCall![1].pairs.map(pair => pair.outgoing)).toEqual([[ownSource], [ownListening]]);
+    expect(files.mock.lastCall![2][0].downstream).toEqual([helper]);
+    expect(bytes.mock.lastCall![1][0].downstream).toEqual([helper]);
+    expect(socket.sent).toContainEqual(expect.objectContaining({ type: "flow_state", flowId: thirdParty.id, state: "failed" }));
+    for (const kind of ["file", "watch"]) expect(socket.sent).toContainEqual(expect.objectContaining({
+      type: "byte_branch_refused", downstreamId: other, target: expect.objectContaining({ kind }),
+    }));
+    // Removing the authoritative classification withdraws the exception, even
+    // while the same-user helper identity remains in the snapshot.
+    delete state.linkedOutputs;
+    socket.receive({ type: "state", state });
+    expect(media.mock.lastCall![1].pairs.every(pair => pair.outgoing.length === 0)).toBe(true);
+    expect(files.mock.lastCall![2][0].downstream).toEqual([]);
+    expect(bytes.mock.lastCall![1][0].downstream).toEqual([]);
+  } finally { session.close(); }
 });
