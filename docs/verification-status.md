@@ -159,6 +159,14 @@ open. [Website and field checks](./todo.md)
 
 ## Device Evidence Boundary
 
+An explicitly zero Browser and zero approved App at each end carried generated
+screen video, duplex Opus, a hash-verified file and authenticated webpage video
+in the same Windows run. A third viewer whose only route required the receiving
+App to contribute was refused while those activities continued. Core controls
+also cover a Native source carried outward by its own viewing Browser, removal
+of the approved relation and non-author cached files. Positive combined limits
+for the linked runtimes remain [unfinished](./todo.md#active-work).
+
 Combined Windows App reports were exercised with two rooms, duplex voice,
 a cancelled file transfer and another continuing download. Both export modes
 retained their activity relationships and outcomes; actual network addresses
