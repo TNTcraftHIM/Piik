@@ -12,7 +12,7 @@ function track(kind: "audio" | "video"): MediaStreamTrack {
 }
 
 /** A connection that negotiates what it is asked: a sender reads back its encodings and every codec the page knows. */
-function setup(offers = false) {
+function setup(offers = false, viewer: Partial<ConstructorParameters<typeof ChannelTransport>[0]> = {}) {
   vi.stubGlobal("MediaStream", class {
     readonly id = crypto.randomUUID();
     constructor(private tracks: MediaStreamTrack[] = []) {}
@@ -56,7 +56,7 @@ function setup(offers = false) {
   });
   const send = vi.fn(), failed = vi.fn(), outgoingFailed = vi.fn();
   const warning = vi.spyOn(browserDiagnostics, "debugError");
-  const transport = new ChannelTransport({ polite: true, iceServers: [], send, receive() {}, connected() {}, roomData() {}, failed, outgoingFailed });
+  const transport = new ChannelTransport({ polite: true, iceServers: [], send, receive() {}, connected() {}, roomData() {}, failed, outgoingFailed, ...viewer });
   return { add, send, failed, outgoingFailed, warning, transport };
 }
 
@@ -379,5 +379,51 @@ test("a better picture whose offer this side gives way on is withdrawn and offer
     await vi.waitFor(() => expect(candidate.stop).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
     expect((await offer()).picture).toMatchObject({ streamId: add.mock.calls[3][1].streams![0].id, state: "offered" });
+  } finally { transport.close(); }
+});
+
+// The sender's answer to the viewer's own exchange says nothing of a picture still on trial. It ends one only by
+// naming the picture's stream as the flow's, which is how a move reaches a viewer whose offer came first.
+test.each([
+  ["the sender's next offer withdraws it", false],
+  ["the sender's answer names it the flow's", true],
+] as const)("a viewer keeps the better picture it prepared across an exchange of its own, until %s", async (_, moved) => {
+  const pictureRemoved = vi.fn();
+  const { add, send, transport } = setup(true, { picture: () => true, pictureRemoved });
+  const stream = new MediaStream([track("video")]), flow = { flowId: "screen", streamId: "first" };
+  const incoming = { mid: "9", currentDirection: "recvonly", sender: { track: null },
+    receiver: { track: stream.getVideoTracks()[0], getParameters: () => ({ codecs: [{ mimeType: "video/AV1", payloadType: 45 }] }) } };
+  const pc = transport.pc as unknown as { getTransceivers(): unknown[]; setRemoteDescription(): Promise<void> };
+  pc.getTransceivers = () => [...add.mock.results.map(result => result.value), incoming];
+  pc.setRemoteDescription = async () => { transport.pc.ontrack?.({ streams: [stream] } as unknown as RTCTrackEvent); };
+  const offered: Av1PictureSignal = { flowId: "screen", streamId: stream.id, exchangeId: "offered", state: "offered" };
+  /** Whatever was signalled before has been handled once this side's next message is out. */
+  const settled = async () => {
+    const sent = send.mock.calls.length;
+    transport.resync();
+    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(sent));
+  };
+  /** An exchange the viewer begins, answered with what the sender's flow names. */
+  const own = async (tracks: NonNullable<ChannelSignal["tracks"]>) => {
+    const sent = send.mock.calls.length;
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    transport.signal({ exchangeId: send.mock.lastCall![0].exchangeId, description: { type: "answer", sdp: "answer" }, tracks });
+    await settled();
+  };
+  try {
+    transport.signal({ exchangeId: "offered", description: { type: "offer", sdp: "offer" }, tracks: [flow], picture: offered });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ picture: { ...offered, state: "accepted" } })));
+
+    transport.setOutgoing(new Map([["voice", { kind: "voice", stream: new MediaStream([track("audio")]) }]]));
+    await own([flow]);
+    expect(pictureRemoved).not.toHaveBeenCalled();
+
+    if (moved) await own([flow, { flowId: "screen", streamId: stream.id }]);
+    else {
+      transport.signal({ exchangeId: "withdrawn", description: { type: "offer", sdp: "offer" }, tracks: [flow] });
+      await settled();
+    }
+    expect(pictureRemoved.mock.calls).toEqual([[offered, moved ? stream : undefined]]);
   } finally { transport.close(); }
 });

@@ -9315,7 +9315,7 @@ async function receiveScreen(fixture: Awaited<ReturnType<typeof screenFixture>>,
   fixture.pc.ontrack?.({ streams: [stream] });
 }
 
-test.each(["promoted", "withdrawn", "failed-before-shown", "failed-after-shown"] as const)(
+test.each(["promoted", "offered-again", "withdrawn", "failed-before-shown", "failed-after-shown"] as const)(
   "a Native AV1 picture keeps the flow's source audio (%s)", async outcome => {
   const fixture = await screenFixture();
   const { media, session, state, pc, sent } = fixture;
@@ -9396,6 +9396,26 @@ test.each(["promoted", "withdrawn", "failed-before-shown", "failed-after-shown"]
     media.screenPresentation(binding.flowId, trial, "shown");
     expect(receipts()).toEqual([expect.objectContaining({ payload: { picture: { ...binding, state: "presented" } } })]);
 
+    if (outcome === "offered-again") {
+      // The sender names the same stream in a later offer of its own before it reads that report. The picture gives
+      // back the sound it borrowed, so its stream is taken again as a picture alone and proved anew.
+      const again = { ...binding, exchangeId: crypto.randomUUID() };
+      media.signal("pair", { exchangeId: again.exchangeId, description: { type: "offer", sdp: "again" },
+        tracks: [{ flowId: binding.flowId, streamId: floor.id }], picture: { ...again, state: "offered" } });
+      await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({
+        type: "signal", payload: expect.objectContaining({ picture: { ...again, state: "accepted" } }),
+      })));
+      expect(trial.getAudioTracks()).toEqual([]);
+      expect(inputs()?.find(input => input.selected)?.stream).toBe(floor);
+      observeChannelInputFrame(element as unknown as HTMLVideoElement, trial, binding.flowId,
+        () => media.screenPresentation(binding.flowId, trial, "prepared"));
+      requestFrame.mock.lastCall![0]();
+      frames++;
+      await vi.waitFor(() => expect(inputs()?.find(input => input.selected)?.stream).toBe(trial));
+      expect(trial.getAudioTracks()).toEqual([sound]);
+      media.screenPresentation(binding.flowId, trial, "shown");
+      expect(receipts()).toEqual([binding, again].map(attempt => expect.objectContaining({ payload: { picture: { ...attempt, state: "presented" } } })));
+    }
     if (outcome === "failed-after-shown") {
       media.screenPresentation(binding.flowId, trial, "failed");
       expect(inputs()?.find(input => input.selected)?.stream).toBe(floor);
