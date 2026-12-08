@@ -99,7 +99,11 @@
 .c3-monitor-source { min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 3px; }
 .c3-monitor-source .c3-watch-paused { display: inline-flex; align-items: center; gap: 4px; color: var(--ink); }
 .c3-watch-paused > .lr-glyph { color: var(--warn); }
-.c3-monitor-source > .lr-comic-tip-wrap { display: block; flex: none; min-width: 0; }
+/* The sharer's name shows whole or not at all: where it does not fit beside the title it wraps onto a line the caption clips,
+   so it gives way before the title truncates. The block padding keeps the title's focus ring inside the clip. */
+.c3-picture-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 4px; min-width: 0; padding-block: 6px; margin-block: -6px; max-block-size: calc(var(--type-label-line) + 12px); overflow-y: clip; }
+.c3-picture-caption > .lr-comic-tip-wrap { display: block; flex: none; min-width: 0; max-width: 100%; }
+.c3-picture-caption small { white-space: nowrap; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-monitor-source strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-monitor-tile-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; min-width: 0; margin-inline-start: auto; }
 .c3-monitor-publishing { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; min-width: 0; }

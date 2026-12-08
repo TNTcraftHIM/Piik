@@ -272,6 +272,13 @@ export function SourceAudience({ people, joined = false }: { people: readonly Au
   </span>;
 }
 
+function PictureCaption({ source, title }: { source: ChannelStageSource; title: string }) {
+  return <div className="c3-picture-caption">
+    <ShareTitleText title={title} displayTitle={source.displayTitle} />
+    <small><bdi>{source.name}</bdi></small>
+  </div>;
+}
+
 function SourceSocial({ source }: { source: ScreenStageSource | WatchStageSource }) {
   const social = useRef<HTMLDivElement>(null);
   const watch = source.kind === "watch";
@@ -554,7 +561,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                 <div className="c3-monitor-source-info">
                   <PawnSvg centered color={participantColor(source.userId)} identity={source.userId} avatar={source.avatar} />
                   <div className="c3-monitor-source">
-                    <ShareTitleText title={title} displayTitle={source.displayTitle} />
+                    <PictureCaption source={source} title={title} />
                   </div>
                   {!waiting && <SourceSocial source={source} />}
                 </div>
@@ -653,7 +660,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
     <footer><div className="c3-monitor-source-row" data-tooltip-controls>
       <div className="c3-monitor-source-info">
         <PawnSvg centered color={participantColor(source.userId)} identity={source.userId} avatar={source.avatar} />
-        <div className="c3-monitor-source"><ShareTitleText title={source.title} displayTitle={source.displayTitle} />
+        <div className="c3-monitor-source"><PictureCaption source={source} title={source.title} />
           {source.paused && <small className="c3-watch-paused"><Glyph name="pause" size={14} />{t("host.paused")}</small>}
         </div>
         <SourceSocial source={source} />
