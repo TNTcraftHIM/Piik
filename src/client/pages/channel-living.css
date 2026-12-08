@@ -488,7 +488,20 @@
 [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) .c3-identity:not(:focus-within, :has(.c3-name-popover:popover-open)),
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-living-actions { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-identity { width: 100%; }
-[data-layout="living"][data-sidebars="phone"] .c3-living-actions { flex-direction: row; flex-wrap: wrap; justify-content: center; max-width: 100%; }
+[data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-living-actions {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) var(--control-compact-size);
+  grid-template-rows: repeat(2, minmax(var(--control-compact-size), auto));
+  align-items: center;
+  gap: 4px;
+  & > .c3-room-slot { display: block; grid-area: 1 / 1 / 2 / -1; }
+  & > .c3-share-dock { grid-area: 2 / 1; justify-content: flex-end; }
+  & > .c3-dock-chat { grid-area: 2 / 2; }
+  & > .c3-popout-voice { grid-area: 1 / 1 / 2 / -1; }
+}
+/* The overview keeps the voice row where the room puts it. */
+[data-layout="living"][data-sidebars="phone"][data-overview]:not([data-room-list-open]) .c3-living-actions { align-self: stretch; align-items: start; }
 /* A phone's bar is as wide as the phone. With more than one voice room, the others stand on the line that names
    the room, above the controls, so the controls keep the one line they have with a single room. The name's line
    takes the controls' width and no more, whatever the room is called. */

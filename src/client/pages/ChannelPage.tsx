@@ -78,8 +78,7 @@ function workspaceLayout(width: number) {
   const phone = width <= PHONE_WIDTH;
   return {
     phone,
-    // The narrowest phone wraps the room heading and has room for the chat toggle there.
-    chatInBar: phone && width > 370,
+    chatInBar: phone,
     roomListFits: width >= 900,
     // The room list folds to its rail first; the companion pane closes after it.
     picturesFitWithChat: width >= ROOM_RAIL + COMPANION + PICTURE_STAGE_MIN,
@@ -771,7 +770,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   });
   const shareActions = room && can(room, "read") && <div className="c3-share-dock" data-tooltip-controls
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
-    <ChannelShareListDisclosure rowCount={orderedShareTargets.length} publishedCount={publishedCount} compact={compactShareDock}>
+    <ChannelShareListDisclosure rowCount={orderedShareTargets.length} publishedCount={publishedCount} compact={compactShareDock} inlineLimit={phone ? 0 : 1}>
       {orderedShareTargets.map(target => shareControl(target, railDock))}
     </ChannelShareListDisclosure>
     {shareControl(undefined, phone || railDock)}
@@ -798,7 +797,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         : t(hasVoiceIntent ? "channel.voiceDock.voiceConnecting" : "channel.voiceDock.notJoined")}</small>}
       <div ref={voiceSlot} className="c3-room-slot" />
       {shareActions}
-      {chatInBar && chatToggle}
+      {chatInBar && chatToggle && <span className="c3-dock-chat">{chatToggle}</span>}
     </div>
     {!bar && identity}
   </div>;

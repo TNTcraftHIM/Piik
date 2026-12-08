@@ -545,7 +545,7 @@ function ShareFailure({ error, onDismiss }: { error?: string; onDismiss(): void 
   </span>;
 }
 
-export function ChannelShareListDisclosure({ rowCount, publishedCount, compact, children }: { rowCount: number; publishedCount: number; compact: boolean; children: ReactNode }) {
+export function ChannelShareListDisclosure({ rowCount, publishedCount, compact, inlineLimit = 1, children }: { rowCount: number; publishedCount: number; compact: boolean; inlineLimit?: number; children: ReactNode }) {
   const { t } = useCopy();
   const id = useId();
   const trigger = useRef<HTMLSpanElement>(null);
@@ -554,7 +554,7 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, compact, 
   const [engaged, setEngaged] = useState(false);
   // Inline controls can already own focus or a nested picker when space changes.
   // Keep the list in its current presentation until that interaction ends.
-  const disclosed = open || compact && rowCount > 1 && !engaged;
+  const disclosed = open || compact && rowCount > inlineLimit && !engaged;
   const panelRef = useAnchoredPopover(trigger, panel, { side: "above", align: "start", minVisibleHeight: 120, enabled: disclosed });
   useLayoutEffect(() => {
     if (!rowCount && panel.current?.matches(":popover-open")) panel.current.hidePopover();
@@ -587,7 +587,7 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, compact, 
       onToggle={event => {
         if (event.target !== event.currentTarget) return;
         setOpen(event.newState === "open");
-        if (event.newState === "open" || compact && rowCount > 1) return;
+        if (event.newState === "open" || compact && rowCount > inlineLimit) return;
         const list = event.currentTarget;
         const dock = list.closest(".c3-share-dock");
         const doc = list.ownerDocument;
