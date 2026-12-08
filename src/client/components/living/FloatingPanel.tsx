@@ -1,3 +1,5 @@
+import { observeSheetSwipe, placePhoneSheet } from "./phone-sheet";
+import { PHONE_WIDTH } from "../../lib/use-element-width";
 import { DRAG_ACTIVATION_DISTANCE_PX } from "../../ui/control-timing";
 import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -33,6 +35,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
   const { t } = useCopy();
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
+  const [sheet, setSheet] = useState(false);
   const returnedClosed = useRef(false);
   const opening = useRef(false);
   const panelWindow = usePanelWindow(detachable || directWindow, owner => {
@@ -41,6 +44,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     }
   }, onNativeReady);
   const { container, slot, surfaceDocument, detached } = panelWindow;
+  const movable = !sheet && !detached;
   useImperativeHandle(windowControl, () => ({
     close: panelWindow.close,
   }));
@@ -156,6 +160,15 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
       // Native hiding/adoption can precede React's effect cleanup. Only this
       // document's visible panel can update its remembered in-page position.
       if (panel.ownerDocument !== document || !panel.matches(":popover-open")) return;
+      const phone = window.innerWidth <= PHONE_WIDTH;
+      setSheet(phone);
+      panel.classList.toggle("lr-phone-sheet", phone);
+      if (phone) {
+        panel.style.inset = "auto";
+        placePhoneSheet(panel);
+        return;
+      }
+      panel.style.maxWidth = "";
       const bounds = surfaceViewport(panel.ownerDocument);
       const left = bounds.left + 12, top = bounds.top + 12;
       const right = bounds.right - 12, bottom = bounds.bottom - 12;
@@ -202,6 +215,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     document.addEventListener("fullscreenchange", resize);
     // Content changes keep the chosen top-left corner; viewport changes above
     // retain relative placement. Both still constrain the panel to the viewport.
+    const removeSwipe = observeSheetSwipe(panel);
     observer.observe(panel);
     return () => {
       placePanel.current = null;
@@ -210,6 +224,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
       viewport?.removeEventListener("scroll", resize);
       window.removeEventListener("resize", resize);
       document.removeEventListener("fullscreenchange", resize);
+      removeSwipe();
       observer.disconnect();
     };
   }, [open, trigger, compact, anchorOnOpen, detached]);
@@ -254,17 +269,17 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
           if (event.currentTarget.contains(document.activeElement)) focusTrigger();
         }
       }}>
-      <header className="lr-floating-header" role="group" tabIndex={detached ? undefined : 0} aria-label={detached ? title : t("floating.move")}
-          aria-describedby={detached ? undefined : `${id}-move-hint`}
-          onPointerDown={detached ? undefined : event => startGesture(event, "move")}
+      <header className="lr-floating-header" role="group" tabIndex={movable ? 0 : undefined} aria-label={movable ? t("floating.move") : title}
+          aria-describedby={movable ? `${id}-move-hint` : undefined}
+          onPointerDown={movable ? event => startGesture(event, "move") : undefined}
           onKeyDown={event => {
-            if (detached || event.target !== event.currentTarget || !event.key.startsWith("Arrow") || !panelRef.current) return;
+            if (!movable || event.target !== event.currentTarget || !event.key.startsWith("Arrow") || !panelRef.current) return;
             event.preventDefault();
             const rect = panelRef.current.getBoundingClientRect();
             placePanel.current?.({ x: rect.left + (event.key === "ArrowLeft" ? -24 : event.key === "ArrowRight" ? 24 : 0),
               y: rect.top + (event.key === "ArrowUp" ? -24 : event.key === "ArrowDown" ? 24 : 0) });
           }}>
-        <span className="lr-floating-title">{!detached && <Glyph name="grip" size={17} />}
+        <span className="lr-floating-title">{movable && <Glyph name="grip" size={17} />}
           <b>{title}</b></span>
         <span id={`${id}-move-hint`} className="visually-hidden">{t("floating.moveHint")}</span>
         {detachable && !directWindow && !detached && panelWindowAPI(typeof window === "undefined" ? null : window) &&
@@ -282,7 +297,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
           : t("floating.detachFailed")}</p>}
         {children}
       </div>
-      {!detached && <span className="lr-floating-resize"
+      {movable && <span className="lr-floating-resize"
         role="group" tabIndex={0} aria-label={t("floating.resize")} aria-describedby={`${id}-resize-hint`}
         onPointerDown={event => startGesture(event, "resize")} onKeyDown={event => {
           if (!event.key.startsWith("Arrow") || !panelRef.current) return;
