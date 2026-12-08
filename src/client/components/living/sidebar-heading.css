@@ -5,7 +5,10 @@
   --workspace-heading-gap: 6px;
   --workspace-heading-label-start: calc(var(--workspace-rail-inset) + var(--control-dense-size) + var(--workspace-heading-gap));
 }
+@property --workspace-sidebar-edge { syntax: "<length>"; inherits: true; initial-value: 0px; }
 .lr-workspace-shell {
+  --workspace-pane-motion: var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
+  transition: --workspace-sidebar-edge var(--workspace-pane-motion);
   display: grid;
   border: 1px solid var(--line);
   border-radius: var(--c3-shell-radius);
@@ -38,4 +41,18 @@
   font-size: var(--type-label-size);
   line-height: var(--type-label-line);
   font-weight: var(--type-weight-strong);
+}
+
+/* Keep drawers painted while they travel to their closed edge. */
+:is([data-sidebars="phone"], [data-sidebar-drawer]) .lr-workspace-sidebar {
+  translate: 0;
+  transition: translate var(--workspace-pane-motion), display var(--motion-surface) allow-discrete;
+}
+[data-sidebars="phone"] .lr-workspace-sidebar[hidden],
+[data-sidebar-drawer][data-sidebar-collapsed] .lr-workspace-sidebar {
+  translate: calc(var(--workspace-drawer-rest, 0px) - 100%) 0;
+}
+.lr-workspace-sidebar[hidden] { pointer-events: none; }
+@starting-style {
+  [data-sidebars="phone"] .lr-workspace-sidebar { translate: -100% 0; }
 }
