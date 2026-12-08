@@ -291,6 +291,8 @@ export interface ChannelStageProps {
   theaterMode: ReturnType<typeof useTheaterMode>;
   onPlaybackSettings(trigger: HTMLButtonElement): void;
   sources: ChannelStageSource[];
+  preparations?: { key: string; phase: "picker" | "preparing"; onCancel(button?: HTMLButtonElement): void }[];
+  hasPublishedShare?: boolean;
   focusedId: string | null;
   canSubscribe: boolean;
   onFocus: (id: string | null) => void;
@@ -318,7 +320,7 @@ function SourceControl({ source, onInputPolicy, onInputDecide, onInputSimultaneo
 }
 
 /** Subscription belongs to the caller. Focus only changes the layout of existing players. */
-export function ChannelStage({ layoutHome, companion, theaterMode: [theater, setTheater], onPlaybackSettings, sources, focusedId, canSubscribe, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
+export function ChannelStage({ layoutHome, companion, theaterMode: [theater, setTheater], onPlaybackSettings, sources, preparations, hasPublishedShare, focusedId, canSubscribe, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
   onInputPolicy, onInputDecide, onInputSimultaneous, onInputShortcut }: ChannelStageProps) {
   const { lang, t } = useCopy();
   const retained = sources.filter(source => source.kind === "waiting" || source.owned || source.subscribed || source.kind === "screen" && source.stage?.step === "requesting");
@@ -393,7 +395,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
       tiles.removeEventListener("resize", measure, true);
       window.removeEventListener("resize", measure);
     };
-  }, [layoutSources, focused?.id, theater, lang, companion, layoutHome, fitGrid]);
+  }, [layoutSources, focused?.id, theater, lang, companion, layoutHome, fitGrid, preparations?.length, hasPublishedShare]);
   useLayoutEffect(() => {
     for (const tile of grid.current?.querySelectorAll<HTMLElement>('article[hidden], article.is-thumbnail') ?? []) {
       for (const panel of tile.querySelectorAll<HTMLElement>('[popover]:popover-open')) panel.hidePopover();
@@ -422,7 +424,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
   }, [focused?.id]);
   const hasFocusedMedia = focused?.kind === "watch" ? !!focused.player?.video : focused?.kind === "screen" && hasPicture(focused);
   useEffect(() => { if (!hasFocusedMedia) setTheater(false); }, [focused?.id, hasFocusedMedia, setTheater]);
-  if (!sources.length) return null;
+  if (!sources.length && !preparations?.length) return null;
   const layoutInToolbar = layoutHome && !theater;
   const layoutControls = active.length > 1 && <div className="c3-monitor-layout">
     {focused && <label className="c3-theater-source">
@@ -445,8 +447,16 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
     </div>
   </div>;
 
-  return <section ref={stage} hidden={!active.length && !available.length} className={`c3-monitor${theater && focused ? " is-theater" : ""}`} aria-label={t("screen.sharedScreens")}>
+  return <section ref={stage} hidden={!active.length && !available.length && !preparations?.length} className={`c3-monitor${theater && focused ? " is-theater" : ""}`} aria-label={t("screen.sharedScreens")}>
 
+    {preparations?.map(({ key, phase, onCancel }) => <article key={key} className="c3-monitor-tile c3-preparation">
+      <div className="c3-monitor-wait">
+        <BrandLoader />
+        <span role="status">{t(phase === "picker" ? "host.capture.chooseInSystem" : "host.capture.preparingPicture")}</span>
+        {hasPublishedShare && <small>{t("host.capture.cancelPreparationHint")}</small>}
+        <Btn icon="x" size="compact" quiet title="host.capture.cancelPreparation" cap="common.cancel" onClick={event => onCancel(event?.currentTarget)} />
+      </div>
+    </article>)}
     {retained.length > 0 && <>
       <header className="c3-monitor-heading" hidden={!active.length || !!layoutInToolbar}>
         <div><Glyph name="tv" size={18} /><Cap k={{ text: t("screen.screens") }} /><small>{active.length}</small></div>

@@ -28,7 +28,7 @@ import { ChannelRemovableRoom } from "../channel/components/ChannelRemovableRoom
 import { can, viewSourceKey, type ChannelPublication } from "../channel/protocol";
 import { type ClosedFormOutcome, type ClosedFormSuccess, settingsActionFailure, useKeyedSettingsAction, useSettingsAction } from "../ui/use-settings-action";
 import { WatchEmbedPreview } from "../channel/components/WatchEmbedPreview";
-import { ChannelShareControl, ChannelShareListDisclosure, type PublicationActions, type ShareStartAction, useWatchSourceDialog, WatchSourceDialog } from "../channel/components/ChannelShareControl";
+import { focusAfterShareAction, ChannelShareControl, ChannelShareListDisclosure, type PublicationActions, type ShareStartAction, useWatchSourceDialog, WatchSourceDialog } from "../channel/components/ChannelShareControl";
 import { ChannelExternalInput } from "../channel/components/ChannelExternalInput";
 import { ChannelConversation } from "../channel/components/ChannelConversation";
 import { ChannelJoinVoice } from "../channel/components/ChannelJoinVoice";
@@ -427,9 +427,19 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     previousOwnedScreens.current = new Set(owned.map(source => source.id));
     if (added) setSourceView({ roomId: added.roomId, focusedId: added.id });
   }, [roomId, mine.map(source => source.id).join(","), watches.map(source => source.id).join(",")]);
-  const hasPictures = visibleScreens.length > 0;
+  const shareTargets = channel.shareTargets(roomId);
+  const preparations = shareTargets.flatMap(target => {
+    if (target.kind !== "add") return [];
+    const phase = channel.browserCapturePreparation(roomId, target);
+    return phase ? [{ key: sourceActionKey(roomId, target), phase,
+      onCancel: (button?: HTMLButtonElement) => {
+        const restoreFocus = focusAfterShareAction(button, () => button?.ownerDocument.querySelector<HTMLButtonElement>("#c3-start-sharing"));
+        void channel.cancelScreenSelection(roomId, target).catch(() => {}).finally(restoreFocus);
+      } }] : [];
+  });
+  const hasPictures = visibleScreens.length > 0 || preparations.length > 0;
   const chatHasToggle = hasPictures || minimal;
-  const defaultCompanion = !minimal && (!hasPictures || (phone ? visibleScreens.length === 1 : workspace.picturesFitWithChat)) ? "chat" : "none";
+  const defaultCompanion = !minimal && (!hasPictures || (phone ? visibleScreens.length + preparations.length === 1 : workspace.picturesFitWithChat)) ? "chat" : "none";
   const baseCompanion = companionChoice ?? defaultCompanion;
   const companionPane = phone && (mobilePane === "people" || mobilePane === "chat") ? mobilePane : baseCompanion;
   const roomToolOpen = toolSurface.open && !isSpeakerOverlay(toolSurface.mode);
@@ -713,7 +723,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       </>}
     </div></div>
   </div>;
-  const shareTargets = channel.shareTargets(roomId);
+  const publishedCount = mine.filter(screen => screen.roomId === roomId).length
+    + confirmedWatches.filter(watch => watch.roomId === roomId && watch.sessionId === sessionId).length;
   const startPrefix = sourceActionKey(roomId, { kind: "add", id: "" });
   const failedAdds = Array.from(shareStart.errors).flatMap(([key, error]) => {
     if (!key.startsWith(startPrefix)) return [];
@@ -740,7 +751,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   };
   const railDock = !bar && roomListCompact;
   const compactShareDock = bar || railDock;
-  const orderedShareTargets = shareTargets.slice().sort((a, b) => {
+  const orderedShareTargets = shareTargets.filter(target => target.kind !== "add" || !channel.browserCapturePreparation(roomId, target)).sort((a, b) => {
     // Pending Add rows still follow local operation order.
     if (a.kind === "add") return b.kind === "add" ? 0 : 1;
     if (b.kind === "add") return -1;
@@ -748,8 +759,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   });
   const shareActions = room && can(room, "read") && <div className="c3-share-dock" data-tooltip-controls
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
-    <ChannelShareListDisclosure rowCount={shareTargets.length} publishedCount={mine.filter(screen => screen.roomId === roomId).length
-      + confirmedWatches.filter(watch => watch.roomId === roomId && watch.sessionId === sessionId).length} compact={compactShareDock}>
+    <ChannelShareListDisclosure rowCount={orderedShareTargets.length} publishedCount={publishedCount} compact={compactShareDock}>
       {orderedShareTargets.map(target => shareControl(target, railDock))}
     </ChannelShareListDisclosure>
     {shareControl(undefined, phone || railDock)}
@@ -1004,7 +1014,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                   onChange={chooseInitialLayout} />}
               </div>}
           </section>}
-        <div className={`c3-workspace${visibleScreens.length ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>
+        <div className={`c3-workspace${hasPictures ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>
           {stageOffersStart && <div className="c3-living-tv">
             <StageTv hasEntry label={t("channel.previewPage.shareAScreen")}><div className="c3-quick-start">
               <p>{t("channel.previewPage.quickStartHint")}</p>
@@ -1012,7 +1022,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 disabled={!connected} onClick={event => { stageShareButton.current = event?.currentTarget ?? null; setPickerRoom(roomId); }} />
             </div></StageTv>
           </div>}
-          <ChannelStage companion={visibleCompanion} layoutHome={!phone ? stageLayoutHome : undefined} theaterMode={theaterMode}
+          <ChannelStage preparations={preparations} hasPublishedShare={publishedCount > 0} companion={visibleCompanion} layoutHome={!phone ? stageLayoutHome : undefined} theaterMode={theaterMode}
             onPlaybackSettings={trigger => openPersonalSettings({ section: "playback", trigger })} sources={[...[...activeScreens, ...availableScreens].map(publication => ({
             kind: "screen" as const, id: publication.id, roomId: publication.roomId, predecessor: publication.predecessor, pictureAdmitted: rooms.some(room => room.id === publication.roomId && can(room, "read")), userId: publication.userId, name: nameOfUser(publication.userId),
             hidden: !displayedSources.has(publication.id),

@@ -26,6 +26,7 @@
 .c3-monitor-grid.is-focused:has(> .is-thumbnail) { grid-template-rows: minmax(min-content, 1fr) auto; }
 .c3-monitor-grid:has(.lr-remote-keyboard, .lr-remote-password) { grid-auto-rows: minmax(min-content, 1fr); }
 .c3-monitor-tile { position: relative; display: flex; flex-direction: column; grid-column: span 2; min-width: 0; min-height: 0; background: var(--wall); border: 1px solid var(--line); border-radius: var(--c3-surface-radius); container-type: inline-size; }
+.c3-monitor > .c3-preparation { flex: none; }
 .c3-monitor-tile > :is(.c3-video, .c3-monitor-wait) { flex: 1; min-height: var(--c3-stage-picture-min); aspect-ratio: auto; }
 .c3-monitor-tile.is-focused { grid-column: 1 / -1; grid-row: 1; order: -1; position: sticky; left: 0; width: var(--stage-focused-width, 100cqi); justify-self: start; border-color: var(--action); }
 .c3-monitor-tile.is-thumbnail { grid-column: auto; grid-row: 2; width: 100%; height: max-content; min-height: 0; }

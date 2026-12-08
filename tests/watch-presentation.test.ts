@@ -786,6 +786,18 @@ it.each([
   expect(html).not.toContain(t("en", "channel.previewPage.reconnecting"));
 });
 
+it("shows a cancellable preparation in an otherwise empty picture stage", () => {
+  setCopy({ lang: "en" });
+  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
+    sources: [], preparations: [{ key: "selection", phase: "preparing", onCancel() {} }],
+    focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, async onPause() {}, onStop() {},
+    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+  }));
+  expect(html).toContain(t("en", "host.capture.preparingPicture"));
+  expect(html).toContain('aria-label="' + t("en", "host.capture.cancelPreparation") + '"');
+  expect(html).not.toContain(t("en", "host.capture.cancelPreparationHint"));
+});
+
 it("draws an ended share in the place its picture had", () => {
   setCopy({ lang: "en" });
   const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
