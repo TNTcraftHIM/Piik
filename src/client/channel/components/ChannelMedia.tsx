@@ -35,7 +35,6 @@ import { useLongWait } from "../../ui/long-wait";
 import { Glyph } from "../../ui/icons";
 import { RemoteControl } from "../../components/living/RemoteControl";
 import type { InputTransport } from "../../remote-control/input-route";
-import { ChannelAction } from "./ChannelAction";
 import "./channel-media.css";
 import type { WatchPlayer } from "../watch-playback";
 import type { WatchPlayback } from "../protocol";
@@ -836,8 +835,10 @@ export function ChannelAudio({ publicationId, stream, muted, volume, voiceContex
   const output = useRef<ViewerAudio | null>(null);
   const playing = useRef(false);
   const outputReady = useRef(false);
-  const [blocked, setBlocked] = useState(false);
-  const { t } = useCopy();
+  const blocked = useMemo(() => ({ retry() {
+    output.current?.resume();
+    void ref.current?.play().catch(() => {});
+  } }), []);
   const track = stream.getAudioTracks()[0];
   useEffect(() => {
     const element = ref.current;
@@ -847,7 +848,7 @@ export function ChannelAudio({ publicationId, stream, muted, volume, voiceContex
     playing.current = false;
     const playback = output.current = new ViewerAudio(element, () => {}, voiceContext, 4, ready => {
       outputReady.current = ready;
-      if (playing.current && !element.paused) onRendering(publicationId, stream, ready ? "playing" : "blocked");
+      if (playing.current && !element.paused) onRendering(publicationId, stream, ready ? "playing" : blocked);
     });
     playback.bind(stream);
     const unregister = registerDebugCollector("voice-playback", () => debugSample("audio", "voice-player", () => ({
@@ -855,11 +856,9 @@ export function ChannelAudio({ publicationId, stream, muted, volume, voiceContex
       outputReady: outputReady.current, currentTime: element.currentTime, elementMuted: element.muted,
     })));
     let current = true;
-    setBlocked(false);
     void element.play().catch(error => {
       if (!current || error?.name === "AbortError") return;
-      setBlocked(true);
-      onRendering(publicationId, stream, "blocked");
+      onRendering(publicationId, stream, blocked);
     });
     return () => {
       current = false;
@@ -871,24 +870,22 @@ export function ChannelAudio({ publicationId, stream, muted, volume, voiceContex
       element.pause();
       element.srcObject = null;
     };
-  }, [publicationId, stream, track, voiceContext, onRendering]);
+  }, [publicationId, stream, track, voiceContext, onRendering, blocked]);
   useEffect(() => { output.current?.setLevel(volume); output.current?.setMuted(muted); }, [stream, track, volume, muted]);
   const stopRendering = () => {
     playing.current = false;
     onRendering(publicationId, stream, undefined);
   };
-  return <><audio ref={ref} aria-label={label}
+  return <audio hidden ref={ref} aria-label={label}
     onPlaying={() => {
       playing.current = true;
-      setBlocked(false);
-      onRendering(publicationId, stream, outputReady.current ? "playing" : "blocked");
+      onRendering(publicationId, stream, outputReady.current ? "playing" : blocked);
     }} onWaiting={stopRendering}
     onPause={({ currentTarget }) => {
       if (!currentTarget.paused || currentTarget.srcObject !== stream || currentTarget.ended) return;
       playing.current = false;
-      setBlocked(true);
-      onRendering(publicationId, stream, "blocked");
-    }} onEnded={stopRendering} onEmptied={stopRendering} />
-    {blocked && <ChannelAction icon="speaker" label={t("screen.playNamed", { label })}
-      onClick={() => { void ref.current?.play().catch(() => {}); }} />}</>;
+      onRendering(publicationId, stream, blocked);
+    }} onEnded={stopRendering}
+    // A rebinding queues the previous binding's emptied event; only an element left without this stream stops it.
+    onEmptied={({ currentTarget }) => { if (currentTarget.srcObject !== stream) stopRendering(); }} />;
 }
