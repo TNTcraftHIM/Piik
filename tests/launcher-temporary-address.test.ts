@@ -70,22 +70,29 @@ test("checking asks at once, and replacing a working address asks only after it 
     await act(async () => dom.dispatch("click", button("client.launch.address.check")!));
     expect(onCheck).toHaveBeenCalledOnce();
 
-    expect(button("client.launch.address.confirmReplace")).toBeUndefined();
-    await act(async () => dom.dispatch("click", button("client.launch.address.replace")!));
+    const openReplacement = () => act(async () => dom.dispatch("click", button("client.launch.address.replace")!));
+    await openReplacement();
+    expect(button("common.cancel")).toBeDefined();
+    await act(async () => dom.dispatch("click", button("common.cancel")!));
+    expect(button("common.cancel")).toBeUndefined();
+    await openReplacement();
+    await act(async () => dom.dispatch("keydown", button("common.cancel")!, "Escape"));
+    expect(button("common.cancel")).toBeUndefined();
     expect(onReplace).not.toHaveBeenCalled();
+    await openReplacement();
     expect(dom.container.textContent).toContain(t("en", "client.launch.address.replaceNote"));
     // A reachability check keeps the same confirmation; a different address requires its own.
     const publish = (address: string, reachable: boolean) => act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
       address: { state: "published", origin: address, reachable }, onCheck, onReplace, onCancel,
     })));
     await publish(origin, false);
-    expect(button("client.launch.address.confirmReplace")).toBeDefined();
+    expect(button("common.cancel")).toBeDefined();
     await publish("https://replacement.example", true);
-    expect(button("client.launch.address.confirmReplace")).toBeUndefined();
+    expect(button("common.cancel")).toBeUndefined();
     await publish(origin, true);
-    expect(button("client.launch.address.confirmReplace")).toBeUndefined();
+    expect(button("common.cancel")).toBeUndefined();
     await act(async () => dom.dispatch("click", button("client.launch.address.replace")!));
-    await act(async () => dom.dispatch("click", button("client.launch.address.confirmReplace")!));
+    await act(async () => dom.dispatch("click", button("client.launch.address.replace")!));
     expect(onReplace).toHaveBeenCalledExactlyOnceWith();
 
     // With no address there is nothing to lose, so one press asks.
@@ -147,11 +154,11 @@ test("a lost address command reply still reloads the current address", async () 
   try {
     const { AppLauncherPage } = await import("../src/client/pages/AppLauncherPage");
     await act(async () => dom.root.render(createElement(AppLauncherPage)));
-    const click = (key: "client.launch.address.replace" | "client.launch.address.confirmReplace") =>
+    const replace = () =>
       act(async () => dom.dispatch("click", Array.from(dom.container.getElementsByTagName("button"))
-        .find(candidate => candidate.textContent === t("en", key))!));
-    await click("client.launch.address.replace");
-    await click("client.launch.address.confirmReplace");
+        .find(candidate => candidate.textContent === t("en", "client.launch.address.replace"))!));
+    await replace();
+    await replace();
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       "/api/client-launcher", "/api/client-launcher/bookmarks", "/api/client-launcher/address/replace", "/api/client-launcher",
     ]);

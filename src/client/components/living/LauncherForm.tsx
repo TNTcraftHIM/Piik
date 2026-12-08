@@ -1,3 +1,4 @@
+import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
 import { useId, useState, type MouseEvent, type ReactNode } from "react";
 import { CertificateFingerprint, fingerprintBytes } from "./CertificateFingerprint";
 import { Tooltip } from "./Tooltip";
@@ -49,11 +50,8 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
 }) {
   const { t } = useCopy();
   const [busy, setBusy] = useState<"check" | "replace" | "cancel">();
-  const [replaceOrigin, setReplaceOrigin] = useState<string>();
-  const confirmId = useId();
   const origin = address.state === "published" ? address.origin : "";
   const clipboard = useClipboardResult(origin);
-  if (replaceOrigin && replaceOrigin !== origin) setReplaceOrigin(undefined);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const run = (action: "check" | "replace" | "cancel", task: () => Promise<void>) => {
     setBusy(action);
@@ -98,15 +96,9 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
       <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} />
       <Btn icon="refresh" size="dense" quiet title="client.launch.address.check" cap="client.launch.address.check"
         busy={busy === "check"} disabled={!!busy} onClick={() => run("check", onCheck)} />
-      <Btn icon="link" size="dense" quiet title="client.launch.address.replace" cap="client.launch.address.replace"
-        expanded={!!replaceOrigin} controls={confirmId} disabled={!!busy} onClick={() => setReplaceOrigin(replaceOrigin ? undefined : origin)} />
+      <ChannelInlineConfirm key={origin} icon="link" size="dense" label={t("client.launch.address.replace")}
+        question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />
     </div>
-    {/* Replacing an address that works ends every visit made through it, so it is said before it is done. */}
-    {replaceOrigin && <div id={confirmId} className="lr-launcher-address-confirm">
-      <p>{t("client.launch.address.replaceNote")}</p>
-      <Btn icon="link" size="dense" tone="danger" title="client.launch.address.confirmReplace" cap="client.launch.address.confirmReplace"
-        busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
-    </div>}
     {requestNotice}
   </div>;
 }
