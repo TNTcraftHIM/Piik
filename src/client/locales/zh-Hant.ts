@@ -285,6 +285,7 @@ export const zhHant = {
   "conversation.replyNotifyOn": "會提醒對方；關閉後只引用原訊息",
   "conversation.replyNotifyOff": "不會提醒對方；開啟後會傳送提醒",
   "conversation.replyNotify": "提醒回覆對象",
+  "conversation.replyNotify.short": "提醒",
   "conversation.cancelReply": "取消回覆，保留草稿",
   "conversation.addFiles": "新增檔案",
   "conversation.message": "訊息內容",

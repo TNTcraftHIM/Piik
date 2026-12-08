@@ -294,6 +294,7 @@ export const en: Record<CopyKey, string> = {
   "conversation.replyNotifyOn": "Notifies the author; turn off to quote without notifying",
   "conversation.replyNotifyOff": "Doesn't notify the author; turn on to notify",
   "conversation.replyNotify": "Notify reply recipient",
+  "conversation.replyNotify.short": "Notify",
   "conversation.cancelReply": "Cancel reply and keep draft",
   "conversation.addFiles": "Add files",
   "conversation.message": "Message",

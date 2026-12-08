@@ -285,6 +285,7 @@ export const ko = {
   "conversation.replyNotifyOn": "작성자에게 알림을 보내요. 끄면 알림 없이 인용해요",
   "conversation.replyNotifyOff": "작성자에게 알림을 보내지 않아요. 켜면 알림을 보내요",
   "conversation.replyNotify": "답장 받는 사람에게 알림",
+  "conversation.replyNotify.short": "알림",
   "conversation.cancelReply": "답장 취소 및 작성 내용 유지",
   "conversation.addFiles": "파일 추가",
   "conversation.message": "메시지",

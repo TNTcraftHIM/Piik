@@ -285,6 +285,7 @@ export const ja = {
   "conversation.replyNotifyOn": "投稿者に通知します。オフにすると通知せずに引用します",
   "conversation.replyNotifyOff": "投稿者には通知しません。オンにすると通知します",
   "conversation.replyNotify": "返信先に通知",
+  "conversation.replyNotify.short": "通知",
   "conversation.cancelReply": "返信をキャンセルして下書きを残す",
   "conversation.addFiles": "ファイルを追加",
   "conversation.message": "メッセージ",

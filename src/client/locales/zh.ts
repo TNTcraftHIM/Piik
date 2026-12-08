@@ -292,6 +292,7 @@ export const zh = {
   "conversation.replyNotifyOn": "会提醒对方；关闭后只引用原消息",
   "conversation.replyNotifyOff": "不会提醒对方；开启后发送提醒",
   "conversation.replyNotify": "提醒回复对象",
+  "conversation.replyNotify.short": "提醒",
   "conversation.cancelReply": "取消回复，保留草稿",
   "conversation.addFiles": "添加文件",
   "conversation.message": "消息内容",

@@ -80,7 +80,8 @@
 .c3-compose-reply > .lr-comic-tip-wrap { flex: none; }
 .c3-compose-reply strong, .c3-compose-reply small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-compose-reply small { margin-top: 3px; color: var(--muted); }
-.c3-reply-notify { flex: none; font-size: 19px; }
+.c3-reply-notify { flex: none; }
+.c3-reply-notify-mark { font-size: 19px; line-height: 1; }
 .c3-message-reference { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 3px 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-align: start; cursor: pointer; }
 .c3-message-reference.is-deleted { cursor: default; }
 .c3-message-reference > svg, .c3-message-reference > strong { flex: none; }

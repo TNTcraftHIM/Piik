@@ -671,7 +671,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         <Tooltip text={draftReply.notify ? t("conversation.replyNotifyOn")
           : t("conversation.replyNotifyOff")}>
           <button type="button" className={`lr-btn is-compact is-quiet c3-reply-notify${draftReply.notify ? " is-on" : ""}`} aria-pressed={draftReply.notify}
-            aria-label={t("conversation.replyNotify")} onClick={() => updateDraft(value => ({ ...value, reply: value.reply && { ...value.reply, notify: !value.reply.notify } }))}>@</button>
+            aria-label={t("conversation.replyNotify")} onClick={() => updateDraft(value => ({ ...value, reply: value.reply && { ...value.reply, notify: !value.reply.notify } }))}>
+            <span aria-hidden="true" className="c3-reply-notify-mark">@</span><span className="lr-cap">{t("conversation.replyNotify.short")}</span></button>
         </Tooltip>
         <ChannelAction icon="x" quiet iconOnly textTooltip label={t("conversation.cancelReply")} onClick={cancelReply} />
       </div>}
