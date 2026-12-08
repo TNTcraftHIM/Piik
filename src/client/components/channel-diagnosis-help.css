@@ -42,12 +42,6 @@
   text-align: start;
 }
 
-.c3-diagnosis-help summary {
-  padding-block: 10px;
-  cursor: pointer;
-  font-weight: 600;
-}
-
 .c3-diagnosis-help ul {
   margin: 0 0 10px;
   padding-inline-start: 1.3em;

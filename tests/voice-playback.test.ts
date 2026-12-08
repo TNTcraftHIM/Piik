@@ -1,10 +1,11 @@
-import { createElement } from "react";
+import { mountReactDOM } from "./fixtures/react-dom";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { ChannelVoiceRooms } from "../src/client/channel/components/ChannelVoiceRooms";
 import type { ChannelController, ReceiveStage } from "../src/client/channel/types";
 import { setCopy, t } from "../src/client/ui/copy";
-import { roomVoiceStatus, voicePlaybackPublications, waitingVoicePublication } from "../src/client/channel/use-voice-playback";
+import { type VoiceRendering, roomVoiceStatus, voicePlaybackPublications, waitingVoicePublication } from "../src/client/channel/use-voice-playback";
 import { listeningVoicePublications } from "../src/client/channel/presentation";
 import type { ChannelPublication, ChannelSnapshot } from "../src/client/channel/protocol";
 
@@ -76,7 +77,7 @@ test("selection requires the current live audio track rather than a retained or 
 
 test("voice rendering is independent of room membership and subscription", () => {
   const { state } = fixture();
-  const rendering = new Map<string, "playing" | "blocked">();
+  const rendering = new Map<string, VoiceRendering>();
   const status = (roomId: string) => roomVoiceStatus(state, "listener", roomId, rendering);
   // The connecting line is about the voice that was asked for and is not heard yet.
   const waiting = (roomId: string) => waitingVoicePublication(state, "listener", roomId, rendering)?.id;
@@ -85,7 +86,7 @@ test("voice rendering is independent of room membership and subscription", () =>
   rendering.set("speaker", "playing");
   expect([status("a"), status("b")]).toEqual(["connected", "connected"]);
   expect(waiting("a")).toBeUndefined();
-  rendering.set("speaker", "blocked");
+  rendering.set("speaker", { retry() {} });
   expect(status("a")).toBe("joined");
   expect(waiting("a")).toBeUndefined();
   rendering.clear();
@@ -118,4 +119,33 @@ test.each<[ReceiveStage | undefined, string]>([
     renderingBySpeaker: new Map(), shortcuts: { bindings: {} as never, mac: false } }));
   expect(html).toContain(`<small role="status" data-status="joining">${line}</small>`);
   expect(receiveStage).toHaveBeenCalledWith("voice-a");
+});
+
+test("one room action plays all its blocked voices in the same press", async () => {
+  setCopy({ lang: "en" });
+  const { state } = fixture();
+  const [first, second] = [vi.fn(), vi.fn()];
+  state.voice.push({ ...state.voice[1], sessionId: "another" });
+  state.publications.push({ ...state.publications[0], id: "another-mic", sessionId: "another" });
+  state.voice.find(voice => voice.sessionId === "listener" && voice.roomId === "b")!.deafened = true;
+  Object.assign(state, { channel: { rooms: [{ id: "a", name: "Room A" }, { id: "b", name: "Room B" }] } });
+  const channel = { sessionId: "listener", voiceMicrophonePending: () => false, canUnmute: () => true } as unknown as ChannelController;
+  const dom = mountReactDOM();
+  try {
+    await act(() => dom.root.render(createElement(ChannelVoiceRooms, { channel, state, browsingRoomId: "b", onBrowse() {},
+      joined: state.voice.filter(voice => voice.sessionId === "listener"), shortcuts: { bindings: {} as never, mac: false },
+      renderingBySpeaker: new Map([["speaker", { retry: first }], ["another", { retry: second }]]) })));
+    const buttons = Array.from(dom.container.getElementsByTagName("button"))
+      .filter(button => button.getAttribute("aria-label") === "Play voices");
+    expect(buttons).toHaveLength(1);
+    const roomA = Array.from(dom.container.getElementsByTagName("div")).find(group => group.getAttribute("role") === "group"
+      && group.getElementsByTagName("button")[0]?.textContent === "Room A");
+    expect(Array.from(roomA!.getElementsByTagName("button"))).toContain(buttons[0]);
+    await act(() => dom.dispatch("click", buttons[0]));
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.unstubAllGlobals();
+  }
 });

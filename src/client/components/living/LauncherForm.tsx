@@ -1,4 +1,6 @@
-import { Fragment, useId, useState, type MouseEvent, type ReactNode } from "react";
+import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
+import { useId, useState, type MouseEvent, type ReactNode } from "react";
+import { CertificateFingerprint, fingerprintBytes } from "./CertificateFingerprint";
 import { Tooltip } from "./Tooltip";
 import { NumberControl } from "./NumberControl";
 import { DisclosureSummary, Btn, Pill } from "./primitives";
@@ -14,15 +16,14 @@ export interface LocalCertificate { origin: string; sha256Fingerprint: string }
 
 export function LocalConnectionDetails({ certificate }: { certificate: LocalCertificate }) {
   const { t } = useCopy();
-  const fingerprint = certificate.sha256Fingerprint.replace(/(..)(?=.)/g, "$1:");
-  const bytes = fingerprint.split(":");
-  const clipboard = useClipboardResult(`${certificate.origin}\nSHA-256 ${fingerprint}`);
+  const bytes = fingerprintBytes(certificate.sha256Fingerprint);
+  const clipboard = useClipboardResult(`${certificate.origin}\nSHA-256 ${bytes.join(":")}`);
   const label = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "client.launch.copyCertificate";
   return <details className="lr-client-access-options lr-client-certificate">
     <DisclosureSummary><span>{t("client.launch.localDetails")}</span></DisclosureSummary>
     <div><p>{certificate.origin}</p><p>{t("client.launch.certificateHint")}</p>
       <strong>{t("client.launch.certificate")}</strong>
-      <code>{bytes.map((byte, index) => <Fragment key={index}>{byte}{index < bytes.length - 1 && <>:<wbr /></>}</Fragment>)}</code>
+      <CertificateFingerprint bytes={bytes} />
       <Btn icon={clipboard.status === "copied" ? "check" : "copy"} title={label} cap={label}
         size="dense" quiet onClick={clipboard.copy} />
     </div>
@@ -49,11 +50,8 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
 }) {
   const { t } = useCopy();
   const [busy, setBusy] = useState<"check" | "replace" | "cancel">();
-  const [replaceOrigin, setReplaceOrigin] = useState<string>();
-  const confirmId = useId();
   const origin = address.state === "published" ? address.origin : "";
   const clipboard = useClipboardResult(origin);
-  if (replaceOrigin && replaceOrigin !== origin) setReplaceOrigin(undefined);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const run = (action: "check" | "replace" | "cancel", task: () => Promise<void>) => {
     setBusy(action);
@@ -98,15 +96,9 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
       <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} />
       <Btn icon="refresh" size="dense" quiet title="client.launch.address.check" cap="client.launch.address.check"
         busy={busy === "check"} disabled={!!busy} onClick={() => run("check", onCheck)} />
-      <Btn icon="link" size="dense" quiet title="client.launch.address.replace" cap="client.launch.address.replace"
-        expanded={!!replaceOrigin} controls={confirmId} disabled={!!busy} onClick={() => setReplaceOrigin(replaceOrigin ? undefined : origin)} />
+      <ChannelInlineConfirm key={origin} icon="link" size="dense" label={t("client.launch.address.replace")}
+        question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />
     </div>
-    {/* Replacing an address that works ends every visit made through it, so it is said before it is done. */}
-    {replaceOrigin && <div id={confirmId} className="lr-launcher-address-confirm">
-      <p>{t("client.launch.address.replaceNote")}</p>
-      <Btn icon="link" size="dense" tone="danger" title="client.launch.address.confirmReplace" cap="client.launch.address.confirmReplace"
-        busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
-    </div>}
     {requestNotice}
   </div>;
 }

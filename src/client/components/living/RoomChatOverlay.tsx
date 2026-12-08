@@ -34,7 +34,7 @@ export function RoomChatOverlaySettings({ session }: { session: RoomInteractionS
       return <div className="lr-chat-setting" key={property}>
         <label htmlFor={`${id}-${property}`}>
           {label}
-          <output htmlFor={`${id}-${property}`}>{percent}%</output>
+          <output className="lr-volume-value" htmlFor={`${id}-${property}`}>{percent}%</output>
         </label>
         <input id={`${id}-${property}`} type="range" min={CHAT_OVERLAY_LIMITS[property][0] * 100}
           max={CHAT_OVERLAY_LIMITS[property][1] * 100} step={10} value={percent}

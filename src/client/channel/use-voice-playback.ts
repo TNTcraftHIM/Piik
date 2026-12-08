@@ -18,10 +18,10 @@ export function voicePlaybackPublications(state: ChannelSnapshot | null, session
 }
 
 export type RoomVoiceStatus = "joining" | "connected" | "joined";
-export type VoiceRendering = "playing" | "blocked";
+export type VoiceRendering = "playing" | { retry(): void };
 
 /** The voices a listening member of the room should hear: live publications of its other unmuted members. */
-function roomVoiceCandidates(state: ChannelSnapshot, sessionId: string | null, roomId: string): ChannelPublication[] {
+export function roomVoiceCandidates(state: ChannelSnapshot, sessionId: string | null, roomId: string): ChannelPublication[] {
   const members = state.voice.filter(voice => voice.roomId === roomId);
   const self = members.find(voice => voice.sessionId === sessionId);
   if (!self || self.deafened) return [];

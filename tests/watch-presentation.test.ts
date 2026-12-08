@@ -65,7 +65,7 @@ describe("Webpage watch presentation", () => {
       expect(audio.muted).toBe(true);
       expect(element.muted).toBe(true);
       expect(html).toContain("Adjust the volume on your device.");
-      expect(html).not.toContain('aria-label="Adjust volume, from 0% to 100%"');
+      expect(html).not.toContain('aria-label="Volume"');
     } finally { vi.unstubAllGlobals(); }
   });
 

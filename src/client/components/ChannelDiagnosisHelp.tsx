@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "./living/primitives";
 import { Glyph } from "../ui/icons";
 import { useCopy, type CopyKey } from "../ui/copy";
 import { diagnosisGuide, type ChannelDiagnosis } from "../ui/diagnosis";
@@ -14,7 +15,7 @@ export function ChannelDiagnosisHelp({ diagnosis, details }: {
       <Glyph name="book" size={16} />{t("diagnosis.guide")}
     </a>
     {!!details?.length && <details>
-      <summary>{t("diagnosis.details")}</summary>
+      <DisclosureSummary>{t("diagnosis.details")}</DisclosureSummary>
       <ul>{details.map(key => <li key={key}>{t(key)}</li>)}</ul>
     </details>}
   </div>;

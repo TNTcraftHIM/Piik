@@ -8,7 +8,9 @@ import { listeningVoicePublications, onlineUserIds, roomPresentUserIds, roomActi
 import { ChannelUser } from "./ChannelUser";
 import { memo, useEffect, useMemo, type ReactNode } from "react";
 
-export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, onBack, notice }: { channel: ChannelController; roomId: string; active: boolean; onBack(): void; notice?: ReactNode }) {
+export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, inert, onBack, notice }: {
+  channel: ChannelController; roomId: string; active: boolean; inert?: boolean; onBack(): void; notice?: ReactNode;
+}) {
   const { t } = useCopy();
   const { state, self } = channel;
   const query = useMemo(() => ({}), [state?.channel.id, self?.id]);
@@ -40,7 +42,7 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
   const row = (user: User) => <ChannelUser key={user.id} id={user.id} name={memberName(user.id, user.name, duplicates.has(user.name))} avatar={user.avatar ?? undefined}
     self={user.id === self?.id} owner={user.id === roomOwner} online={online.has(user.id)}
     roomActivity={activities.get(user.id)} voicePlayback={listeningUsers.has(user.id) ? channel : undefined} />;
-  return <aside id="c3-people" className="c3-people-panel" aria-labelledby="c3-people-heading" inert={!active || undefined}>
+  return <aside id="c3-people" className="c3-people-panel" aria-labelledby="c3-people-heading" inert={!active || inert || undefined}>
     <header><h2 id="c3-people-heading" tabIndex={-1}>{t("channel.people.users")}<span>{state?.channel.userCount ?? 0}</span></h2>
       <span className="c3-pane-back"><BackButton onClick={onBack} /></span>
     </header>
