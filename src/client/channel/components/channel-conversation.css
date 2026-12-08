@@ -8,7 +8,7 @@
 .c3-message-log { flex: 1; min-height: 2lh; container: message-log / size; overflow-y: auto; overflow-wrap: anywhere; padding: 2px 3px; scrollbar-width: thin; }
 .c3-message-content { --chat-avatar-width: 38px; --chat-author-gap: 10px; display: flow-root; min-height: 100%; }
 .c3-message-content:has(> .c3-room-start.is-entry) { display: flex; flex-direction: column; }
-.c3-conversation-loading { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-conversation-loading { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .c3-room-start { display: flex; align-items: center; gap: 15px; margin: 16px 0 24px; }
 .c3-room-start-mark { display: grid; place-items: center; flex: none; width: 62px; height: 62px; border: 1px solid var(--line); border-radius: 20px; background: var(--wall); color: var(--couch-dark); }
 .c3-room-start h3 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); letter-spacing: -.025em; overflow-wrap: anywhere; text-wrap: balance; }
@@ -20,7 +20,7 @@
   .c3-message-log .c3-room-start.is-entry { flex-direction: row; justify-content: center; gap: 8px; margin: auto; padding: 0; text-align: start; }
   .c3-message-log .c3-room-start.is-entry .c3-room-start-mark { width: 36px; height: 36px; border-radius: var(--c3-inset-radius); }
   .c3-message-log .c3-room-start.is-entry .c3-room-start-mark > svg { width: 26px; height: 26px; }
-  .c3-message-log .c3-room-start.is-entry p { margin-top: 2px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+  .c3-message-log .c3-room-start.is-entry p { margin-top: 2px; }
 }
 
 .c3-chat-panel .c3-room-start.is-entry h3 { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
@@ -30,11 +30,7 @@
   font-weight: var(--type-weight-strong);
   letter-spacing: normal;
 }
-.c3-room-start:not(.is-entry) p {
-  margin-block-start: 4px;
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
-}
+.c3-room-start:not(.is-entry) p { margin-block-start: 4px; }
 .c3-room-start:not(.is-entry) { align-items: flex-start; gap: var(--chat-author-gap); margin: 8px 0 16px; }
 @media (max-width: 700px) {
   .c3-conversation { padding: 16px 14px; gap: 12px; }
