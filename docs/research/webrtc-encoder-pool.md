@@ -295,6 +295,20 @@ H264 independent frame and retires its observation on source, settings, encoder
 or connection changes. This verifies that transition, not a new optimal
 threshold, hardware switching or downstream decoding cost.
 
+A mixed-provider control at `424f50d74` ran real software AV1 beside hardware
+H264 after an injected AV1 hardware-child failure. At 720p30, six background
+exports reduced source publication to 24.31 frames/s and the two encoded outputs
+to 8.09 and 8.40 frames/s. AV1 reached 120 samples after 20.9 seconds, then ran
+over 87 more seconds without a CPU restriction or a return request. Its
+per-frame source-to-AU delay, after subtracting measured conversion, codec
+service and output-queue waiting, rose from 1.96 to 304.15 ms at p95. Raw input
+delivery, scheduling, GPU transfer and IPC still share that unassigned interval.
+Source cadence and codec service alone do not explain the slowdown. The
+reader's presented state was supplied by the fixture; no receiver was measured.
+This identifies the next timing boundary, not a successful CPU-return policy or
+spare capacity. Fixture SHA-256:
+`f3ff94b33e1b555017f89041249a67edbeedf8eb2d9985622fb7ddea8c27bcf1`.
+
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture
 time, as the [media-quality standard](../standards/media-quality.md#framework-owned-adaptation)

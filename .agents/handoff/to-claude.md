@@ -75,11 +75,14 @@ does not settle the general socket allowance, search deadline or field success
 rate. The six isolated arms cleaned up, and the experiment VM is stopped.
 The measured conclusion is recorded in `424f50d74` at the NAT research owner.
 
-Current experimental lanes cover actual mixed-provider encoder timing and
-CPU return, and the presentation cost of a rejected route comparison sharing
-the source uplink. Earlier route arms differ before the comparison, so they
-cannot establish its causal cost. Both lanes reuse existing fixtures; no new
-policy or production limit has been selected from those incomplete controls.
+The mixed Windows control is complete: both real encoders slowed under six
+exports, but no CPU restriction or return was recorded even after warm-up.
+Raw source delivery remained faster than either output. Per-frame residual
+waiting outside conversion, encode and queued output reached 304 ms at p95.
+The encoder research owner records the scope. We are instrumenting the existing
+frame-credit/GPU/IPC path before selecting a fix; no new codec threshold follows
+from these observations. A same-build rejected-route-overlap comparison is
+running separately; its older arms differed before the attempted move.
 
 The shared connection/attachment audits found no ownership defect. The only
 code reduction was `1df229697`: check spare-path PairKeys directly instead of

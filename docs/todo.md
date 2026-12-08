@@ -59,14 +59,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   Separately compare stable downstream senders during input replacement, measuring
   SDP, keyframes and visible gaps.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
-  execution changes for the first public release. Compare capture, encoder
-  service and output waiting under the same workload before choosing its
-  switching policy. Measure Windows CPU return with mixed actual implementations
-  after Auto or Hardware execution falls back to software AV1.
-  Account for the processing estimator's sample warm-up when
-  successful encoding itself is slow; no active restriction does not establish
-  spare CPU capacity. Extend Browser CPU-return acceptance to additional real
-  workloads and constrained links.
+  execution changes for the first public release. Locate the unassigned raw-frame,
+  GPU and IPC waiting in the mixed Windows software-AV1/hardware-H264 control.
+  Choose the CPU-return policy from measured service, waiting and delivery,
+  accounting for estimator warm-up. Extend Browser CPU-return acceptance to
+  additional real workloads and constrained links.
   Field-test the corrected encoded-frame queue under sender backpressure;
   the OBS control and independent slow-reader checks cover recovery frames
   and continued playback on other outputs.
