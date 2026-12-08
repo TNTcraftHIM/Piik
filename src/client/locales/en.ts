@@ -579,7 +579,6 @@ export const en: Record<CopyKey, string> = {
   "channel.previewPage.rooms": "Rooms",
   "channel.previewPage.createRoom": "Create room",
   "channel.previewPage.noRoomsAvailableYet": "No rooms available yet",
-  "channel.previewPage.yourName": "Your name",
   "channel.previewPage.room": "Room",
   "channel.previewPage.openRoom": "Open room",
   "channel.previewPage.roomsOverview": "Rooms",

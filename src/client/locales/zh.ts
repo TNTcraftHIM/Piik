@@ -577,7 +577,6 @@ export const zh = {
   "channel.previewPage.rooms": "房间",
   "channel.previewPage.createRoom": "创建房间",
   "channel.previewPage.noRoomsAvailableYet": "暂无可进入的房间",
-  "channel.previewPage.yourName": "你的名字",
   "channel.previewPage.room": "房间",
   "channel.previewPage.openRoom": "打开房间",
   "channel.previewPage.roomsOverview": "房间总览",

@@ -388,8 +388,7 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 - [ ] **Shared interface refinement.** Reuse brand and sidebar feedback in the
   launcher and room shell. Distinguish the layout selector from App status.
-  Align the self avatar, nickname and edit action without the redundant name
-  hint; assess shared cropping at the existing avatar/site/room image owner.
+  Assess interactive cropping at the existing avatar/site/room image owner.
   Preserve button motion and focus at the
   Sites window's scrolling edge. Give public-address actions priority over
   low-frequency site details when opened from an invitation. Finish the

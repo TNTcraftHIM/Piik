@@ -13,9 +13,9 @@ import { useSettingsAction } from "../../ui/use-settings-action";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import "./channel-profile-editor.css";
 
-export function ChannelProfileEditor({ name, displayName, caption, avatar, color, connection, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle }: {
+export function ChannelProfileEditor({ name, displayName, avatar, color, connection, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle }: {
   userId: string; siteId?: string; askUnnamedMemberName: boolean; triggerStyle: "name" | "pawn";
-  displayName: string; caption?: string;
+  displayName: string;
   name: string; avatar: string | null; color: string; connection: ChannelView["connection"]; profileReady: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>;
 }) {
@@ -56,7 +56,7 @@ export function ChannelProfileEditor({ name, displayName, caption, avatar, color
           {triggerStyle === "pawn"
             ? <PawnSvg centered color={color} identity={userId} avatar={avatar ?? undefined} />
             : <span className="c3-profile-label">
-              <strong>{profileName}</strong>{caption && <small>{caption}</small>}<Glyph name="pencil" size={14} />
+              <strong>{profileName}</strong><Glyph name="pencil" size={14} />
             </span>}
         </button>
       </Tooltip>

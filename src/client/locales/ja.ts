@@ -566,7 +566,6 @@ export const ja = {
   "channel.previewPage.rooms": "ルーム",
   "channel.previewPage.createRoom": "ルームを作成",
   "channel.previewPage.noRoomsAvailableYet": "利用できるルームはまだありません",
-  "channel.previewPage.yourName": "名前",
   "channel.previewPage.room": "ルーム",
   "channel.previewPage.openRoom": "ルームを開く",
   "channel.previewPage.roomsOverview": "ルーム",

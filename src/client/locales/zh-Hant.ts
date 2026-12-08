@@ -566,7 +566,6 @@ export const zhHant = {
   "channel.previewPage.rooms": "房間",
   "channel.previewPage.createRoom": "建立房間",
   "channel.previewPage.noRoomsAvailableYet": "暫無可進入的房間",
-  "channel.previewPage.yourName": "你的名字",
   "channel.previewPage.room": "房間",
   "channel.previewPage.openRoom": "開啟房間",
   "channel.previewPage.roomsOverview": "房間總覽",
