@@ -59,7 +59,7 @@ export function ChannelRoomItem({ room, selected, voice = false, sharing = false
     {activityLabel && <span id={activityId} className="visually-hidden">{activityLabel}</span>}
     {orderSteps ? <span className="c3-room-manage lr-embedded-actions">{orderSteps}</span> : !compact && (can(room, "read") || can(room, "manage") || can(room, "remove")) && <span className="c3-room-manage lr-embedded-actions">
       <Btn icon="sliders" size="dense" quiet title={{ text: settingsLabel }} textTooltip
-        expanded={settingsOpen} hasPopup="dialog" tone={settingsOpen ? "on" : undefined} onClick={onManage} />
+        expanded={settingsOpen} hasPopup="dialog" onClick={onManage} />
     </span>}
   </div>;
 }
