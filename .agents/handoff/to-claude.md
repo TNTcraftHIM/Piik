@@ -52,7 +52,17 @@ It does not justify weakening the receiver proof; source-uplink improvement
 remains open. Current output scheduling has changed, so these numbers do not
 stand in for current-binary acceptance.
 
-The matched beta.118 set stays frozen. Confirmed core-path fixes lead this
-week's expanded feedback; already-covered paths are removed from TODO rather
-than repeatedly tested. Public-release codec and routing acceptance continues
-separately. Settled invitation, package and maintenance notes are removed here.
+## Concurrent preparation
+
+The current three-request kernel control completed both authenticated checks
+and decoded Opus in all three pairs in each irregular-NAT direction. Existing
+audio had no missing RTP sequence numbers; maximum packet gaps rose from about
+22 ms to 28 and 32 ms. The NAT research records distinct mapping and port counts.
+This closes that concrete TODO control, not the general socket-allowance or
+active-deadline question. No pacing or budget policy was added.
+
+The matched beta.119 build is frozen at `cdde26d88`, with the history-return,
+source-picker and cancelled-preparation fixes. It excludes the codec experiments.
+Confirmed core-path fixes lead this week's expanded feedback; already-covered
+paths are removed from TODO rather than repeatedly tested. Public-release
+codec and routing acceptance continues separately.

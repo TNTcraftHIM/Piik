@@ -252,6 +252,16 @@ An independent Browser guest decoded that output and a subsequent Auto share.
 The run did not start an AV1 trial, so it does not settle the earlier AV1
 admission failure.
 
+An isolated allocation change split the selected video's existing grant for
+an AV1 trial rather than reserving its whole configured ceiling first. On the
+same API 35 emulator, an independent Chrome 124 guest decoded H264 and then
+presented AV1, while its Opus track continued. In one constrained control,
+240 kbit/s shaping began after AV1 had already decoded; AV1 subsequently
+stalled and the H264 track retired. No simultaneous sender feedback and grant
+sample shows whether withdrawal was due before promotion. This establishes
+actual Android AV1 delivery, not low-budget withdrawal or physical-device
+performance. The allocation change remains outside the beta candidate.
+
 With matched beta.94 packages, Android Browser chat reached the Windows room,
 and the Android Browser displayed an image sent from Windows. It decoded
 video and the generated source tone from Windows Native capture.
