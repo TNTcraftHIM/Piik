@@ -1433,6 +1433,8 @@ export const ko = {
     "이 서비스는 피어 간 직접 연결(P2P) 미디어만 지원하므로 개인정보 보호 모드가 항상 켜져 있어요",
   "host.advanced.codec": "영상 코덱",
   "host.advanced.codec.auto": "자동",
+  "host.advanced.codec.av1Hint": "재생할 수 있는 시청자에게는 AV1, 다른 사람에게는 호환 형식",
+  "host.advanced.codec.h265Hint": "재생할 수 있는 시청자에게는 HEVC, 다른 사람에게는 호환 형식",
   "host.advanced.codec.autoHint": "자동 선택",
   "host.advanced.codec.vp8Hint": "호환성 우선",
   "host.advanced.execution": "인코딩 방식",

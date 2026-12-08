@@ -6381,7 +6381,7 @@ test("Native encoding edits report the exact App capture result and disregard a 
     reply((await command("prepare_capture")).id, { captureId, sessionId: crypto.randomUUID(), codec: "h264" });
     reply((await command("commit_prepared_capture")).id);
     await starting;
-    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", editable: false });
+    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", formats: [], editable: false });
     await expect(session.setScreenCodec(id, "vp8")).rejects.toThrow("capture_unavailable");
 
     const discovering = session.nativeSources();
@@ -6392,11 +6392,11 @@ test("Native encoding edits report the exact App capture result and disregard a 
     const changing = session.setScreenCodec(id, "vp8");
     const change = await command("capture_encoding");
     expect(change).toMatchObject({ publicationId: id, captureId, codecMode: "vp8", encodingExecution: "auto" });
-    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", editable: true });
+    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", formats: [], editable: true });
     await expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow("operation_pending");
     reply(change.id, { codec: "vp8" });
     await changing;
-    expect(session.screenCodec(id)).toEqual({ mode: "vp8", primary: "vp8", editable: true });
+    expect(session.screenCodec(id)).toEqual({ mode: "vp8", primary: "vp8", formats: [], editable: true });
 
     const refusing = expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow("capture_unavailable");
     const refused = await command("capture_encoding");
@@ -10880,7 +10880,7 @@ test("a Browser codec edit reports a refused output without undoing a sibling's 
     media.setLocal("screen", remoteStream("source", [remoteTrack("video")]));
     media.update("a", state);
     await expect(media.configureLocalCodec("screen", codec)).rejects.toThrow("capture_codec_not_negotiated");
-    expect(apply.mock.calls).toEqual([["first-flow", "vp8", false], ["other-flow", "vp8", false]]);
+    expect(apply.mock.calls).toEqual([["first-flow", "vp8", []], ["other-flow", "vp8", []]]);
     expect(RoomPeerConnection.instances.every(pc => !pc.close.mock.calls.length)).toBe(true);
     expect(sent.some(command => command.type === "flow_state" && command.state === "failed")).toBe(false);
     apply.mockResolvedValue(["applied"]);

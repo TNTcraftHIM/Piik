@@ -1420,6 +1420,8 @@ export const zhHant = {
   "host.advanced.route.peerOnlyRequired": "目前服務僅支援裝置間連線（P2P），隱私模式無法關閉",
   "host.advanced.codec": "視訊編碼",
   "host.advanced.codec.auto": "自動",
+  "host.advanced.codec.av1Hint": "能播放的觀眾看 AV1，其他人看相容格式",
+  "host.advanced.codec.h265Hint": "能播放的觀眾看 HEVC，其他人看相容格式",
   "host.advanced.codec.autoHint": "自動選擇",
   "host.advanced.codec.vp8Hint": "相容優先",
   "host.advanced.execution": "編碼方式",

@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { isBetterVideoCodec, sendableBetterVideoCodecs } from "../../webrtc/video-codec";
 import { PrivateWatchPreview } from "./PrivateWatchPreview";
 import { WatchEmbedPreview } from "./WatchEmbedPreview";
 import { canMoveWatchEmbed, watchEmbed } from "../watch-embed-source";
@@ -424,6 +425,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
           <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
             onChange={next => setQuality({ ...quality, ...next })} />
           <VideoCodecControl value={codecMode} lockedReason={activeCodec?.editable ? undefined : encoderLocked}
+            formats={activeCodec?.formats ?? sendableBetterVideoCodecs().concat(sources.kind === "ready" ? sources.codecs.filter(isBetterVideoCodec) : [])}
             disabled={disabled || busy || !!captureRequest || encodingBusy}
             onChange={mode => sharing ? void shareSettings.run(() => channel.setScreenCodec(sharing.id, mode)) : channel.setVideoCodecMode(mode)} />
           {canChooseExecution && <EncodingExecutionControl value={encodingExecution} lockedReason={sharing && channel.screenEncodingExecutionEditable(sharing.id) ? undefined : encoderLocked}

@@ -62,7 +62,7 @@ import { loadCameraPreviews, type CameraPreview } from "../media/camera-previews
 import { prepareHostedRoomArchive, readBackup, writeBackup, type BackupMetadata, type RetainedBackupFile } from "./backup-archive";
 import { NativeDomainHosting, NativeRoomHosting, roomRestoreRecovery } from "./hosting-api";
 import type { RetainedFile } from "./file-store";
-import { supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { isBetterVideoCodec, sendableBetterVideoCodecs, supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 
 const credentialKey = "piik.channel.prototype.credential";
 const nameKey = "piik.channel.prototype.name";
@@ -4043,7 +4043,8 @@ export class ChannelSession {
 
   screenCodec = (publicationId: string) => {
     const share = this.screenStage(publicationId)?.screens.get(publicationId);
-    return share && { mode: share.codecMode, primary: share.codec?.primary, editable: this.screenEncodingExecutionEditable(publicationId)
+    return share && { mode: share.codecMode, primary: share.codec?.primary,
+      formats: share.browser ? sendableBetterVideoCodecs() : share.native ? this.app?.betterCaptureCodecs() ?? [] : [], editable: this.screenEncodingExecutionEditable(publicationId)
       || !!share.browser?.admitted && typeof RTCRtpSender !== "undefined" && typeof RTCRtpSender.getCapabilities === "function"
         && typeof RTCRtpSender.prototype?.setParameters === "function" };
   };
@@ -4070,6 +4071,8 @@ export class ChannelSession {
       stage.reserveNativeSound(selection, native);
       app = await this.connectApp(signal);
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+      // A better format the App cannot encode is not offered for its capture, which starts on Auto.
+      if (isBetterVideoCodec(share.codecMode) && !app.supportsCaptureCodec(share.codecMode)) share.codecMode = "auto";
       const codecMode = !share.codec && share.codecMode === "auto"
         && app.supportsCaptureCodec("vp8") && !supportsH264Receive() ? "vp8" : share.codecMode;
       const preparing = app.prepareCapture(share.id, roomId, {
