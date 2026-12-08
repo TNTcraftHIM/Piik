@@ -4,8 +4,7 @@ import { useRoomOrder } from "../channel/room-order";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
-import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
-import { BrandMark } from "../components/living/BrandMark";
+import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
 import { Btn, Notice } from "../components/living/primitives";
 import { PawnSvg } from "../components/living/Pawn";
 import { participantColor } from "../components/living/participant-color";
@@ -866,10 +865,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       data-room-list-peek={roomListPeek || undefined} data-minimal={minimal || undefined} data-main-chat={mainChatOpen && can(room, "read") || undefined} data-room-list-open={roomListOpen || undefined} data-overview={overview || undefined}
       data-companion={visibleCompanion}>
       <header className="c3-site-bar" data-tooltip-controls>
-        <div className="c3-site-identity lr-embedded-actions">
-          <button ref={siteHome} className={`lr-btn ${phone ? "is-compact" : "is-dense"} is-quiet c3-site-home`} type="button" aria-label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")}>
-            <BrandMark size={30} motion="once" />
-          </button>
+        <div className="lr-sidebar-identity c3-site-identity lr-embedded-actions">
+          <SidebarHome ref={siteHome} compact={phone} label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")} />
           <div className="c3-site-name"><ChannelSiteSettings channel={channel} onClosedOutcome={reportClosedOutcome} /></div>
           {/* The room's edge, or the entry page before any room, states the connection; only the phone's open room list covers both. */}
           {!connected && phone && roomListOpen && <LedStrip state={connectionTone}

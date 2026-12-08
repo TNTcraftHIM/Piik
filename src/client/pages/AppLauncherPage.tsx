@@ -387,7 +387,7 @@ export function AppLauncherPage() {
   </>;
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
-      {!nativeBookmarkWindow && <AppHeader appVersion={version} appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client" personalControls={appSettings}
+      {!nativeBookmarkWindow && <AppHeader appVersion={version} appIdentity={!homeReady && <BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client" personalControls={appSettings}
         // The report is offered whether or not the launcher could read its state: that is when it is wanted.
         diagnosticControl={<DiagnosticsButton launcher size="compact" quiet />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { AppHeader } from "../components/living/Header";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
-import { BrandLockup } from "../components/living/BrandMark";
 import { Btn } from "../components/living/primitives";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { LauncherTemporaryAddress, type TemporaryAddress, SiteStartControls } from "../components/living/LauncherForm";
@@ -63,7 +62,7 @@ export function LauncherDesignPreview() {
     setNotice(t("client.launcher.preview.siteOpened"));
   }
   return <div className="lr-app lr-launcher-page">
-    <AppHeader appVersion="3.0" homeHref="/client" appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} appControl={app} diagnosticControl={null}
+    <AppHeader appVersion="3.0" homeHref="/client" appControl={app} diagnosticControl={null}
       />
     <main><LauncherWorkspace
       bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite}

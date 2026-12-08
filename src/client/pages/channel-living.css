@@ -19,7 +19,6 @@
   flex: 1 1 min-content;
   max-width: 400px;
 }
-.c3-site-home { padding: 0; }
 .c3-site-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .c3-site-name > .lr-comic-tip-wrap { display: block; min-width: 0; flex: none; }
 .c3-site-name > .lr-comic-tip-wrap:first-child { flex: 1; }
@@ -251,7 +250,6 @@
   box-sizing: border-box;
   min-width: 0;
   grid-template-columns: auto minmax(0, 1fr);
-  padding-inline: var(--workspace-rail-inset) 8px;
   background: var(--surface-frame);
 }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity { grid-template-columns: max-content; gap: 0; }

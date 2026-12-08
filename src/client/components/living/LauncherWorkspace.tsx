@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from "react";
-import { BrandLockup, BrandMark } from "./BrandMark";
-import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "./SidebarHeading";
+import { flushSync } from "react-dom";
+import { BrandMark } from "./BrandMark";
+import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "./SidebarHeading";
 import { Btn } from "./primitives";
 import { WelcomeLine } from "./WelcomeLine";
 import { SiteRow } from "./SiteRow";
@@ -32,6 +33,8 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
   children?: ReactNode;
 }) {
   const { t } = useCopy();
+  const main = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const sidebarId = useId();
   const toggleId = useId(), sidebar = useRef<HTMLElement>(null);
   const [workspace, { narrow }] = useElementWidthLayout(() => window.innerWidth, launcherLayout);
@@ -43,11 +46,17 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
     setDrawerOpen(false);
     sidebar.current?.ownerDocument.getElementById(toggleId)?.focus({ preventScroll: true });
   });
+  function goHome() {
+    if (drawerOpen) flushSync(() => setDrawerOpen(false));
+    main.current?.scrollIntoView({ block: "start" });
+    heading.current?.focus({ preventScroll: true });
+  }
   return <div ref={workspace} className="lr-launcher-shell lr-workspace-shell" data-app-shell
     data-sidebar-drawer={narrow || undefined} data-sidebar-collapsed={!sidebarOpen || undefined}>
     <WorkspaceSidebar ref={sidebar} id={sidebarId} className="lr-launcher-sidebar" aria-label={t("client.sites.title")}>
-      <div className="lr-launcher-identity">
-        <BrandLockup size={30} motion="once" className="lr-launcher-brand" suffix={<small>App</small>} />
+      <div className="lr-sidebar-identity lr-launcher-identity lr-embedded-actions">
+        <SidebarHome label={t("brand.home")} onClick={goHome} />
+        {sidebarOpen && <strong>Piik<span className="lr-brand-dot">.</span><small>App</small></strong>}
       </div>
       <SidebarHeading className="is-rail-heading lr-launcher-saved-heading lr-embedded-actions">
         <SidebarToggle id={toggleId} title="client.sites.title" controls={sidebarId} expanded={sidebarOpen}
@@ -64,11 +73,11 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
           compact={!sidebarOpen} onOpen={() => onOpenBookmark(site)} onManage={() => onManageBookmarks(site.origin)} />)}
       </nav>
     </WorkspaceSidebar>
-    <div className="lr-launcher-main" inert={narrow && drawerOpen || undefined}>
+    <div ref={main} className="lr-launcher-main" inert={narrow && drawerOpen || undefined}>
       <header className="lr-launcher-welcome">
         <div className="lr-launcher-welcome-mark"><BrandMark size={80} motion="once" /></div>
         <p className="lr-launcher-eyebrow">{t("client.launcher.eyebrow")}</p>
-        <h1>{t("client.launcher.headlineFirst")}<br />{t("client.launcher.headlineLast")}</h1>
+        <h1 ref={heading} tabIndex={-1}>{t("client.launcher.headlineFirst")}<br />{t("client.launcher.headlineLast")}</h1>
         <p className="lr-launcher-description">{t("client.launcher.description")}</p>
         <WelcomeLine />
       </header>

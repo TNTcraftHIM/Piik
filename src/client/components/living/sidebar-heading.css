@@ -18,6 +18,8 @@
   border-inline-end: 1px solid var(--line);
   background: var(--surface-frame);
 }
+.lr-sidebar-home.lr-btn { flex: none; padding: 0; }
+.lr-sidebar-identity { padding-inline: var(--workspace-rail-inset) 8px; }
 .lr-sidebar-heading.is-rail-heading {
   min-height: var(--workspace-rail-heading-height);
   gap: var(--workspace-heading-gap);

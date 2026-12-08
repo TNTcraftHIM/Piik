@@ -274,3 +274,25 @@ it("opens the bookmark editor directly from the empty launcher sidebar", async (
     expect(page.button("client.bookmarks.save")).toBeDefined();
   } finally { await page.close(); }
 });
+
+it("returns from the saved-sites drawer to the start of the launcher and focuses its heading", async () => {
+  const page = mount(async url => Response.json(url === "/api/client-launcher/bookmarks" ? { bookmarks: [] } : saved));
+  Object.assign(window, { innerWidth: 390 });
+  try {
+    await page.render();
+    const toggle = page.button("client.sites.title");
+    await act(() => page.dispatch("click", toggle));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const main = Array.from(page.container.getElementsByTagName("div")).find(el => el.getAttribute("class") === "lr-launcher-main")!;
+    const heading = page.container.getElementsByTagName("h1")[0]!;
+    const scrollIntoView = vi.fn(), focus = vi.fn(() => expect(main.hasAttribute("inert")).toBe(false));
+    Object.assign(main, { scrollIntoView });
+    Object.assign(heading, { focus });
+    const home = page.button("brand.home");
+    expect(home).toBeDefined();
+    await act(() => page.dispatch("click", home));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  } finally { await page.close(); }
+});
