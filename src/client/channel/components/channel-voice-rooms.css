@@ -152,3 +152,5 @@
 .c3-voice-rooms-popover { width: min(320px, calc(100vw - 16px)); overflow: auto; }
 .lr-anchored-card.c3-voice-talk-muted { width: max-content; padding: 6px 12px; border-radius: 999px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); }
 .c3-voice-talk-muted:popover-open { display: flex; align-items: center; gap: 6px; }
+
+[data-sidebars="phone"] .c3-voice-audio-controls .c3-voice-options { min-inline-size: var(--control-compact-size); }
