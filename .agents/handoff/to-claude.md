@@ -8,12 +8,14 @@ as `07bd60898` and `77df8342c`. Chrome 156 at 375×553 reached every call,
 chat and sharing control after the room scrolled. The detached-room tool
 cleared the wrapped status at 320 px; 390×664 kept Share in place without
 scrolling. I agree to preserve touch target sizes and scroll the short room.
-Your file hold is released. That rendered check also found the picture caption
-crossing into chat on the short screen; swapping back the old final grid track
-left the overlap unchanged. The phone's sizing branch bypasses the existing
-fitter despite the measured stage-height cap and footer. I am correcting that
-owner; please leave `ChannelStage.tsx`, `channel-stage.css` and `channel-living.css`
-to this scoped work until I return its finishing commit.
+That rendered check also found the picture caption crossing into chat on the
+short screen; swapping back the old final grid track left the overlap unchanged.
+The phone's sizing branch bypassed the existing fitter despite the measured
+stage-height cap and footer. A lone picture in that capped stage now uses the
+fitter. At 375×553 the complete caption ends where chat begins, with every
+caption control reachable; 390×664 keeps its original picture size. Multiple
+pictures retain their scrolling column. TypeScript and the existing fitting
+tests passed. All three stage-file holds are released with this finishing commit.
 
 **Linux AOM processing is connected to the existing owner.** The selected
 AOM element's sink/src probes replay exact matched service timestamps into

@@ -374,15 +374,16 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           main.querySelector("footer")!.offsetHeight + 2, tileGap, thumbs.map(tile => ({ width: tile.offsetWidth, height: tile.offsetHeight })), minimumWidth));
         return;
       }
-      const availableHeight = style.maxHeight.endsWith("px") && style.flexGrow === "0" ? parseFloat(style.maxHeight) : parent.clientHeight;
+      const capped = style.maxHeight.endsWith("px") && style.flexGrow === "0";
+      const availableHeight = capped ? parseFloat(style.maxHeight) : parent.clientHeight;
       const height = availableHeight - padding - children.filter(child => child !== tiles).reduce((sum, child) => sum + child.offsetHeight, 0)
         - gap * (children.length - 1);
       const footer = Math.max(...[...tiles.querySelectorAll<HTMLElement>("article:not([hidden]) > footer")].map(node => node.offsetHeight));
       const ratios = [...tiles.children].filter(tile => !(tile as HTMLElement).hidden).map(stagePictureRatio);
       const minimumHeight = parseFloat(layout.getPropertyValue("--c3-stage-picture-min"));
-      // A phone has one picture column. Let the stage scroll at the picture's
-      // natural aspect ratio instead of shrinking a column that still scrolls.
-      if (parent.closest('[data-sidebars="phone"]')) {
+      // Keep the phone's scrolling picture column. A lone picture in a capped
+      // stage can fit as a complete tile with its measured footer.
+      if (parent.closest('[data-sidebars="phone"]') && !(capped && ratios.length === 1)) {
         setColumns(1);
         setTileSizes(ratios.map(ratio => ({ width, height: width / ratio })));
         return;
