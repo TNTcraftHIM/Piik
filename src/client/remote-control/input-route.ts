@@ -13,7 +13,6 @@ function packet(data: unknown): Packet | null {
 }
 function send(channel: RTCDataChannel | null, p: Packet): void {
   if (channel?.readyState !== "open") return;
-  if (channel.bufferedAmount > 8192) { channel.close(); return; }
   try { channel.send(JSON.stringify(p)); } catch { channel.close(); }
 }
 
