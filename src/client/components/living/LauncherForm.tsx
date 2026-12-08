@@ -1,4 +1,5 @@
-import { Fragment, useId, useState, type MouseEvent, type ReactNode } from "react";
+import { useId, useState, type MouseEvent, type ReactNode } from "react";
+import { CertificateFingerprint, fingerprintBytes } from "./CertificateFingerprint";
 import { Tooltip } from "./Tooltip";
 import { NumberControl } from "./NumberControl";
 import { DisclosureSummary, Btn, Pill } from "./primitives";
@@ -14,15 +15,14 @@ export interface LocalCertificate { origin: string; sha256Fingerprint: string }
 
 export function LocalConnectionDetails({ certificate }: { certificate: LocalCertificate }) {
   const { t } = useCopy();
-  const fingerprint = certificate.sha256Fingerprint.replace(/(..)(?=.)/g, "$1:");
-  const bytes = fingerprint.split(":");
-  const clipboard = useClipboardResult(`${certificate.origin}\nSHA-256 ${fingerprint}`);
+  const bytes = fingerprintBytes(certificate.sha256Fingerprint);
+  const clipboard = useClipboardResult(`${certificate.origin}\nSHA-256 ${bytes.join(":")}`);
   const label = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "client.launch.copyCertificate";
   return <details className="lr-client-access-options lr-client-certificate">
     <DisclosureSummary><span>{t("client.launch.localDetails")}</span></DisclosureSummary>
     <div><p>{certificate.origin}</p><p>{t("client.launch.certificateHint")}</p>
       <strong>{t("client.launch.certificate")}</strong>
-      <code>{bytes.map((byte, index) => <Fragment key={index}>{byte}{index < bytes.length - 1 && <>:<wbr /></>}</Fragment>)}</code>
+      <CertificateFingerprint bytes={bytes} />
       <Btn icon={clipboard.status === "copied" ? "check" : "copy"} title={label} cap={label}
         size="dense" quiet onClick={clipboard.copy} />
     </div>
