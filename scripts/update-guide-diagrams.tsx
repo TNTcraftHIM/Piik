@@ -51,7 +51,7 @@ function NetworkPaths({ english }: { english: boolean }) {
     <rect className="node" x="224" y="8" width="152" height="112" rx="20" />
     <g className="glyph" transform="translate(274 18)"><Glyph name="server" size={52} /></g>
     <text x="300" y="101">{english ? "Channel" : "频道"}</text>
-    {[{ x: 12, label: english ? "Room host" : "房主" }, { x: 436, label: english ? "Friend" : "朋友" }].map(node => <g key={node.x}>
+    {[{ x: 12, label: english ? "Room host" : "房间托管端" }, { x: 436, label: english ? "Friend" : "朋友" }].map(node => <g key={node.x}>
       <rect className="node" x={node.x} y="136" width="152" height="160" rx="20" />
       <g className="glyph" transform={`translate(${node.x + 46} 164)`}><Glyph name="window" size={60} /></g>
       <text x={node.x + 76} y="268">{node.label}</text>
@@ -69,7 +69,7 @@ function VirtualLanSteps({ english }: { english: boolean }) {
     { icon: "window", title: "Choose the virtual address", detail: `${locales.en.copy["client.launch.local"]} → select the virtual IP` },
     { icon: "link", title: "Send the complete invitation", detail: "Confirm the certificate and join." },
   ] : [
-    { icon: "network", title: "加入同一虚拟网络", detail: "房主和朋友都保持组网工具运行" },
+    { icon: "network", title: "加入同一虚拟网络", detail: "两边都保持组网工具运行" },
     { icon: "window", title: "选择虚拟地址", detail: `${locales.zh.copy["client.launch.local"]} → ${locales.zh.copy["client.launch.lanAddress"]}` },
     { icon: "link", title: "发送完整邀请链接", detail: "朋友核对本地证书，进入房间" },
   ];

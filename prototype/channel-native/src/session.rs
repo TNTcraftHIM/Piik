@@ -1261,7 +1261,7 @@ impl Session {
                         .values()
                         .any(|opening| matches!(opening.work, OpeningWork::Create(_)))
                 {
-                    Err(anyhow!("room_creation_interrupted: the domain did not confirm this creation; restart explicitly to try again"))
+                    Err(anyhow!("room_creation_interrupted: the channel did not confirm room creation; restart explicitly to try again"))
                 } else {
                     result
                 };
@@ -1529,7 +1529,7 @@ impl Session {
                                             let (code, update) = if version.major > PRODUCT_VERSION.major {
                                                 ("app-update", "Update the App")
                                             } else {
-                                                ("domain_update_required", "Update the Site's Server")
+                                                ("domain_update_required", "Ask the channel administrator to update the Piik App or Server that hosts this channel.")
                                             };
                                             return Err(anyhow!("{update} (App {}.{}, Server {}.{})",
                                                 PRODUCT_VERSION.major, PRODUCT_VERSION.minor, version.major, version.minor)

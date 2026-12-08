@@ -116,7 +116,7 @@ impl Launch {
     pub async fn close(self) {
         self.stop.send_replace(true);
         if let Err(error) = self.task.await {
-            log::error!(target: "piik.app", "App domain task ended: {error}");
+            log::error!(target: "piik.app", "App channel task ended: {error}");
         }
     }
 }
@@ -278,7 +278,7 @@ pub(super) fn routes() -> axum::Router<Arc<App>> {
 }
 
 fn no_temporary_address() -> (StatusCode, Json<Value>) {
-    (StatusCode::CONFLICT, Json(json!({"detail":"No site with a temporary public address is running"})))
+    (StatusCode::CONFLICT, Json(json!({"detail":"No channel with a temporary public address is running"})))
 }
 
 /// Hands the running site a request and answers when the site has taken it, so the state read
@@ -395,7 +395,7 @@ pub(super) async fn owner_target(app: &App) -> Result<String, (StatusCode, Json<
     let launch = app.launch.lock().await;
     let ready = launch.as_ref().map(|launch| launch.progress.borrow());
     let Some(Progress::Ready(ready)) = ready.as_deref() else {
-        return Err((StatusCode::CONFLICT, Json(json!({"detail":"Site is not ready"}))));
+        return Err((StatusCode::CONFLICT, Json(json!({"detail":"Channel is not ready"}))));
     };
     let ticket = ready.domain.launch_ticket();
     Ok(format!("{}&launch={ticket}", ready.target))
@@ -410,7 +410,7 @@ pub(super) async fn launch(State(app): State<Arc<App>>, Json(request): Json<Requ
 pub(super) async fn reopen(State(app): State<Arc<App>>) -> ApiResult {
     match begin_published(&app).await? {
         Some(progress) => started(progress).await,
-        None => Err(Failure::new("configuration", "This site has not been started before").response()),
+        None => Err(Failure::new("configuration", "This channel has not been started before").response()),
     }
 }
 

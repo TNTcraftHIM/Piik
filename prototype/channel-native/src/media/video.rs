@@ -318,8 +318,10 @@ impl Video {
     pub fn set_codec(&self, codec: RtpCodec) -> Result<()> {
         if let Some(current) = self.codec() {
             ensure!(
-                super::compatible(current, &codec),
-                "encoded video format changed without replacing its feed"
+                super::compatible(&codec, current),
+                "encoded video format changed without replacing its feed (expected within {}, actual {})",
+                super::diagnostic_format(current),
+                super::diagnostic_format(&codec)
             );
         } else {
             let _ = self.0.codec.set(codec);
@@ -1429,6 +1431,24 @@ mod tests {
         assert!(!input.wants_picture());
         assert!(input.recv_with_source().await.unwrap().0.same(&floor));
         assert!(sibling.recv_with_source().await.unwrap().0.same(&av1));
+        Ok(())
+    }
+
+    #[test]
+    fn hevc_feed_retains_announced_level() -> Result<()> {
+        let epoch = Instant::now();
+        let video = Video::new(
+            SourceTime::local(epoch, SystemInstant::now(epoch)),
+            Arc::new(Notify::new()),
+        );
+        let format = |level| super::super::hevc::format(0, 1, 0, level);
+        let announced = format(120);
+        video.set_codec(announced.clone())?;
+        video.set_codec(format(93))?;
+        let error = video.set_codec(format(123)).unwrap_err().to_string();
+        assert!(error.contains(r#""level-id":120"#));
+        assert!(error.contains(r#""level-id":123"#));
+        assert_eq!(video.codec(), Some(&announced));
         Ok(())
     }
 

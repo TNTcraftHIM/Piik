@@ -153,7 +153,7 @@ export function ChannelConnectionsPreview() {
     { value: "unwatched", label: en ? "Unwatched share" : "尚未观看的分享" },
     { value: "host-endpoints", label: en ? "One owner, App and webpage" : "同一房主的 App 与网页" },
     { value: "multiple-endpoints", label: en ? "Two people, two connections each" : "两人各有两个连接" },
-    { value: "site-forwarding", label: en ? "Site forwarding" : "站点转发" },
+    { value: "site-forwarding", label: en ? "Server forwarding" : "服务器转发" },
   ] as const;
   return <section id="channel-connections-preview" className="cp-section">
     <header className="cp-section-head"><h2>{en ? "Room and media connections" : "房间与媒体连接"}</h2></header>

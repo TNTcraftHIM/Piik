@@ -652,7 +652,7 @@ impl Domain {
                     .unwrap_or_else(|| Uuid::new_v4().to_string());
                 let mut authority = Authority::new(owner_key, ice_servers.clone())
                     .map_err(anyhow::Error::msg)
-                    .context("A new site requires its local owner bootstrap key")?;
+                    .context("A new channel requires its local owner bootstrap key")?;
                 authority.set_room_creation_policy(initial_policy);
                 authority.set_hosting_mode(server_mode.unwrap_or(HostingMode::Lightweight));
                 authority

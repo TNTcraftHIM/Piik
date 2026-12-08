@@ -388,7 +388,7 @@ retention nor a download source after the sender leaves. An external
 storage link is opened through its provider.
 [Byte delivery](../../prototype/channel-core/src/byte_delivery.rs) · [WebRTC Data Channels](https://www.rfc-editor.org/rfc/rfc8831.html)
 
-The [site forwarding settings](../../prototype/channel-server/README.md#site-forwarding)
+The [server forwarding settings](../../prototype/channel-server/README.md#server-forwarding)
 determine which traffic the operator offers.
 A room uses the offer unless its manager declines it. Eligibility is the
 intersection of the offered kinds, the service's actual capabilities and the

@@ -386,13 +386,16 @@ mod tests {
             demand(&narrow, false),
             demand(&kept, false),
         ];
+        let worker = crate::capture::Encoding::with_test_frame(frame(
+            no_header.clone(),
+            at + Duration::from_millis(1),
+        ));
+        let control = worker.control();
+        let mut worker = Some(worker);
         let mut openings = 0;
         let mut factory = |_, _| {
             openings += 1;
-            Ok(crate::capture::Encoding::with_test_frame(frame(
-                no_header.clone(),
-                at + Duration::from_millis(1),
-            )))
+            Ok(worker.take().expect("one initial AV1 worker"))
         };
         assert!(pool
             .reconcile(&first_requests, None, &mut factory)
@@ -409,6 +412,32 @@ mod tests {
         assert!(narrow.closed_error().is_some());
         assert!(!kept.is_closed());
         assert_eq!(au.bytes, KEY);
+        let announced = independent_format(KEY)?;
+        let mut lower_tier = KEY.to_vec();
+        lower_tier[5] &= !0x04;
+        assert_eq!(
+            independent_format(&lower_tier)?,
+            OperatingPoint {
+                tier: 0,
+                ..announced
+            }
+        );
+        for (ms, bytes) in [(2, lower_tier), (3, KEY.to_vec())] {
+            let pts = at + Duration::from_millis(ms);
+            control.test_output(ms as i64, frame(bytes.clone(), pts));
+            let (feed, received) = tokio::time::timeout(Duration::from_secs(1), async {
+                use futures_util::StreamExt;
+                tokio::select! {
+                    received = capable.recv_with_source() => received.unwrap(),
+                    _ = pool.pumps.next() => panic!("AV1 pump ended on a compatible keyframe"),
+                }
+            })
+            .await?;
+            assert!(feed.same(&selected));
+            assert_eq!(feed.codec(), Some(&announced.rtp()));
+            assert_eq!(received.bytes, bytes);
+            assert_eq!(received.presentation_time, pts);
+        }
         incumbent.write(frame(vec![2], at + Duration::from_millis(2)));
         assert!(
             tokio::time::timeout(Duration::from_secs(1), kept.recv_with_source())
@@ -514,7 +543,16 @@ mod tests {
         control.test_output(3, frame(KEY.to_vec(), 3));
         let (failed, result) = tokio::time::timeout(Duration::from_secs(1), pool.pumps.next()).await?.unwrap();
         assert!(failed.same(&shared));
-        assert!(pool.retired_or_failed(&failed, result).unwrap().unwrap_err().to_string().contains("encoder format changed"));
+        let error = pool
+            .retired_or_failed(&failed, result)
+            .unwrap()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("encoded video format changed"));
+        assert!(error.contains(r#""level-idx":8"#));
+        assert!(error.contains(r#""level-idx":9"#));
+        assert!(error.contains(r#""tier":0"#));
+        assert!(error.contains(r#""tier":1"#));
         for input in [&waiting, &serving] {
             assert!(!input.failed(&failed));
             assert!(!input.wants_picture() && !input.is_closed());

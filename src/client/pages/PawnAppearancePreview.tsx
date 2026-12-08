@@ -16,7 +16,7 @@ const SAMPLES: { label: [string, string]; state: PawnState }[] = [
   { label: ["闭麦，协作中", "Muted, collaborating"], state: { voice: { microphone: false }, collaboration: true } },
   { label: ["闭耳机，协作中", "Deafened, collaborating"], state: { voice: { microphone: true, deafened: true }, collaboration: true } },
   { label: ["闭麦闭耳机，协作中", "Muted, deafened, collaborating"], state: { voice: { microphone: false, deafened: true }, collaboration: true } },
-  { label: ["房主，闭麦", "Host, muted"], state: { host: true, voice: { microphone: false } } },
+  { label: ["房主，闭麦", "Room owner, muted"], state: { host: true, voice: { microphone: false } } },
 ];
 const SAMPLE_ID = "779594c8-a92c-48d9-918f-a7d0befa46d1";
 
@@ -83,7 +83,7 @@ export function PawnAppearancePreview({ guides, onGuides }: {
         <SwitchItem checked={microphone} onChange={setMicrophone} label={en ? "Microphone" : "麦克风"} />
         <SwitchItem checked={deafened} onChange={setDeafened} label={en ? "Deafened" : "闭耳机"} />
         <SwitchItem checked={collaboration} onChange={setCollaboration} label={en ? "Collaborating" : "协作中"} />
-        <SwitchItem checked={host} onChange={setHost} label={en ? "Host" : "房主"} />
+        <SwitchItem checked={host} onChange={setHost} label={en ? "Room owner" : "房主"} />
       </div>
       <div className="cp-pawn-motion-figures">
         {[false, true].map(large => <figure key={String(large)} className={large ? "is-large" : undefined}>

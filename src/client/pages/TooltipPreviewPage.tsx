@@ -108,7 +108,7 @@ function TooltipCatalogue() {
           <a href="#metrics-preview">{en ? "Metrics" : "连接数据"}</a>
           <a href="#welcome-preview">{en ? "Opening lines" : "开场白"}</a>
           <a href="/__status-preview">{en ? "Loading and waiting" : "加载与等待"}</a>
-          <a href="/__status-preview?channel-entry">{en ? "Site connection" : "站点连接"}</a>
+          <a href="/__status-preview?channel-entry">{en ? "Channel connection" : "频道连接"}</a>
           <a href="/__tooltip-preview#channel-guide-preview">{en ? "3.0 rooms" : "3.0 房间"}</a>
           <a href="/__tooltip-preview?share=split#channel-guide-preview">{en ? "Split share control" : "分享组合按钮"}</a>
           <a href="/__tooltip-preview?channel-room">{en ? "3.0 sharing view" : "3.0 分享视图"}</a>

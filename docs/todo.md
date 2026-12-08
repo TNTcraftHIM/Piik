@@ -58,7 +58,11 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. The paired worker reply
   correction reduced the measured dispatch wait while preserving raw supply
-  and output backpressure; its loaded control did not measure a Viewer.
+  and output backpressure. A later loaded product Viewer proved software AV1
+  and recovered H264 on the same track, but recorded no CPU limitation; a
+  preceding format failure lacked the changed format and encoder identity.
+  Correlate the parsed format failure, grants and actual implementation in the
+  next affected run before attributing that recovery to CPU policy.
   Choose the CPU-return policy from measured service, waiting and delivery,
   accounting for estimator warm-up. Extend Browser CPU-return acceptance to
   additional real workloads and constrained links.

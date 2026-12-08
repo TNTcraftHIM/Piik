@@ -113,7 +113,7 @@ export function ControlsPreview() {
         <div className="cp-tools cp-surface-samples">
           <figure className="cp-control-sample cp-surface-frame">
             <Btn icon="help" title="help.title" hint="hint-help" size="compact" className="is-tonal" onClick={notify} />
-            <figcaption>{en ? "Site and personal frame" : "站点与个人操作外框"}</figcaption>
+            <figcaption>{en ? "Channel and personal controls" : "频道与个人控件"}</figcaption>
           </figure>
           <figure className="cp-control-sample cp-surface-room">
             <figcaption>{en ? "Room" : "房间"}</figcaption>
@@ -298,9 +298,9 @@ export function ControlsPreview() {
         <button className="lr-btn" type="button" aria-pressed={majorUpdate} onClick={() => setMajorUpdate(value => !value)}>
           {en ? "Preview major update" : "预览跨大版本更新"}
         </button>
-        <SwitchItem checked={launchSites.length > 1} label={en ? "Many approved sites" : "多个已授权站点"}
+        <SwitchItem checked={launchSites.length > 1} label={en ? "Multiple approved addresses" : "多个已授权网址"}
           onChange={many => { setLaunchSites(many ? ["https://demo.piik.tv", "https://friends.example.org", "https://screen-sharing-with-friends.preview.example.org:8443", "https://movie-night.example.net", "https://192.0.2.10:8787", "https://weekend-games.example.org"] : ["https://demo.piik.tv"]); setStartupSite(""); }} />
-        <SwitchItem checked={launchSites.length === 0} label={en ? "No approved sites" : "尚未授权站点"}
+        <SwitchItem checked={launchSites.length === 0} label={en ? "No approved addresses" : "尚未授权网址"}
           onChange={empty => { setLaunchSites(empty ? [] : ["https://demo.piik.tv"]); setStartupSite(""); }} />
         <SwitchItem checked={releaseHeadline} label={en ? "Sample release headline" : "示例版本主题"} onChange={setReleaseHeadline} />
         <SwitchItem checked={releaseNotes} label={en ? "Release notes" : "更新内容"} onChange={setReleaseNotes} />

@@ -230,6 +230,18 @@ the tested WebView2 158 did not advertise HEVC RTP. These controls establish the
 implemented Main-tier path on the tested hardware, not broad device coverage
 or an efficiency ranking against H264/AV1. Remaining field work stays in TODO.
 
+A local encoded feed keeps its first announced format as its admission envelope.
+Later AV1 or HEVC keyframes may use a lower level or tier within that envelope;
+an expansion still fails at the producer. The pump reuses the feed's directional
+compatibility check instead of requiring identical format parameters. This
+follows the receiver bounds in the
+[AV1 RTP offer/answer rules](https://aomediacodec.github.io/av1-rtp-spec/#usage-with-the-sdp-offeranswer-model)
+and [HEVC offer/answer rules](https://www.rfc-editor.org/rfc/rfc7798.html#section-7.2.2).
+Incoming representation replacement and scoped advanced-format trials retain
+their separate owners. The Native regression retains one AV1 feed through
+Main/9/1 → Main/9/0 → Main/9/1 and rejects an expansion from Main/8/0;
+the HEVC check retains its announced level through a compatible reduction.
+
 ### Rust Worker Cadence Control
 
 The Rust Windows worker with owned 640 × 360 textures, H264 at 4 Mbps and a
@@ -330,23 +342,14 @@ reply writer, not absent read demand. Usually one grant overlapped the wait;
 continuous-request starvation was not observed. These observations do not
 support changing texture ownership or codec thresholds.
 
-A single counterfactual rebuilt only the child with
-[Tokio BufWriter](https://docs.rs/tokio/1.54.1/tokio/io/struct.BufWriter.html),
-retaining every message flush. Source delivery stayed near 28 fps, and the
-six exports consumed 12.57 versus 12.86 CPU cores. AV1's write/flush p95 fell
-from 62.59 to 40.88 ms, while its mean source-to-AU delay rose from 131.50 to
-148.82 ms. Both output rates fell, to 9.01 and 10.08 fps. All consumed frames
-joined the complete timing chain and both processes exited normally. This pair
-showed no coherent delivery benefit; the buffering change was discarded.
-A second counterfactual served already-demanded output before the next raw
-grant, keeping terminal handling, parent commands, wire messages and flushes
-unchanged. Long AV1/H264 queue waits fell from 235/90 to 5/4, with no remaining
-NeedFrame overlap. Source-to-AU p95 improved from 337/326 to 314/244 ms, but
-the next AV1 raw grant became slower. Before either run changed its 720p
-geometry, AV1 delivery fell from 7.95 to 5.03 fps with comparable source
-cadence. Later geometry and adaptation differed; the longest uninterrupted
-CPU restriction was 12.94 seconds despite 47.96 seconds in aggregate, so no
-40-second return was due. Neither arm measured receiver presentation.
+Two alternatives were discarded. Adding
+[Tokio BufWriter](https://docs.rs/tokio/1.54.1/tokio/io/struct.BufWriter.html)
+while retaining every message flush reduced write time but worsened total
+delivery in the loaded control. Giving already-demanded AUs priority over raw
+grants removed most long queue waits, but delayed raw supply: before either
+arm changed its 720p geometry, AV1 cadence fell from 7.95 to 5.03 AUs/s.
+Neither control measured receiver presentation. Shorter queue waiting alone
+is insufficient evidence for changing the scheduler.
 
 The accepted correction keeps the existing priority and coalesces a raw grant
 with an already-ready, authorized AU header. The two wire frames remain separate;
@@ -365,6 +368,17 @@ there was no independent Viewer or presentation measurement. Focused worker
 checks cover grant/header order, complete payload bytes under a slow reader,
 standalone grant flushing, encoder completion and failure, and a broken pipe.
 CPU-return policy still needs actual receiver evidence.
+
+A later product Chrome 156 Viewer supplied real presentation proof under six
+background exports. The generated source delivered 29.81 fps; the promoted
+software AV1 picture presented 8.60 fps, followed by H264 at 9.74 fps on the
+same MID and SSRC. All 186 worker observations recorded zero CPU-limited time,
+so this did not exercise CPU return. A Native format-change failure preceded
+the first H264 receiver sample by 523 ms, consistent with ordinary recovery.
+The recorded warning does not identify the failing encoder or changed format;
+sender grant history and H264 implementation were also unavailable. This
+control neither establishes hardware return nor justifies changing the CPU
+threshold from picture cadence alone.
 
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture

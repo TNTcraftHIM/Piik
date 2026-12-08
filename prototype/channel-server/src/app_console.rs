@@ -59,7 +59,7 @@ impl Console {
 
     pub fn starting(&self, public: bool) {
         let label = if public {
-            self.text("Preparing public site address...", "正在准备站点公网地址…")
+            self.text("Preparing public channel address...", "正在准备频道公网地址…")
         } else {
             self.text("Starting local network...", "正在启动局域网…")
         };
@@ -69,7 +69,7 @@ impl Console {
     pub fn ready(&self, local: &str, invitation: Option<&str>, configured_public: bool) {
         eprintln!(
             "\n {}",
-            self.paint(32, &self.text("Site ready", "站点已就绪"))
+            self.paint(32, &self.text("Channel ready", "频道已就绪"))
         );
         for address in site_addresses(
             self.language,
@@ -100,8 +100,8 @@ impl Console {
                 "\n {}\n {}",
                 self.paint(31, &self.text("No public address", "暂无公网地址")),
                 self.text(
-                    "The site is still running here. Ask for an address in the App launcher.",
-                    "站点仍在本机运行。请在 App 启动页重新获取地址。",
+                    "The channel is still running here. Ask for an address in the App launcher.",
+                    "频道仍在本机运行。请在 App 启动页重新获取地址。",
                 )
             ),
         }
@@ -117,7 +117,7 @@ impl Console {
     pub fn failed(&self, port: u16) {
         eprintln!(
             "\n {}\n {}",
-            self.paint(31, &self.text("Site unavailable", "站点暂不可用")),
+            self.paint(31, &self.text("Channel unavailable", "频道暂不可用")),
             self.text(
                 "Open the App launcher to try again.",
                 "请在 App 启动页重试。",
@@ -148,7 +148,7 @@ pub(super) fn site_addresses(
     let (invitation_english, invitation_chinese) = if configured_public {
         ("Configured public address", "已配置的公开地址")
     } else {
-        ("Site address", "站点地址")
+        ("Channel address", "频道地址")
     };
     [
         ("Local entry", "本机入口", local),
