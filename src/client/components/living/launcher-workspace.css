@@ -14,7 +14,7 @@
 .lr-launcher-brand small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); letter-spacing: 0; margin-left: 7px; color: var(--muted); }
 .lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-brand strong { display: none; }
 .lr-launcher-saved-heading { flex: none; margin-block-end: 4px; }
-.lr-launcher-sites { display: grid; min-height: 0; margin-inline: 8px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
+.lr-launcher-sites { display: grid; min-height: 0; margin-inline: 2px; padding: 6px; scroll-padding: 6px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
 .lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-sites { scrollbar-width: none; }
 .lr-launcher-main { grid-area: 1 / 2; display: flex; flex-direction: column; padding: clamp(16px, 4vh, 32px) clamp(24px, 4vw, 44px) 16px; min-width: 0; }
 .lr-launcher-main > * { flex: none; }
