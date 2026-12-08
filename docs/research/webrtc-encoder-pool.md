@@ -249,6 +249,15 @@ GPU utilization, with peaks up to 95%. All four runs delivered their steady-stat
 frames; hardware p95 remained below software, whose GPU readback wait increased.
 These synthetic controls do not establish the result for saturated game capture.
 
+A Windows software AV1/H264 control on `8959accf1` used the Ryzen 7 9700X's
+ordinary multicore scheduling, a background transcode and a real Chromium
+receiver at 720p30 and 4 Mbps. In the final 45 seconds, H264 reduced encoding
+p95 from 15.24 to 1.75 ms, but both formats presented about 30 fps with a
+41.7 ms presentation-interval p95 and no new freezes or decode drops. Both
+processing estimators completed warm-up; neither reported CPU limitation.
+This workload supports keeping the already-presented AV1 picture. It does not
+establish a switching policy under sustained CPU saturation.
+
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture
 time, as the [media-quality standard](../standards/media-quality.md#framework-owned-adaptation)

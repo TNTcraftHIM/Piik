@@ -231,7 +231,7 @@ const html = renderToStaticMarkup(createElement(SiteManagement, {
 }));
 expect(html).toMatch(/my site|我的站点/);
 expect(html).toMatch(mode === "local" ? /Local network|局域网使用/ : /Public address|公网地址/);
-expect(html).toMatch(/type="checkbox"[^>]*checked/);
+expect(html).toContain('role="switch" aria-checked="true"');
 });
 
 it("aborts an in-flight state read and retires focus when the launcher closes", async () => {

@@ -30,8 +30,9 @@
   --danger: #d64541;
   --danger-ink: #a52c28;
   --control-hover: #eef3ff;
-  --control-selected: #e5efff;
-  --control-selected-ink: #214c9b;
+  /* Selected, on and open share one quiet fill; the accent outline marks it. */
+  --control-selected: color-mix(in srgb, var(--ink) 10%, transparent);
+  --control-selected-ink: var(--ink);
   --control-edge: rgb(133.02 140.57 150.11);
   --surface-rim: rgb(255 255 255 / .95);
   --surface-shade-rgb: 36 53 78;
@@ -57,8 +58,6 @@
   --piik-dark-action-ink: #29374a;
   --piik-dark-action-text: var(--piik-dark-action);
   --piik-dark-hover: #414f67;
-  --piik-dark-selected: var(--piik-dark-action);
-  --piik-dark-selected-ink: var(--piik-dark-action-ink);
 }
 :root[data-theme="dark"], :root.dark {
   --wall: var(--piik-dark-wall);
@@ -80,8 +79,6 @@
   --action-ink: var(--piik-dark-action-ink);
   --action-text: var(--piik-dark-action-text);
   --control-hover: var(--piik-dark-hover);
-  --control-selected: var(--piik-dark-selected);
-  --control-selected-ink: var(--piik-dark-selected-ink);
   --control-edge: var(--piik-dark-control-edge);
   --surface-rim: var(--piik-dark-surface-rim);
   --surface-shade-rgb: var(--piik-dark-surface-shade-rgb);

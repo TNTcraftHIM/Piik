@@ -314,7 +314,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   return <><Tooltip kind={availableUpdate ? "update-available" : ready ? "hint-app-ready" : state === "unavailable" ? "signal-failed" : incompatible ? "warning" : "hint-client-site"}
     text={state === "idle" ? t(inApp ? "client.connect.permissionHint" : "client.connect.hint") : title} disabled={helpOpen}
     autoOpen={automaticHint} place="below" align="end">
-    <button ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : ""}`}
+    <button ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : ""}${helpOpen ? " is-on" : ""}`}
       aria-label={title} aria-busy={busy || undefined} data-update={availableUpdate || undefined}
       popoverTarget={showCard ? helpId : undefined} aria-haspopup="dialog"
       onClick={showCard ? undefined : event => {

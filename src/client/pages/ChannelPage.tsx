@@ -71,6 +71,11 @@ import "./channel-living.css";
 type Companion = "chat" | "people" | "none";
 type AfterRoomCreation = "invite" | "share";
 
+// A picture keeps 640 px, inside the stage's 16 px inset on each side, before a column beside it gives way.
+const PICTURE_STAGE_MIN = 640 + 2 * 16;
+// The columns as channel-living.css sizes them.
+const ROOM_LIST = 232, ROOM_RAIL = 72, COMPANION = 320;
+
 function workspaceLayout(width: number) {
   const phone = width <= 600;
   return {
@@ -78,8 +83,10 @@ function workspaceLayout(width: number) {
     // The narrowest phone wraps the room heading and has room for the chat toggle there.
     chatInBar: phone && width > 370,
     roomListFits: width >= 900,
-    picturesFitWithChat: width >= 1080,
-    picturesFitWithRoomList: width >= 1560,
+    // The room list folds to its rail first; the companion pane closes after it.
+    picturesFitWithChat: width >= ROOM_RAIL + COMPANION + PICTURE_STAGE_MIN,
+    picturesFitWithRoomList: width >= ROOM_LIST + PICTURE_STAGE_MIN,
+    picturesFitWithRoomListAndCompanion: width >= ROOM_LIST + COMPANION + PICTURE_STAGE_MIN,
   };
 }
 
@@ -422,7 +429,14 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   }, [roomId, mine.map(source => source.id).join(","), watches.map(source => source.id).join(",")]);
   const hasPictures = visibleScreens.length > 0;
   const chatHasToggle = hasPictures || minimal;
-  const roomListForced = phone || !workspace.roomListFits || (hasPictures && !workspace.picturesFitWithRoomList);
+  const defaultCompanion = !minimal && (!hasPictures || (phone ? visibleScreens.length === 1 : workspace.picturesFitWithChat)) ? "chat" : "none";
+  const baseCompanion = companionChoice ?? defaultCompanion;
+  const companionPane = phone && (mobilePane === "people" || mobilePane === "chat") ? mobilePane : baseCompanion;
+  const roomToolOpen = toolSurface.open && !isSpeakerOverlay(toolSurface.mode);
+  const companionShown = !overview && !roomToolOpen && companionPane !== "none";
+  // Beside a picture the room list counts the companion's column only while the companion takes it.
+  const roomListForced = phone || !workspace.roomListFits || (hasPictures
+    && !(companionShown ? workspace.picturesFitWithRoomListAndCompanion : workspace.picturesFitWithRoomList));
   const minimalDesktop = minimal && !phone;
   const [minimalRoomListOpen, setMinimalRoomListOpen] = useState(false);
   if (!minimalDesktop && minimalRoomListOpen) setMinimalRoomListOpen(false);
@@ -477,11 +491,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     }
   }, [roomListForced, minimalDesktop, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane]);
 
-  const defaultCompanion = !minimal && (!hasPictures || (phone ? visibleScreens.length === 1 : workspace.picturesFitWithChat)) ? "chat" : "none";
-  const baseCompanion = companionChoice ?? defaultCompanion;
-  const companionPane = phone && (mobilePane === "people" || mobilePane === "chat") ? mobilePane : baseCompanion;
-  const roomToolOpen = toolSurface.open && !isSpeakerOverlay(toolSurface.mode);
-  const companionVisible = !overview && !roomToolOpen && !(phone && roomListOpen) && companionPane !== "none";
+  const companionVisible = companionShown && !(phone && roomListOpen);
   const inlineChatOpen = companionVisible && companionPane === "chat";
   const chatAside = inlineChatOpen && chatHasToggle;
   const chatPanel = useRef<HTMLDivElement>(null);
@@ -712,6 +722,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const id = key.slice(startPrefix.length);
     return shareTargets.some(target => target.id === id) ? [] : [{ id, title: error.label }];
   });
+  // Minimal's empty television carries the room's start action.
+  const stageOffersStart = minimal && !!room && can(room, "read") && room.available && !hasPictures;
   const shareControl = (target: SourceTarget | undefined, compact: boolean, failed?: { title?: string }) => {
     const displayTitle = target && target.kind !== "add" ? titles.get(shareTitleKey(target.kind, target.id)) : undefined;
     const title = target && (displayTitle?.text ?? failed?.title ?? (channel.externalInput(roomId, target) ? "OBS" : t("screen.preparingShare")));
@@ -720,7 +732,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const canStop = target && (ownScreen || ownWatch);
     return <ChannelShareControl key={target ? sourceActionKey(roomId, target) : roomId} channel={channel} roomId={roomId}
       target={target} title={title} displayTitle={displayTitle} row={!!target} failed={!!failed}
-      variant="split" compact={compact} disabled={!connected || !room?.available}
+      variant="split" compact={compact} startOfferedElsewhere={stageOffersStart && !peopleCoverRoom} disabled={!connected || !room?.available}
       stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
         busy: busy("stop", target.id) } : undefined}
       openRequested={!target && pickerRoom === roomId} pickerSource={stageShareButton} onPickerRequestHandled={() => { stageShareButton.current = null; setPickerRoom(null); }}
@@ -990,7 +1002,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
               </div>}
           </section>}
         <div className={`c3-workspace${visibleScreens.length ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>
-          {minimal && room && can(room, "read") && room.available && !hasPictures && <div className="c3-living-tv">
+          {stageOffersStart && <div className="c3-living-tv">
             <StageTv hasEntry label={t("channel.previewPage.shareAScreen")}><div className="c3-quick-start">
               <p>{t("channel.previewPage.quickStartHint")}</p>
               <Btn icon="cast" tone="primary" title="channel.previewPage.startSharing" cap="channel.previewPage.startSharing"

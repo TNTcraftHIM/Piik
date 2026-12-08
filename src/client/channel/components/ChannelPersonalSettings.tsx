@@ -69,12 +69,12 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
       <div className="c3-settings-panels c3-personal-settings-panels">
         <div role="tabpanel" id={`${id}-interface`} aria-labelledby={`${id}-interface-tab`} hidden={section !== "interface"}>
           {visited.has("interface") && <div className="c3-personal-setting-list">
-            <section className="c3-personal-setting-row"><h3>{t("mode.language")}</h3><LanguageControl /></section>
-            <section className="c3-personal-setting-row"><h3>{t("personal.theme")}</h3>
+            <section className="c3-setting-row"><h3>{t("mode.language")}</h3><LanguageControl /></section>
+            <section className="c3-setting-row"><h3>{t("personal.theme")}</h3>
               <SegmentedChoice label={t("personal.theme")} value={theme} onChange={applyTheme}
                 options={[{ value: "light", label: t("theme.light.short"), icon: "sun" }, { value: "dark", label: t("theme.dark.short"), icon: "moon" }]} />
             </section>
-            <section className="c3-personal-setting-row"><div><h3>{t("personal.layout")}</h3><p>{t("personal.layoutHint")}</p></div>
+            <section className="c3-setting-row"><div><h3>{t("personal.layout")}</h3><p>{t("personal.layoutHint")}</p></div>
               <SegmentedChoice label={t("personal.layout")} value={layout} onChange={onLayout}
                 options={[{ value: "full", label: t("channel.interfaceControl.full"), icon: "sidebar" }, { value: "minimal", label: t("channel.interfaceControl.minimal"), icon: "tv" }]} />
             </section>
