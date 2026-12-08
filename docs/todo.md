@@ -104,8 +104,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   For the reported Linux Browser ICE failures beside working IPv6 viewers,
   compare both endpoints within the failed attempt's collection window before
   attributing the failure to a NAT mapping class or changing the probe budget.
-- [ ] **Native window typography.** Verify the shared type scale in the Windows
-  App's caption and permission windows.
 - [ ] **Remaining ownership reductions.** Preserve platform queue retirement
   semantics and the destination writer's validation when sharing their owners.
   Review a full byte-tree wire change only with its concrete ownership benefit

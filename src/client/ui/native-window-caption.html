@@ -18,7 +18,7 @@ html[data-modal-material] body[data-standalone]::before { content: ""; position:
 .controls { position: relative; display: flex; flex: none; gap: 3px; padding: 0 7px; }
 html[data-modal-material="image"] .controls { color: var(--primary-ink); }
 button { width: 38px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: inherit; display: grid; place-items: center; cursor: pointer; }
-button[data-action="share"] { width: auto; padding-inline: 12px; }
+button[data-action="share"] { width: auto; padding-inline: 12px; font: inherit; }
 button[hidden] { display: none; }
 button:hover { background: var(--control-hover); }
 button:active { background: var(--control-selected); color: var(--control-selected-ink); }
