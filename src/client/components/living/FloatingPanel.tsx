@@ -215,7 +215,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     document.addEventListener("fullscreenchange", resize);
     // Content changes keep the chosen top-left corner; viewport changes above
     // retain relative placement. Both still constrain the panel to the viewport.
-    const removeSwipe = observeSheetSwipe(panel);
+    const removeSwipe = observeSheetSwipe(panel, () => dismiss());
     observer.observe(panel);
     return () => {
       placePanel.current = null;

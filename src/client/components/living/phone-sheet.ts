@@ -9,7 +9,8 @@ export function placePhoneSheet(panel: HTMLElement, maxHeight = Infinity) {
   panel.style.top = `${bounds.bottom - panel.offsetHeight}px`;
 }
 
-export function observeSheetSwipe(panel: HTMLElement) {
+/** Closes an open phone sheet on a downward swipe through `dismiss`, the panel owner's own dismissal. */
+export function observeSheetSwipe(panel: HTMLElement, dismiss = () => panel.hidePopover()) {
   let start: Touch | undefined;
   const begin = (event: TouchEvent) => {
     start = undefined;
@@ -25,7 +26,7 @@ export function observeSheetSwipe(panel: HTMLElement) {
   const end = (event: TouchEvent) => {
     const touch = event.changedTouches[0];
     if (start && touch.identifier === start.identifier && touch.clientY - start.clientY > 60
-        && touch.clientY - start.clientY > Math.abs(touch.clientX - start.clientX)) panel.hidePopover();
+        && touch.clientY - start.clientY > Math.abs(touch.clientX - start.clientX)) dismiss();
     start = undefined;
   };
   panel.addEventListener("touchstart", begin, { passive: true });
