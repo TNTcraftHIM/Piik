@@ -154,6 +154,20 @@ congestion control stays with the RTC SDK. Original-byte website playback does
 not imply Native RTP, decoding or encoding support for that codec. P010-to-NV12
 conversion alone is not HDR tone mapping.
 
+The current advanced-codec trial ends at a presenting Browser receiver. A viewer
+whose App carries its input, or another Native forwarder, still receives the
+compatible format from either kind of publisher. Extending that path requires
+received representations and their downstream demand to share the existing
+Source lifetime; a carrier must not manufacture a terminal presentation receipt.
+A Chrome 156 control paused an AV1 media section through ordinary SDP direction
+changes while H264 and Opus continued. Resuming the same section produced an
+independent frame and fresh presentation on the same MID, SSRC and track. This
+establishes the Browser-to-Browser actuator, not Native admission. A separate
+trackless control retained its declared stream identity through pause and resume
+before attaching media. Both sections advertised AV1 after the receiver's
+reoffer: an allowed codec list alone does not identify a representation's role.
+[SDP direction changes](https://www.rfc-editor.org/rfc/rfc3264#section-8)
+
 An isolated Windows AV1 control used adapter-bound hardware
 [MFTEnum2](https://learn.microsoft.com/en-us/windows/win32/api/mfapi/nf-mfapi-mftenum2)
 enumeration and real NV12 GPU samples. One 1080p60 Main 8-bit 4:2:0
