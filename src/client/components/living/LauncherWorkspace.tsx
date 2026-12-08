@@ -1,6 +1,7 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { BrandMark } from "./BrandMark";
+import { AppHeader } from "./Header";
 import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "./SidebarHeading";
 import { Btn } from "./primitives";
 import { WelcomeLine } from "./WelcomeLine";
@@ -15,8 +16,9 @@ import "./launcher-workspace.css";
 function launcherLayout(width: number) { return { narrow: width <= 600 }; }
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
-export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,
+export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,
   ready, starting = false, invitationForm, localSiteAction, published, footer, children }: {
+  header: Pick<ComponentProps<typeof AppHeader>, "appVersion" | "personalControls" | "diagnosticControl" | "appControl">;
   bookmarks?: readonly SiteBookmark[];
   bookmarksError?: boolean;
   onRetryBookmarks(): void;
@@ -53,11 +55,11 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
   }
   return <div ref={workspace} className="lr-launcher-shell lr-workspace-shell" data-app-shell
     data-sidebar-drawer={narrow || undefined} data-sidebar-collapsed={!sidebarOpen || undefined}>
+    <AppHeader {...header} homeHref="/client" leadingControl={<div className="lr-launcher-identity lr-embedded-actions">
+      <SidebarHome label={t("brand.home")} onClick={goHome} />
+      <strong>Piik<span className="lr-brand-dot">.</span><small>App</small></strong>
+    </div>} />
     <WorkspaceSidebar ref={sidebar} id={sidebarId} className="lr-launcher-sidebar" aria-label={t("client.sites.title")}>
-      <div className="lr-sidebar-identity lr-launcher-identity lr-embedded-actions">
-        <SidebarHome label={t("brand.home")} onClick={goHome} />
-        {sidebarOpen && <strong>Piik<span className="lr-brand-dot">.</span><small>App</small></strong>}
-      </div>
       <SidebarHeading className="is-rail-heading lr-launcher-saved-heading lr-embedded-actions">
         <SidebarToggle id={toggleId} title="client.sites.title" controls={sidebarId} expanded={sidebarOpen}
           onClick={() => narrow ? setDrawerOpen(open => !open) : setSidebarExpanded(open => !open)} />
