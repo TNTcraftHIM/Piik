@@ -47,3 +47,25 @@ The held-reply room-retirement cases fail before the change and pass afterwards,
 including a late old reply and a successful successor. Existing capture/App
 checks and both TypeScript checks pass. No new timer or connection recovery is
 needed. Browser ICE has no separate Native-style pending socket pool to repair.
+
+## Encoding choices and source uplink
+
+The owner now proposes explicit AV1/HEVC choices beside Auto/H264/VP8, with
+execution as a separate Auto/hardware/software preference, visible software
+fallback and an observable actual encoder. The current UI exposes only
+Auto/H264/VP8 and Auto/software. Successful receiver presentation alone does not
+establish low decoding cost. Please review the smallest coherent extension of
+the existing selectors and per-output negotiation; the precise hardware
+preference and manual-format compatibility behavior are still being discussed.
+Do not conflate this with a new quality score or a forced codec for every viewer.
+The measured Windows software AV1-to-H264 return is being implemented in the
+existing per-output owner; it is not the whole execution-switching contract.
+
+The source-uplink stable-tree control now excludes local encoder traffic from
+the real WAN queue. Under the same 2.1 Mbit/s source cap, relay R/V presented
+23.12/23.00 fps versus direct 8.80/8.96, but the unshaped baselines differed.
+The research owner records that limit. This supports testing the existing
+automatic handoff on the calibrated fixture, not weakening its proof or
+claiming that source-uplink migration is finished. The two-path overlap remains
+the specific question; a reversible pause of the incumbent would change the
+accepted simultaneous-comparison semantics and is not implemented.

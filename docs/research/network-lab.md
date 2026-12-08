@@ -454,12 +454,18 @@ from the viewer's result. Current encoder output scheduling differs from that
 historical build, so these figures are not current-binary acceptance. Source
 uplink relief remains open; these controls do not justify weakening the proof.
 
-A Windows stable-tree comparison used a Chromium page-wide UDP throttle and
-verified Native forwarding into two presenting viewers. The direct topology also
-put the Browser encoding pool's local RTC traffic in that queue. It therefore
-did not isolate source WAN contention, and its playback difference cannot decide
-the benefit of retiring a WAN copy. That comparison needs an actual egress queue
-that excludes the local encoding path; the current receiver proof stays unchanged.
+A Windows stable-tree comparison used a Chromium page-wide UDP throttle that
+also queued the Browser encoding pool's local RTC traffic. It did not isolate
+source WAN contention. A subsequent Linux kernel control on `3fad9a921` shaped
+only the source WAN to 2.1 Mbit/s, with 720p24 moving content and a 1.25 Mbit/s
+encoding target. Local encoder packets stayed on loopback, outside that queue.
+Over seconds 5–30, direct viewers presented 8.80/8.96 fps; the stable Native
+relay tree presented 23.12/23.00 fps. Both relay viewers received 640×360,
+whereas direct viewers also fell to smaller dimensions. The unshaped playback
+baselines differed: direct 23.88/9.98 fps, relay 15.65/15.65 fps. This pair supports
+the relay end state for that workload, but does not isolate the benefit caused
+by removing one WAN copy or establish when to retire a live incumbent. The
+automatic handoff and its receiver proof remain unchanged.
 
 ### Direct shortcut with a cross-room relay
 
