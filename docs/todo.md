@@ -61,7 +61,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   waiting and delivery rather than inferring CPU pressure from low frame rate.
   Account for estimator warm-up and worker replacement. The
   [loaded presentation control](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
-  now joins the return to its actual encoder, allocation and rendered output.
+  joins the return to its actual encoder, allocation and rendered output.
+  Its paired return/stay follow-up delivered larger frames with worse cadence;
+  separate budget-driven worker startup from CPU-return effects when evaluating
+  playback benefit. The existing trace does not establish an incorrect handoff.
   Extend Browser CPU-return acceptance to
   additional real workloads and constrained links.
   Field-test the corrected encoded-frame queue under sender backpressure;
@@ -85,7 +88,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   Keep that experiment separate until its effect on the compatible picture is
   established. [Android evidence](./verification-status.md#windows-and-android)
   Compare one-flow Browser codec changes with ordinary keyframe recovery on
-  a constrained uplink. Browser H265 and AV1 trials have real local codec and
+  a constrained uplink. The first constrained comparison presented AV1 and
+  retained audio, but incumbent retirement preceded the matched recovery
+  observation; establish actual overlap before attributing its cadence dip.
+  Browser H265 and AV1 trials have real local codec and
   presentation evidence. Their trial ceiling is not proof of spare capacity;
   measure its effect on the compatible picture, including unknown and low
   grants, before accepting it under contention.
