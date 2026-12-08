@@ -1086,7 +1086,7 @@ export const zh = {
   "client.bookmarks.notPiik": "这个地址没有返回 Piik 频道标识。",
   "client.bookmarks.unavailable": "暂时无法验证频道。请检查地址和网络后重试。",
   "client.bookmarks.temporaryAddress": "提供临时地址的 App 重启后，地址可能变化。请使用固定地址收藏此频道。",
-  "client.bookmarks.temporaryUnavailable": "暂时无法打开这个临时地址。请向发邀请的朋友索取最新链接。",
+  "client.bookmarks.temporaryUnavailable": "App 暂时无法打开此地址。请用浏览器打开同一个链接试试。如果也打不开，请联系分享者检查链接。",
   "client.bookmarks.invalidAddress": "请输入 HTTP 或 HTTPS 地址。",
   "client.connect.siteAddress": "频道地址",
   "client.connect.continue": "继续",

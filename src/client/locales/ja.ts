@@ -1072,7 +1072,7 @@ export const ja = {
   "client.bookmarks.notPiik": "このアドレスから Piik チャンネルの識別子が返されませんでした。",
   "client.bookmarks.unavailable": "チャンネルを確認できません。アドレスと接続を確認して再試行してください。",
   "client.bookmarks.temporaryAddress": "一時アドレスはホスト側の App の再起動で変わることがあります。このチャンネルを保存するには固定のアドレスを使ってください。",
-  "client.bookmarks.temporaryUnavailable": "この一時アドレスに接続できませんでした。招待を送った人に最新のリンクを聞いてください。",
+  "client.bookmarks.temporaryUnavailable": "App でこのアドレスを開けませんでした。同じリンクをブラウザーで開いてみてください。それでも開けない場合は、送信者にリンクの確認を依頼してください。",
   "client.bookmarks.invalidAddress": "HTTP または HTTPS のアドレスを入力してください。",
   "client.connect.siteAddress": "チャンネルのアドレス",
   "client.connect.continue": "続ける",

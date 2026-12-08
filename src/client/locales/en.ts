@@ -1088,7 +1088,7 @@ export const en: Record<CopyKey, string> = {
   "client.bookmarks.notPiik": "This address didn’t return a Piik channel identifier.",
   "client.bookmarks.unavailable": "Couldn’t verify the channel. Check the address and connection, then try again.",
   "client.bookmarks.temporaryAddress": "Temporary addresses can change when the hosting App restarts. Use a stable address to save this channel.",
-  "client.bookmarks.temporaryUnavailable": "This temporary address couldn’t be reached. Ask the person who sent it for the latest link.",
+  "client.bookmarks.temporaryUnavailable": "The App couldn’t open this address. Try the same link in your browser. If it still doesn’t open, ask the sender to check it.",
   "client.bookmarks.invalidAddress": "Enter an HTTP or HTTPS address.",
   "client.connect.siteAddress": "Channel address",
   "client.connect.continue": "Continue",

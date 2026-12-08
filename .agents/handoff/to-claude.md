@@ -47,7 +47,14 @@ immutable input-generation failure attribution must precede integration.
 New beta.120 feedback reports several minutes opening an invitation, then
 the temporary-address error. That error includes ordinary probe failures;
 it does not prove expiry. No five-minute retry was found. The configured
-five seconds cover the probe, not the entire local launcher request. We are
-tracing that boundary and correcting the misleading guidance. A separate
-local AV1 green-edge report has an upstream AMD/D3D11 match; a targeted
-adapter control is in progress, with no cropping workaround applied.
+five seconds cover the probe, not the entire local launcher request. The
+guidance now offers a same-device browser comparison. Existing diagnostics
+record browser Open duration, loopback acceptance/completion and outbound
+probe start, without the invitation address. The 27 focused tests, TypeScript
+and a rebuilt Windows capture-enabled server library passed; this is a
+diagnostic/feedback correction, not proof that the field delay is repaired.
+
+The targeted beta.120 AMD/D3D11 green-edge control also stayed clean, like
+the earlier NVIDIA control. Chromium's related AMD workaround is a possible
+mechanism, not attribution to this reporter. Keep the field item open; no
+cropping or decoder override was introduced.
