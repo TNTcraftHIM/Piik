@@ -752,7 +752,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
     <ChannelShareListDisclosure rowCount={shareTargets.length} publishedCount={mine.filter(screen => screen.roomId === roomId).length
       + confirmedWatches.filter(watch => watch.roomId === roomId && watch.sessionId === sessionId).length} compact={compactShareDock}>
-      {orderedShareTargets.map(target => shareControl(target, phone || railDock))}
+      {orderedShareTargets.map(target => shareControl(target, railDock))}
     </ChannelShareListDisclosure>
     {shareControl(undefined, phone || railDock)}
     {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
