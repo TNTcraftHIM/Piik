@@ -1554,6 +1554,7 @@ export const en: Record<CopyKey, string> = {
   "theme.light": "Switch to light mode",
   "theme.dark.short": "Dark",
   "theme.light.short": "Light",
+  "theme.system.short": "System",
 
 
   "host.quality.title": "{label} · {mbps} Mbps",

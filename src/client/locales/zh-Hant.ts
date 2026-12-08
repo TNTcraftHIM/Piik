@@ -1539,6 +1539,7 @@ export const zhHant = {
   "theme.light": "切換為淺色模式",
   "theme.dark.short": "深色",
   "theme.light.short": "淺色",
+  "theme.system.short": "跟隨系統",
   "host.quality.title": "{label} · {mbps} Mbps",
   "host.audio.title": "{label} · {kbps} kbps 上限",
   "host.capture.noSource": "沒有可用的螢幕分享來源",

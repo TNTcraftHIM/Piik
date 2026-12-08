@@ -1552,6 +1552,7 @@ export const zh = {
   "theme.light": "切换到浅色模式",
   "theme.dark.short": "暗色",
   "theme.light.short": "浅色",
+  "theme.system.short": "跟随系统",
 
 
   "host.quality.title": "{label} · {mbps} Mbps",

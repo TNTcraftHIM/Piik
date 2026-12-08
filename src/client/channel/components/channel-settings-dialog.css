@@ -48,7 +48,8 @@
 .c3-setting-row + .c3-setting-row { border-block-start: 1px solid var(--line); }
 .c3-setting-row :is(h3, .c3-setting-name) { display: block; color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-setting-row p { margin-block-start: 4px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-setting-row > .lr-toggle { inline-size: 220px; margin: 0; --selection-item-size: var(--control-dense-size); }
+/* Equal segments as wide as the longest option needs, so no option's glyph or word is clipped. */
+.c3-setting-row > .lr-toggle { inline-size: max-content; min-inline-size: 220px; margin: 0; --selection-item-size: var(--control-dense-size); }
 @media (max-width: 520px) {
   .c3-setting-row { grid-template-columns: minmax(0, 1fr); justify-items: start; }
   .c3-setting-row > .lr-toggle { inline-size: 100%; min-inline-size: 0; --selection-item-size: var(--control-compact-size); }

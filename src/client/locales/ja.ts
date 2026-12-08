@@ -1539,6 +1539,7 @@ export const ja = {
   "theme.light": "ライトモードに切り替え",
   "theme.dark.short": "ダーク",
   "theme.light.short": "ライト",
+  "theme.system.short": "システム",
   "host.quality.title": "{label} · {mbps} Mbps",
   "host.audio.title": "{label} · 上限 {kbps} kbps",
   "host.capture.noSource": "共有できる画面ソースがありません",

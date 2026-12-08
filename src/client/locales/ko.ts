@@ -1558,6 +1558,7 @@ export const ko = {
   "host.capture.cancelPreparationHint": "이번 준비를 취소해도 현재 공유는 계속돼요.",
   "theme.dark.short": "다크",
   "theme.light.short": "가볍게",
+  "theme.system.short": "시스템",
 
 
   "host.quality.title": "{label} · {mbps}Mbps",
