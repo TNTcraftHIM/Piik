@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "./primitives";
 import { memo, useId } from "react";
 import { useElementWidth } from "../../lib/use-element-width";
 import { useCopy } from "../../ui/copy";
@@ -72,7 +73,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
         </foreignObject>
       </g>)}
     </svg>}
-    <details><summary>{t("host.details")}</summary><ul>
+    <details><DisclosureSummary>{t("host.details")}</DisclosureSummary><ul>
       {people.map(members => {
         const [person] = members;
         const describe = (node: RouteGraphNode) => <>

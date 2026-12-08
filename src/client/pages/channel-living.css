@@ -226,6 +226,14 @@
 }
 .c3-shell[data-layout="living"][data-sidebars="rail"] { --room-nav: var(--workspace-rail); }
 .c3-shell[data-layout="living"][data-room-list-open]:not([data-sidebars="phone"]) { --workspace-sidebar-edge: var(--room-list); }
+.c3-room-list-scrim {
+  position: absolute;
+  grid-area: 1 / 1 / -1 / -1;
+  inset: 0;
+  inset-inline-start: var(--workspace-sidebar-edge);
+  z-index: 5; /* Above the sticky room header. */
+  background: var(--modal-backdrop-surface);
+}
 .c3-shell[data-layout="living"]:not([data-companion="none"]) {
   grid-template-columns: var(--room-nav) minmax(0, 1fr) var(--room-companion);
 }
@@ -549,7 +557,8 @@
   translate: 100% 0;
   pointer-events: none;
 }
-.c3-shell[data-layout="living"][data-sidebars="phone"] > .c3-people-panel { grid-area: 2 / 1 / -2 / -1; width: 100%; }
+/* On a phone People covers the room down to the dock without sizing its rows; a long list scrolls inside it. */
+.c3-shell[data-layout="living"][data-sidebars="phone"] > .c3-people-panel { position: absolute; inset: 0; grid-area: 2 / 1 / -2 / -1; }
 .c3-shell[data-layout="living"][data-sidebars="phone"]:not([data-main-chat], [data-companion="chat"]) > .c3-chat-panel {
   grid-area: 2 / 1 / -2 / -1;
   inset-block-start: auto;

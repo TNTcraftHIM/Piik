@@ -1,13 +1,14 @@
+import type { GlyphName } from "../../ui/icons";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Btn } from "../../components/living/primitives";
 import { useLayer } from "../../ui/layer-history";
 import { isDismissKey } from "../../ui/shortcut-key";
 import "./channel-inline-confirm.css";
 
-// Confirms an action that deletes or removes; the commit repeats the trigger after Cancel.
-export function ChannelInlineConfirm({ label, accessibleLabel = label, question, describedBy, size = "compact",
+// Confirms an action that cannot be undone, such as removing or replacing; the commit repeats the trigger after Cancel.
+export function ChannelInlineConfirm({ label, accessibleLabel = label, question, describedBy, size = "compact", icon = "trash",
   disabled, busy, onConfirm }: {
-  label: string; accessibleLabel?: string; question: string; describedBy?: string; size?: "compact" | "dense";
+  label: string; icon?: GlyphName; accessibleLabel?: string; question: string; describedBy?: string; size?: "compact" | "dense";
   disabled?: boolean; busy?: boolean; onConfirm(): void;
 }) {
   const [open, setOpen] = useState(false);
@@ -39,14 +40,14 @@ export function ChannelInlineConfirm({ label, accessibleLabel = label, question,
       <p id={panelId}>{question}</p>
       <div className="c3-form-actions">
         <Btn icon="x" size={size} quiet title="common.cancel" cap="common.cancel" onClick={cancel} />
-        <Btn icon="trash" size={size} tone="danger" title={{ text: accessibleLabel }} cap={{ text: label }}
+        <Btn icon={icon} size={size} tone="danger" title={{ text: accessibleLabel }} cap={{ text: label }}
           disabled={disabled || busy} onClick={() => {
             container.current?.focus({ preventScroll: true });
             setOpen(false);
             onConfirm();
           }} />
       </div>
-    </div> : <Btn icon="trash" size={size} tone="danger" title={{ text: accessibleLabel }}
+    </div> : <Btn icon={icon} size={size} tone="danger" title={{ text: accessibleLabel }}
       cap={{ text: label }} busy={busy} disabled={disabled || busy} onClick={() => setOpen(true)} />}
   </div>;
 }

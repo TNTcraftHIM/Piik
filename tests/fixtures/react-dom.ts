@@ -4,10 +4,10 @@ import { vi } from "vitest";
 
 export function mountReactDOM() {
   const page = new DOMImplementation().createDocument("http://www.w3.org/1999/xhtml", "div");
-  Object.assign(page, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  Object.assign(page, { dispatchEvent: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() });
   const create = page.createElement.bind(page);
   const createNS = page.createElementNS.bind(page);
-  const element = { addEventListener() {}, removeEventListener() {}, querySelector: () => null, closest: () => null, blur() {}, matches: () => false, style: { setProperty() {} } };
+  const element = { scrollIntoView() {}, focus() {}, addEventListener() {}, removeEventListener() {}, querySelector: () => null, closest: () => null, blur() {}, matches: () => false, style: { setProperty() {} } };
   vi.spyOn(page, "createElement").mockImplementation(name => {
     const node = Object.assign(create(name), element);
     if (name === "select") Object.defineProperty(node, "options", {

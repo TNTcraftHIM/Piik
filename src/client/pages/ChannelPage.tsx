@@ -449,6 +449,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   if (!minimalDesktop && minimalRoomListOpen) setMinimalRoomListOpen(false);
   const roomListRail = !phone && (roomListForced || (minimalDesktop ? !minimalRoomListOpen : roomListFolded));
   const roomListOpen = minimalDesktop ? minimalRoomListOpen : roomListForced && mobilePane === "rooms";
+  const roomListCoversRoom = roomListOpen && !minimalDesktop;
+  const roomListScrim = roomListCoversRoom && !phone;
   const roomListExpanded = roomListForced || minimalDesktop ? roomListOpen : !roomListFolded;
   const minimalRail = minimal && roomListRail && !roomListOpen;
   const [roomListPeek, setRoomListPeek] = useState(false);
@@ -717,14 +719,14 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     order={self ? { editing: orderingRooms, disabled: !orderingRooms && !canOrderRooms, toggle: toggleRoomOrdering } : undefined} />;
   const roomHeading = <div className="c3-room-heading">
     {phone && <span className="c3-pane-navigation lr-embedded-actions">{roomListToggle}</span>}
-    <div className="c3-room-name">
+    <div className="c3-room-name" inert={roomListCoversRoom || undefined}>
       <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
         <h2>{room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"))}</h2>
       </Tooltip>
       {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} onManageAccess={() => setManagedRoomId(room.id)}
         openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
     </div>
-    <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
+    <div className="c3-room-toolbar" inert={roomListCoversRoom || undefined}><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
       {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
       {standingTools}
       {state && overview && !roomListExpanded && (!offerLayout || rooms.length > 0) &&
@@ -883,7 +885,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
               : connection === "reconnecting" ? "signal-recovering" : "signal-connecting"} />}
         </div>
         {roomHeading}
-        <div className="lr-top c3-global-tools">
+        <div className="lr-top c3-global-tools" inert={roomListScrim || undefined}>
           <div className="lr-top-right lr-header-controls">
             {appControl}{previewOptions}
             <ChannelRoomMore people={phone && state && !overview && !roomListOpen ? {
@@ -893,6 +895,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           </div>
         </div>
       </header>
+      {roomListScrim && <div className="c3-room-list-scrim" aria-hidden="true" onClick={toggleRoomList} />}
       <div className="c3-room-sidebar">
       <WorkspaceSidebar ref={roomSidebar} id="c3-room-list"
         onPointerEnter={event => { if (minimalRail && event.pointerType === "mouse") setRoomListPeek(true); }}
@@ -945,8 +948,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       </WorkspaceSidebar>
       {personal}
       </div>
-      {connectionNotice && !peopleCoverRoom && <div className="c3-connection-notice" hidden={phone && roomListOpen}>{connectionNotice}</div>}
-      <section className="c3-main" aria-label={room?.name ?? t("channel.previewPage.room")} inert={(phone && roomListOpen) || peopleCoverRoom || undefined}>
+      {connectionNotice && !peopleCoverRoom && <div className="c3-connection-notice" hidden={phone && roomListOpen} inert={roomListCoversRoom || undefined}>{connectionNotice}</div>}
+      <section className="c3-main" aria-label={room?.name ?? t("channel.previewPage.room")} inert={roomListCoversRoom || peopleCoverRoom || undefined}>
         <div className="c3-main-body">
         {requiredKinds && room?.serviceRelay && (!room.serviceRelay.enabled || !room.serviceRelay.available) && <Notice bar tone="warn" icon="signal"><span className="lr-notice-message">{t(room.serviceRelay.enabled ? "room.transit.offline" : "room.transit.declined", { kinds: requiredKinds })}</span></Notice>}
         {room && !room.available && pending.has(`reopen:${room.id}`) ? <Notice bar tone="busy" icon="loader">
@@ -1097,10 +1100,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           muted={(myVoice.find(value => value.roomId === publication.roomId)?.deafened ?? true) || (channel.voicePlaybackByUser.get(publication.userId)?.muted ?? false)}
           label={`${nameOfUser(publication.userId)} — ${nameOfRoom(publication.roomId)}`} />)}
       </section>
-      <div ref={chatPanel} className="c3-chat-panel" inert={!(chatAside || mainChatOpen) || peopleCoverRoom || undefined}><div ref={sideConversationHome} className="c3-room-slot" /></div>
+      <div ref={chatPanel} className="c3-chat-panel" inert={!(chatAside || mainChatOpen) || peopleCoverRoom || roomListCoversRoom || undefined}><div ref={sideConversationHome} className="c3-room-slot" /></div>
       <ChannelPeople channel={channel} roomId={roomId} active={companionVisible && companionPane === "people"} onBack={() => toggleCompanion("people")}
-        notice={peopleCoverRoom ? connectionNotice : undefined} />
-      <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={(phone && roomListOpen) || peopleCoverRoom || undefined}>
+        inert={roomListCoversRoom} notice={peopleCoverRoom ? connectionNotice : undefined} />
+      <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={roomListCoversRoom || peopleCoverRoom || undefined}>
         <ChannelRoomTool key={JSON.stringify([state?.channel.id, self?.id])} sessionId={sessionId} title={room?.name ?? t("channel.previewPage.room")} voiceRoomName={voiceRoomName}
           returnHome={returnHome} triggerHome={toolTriggerHome} surface={toolSurface} onSurfaceChange={setToolSurface}
           caption={room ? t("channel.previewPage.roomFriends", { name: room.name }) : t("channel.previewPage.friendsInThisRoom")}

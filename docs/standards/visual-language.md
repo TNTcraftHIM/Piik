@@ -449,6 +449,10 @@ outlined danger treatment. Page-level removal belongs in its own group at the
 page's end. In a vertical sharing dock, keep Start sharing a group apart from
 the running shares and their Stop actions. Cancel stays quiet beside a filled
 action; it does not compete with the action it declines.
+Within a task step, place alternatives first, Cancel next and the primary
+commit last. Choices that only stage a value stay quiet; reserve filled
+emphasis for the step's commit. [GNOME dialogs](https://developer.gnome.org/hig/patterns/feedback/dialogs.html) ·
+[Fluent buttons](https://fluent2.microsoft.design/components/web/react/core/button/usage)
 
 Stacked split buttons retain the target size of each action. A navigation
 row fits its contents and makes the area around its embedded actions
@@ -508,8 +512,8 @@ A room caption may sit above that line. Brief status popovers, such as the App
 connection card, use outside-click and Escape dismissal without a duplicate
 close control. A draft editor has a title and explicit Save and Cancel actions and
 stays open when the user clicks outside. Its close control aligns with the title,
-below any caption. Long contents scroll inside that surface while the action row
-stays reachable, and focus returns to the invoking
+below any caption. Each dialog step keeps its action row reachable while its
+contents scroll, and focus returns to the invoking
 object or its surviving neighbour. The actual operation owns pending feedback:
 saving and removing do not animate each other's buttons. Cancelling presentation
 does not undo a committed operation or retire an unrelated room activity.

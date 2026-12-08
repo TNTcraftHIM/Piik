@@ -1,3 +1,4 @@
+import { CertificateFingerprint, fingerprintBytes } from "../components/living/CertificateFingerprint";
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
 import { SiteManagement, type SiteManagementProps } from "../components/living/SiteManagement";
@@ -189,7 +190,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         <p id={promptId}>{t("client.bookmarks.certificateHint")}</p>
         <details>
           <DisclosureSummary>{t("client.bookmarks.certificateFingerprint")}</DisclosureSummary>
-          <code className="lr-site-bookmark-target" dir="ltr">{certificatePrompt.details.fingerprint}</code>
+          <CertificateFingerprint bytes={fingerprintBytes(certificatePrompt.details.fingerprint)} />
         </details>
         <div className="lr-site-bookmark-form-actions lr-site-bookmark-certificate-actions"><div>
           <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" onClick={() => decideCertificate(false)} />

@@ -12,7 +12,7 @@ import type { ChannelController } from "../types";
 import { resolveRoomVoiceControls } from "../voice-dock-controls";
 import { voiceShortcutAria, voiceShortcutLabel } from "../voice-shortcut-binding";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
-import { roomVoiceStatus, waitingVoicePublication, type VoiceRendering } from "../use-voice-playback";
+import { roomVoiceCandidates, roomVoiceStatus, waitingVoicePublication, type VoiceRendering } from "../use-voice-playback";
 import { stagePeer, receivingUdpPreparation, udpPreparationCopy } from "../presentation";
 import "./channel-voice-rooms.css";
 
@@ -55,7 +55,12 @@ export function ChannelVoiceRooms({ channel, state, joined, pending = [], browsi
     const routeLabel = stage?.step !== "connecting" || !peer ? t(VOICE_STATUS_LABEL[status])
       : peer === "site" ? t("screen.stage.connectingSite")
       : t(peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: peer.name });
+    const blocked = roomVoiceCandidates(state, channel.sessionId, roomId).flatMap(publication => {
+      const rendering = renderingBySpeaker.get(publication.sessionId);
+      return rendering && rendering !== "playing" ? [rendering] : [];
+    });
     return <ChannelVoiceRoomRow key={roomId} channel={channel} roomId={roomId} activity={activity} name={name}
+      onPlay={blocked.length ? () => blocked.forEach(voice => voice.retry()) : undefined}
       current={current} visible={visible} direct={direct} labelled={direct && density === "bar"} status={status} statusLabel={routeLabel} preparationLabel={udpPreparation && !(direct && density !== "rows") ? t(udpPreparationCopy[udpPreparation]) : undefined} showRoomInfo={showRoomInfo}
       shortcuts={roomId === shortcutRoomId ? shortcuts : undefined} toolsHome={direct ? toolsHome : undefined} others={others}
       onBrowse={() => { dismiss?.(); onBrowse(roomId); }} />;
@@ -95,13 +100,17 @@ function ChannelVoiceRoomDisclosure({ count, layoutAnchor, children }: {
   </div>;
 }
 
-function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible, direct, labelled, status, statusLabel, preparationLabel, showRoomInfo, shortcuts, toolsHome, others, onBrowse }: {
+function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible, direct, labelled, status, statusLabel, preparationLabel, showRoomInfo, shortcuts, toolsHome, others, onPlay, onBrowse }: {
   channel: ChannelController; roomId: string; activity?: VoiceActivity; name: string; current: boolean; visible: boolean;
-  direct: boolean; labelled: boolean; showRoomInfo: boolean; status: keyof typeof VOICE_STATUS_LABEL; statusLabel: string; preparationLabel?: string; shortcuts?: Shortcuts; onBrowse: () => void;
+  direct: boolean; labelled: boolean; showRoomInfo: boolean; status: keyof typeof VOICE_STATUS_LABEL; statusLabel: string; preparationLabel?: string; shortcuts?: Shortcuts; onPlay?: () => void; onBrowse: () => void;
   toolsHome?: (element: HTMLElement | null) => void; others?: ReactNode;
 }) {
   const id = useId();
   const { error, run } = useSettingsAction(true, JSON.stringify([channel.state?.channel.id, channel.sessionId, roomId]));
+  // Blocked playback waits for a press: a listed room offers it with its words on its status line, the dock's room
+  // among its controls, which give up their words in a narrow bar and keep their names in a tooltip.
+  const play = onPlay && <Btn icon="play" size="compact" cap={!direct || labelled ? "voice.play" : undefined} title="voice.play"
+    textTooltip={direct} onClick={onPlay} />;
   return <div className="c3-voice-room-row" role="group" aria-labelledby={showRoomInfo ? id : undefined} aria-label={showRoomInfo ? undefined : name}
     data-current={current || undefined} data-direct={direct || undefined}>
     {showRoomInfo && <div className="c3-voice-room-info">
@@ -109,15 +118,17 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
         <button id={id} type="button" className="lr-btn" aria-current={current ? "true" : undefined} onClick={onBrowse}>{name}</button>
       </Tooltip>
     </div>}
-    {showRoomInfo && (direct || status !== "joined" || preparationLabel) && <div className="c3-voice-room-status">
+    {showRoomInfo && (direct || status !== "joined" || preparationLabel || play) && <div className="c3-voice-room-status">
       {(direct || status !== "joined") && <small role="status" data-status={status}>{statusLabel}</small>}
       {preparationLabel && <small>{preparationLabel}</small>}
+      {!direct && play}
     </div>}
     <div className="c3-voice-room-actions">
       {(activity || toolsHome) && <div className="c3-voice-audio-controls lr-embedded-actions">
         {activity && <VoiceRoomAudioControls run={run} channel={channel} activity={activity} visible={visible} labelled={labelled} shortcuts={shortcuts} />}
         {toolsHome && <span ref={toolsHome} className="c3-voice-tools-home" />}
       </div>}
+      {direct && play}
       <Btn icon="door" cap={labelled ? "voice.leave.short" : undefined} title="voice.leave" hint="hint-voice-leave" size="compact" quiet
         onClick={() => { void channel.leaveVoice(roomId).catch(() => {}); }} />
     </div>
