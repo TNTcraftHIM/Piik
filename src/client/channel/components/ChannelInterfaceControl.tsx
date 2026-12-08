@@ -41,7 +41,7 @@ export function ChannelInterfaceMenu({ value, onChange, narrow, fallbackFocus }:
         quiet textTooltip popoverTarget={id} controls={id} expanded={open} hasPopup="menu" />
     </span>
     <ChoiceMenu ref={panelRef} id={id} label={t("channel.interfaceControl.interface")}
-      className="lr-anchored-card c3-interface-menu" value={value} options={interfaceOptions(t)}
+      className="c3-interface-menu" value={value} options={interfaceOptions(t)}
       onToggle={event => setOpen(event.newState === "open")} onTab={dismiss}
       onBlur={event => {
         if (!trigger.current?.contains(event.relatedTarget) && !event.currentTarget.contains(event.relatedTarget)) {
