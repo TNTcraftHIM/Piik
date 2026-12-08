@@ -124,11 +124,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   For the reported Linux Browser ICE failures beside working IPv6 viewers,
   compare both endpoints within the failed attempt's collection window before
   attributing the failure to a NAT mapping class or changing the probe budget.
-- [ ] **Remaining ownership reductions.** Preserve platform queue retirement
-  semantics and the destination writer's validation when sharing their owners.
-  Review a full byte-tree wire change only with its concrete ownership benefit
-  and regression cost; it is not a demonstrated runtime defect.
-
 ### Field reports and platform acceptance
 
 - [ ] **Android local room commands time out.** In the beta.120 report,
@@ -211,7 +206,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   format, playback mode, reads and seek events. Check element-volume
   restrictions against audible output.
 - [ ] **App path-preparation field acceptance.** On independent networks, verify
-  preparation feedback through App-assisted viewing and Native voice relay paths.
+  preparation feedback through App-assisted viewing, Native voice relays and
+  file-only App pairs.
   Correlate the displayed result with the selected path and actual playback.
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.

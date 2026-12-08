@@ -26,6 +26,7 @@ export function LocalConnectionDetails({ certificate }: { certificate: LocalCert
       <CertificateFingerprint bytes={bytes} />
       <Btn icon={clipboard.status === "copied" ? "check" : "copy"} title={label} cap={label}
         size="dense" quiet onClick={clipboard.copy} />
+      <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(label)}</span>
     </div>
   </details>;
 }
@@ -94,6 +95,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
       <span>{t(address.reachable ? "client.launch.address.reachable" : "client.launch.address.unreachable")}</span></p>}
     <div className="lr-launcher-address-actions">
       <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} />
+      <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copyLabel)}</span>
       <Btn icon="refresh" size="dense" quiet title="client.launch.address.check" cap="client.launch.address.check"
         busy={busy === "check"} disabled={!!busy} onClick={() => run("check", onCheck)} />
       <ChannelInlineConfirm key={origin} icon="link" size="dense" label={t("client.launch.address.replace")}
@@ -231,6 +233,7 @@ export function SiteStartControls({
           {publicEntry.error && <p id={`${accessHintId}-public-error`} role="alert">{publicEntry.error}</p>}
           <div className="lr-client-forward-target"><span>{t("client.launch.forwardTarget")}</span>
             <div><code dir="ltr">{publicEntry.localAddress}</code><Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} /></div>
+            <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copyLabel)}</span>
           </div>
           <p>{t("client.launch.existingAddressHint")}</p>
         </> : <p>{t("client.launch.automaticAddressHint")}</p>}

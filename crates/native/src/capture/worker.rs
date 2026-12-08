@@ -252,7 +252,7 @@ async fn serve(
 }
 
 fn joined_result(result: Result<()>, joined: Result<()>) -> Result<()> {
-    // A command can observe the stop flag before recv exposes the worker's cause.
+    // A command can observe the stop flag before the join reports the worker's cause.
     match (result, joined) {
         (Err(stopped), Err(cause)) if stopped.is::<output::EncodingStopped>() => Err(cause),
         (result, joined) => result.and(joined),

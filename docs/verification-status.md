@@ -173,6 +173,13 @@ Delivery readiness and published 2.x verification have separate records.
   selected H264 callback preceded the first selected AV1 callback by 201 ms.
   This confirms concurrent traffic and rate redistribution, not the quality
   of the concurrently sent H264 frames or behavior with unknown feedback.
+  A separate two-viewer control on the same shared uplink allowed the encoding
+  pool to choose its own producers. Fresh sibling H264 frames were traced from
+  encoder writes through primary RTP to selected presentation during a 133 ms
+  AV1/H264 overlap and after promotion. The sibling's largest post-promotion
+  presentation gap was 243 ms versus 91 ms in the H264-only control. Starting
+  allocations and delivered dimensions differed, so this establishes compatible
+  delivery through the change, not equal quality or a causal upgrade cost.
   The generated input, independent peers in one Chrome page and synthetic
   link do not establish physical display blackout or field-network behavior.
   A separate real Chrome pair sent and presented H265 Main through an

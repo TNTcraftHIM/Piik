@@ -26,8 +26,6 @@ impl std::error::Error for EncodingStopped {}
 pub(super) struct State {
     pub stop: bool,
     done: bool,
-    failure: Option<String>,
-    encoder_failed: bool,
     pub latest: Option<RawFrame>,
     pub event: Option<windows::core::Result<u32>>,
     pub force_keyframe: bool,
@@ -112,14 +110,11 @@ impl Shared {
             }
         }
     }
-    pub fn stop(&self, failure: Option<&str>) {
+    pub fn stop(&self) {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if let Some(failure) = failure {
-            state.failure = Some(failure.to_owned());
-        }
         state.stop = true;
         state.output.clear();
         state.latest = None;
@@ -188,7 +183,7 @@ pub struct EncodingControl(Arc<Shared>);
 impl EncodingControl {
     /// Request cancellation; the Encoding owner joins the worker with stop().
     pub fn stop(&self) {
-        self.0.stop(None);
+        self.0.stop();
     }
     pub fn set_bitrate(&self, bitrate: u32) -> Result<()> {
         let mut state = self.0.state.lock().map_err(|_| EncodingStopped)?;
@@ -241,10 +236,6 @@ impl Encoding {
                 let _lifetime = lifetime;
                 let result = run(&worker);
                 let mut state = worker.state.lock().unwrap();
-                if let Err(error) = &result {
-                    state.failure = Some(format!("{error:#}"));
-                    state.encoder_failed = error.is::<super::mf_common::HardwareEncoderFailed>();
-                }
                 state.stop = true;
                 state.done = true;
                 state.latest = None;
@@ -277,13 +268,7 @@ impl Encoding {
                     return Some(Ok(frame));
                 }
                 if state.done {
-                    return state.failure.take().map(|error| {
-                        Err(if state.encoder_failed {
-                            anyhow!(error).context(super::mf_common::HardwareEncoderFailed)
-                        } else {
-                            anyhow!(error)
-                        })
-                    });
+                    return None;
                 }
             }
             notified.await;
@@ -291,7 +276,7 @@ impl Encoding {
     }
     /// Call from a blocking owner. Drop requests stop; this also joins the MFT worker.
     pub fn stop(mut self) -> Result<()> {
-        self.shared.stop(None);
+        self.shared.stop();
         self.thread
             .take()
             .unwrap()
@@ -301,6 +286,6 @@ impl Encoding {
 }
 impl Drop for Encoding {
     fn drop(&mut self) {
-        self.shared.stop(None);
+        self.shared.stop();
     }
 }

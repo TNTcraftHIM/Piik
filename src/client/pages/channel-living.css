@@ -497,16 +497,15 @@
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-living-actions { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-identity { width: 100%; }
 [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-living-actions {
-  display: grid;
+  flex-flow: row wrap;
   width: 100%;
-  grid-template-columns: minmax(0, 1fr) var(--control-compact-size);
-  grid-template-rows: repeat(2, minmax(var(--control-compact-size), auto));
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
-  & > .c3-room-slot { display: block; grid-area: 1 / 1 / 2 / -1; }
-  & > .c3-share-dock { grid-area: 2 / 1; justify-content: flex-end; }
-  & > .c3-dock-chat { grid-area: 2 / 2; }
-  & > .c3-popout-voice { grid-area: 1 / 1 / 2 / -1; }
+  & > .c3-room-slot:not(:empty) { display: block; flex: 1 0 auto; min-width: 0; max-width: 100%; }
+  /* A resting Join action can sit beside Share. Voice activity and its feedback get a row. */
+  & > :is(.c3-room-slot:has(.c3-voice-dock-rooms, .c3-settings-error), .c3-popout-voice) { flex-basis: 100%; }
+  & > .c3-share-dock { justify-content: flex-end; max-width: 100%; }
 }
 /* The overview keeps the voice row where the room puts it. */
 [data-layout="living"][data-sidebars="phone"][data-overview]:not([data-room-list-open]) .c3-living-actions { align-self: stretch; align-items: start; }
