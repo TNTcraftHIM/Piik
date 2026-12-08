@@ -833,7 +833,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   align-items: center;
   min-width: 0;
   max-width: 100%;
-  border-radius: 999px;
+  border-radius: calc((var(--type-label-line) + 22px) / 2);
   background: color-mix(in srgb, var(--paper) 94%, var(--pill-tone));
   border: 2px solid var(--pill-tone);
   color: var(--ink);
@@ -855,7 +855,9 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   background: transparent;
   color: inherit;
   font-size: 13px;
+  line-height: var(--type-label-line);
   font-weight: 600;
+  overflow-wrap: anywhere;
   text-align: start;
 }
 .lr-notice.is-bar {
