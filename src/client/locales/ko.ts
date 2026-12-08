@@ -1083,7 +1083,7 @@ export const ko = {
   "client.connect.openSite": "채널 열기",
   "client.connect.openOnStart": "App 시작 시 이 주소 열기",
   "client.connect.openOwnedOnStart": "App 시작 시 내 채널 열기 ({mode})",
-  "client.connect.ready": "App이 준비됐어요.",
+  "client.connect.ready": "App에 연결됐어요.",
   "client.connect.update": "App {current}. {version}(으)로 업데이트하세요.",
   "client.connect.approveTitle": "이 주소에서 Piik App을 사용하도록 허용할까요?",
   "client.connect.startupSaveFailed": "시작 설정을 저장하지 못했어요. 이 주소의 App 접근 권한은 그대로예요. 다시 시도하거나 기존 시작 설정으로 계속하세요.",

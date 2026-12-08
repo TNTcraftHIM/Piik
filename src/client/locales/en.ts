@@ -1096,7 +1096,7 @@ export const en: Record<CopyKey, string> = {
   "client.connect.openSite": "Open channel",
   "client.connect.openOnStart": "Open this address when App starts",
   "client.connect.openOwnedOnStart": "Open my channel when App starts ({mode})",
-  "client.connect.ready": "App is ready.",
+  "client.connect.ready": "App is connected.",
   "client.connect.update": "App {current}. Update to {version}.",
   "client.connect.approveTitle": "Allow the page at this address to use Piik App?",
   "client.connect.approve": "Allow access",

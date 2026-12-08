@@ -57,6 +57,9 @@ function sampleWatch(mode: string): WatchActivity | null {
 const previewAppDiscovery: AppDiscovery = {
   health: async () => null, connect: async () => null, compatibilityIssue: () => null,
 };
+const previewAppApproval: AppDiscovery = {
+  ...previewAppDiscovery, connect: async () => new URL("/client", location.origin).href,
+};
 
 const previewHostMediaTargets: ChannelController["hostMediaTargets"] = async () => ["browser"];
 
@@ -104,7 +107,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     ] : nativePauseRejected ? [{ id: "sample-screen-2", roomId: "friday", source: { kind: "screen", name: "A little place to stay" } }] : []);
   const nativeEncodingSample = query.has("native-encoding");
   const nativeEncodingFormats = ["h265"] as const;
-  const browserOnly = query.has("browser-only");
+  const appApproval = query.get("app-link") === "approval";
+  const browserOnly = query.has("browser-only") || appApproval;
   const [screenExecutions, setScreenExecutions] = useState<Record<string, typeof sample.channel.encodingExecution>>({});
   const [screenCodecs, setScreenCodecs] = useState<Record<string, typeof sample.channel.videoCodecMode>>({});
   const [watchMode, setWatchMode] = useState(query.get("watch") ?? "off");
@@ -767,7 +771,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   </>;
   return <div className="c3-room-preview">
     <ChannelRoomPage channel={channel} layout={layout} offerLayout={offerLayout} onLayoutChange={changeLayout} selected={selected} onSelect={setSelected}
-      appControl={<AppConnectionButton discovery={previewAppDiscovery} connected={channel.appConnected} wakeURL={null} />} previewOptions={previewOptions} />
+      appControl={<AppConnectionButton discovery={appApproval ? previewAppApproval : previewAppDiscovery}
+        connected={channel.appConnected} wakeURL={null} />} previewOptions={previewOptions} />
     <span className="visually-hidden" role="status">{sample.notice}</span>
   </div>;
 }

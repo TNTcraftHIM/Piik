@@ -291,7 +291,12 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Two-App connection failure.** Correlate the reported failed attempt's
   actual source/viewer endpoints, App control state, Native session generations,
   STUN observations and ordinary/enhanced ICE outcome. Two open Apps do not
-  establish that their Native endpoints participated in the media route.
+  establish that their Native endpoints participated in the media route. The
+  beta.120 phone snapshot has authenticated App control but no phone Native
+  endpoint; trace its retirement and automatic return. Retest helper association
+  over the authenticated App socket and after a rejected binding. The earlier
+  Windows snapshot also contains actual Native-to-Native attempts without peer
+  replies, which remain a separate transport investigation.
 - [ ] **Browser window selection stalls.** Reproduce manual selection
   of another Chrome window on the reporting machine, including window audio.
 - [ ] **App source selection fails or disconnects.** On the reporting platform,

@@ -69,6 +69,8 @@ describe("App connection entry", () => {
       expect(discovery.connect).not.toHaveBeenCalled();
       await page.render({ ...props, available: true });
       expect(page.open).not.toHaveBeenCalled();
+      expect(page.button().getAttribute("class")).toContain("is-primary");
+      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.reviewAccess"));
       const approve = Array.from(page.container.getElementsByTagName("button")).find(el => el.textContent === t("en", "client.connect.open"));
       expect(approve).toBeDefined();
       await page.click(approve);
@@ -95,6 +97,21 @@ describe("App connection entry", () => {
       expect(new URL(bookmark!.getAttribute("href")!).searchParams.get("bookmarks")).toBe("1");
       await page.render({ ...props, connected: true });
       expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
+    } finally { await page.close(); }
+  });
+
+  it("opens the approval page directly from the highlighted App control in the integrated window", async () => {
+    const url = "http://127.0.0.1:39721/client";
+    const discovery = { health: vi.fn(async () => null), connect: vi.fn(async () => url), compatibilityIssue: () => null };
+    const props = { connected: false, discovery };
+    const page = await mount(props);
+    try {
+      Object.assign(window, { piikNativeWindow: "integrated" });
+      await page.render(props);
+      expect(page.button().getAttribute("class")).toContain("is-primary");
+      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.reviewAccess"));
+      await page.click(page.button());
+      expect(page.open).toHaveBeenCalledWith(url, "_blank");
     } finally { await page.close(); }
   });
 
