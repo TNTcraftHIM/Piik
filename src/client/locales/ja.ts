@@ -1015,7 +1015,6 @@ export const ja = {
   "client.launcher.hostHint": "起動してルームを作り、リンクを友だちに送りましょう。友だちはブラウザーだけで参加できます。",
   "client.launcher.siteReady": "チャンネルの準備ができました",
   "client.launcher.siteReadyHint": "チャンネルに戻って友だちを招待しましょう。",
-  "client.launcher.invitationHint": "完全な招待リンクも使用できます。友だちはブラウザーから参加できます。",
   "client.connect.discovering": "Piik App に接続中…",
   "client.launch.room": "このデバイスで Piik を起動",
   "client.connect.thisSite": "このチャンネルを App に接続",

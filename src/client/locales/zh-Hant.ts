@@ -1015,7 +1015,6 @@ export const zhHant = {
   "client.launcher.hostHint": "啟動後開個房間，把連結傳給朋友，他們用瀏覽器就能進來。",
   "client.launcher.siteReady": "你的頻道已就緒",
   "client.launcher.siteReadyHint": "回到頻道，繼續邀請朋友。",
-  "client.launcher.invitationHint": "完整邀請也能直接開啟。朋友用瀏覽器就能加入。",
   "client.connect.discovering": "正在連線至 Piik App…",
   "client.launch.room": "在這台裝置上啟動 Piik",
   "client.connect.thisSite": "連接此頻道與 App",

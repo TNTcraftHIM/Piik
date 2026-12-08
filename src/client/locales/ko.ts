@@ -1017,7 +1017,6 @@ export const ko = {
   "client.launcher.hostHint": "시작한 뒤 방을 만들고 친구에게 링크를 보내세요. 친구는 브라우저만 있으면 들어올 수 있어요.",
   "client.launcher.siteReady": "내 채널 준비 완료",
   "client.launcher.siteReadyHint": "채널로 돌아가 친구를 초대하세요.",
-  "client.launcher.invitationHint": "전체 초대 링크도 사용할 수 있어요. 친구는 브라우저에서 참여할 수 있어요.",
   "client.connect.discovering": "Piik App 연결 중…",
   "client.launch.room": "이 기기에서 Piik 시작",
   "client.connect.thisSite": "이 채널을 App에 연결",

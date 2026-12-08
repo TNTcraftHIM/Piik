@@ -1031,7 +1031,6 @@ export const en: Record<CopyKey, string> = {
   "client.launcher.hostHint": "Start, open a room and send friends the link. They join in a browser.",
   "client.launcher.siteReady": "Your channel is ready",
   "client.launcher.siteReadyHint": "Return to your channel and invite friends.",
-  "client.launcher.invitationHint": "Full invitations work here too. Friends can join in their browser.",
   "client.launch.room": "Start Piik on this device",
   "client.connect.thisSite": "Connect channel to App",
   "client.connect.reviewAccess": "Review App access",

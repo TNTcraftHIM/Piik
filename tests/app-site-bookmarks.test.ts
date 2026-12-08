@@ -2,7 +2,11 @@ import { act, createElement } from "react";
 import { expect, test, vi } from "vitest";
 import { AppSiteBookmarks } from "../src/client/pages/AppSiteBookmarks";
 import { setCopy } from "../src/client/ui/copy";
-import { mountReactDOM } from "./fixtures/react-dom";
+// React detects text-input events when the DOM client loads.
+vi.stubGlobal("document", { oninput: null, createElement: () => ({ style: {} }) });
+vi.stubGlobal("window", { document });
+const { mountReactDOM } = await import("./fixtures/react-dom");
+vi.unstubAllGlobals();
 
 test("a failed bookmark refresh leaves saved rows available and can be retried", async () => {
   setCopy({ lang: "en" });
@@ -34,5 +38,16 @@ test("a failed bookmark refresh leaves saved rows available and can be retried",
     expect(fetchBookmarks).toHaveBeenCalledTimes(3);
     expect(container.textContent).toContain("Friday");
     expect(container.textContent).not.toContain("Could not load saved sites. Try again.");
+    const invitation = container.getElementsByTagName("input")[0];
+    await act(() => dispatch("change", Object.assign(invitation, { type: "text", value: "https://friday.example" })));
+    let failOpen!: (error: Error) => void;
+    fetchBookmarks.mockImplementationOnce(() => new Promise((_resolve, reject) => { failOpen = reject; }));
+    await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+    expect(container.getElementsByTagName("dialog")).toHaveLength(0);
+    expect(container.textContent).toContain("Checking this site");
+    await act(() => failOpen(new Error("unavailable")));
+    expect(invitation.getAttribute("aria-invalid")).toBe("true");
+    expect(container.getElementsByTagName("dialog")).toHaveLength(0);
+    expect(container.textContent).toContain("Could not open the site");
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });

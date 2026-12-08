@@ -155,12 +155,12 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     <form className="lr-site-bookmark-open" onSubmit={event => { event.preventDefault(); choose(address); }}>
       <label><span>{t("client.bookmarks.openInvitation")}</span>
         <span className="lr-input"><Glyph name="link" size={18} /><input inputMode="url" required dir="ltr" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy || opening}
-          aria-label={t("client.bookmarks.invitationAddress")} placeholder="https://friends.example" value={address} onChange={event => setAddress(event.target.value)} /></span></label>
+          aria-label={t("client.bookmarks.invitationAddress")} placeholder="https://friends.example" value={address} aria-invalid={!pending && !!openError} aria-describedby={!pending && openError ? promptId : undefined}
+          onChange={event => { setAddress(event.target.value); setOpenError(undefined); }} /></span></label>
       <Btn icon="arrowRight" type="submit" size={render ? undefined : "compact"} title="client.connect.openSite" cap="client.bookmarks.open" busy={opening && !pending} disabled={busy || opening} />
     </form>
-    {render && <p className="lr-launcher-invitation-hint">{t("client.launcher.invitationHint")}</p>}
     {!pending && opening && <p role="status">{t("channel.siteEntry.checkingSite")}</p>}
-    {!pending && openError && <p role="alert">{openError}</p>}
+    {!pending && openError && <p id={promptId} role="alert">{openError}</p>}
   </>;
   return <>
     {render ? render({ bookmarks, loadError, retry: refreshBookmarks,

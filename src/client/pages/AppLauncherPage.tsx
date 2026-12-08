@@ -381,6 +381,7 @@ export function AppLauncherPage() {
   const appSettings = serverState?.quitPreference && <Btn icon="sliders" size="compact" quiet title="client.appSettings" cap="client.appSettings" hasPopup="dialog"
     onClick={event => { event?.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover(); setPanel("settings"); }} />;
   const footer = <>
+    {homeReady && update && <AppReleaseNotice update={update} />}
     <a className="lr-btn is-dense is-quiet" href="https://github.com/TNTcraftHIM/Piik" target="_blank" rel="noopener noreferrer">GitHub<span aria-hidden="true"> ↗</span></a>
     {version && <p className="lr-client-version">
       <span>{t("client.launch.version", { version })}</span>
@@ -480,7 +481,6 @@ export function AppLauncherPage() {
               <span>{t("client.launch.publicAddress")}</span>{" "}
               <a href={serverState.publicOrigin} target="_blank" rel="noopener noreferrer">{serverState.publicOrigin}</a>
             </p>}
-            {update && <AppReleaseNotice update={update} />}
         </LauncherWorkspace>} />}
       </main>
       {!homeReady && !nativeBookmarkWindow && <footer className="lr-client-footer">{footer}</footer>}
