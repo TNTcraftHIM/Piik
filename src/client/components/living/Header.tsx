@@ -27,7 +27,6 @@ export function LedStrip({
   label: string;
   comic: ComicKind;
 }) {
-  const tone = state === "busy" ? "warn" : state;
   const strip = (
     <button
       type="button"
@@ -41,7 +40,7 @@ export function LedStrip({
   );
   return (
     <span role="status">
-      <Tooltip toggleOnClick kind={comic} tone={tone} motion={state === "busy" || state === "warn" ? "progress" : "still"} text={label} place="below" align="start">
+      <Tooltip toggleOnClick kind={comic} tone={state} motion={state === "busy" || state === "warn" ? "progress" : "still"} text={label} place="below" align="start">
         {strip}
       </Tooltip>
     </span>

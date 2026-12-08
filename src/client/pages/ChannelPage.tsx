@@ -678,6 +678,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   });
   const reconnectingInRoom = !!state && connection === "reconnecting";
   const slowReconnect = useLongWait(useMemo(() => reconnectingInRoom ? performance.now() : undefined, [reconnectingInRoom]));
+  const connectionTone = connection === "closed" ? "bad" : connection === "reconnecting" ? "warn" : "busy";
   const connectionLabel = connected ? t("channel.previewPage.connected") : connection === "connecting"
     ? t("channel.previewPage.connecting") : connection === "reconnecting" ? t("channel.previewPage.reconnecting") : t("channel.previewPage.disconnected");
 
@@ -852,7 +853,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             <BrandMark size={30} motion="once" />
           </button>
           <div className="c3-site-name"><ChannelSiteSettings channel={channel} onClosedOutcome={reportClosedOutcome} /></div>
-          {!connected && <LedStrip state={connection === "closed" ? "bad" : "busy"}
+          {!connected && <LedStrip state={connectionTone}
             label={connectionLabel} comic={connection === "closed" ? "signal-failed"
               : connection === "reconnecting" ? "signal-recovering" : "signal-connecting"} />}
         </div>
