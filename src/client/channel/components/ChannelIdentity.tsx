@@ -45,9 +45,9 @@ export function ChannelIconChoices({ value, onChange, disabled = false }: {
 }
 
 /** A file changes only the owning form's draft; that form owns Save and Cancel. */
-export function ChannelIdentityImageInput({ value, onChange, disabled = false, busy, onBusyChange, presets = false, fallbackPreview }: {
+export function ChannelIdentityImageInput({ value, onChange, disabled = false, busy, onBusyChange, presets = false, round = false, fallbackPreview }: {
   value: string | null; onChange(image: string | null): void; disabled?: boolean;
-  busy: boolean; onBusyChange(busy: boolean): void; presets?: boolean; fallbackPreview?: ReactNode;
+  busy: boolean; onBusyChange(busy: boolean): void; presets?: boolean; round?: boolean; fallbackPreview?: ReactNode;
 }) {
   const { t } = useCopy();
   const chooser = useRef<HTMLInputElement>(null);
@@ -70,7 +70,7 @@ export function ChannelIdentityImageInput({ value, onChange, disabled = false, b
   return <>
     {presets && <ChannelIconChoices value={value ?? "couch"} onChange={select} disabled={disabled} />}
     <div className="c3-identity-upload">
-      {image && image !== failedImage ? <img className="c3-identity-image-preview" src={image} alt=""
+      {image && image !== failedImage ? <img className="c3-identity-image-preview" data-round={round || undefined} src={image} alt=""
         onError={() => setFailedImage(image)} /> : fallbackPreview}
       <div className="c3-identity-upload-actions">
         <ChannelAction icon="arrowUp" quiet busy={busy && !edit} disabled={disabled} hasPopup="dialog"
@@ -84,7 +84,7 @@ export function ChannelIdentityImageInput({ value, onChange, disabled = false, b
     {edit && <ChannelSettingsDialog compact title={t("channel.identity.cropTitle")} onClose={cancel}>
       <div className="c3-settings-panels c3-identity-crop">
         {fileInput}
-        <ChannelIdentityCrop image={edit.status === "ready" ? edit.image : undefined} disabled={disabled}
+        <ChannelIdentityCrop image={edit.status === "ready" ? edit.image : undefined} round={round} disabled={disabled}
           message={edit.status === "loading" ? <p role="status">{t("channel.identity.openingImage")}</p>
             : <p className="c3-identity-error" role="alert">{t("channel.identity.imageOpenFailed")}</p>}
           actions={cropActions} onApply={select} />

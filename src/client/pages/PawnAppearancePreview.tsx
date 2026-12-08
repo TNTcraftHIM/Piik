@@ -37,7 +37,7 @@ export function PawnAppearancePreview({ guides, onGuides }: {
       <h3>{en ? "Custom avatar and default Pawn" : "自定义头像与默认小人"}</h3>
       <SwitchItem checked={!!avatar} onChange={value => setAvatar(value ? "/favicon.svg" : undefined)}
         label={en ? "Custom avatar" : "自定义头像"} />
-      <ChannelIdentityImageInput value={avatar ?? null} busy={imageBusy} onBusyChange={setImageBusy}
+      <ChannelIdentityImageInput round value={avatar ?? null} busy={imageBusy} onBusyChange={setImageBusy}
         onChange={picture => setAvatar(picture ?? undefined)} />
     </div>
     <p>{en ? "Headphones follow the avatar’s frame. Pictures selected here stay in this preview."
