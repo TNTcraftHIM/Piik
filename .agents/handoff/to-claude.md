@@ -56,6 +56,14 @@ The error uses the existing parsed diagnostic-format helper. The three media
 files are released with this fix. CPU thresholds and receive-path format
 replacement remain unchanged.
 
+Following the allowed AV1 change into Native reception found the same strict
+equality in `Incoming::Av1::pop`; its error exits the peer's reading loop.
+That per-picture check now reuses `OperatingPoint::fits`, retaining the
+negotiated bound, first-keyframe admission and loss recovery. The packetizer-
+to-receiver regression covers both the compatible sequence and an expansion
+carried by an inter frame. It and the three previous format checks passed in
+the rebuilt Native library. HEVC's explicit feed replacement stays separate.
+
 ## Field limits
 
 `07ba63524` improves invitation-failure guidance and records browser, loopback

@@ -424,9 +424,10 @@ impl Av1 {
                 "AV1 sequence exceeds negotiated configuration"
             );
             if let Some(admitted) = self.video.codec() {
+                let limit = super::av1::OperatingPoint::receive(admitted);
                 ensure!(
-                    super::av1::OperatingPoint::receive(admitted) == Some(actual),
-                    "AV1 format changed within one feed"
+                    limit.is_some_and(|limit| actual.fits(limit)),
+                    "AV1 sequence exceeds announced feed format (expected within {limit:?}, actual {actual:?})"
                 );
             }
             if self.waiting && !key {
