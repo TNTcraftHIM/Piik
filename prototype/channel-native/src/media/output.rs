@@ -503,7 +503,7 @@ impl Output {
             && self.has_floor(floor)
             && input.presented_feed().is_some_and(|feed| feed.codec()
                 .is_some_and(|codec| codec.mime_type.eq_ignore_ascii_case("video/AV1"))) {
-            if let Some(current) = control.software_h264_settings() {
+            if let Some(current) = control.auto_h264_settings() {
                 input.observe_cpu_return(floor, move || current() && connected());
                 return;
             }

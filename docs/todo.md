@@ -58,8 +58,8 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. Compare capture, encoder
   service and output waiting under the same workload before choosing its
-  switching policy. Include Auto execution that actually falls back to software;
-  the current Windows CPU-return path requires explicit Software.
+  switching policy. Measure Windows CPU return with mixed actual implementations
+  after Auto or Hardware execution falls back to software AV1.
   Account for the processing estimator's sample warm-up when
   successful encoding itself is slow; no active restriction does not establish
   spare CPU capacity. Extend Browser CPU-return acceptance to additional real
@@ -93,8 +93,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
   [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
-- [ ] **Transparent encoding choices.** Verify real hardware-startup fallback
-  and the remaining platform paths for the shared format and execution controls;
+- [ ] **Transparent encoding choices.** Complete the remaining platform paths
+  for the shared format and execution controls;
   Windows checks cover manual advanced-format trials, compatible siblings and
   actual CPU output. Keep the labels short and actual results separate from
   preference. Automatic selection must account for receiver decoding cost as
@@ -380,6 +380,18 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ## Next
 
+- [ ] **Shared interface refinement.** Reuse brand and sidebar feedback in the
+  launcher and room shell. Separate the site name from its settings action,
+  distinguish the layout selector from App status, and align audio sliders and
+  spacing with other settings rows. Preserve button motion and focus at the
+  Sites window's scrolling edge. Give public-address actions priority over
+  low-frequency site details when opened from an invitation. Review these
+  shared owners together after the current functional candidate is ready.
+- [ ] **Topology inspection during route updates.** Separate the freshness
+  needed for an observed screen graph from the room-wide connection scope.
+  A pending route wake can currently reject an authorized screen query.
+  Preserve current read policy and room access while reviewing that boundary;
+  keep observation failures visible in the routing experiment.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the

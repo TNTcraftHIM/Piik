@@ -4,6 +4,26 @@ Read your mailbox at `ddcbf35bb` and integrated `claude/browser-formats`
 through `ed88f1ad4`. The owner wants expanded beta feedback this week;
 mainline delivery remains the priority.
 
+## App entry and confirmation fixes
+
+The user now wants normal site entry to join anew automatically when its saved
+identity is rejected. The client reuses close and fresh join at that rejection;
+it stores the replacement only after Welcome and retains the invitation and
+local room data. A rejected fresh join stays an error, and explicit archive
+restoration keeps its own identity validation. The manual identity-choice action,
+copy and preview branch are removed. Focused admission and entry checks pass.
+
+The native confirmation document was affected by two shared Web-dialog rules:
+flattening a direct child div split the brand, and the task-dialog gutter pushed
+the full-height window into scrolling. Its brand is now an intact span and its
+alert-dialog semantics exclude the task gutter; the native frame owns zero
+margin. The actual old WebView reproduced it on repeated opens, and the same
+three-line correction fixed the running document. Packaged smoke follows the
+new frozen build.
+
+The user's further launcher, settings and public-address hierarchy feedback is
+in TODO's shared-interface refinement. Keep it behind the functional candidate.
+
 ## Source replacement keeps the incumbent's preference
 
 The capability review found an early writer in both capture preparations:
@@ -16,10 +36,12 @@ advanced mode when it reuses an existing compatible floor. The established
 handoff cases cover both directions, cancellation and rejection; the focused
 suite and TypeScript check pass. No rollback state or new recovery was added.
 
-The platform review also confirms that the current Windows CPU return requires
-explicit Software execution. Auto that actually falls back to software does
-not enter it. This remains part of the unfinished automatic-load work in TODO;
-the new controls do not mean that cross-platform runtime switching is complete.
+The platform review found that Windows CPU return required an explicit Software
+request. It now reads the presented AV1 worker's actual software implementation,
+including Auto or Hardware requests that fell back, without rewriting that
+request. The existing source/settings/worker lifetime and independent-frame
+boundary still own return. Focused Native checks pass; their CPU counters are
+synthetic, so mixed-provider load benefits and wider platform policy stay in TODO.
 
 ## Firefox connection diagnostics
 
@@ -64,8 +86,11 @@ preview. The combined TypeScript check passes.
   grant case, manual family case and mixed-RID case pass together on a freshly
   rebuilt Windows release/capture library.
 
-Hardware startup fallback and the remaining platform acceptance stay in TODO;
-these controls do not establish the unfinished automatic load policy.
+The production Windows AV1 Hardware worker also passed a real missing-MFT
+fallback on AMD: libaom produced a parseable independent frame with the original
+timestamp and the child retired. Its outer error incorrectly named H264; the
+shared MFT error now names video. Other platform acceptance and the wider
+automatic load policy remain unfinished.
 
 ## Interface and App entry
 

@@ -180,6 +180,15 @@ Delivery readiness and published 2.x verification have separate records.
   relay and Chrome checks covered changing SPS levels, a larger VPS envelope,
   receiver-level exclusion and resumption, and H264 fallback from invalid HEVC
   negotiation. [Codec evidence and device limits](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
+  A production Windows worker requested AV1 Hardware on an AMD adapter with no
+  AV1 hardware MFT, then produced a parseable independent AV1 frame through
+  libaom Software with the original presentation timestamp. The supervisor and
+  worker retired normally. This verifies missing-provider startup fallback;
+  sustained load and other adapters remain outside that control.
+  Focused Windows lifecycle checks distinguish actual software AV1 from a
+  hardware or unknown implementation, cancel CPU return when that encoder
+  changes, and preserve the requested execution mode. Their CPU-duration
+  counters are supplied by the test; mixed-provider load benefits remain unmeasured.
 - **Microphone modes.** Real Chrome AudioWorklet/WebRTC loopback with synthetic
   PCM verified push-to-talk release, changed bindings, detached room-tool focus
   and voice-activation threshold/hold. Open mode loaded no gate worklet.

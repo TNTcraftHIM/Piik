@@ -162,13 +162,13 @@ pub(super) fn normalize_level_1b(bytes: &mut [u8]) {
     }
 }
 
-/// An H264 initialization failure or an unexpected MFT encode-operation failure.
+/// A hardware initialization failure or an unexpected MFT encode-operation failure.
 /// The process owner handles device removal before considering software retry.
 #[derive(Debug)]
 pub(super) struct HardwareEncoderFailed;
 impl std::fmt::Display for HardwareEncoderFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("hardware H264 encode operation failed")
+        f.write_str("hardware video encode operation failed")
     }
 }
 impl std::error::Error for HardwareEncoderFailed {}
