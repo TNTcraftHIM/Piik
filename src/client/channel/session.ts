@@ -3299,15 +3299,17 @@ export class ChannelSession {
       return;
     }
     if (this.view.state?.watchActivities.find(activity => activity.id === id)?.byteSource) throw new Error("watch_source_already_active");
-    let byteSource: WatchByteSource;
+    let submitted = false;
     try {
-      byteSource = await page.prepareMedia(selection, signal);
+      const byteSource = await page.prepareMedia(selection, signal);
       signal.throwIfAborted();
       if (this.watchPlayer(id) !== player) throw new DOMException("Cancelled", "AbortError");
+      submitted = true;
       await this.request({ type: "set_watch_byte_source", roomId: player.roomId, id, byteSource }, undefined, player.roomId);
     } catch (error) {
       if (error instanceof BrowserUpdateRequired || this.watchPlayer(id) !== player) throw error;
       await page.stopMedia().catch(() => {});
+      if (!submitted) throw error;
       try { await this.request({ type: "set_watch_byte_source", roomId: player.roomId, id, byteSource: null }, undefined, player.roomId); }
       catch { /* The next welcome reconciles the actual reader with room authority. */ }
       throw error;

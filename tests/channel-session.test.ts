@@ -17192,10 +17192,11 @@ test('closing forwarding settings during direct preparation releases the reader 
     const cancelled = expect(changing).rejects.toMatchObject({ name: 'AbortError' });
     expect(prepare.mock.calls[0]?.[1]).toBe(controller.signal);
     controller.abort();
-    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: 'set_watch_byte_source', byteSource: null }));
-    socket.receive({ type: 'reply', roomId: 'first', requestId: socket.sent.at(-1)!.requestId, result: { type: 'done' } });
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    expect(socket.sent.some(command => command.type === 'set_watch_byte_source')).toBe(false);
     await cancelled;
-    expect(stop).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().pending.has('watch-source:owned')).toBe(false);
+    expect(session.getSnapshot().watchPlayers.get('owned')?.media.page).toBe(page);
     expect(dispose).not.toHaveBeenCalled();
   } finally { session.close(); }
 });
