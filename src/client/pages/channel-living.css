@@ -697,7 +697,7 @@
 .c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-identity { max-width: none; }
 .c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-profile-label strong { max-inline-size: 15ch; }
 .c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-living-actions { display: none; }
-.c3-shell[data-minimal][data-sidebars="phone"] .c3-personal[data-identity-only] .c3-identity { display: flex; }
+.c3-shell[data-sidebars="phone"]:not([data-room-list-open]) .c3-personal[data-identity-only] { display: none; }
 /* Words are the first thing a narrow bar gives up: the icons and their names for assistive technology stay. */
 @container living-bar (max-width: 860px) {
   .c3-voice-room-actions .lr-btn .lr-cap { display: none; }

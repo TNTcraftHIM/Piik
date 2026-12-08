@@ -790,7 +790,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       <Btn id={soundSettingsId} icon="speaker" title="sound.settings" textTooltip quiet size="dense" hasPopup="dialog"
         onClick={event => { if (event) openPersonalSettings({ section: "audio", trigger: event.currentTarget }); }} />
     </div>;
-  const identityOnly = minimal && overview && !hasVoiceIntent;
+  const identityOnly = (minimal || phone) && overview && !hasVoiceIntent;
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>
     {bar && identity}
     <div className="c3-living-actions">
