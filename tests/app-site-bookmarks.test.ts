@@ -73,7 +73,9 @@ test("a failed bookmark refresh leaves saved rows available and can be retried",
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);
     expect(container.textContent).toContain("Checking the channel address");
     await act(() => failOpen(new Error("unavailable")));
-    expect(invitation.getAttribute("aria-invalid")).toBe("true");
+    // The address is well formed: the opening failed, so the field is not marked invalid and the action offers the retry.
+    expect(invitation.getAttribute("aria-invalid")).toBe("false");
+    expect(container.getElementsByTagName("form")[0].getElementsByTagName("button")[0].getAttribute("aria-label")).toBe("Retry");
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);
     expect(container.textContent).toContain("Could not open the channel");
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
