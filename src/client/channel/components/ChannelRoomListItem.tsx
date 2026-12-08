@@ -72,7 +72,7 @@ export function ChannelRoomListItem({ channel, room, selected, settingsOpen, uno
         participantDisclosure={showPeople ? { open: peopleOpen, count: present.length, controls: id, onToggle: () => setPeopleOpen(value => !value) } : undefined}
         peopleFaces={present.length > 0 ? <span className="c3-room-faces" aria-hidden="true">
           {present.slice(0, shownFaces).map(person => <PawnSvg key={person.userId} centered color={participantColor(person.userId)}
-            identity={person.userId} avatar={person.avatar} />)}
+            identity={person.userId} avatar={person.avatar} voice={person.voice && { microphone: person.voice.microphone, deafened: person.voice.deafened }} />)}
           {present.length > shownFaces && <span>+{present.length - shownFaces}</span>}
         </span> : undefined}
         voice={voices.some(voice => voice.sessionId === channel.sessionId)} sourceCount={screens.length + watches.length}
