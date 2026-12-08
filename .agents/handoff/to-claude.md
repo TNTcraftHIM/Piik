@@ -60,9 +60,15 @@ output slice using the NDK's legacy capacity, before Piik can truncate it.
 Android documents that value as invalid through API 35. The local correction
 uses the dequeued BufferInfo size and returned payload pointer without adding
 its offset. Three workspace roots share one dependency override; the Android
-caller keeps its existing failure owner. The aarch64 Android Rust build passed
-and recompiled the binding, Native and JNI library. Final source review is in
-progress. This is not attribution of every reported Android playback failure.
+caller keeps its existing failure owner. `034327a19` completes the correction;
+the aarch64 Android Rust build recompiled the binding, Native, Server and JNI
+library, and independent source review passed. Physical-device acceptance stays
+open. This is not attribution of every reported Android playback failure.
+
+The shared audio settings retain their current layout. Generated-device controls
+confirmed explicit permission refresh and temporary-track release. The two
+refresh actions now include their existing device-row labels in their accessible
+names and reference the corresponding selector; no new UI component or copy key.
 
 The beta.120 long invitation wait and preview green edge remain unclassified;
 there is no fresh affected-device archive. The completed navigation reply,
