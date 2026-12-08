@@ -65,15 +65,18 @@ continues independently, now joining its output to receiver presentation.
 
 ## Loaded Native result
 
-The single follow-up kept AV1 through resolution changes on one Chrome 156
-MID/SSRC without a format rejection, at 7.59 presented fps. Its active App
-archive completed without collector errors and identified software libaom with
-a 1.94 Mbps grant; a second simultaneous output had a 4 Mbps grant. Worker 6
-accumulated sustained CPU limitation and requested return. Native admitted an
-NVIDIA hardware H264 independent frame 220.2 ms later, but that marker lacks an
-output ID. The independent Viewer still reported AV1 in the remaining window.
-This proves Native CPU-return activation, not that Viewer's completed return.
-No threshold changed. All owned instances stopped; production source was restored.
+The single instrumented follow-up now joins the return to real presentation.
+Host self-view accumulated 40,664 ms of software AV1 CPU limitation. Its
+NVIDIA hardware H264 independent frame was admitted 476 ms after request;
+Chrome decoded H264 146 ms later on the same promoted MID/SSRC/track and
+presented 151 further visible selected frames. The active archive confirmed
+hardware H264 and that output's 4 Mbps allocation. The independent Viewer
+continued AV1 at 10.54 fps. Both ultimately used worker 6, but the Viewer
+moved workers and its final continuous interval reached only 36,183 ms.
+The reader-specific baseline explains the different outcomes; there was no
+new threshold or recovery change. This closes the missing presentation join,
+not the comparative efficiency question. TODO and the existing codec evidence
+now reflect that boundary. All owned instances stopped and source was restored.
 
 ## Invitation owner correction
 
@@ -87,3 +90,16 @@ are released before that wait. The Windows Native/Server rebuild and existing
 HTTP lifecycle test passed, covering accepted, rejected and dropped replies.
 No GUI launch was needed for this result-handling change. This occurs after source
 verification and does not explain the reported temporary-address error.
+
+`e0e1f866d` also makes failed inline entry offer Retry, retains Open for an
+invalid URL, and names the Native diagnostic outcome navigation-accepted.
+The real page's controlled failure/retry/success and existing tests passed.
+
+A bounded upstream check found a separate possible wait: pinned platform
+verifier 0.7.1 synchronously calls Windows chain validation with a ten-second
+cumulative revocation retrieval budget. That callback can outlast the probe's
+five-second async timeout; it does not explain the reported five minutes.
+Known-revoked certificates are still rejected, despite the wording of
+[upstream issue 237](https://github.com/rustls/rustls-platform-verifier/issues/237).
+No validation policy changed. A synthetic sleeping-verifier test would add
+no evidence tying this mechanism to the reporter, so it was not run.

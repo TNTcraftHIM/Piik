@@ -188,7 +188,11 @@ Delivery readiness and published 2.x verification have separate records.
   Focused Windows lifecycle checks distinguish actual software AV1 from a
   hardware or unknown implementation, cancel CPU return when that encoder
   changes, and preserve the requested execution mode. Their CPU-duration
-  counters are supplied by the test; mixed-provider load benefits remain unmeasured.
+  counters are supplied by the test. A separate loaded App control now joins
+  real CPU limitation, the returning output's hardware H264 and fresh Chrome
+  presentation on its existing track. An independent Viewer retained AV1;
+  comparative performance benefits remain unmeasured.
+  [Loaded receiver evidence](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
 - **Microphone modes.** Real Chrome AudioWorklet/WebRTC loopback with synthetic
   PCM verified push-to-talk release, changed bindings, detached room-tool focus
   and voice-activation threshold/hold. Open mode loaded no gate worklet.

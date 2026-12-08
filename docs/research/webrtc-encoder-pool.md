@@ -371,24 +371,27 @@ do not isolate a speedup. The fixture supplied the reader's presented state;
 there was no independent Viewer or presentation measurement. Focused worker
 checks cover grant/header order, complete payload bytes under a slow reader,
 standalone grant flushing, encoder completion and failure, and a broken pipe.
-CPU-return policy still needs actual receiver evidence.
 
-Product Chrome 156 controls supplied real presentation proof under six
-background exports. In the first, software AV1 presented 8.60 fps, followed by
-H264 at 9.74 fps on the same MID and SSRC. A Native format-change failure
-preceded that H264 sample by 523 ms; all worker observations recorded zero
-CPU limitation. That transition is consistent with failure recovery, not a
-CPU-policy result.
+A loaded Windows App control joined real CPU-return observations to actual
+Chrome 156 presentation. It used a generated 720p30 source, six background
+exports, Auto format/execution and an injected AV1 hardware-start failure;
+CPU counters and presentation acknowledgments came from the product. The
+Host self-view's output accumulated 40,664 ms of software AV1 CPU limitation.
+Native admitted an NVIDIA hardware H264 independent frame 476 ms after the
+return request. Chrome reported H264 decoding 146 ms later, on the same MID,
+SSRC and track, followed by 151 visible selected frame callbacks. The active
+App archive confirmed that output's hardware encoder and 4 Mbps allocation.
 
-After the format-admission correction, a matched follow-up retained AV1
-through resolution changes on one track, without a format rejection. It
-presented 7.59 fps; the active App export identified libaom software encoding
-and a 1.94 Mbps grant for that Viewer. Native separately recorded sustained
-CPU limitation and admitted an NVIDIA hardware H264 independent frame 220 ms
-after its return request. The return marker did not identify the output;
-the independent Viewer still reported AV1 during the remaining observation.
-These controls establish neither that Viewer's hardware return nor a reason
-to change the CPU threshold from presentation cadence alone.
+The independent Viewer continued presenting software AV1 at 10.54 fps. It
+joined the advanced picture later and moved between workers; its last
+continuous CPU observation accumulated 36,183 ms before the run ended,
+below the unchanged 40-second threshold. Both readers ultimately observed
+the same worker, but each return observation started at its own current
+baseline. The source delivered 29.50 fps under the load. This control proves
+output-specific return through presentation, not a performance advantage
+between codecs or broad hardware coverage. Earlier failure-triggered and
+unlabelled returns were insufficient evidence of that path. Presentation
+cadence alone remains insufficient to change the CPU policy.
 
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture

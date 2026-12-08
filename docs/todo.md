@@ -56,12 +56,13 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. The paired worker reply
   correction reduced the measured dispatch wait while preserving raw supply
-  and output backpressure. Correlate a CPU-triggered Native return with the
-  same output's grant, actual encoder and receiver presentation. A loaded
-  control admitted a hardware H264 independent frame, but its unlabelled
-  return cannot be joined to the measured Viewer, which continued with AV1.
-  Choose the CPU-return policy from measured service, waiting and delivery,
-  accounting for estimator warm-up. Extend Browser CPU-return acceptance to
+  and output backpressure. Evaluate the existing output-specific CPU return
+  against additional workloads and receiver conditions, measuring service,
+  waiting and delivery rather than inferring CPU pressure from low frame rate.
+  Account for estimator warm-up and worker replacement. The
+  [loaded presentation control](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
+  now joins the return to its actual encoder, allocation and rendered output.
+  Extend Browser CPU-return acceptance to
   additional real workloads and constrained links.
   Field-test the corrected encoded-frame queue under sender backpressure;
   the OBS control and independent slow-reader checks cover recovery frames
