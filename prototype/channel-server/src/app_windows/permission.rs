@@ -32,6 +32,7 @@ use wry::{
 const DOCUMENT: &str = include_str!("../../../../src/client/ui/native-permission.html");
 const BRAND_MARK: &str = include_str!("../../../../public/favicon.svg");
 const BUTTONS: &str = include_str!("../../../../src/client/components/living/button.css");
+const CHECKBOX: &str = include_str!("../../../../src/client/ui/checkbox.css");
 const PANEL: &str =
     include_str!("../../../../src/client/channel/components/channel-settings-dialog.css");
 
@@ -377,6 +378,7 @@ impl Prompt {
                 .replace("__PIIK_PALETTE__", PALETTE)
                 .replace("__PIIK_TYPOGRAPHY__", TYPOGRAPHY)
                 .replace("__PIIK_BUTTONS__", BUTTONS)
+                .replace("__PIIK_CHECKBOX__", CHECKBOX)
                 .replace("__PIIK_PANEL__", PANEL)
                 .replace("__PIIK_BRAND_MARK__", BRAND_MARK)
                 .replace("__PIIK_WINDOW_CONTROLS__", CONTROLS),

@@ -1,20 +1,20 @@
 .lr-launcher-page { min-height: 100dvh; }
-.lr-launcher-page > .lr-top { flex: none; width: min(1060px, calc(100% - 32px)); margin-inline: auto; }
 .lr-launcher-page > main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.lr-launcher-shell { --launcher-sidebar: 248px; --workspace-sidebar-edge: var(--launcher-sidebar); position: relative; flex: 1 0 auto; align-self: center; width: min(1060px, calc(100% - 32px)); margin: 12px auto 20px; grid-template-columns: var(--workspace-sidebar-edge) minmax(0, 1fr); background: var(--paper); }
+.lr-launcher-shell { --launcher-sidebar: 248px; --workspace-sidebar-edge: var(--launcher-sidebar); position: relative; flex: 1 0 auto; align-self: center; width: min(1060px, calc(100% - 32px)); margin: 12px auto 20px; grid-template-columns: var(--workspace-sidebar-edge) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); background: var(--paper); }
+.lr-launcher-shell > .lr-top { --native-caption-start: var(--workspace-rail-inset); grid-area: 1 / 1 / 2 / -1; padding: 7px 16px 7px var(--workspace-rail-inset); border-block-end: 1px solid var(--line); background: var(--surface-frame); }
 .lr-launcher-shell[data-sidebar-collapsed] { --workspace-sidebar-edge: var(--workspace-rail); }
 .lr-launcher-shell[data-sidebar-drawer] { --workspace-drawer-rest: var(--workspace-rail); grid-template-columns: var(--workspace-rail) minmax(0, 1fr); }
 /* Keep the rail controls anchored while the drawer slides over the main column. */
-.lr-launcher-shell[data-sidebar-drawer] .lr-launcher-sidebar { position: absolute; grid-area: auto; inset-block: 0; inset-inline-start: 0; width: min(var(--launcher-sidebar), 100%); padding-inline-start: max(0px, min(var(--launcher-sidebar), 100%) - var(--workspace-sidebar-edge)); z-index: 1; }
+.lr-launcher-shell[data-sidebar-drawer] .lr-launcher-sidebar { position: absolute; grid-area: 2 / 1 / 3 / -1; inset-block: 0; inset-inline-start: 0; width: min(var(--launcher-sidebar), 100%); padding-inline-start: max(0px, min(var(--launcher-sidebar), 100%) - var(--workspace-sidebar-edge)); z-index: 1; }
 .lr-launcher-shell[data-sidebar-drawer]:not([data-sidebar-collapsed]) .lr-launcher-sidebar { box-shadow: var(--panel-shadow); }
-.lr-launcher-sidebar { grid-area: 1 / 1; overflow-x: clip; display: flex; flex-direction: column; padding-block-end: 12px; }
-.lr-launcher-identity { display: flex; align-items: center; gap: 8px; min-height: 48px; border-block-end: 1px solid var(--line); }
+.lr-launcher-sidebar { grid-area: 2 / 1; overflow-x: clip; display: flex; flex-direction: column; padding-block-end: 12px; }
+.lr-launcher-identity { display: flex; align-items: center; gap: 8px; }
 .lr-launcher-identity strong { font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .lr-launcher-identity small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); margin-inline-start: 7px; color: var(--muted); }
 .lr-launcher-saved-heading { flex: none; margin-block-end: 4px; }
 .lr-launcher-sites { display: grid; min-height: 0; margin-inline: 2px; padding: 6px; scroll-padding: 6px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
 .lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-sites { scrollbar-width: none; }
-.lr-launcher-main { grid-area: 1 / 2; display: flex; flex-direction: column; padding: clamp(16px, 4vh, 32px) clamp(24px, 4vw, 44px) 16px; min-width: 0; }
+.lr-launcher-main { grid-area: 2 / 2; display: flex; flex-direction: column; padding: clamp(16px, 4vh, 32px) clamp(24px, 4vw, 44px) 16px; min-width: 0; scroll-margin-block-start: var(--native-caption-height, 0px); }
 .lr-launcher-main > * { flex: none; }
 .lr-launcher-welcome { position: relative; padding: 0 0 clamp(8px, 2vh, 18px); }
 .lr-launcher-eyebrow { color: var(--action-text); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); margin: 0 0 12px; }

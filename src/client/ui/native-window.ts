@@ -44,7 +44,7 @@ if (window.piikNativeWindow && window.ipc) {
   }
   const ipc = window.ipc;
   const root = document.documentElement;
-  const headers = ".c3-site-bar,.lr-app > .lr-top,.c3-monitor.is-theater > .c3-monitor-heading";
+  const headers = ".c3-site-bar,.lr-app > .lr-top,.lr-launcher-shell > .lr-top,.c3-monitor.is-theater > .c3-monitor-heading";
   const barControls = "button,a,input,select,textarea,[role=button],[popover],dialog,.lr-comic-tip-wrap.is-disabled-trigger";
   let removeTouch: (() => void) | undefined;
   let observed: Element | undefined;

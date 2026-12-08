@@ -7,6 +7,7 @@
 __PIIK_PALETTE__
 __PIIK_TYPOGRAPHY__
 __PIIK_BUTTONS__
+__PIIK_CHECKBOX__
 __PIIK_PANEL__
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -24,6 +25,8 @@ button:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
 .permission-request h2 { margin: 0 0 8px; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
 .permission-origin { overflow-wrap: anywhere; user-select: text; }
 .permission-scope { margin: 6px 0 0; font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.permission-remember { inline-size: fit-content; min-height: var(--control-compact-size); margin-top: 12px; font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.permission-remember input { inline-size: 18px; block-size: 18px; margin: 0; }
 .permission-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; flex: none; margin-top: auto; }
 .permission-actions .lr-btn { min-width: 96px; }
 #background[hidden] { display: none; }
@@ -43,9 +46,9 @@ button:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
         <h2 id="permission-title"></h2>
         <div id="permission-origin" class="permission-origin" dir="ltr"></div>
         <p id="permission-scope" class="permission-scope" hidden></p>
+        <label id="remember-choice" class="c3-check permission-remember" hidden><input id="remember" type="checkbox"><span></span></label>
       </div>
     </div>
-    <label id="remember-choice" hidden><input id="remember" type="checkbox"> <span></span></label>
     <footer class="permission-actions">
       <button id="deny" class="lr-btn is-compact" type="button"></button>
       <button id="background" class="lr-btn is-compact" type="button" hidden></button>
@@ -65,11 +68,15 @@ if (!request.filename && !request.quit) {
   scope.hidden = false;
   document.querySelector('dialog').setAttribute('aria-describedby', 'permission-origin permission-scope');
 }
-for (const [selector, icon] of [['#close svg', 'close'], ['.permission-glyph', request.quit ? 'close' : request.filename ? 'folder' : request.camera ? 'camera' : 'microphone']]) {
+const glyph = document.querySelector('.permission-glyph');
+const icons = [[close.querySelector('svg'), 'close']];
+if (request.quit) glyph.remove();
+else icons.push([glyph, request.filename ? 'folder' : request.camera ? 'camera' : 'microphone']);
+for (const [svg, icon] of icons) {
   for (const geometry of controls.icons[icon]) {
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', geometry);
-    document.querySelector(selector).append(path);
+    svg.append(path);
   }
 }
 document.getElementById('permission-origin').textContent = request.filename ?? request.origin;

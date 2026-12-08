@@ -397,15 +397,19 @@ export function AppLauncherPage() {
   </> : undefined;
   const appSettings = serverState?.quitPreference && <Btn icon="sliders" size="compact" quiet title="client.appSettings" cap="client.appSettings" hasPopup="dialog"
     onClick={event => { event?.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover(); setPanel("settings"); }} />;
+  const header = {
+    appVersion: version, personalControls: appSettings,
+    // The report is offered whether or not the launcher could read its state.
+    diagnosticControl: <DiagnosticsButton launcher size="compact" quiet />,
+  };
   const footer = <>
     {homeReady && update && <AppReleaseNotice update={update} />}
     <a className="lr-btn is-dense is-quiet" href="https://github.com/TNTcraftHIM/Piik" target="_blank" rel="noopener noreferrer">GitHub<span aria-hidden="true"> ↗</span></a>
   </>;
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
-      {!nativeBookmarkWindow && <AppHeader appVersion={version} appIdentity={!homeReady && <BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client" personalControls={appSettings}
-        // The report is offered whether or not the launcher could read its state: that is when it is wanted.
-        diagnosticControl={<DiagnosticsButton launcher size="compact" quiet />} />}
+      {!homeReady && !nativeBookmarkWindow && <AppHeader {...header} homeHref="/client"
+        appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>
         {loading ? (
           <PageLoading label={starting ? "client.launch.starting" : "common.loading"} waitingCaption={starting} />
@@ -456,7 +460,7 @@ export function AppLauncherPage() {
                 busy={siteBusy} disabled={!validSite || siteBusy} onClick={() => void approveSite(requestedSite)} />}
             </div>
           </section>
-        ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace
+        ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace header={header}
           bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} onRetryBookmarks={navigation.retry}
           onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage} onAddBookmark={navigation.add}
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}

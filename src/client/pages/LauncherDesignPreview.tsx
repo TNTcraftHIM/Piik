@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { AppHeader } from "../components/living/Header";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
 import { Btn } from "../components/living/primitives";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
@@ -62,9 +61,7 @@ export function LauncherDesignPreview() {
     setNotice(t("client.launcher.preview.siteOpened"));
   }
   return <div className="lr-app lr-launcher-page">
-    <AppHeader appVersion="3.0" homeHref="/client" appControl={app} diagnosticControl={null}
-      />
-    <main><LauncherWorkspace
+    <main><LauncherWorkspace header={{ appVersion: "3.0", appControl: app, diagnosticControl: null }}
       bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite}
       onAddBookmark={() => { setManagedOrigin(undefined); setDialog("add"); }}
       onManageBookmarks={origin => { setManagedOrigin(origin); setDialog("bookmarks"); }} ready={ready}

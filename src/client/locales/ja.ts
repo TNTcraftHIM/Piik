@@ -1081,7 +1081,7 @@ export const ja = {
   "client.connect.openSite": "チャンネルを開く",
   "client.connect.openOnStart": "App の起動時にこのアドレスを開く",
   "client.connect.openOwnedOnStart": "App 起動時に自分のチャンネルを開く（{mode}）",
-  "client.connect.ready": "App の準備ができました。",
+  "client.connect.ready": "App に接続しました。",
   "client.connect.update": "App {current}。{version}に更新します。",
   "client.connect.approveTitle": "このアドレスに Piik App の使用を許可しますか？",
   "client.connect.startupSaveFailed": "起動時の設定を保存できませんでした。このアドレスの App へのアクセスはそのままです。再試行するか、元の起動設定で続けてください。",

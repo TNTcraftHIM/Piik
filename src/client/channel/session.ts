@@ -272,7 +272,7 @@ export class ChannelSession {
   });
   private app: ChannelApp | undefined;
   private helperRead = 0;
-  private appHelper: string | null = null;
+  private appHelper: string | null | undefined = null;
   private localNativeEndpoints = new Set<string>();
   private watching = new Map<string, ScreenWatch>();
   private historyOwner: string | undefined;
@@ -1497,13 +1497,16 @@ export class ChannelSession {
           },
         });
         this.app = app;
+        void app.ready.then(() => {
+          if (this.app !== app || this.closed) return;
+          this.patch({});
+          void this.syncAppHelper();
+        }, () => {});
       }
     }
     const app = this.app;
     await app.waitReady(signal);
     if (this.app !== app || this.closed) throw new DOMException("App connection cancelled", "AbortError");
-    this.patch({});
-    void this.syncAppHelper();
     return app;
   }
 
@@ -1540,17 +1543,21 @@ export class ChannelSession {
     const app = this.app?.connected ? this.app : undefined;
     let helperSessionId: string | null = null;
     if (app) {
-      try { helperSessionId = (await app.describeHosting()).sessionId; }
+      try { helperSessionId = await app.localEndpoint(); }
       catch { return; }
     }
-    if (read !== this.helperRead || this.closed || this.socket !== socket || this.view.connection !== "connected"
-      || this.view.sessionId !== sessionId || (this.app?.connected ? this.app : undefined) !== app) return;
+    const current = () => read === this.helperRead && !this.closed && this.socket === socket && this.view.connection === "connected"
+      && this.view.sessionId === sessionId && (this.app?.connected ? this.app : undefined) === app;
+    if (!current()) return;
     if (app && helperSessionId) this.rememberLocalEndpoint(app, helperSessionId);
     const reported = this.roomSnapshot?.sessions.find(endpoint => endpoint.id === sessionId)?.helperSessionId ?? null;
     if (this.appHelper === helperSessionId && (!restoring || reported === helperSessionId)) return;
-    this.appHelper = helperSessionId;
+    this.appHelper = undefined;
     // Routing assistance is independent of room admission and personal activity.
-    await this.request({ type: "set_helper", helperSessionId }).catch(() => {});
+    try {
+      await this.request({ type: "set_helper", helperSessionId });
+      if (current()) this.appHelper = helperSessionId;
+    } catch { /* A later connection or endpoint projection can retry. */ }
   }
 
   inputPolicy = (publicationId: string, mode: RemoteControlMode, password?: string): Promise<void> =>

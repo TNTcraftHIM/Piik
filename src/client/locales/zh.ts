@@ -1094,7 +1094,7 @@ export const zh = {
   "client.connect.openSite": "打开频道",
   "client.connect.openOnStart": "启动 App 时打开此地址",
   "client.connect.openOwnedOnStart": "启动 App 时打开我的频道（{mode}）",
-  "client.connect.ready": "App 已就绪。",
+  "client.connect.ready": "App 已连接。",
   "client.connect.update": "App {current}，可更新至 {version}。",
   "client.connect.approveTitle": "允许此地址使用 Piik App？",
   "client.connect.approve": "允许使用",

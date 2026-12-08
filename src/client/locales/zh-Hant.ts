@@ -1081,7 +1081,7 @@ export const zhHant = {
   "client.connect.openSite": "開啟頻道",
   "client.connect.openOnStart": "啟動 App 時開啟此網址",
   "client.connect.openOwnedOnStart": "啟動 App 時開啟我的頻道（{mode}）",
-  "client.connect.ready": "App 已就緒。",
+  "client.connect.ready": "App 已連線。",
   "client.connect.update": "App {current}，可更新至 {version}。",
   "client.connect.approveTitle": "允許此網址使用 Piik App？",
   "client.connect.startupSaveFailed": "未能儲存啟動設定。此網址仍有 App 權限。你可以重試，或沿用原啟動設定。",

@@ -291,7 +291,12 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Two-App connection failure.** Correlate the reported failed attempt's
   actual source/viewer endpoints, App control state, Native session generations,
   STUN observations and ordinary/enhanced ICE outcome. Two open Apps do not
-  establish that their Native endpoints participated in the media route.
+  establish that their Native endpoints participated in the media route. The
+  beta.120 phone snapshot has authenticated App control but no phone Native
+  endpoint; trace its retirement and automatic return. Retest helper association
+  over the authenticated App socket and after a rejected binding. The earlier
+  Windows snapshot also contains actual Native-to-Native attempts without peer
+  replies, which remain a separate transport investigation.
 - [ ] **Browser window selection stalls.** Reproduce manual selection
   of another Chrome window on the reporting machine, including window audio.
 - [ ] **App source selection fails or disconnects.** On the reporting platform,
@@ -404,20 +409,13 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ## Next
 
-- [ ] **Shared interface refinement.** Reuse brand and sidebar feedback in the
-  launcher and room shell. Distinguish the layout selector from App status.
-  Assess interactive cropping at the existing avatar/site/room image owner.
-  Preserve button motion and focus at the
-  Sites window's scrolling edge. Give public-address actions priority over
-  low-frequency site details when opened from an invitation. Finish the
-  diagnostic report's immediate-action/options grouping. Integrate the reviewed
-  choice and room menus, preserving host-scoped cleanup and the report's actual
-  dismissal behavior. Remove avoidable blank message spacing when the inline
-  action group wraps on narrow screens, without moving targets on hover.
-  Source-picker defaults
-  should remember only explicit changes and preserve an existing share's own
-  choices during replacement. Review these shared owners together after the
-  current functional candidate is ready.
+- [ ] **Shared interface refinement.** Finish the phone interaction batch:
+  preserve action focus and dismissal through shared sheets, keep share and
+  voice actions in consistent rendered and keyboard order, and verify chat
+  space in short windows. Remove the blank line reserved for wrapped message
+  actions on touch screens while preserving text selection and fine-pointer
+  access. Assess interactive cropping at the existing avatar/channel/room
+  image owner. Keep these refinements separate from the functional candidate.
 - [ ] **macOS exit-choice acceptance.** Verify the remembered Background/Quit
   choice and restoring Ask on the native macOS App, including its actual
   background support and explicit exit action.

@@ -1,0 +1,2 @@
+.c3-check:where(:not([hidden])) { display: flex; align-items: center; gap: 8px; cursor: pointer; line-height: 1.5; }
+.c3-check input { flex: none; accent-color: var(--action); cursor: pointer; }
