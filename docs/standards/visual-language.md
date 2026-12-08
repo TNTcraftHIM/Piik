@@ -484,7 +484,11 @@ that every popup should acquire.
 | Use a tool outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
 
 A card groups an object's details and actions. Keep immediate adjustments beside
-the object. A draft editor has a title and explicit Save and Cancel actions and
+the object. Titled contextual cards share a body-role title and a 44 px close
+control on one line, inset 16 px from the card edges, without a header rule.
+A room caption may sit above that line. Brief status popovers, such as the App
+connection card, use outside-click and Escape dismissal without a duplicate
+close control. A draft editor has a title and explicit Save and Cancel actions and
 stays open when the user clicks outside. Its close control aligns with the title,
 below any caption. Long contents scroll inside that surface while the action row
 stays reachable, and focus returns to the invoking
@@ -494,6 +498,9 @@ does not undo a committed operation or retire an unrelated room activity.
 Confirmations follow the [WAI alert-dialog pattern](https://www.w3.org/WAI/ARIA/apg/patterns/alertdialog/)
 through the existing modal shell; their description identifies the decision,
 while ongoing work and errors keep their own live feedback.
+
+Task dialogs keep their top edge at the shared dialog gutter as content changes.
+Alert dialogs and the image viewer stay centred.
 
 Visual groups retain matching accessible names and meaningful keyboard order,
 following [WCAG relationships](https://www.w3.org/WAI/WCAG22/Understanding/info-and-relationships.html)
@@ -809,7 +816,7 @@ changing the badge does not restyle the UI, wordmark or illustrations.
 | Room text and reactions | `chat` opens the conversation, `danmaku` controls its optional picture overlay, `smile` identifies reactions and `send` submits the chosen content. These do not represent media transport or voice. |
 | Room voice | `microphone` / `microphoneOff` identify input state; `headphones` / `headphonesOff` pause or resume room-voice listening, while `speaker` / `speakerOff` mute one person locally. Input, playback and forwarding remain independent. Toggle names stay fixed. The microphone's green fill shows measured input after gain, not the configured gain percentage. Participant rows keep avatar, name and microphone aligned; the status symbol keeps an accessible name rather than a repeated on/off sentence. Measured speech fills that symbol and colours its outline green, without adding a connection-like dot. An enabled input alone is not speaking evidence. Opening the channel and opening a microphone stay separate actions. `door` leaves only this user's own voice participation. Joined membership does not use a network-strength symbol. |
 | Attended desktop control | `mouse` identifies keyboard/mouse control, distinct from sharing or playback. Permission copy stays literal; an active control marker describes the grant, not media connectivity. |
-| Floating utility placement | `grip` marks a draggable title bar; corner handles resize the window. Closing a panel hides its presentation, not its room session. |
+| Floating utility placement | `grip` marks a draggable title bar; one bottom-right grip resizes the window. Utility panels open at their content's height within the viewport. Closing a panel hides its presentation, not its room session. |
 | Server forwarding media | A server on the media path; opening a Site, or a Site backend or control-link server alone, does not imply SFU |
 
 These are **identity/object colours**, not status. A green pawn remains green
@@ -889,7 +896,8 @@ warning triangle.
 | Participants and room / 人与房间 | `users`, `couch`, `door` | People, shared room, room entry. Use the shared pawn for a person and `HostMark` for Host authority. |
 | Create / 创建 | `plus` | Create the named object. |
 | Delete and remove / 删除与移除 | `trash` | Delete or remove a stored object, local copy or granted access. The label and confirmation name the affected object and scope. |
-| Close and cancel / 关闭与取消 | `x` | Close, cancel or dismiss a surface or local viewing. Ending a share for others uses Stop. |
+| Close and cancel / 关闭与取消 | `x` | Close, cancel or dismiss a surface, a pending request or a notice. Stopping one's own viewing uses the crossed eye; ending a share for others uses Stop. |
+| Viewing / 观看 | `eye`, `eyeOff` | Watching a share and its viewers. The crossed eye stops one's own viewing and marks a person who is not watching. |
 | Shared screen / 共享画面 | `tv`, `MiniTv`, 📺 | Media or its sharing source. The TV beside a name identifies the source; the crown on a person identifies the role. |
 | Multiple-picture layout / 多画面布局 | `screenGrid`, `screenFocus` | Equal-weight tiles or one large picture with a thumbnail strip. These change the layout of existing players; fullscreen and subscriptions keep their own controls. |
 | Workspace navigation / 界面导航 | `sidebar` | Show or fold the surrounding workspace navigation. This does not start sharing or enter fullscreen. |

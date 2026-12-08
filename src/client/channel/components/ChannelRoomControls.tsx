@@ -428,7 +428,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
   const selected = tasks.some(value => value.value === task) ? task : tasks[0]?.value;
   // One task is not a choice: its panel stands alone, without a tab strip.
   const panel = (value: RoomSettingsTask) => tasks.length > 1 ? { role: "tabpanel", "aria-labelledby": `${id}-${value}-tab` } : {};
-  return <ChannelSettingsDialog connection={!room.available && (can(room, "read") || can(room, "manage")) ? undefined : channel.connection} title={room.name} caption={t("room.settings.title")} error={error} onClose={formResult.close}>
+  return <ChannelSettingsDialog connection={!room.available && (can(room, "read") || can(room, "manage")) ? undefined : channel.connection} title={room.name} caption={t("room.settings.title")} compact error={error} onClose={formResult.close}>
     <div className="c3-settings-body">
       {tasks.length > 1 && <ChannelSettingsTabs<RoomSettingsTask> id={id} label={t("room.settings.title")} tasks={tasks} selected={selected ?? "room"} onSelect={setTask} />}
       <div className="c3-settings-panels">

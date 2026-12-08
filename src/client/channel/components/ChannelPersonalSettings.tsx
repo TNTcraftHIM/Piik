@@ -3,7 +3,7 @@ import { LanguageControl } from "../../components/living/LanguageControl";
 import { SegmentedChoice } from "../../components/living/primitives";
 import { PlaybackSettings } from "../../components/living/PlaybackSettings";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
-import { applyTheme, currentTheme, subscribeTheme } from "../../ui/theme";
+import { applyTheme, currentThemePreference, subscribeTheme } from "../../ui/theme";
 import { useCopy } from "../../ui/copy";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import type { RoomLayout } from "../../lib/room-preferences";
@@ -28,7 +28,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
   const id = useId();
   const [section, setSection] = useState<PersonalSettingsSection>(entry.section);
   const [visited, setVisited] = useState(() => new Set<PersonalSettingsSection>([entry.section]));
-  const theme = useSyncExternalStore(subscribeTheme, currentTheme);
+  const theme = useSyncExternalStore(subscribeTheme, currentThemePreference) ?? "system";
   const microphone = useRef<HTMLDivElement>(null);
   const owner = useSurfaceDocument();
   useLayoutEffect(() => {
@@ -71,8 +71,9 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
           {visited.has("interface") && <div className="c3-personal-setting-list">
             <section className="c3-setting-row"><h3>{t("mode.language")}</h3><LanguageControl /></section>
             <section className="c3-setting-row"><h3>{t("personal.theme")}</h3>
-              <SegmentedChoice label={t("personal.theme")} value={theme} onChange={applyTheme}
-                options={[{ value: "light", label: t("theme.light.short"), icon: "sun" }, { value: "dark", label: t("theme.dark.short"), icon: "moon" }]} />
+              <SegmentedChoice label={t("personal.theme")} value={theme} onChange={choice => applyTheme(choice === "system" ? null : choice)}
+                options={[{ value: "light", label: t("theme.light.short"), icon: "sun" }, { value: "dark", label: t("theme.dark.short"), icon: "moon" },
+                  { value: "system", label: t("theme.system.short"), icon: "display" }]} />
             </section>
             <section className="c3-setting-row"><div><h3>{t("personal.layout")}</h3><p>{t("personal.layoutHint")}</p></div>
               <SegmentedChoice label={t("personal.layout")} value={layout} onChange={onLayout}

@@ -347,10 +347,6 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         {checking ? <LoadingStatus label="client.connect.discovering" /> :
           <div className="lr-app-connect-scene" aria-hidden="true">{helpOpen && (ready ? <HintComic kind="hint-app-ready" /> : state === "approval" || state === "waking" || state === "ready" ? <HintComic kind="hint-client-site" /> :
             <Comic kind={state === "approving" ? "signal-connecting" : incompatible ? "warning" : "signal-failed"} theme="paper" />)}</div>}
-        <button type="button" className="lr-btn is-dense is-quiet lr-app-connect-close" aria-label={t("common.close")}
-          popoverTarget={helpId} popoverTargetAction="hide">
-          <Glyph name="x" size={16} />
-        </button>
       </div>
       <p id={`${helpId}-message`}>{checking ? t("client.connect.permissionHint") : controlLabel}</p>
       {state === "ready" && build && <p className="lr-app-connect-version">
