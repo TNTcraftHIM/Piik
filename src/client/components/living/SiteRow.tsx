@@ -1,7 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { Tooltip } from "./Tooltip";
 import { Btn } from "./primitives";
-import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import "./site-row.css";
 
@@ -27,7 +26,7 @@ export function SiteRow({ name, origin, statuses, disabled, compact = false, onO
     <Tooltip className="lr-site-row-entry" {...(compact ? { text: name || address } : { overflow: { text: address, selector: ".lr-site-row-address" } })}>
       <button className="lr-site-row-open" type="button" disabled={disabled} onClick={onOpen}
         aria-label={`${t("client.bookmarks.open")} ${name ? `${name}, ${origin}` : origin}`} aria-describedby={!compact && statuses ? statusId : undefined}>
-        <span className="lr-site-row-symbol"><Glyph name="globe" size={20} /></span>
+        <span className="lr-site-row-symbol" aria-hidden="true">{Array.from(name?.trim() || (URL.canParse(origin) ? new URL(origin).hostname : origin))[0]}</span>
         {!compact && <span className="lr-site-row-identity">
           {name && <strong>{name}</strong>}
           <span className="lr-site-row-address" dir="ltr">{address}</span>

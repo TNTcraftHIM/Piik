@@ -49,9 +49,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   reshaping its owner; remove superseded state and work in the same change.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
   behavior beyond the implemented nearer-parent and sustained-limitation
-  comparisons. Quantify presentation harm during rejected overlap when the
-  alternate inherits the same constrained source supply. Validate worker-owned
-  Native encoder limitation attribution under real network pressure and on the
+  comparisons. Validate worker-owned Native encoder limitation attribution
+  under real network pressure and on the
   reported Android and Apple hardware. Define the
   sustained opportunity and proof of benefit, accounting for receiver-side
   limits and delayed natural recovery.
@@ -59,14 +58,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   Separately compare stable downstream senders during input replacement, measuring
   SDP, keyframes and visible gaps.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
-  execution changes for the first public release. Compare capture, encoder
-  service and output waiting under the same workload before choosing its
-  switching policy. Measure Windows CPU return with mixed actual implementations
-  after Auto or Hardware execution falls back to software AV1.
-  Account for the processing estimator's sample warm-up when
-  successful encoding itself is slow; no active restriction does not establish
-  spare CPU capacity. Extend Browser CPU-return acceptance to additional real
-  workloads and constrained links.
+  execution changes for the first public release. Resolve the measured wait
+  between completed encoding and child output dispatch in the mixed Windows
+  software-AV1/hardware-H264 control, separating Read admission from serving it.
+  Choose the CPU-return policy from measured service, waiting and delivery,
+  accounting for estimator warm-up. Extend Browser CPU-return acceptance to
+  additional real workloads and constrained links.
   Field-test the corrected encoded-frame queue under sender backpressure;
   the OBS control and independent slow-reader checks cover recovery frames
   and continued playback on other outputs.
@@ -105,9 +102,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   well as successful presentation.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
   from measured process resources and validate the five-second active deadlines.
-  Extend the completed three-request, two-direction kernel control to constrained
-  resources and independent networks. Keep new mappings, traffic on existing
-  mappings, authenticated completion and delivered media separate.
+  Extend the Linux resource controls to other supported runtimes and independent
+  networks. Keep new mappings, traffic on existing mappings, authenticated
+  completion and delivered media separate.
   [Preparation controls](./research/nat-traversal.md#random-mapping-collision-control)
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
@@ -409,13 +406,10 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ## Next
 
-- [ ] **Shared interface refinement.** Finish the phone interaction batch:
-  preserve action focus and dismissal through shared sheets, keep share and
-  voice actions in consistent rendered and keyboard order, and verify chat
-  space in short windows. Remove the blank line reserved for wrapped message
-  actions on touch screens while preserving text selection and fine-pointer
-  access. Assess interactive cropping at the existing avatar/channel/room
-  image owner. Keep these refinements separate from the functional candidate.
+- [ ] **Shared interface refinement.** Verify platform text selection and Copy,
+  and screen-reader feedback, through the touch message and share controls on
+  physical phones. Assess interactive cropping at the existing avatar/channel/
+  room image owner. Keep these refinements separate from the functional candidate.
 - [ ] **macOS exit-choice acceptance.** Verify the remembered Background/Quit
   choice and restoring Ask on the native macOS App, including its actual
   background support and explicit exit action.

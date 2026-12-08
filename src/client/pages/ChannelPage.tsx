@@ -52,7 +52,7 @@ import { isSpeakerOverlay } from "../channel/components/voice-overlay";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { requiredForwarding, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, compareShareKeys, shareTitle, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
+import { requiredForwarding, roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, compareShareKeys, shareTitle, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
 import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-playback";
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
@@ -60,7 +60,7 @@ import { AppConnectionButton } from "../components/living/AppConnectionButton";
 import { channelAppDiscovery } from "../channel/app-link";
 import { useClientNavigationTarget } from "../channel/client-navigation";
 import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
-import { useElementWidthLayout } from "../lib/use-element-width";
+import { PHONE_WIDTH, useElementWidthLayout } from "../lib/use-element-width";
 import { sourceActionKey, type ChannelController, type SourceTarget } from "../channel/types";
 import { peerWatchUnavailable, needsPeerWatchProbe, probeWatchHls } from "../channel/watch-media";
 import "../channel/bootstrap";
@@ -75,11 +75,10 @@ const PICTURE_STAGE_MIN = 640 + 2 * 16;
 const ROOM_LIST = 232, ROOM_RAIL = 72, COMPANION = 320;
 
 function workspaceLayout(width: number) {
-  const phone = width <= 600;
+  const phone = width <= PHONE_WIDTH;
   return {
     phone,
-    // The narrowest phone wraps the room heading and has room for the chat toggle there.
-    chatInBar: phone && width > 370,
+    chatInBar: phone,
     roomListFits: width >= 900,
     // The room list folds to its rail first; the companion pane closes after it.
     picturesFitWithChat: width >= ROOM_RAIL + COMPANION + PICTURE_STAGE_MIN,
@@ -703,8 +702,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     {/* A phone's header keeps the room's name, so the room's window opens from beside the couch it lifts out. */}
     {connections}{can(room, "read") && !phone && <div ref={setToolTriggerHome} />}
   </div>;
+  const listUnread = !roomListExpanded && rooms.some(value => value.id !== roomId && roomHasUnread(value, channel.readByRoom[value.id]));
   const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"} hint="hint-room-list"
-    title={{ text: t("channel.previewPage.roomList") }} controls="c3-room-list"
+    className={listUnread ? "c3-room-list-unread" : undefined}
+    title={{ text: listUnread ? t("channel.previewPage.roomList") + " · " + t("room.item.unread") : t("channel.previewPage.roomList") }} controls="c3-room-list"
     expanded={roomListExpanded} onClick={toggleRoomList} />;
   const toggleRoomOrdering = () => {
     if (!orderingRooms && !roomListExpanded) { focusRoomListOnOpen.current = true; toggleRoomList(); }
@@ -730,8 +731,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         interfaceMenu}
       {state && !overview && <>
         {!chatInBar && chatToggle}
-        <Btn id="c3-people-trigger" icon="users" disabled={roomToolOpen} title={{ text: roomToolOpen ? t("channel.people.users") + " · " + t("channel.roomTool.inWindow") : t("channel.people.users") }} size="compact" quiet textTooltip
-          pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />
+        {!phone && <Btn id="c3-people-trigger" icon="users" disabled={roomToolOpen} title={{ text: roomToolOpen ? t("channel.people.users") + " · " + t("channel.roomTool.inWindow") : t("channel.people.users") }} size="compact" quiet textTooltip
+          pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />}
       </>}
     </div></div>
   </div>;
@@ -741,7 +742,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const failedAdds = Array.from(shareStart.errors).flatMap(([key, error]) => {
     if (!key.startsWith(startPrefix)) return [];
     const id = key.slice(startPrefix.length);
-    return shareTargets.some(target => target.id === id) ? [] : [{ id, title: error.label }];
+    return shareTargets.some(target => target.id === id) ? [] : [{ id, title: error.label, code: error.code }];
   });
   // Minimal's empty television carries the room's start action.
   const stageOffersStart = minimal && !!room && can(room, "read") && room.available && !hasPictures;
@@ -771,11 +772,13 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   });
   const shareActions = room && can(room, "read") && <div className="c3-share-dock" data-tooltip-controls
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
-    <ChannelShareListDisclosure rowCount={orderedShareTargets.length} publishedCount={publishedCount} compact={compactShareDock}>
+    {/* A phone folds every row. The rail's width holds a share's icons but not a failure's message. */}
+    <ChannelShareListDisclosure rowCount={orderedShareTargets.length + failedAdds.length} publishedCount={publishedCount}
+      failures={failedAdds} compact={compactShareDock} inlineLimit={phone || railDock && failedAdds.length > 0 ? 0 : 1}>
       {orderedShareTargets.map(target => shareControl(target, railDock))}
+      {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
     </ChannelShareListDisclosure>
     {shareControl(undefined, phone || railDock)}
-    {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
   </div>;
   const closeExternalSource = () => setExternalSource(current => current === externalSource ? null : current);
   const external = externalSource?.roomId === roomId ? channel.externalInput(roomId, externalSource.target) : undefined;
@@ -789,7 +792,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       <Btn id={soundSettingsId} icon="speaker" title="sound.settings" textTooltip quiet size="dense" hasPopup="dialog"
         onClick={event => { if (event) openPersonalSettings({ section: "audio", trigger: event.currentTarget }); }} />
     </div>;
-  const identityOnly = minimal && overview && !hasVoiceIntent;
+  const identityOnly = (minimal || phone) && overview && !hasVoiceIntent;
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>
     {bar && identity}
     <div className="c3-living-actions">
@@ -798,7 +801,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         : t(hasVoiceIntent ? "channel.voiceDock.voiceConnecting" : "channel.voiceDock.notJoined")}</small>}
       <div ref={voiceSlot} className="c3-room-slot" />
       {shareActions}
-      {chatInBar && chatToggle}
+      {chatInBar && chatToggle && <span className="c3-dock-chat">{chatToggle}</span>}
     </div>
     {!bar && identity}
   </div>;
@@ -873,7 +876,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       <header className="c3-site-bar" data-tooltip-controls>
         <div className="lr-sidebar-identity c3-site-identity lr-embedded-actions">
           <SidebarHome ref={siteHome} compact={phone} label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")} />
-          <div className="c3-site-name"><ChannelSiteSettings channel={channel} onClosedOutcome={reportClosedOutcome} /></div>
+          <div className="c3-site-name"><ChannelSiteSettings compact={phone} channel={channel} onClosedOutcome={reportClosedOutcome} /></div>
           {/* The room's edge, or the entry page before any room, states the connection; only the phone's open room list covers both. */}
           {!connected && phone && roomListOpen && <LedStrip state={connectionTone}
             label={connectionLabel} comic={connection === "closed" ? "signal-failed"
@@ -883,7 +886,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         <div className="lr-top c3-global-tools">
           <div className="lr-top-right lr-header-controls">
             {appControl}{previewOptions}
-            <ChannelRoomMore channel={channel} appPort={channel.appPort ?? lastAppPort}
+            <ChannelRoomMore people={phone && state && !overview && !roomListOpen ? {
+                open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people"),
+              } : undefined} channel={channel} appPort={channel.appPort ?? lastAppPort}
               onPersonalSettings={trigger => openPersonalSettings({ section: "interface", trigger })} />
           </div>
         </div>

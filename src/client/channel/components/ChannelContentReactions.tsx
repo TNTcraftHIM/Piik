@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject, type ReactNode } from "react";
 import { REACTION_IDS } from "../../../shared/room-interactions";
 import { ReactionBurst, ReactionIcon } from "../../components/living/RoomReaction";
 import { RoomReactionGrid } from "../../components/living/RoomReactionPicker";
@@ -19,21 +19,31 @@ function reactionKey(target: ContentReactionTarget): string {
 }
 
 /** Counts come from committed snapshots; live events alone play one shared effect. */
-export function ChannelContentReactions({ reactions, session, target, disabled = false, effectAnchor, effectsEnabled = true, actions }: {
+export function ChannelContentReactions({ reactions, session, target, disabled = false, effectAnchor, effectsEnabled = true, row, actions }: {
   reactions?: MessageReactions; session: RoomInteractionSession | null; target: ContentReactionTarget;
   disabled?: boolean;
   effectAnchor?: () => Element | null; effectsEnabled?: boolean;
-  actions?: ReactNode;
+  row?: RefObject<HTMLElement | null>;
+  actions?: (sheet: boolean, close: () => boolean) => ReactNode;
 }) {
   const { t } = useCopy();
   const state = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.getReactionSnapshot ?? noSnapshot, noSnapshot);
   const label = t("messageSeq" in target ? "channel.contentReactions.reactToThisMessage" : "channel.contentReactions.reactToThisPicture");
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null), id = useId();
   const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const panelRef = useAnchoredPopover(row ?? trigger, panel, { enabled: sheetOpen, phoneSheet: true, align: "start" });
+  function closeActions() {
+    if (!panel.current?.matches(":popover-open")) return false;
+    panel.current.hidePopover();
+    return true;
+  }
   const targetKey = reactionKey(target);
   // Mounting history or returning to a view must not replay already received events.
   const existingEvents = useMemo(() => new Set(state?.reactions.map(event => event.id)), [session, targetKey, effectsEnabled]);
   useLayoutEffect(() => {
+    closeActions();
     if (menu.current?.matches(":popover-open")) menu.current.hidePopover();
   }, [session, targetKey]);
   const menuRef = useAnchoredPopover(trigger, menu, { side: "above", align: "center", enabled: open, closeWhenAnchorClipped: "messageSeq" in target });
@@ -48,22 +58,31 @@ export function ChannelContentReactions({ reactions, session, target, disabled =
   });
   const effects = effectsEnabled && state?.reactions.filter(event => !existingEvents.has(event.id)
     && event.contentTarget && reactionKey(event.contentTarget) === targetKey);
+  const grid = (open || sheetOpen) && <RoomReactionGrid reactionIds={state?.reactionIds ?? REACTION_IDS} canSend={canSend} onSend={reaction => {
+    if (!closeActions()) menu.current?.hidePopover();
+    send(reaction);
+  }} />;
   return <div className="c3-message-reactions" data-has-counts={counts.length > 0 || undefined}>
     <span className="c3-message-reaction-counts lr-embedded-actions">{counts}</span>
-    <span className="c3-content-actions lr-embedded-actions"><Tooltip kind="hint-reaction-picker" className="c3-message-action" disabled={open} text={label}>
+    <div ref={row ? panelRef : undefined} popover={row ? "auto" : undefined} tabIndex={row ? -1 : undefined}
+      role={sheetOpen ? "dialog" : undefined} aria-label={sheetOpen ? t("conversation.messageActions") : undefined}
+      className={`c3-content-actions lr-embedded-actions${sheetOpen ? " lr-floating-surface c3-message-reaction-menu" : ""}`}
+      onToggle={event => {
+        if (event.target !== event.currentTarget) return;
+        if (event.newState === "closed") event.currentTarget.removeAttribute("style");
+        setSheetOpen(event.newState === "open");
+      }}>
+      {sheetOpen ? grid : <Tooltip kind="hint-reaction-picker" className="c3-message-action" disabled={open} text={label}>
       <button ref={trigger} popoverTarget={id} className={`lr-btn is-dense is-quiet c3-add-reaction${open ? " is-on" : ""}`} type="button" aria-label={label}
         aria-haspopup="dialog" aria-expanded={open} aria-controls={id} disabled={disabled || !session}>
         <Glyph name="smile" size={16} /><Glyph name="plus" size={10} />
       </button>
-    </Tooltip>{actions}</span>
+    </Tooltip>}{actions?.(sheetOpen, closeActions)}</div>
     <div ref={menuRef} id={id} popover="auto" role="dialog" className="lr-floating-surface c3-message-reaction-menu"
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }} aria-label={label}>
-      {open && <RoomReactionGrid reactionIds={state?.reactionIds ?? REACTION_IDS} canSend={canSend} onSend={reaction => {
-        send(reaction);
-        menu.current?.hidePopover();
-      }} />}
+      {open && grid}
     </div>
     {session && effects && effects.map(event => event.payload.kind === "reaction" && <ReactionBurst key={event.id}
-      reaction={event.payload.reaction} id={event.id} expiresAt={event.expiresAt} now={session.now} anchor={effectAnchor} origin={() => trigger.current} />)}
+      reaction={event.payload.reaction} id={event.id} expiresAt={event.expiresAt} now={session.now} anchor={effectAnchor} origin={() => trigger.current?.getClientRects().length ? trigger.current : row?.current ?? null} />)}
   </div>;
 }

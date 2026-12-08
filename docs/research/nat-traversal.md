@@ -303,6 +303,19 @@ directions. The search used known mapped targets to isolate resource contention.
 This establishes the cost of the extra pool, not a general safe allowance,
 random-search success rate or absence of a latency effect on ordinary traffic.
 
+A 2026-12-08 Linux control at `0419aba73` compared returning a Pool bind error
+with continuing on its successfully bound subset. With a 1,024-descriptor soft
+limit, 267 existing descriptors and 629 externally held files, the next bind
+failed with `EMFILE` after 128 sockets. Releasing the failed group let ordinary
+RTC deliver both ways in both constrained cases; retaining the subset left no
+UDP socket for either ordinary connection. After external pressure ended, the
+subset recovered a prepared connection whose peer searched known live mappings.
+Its no-hit Search expired after 5.001 seconds and withdrew the Pool. All six
+arms returned to their initial descriptors and restored the preparation permits.
+Keep whole-attempt failure on resource exhaustion. This control does not choose
+a general socket allowance or establish field success rates; its test-only
+patch SHA-256 is `f58623b5969d76ea75db5838ec48bc55601970d767b73065fc3f7878caf5f7e7`.
+
 The [Native pool](../../prototype/channel-native/src/peer/preparation.rs) keeps
 its sockets until both peers confirm their checks or preparation ends.
 In a controlled Native run, the pool authenticated on one socket and the peer's

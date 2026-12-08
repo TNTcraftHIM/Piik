@@ -215,9 +215,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const sourceButton = useCallback(() => trigger.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]'), []);
   const openedFrom = useRef<HTMLButtonElement | null>(null);
   const returnPickerFocus = useCallback(() => openedFrom.current?.checkVisibility() ? openedFrom.current : sourceButton(), [sourceButton]);
-  const panelRef = useAnchoredPopover(trigger, panel, { side: "viewport", maxHeight: 560, returnFocus: returnPickerFocus });
+  const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, side: "viewport", maxHeight: 560, returnFocus: returnPickerFocus });
   const split = variant === "split" && !row && !target;
-  const settingsPanelRef = useAnchoredPopover(split ? splitTrigger : settingsTrigger, settingsPanel, { maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
+  const settingsPanelRef = useAnchoredPopover(split ? splitTrigger : settingsTrigger, settingsPanel, { phoneSheet: true, maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
   const closePicker = useCallback(() => panel.current?.hidePopover(), []);
   const close = useCallback(() => { closePicker(); settingsPanel.current?.hidePopover(); }, [closePicker]);
   const refresh = useCallback(() => {
@@ -545,7 +545,10 @@ function ShareFailure({ error, onDismiss }: { error?: string; onDismiss(): void 
   </span>;
 }
 
-export function ChannelShareListDisclosure({ rowCount, publishedCount, compact, children }: { rowCount: number; publishedCount: number; compact: boolean; children: ReactNode }) {
+export function ChannelShareListDisclosure({ rowCount, publishedCount, failures = [], compact, inlineLimit = 1, children }: {
+  rowCount: number; publishedCount: number; failures?: readonly { id: string; code: string }[];
+  compact: boolean; inlineLimit?: number; children: ReactNode;
+}) {
   const { t } = useCopy();
   const id = useId();
   const trigger = useRef<HTMLSpanElement>(null);
@@ -554,12 +557,17 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, compact, 
   const [engaged, setEngaged] = useState(false);
   // Inline controls can already own focus or a nested picker when space changes.
   // Keep the list in its current presentation until that interaction ends.
-  const disclosed = open || compact && rowCount > 1 && !engaged;
+  const disclosed = open || compact && rowCount > inlineLimit && !engaged;
   const panelRef = useAnchoredPopover(trigger, panel, { side: "above", align: "start", minVisibleHeight: 120, enabled: disclosed });
   useLayoutEffect(() => {
     if (!rowCount && panel.current?.matches(":popover-open")) panel.current.hidePopover();
   }, [rowCount]);
-  const label = publishedCount ? `${t("host.shareControls")} · ${t("screen.shares", { count: String(publishedCount) })}` : t("host.shareControls");
+  const failed = failures.length > 0;
+  const label = [
+    t("host.shareControls"),
+    publishedCount ? t("screen.shares", { count: String(publishedCount) }) : undefined,
+    failed ? t("host.shareStartFailed") : undefined,
+  ].filter(Boolean).join(" · ");
   const updateEngagement = useCallback(() => {
     const list = panel.current;
     setEngaged(!!list && (list.contains(list.ownerDocument.activeElement)
@@ -572,8 +580,13 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, compact, 
     return () => list.removeEventListener("toggle", updateEngagement, true);
   }, [disclosed, updateEngagement]);
   return <>
+    <span className="visually-hidden" aria-live="polite">
+      {disclosed && failures.map(({ id, code }) => <span key={id}>
+        {t("host.shareStartFailed")} {channelErrorPresentation(code, t).message}
+      </span>)}
+    </span>
     {disclosed && <span ref={trigger} className="c3-share-list-trigger">
-      <Btn size="compact" quiet icon="cast" cap={publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
+      <Btn size="compact" quiet icon={failed ? "alert" : "cast"} cap={publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
         hasPopup="dialog" expanded={open} controls={id} popoverTarget={id} />
     </span>}
     <div ref={panelRef} id={id} popover={disclosed ? "auto" : undefined}
@@ -587,7 +600,7 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, compact, 
       onToggle={event => {
         if (event.target !== event.currentTarget) return;
         setOpen(event.newState === "open");
-        if (event.newState === "open" || compact && rowCount > 1) return;
+        if (event.newState === "open" || compact && rowCount > inlineLimit) return;
         const list = event.currentTarget;
         const dock = list.closest(".c3-share-dock");
         const doc = list.ownerDocument;

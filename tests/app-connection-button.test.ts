@@ -402,6 +402,25 @@ describe("Native sharing capabilities", () => {
     expect(html).not.toContain("3 shares");
   });
 
+  it("names and announces a folded failed start outside the closed share list", () => {
+    setCopy({ lang: "en" });
+    const failure = t("en", "host.shareStartFailed");
+    const message = t("en", "channel.error.captureFailed");
+    const idle = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
+      rowCount: 0, publishedCount: 0, compact: true, inlineLimit: 0, children: null,
+    }));
+    expect(idle).toContain('aria-live="polite"');
+    const html = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
+      rowCount: 1, publishedCount: 0, failures: [{ id: "camera", code: "capture_failed" }],
+      compact: true, inlineLimit: 0, children: message,
+    }));
+    const [outside, inside] = html.split(' popover="auto"');
+    expect(inside).toContain(message);
+    expect(outside).toContain(`aria-label="${t("en", "host.shareControls")} · ${failure}"`);
+    const announcement = outside.match(/aria-live="polite"[^>]*>(?:<[^>]+>)*([^<]+)/)?.[1];
+    expect(announcement).toBe(`${failure} ${message}`);
+  });
+
   it("shows a failed start in the share control's wait slot until the next preparation", () => {
     setCopy({ lang: "en" });
     const channel = { quality: DEFAULT_QUALITY_SETTINGS, pending: new Set(), appConnected: false,

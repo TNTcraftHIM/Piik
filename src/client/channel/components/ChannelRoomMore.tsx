@@ -12,7 +12,8 @@ import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
 import { RoomMenuAction } from "./RoomMenuAction";
 
-export function ChannelRoomMore({ channel, appPort, onPersonalSettings }: {
+export function ChannelRoomMore({ channel, appPort, people, onPersonalSettings }: {
+  people?: { open: boolean; disabled: boolean; toggle(): void };
   channel: ChannelController; appPort?: number; onPersonalSettings(trigger: HTMLButtonElement): void;
 }) {
   const { lang, t } = useCopy();
@@ -36,7 +37,7 @@ export function ChannelRoomMore({ channel, appPort, onPersonalSettings }: {
     <div ref={attach} id={id} popover="auto" className="lr-menu c3-room-more" onToggle={event => {
       if (event.target !== event.currentTarget) return;
       setOpen(event.newState === "open");
-      if (event.newState === "open") event.currentTarget.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+      if (event.newState === "open") event.currentTarget.querySelector<HTMLElement>('[role="menuitemcheckbox"]:not(:disabled), [role="menuitem"]')?.focus();
     }} onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget) && !trigger.current?.contains(event.relatedTarget)) {
         event.currentTarget.hidePopover();
@@ -46,6 +47,9 @@ export function ChannelRoomMore({ channel, appPort, onPersonalSettings }: {
         if (event.key === "Tab" && (event.shiftKey || !panel.current?.querySelector("small a"))) dismiss();
         else navigateMenu(event);
       }}>
+        {people && <button type="button" role="menuitemcheckbox" tabIndex={-1} className="lr-choice-menu-item"
+          aria-checked={people.open} disabled={people.disabled} aria-controls="c3-people"
+          onClick={() => { dismiss(); people.toggle(); }}><Glyph name="users" size={16} />{t("channel.people.users")}</button>}
         <RoomMenuAction icon="sliders" label={`${t("personal.settings")}…`} name={t("personal.settings")} onClick={() => {
           dismiss();
           const button = returnFocus();

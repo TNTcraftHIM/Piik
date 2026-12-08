@@ -380,6 +380,13 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
       const footer = Math.max(...[...tiles.querySelectorAll<HTMLElement>("article:not([hidden]) > footer")].map(node => node.offsetHeight));
       const ratios = [...tiles.children].filter(tile => !(tile as HTMLElement).hidden).map(stagePictureRatio);
       const minimumHeight = parseFloat(layout.getPropertyValue("--c3-stage-picture-min"));
+      // A phone has one picture column. Let the stage scroll at the picture's
+      // natural aspect ratio instead of shrinking a column that still scrolls.
+      if (parent.closest('[data-sidebars="phone"]')) {
+        setColumns(1);
+        setTileSizes(ratios.map(ratio => ({ width, height: width / ratio })));
+        return;
+      }
       const fitted = fittedStage(width, height, ratios, tileGap, footer, minimumWidth, minimumHeight);
       setColumns(fitted.columns);
       setTileSizes(fitted.tiles);
