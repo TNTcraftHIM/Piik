@@ -652,6 +652,18 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-app-connect-scene > svg { width: 100% !important; }
 .lr-app-connect-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .lr-app-connect-help .lr-app-connect-optional { color: var(--muted); font-size: 12px; margin-bottom: 0; }
+[popover].lr-phone-sheet {
+  box-sizing: border-box;
+  margin: 0;
+  border-radius: var(--c3-surface-radius) var(--c3-surface-radius) 0 0;
+  overscroll-behavior: contain;
+  padding-block-end: max(env(safe-area-inset-bottom), var(--sheet-padding-bottom, 0px));
+}
+.lr-app-connect-help.lr-phone-sheet { overflow-y: auto; --sheet-padding-bottom: 12px; }
+.lr-app-connect-help:not(.lr-phone-sheet) .lr-sheet-close { display: none; }
+.lr-phone-sheet .lr-sheet-close { position: absolute; inset: 4px 4px auto auto; }
+/* A sheet that closes on an outside tap dims what it covers, as a modal bottom sheet does. */
+[popover="auto"].lr-phone-sheet::backdrop { background: var(--modal-backdrop-surface); }
 @media (prefers-reduced-motion: reduce) { .lr-anchored-card:popover-open { animation: none; } }
 .lr-help-content header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 2px 14px; }
 .lr-help-content header strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }

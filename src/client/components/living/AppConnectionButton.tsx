@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalSto
 import { activateClient, clientLaunchURL, isClientActivated, watchClientActivation } from "../../lib/app-launch";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
+import { Btn } from "./primitives";
 import { Tooltip } from "./Tooltip";
 import { Comic } from "./Comic";
 import { HintComic } from "./hints";
@@ -51,7 +52,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   const helpId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const help = useRef<HTMLDivElement>(null);
-  const helpRef = useAnchoredPopover(trigger, help);
+  const helpRef = useAnchoredPopover(trigger, help, { phoneSheet: true });
   const pending = useRef<ConnectionAttempt | null>(null);
   const healthCheck = useRef<AbortController | null>(null);
   const automaticSuppressed = useRef(false);
@@ -344,6 +345,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         event.currentTarget.querySelector<HTMLButtonElement>("button")?.focus();
       }}>
       <div className="lr-app-connect-head">
+        <Btn className="lr-sheet-close" icon="x" quiet size="compact" title="common.close" onClick={() => help.current?.hidePopover()} />
         {checking ? <LoadingStatus label="client.connect.discovering" /> :
           <div className="lr-app-connect-scene" aria-hidden="true">{helpOpen && (ready ? <HintComic kind="hint-app-ready" /> : state === "approval" || state === "waking" || state === "ready" ? <HintComic kind="hint-client-site" /> :
             <Comic kind={state === "approving" ? "signal-connecting" : incompatible ? "warning" : "signal-failed"} theme="paper" />)}</div>}

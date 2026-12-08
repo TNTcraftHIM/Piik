@@ -215,9 +215,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const sourceButton = useCallback(() => trigger.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]'), []);
   const openedFrom = useRef<HTMLButtonElement | null>(null);
   const returnPickerFocus = useCallback(() => openedFrom.current?.checkVisibility() ? openedFrom.current : sourceButton(), [sourceButton]);
-  const panelRef = useAnchoredPopover(trigger, panel, { side: "viewport", maxHeight: 560, returnFocus: returnPickerFocus });
+  const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, side: "viewport", maxHeight: 560, returnFocus: returnPickerFocus });
   const split = variant === "split" && !row && !target;
-  const settingsPanelRef = useAnchoredPopover(split ? splitTrigger : settingsTrigger, settingsPanel, { maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
+  const settingsPanelRef = useAnchoredPopover(split ? splitTrigger : settingsTrigger, settingsPanel, { phoneSheet: true, maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
   const closePicker = useCallback(() => panel.current?.hidePopover(), []);
   const close = useCallback(() => { closePicker(); settingsPanel.current?.hidePopover(); }, [closePicker]);
   const refresh = useCallback(() => {

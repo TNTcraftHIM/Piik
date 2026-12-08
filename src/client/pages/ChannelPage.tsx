@@ -60,7 +60,7 @@ import { AppConnectionButton } from "../components/living/AppConnectionButton";
 import { channelAppDiscovery } from "../channel/app-link";
 import { useClientNavigationTarget } from "../channel/client-navigation";
 import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
-import { useElementWidthLayout } from "../lib/use-element-width";
+import { PHONE_WIDTH, useElementWidthLayout } from "../lib/use-element-width";
 import { sourceActionKey, type ChannelController, type SourceTarget } from "../channel/types";
 import { peerWatchUnavailable, needsPeerWatchProbe, probeWatchHls } from "../channel/watch-media";
 import "../channel/bootstrap";
@@ -75,7 +75,7 @@ const PICTURE_STAGE_MIN = 640 + 2 * 16;
 const ROOM_LIST = 232, ROOM_RAIL = 72, COMPANION = 320;
 
 function workspaceLayout(width: number) {
-  const phone = width <= 600;
+  const phone = width <= PHONE_WIDTH;
   return {
     phone,
     // The narrowest phone wraps the room heading and has room for the chat toggle there.

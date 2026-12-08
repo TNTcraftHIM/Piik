@@ -9,11 +9,11 @@ import { SiteRow } from "./SiteRow";
 import type { SiteBookmark } from "../../lib/site-address";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
-import { useElementWidthLayout } from "../../lib/use-element-width";
+import { PHONE_WIDTH, useElementWidthLayout } from "../../lib/use-element-width";
 import { useLayer } from "../../ui/layer-history";
 import "./launcher-workspace.css";
 
-function launcherLayout(width: number) { return { narrow: width <= 600 }; }
+function launcherLayout(width: number) { return { narrow: width <= PHONE_WIDTH }; }
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
 export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,

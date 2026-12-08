@@ -25,7 +25,7 @@ export function ChannelRoomInvitation({ channel, room, onManageAccess, openReque
   const scrollContent = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const label = t("invite.room.title", { name: room.name });
-  const panelRef = useAnchoredPopover(trigger, panel, { align: "start", maxHeight: 560, scrollContent });
+  const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, align: "start", maxHeight: 560, scrollContent });
   useLayoutEffect(() => {
     if (!openRequested) return;
     const source = trigger.current?.querySelector("button");

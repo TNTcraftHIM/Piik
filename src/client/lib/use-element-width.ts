@@ -1,6 +1,10 @@
 import { useCallback, useRef, useState } from "react";
 import { useSurfaceDocument } from "../ui/panel-window";
 
+/** The widest layout, in CSS pixels, that takes the phone form: drawers, one column and bottom sheets.
+    Stylesheets repeat it as `max-width: 600px`. */
+export const PHONE_WIDTH = 600;
+
 /** Observe the panel's border box in local CSS pixels, before zoom or transforms. */
 function useWidthObserver(onWidth: (width: number) => void) {
   const view = useSurfaceDocument()?.defaultView;
