@@ -56,11 +56,10 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. The paired worker reply
   correction reduced the measured dispatch wait while preserving raw supply
-  and output backpressure. A later loaded product Viewer proved software AV1
-  and recovered H264 on the same track, but recorded no CPU limitation; a
-  preceding format failure lacked the changed format and encoder identity.
-  Correlate the parsed format failure, grants and actual implementation in the
-  next affected run before attributing that recovery to CPU policy.
+  and output backpressure. Correlate a CPU-triggered Native return with the
+  same output's grant, actual encoder and receiver presentation. A loaded
+  control admitted a hardware H264 independent frame, but its unlabelled
+  return cannot be joined to the measured Viewer, which continued with AV1.
   Choose the CPU-return policy from measured service, waiting and delivery,
   accounting for estimator warm-up. Extend Browser CPU-return acceptance to
   additional real workloads and constrained links.
@@ -95,6 +94,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   automatic execution policy. Settle H264 receive-level admission against the
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
+  Establish Browser-to-Native advanced-codec delivery through the existing
+  capability and receiver-proof owners; the current Browser trial skips Native
+  layered receivers and Native answers do not accept the picture trial.
+  With that path, accept an external AV1 sequence's expansion within negotiation
+  by replacing the feed on an independent frame, retaining the old feed's
+  declaration and the negotiated receive limit.
   [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 - [ ] **Transparent encoding choices.** Complete the remaining platform paths
   for the shared format and execution controls;
