@@ -77,11 +77,20 @@ The measured conclusion is recorded in `424f50d74` at the NAT research owner.
 
 The mixed Windows control is complete: both real encoders slowed under six
 exports, but no CPU restriction or return was recorded even after warm-up.
-Raw source delivery remained faster than either output. Per-frame residual
-waiting outside conversion, encode and queued output reached 304 ms at p95.
-The encoder research owner records the scope. We are instrumenting the existing
-frame-credit/GPU/IPC path before selecting a fix; no new codec threshold follows
-from these observations.
+Raw source delivery remained faster than either output. The subsequent QPC
+trace joined all 858 AV1 and 972 H264 consumed frames across every stage.
+The dominant delay was completed encoding to child output dispatch, at p95
+227 and 143 ms. The earlier queue figure measured insertion, not residence;
+the research owner now makes that distinction. Texture allocation was small.
+Read admission was not stamped, so its delay remains coupled to serving the
+request. Each AU wait above 100 ms contained a NeedFrame start, generally only
+one; repeated-request starvation is not established. One rebuilt-child
+BufWriter comparison preserved message flushes:
+write tails improved, but output cadence and mean latency worsened. Discarded;
+no product code or codec threshold changed. The measured Read/dispatch wait is
+the next owner to resolve. Both controls are encoder/consumer observations with
+supplied presentation state, not actual receiver playback. All owned processes
+are closed and the fixed source slot is clean.
 
 The same-build rejected-overlap comparison is complete. With `56d1d4e6d`
 Native/Server and the same frozen Browser/WASM inputs, the first candidate

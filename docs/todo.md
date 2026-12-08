@@ -58,8 +58,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   Separately compare stable downstream senders during input replacement, measuring
   SDP, keyframes and visible gaps.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
-  execution changes for the first public release. Locate the unassigned raw-frame,
-  GPU and IPC waiting in the mixed Windows software-AV1/hardware-H264 control.
+  execution changes for the first public release. Resolve the measured wait
+  between completed encoding and child output dispatch in the mixed Windows
+  software-AV1/hardware-H264 control, separating Read admission from serving it.
   Choose the CPU-return policy from measured service, waiting and delivery,
   accounting for estimator warm-up. Extend Browser CPU-return acceptance to
   additional real workloads and constrained links.
