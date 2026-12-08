@@ -16,7 +16,7 @@ export function observeSheetSwipe(panel: HTMLElement, dismiss = () => panel.hide
     start = undefined;
     if (!panel.matches(".lr-phone-sheet:popover-open") || event.touches.length !== 1) return;
     const target = event.target as Element;
-    if (target.closest("[popover]") !== panel || target.closest("button, a, input, select, textarea")) return;
+    if (target.closest("[popover]") !== panel || target.closest("input, select, textarea")) return;
     for (let node: Element | null = target; node; node = node.parentElement) {
       if (node.scrollTop > 0) return;
       if (node === panel) break;
