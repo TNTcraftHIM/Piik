@@ -62,7 +62,7 @@ use piik_channel_native::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, future::Future, path::PathBuf, sync::{Arc, Weak}, time::Duration};
+use std::{collections::BTreeMap, future::Future, path::PathBuf, sync::{Arc, Weak}, time::{Duration, Instant}};
 use tokio::{
     net::TcpListener,
     sync::{mpsc, oneshot, watch, Mutex},
@@ -73,6 +73,7 @@ use tower_http::services::ServeDir;
 use uuid::Uuid;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const LAUNCHER_OPEN_PATH: &str = "/api/client-launcher/open";
 const MAX_PAGE_REPORT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 const SERVICE: &str = "piik-channel-app";
@@ -741,7 +742,7 @@ pub(crate) async fn serve_owned(
             "/api/client-launcher/bookmarks/{id}",
             axum::routing::delete(delete_bookmark),
         )
-        .route("/api/client-launcher/open", post(open_window))
+        .route(LAUNCHER_OPEN_PATH, post(open_window))
         .route("/api/client-launcher/website-permissions", post(reset_website_permissions))
         .route(
             "/api/client-launcher/debug/export",
@@ -911,6 +912,18 @@ async fn access(
     request: HttpRequest<axum::body::Body>,
     next: Next,
 ) -> Response {
+    if request.method() != axum::http::Method::POST || request.uri().path() != LAUNCHER_OPEN_PATH {
+        return check_access(app, request, next).await;
+    }
+    let started = Instant::now();
+    log::info!(target: "piik.app", "{}", json!({"event":"launcher_open_started"}));
+    let response = check_access(app, request, next).await;
+    log::info!(target: "piik.app", "{}", json!({"event":"launcher_open_completed",
+        "status":response.status().as_u16(),"durationMs":started.elapsed().as_millis()}));
+    response
+}
+
+async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, next: Next) -> Response {
     let headers = request.headers();
     if !headers
         .get(header::HOST)
@@ -1307,6 +1320,7 @@ async fn probe_site(
         client = client.tls_backend_preconfigured(tls).tls_info(true);
     }
     let client = client.build().map_err(probe_failure)?;
+    log::info!(target: "piik.app", "{}", json!({"event":"site_probe_request_started"}));
     client.get(target).send().await.map_err(probe_failure)
 }
 

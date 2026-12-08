@@ -95,6 +95,16 @@ No Browser buffer-clear trace was captured. The experiment changed no product
 setting, packetization or admission limit, and removing only Piik's byte limit
 would not address the observed failure below it.
 
+Offline replay of those first access units through the pinned Native payloader
+and its production packet size produced 536, 2351 and 3910 consecutive RTP
+sequence numbers. Each frame had one timestamp and only its last packet carried
+the marker. The middle frame therefore exceeds Chrome's default generic buffer
+by 303 slots. Native's own incoming path uses a 4096-sequence window before
+the SDK's FU-A and Piik's complete-frame bounds. This establishes the Native
+packet span, not the Browser sender's packetization or the first loss on the
+wire. The remaining control is one default-Browser replay correlating actual
+RTP headers and its buffer-clear event, rather than another buffer-size trial.
+
 ### Codec Interoperability Boundary
 
 Prefer compatible output at the sender and reuse encoded data before considering
@@ -338,11 +348,23 @@ cadence. Later geometry and adaptation differed; the longest uninterrupted
 CPU restriction was 12.94 seconds despite 47.96 seconds in aggregate, so no
 40-second return was due. Neither arm measured receiver presentation.
 
-Keep the existing order: neither buffering nor priority reversal provided a
-coherent mixed-provider gain. `worker::serve` serializes independently
-authorized raw grants and AU replies through one stdout, awaiting each complete
-write and flush. Resolve that coupling without delaying raw supply or losing
-output backpressure before choosing the CPU-return policy.
+The accepted correction keeps the existing priority and coalesces a raw grant
+with an already-ready, authorized AU header. The two wire frames remain separate;
+only their small headers share a write, followed by the unchanged AU payload.
+An independent grant still flushes immediately. No new queue, timer or scheduler
+is needed.
+
+In the loaded mixed-provider control's equal-geometry window, AV1 delivery rose
+from 6.42 to 15.85 AUs/s and H264 from 7.48 to 29.82. Source-to-consumer p95 fell
+from 333 to 126 ms and 310 to 23 ms respectively, with raw grants also advancing.
+The treatment subsequently attributed sustained CPU limitation and returned to
+the hardware alternative on a real independent frame. Realized CPU allocation
+and later geometry differed between the sequential arms, so these measurements
+do not isolate a speedup. The fixture supplied the reader's presented state;
+there was no independent Viewer or presentation measurement. Focused worker
+checks cover grant/header order, complete payload bytes under a slow reader,
+standalone grant flushing, encoder completion and failure, and a broken pipe.
+CPU-return policy still needs actual receiver evidence.
 
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture

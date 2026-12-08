@@ -55,24 +55,26 @@ features and reports awaiting field reproduction remain in Now or Next.
   sustained opportunity and proof of benefit, accounting for receiver-side
   limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
-  Separately compare stable downstream senders during input replacement, measuring
-  SDP, keyframes and visible gaps.
+  Integrate compatible Native source replacement without retiring its sender,
+  preserving input-generation failure ownership and installing the prepared
+  source batch before reconciling outputs. The controlled H264 replacement
+  retained RTP identity and presented the successor; verify the production
+  handoff and incompatible-format rebuild before accepting the experiment.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
-  execution changes for the first public release. Resolve the measured wait
-  between completed encoding and child output dispatch in the mixed Windows
-  software-AV1/hardware-H264 control. Read demand was already admitted; raw
-  grants and AU replies share a serialized writer. Priority reversal reduced
-  queue delay but also AV1 cadence, so preserve raw supply and output backpressure
-  when addressing that coupling.
+  execution changes for the first public release. The paired worker reply
+  correction reduced the measured dispatch wait while preserving raw supply
+  and output backpressure; its loaded control did not measure a Viewer.
   Choose the CPU-return policy from measured service, waiting and delivery,
   accounting for estimator warm-up. Extend Browser CPU-return acceptance to
   additional real workloads and constrained links.
   Field-test the corrected encoded-frame queue under sender backpressure;
   the OBS control and independent slow-reader checks cover recovery frames
   and continued playback on other outputs.
-  Locate the actual per-frame packet span and receiver reassembly boundary
-  before changing large-H264 admission; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
-  do not show that removing only Piik's byte limit repairs delivery.
+  Correlate Browser RTP headers with its buffer-clear event before changing
+  large-H264 admission. The pinned Native payloader's measured frame spans
+  exceed Chrome's default generic buffer; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
+  do not identify the first wire loss or show that removing Piik's byte limit
+  repairs delivery.
 - [ ] **Additional codecs from actual demand.** Complete the remaining
   first-release AV1/HEVC acceptance in Android, macOS and Linux,
   using mature encoders and actual platform capabilities, with a compatible
@@ -190,11 +192,13 @@ features and reports awaiting field reproduction remain in Now or Next.
   confirmed. Native UDP preparation uses direct sockets and UDP observations;
   neither a Clash UDP-association failure nor a product proxy-setting change
   has been established. Collect a timestamped failure before choosing a remedy.
-- [ ] **Green edge in local preview.** Trace the reported beta.108 AV1 preview
-  at 1920×1082 through capture, its selected representation and WebView2
-  D3D11 playback. Only the local preview is reported affected. Generated
-  same-size controls have not reproduced the edge; compare decoded top rows
-  with their composed display before changing cropping or encoding.
+- [ ] **Green edge in local preview.** The beta.120 windowed-game screenshot
+  still shows the edge; its codec and adapter are unknown. The earlier beta.108
+  report used 1920×1082 AV1 and WebView2 D3D11 playback, with only local preview
+  reported affected. Generated NVIDIA and AMD controls have not reproduced it.
+  Compare intrinsic video rows with the same frame's composed preview on the
+  affected device, including its actual decoder and adapter, before changing
+  cropping or decoder settings.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate
@@ -208,6 +212,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   Correlate the displayed result with the selected path and actual playback.
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
+  Locate beta.120's reported minutes-long Open request before the temporary-address
+  error. The source probe's five-second timeout does not cover the whole launcher
+  operation; correlate browser, loopback and source-probe timing with the same
+  device's ordinary-browser result. The error alone does not establish expiry.
   Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
   after explicit certificate confirmation, including the Native connection.
   Retest the reported Cloudflare startup exit using the new diagnostic stage

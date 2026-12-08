@@ -1,3 +1,4 @@
+import { debugOperation } from "./debug";
 import { launcherPost } from "./launcher-request";
 export type SiteBookmark = { id: string; name: string; origin: string };
 
@@ -44,8 +45,17 @@ export function siteResponseError(result: { detail?: string; fingerprint?: strin
 }
 
 export async function openLauncherSite(url: string, certificate?: string): Promise<void> {
-  const response = await launcherPost("open", { url, certificate });
-  const result = await response.json();
-  if (!response.ok || typeof result.opened !== "boolean") throw siteResponseError(result);
-  if (!result.opened) location.assign(url);
+  const complete = debugOperation("launcher", "open");
+  let status: number | undefined;
+  try {
+    const response = await launcherPost("open", { url, certificate });
+    status = response.status;
+    const result = await response.json();
+    if (!response.ok || typeof result.opened !== "boolean") throw siteResponseError(result);
+    if (!result.opened) location.assign(url);
+    complete(result.opened ? "window-dispatched" : "browser-navigation-requested", { status });
+  } catch (error) {
+    complete("failed", { status });
+    throw error;
+  }
 }

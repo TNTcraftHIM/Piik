@@ -1072,7 +1072,7 @@ export const zhHant = {
   "client.bookmarks.notPiik": "這個位址沒有傳回 Piik 頻道識別碼。",
   "client.bookmarks.unavailable": "暫時無法驗證頻道。請檢查位址和網路後再試。",
   "client.bookmarks.temporaryAddress": "提供臨時網址的 App 重新啟動後，網址可能變更。請使用固定網址收藏此頻道。",
-  "client.bookmarks.temporaryUnavailable": "無法開啟這個臨時網址。請向發送邀請的朋友索取最新連結。",
+  "client.bookmarks.temporaryUnavailable": "App 暫時無法開啟此網址。請用瀏覽器開啟同一個連結試試。如果還是無法開啟，請聯絡分享者檢查連結。",
   "client.bookmarks.invalidAddress": "請輸入 HTTP 或 HTTPS 網址。",
   "client.connect.siteAddress": "頻道網址",
   "client.connect.continue": "繼續",

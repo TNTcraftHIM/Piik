@@ -1074,7 +1074,7 @@ export const ko = {
   "client.bookmarks.notPiik": "이 주소에서 Piik 채널 식별자를 찾을 수 없습니다.",
   "client.bookmarks.unavailable": "채널을 확인할 수 없습니다. 주소와 연결을 확인한 후 다시 시도하세요.",
   "client.bookmarks.temporaryAddress": "주소를 제공하는 App을 다시 시작하면 임시 주소가 바뀔 수 있어요. 채널을 저장하려면 고정 주소를 사용하세요.",
-  "client.bookmarks.temporaryUnavailable": "이 임시 주소에 연결할 수 없어요. 초대를 보낸 사람에게 최신 링크를 요청하세요.",
+  "client.bookmarks.temporaryUnavailable": "App에서 이 주소를 열 수 없어요. 같은 링크를 브라우저에서 열어 보세요. 그래도 열리지 않으면 링크를 보낸 사람에게 확인을 부탁하세요.",
   "client.bookmarks.invalidAddress": "HTTP 또는 HTTPS 주소를 입력하세요.",
   "client.connect.siteAddress": "채널 주소",
   "client.connect.continue": "계속",

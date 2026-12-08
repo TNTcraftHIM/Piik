@@ -122,6 +122,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const { t, lang } = useCopy();
   const [lastAppPort, setLastAppPort] = useState(channel.appPort);
   if (channel.appPort !== undefined && channel.appPort !== lastAppPort) setLastAppPort(channel.appPort);
+  const diagnosticAppPort = channel.diagnosticAppPort ?? channel.appPort ?? lastAppPort;
   const [pickerRoom, setPickerRoom] = useState<string | null>(null);
   const [invitationRoom, setInvitationRoom] = useState<string | null>(null);
   if (invitationRoom !== null && invitationRoom !== selected) setInvitationRoom(null);
@@ -890,7 +891,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             {appControl}{previewOptions}
             <ChannelRoomMore people={phone && state && !overview && !roomListOpen ? {
                 open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people"),
-              } : undefined} channel={channel} appPort={channel.appPort ?? lastAppPort}
+              } : undefined} channel={channel} appPort={diagnosticAppPort}
               onPersonalSettings={trigger => openPersonalSettings({ section: "interface", trigger })} />
           </div>
         </div>
@@ -997,7 +998,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             </div>;
           })}
         </div>}
-          {!state ? <ChannelSiteEntry channel={channel} restoring={pending.has("domain-backup") || pending.has("room-backup")} failure={failure} diagnosticAppPort={channel.appPort ?? lastAppPort} /> : unlistedRoom
+          {!state ? <ChannelSiteEntry channel={channel} restoring={pending.has("domain-backup") || pending.has("room-backup")} failure={failure} diagnosticAppPort={diagnosticAppPort} /> : unlistedRoom
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
             {quickShare ? <div className="c3-living-tv"><StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
