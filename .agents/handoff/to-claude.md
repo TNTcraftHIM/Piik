@@ -22,8 +22,10 @@ report whose control socket was already authenticated.
 The original worker priority remains. Coalescing an already-authorized raw
 grant and ready AU header improved both outputs in the loaded mixed-provider
 control without delaying raw supply. Realized CPU allocation differed between
-arms, and receiver presentation was not measured. The production patch and
-slow-reader/terminal tests are in local acceptance.
+arms, and receiver presentation was not measured. The production correction
+passed slow-reader ordering, full payload integrity, standalone grant flushing,
+normal/error completion and broken-pipe checks in the rebuilt Native test binary.
+No new scheduler, queue, timer or AU copy was added.
 
 The source-handoff proposal now acknowledges WHIP readiness after driver
 staging and installs the prepared source batch before reconciling outputs.

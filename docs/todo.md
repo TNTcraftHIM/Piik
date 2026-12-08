@@ -61,21 +61,20 @@ features and reports awaiting field reproduction remain in Now or Next.
   retained RTP identity and presented the successor; verify the production
   handoff and incompatible-format rebuild before accepting the experiment.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
-  execution changes for the first public release. Resolve the measured wait
-  between completed encoding and child output dispatch in the mixed Windows
-  software-AV1/hardware-H264 control. Read demand was already admitted; raw
-  grants and AU replies share a serialized writer. Priority reversal reduced
-  queue delay but also AV1 cadence, so preserve raw supply and output backpressure
-  when addressing that coupling.
+  execution changes for the first public release. The paired worker reply
+  correction reduced the measured dispatch wait while preserving raw supply
+  and output backpressure; its loaded control did not measure a Viewer.
   Choose the CPU-return policy from measured service, waiting and delivery,
   accounting for estimator warm-up. Extend Browser CPU-return acceptance to
   additional real workloads and constrained links.
   Field-test the corrected encoded-frame queue under sender backpressure;
   the OBS control and independent slow-reader checks cover recovery frames
   and continued playback on other outputs.
-  Locate the actual per-frame packet span and receiver reassembly boundary
-  before changing large-H264 admission; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
-  do not show that removing only Piik's byte limit repairs delivery.
+  Correlate Browser RTP headers with its buffer-clear event before changing
+  large-H264 admission. The pinned Native payloader's measured frame spans
+  exceed Chrome's default generic buffer; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
+  do not identify the first wire loss or show that removing Piik's byte limit
+  repairs delivery.
 - [ ] **Additional codecs from actual demand.** Complete the remaining
   first-release AV1/HEVC acceptance in Android, macOS and Linux,
   using mature encoders and actual platform capabilities, with a compatible
