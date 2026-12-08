@@ -233,6 +233,7 @@ export const zh = {
   "room.unopened.installationMismatch": "频道认可的是这间房间的另一份存档，当前副本无法托管这间房间。",
   "room.unopened.openOrRestore": "房主可以打开频道认可的那份存档，或恢复一份房间备份。",
   "room.unopened.unreadable": "这台设备无法读取这间房间保存的数据，所以无法在这里打开。",
+  "room.order.needTwo": "至少有两个房间才能调整顺序。",
   "room.order.edit": "调整房间顺序",
   "room.order.done": "完成排序",
   "room.order.scope": "只调整你自己看到的顺序",

@@ -235,6 +235,7 @@ export const en: Record<CopyKey, string> = {
   "room.unopened.installationMismatch": "The channel recognizes a different saved copy of this room, so this copy can’t host it.",
   "room.unopened.openOrRestore": "The room owner can open the copy the channel recognizes or restore a room backup.",
   "room.unopened.unreadable": "This device can’t read this room’s saved data, so the room can’t open here.",
+  "room.order.needTwo": "Add a second room to reorder rooms.",
   "room.order.edit": "Reorder rooms",
   "room.order.done": "Finish reordering",
   "room.order.scope": "Only you see this order",

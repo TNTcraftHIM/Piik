@@ -16,8 +16,9 @@ const interfaceOptions = (t: Copy["t"]) => [
     description: t("channel.interfaceControl.minimalDescription") },
 ] as const;
 
-export function ChannelInterfaceMenu({ value, onChange, narrow, fallbackFocus }: {
+export function ChannelInterfaceMenu({ value, onChange, narrow, fallbackFocus, order }: {
   value: RoomLayout; onChange(value: RoomLayout): void; narrow: boolean;
+  order?: { editing: boolean; disabled: boolean; toggle(): void };
   fallbackFocus(): HTMLElement | null | undefined;
 }) {
   const { t } = useCopy();
@@ -59,7 +60,19 @@ export function ChannelInterfaceMenu({ value, onChange, narrow, fallbackFocus }:
           const target = returnFocus();
           if (target !== original) target?.focus({ preventScroll: true });
         });
-      }} />
+      }}>
+      {order && <>
+        <div role="separator" className="lr-menu-separator" />
+        <button type="button" role="menuitem" tabIndex={-1} className="lr-choice-menu-item"
+          aria-disabled={order.disabled || undefined} aria-label={order.disabled ? t("room.order.edit") : undefined}
+          aria-describedby={order.disabled ? `${id}-order-description` : undefined}
+          onClick={() => { if (!order.disabled) { dismiss(); order.toggle(); } }}>
+          <span><span className="lr-choice-menu-label">{t(order.editing ? "room.order.done" : "room.order.edit")}</span>
+            {order.disabled && <small className="lr-menu-description" id={`${id}-order-description`}>{t("room.order.needTwo")}</small>}
+          </span>
+        </button>
+      </>}
+    </ChoiceMenu>
   </>;
 }
 

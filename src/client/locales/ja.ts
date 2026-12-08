@@ -228,6 +228,7 @@ export const ja = {
   "room.unopened.siteServer": "チャンネルのサーバー",
   "room.unopened.domainOperator": "チャンネルの Piik アプリ",
   "room.unopened.inUse": "別の Piik がこのルームの保存データを使用しています。",
+  "room.order.needTwo": "ルームが2つ以上あると並べ替えられます。",
   "room.order.edit": "ルームを並べ替え",
   "room.order.done": "並べ替えを完了",
   "room.order.scope": "この並び順は自分にだけ表示されます",

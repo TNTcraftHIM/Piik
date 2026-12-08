@@ -228,6 +228,7 @@ export const ko = {
   "room.unopened.siteServer": "채널 서버",
   "room.unopened.domainOperator": "채널의 Piik 앱",
   "room.unopened.inUse": "다른 Piik 인스턴스가 이 방의 저장 데이터를 사용 중이에요.",
+  "room.order.needTwo": "방이 두 개 이상이면 순서를 바꿀 수 있어요.",
   "room.order.edit": "방 순서 변경",
   "room.order.done": "순서 변경 완료",
   "room.order.scope": "이 순서는 나에게만 보여요",

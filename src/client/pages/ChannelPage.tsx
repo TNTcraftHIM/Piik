@@ -702,6 +702,14 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"} hint="hint-room-list"
     title={{ text: t("channel.previewPage.roomList") }} controls="c3-room-list"
     expanded={roomListExpanded} onClick={toggleRoomList} />;
+  const toggleRoomOrdering = () => {
+    if (!orderingRooms && !roomListExpanded) { focusRoomListOnOpen.current = true; toggleRoomList(); }
+    setOrderingRooms(!orderingRooms);
+    setDraggedRoom(null);
+    setOrderAnnouncement("");
+  };
+  const interfaceMenu = <ChannelInterfaceMenu value={layout} onChange={onLayoutChange} narrow={phone} fallbackFocus={roomListTrigger}
+    order={self ? { editing: orderingRooms, disabled: !orderingRooms && !canOrderRooms, toggle: toggleRoomOrdering } : undefined} />;
   const roomHeading = <div className="c3-room-heading">
     {phone && <span className="c3-pane-navigation lr-embedded-actions">{roomListToggle}</span>}
     <div className="c3-room-name">
@@ -715,7 +723,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
       {standingTools}
       {state && overview && (!offerLayout || rooms.length > 0) &&
-        <ChannelInterfaceMenu value={layout} onChange={onLayoutChange} narrow={phone} fallbackFocus={roomListTrigger} />}
+        interfaceMenu}
       {state && !overview && <>
         {!chatInBar && chatToggle}
         <Btn id="c3-people-trigger" icon="users" disabled={roomToolOpen} title={{ text: roomToolOpen ? t("channel.people.users") + " · " + t("channel.roomTool.inWindow") : t("channel.people.users") }} size="compact" quiet textTooltip
@@ -890,10 +898,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           {!phone && !minimal && roomListToggle}
           <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
           {!roomListCompact && <div className="c3-room-list-actions">
-              <ChannelInterfaceMenu value={layout} onChange={onLayoutChange} narrow={phone} fallbackFocus={roomListTrigger} />
-              {self && (canOrderRooms || orderingRooms) && <Btn icon={orderingRooms ? "check" : "grip"} size="dense" quiet textTooltip
-              title={orderingRooms ? "room.order.done" : "room.order.edit"} pressed={orderingRooms}
-              onClick={() => { setOrderingRooms(!orderingRooms); setDraggedRoom(null); setOrderAnnouncement(""); }} />}
+              {interfaceMenu}
               {canCreateRoom && <Btn icon="plus" size="dense" quiet hint="hint-create-room"
               title={{ text: t("channel.previewPage.createRoom") }}
               expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom({ after: "invite" })} />}
@@ -901,7 +906,12 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         </SidebarHeading>
         <div className="c3-sidebar-browse">
         <div className="c3-room-navigation">
-          {!roomListCompact && orderingRooms && <p className="c3-room-order-help">{t("room.order.scope")}<span id="c3-room-order-help" className="visually-hidden">{t("room.order.help")}</span></p>}
+          {!roomListCompact && orderingRooms && <div className="c3-room-order-help">
+            <p>{t("room.order.scope")}<span id="c3-room-order-help" className="visually-hidden">{t("room.order.help")}</span></p>
+            {/* The mode's exit stays where the mode is explained; the list heading keeps focus once the row leaves. */}
+            <Btn icon="check" size="dense" quiet cap="room.order.done" title="room.order.done"
+              onClick={() => { toggleRoomOrdering(); focusRoomListHeading(); }} />
+          </div>}
           <span className="visually-hidden" role="status">{orderAnnouncement}</span>
           <nav className="c3-rooms" aria-label={t("channel.previewPage.rooms")}>
             {rooms.map((value, index) => <ChannelRoomListItem key={`room-${value.id}`} channel={channel} room={value}

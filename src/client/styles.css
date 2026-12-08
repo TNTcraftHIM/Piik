@@ -236,6 +236,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 .lr-choice-menu-item[aria-checked="false"] .lr-choice-menu-check { visibility: hidden; }
 .lr-language-menu .lr-choice-menu-item { grid-template-columns: 34px minmax(0, 1fr) 16px; }
 .lr-menu-description { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
+/* A separator divides a menu's groups, so the rows take their own heights around it. */
+.lr-menu:has(> [role="separator"]) { grid-auto-rows: auto; }
+.lr-menu-separator { height: 1px; margin-inline: 10px; background: var(--line); }
 .lr-menu.c3-room-more { grid-auto-rows: auto; }
 .c3-room-more [role="menu"] { display: grid; grid-auto-rows: 1fr; gap: 4px; }
 .c3-room-more .lr-choice-menu-item { grid-template-columns: 16px 1fr auto; text-decoration: none; }

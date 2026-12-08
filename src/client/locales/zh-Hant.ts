@@ -228,6 +228,7 @@ export const zhHant = {
   "room.unopened.siteServer": "頻道伺服器",
   "room.unopened.domainOperator": "頻道 Piik App",
   "room.unopened.inUse": "另一個 Piik 執行個體正在使用這間房間儲存的資料。",
+  "room.order.needTwo": "至少要有兩個房間才能調整順序。",
   "room.order.edit": "調整房間順序",
   "room.order.done": "完成排序",
   "room.order.scope": "只調整你自己看到的順序",

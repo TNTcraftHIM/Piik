@@ -4,13 +4,13 @@ import { Glyph } from "../../ui/icons";
 
 type Choice<T> = { value: T; label: string; description?: string; lang?: string; leading?: ReactNode };
 
-export function ChoiceMenu<T extends string>({ ref, id, className, label, value, options, onChoose, onTab, onBlur, onToggle }: {
+export function ChoiceMenu<T extends string>({ ref, id, className, label, value, options, onChoose, onTab, onBlur, onToggle, children }: {
   label: string;
   value: T;
   options: readonly Choice<T>[];
   onChoose(value: T): void;
   onTab(): void;
-} & Pick<ComponentPropsWithRef<"div">, "ref" | "id" | "className" | "onBlur" | "onToggle">) {
+} & Pick<ComponentPropsWithRef<"div">, "children" | "ref" | "id" | "className" | "onBlur" | "onToggle">) {
 
   return <div ref={ref} id={id} className={`lr-menu ${className ?? ""}`} popover="auto" role="menu" aria-label={label}
     onBlur={onBlur} onKeyDown={event => {
@@ -36,5 +36,6 @@ export function ChoiceMenu<T extends string>({ ref, id, className, label, value,
       </span>
       <Glyph name="check" size={16} className="lr-choice-menu-check" />
     </button>)}
+    {children}
   </div>;
 }

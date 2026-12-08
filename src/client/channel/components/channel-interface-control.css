@@ -1,4 +1,5 @@
 .c3-interface-menu { width: min(360px, calc(100vw - 16px)); }
+.c3-interface-menu [aria-disabled="true"] { color: var(--muted); cursor: default; }
 .c3-interface-suggestion { display: grid; gap: 12px; width: 100%; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
 .c3-interface-suggestion h3 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-interface-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 12px; }
