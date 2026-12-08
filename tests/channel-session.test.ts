@@ -4909,7 +4909,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     const native = session.startNativeScreen("first", fixtureScreen, { target, audio: true, showCaptureBorder: false });
     const nativePrepare = await appCommand("prepare_capture");
     expect(nativePrepare).toMatchObject({ publicationId: publication.id, roomId: "first", target, audio: true, encodingExecution: "auto" });
-    expect(app.sent.at(-1)?.codecMode).toBe("vp8");
+    expect(app.sent.at(-1)?.codecMode).toBe("auto");
     if (outcome === "mute-during-native-prepare" || outcome === "mute-rejected-during-native-prepare") {
       const muting = session.setSourceAudio(publication.id, { muted: true });
       const mutedResult = outcome === "mute-rejected-during-native-prepare" ? expect(muting).rejects.toThrow("audio_unavailable") : muting;
@@ -4927,7 +4927,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
         return;
       }
     }
-    app.receive({ id: nativePrepare.id, result: { captureId: firstCaptureId, sessionId: nativeSessionId, codec: "vp8" } });
+    app.receive({ id: nativePrepare.id, result: { captureId: firstCaptureId, sessionId: nativeSessionId, codec: "h264" } });
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("transfer_source"));
     expect(socket.sent.at(-1)).toMatchObject({ publicationId: publication.id, toSessionId: nativeSessionId });
     expect(old.stop).not.toHaveBeenCalled();
@@ -4951,6 +4951,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("subscribe"));
     state = { ...state, subscriptions: [publication.id] };
     socket.receive({ type: "state", state }); coreReply(); await native;
+    expect(session.screenCodec(publication.id)).toMatchObject({ mode: "auto", primary: "h264" });
     expect(old.stop).toHaveBeenCalledOnce();
     expect(session.getSnapshot().ownedScreens).toEqual(new Set([publication.id]));
     if (muteTransition) { expect(session.sourceAudio(publication.id)?.muted).toBe(true); return; }
@@ -5018,7 +5019,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     const nativeAgain = session.startNativeScreen("first", fixtureScreen, { target: replacementTarget, audio: inheritsMute, showCaptureBorder: false });
     expect(await appCommand("prepare_capture")).toMatchObject({ publicationId: publication.id });
     expect(session.sourceAudio(publication.id)?.canMute).toBe(true);
-    expect(app.sent.at(-1)?.codecMode).toBe("vp8");
+    expect(app.sent.at(-1)?.codecMode).toBe("auto");
     appReply({ captureId: secondCaptureId, sessionId: nativeSessionId, codec: "vp8" });
     const replacementCommit = await appCommand("commit_prepared_capture");
     expect(replacementCommit).toMatchObject({ publicationId: publication.id, captureId: secondCaptureId });
@@ -5032,6 +5033,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
       expect(session.getSnapshot().error).toBeNull();
     }
     app.receive({ id: replacementCommit.id, result: null }); await nativeAgain;
+    expect(session.screenCodec(publication.id)).toMatchObject({ mode: "auto", primary: "vp8" });
     if (outcome === "live") {
       expect(session.getSnapshot().remoteControls.has(publication.id)).toBe(false);
       await expect(session.inputSimultaneous(publication.id, true)).rejects.toThrow("input_unavailable");
@@ -5841,7 +5843,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     session.setEncodingExecution("auto"); // A changed draft applies only to the next share.
     expect(session.screenEncodingExecution(publicationId)).toBe("software");
     expect(session.screenCodec(publicationId)?.primary).toBe("h264");
-    // A selected source keeps its codec when the preview would now prefer VP8.
+    // A changed preview capability does not override the selected encoding mode.
     vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [{ mimeType: "video/VP8", clockRate: 90000 }] }) });
     const changes = [
       { audio: false },
@@ -5859,7 +5861,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
       await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
       expect(app.sent.at(-1)).toMatchObject({ publicationId, audio, target, showCaptureBorder: true,
         audioSettings: { bitrate: 96_000, gain: .7 } });
-      expect(app.sent.at(-1)?.codecMode).toBe("h264");
+      expect(app.sent.at(-1)?.codecMode).toBe("auto");
       expect(app.sent.at(-1)?.encodingExecution).toBe("software");
       if (audio && renderEndpointId) expect(app.sent.at(-1)?.renderEndpointId).toBe(endpoint);
       else expect(app.sent.at(-1)).not.toHaveProperty("renderEndpointId");
@@ -20256,6 +20258,7 @@ test("two blocked file requests leave the pair's control and screen input writab
     const first = media.sendData("z", "chunk", Uint8Array.of(1), ["first-file"]);
     const second = media.sendData("z", "chunk", Uint8Array.of(2), ["second-file"]);
     await media.sendData("z", "control", "room");
+    input.bufferedAmount = 12_000;
     expect(media.sendInput("z", "screen-input")).toBe(true);
     expect(input.send).toHaveBeenCalledWith("screen-input");
     expect(control.send).toHaveBeenCalledWith("room");

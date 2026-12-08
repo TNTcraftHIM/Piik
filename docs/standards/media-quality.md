@@ -323,7 +323,17 @@ The Browser chooses the concrete encoder implementation. A reported H.264 codec
 does not by itself prove hardware acceleration, and Web content cannot select a
 specific MFT, NVENC, AMF, or QSV implementation.
 
-Native capture uses the same VP8/Auto/H264 controls. Windows H264 supports
+The accepted Native selector design separates format
+(`Auto | H264 | VP8 | AV1 | HEVC`) from execution (`Auto | Hardware | Software`),
+both defaulting to Auto. The execution labels are simply 自动、硬件、软件 in
+Chinese. Hardware may fall back to software for the selected format; Software
+selects only software. Actual format and implementation are runtime results,
+shown separately from the preference without interrupting a working share.
+Auto starts with a compatible picture and may adapt each output to its sender
+and receiver capabilities. Successful presentation alone does not establish
+low decoding cost. The remaining control and platform work is in [TODO](../todo.md#now).
+
+Current Native capture exposes VP8/Auto/H264. Windows H264 supports
 automatic or explicit software execution; VP8 uses the bundled libvpx encoder
 and software AV1 uses libaom. macOS also uses libaom for software AV1; Linux
 uses the installed AOM `av1enc` plugin. These codec paths do not establish
@@ -345,6 +355,13 @@ until that receiver decodes and presents the candidate. Manual codec changes
 use the MID's retained negotiated formats; a new representation cannot borrow
 an old candidate's proof. Software execution and manual H264/VP8 keep their
 chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#codec-interoperability-boundary)
+
+On Windows, Auto format with Software execution can return a presented AV1
+output to its negotiated H264 floor after sustained encoder-reported CPU
+limitation, using the Browser policy's observation interval. The selected
+reader switches on a fresh independent frame; other outputs and audio keep
+their own delivery. Source, settings, encoder or connection changes invalidate
+the old observation. This does not change the default hardware policy.
 
 Native Auto can also nominate platform-provided HEVC for a compatible ordinary peer.
 The negotiated Main-tier level limits what that peer can receive. Capture and

@@ -741,7 +741,7 @@ export class Stage {
     share.native = native;
     this.applyScreenSelection(share, selection);
     share.paused = undefined;
-    share.codec ??= share.codecMode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
+    share.codec = share.codecMode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
     if (share.browser) this.detachBrowser(share.id, share.browser);
   }
 

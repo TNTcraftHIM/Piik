@@ -162,7 +162,7 @@ impl Inputs {
             .map(|(key, _)| *key)
             .collect();
         for key in stale {
-            self.retire(key);
+            self.retire(key, "route_retired");
         }
         let state = self.snapshot.borrow();
         self.sources.retain(|publication, source| {
@@ -216,15 +216,15 @@ impl Inputs {
                     messages.push(message);
                 }
             }
-            self.retire(key);
+            self.retire(key, "pair_or_input_lane_lost");
         }
         messages
     }
 
-    fn retire(&mut self, key: (Uuid, Uuid)) {
+    fn retire(&mut self, key: (Uuid, Uuid), reason: &'static str) {
         if let Some(binding) = self.bindings.remove(&key) {
             if let Some(source) = self.sources.get(&binding.publication_id) {
-                let _ = source.release(binding.controller_session_id, binding.route_id);
+                let _ = source.release(binding.controller_session_id, binding.route_id, reason);
             }
         }
     }
@@ -272,18 +272,18 @@ impl Inputs {
             .get(&key)
             .is_some_and(|old| old != &route.binding)
         {
-            self.retire(key);
+            self.retire(key, "binding_replaced");
         }
         self.bindings.insert(key, route.binding.clone());
         if let Some(next) = route.next_hop {
             let message = self.outgoing(next, &route.binding, &frame);
             if frame.closed == Some(true) {
-                self.retire(key);
+                self.retire(key, "remote_close");
             }
             return message;
         }
         if frame.closed == Some(true) {
-            self.retire(key);
+            self.retire(key, "remote_close");
             return None;
         }
         let source = self.sources.get(&frame.publication_id)?;

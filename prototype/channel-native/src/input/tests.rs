@@ -1428,7 +1428,7 @@ fn carrier_release_preserves_replay_counter_and_allows_fresh_consent() {
         &s,
         json!({"type":"key","code":"KeyA","down":true,"grant":grant}),
     );
-    s.release(c.id, c.flow).unwrap();
+    s.release(c.id, c.flow, "remote_close").unwrap();
     assert!(view.borrow().requests.is_empty());
     assert_eq!(r.lock().unwrap().events.len(), 2);
     s.receive(c.id, c.flow, &request).unwrap();

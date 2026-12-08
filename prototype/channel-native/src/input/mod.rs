@@ -659,7 +659,7 @@ impl Source {
 
     /// Carrier loss ends consent, while the domain-owned registration and its
     /// replay counter survive until the selected flow/secret is actually retired.
-    pub fn release(&self, controller: Uuid, flow: Uuid) -> Result<()> {
+    pub fn release(&self, controller: Uuid, flow: Uuid, reason: &'static str) -> Result<()> {
         self.run(|e, source| {
             if source
                 .controllers
@@ -667,7 +667,7 @@ impl Source {
                 .is_some_and(|c| c.flow == flow)
             {
                 let mut c = source.controllers.remove(&controller).unwrap();
-                log::info!(target: "piik.input", "Input carrier closed publication={} video={} flow={flow} controller={controller}", source.publication, source.video);
+                log::info!(target: "piik.input", "Input binding retired reason={reason} publication={} video={} flow={flow} controller={controller}", source.publication, source.video);
                 e.release(source, &mut c);
                 source.controllers.insert(controller, c);
             }
