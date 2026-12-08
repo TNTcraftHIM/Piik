@@ -1557,7 +1557,7 @@ export const ko = {
   "host.capture.cancelPreparation": "준비 취소",
   "host.capture.cancelPreparationHint": "이번 준비를 취소해도 현재 공유는 계속돼요.",
   "theme.dark.short": "다크",
-  "theme.light.short": "가볍게",
+  "theme.light.short": "라이트",
   "theme.system.short": "시스템",
 
 
