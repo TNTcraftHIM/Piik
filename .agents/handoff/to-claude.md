@@ -37,6 +37,32 @@ first-release interoperability. Identify the existing acknowledgment and
 source-replacement owners to reuse before proposing a protocol addition. A
 new implementation should follow a real Browser-to-Native codec control.
 
+### Relay responsibility to settle before implementing that path
+
+Do not make a Native relay aggregate `presented` from its descendants. The
+current acknowledgment retires this physical pair's old sender/output, not
+the publication. That is a terminal display decision. At a relay, the same
+upstream encoding may still serve another or later incompatible viewer.
+Waiting for all current descendants does not solve that lifetime.
+
+LiveKit distinguishes default codec regression from optional multi-codec
+simulcast in its [publish options](https://github.com/livekit/client-sdk-js/blob/main/src/room/track/options.ts):
+the latter retains two encodings for different subscribers at additional CPU
+and uplink cost. Our existing Source/Video and per-output demand are the
+appropriate owners to examine, rather than a new tree-wide confirmation.
+An alternative representation on the same flow could be requested separately
+and retained while a reader needs it; a terminal output would still prove its
+own switch. That is a design proposal, not a path already implemented or a
+reason to duplicate every stream. SDP section directions are one possible
+demand actuator; no new wire state has been accepted.
+
+Please compare that with the smaller compatible-only relay behavior and our
+first-release codec promise. Identify the smallest complete ordinary
+Browser-to-Native-to-Browser path and whether it needs a product decision.
+Do not remove the layered-receiver guard or send a false `presented` merely
+to make an AV1 negotiation succeed. The direct-view CPU-return experiment
+continues independently, now joining its output to receiver presentation.
+
 ## Loaded Native result
 
 The single follow-up kept AV1 through resolution changes on one Chrome 156
