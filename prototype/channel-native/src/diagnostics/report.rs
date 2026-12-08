@@ -48,7 +48,7 @@ static SECRETS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| [
     (r"piik-(?:client-v\d+|channel-rooms)\.[A-Za-z0-9_-]+", "[redacted App capability]"),
     (r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "[redacted token]"),
     (r#"(?i)\b(?:[a-z0-9_-]*token|[a-z0-9_-]*grant|password|passwd|secret|authorization|cookie|ice-pwd|ice-ufrag|credential)["']?\s*[=:]\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)"#, "[redacted credential]"),
-    (r#"(?i)\b(?:blob|data|file):[^\s<>"')]+"#, "[redacted resource]"),
+    (r#"(?i)\b(?:(?:blob|data|file):|content://)[^\s<>"')]+"#, "[redacted resource]"),
 ].into_iter().map(|(pattern, replacement)| (Regex::new(pattern).unwrap(), replacement)).collect());
 fn endpoint_url(text: &str, include_address: bool) -> String {
     let prepared = text.split_once(':').map(|(scheme, rest)| if rest.starts_with("//") { text.to_owned() } else { format!("{scheme}://{rest}") }).unwrap_or_else(|| text.to_owned());
@@ -138,7 +138,8 @@ mod tests {
     use serde_json::json;
     #[test]
     fn technical_context_survives_both_modes_while_addresses_are_optional() {
-        let report = json!({"events":[{"message":"remote sdp: media direction invalid; java.lang.IllegalStateException c2.android.avc.encoder version 157.0.0.0 errno=-19"}],
+        let report = json!({"events":[{"message":"remote sdp: media direction invalid; java.lang.IllegalStateException c2.android.avc.encoder version 157.0.0.0 errno=-19"},
+                {"message":"Save diagnostic report: java.io.IOException: open content://media/external_private/downloads/314159\nCaused by: android.os.ParcelableException: content: provider exhausted (ENOSPC)\n\tat tv.piik.android.NativeRuntime.saveDiagnosticDownload(NativeRuntime.java:60)"}],
             "state":{"sdpType":"offer", "sdpLineNumber":2, "grantCount":1, "hasPassword":true,
                 "deviceId":"origin-scoped-device", "groupId":"origin-scoped-group", "address":"2001:db8::1", "port":3478,
                 "url":"turn:alice:seed-password@relay.example:3478?transport=udp", "accessToken":"seed-token",
@@ -148,6 +149,7 @@ mod tests {
             let text = value.to_string();
             for kept in ["java.lang.IllegalStateException", "c2.android.avc.encoder", "157.0.0.0", "errno=-19", "media direction invalid", "sdpLineNumber", "grantCount", "hasPassword", "origin-scoped-device", "origin-scoped-group", "bytes", "status"] { assert!(text.contains(kept), "lost {kept}"); }
             for secret in ["alice", "seed-password", "seed-token", "seed-serial", "seed-content"] { assert!(!text.contains(secret), "retained {secret}"); }
+            assert_eq!(value["events"][1]["message"], "Save diagnostic report: java.io.IOException: open [redacted resource]\nCaused by: android.os.ParcelableException: content: provider exhausted (ENOSPC)\n\tat tv.piik.android.NativeRuntime.saveDiagnosticDownload(NativeRuntime.java:60)");
             assert_eq!(value["state"]["url"], if detailed { "turn://relay.example:3478?transport=udp" } else { "turn:?transport=udp" });
             assert_eq!(text.contains("relay.example:3478"), detailed);
             assert_eq!(text.contains("2001:db8::1"), detailed);
