@@ -10,19 +10,21 @@ import type { ChannelController } from "../types";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import { voiceShortcutLabel, type VoiceShortcutBinding } from "../voice-shortcut-binding";
 import { ChannelVoiceShortcutSettings } from "./ChannelVoiceShortcutSettings";
-import type { SettingsAction } from "../../ui/use-settings-action";
+import { useSettingsAction } from "../../ui/use-settings-action";
+import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import "./channel-voice-settings.css";
 
 type VoiceSettingsProps = {
   channel: ChannelController; available: boolean; shortcuts: ReturnType<typeof useVoiceShortcuts>;
 };
 
-export function ChannelVoiceSettingsForm({ channel, available, shortcuts, run, active = true }: VoiceSettingsProps & { run: SettingsAction; active?: boolean }) {
+export function ChannelVoiceSettingsForm({ channel, available, shortcuts, active = true }: VoiceSettingsProps & { active?: boolean }) {
   const { t } = useCopy();
   const id = useId();
   const busy = channel.voiceBusy();
   const enabled = channel.state?.publications.some(publication => publication.kind === "voice" && publication.sessionId === channel.sessionId) ?? false;
   const supportsEnhanced = supportsStrongerSuppression();
+  const { error, run } = useSettingsAction(true, channel.configureVoiceInput);
   const configure = (settings: Parameters<ChannelController["configureVoiceInput"]>[0]) => {
     void run(() => channel.configureVoiceInput(settings, false));
   };
@@ -41,6 +43,7 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, run, a
         disabled={!available || busy || !channel.voiceInput.strongerSuppression && (!channel.voiceInput.voiceProcessing || !supportsEnhanced)}
         label={t("voice.noise.enhanced")} hint="hint-voice-microphone-processing" note={t("voice.noise.enhancedHint")} />
       {!supportsEnhanced && <p role="status">{t("voice.noise.unsupported")}</p>}
+      <ChannelSettingsError error={error} />
     </section>
     <ChannelVoiceShortcutSettings pushToTalk={channel.voiceTransmission.mode === "push"} {...shortcuts} />
   </>;
