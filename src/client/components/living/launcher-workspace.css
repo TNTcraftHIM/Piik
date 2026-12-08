@@ -1,27 +1,19 @@
 .lr-launcher-page { min-height: 100dvh; }
 .lr-launcher-page > .lr-top { flex: none; width: min(1060px, calc(100% - 32px)); margin-inline: auto; }
-.lr-launcher-page .lr-top-app-identity { display: none; }
 .lr-launcher-page > main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.lr-launcher-shell { --launcher-sidebar: 248px; position: relative; flex: 1 0 auto; align-self: center; width: min(1060px, calc(100% - 32px)); margin: 12px auto 20px; grid-template-columns: var(--launcher-sidebar) minmax(0, 1fr); background: var(--paper); }
-.lr-launcher-shell[data-sidebar-collapsed] { grid-template-columns: var(--workspace-rail) minmax(0, 1fr); }
-.lr-launcher-shell[data-sidebar-drawer] { grid-template-columns: var(--workspace-rail) minmax(0, 1fr); }
-.lr-launcher-shell[data-sidebar-drawer]:not([data-sidebar-collapsed]) .lr-launcher-sidebar { position: absolute; grid-area: auto; inset-block: 0; inset-inline-start: 0; width: min(var(--launcher-sidebar), 100%); z-index: 1; box-shadow: var(--panel-shadow); }
-.lr-launcher-sidebar { grid-area: 1 / 1; display: flex; flex-direction: column; padding-block-end: 12px; }
-.lr-launcher-identity { display: flex; align-items: center; min-height: 48px; padding-inline: calc((var(--workspace-rail) - 30px) / 2) 8px; border-block-end: 1px solid var(--line); }
-.lr-launcher-brand { flex: none; align-items: center; gap: 8px; }
-.lr-launcher-brand > .lr-brand-mark { translate: none; }
-.lr-launcher-brand strong { font-size: var(--type-label-size); line-height: var(--type-label-line); }
-.lr-launcher-brand small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); letter-spacing: 0; margin-left: 7px; color: var(--muted); }
-.lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-brand strong { display: none; }
+.lr-launcher-shell { --launcher-sidebar: 248px; --workspace-sidebar-edge: var(--launcher-sidebar); position: relative; flex: 1 0 auto; align-self: center; width: min(1060px, calc(100% - 32px)); margin: 12px auto 20px; grid-template-columns: var(--workspace-sidebar-edge) minmax(0, 1fr); background: var(--paper); }
+.lr-launcher-shell[data-sidebar-collapsed] { --workspace-sidebar-edge: var(--workspace-rail); }
+.lr-launcher-shell[data-sidebar-drawer] { --workspace-drawer-rest: var(--workspace-rail); grid-template-columns: var(--workspace-rail) minmax(0, 1fr); }
+/* Keep the rail controls anchored while the drawer slides over the main column. */
+.lr-launcher-shell[data-sidebar-drawer] .lr-launcher-sidebar { position: absolute; grid-area: auto; inset-block: 0; inset-inline-start: 0; width: min(var(--launcher-sidebar), 100%); padding-inline-start: max(0px, min(var(--launcher-sidebar), 100%) - var(--workspace-sidebar-edge)); z-index: 1; }
+.lr-launcher-shell[data-sidebar-drawer]:not([data-sidebar-collapsed]) .lr-launcher-sidebar { box-shadow: var(--panel-shadow); }
+.lr-launcher-sidebar { grid-area: 1 / 1; overflow-x: clip; display: flex; flex-direction: column; padding-block-end: 12px; }
+.lr-launcher-identity { display: flex; align-items: center; gap: 8px; min-height: 48px; border-block-end: 1px solid var(--line); }
+.lr-launcher-identity strong { font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.lr-launcher-identity small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); margin-inline-start: 7px; color: var(--muted); }
 .lr-launcher-saved-heading { flex: none; margin-block-end: 4px; }
-.lr-launcher-sites { display: grid; min-height: 0; margin-inline: 8px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
+.lr-launcher-sites { display: grid; min-height: 0; margin-inline: 2px; padding: 6px; scroll-padding: 6px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
 .lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-sites { scrollbar-width: none; }
-.lr-launcher-local { display: flex; flex: none; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 16px 6px 0; margin: auto 12px 0; }
-.lr-launcher-local strong, .lr-launcher-local small { display: block; }
-.lr-launcher-local strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.lr-launcher-local small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); margin-top: 5px; }
-.lr-launcher-local-icon { color: var(--muted); }
-.lr-launcher-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--live); margin-left: auto; }
 .lr-launcher-main { grid-area: 1 / 2; display: flex; flex-direction: column; padding: clamp(16px, 4vh, 32px) clamp(24px, 4vw, 44px) 16px; min-width: 0; }
 .lr-launcher-main > * { flex: none; }
 .lr-launcher-welcome { position: relative; padding: 0 0 clamp(8px, 2vh, 18px); }
@@ -38,15 +30,15 @@
 .lr-launcher-join p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 12px 0 0; color: var(--muted); }
 .lr-launcher-join p[role=alert] { color: var(--danger-ink); }
 .lr-launcher-host { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-block: 12px 18px; }
-.lr-launcher-host > div:nth-child(2) { flex: 1 0 min(100%, 12rem); }
-.lr-launcher-host-icon { color: var(--muted); }
-.lr-launcher-host h2 { margin-bottom: 8px; }
-.lr-launcher-host p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 0; color: var(--muted); }
-.lr-launcher-host .lr-btn { flex-shrink: 0; margin-inline-start: auto; }
+.lr-launcher-host > .lr-launcher-host-summary { flex: 1 0 min(100%, 12rem); }
+.lr-launcher-host h2 > svg { color: var(--live-ink); }
+.lr-launcher-host h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.lr-launcher-host-summary > p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 0; color: var(--muted); }
+.lr-launcher-host > .lr-btn { flex-shrink: 0; margin-inline-start: auto; }
 /* Changing the settings and starting go together: they wrap as one group, never one alone on a line. */
 .lr-launcher-host-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-inline-start: auto; }
 .lr-launcher-host-actions > .lr-btn { margin-inline-start: 0; }
-.lr-launcher-results { display: block; padding-top: 12px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
+.lr-launcher-results { flex: 0 0 100%; min-width: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .lr-launcher-results:empty { display: none; }
 .lr-launcher-public-address a { overflow-wrap: anywhere; color: var(--action-text); text-underline-offset: 3px; }
 /* A temporary address: what it is, what asking it found, and what can be done, each on its own line. */
@@ -60,8 +52,6 @@
 .lr-launcher-address-actions > p { flex-basis: 100%; }
 .lr-launcher-address-confirm { display: grid; justify-items: start; gap: 8px; }
 .lr-launcher-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin-top: auto; padding-top: 12px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.lr-launcher-footer .lr-client-version { margin: 0; }
-.lr-launcher-footer small { margin-left: 6px; }
 .lr-launcher-empty { margin: 0; padding: 12px 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-launcher-empty p { margin: 0 0 8px; }
 @media (max-width: 850px) {
@@ -78,10 +68,9 @@
   .lr-launcher-welcome-mark svg { width: 48px; height: 48px; }
   .lr-launcher-host { padding-block: 8px 12px; gap: 10px; }
   .lr-launcher-join { padding-top: 12px; }
-  .lr-launcher-host-icon { display: none; }
   .lr-launcher-footer { padding-top: 8px; }
   /* The action keeps one place in every state of the site: under its text, at the end. */
-  .lr-launcher-host > div:nth-child(2) { flex-basis: 100%; }
+  .lr-launcher-host > .lr-launcher-host-summary { flex-basis: 100%; }
 }
 
 .lr-launcher-join form > label { flex: 1 0 min(100%, 14rem); }

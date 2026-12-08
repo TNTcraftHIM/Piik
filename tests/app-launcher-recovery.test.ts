@@ -69,6 +69,55 @@ it("recovers a failed state read when the user returns after the App reconnects"
   } finally { await page.close(); }
 });
 
+it.each([
+  { committed: false, startup: false },
+  { committed: true, startup: false },
+  { committed: true, startup: true },
+])("reads the App after cancelling approval ($committed committed, $startup open on startup)", async ({ committed, startup }) => {
+  const origin = "https://weekend.example";
+  const postMessage = vi.fn(), close = vi.fn();
+  let approved = false;
+  const fetcher = vi.fn<typeof fetch>(async (url, request) => {
+    if (url === "/api/client-launcher") return Response.json({ ...saved, sites: approved ? [origin] : [] });
+    if (url === "/api/client-launcher/site") {
+      approved = committed;
+      return new Promise((_, reject) => {
+        request!.signal!.addEventListener("abort", () => reject(request!.signal!.reason), { once: true });
+      });
+    }
+    throw new Error("Unexpected request: " + url);
+  });
+  const page = mount(fetcher, "?site=" + encodeURIComponent(origin));
+  Object.assign(window, { opener: { postMessage }, close });
+  try {
+    await page.render();
+    if (startup) {
+      const checkbox = page.container.getElementsByTagName("input")[0]!;
+      Object.assign(checkbox, { type: "checkbox", checked: true });
+      await act(() => page.dispatch("click", checkbox));
+    }
+    await act(() => page.dispatch("click", page.button("client.connect.approve")));
+    expect(page.button("client.connect.approve").hasAttribute("disabled")).toBe(true);
+    const cancel = page.button("common.cancel");
+    expect(cancel.hasAttribute("disabled")).toBe(false);
+    expect(postMessage).not.toHaveBeenCalled();
+    await act(() => page.dispatch("click", cancel));
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      "/api/client-launcher", "/api/client-launcher/site", "/api/client-launcher",
+    ]);
+    expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+    expect(close).not.toHaveBeenCalled();
+    expect(page.container.textContent).toContain(copy(committed ? "client.connect.approved" : "client.connect.approveTitle"));
+    if (!committed) expect(page.button("client.connect.approve").hasAttribute("disabled")).toBe(false);
+    if (startup) {
+      expect(page.container.textContent).toContain(copy("client.connect.startupSaveFailed"));
+      expect(postMessage).not.toHaveBeenCalled();
+      await act(() => page.dispatch("click", page.button("client.connect.continue")));
+    }
+    if (committed) expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: "piik-app-approved", site: origin }, origin);
+  } finally { await page.close(); }
+});
+
 it("leaves a failed App entry available for manual retry", async () => {
   const fresh = target + "&launch=fresh";
   const fetcher = vi.fn<typeof fetch>(async url => {
@@ -260,5 +309,39 @@ it("keeps public startup available when LAN discovery returns no addresses", asy
       expect(page.button("client.launch.go").hasAttribute("disabled")).toBe(mode === "local");
       expect(page.container.textContent?.includes(copy("client.launch.lanUnavailable"))).toBe(mode === "local");
     }
+  } finally { await page.close(); }
+});
+
+it("opens the bookmark editor directly from the empty launcher sidebar", async () => {
+  const page = mount(async url => Response.json(url === "/api/client-launcher/bookmarks" ? { bookmarks: [] } : saved));
+  try {
+    await page.render();
+    Object.assign(document, { body: page.container, dispatchEvent() {} });
+    const add = page.button("client.bookmarks.add");
+    expect(add).toBeDefined();
+    await act(() => page.dispatch("click", add));
+    expect(page.button("client.bookmarks.save")).toBeDefined();
+  } finally { await page.close(); }
+});
+
+it("returns from the saved-sites drawer to the start of the launcher and focuses its heading", async () => {
+  const page = mount(async url => Response.json(url === "/api/client-launcher/bookmarks" ? { bookmarks: [] } : saved));
+  Object.assign(window, { innerWidth: 390 });
+  try {
+    await page.render();
+    const toggle = page.button("client.sites.title");
+    await act(() => page.dispatch("click", toggle));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const main = Array.from(page.container.getElementsByTagName("div")).find(el => el.getAttribute("class") === "lr-launcher-main")!;
+    const heading = page.container.getElementsByTagName("h1")[0]!;
+    const scrollIntoView = vi.fn(), focus = vi.fn(() => expect(main.hasAttribute("inert")).toBe(false));
+    Object.assign(main, { scrollIntoView });
+    Object.assign(heading, { focus });
+    const home = page.button("brand.home");
+    expect(home).toBeDefined();
+    await act(() => page.dispatch("click", home));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   } finally { await page.close(); }
 });

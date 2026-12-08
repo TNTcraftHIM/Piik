@@ -253,6 +253,23 @@ export function RowGroup({ children }: { children: ReactNode }) {
   return <div className="lr-row-group">{children}</div>;
 }
 
+export function Notice({ tone, bar, icon, role = "status", onDismiss, children }: {
+  tone: ComicTone;
+  bar?: boolean;
+  icon?: GlyphName;
+  role?: "alert" | "status" | "group";
+  onDismiss?: () => void;
+  children: ReactNode;
+}) {
+  const Container = bar ? "div" : "span";
+  return <Container className={`lr-notice is-${tone}${bar ? " is-bar" : ""}${onDismiss ? " is-dismissible" : ""}`} role={role}>
+    {icon && <Glyph name={icon} size={16} />}
+    {children}
+    {onDismiss && <span className="lr-notice-dismiss"><Btn icon="x" size="dense" quiet
+      title="notice.dismiss" hint="hint-close" onClick={onDismiss} /></span>}
+  </Container>;
+}
+
 export function Pill({
   icon,
   tone,
@@ -281,12 +298,9 @@ export function Pill({
     </button>
   );
   return (
-    <span className={`lr-notice is-${resolvedTone === "live" ? "good" : resolvedTone}${onDismiss ? " is-dismissible" : ""}`} role={alert ? "alert" : "status"}>
-      <Tooltip toggleOnClick kind={comic} tone={resolvedTone} motion={motion}
-        text={label}>{body}</Tooltip>
-      {onDismiss && <span className="lr-notice-dismiss"><Btn icon="x" size="dense" quiet
-        title="notice.dismiss" hint="hint-close" onClick={onDismiss} /></span>}
-    </span>
+    <Notice tone={resolvedTone} role={alert ? "alert" : "status"} onDismiss={onDismiss}>
+      <Tooltip toggleOnClick kind={comic} tone={resolvedTone} motion={motion} text={label}>{body}</Tooltip>
+    </Notice>
   );
 }
 

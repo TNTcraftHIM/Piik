@@ -38,20 +38,11 @@ export function mergeVisibleRoomOrder(saved: readonly string[], visible: readonl
   return [...merged, ...visible.slice(index)];
 }
 
-export function roomAvailabilityGroups(rooms: readonly ChannelRoom[]) {
-  return [
-    { available: true, rooms: rooms.filter(room => room.available) },
-    { available: false, rooms: rooms.filter(room => !room.available) },
-  ].filter(group => group.rooms.length);
-}
-
-export function moveRoomWithinAvailability(rooms: readonly ChannelRoom[], available: boolean, source: string, target: string) {
-  const ids = rooms.filter(room => room.available === available).map(room => room.id);
+export function moveDirectoryRoom(rooms: readonly ChannelRoom[], source: string, target: string) {
+  const ids = rooms.map(room => room.id);
   const position = ids.indexOf(target);
   if (position < 0 || source === target || !ids.includes(source)) return;
-  const reordered = moveRoom(ids, source, target);
-  let index = 0;
-  return { ids: rooms.map(room => room.available === available ? reordered[index++] : room.id), position: position + 1, total: ids.length };
+  return { ids: moveRoom(ids, source, target), position: position + 1, total: ids.length };
 }
 
 /** Personal order uses the same site/user scope as local reading preferences. */
@@ -65,9 +56,9 @@ export function useRoomOrder(rooms: readonly ChannelRoom[], siteId?: string, use
     return () => window.removeEventListener("storage", changed);
   }, [key]);
   const ordered = orderedRooms(rooms, saved.key === key ? saved.ids : readRoomOrder(key));
-  const move = (available: boolean, source: string, target: string) => {
+  const move = (source: string, target: string) => {
     if (!key) return;
-    const moved = moveRoomWithinAvailability(ordered, available, source, target);
+    const moved = moveDirectoryRoom(ordered, source, target);
     if (!moved) return;
     const ids = mergeVisibleRoomOrder(readRoomOrder(key), moved.ids);
     setSaved({ key, ids });

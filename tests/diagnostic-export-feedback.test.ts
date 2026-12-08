@@ -16,7 +16,10 @@ vi.mock("../src/client/components/living/primitives", () => ({
 }));
 vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: unknown }) => children }));
 vi.mock("../src/client/components/living/use-anchored-popover", () => ({ useAnchoredPopover: () => () => {} }));
-vi.mock("../src/client/lib/debug", () => ({ exportBrowserDebug: (options: unknown) => controls.collect(options), debugError: vi.fn(), withBrowserDebug: (url: string) => url }));
+vi.mock("../src/client/lib/debug", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/client/lib/debug")>(),
+  exportBrowserDebug: (options: unknown) => controls.collect(options),
+}));
 
 beforeEach(() => {
   controls.button.mockClear(); controls.notice.mockClear(); controls.option.mockClear(); controls.collect.mockReset();
@@ -72,7 +75,29 @@ test.each([false, true])("App failure still downloads the available page from la
   const download = downloader(), coverage = vi.fn();vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 500 })));
   await exportDiagnostics(39721, launcher, new AbortController().signal, vi.fn(), coverage);
   expect(download).toHaveBeenCalledOnce();
-  expect(JSON.parse(await download.mock.calls[0][0].text())).toMatchObject({ app: { status: "unavailable" }, partial: true, events: [{ event: "retired-failure" }] });
+  expect(JSON.parse(await download.mock.calls[0][0].text())).toMatchObject({ app: { status: "unavailable", reason: "http_error", httpStatus: 500 }, partial: true, events: [{ event: "retired-failure" }] });
+  expect(coverage).toHaveBeenCalledWith({ app: "unavailable", partial: true });
+});
+
+test.each(["request", "archive-body"] as const)("page fallback includes the redacted %s error after collection", async stage => {
+  const download = downloader(), coverage = vi.fn();
+  const failure = new TypeError("Reading https://fixture.invalid/private?token=secret failed");
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    if (stage === "request") throw failure;
+    const response = new Response();
+    vi.spyOn(response, "blob").mockRejectedValue(failure);
+    return response;
+  }));
+  await exportDiagnostics(39721, stage === "archive-body", new AbortController().signal, vi.fn(), coverage);
+  expect(controls.collect).toHaveBeenCalledOnce();
+  expect(download).toHaveBeenCalledOnce();
+  expect(JSON.parse(await download.mock.calls[0][0].text())).toMatchObject({
+    app: {
+      status: "unavailable", reason: "request_failed", stage,
+      error: { name: "TypeError", message: "Reading [endpoint] failed" },
+    },
+    partial: true,
+  });
   expect(coverage).toHaveBeenCalledWith({ app: "unavailable", partial: true });
 });
 
@@ -83,6 +108,24 @@ test("an App response cannot turn a cancelled export into a saved result", async
   await vi.waitFor(() => expect(reply).toBeTypeOf("function"));controller.abort();reply(new Response(null, { status: 204 }));
   await expect(exporting).rejects.toMatchObject({ name: "AbortError" });
   expect(coverage).not.toHaveBeenCalled();expect(outcome).not.toHaveBeenCalledWith("app-saved");expect(download).not.toHaveBeenCalled();
+});
+
+test("the report dialog presents address consent before its explicit export action", async () => {
+  const { root, container } = mountReactDOM();
+  const download = downloader();
+  try {
+    await act(() => root.render(createElement<NonNullable<ComponentProps<typeof DiagnosticsButton>>>(DiagnosticsButton, {
+      renderDialog: ({ body, action }) => createElement("dialog", { open: true }, body, action),
+    })));
+    expect(container.getElementsByTagName("dialog").length).toBe(1);
+    expect(controls.option.mock.lastCall?.[0].checked).toBe(false);
+    expect(controls.button.mock.calls.some(([props]) => props.popoverTarget)).toBe(false);
+    expect(controls.collect).not.toHaveBeenCalled();
+    await act(() => controls.option.mock.lastCall![0].onChange(true));
+    await act(() => { control("debug.exportAction").onClick?.({} as never); });
+    expect(controls.collect).toHaveBeenCalledWith({ includeNetworkAddresses: true });
+    expect(download).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); }
 });
 
 test("slow App keeps the main action stable and offers page-only separately, without accepting the retired response", async () => {

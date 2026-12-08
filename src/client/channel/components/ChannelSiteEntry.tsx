@@ -2,18 +2,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useCopy } from "../../ui/copy";
 import { useLongWait } from "../../ui/long-wait";
 import { DisclosureSummary } from "../../components/living/primitives";
-import { Glyph } from "../../ui/icons";
+import { PageStatus } from "../../components/living/PageStatus";
 import { DiagnosticsButton } from "../../components/living/Header";
 import type { ChannelController } from "../types";
 import type { ChannelErrorPresentation } from "../../ui/error-presentation";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { currentSiteResponds } from "../site-health";
-import { ChannelAction } from "./ChannelAction";
+import { Btn } from "../../components/living/primitives";
 import { WaitingGame } from "./WaitingGame";
 import "./channel-room-controls.css";
 import "../../components/channel-diagnosis-help.css";
 
-export function SiteConnectionHelp({ checkSite }: { checkSite: boolean }) {
+export function SiteConnectionHelp({ checkSite, children }: { checkSite: boolean; children?: React.ReactNode }) {
   const { lang, t } = useCopy();
   const [responded, setResponded] = useState<boolean | null>(null);
   const check = useRef<AbortController | null>(null);
@@ -32,6 +32,7 @@ export function SiteConnectionHelp({ checkSite }: { checkSite: boolean }) {
       responded ? "channel.siteEntry.siteResponded" : "channel.siteEntry.siteUnconfirmed")}</p>
       : <p>{t("channel.siteEntry.connectionAdvice")}</p>}
     <a href={diagnosisGuide("site", lang)} target="_blank" rel="noopener noreferrer">{t("diagnosis.guide")}</a>
+    {children}
   </details>;
 }
 
@@ -54,18 +55,19 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, restorin
   const showConnectionHelp = checkSite || (!connecting && failure.connectionHelp);
   const showFailure = !connecting || channel.error === "session_expired";
   const title = t(restoring ? "channel.backupControls.restoreBackup" : !connecting ? "channel.siteEntry.connectionFailed" : retried ? "channel.previewPage.reconnecting" : "channel.siteEntry.connecting");
-  return <main className="c3-locked-room c3-site-entry" aria-labelledby="c3-site-entry-title">
-    {connecting ? <WaitingGame /> : <Glyph name="signal" size={46} />}
-    <h1 id="c3-site-entry-title">{title}</h1>
-    <p className="c3-site-entry-address">{location.host}</p>
-    {showFailure && failure.message && <p role="alert">{failure.message}</p>}
-    {connecting ? <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("common.waitingLong") : title}</p>
-        : <>
-          {channel.error === "page_update_required"
-            ? <ChannelAction icon="refresh" label={t("common.refresh")} primary onClick={() => window.location.reload()} />
-            : <ChannelAction icon="refresh" label={t("channel.siteEntry.reconnect")} onClick={channel.reconnect} />}
-        </>}
-    {showConnectionHelp && <SiteConnectionHelp key={`${location.origin}:${checkSite}`} checkSite={checkSite} />}
-    {(!connecting || showConnectionHelp) && <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />}
+  const report = <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />;
+  return <main className="c3-site-entry" aria-labelledby="c3-site-entry-title">
+    <PageStatus titleId="c3-site-entry-title" title={title} scene="signal-failed" waiting={connecting ? <WaitingGame /> : undefined}
+      help={showConnectionHelp ? <SiteConnectionHelp key={String(checkSite)} checkSite={checkSite}>
+        {report}
+      </SiteConnectionHelp> : !connecting && report}>
+      <p className="c3-site-entry-address">{location.host}</p>
+      {showFailure && failure.message && <p role="alert">{failure.message}</p>}
+      {connecting ? <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("common.waitingLong") : title}</p>
+        : <Btn icon="refresh" tone="primary"
+            title={channel.error === "page_update_required" ? "common.refresh" : "channel.siteEntry.reconnect"}
+            cap={channel.error === "page_update_required" ? "common.refresh" : "channel.siteEntry.reconnect"}
+            onClick={channel.error === "page_update_required" ? () => window.location.reload() : channel.reconnect} />}
+    </PageStatus>
   </main>;
 }

@@ -85,6 +85,7 @@ it.each([
   }));
   expect(html).toContain('role="alert">' + t("en", message) + "</p>");
   expect(html).toContain('aria-label="' + t("en", action) + '"');
+  if (error === "page_update_required") expect(html).not.toContain(t("en", "channel.siteEntry.connectionAdvice"));
   expect(html).toContain('aria-label="' + t("en", "debug.exportHint") + '"');
 });
 

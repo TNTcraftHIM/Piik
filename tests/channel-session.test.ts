@@ -22863,3 +22863,12 @@ test("pause forgets the sender report immediately and recovery breaks the measur
     expect(limits).toHaveBeenCalledTimes(reads);
   } finally { session.close(); vi.useRealTimers(); }
 });
+
+test("the source picker's switches are remembered one change at a time", async () => {
+  const { session } = await setup();
+  try {
+    session.setCaptureOptions({ showCursor: false });
+    session.setCaptureOptions({ showCaptureBorder: true });
+    expect(session.getSnapshot().captureOptions).toEqual({ showCursor: false, showCaptureBorder: true });
+  } finally { session.close(); }
+});

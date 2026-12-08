@@ -128,13 +128,20 @@ features and reports awaiting field reproduction remain in Now or Next.
 ### Field reports and platform acceptance
 
 - [ ] **Android local room commands time out.** In the beta.120 report,
-  local channel signaling remains connected and the Native room writer stays
-  listed, but browsing and voice commands time out. The same-device RTC pair
+  the export lists a connected channel and Native room writer, but does not
+  establish their recent progress; browsing and voice commands time out. The same-device RTC pair
   also fails; those room commands use the channel WebSocket, not RTC.
   Trace Native request handling and replies on fresh launch and network change.
   The reporter tried Edge and the device browser. The web-only export omits
   native tunnel stages, so the separately reported public-address wait remains
   unclassified until App evidence is available.
+- [ ] **App approval and report delivery.** Retest the beta.120 Android case
+  where approval waits and App report export fails despite an authenticated
+  control socket. Cancellation now reloads saved approval state, and a fallback
+  report includes the export failure's stage and exception. Locate the original
+  HTTP failure on the reporting device. Keep the separate Windows report's
+  public-name resolution failures and Browser STUN lookup errors separate from
+  this phone case; its Native capture did produce a local picture.
 - [ ] **Native remote control interruption.** Retest the abrupt beta.120 control
   endings with the corrected transport. The source export records input-binding
   loss before consent ends, but does not identify the initiating endpoint.

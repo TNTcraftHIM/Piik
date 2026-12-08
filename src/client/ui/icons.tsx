@@ -93,6 +93,7 @@ const PATHS = {
   screenGrid: { body: (<><rect pathLength={1} x="3" y="3" width="7" height="7" rx="1.5"/><rect pathLength={1} x="14" y="3" width="7" height="7" rx="1.5"/><rect pathLength={1} x="3" y="14" width="7" height="7" rx="1.5"/><rect pathLength={1} x="14" y="14" width="7" height="7" rx="1.5"/></>) },
   screenFocus: { phases: [0, 1, 1], body: (<><rect pathLength={1} x="3" y="3" width="18" height="12" rx="2"/><rect pathLength={1} x="3" y="18" width="7" height="3" rx="1"/><rect pathLength={1} x="14" y="18" width="7" height="3" rx="1"/></>) },
   sidebar: { phases: [0, 1], body: (<><rect pathLength={1} x="3" y="4" width="18" height="16" rx="2"/><path pathLength={1} d="M9 4v16M5.5 8h1M5.5 12h1M5.5 16h1"/></>) },
+  layout: { body: (<><rect pathLength={1} x="3" y="4" width="18" height="16" rx="2"/><path pathLength={1} d="M9 4v16M15 4v16"/></>) },
   jitter: { body: (<><path pathLength={1} d="M2 18h20M4 8v6m4-9v9m7-5v5m5-10v10"/></>) },
   packetLoss: { body: (<><rect pathLength={1} x="2" y="8" width="5" height="6" rx="1"/><rect pathLength={1} x="17" y="8" width="5" height="6" rx="1"/><path pathLength={1} d="m10 8 4 6m0-6-4 6M12 17v5m-2-2 2 2 2-2"/></>) },
   frameDrop: { body: (<><rect pathLength={1} x="2" y="4" width="20" height="15" rx="2"/><path pathLength={1} d="m8 8 8 7m0-7-8 7"/></>) },

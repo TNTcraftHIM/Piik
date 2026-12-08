@@ -22,7 +22,7 @@
 
 /* The field lies over the figure at the loader's own height, centred on it, and takes its width from the host: the host centres its figure and is the field's containing block. */
 .c3-couch-jump { position: absolute; inset-inline-start: 50%; translate: -50% 0; inline-size: min(360px, 100% - 24px); block-size: 88px; touch-action: manipulation; animation: c3-couch-jump-open .4s ease-out; }
-:is(.c3-site-entry, .c3-monitor-wait):has(> .c3-waiting-game) { position: relative; }
+:is(.lr-page-status, .c3-monitor-wait):has(> .c3-waiting-game) { position: relative; }
 @keyframes c3-couch-jump-open { from { opacity: 0; } }
 /* The couch runs past both ends of the field with its seat on the line of Piika's feet, and a jump may leave the field upwards. */
 .c3-couch-jump-seat { position: absolute; inset: 0; overflow-x: clip; }

@@ -81,6 +81,8 @@ export function roomOpenFailure(error: unknown): RoomOpenFailure {
   return error instanceof Error && error.message === "unsupported_storage_version" ? "unsupported_version" : "unreadable";
 }
 
+export type CaptureOptions = { audio?: boolean; showCaptureBorder?: boolean; showCursor?: boolean };
+
 export interface ChannelView {
   recoveringViews?: ReadonlyMap<string, { roomId: string; kind: "screen" | "watch" }>;
   waitingWatchPages?: ReadonlySet<string>;
@@ -95,6 +97,8 @@ export interface ChannelView {
   quality: QualityProfile;
   videoCodecMode: BrowserVideoCodecMode;
   encodingExecution: EncodingExecution;
+  /** Source picker switches the person changed: defaults for the next new source, never a running capture's. */
+  captureOptions: CaptureOptions;
   interactionsByRoom: ReadonlyMap<string, RoomInteractionSession>;
   sourceReactions: ReadonlyMap<string, SourceReactionSnapshot>;
   voiceInput: RoomPreferences["voiceInput"];
@@ -209,6 +213,7 @@ export interface ChannelActions {
   setQuality(profile: QualityProfile): void;
   setVideoCodecMode(mode: BrowserVideoCodecMode): void;
   setEncodingExecution(mode: EncodingExecution): void;
+  setCaptureOptions(change: CaptureOptions): void;
   screenEncodingExecution(publicationId: string): EncodingExecution | undefined;
   screenEncodingExecutionEditable(publicationId: string): boolean;
   setScreenEncodingExecution(publicationId: string, execution: EncodingExecution): Promise<void>;

@@ -6,9 +6,9 @@ import { useProfileDirectory } from "../use-channel";
 import type { ChannelUser as User } from "../protocol";
 import { listeningVoicePublications, onlineUserIds, roomPresentUserIds, roomActivityPeople, userProfile } from "../presentation";
 import { ChannelUser } from "./ChannelUser";
-import { memo, useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo, type ReactNode } from "react";
 
-export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, onBack }: { channel: ChannelController; roomId: string; active: boolean; onBack(): void }) {
+export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, onBack, notice }: { channel: ChannelController; roomId: string; active: boolean; onBack(): void; notice?: ReactNode }) {
   const { t } = useCopy();
   const { state, self } = channel;
   const query = useMemo(() => ({}), [state?.channel.id, self?.id]);
@@ -45,6 +45,7 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
       <span className="c3-pane-back"><BackButton onClick={onBack} /></span>
     </header>
     <div className="c3-people-body">
+      {notice}
       {groups.filter(group => group.users.length).map(group => <section className="c3-people-group" key={group.label} aria-label={group.label}>
         <h3 className="c3-section-label">{group.label}<span>{group === groups[2] ? Math.max(0, (state?.channel.userCount ?? 0) - new Set([...inRoom, ...online]).size) : group.users.length}</span></h3>
         <div className="c3-users">{group.users.map(row)}</div>

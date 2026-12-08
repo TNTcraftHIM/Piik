@@ -1,10 +1,11 @@
-.lr-anchored-card.c3-interface-menu { width: max-content; min-width: 112px; padding: 4px; }
-.c3-interface-menu:popover-open { display: grid; gap: 2px; }
-.c3-interface-menu .lr-choice-menu-item { min-height: 36px; padding-inline: 8px; border-radius: 8px; font-weight: var(--type-weight-strong); }
+.c3-interface-menu { width: min(360px, calc(100vw - 16px)); }
+.c3-interface-menu [aria-disabled="true"] { color: var(--muted); cursor: default; }
 .c3-interface-suggestion { display: grid; gap: 12px; width: 100%; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
 .c3-interface-suggestion h3 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-interface-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 12px; }
 .c3-interface-options .lr-chip { display: grid; align-content: start; justify-items: start; gap: 8px; min-width: 0; padding: 12px; border-radius: var(--c3-inset-radius); text-align: start; }
+.c3-layout-thumbnail { width: 100%; max-width: 160px; justify-self: center; color: var(--ink); }
+.c3-interface-reference { display: inline-flex; align-items: center; gap: 2px; vertical-align: middle; }
 .c3-interface-option-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
 .c3-interface-option-label small { margin: 0; }
 .c3-interface-option-description { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }

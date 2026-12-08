@@ -35,6 +35,8 @@ export function ControlsPreview() {
   const sourceDemo = new URLSearchParams(window.location.search).get("source");
   const displayPreview = sourceDemo === "display";
   const [sound, setSound] = useState(true);
+  const [copiedNotice, setCopiedNotice] = useState(true);
+  const [copyFailure, setCopyFailure] = useState(true);
   const [operationNotice, setOperationNotice] = useState(true);
   const [commentary, setCommentary] = useState(false);
   const [commentaryInput, setCommentaryInput] = useState({ deviceId: "", volume: 1, voiceProcessing: true });
@@ -231,9 +233,9 @@ export function ControlsPreview() {
           <LedStrip state="warn" label={t("state.signal.reconnecting")} comic="signal-recovering" />
           <LedStrip state="off" label={t("state.signal.offline")} comic="signal-offline" />
         </div>
-        <div className="cp-tools"><Pill icon="check" tone="live" label={t("common.copied")} comic="hint-copy-code" />
+        <div className="cp-tools">{copiedNotice && <Pill icon="check" tone="live" label={t("common.copied")} comic="hint-copy-code" onDismiss={() => setCopiedNotice(false)} />}
           <Pill icon="lock" label={t("host.advanced.route.peerOnlyRequired")} comic="hint-route-p2p-required" />
-          <Pill icon="alert" tone="bad" label={t("common.copyFailed")} comic="warning" /></div>
+          {copyFailure && <Pill icon="alert" tone="bad" label={t("common.copyFailed")} comic="warning" onDismiss={() => setCopyFailure(false)} />}</div>
         <div className="cp-tools">{operationNotice
           ? <Pill icon="check" tone="live" label={t("host.notice.qualityApplied")} comic="hint-quality" onDismiss={() => setOperationNotice(false)} />
           : <button type="button" className="lr-btn is-compact" onClick={() => setOperationNotice(true)}>{en ? "Show operation result" : "显示操作结果"}</button>}</div>

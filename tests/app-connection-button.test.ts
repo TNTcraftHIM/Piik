@@ -6,7 +6,7 @@ import { AppReleaseNotice } from "../src/client/components/living/AppReleaseNoti
 import { CaptureSourcePicker } from "../src/client/components/living/CaptureSourcePicker";
 import { ChannelShareControl, ChannelShareListDisclosure } from "../src/client/channel/components/ChannelShareControl";
 import { DEFAULT_QUALITY_SETTINGS } from "../src/shared/protocol";
-import { sourceActionKey, type ChannelController } from "../src/client/channel/types";
+import type { ChannelController } from "../src/client/channel/types";
 import { setCopy, t } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
 
@@ -91,7 +91,7 @@ describe("App connection entry", () => {
       await act(async () => { handshake.resolve(); });
       await page.render({ ...props, available: true, connected: true });
       expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
-      const bookmark = Array.from(page.container.getElementsByTagName("a")).find(el => el.getAttribute("aria-label") === t("en", "client.launcher.manageSites"));
+      const bookmark = Array.from(page.container.getElementsByTagName("a")).find(el => el.getAttribute("aria-label") === t("en", "client.sites.title"));
       expect(new URL(bookmark!.getAttribute("href")!).searchParams.get("bookmarks")).toBe("1");
       await page.render({ ...props, connected: true });
       expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
@@ -228,6 +228,45 @@ describe("sharing and release controls", () => {
     const watch = picker.match(/<button\b[^>]*aria-label="Watch together"[^>]*>/)![0];
     expect(watch.includes("disabled")).toBe(false);
   });
+  it("keeps a focused source switch cancellable while another share can start", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const create = vi.mocked(document.createElement).getMockImplementation()!;
+    vi.mocked(document.createElement).mockImplementation(tag => Object.assign(create(tag), { hidePopover() {} }));
+    const target = { kind: "screen", id: "mine" } as const;
+    let preparing = true;
+    const cancelScreenSelection = vi.fn(async () => { preparing = false; render(); });
+    const channel = { pending: new Set(), quality: DEFAULT_QUALITY_SETTINGS, ownedScreens: new Set(["mine"]), streams: new Map(),
+      state: { channel: { rooms: [] }, publications: [{ ...target, roomId: "room" }], voice: [] },
+      screenQuality: vi.fn(), screenCodec: vi.fn(), screenEncodingExecution: vi.fn(), sourceAudio: vi.fn(), sourceMicrophone: vi.fn(),
+      nativeCaptureSelection: vi.fn(), externalInput: vi.fn(), nativeCaptureRequest: vi.fn(), sourceSelectionCommitting: vi.fn(),
+      browserCapturePreparation: (room: string, source: typeof target) => room === "room" && source.id === target.id && preparing ? "preparing" : undefined,
+      cancelScreenSelection,
+    } as unknown as ChannelController;
+    const props = { channel, roomId: "room", disabled: false, startAction: idleStart, onWatch() {} };
+    const render = () => root.render(createElement("section", null,
+      createElement(ChannelShareControl, { ...props, target, compact: true }),
+      createElement(ChannelShareControl, { ...props, variant: "split" })));
+    try {
+      await act(render);
+      const buttons = Array.from(container.getElementsByTagName("button"));
+      const cancel = buttons.find(button => button.getAttribute("aria-label") === t("en", "host.capture.cancelPreparation"));
+      expect(cancel).toBeDefined();
+      expect(container.textContent).toContain(t("en", "host.capture.preparingPicture"));
+      expect(buttons.find(button => button.getAttribute("id") === "c3-start-sharing")?.hasAttribute("disabled")).toBe(false);
+      const trigger = Array.from(container.getElementsByTagName("span")).find(node =>
+        node.getAttribute("class") === "c3-share-control" && Array.from(node.getElementsByTagName("button")).includes(cancel!))!;
+      const source = trigger.getElementsByTagName("button")[0];
+      const focus = vi.fn();
+      Object.assign(source, { checkVisibility: () => true, focus });
+      Object.assign(trigger, { querySelector: () => source });
+      Object.assign(document, { defaultView: { HTMLIFrameElement: window.HTMLIFrameElement, requestAnimationFrame: (callback: () => void) => callback() } });
+      await act(() => dispatch("click", cancel));
+      expect(cancelScreenSelection).toHaveBeenCalledWith("room", target);
+      expect(focus).toHaveBeenCalledOnce();
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
   it("binds live controls to their owned publication without retargeting a retired source", () => {
     setCopy({ lang: "en" });
     vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: vi.fn() } });
@@ -264,6 +303,50 @@ describe("sharing and release controls", () => {
 describe("Native sharing capabilities", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("keeps the native cursor default on replacement after disabling it in a new picker", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const create = vi.mocked(document.createElement).getMockImplementation()!;
+    vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+    const toggles = new Map<Element, EventListener>();
+    vi.mocked(document.createElement).mockImplementation(tag => {
+      const node = create(tag);
+      return Object.assign(node, { hidePopover() {}, scrollTo() {}, focus() {},
+        addEventListener(type: string, listener: EventListener) { if (type === "toggle" && !toggles.has(node)) toggles.set(node, listener); },
+      });
+    });
+    const source = { kind: "window", sourceId: "1", title: "Movie" } as const;
+    const existing = { kind: "screen", id: "existing" } as const;
+    const captureOptions = {};
+    const startNativeScreen = vi.fn();
+    const channel = { pending: new Set(), quality: DEFAULT_QUALITY_SETTINGS, appConnected: true, videoCodecMode: "auto",
+      nativeSources: async () => ({ sources: [source], codecs: ["h264"], softwareEncodingCodecs: [], captureCursorControl: true }),
+      nativeCaptureSelection: (_room: string, target: typeof existing) => target.id === existing.id ? { target: source, current: true } : undefined,
+      captureOptions, setCaptureOptions: (change: object) => Object.assign(captureOptions, change),
+      state: { channel: { rooms: [] }, publications: [{ ...existing, roomId: "room" }], voice: [] },
+      ownedScreens: new Set([existing.id]), streams: new Map(), screenQuality: vi.fn(), screenCodec: vi.fn(),
+      screenEncodingExecution: vi.fn(), sourceAudio: vi.fn(), sourceMicrophone: vi.fn(), screenEncodingExecutionEditable: vi.fn(), startNativeScreen,
+      nativeCaptureRequest: vi.fn(), externalInput: vi.fn(), sourceSelectionCommitting: vi.fn(), browserCapturePreparation: vi.fn(),
+    } as unknown as ChannelController;
+    const buttons = () => Array.from(container.getElementsByTagName("button"));
+    async function open(target?: typeof existing) {
+      await act(() => root.render(createElement(ChannelShareControl, { key: target?.id ?? "add", target, channel, roomId: "room",
+        disabled: false, onWatch() {}, startAction: { ...idleStart, run: (_target, operation) => { void operation(); } } })));
+      await act(() => dispatch("click", buttons()[0]));
+      const [panel, toggle] = [...toggles].find(([node]) => node.getAttribute("class")?.includes("c3-share-picker") && node.parentNode === container)!;
+      await act(async () => toggle({ type: "toggle", target: panel, newState: "open" } as unknown as Event));
+    }
+    const cursor = () => buttons().find(button => button.getAttribute("aria-label") === t("en", "host.sourcePicker.showCursor"))!;
+    try {
+      await open();
+      await act(() => dispatch("click", cursor()));
+      expect(captureOptions).toEqual({ showCursor: false });
+      await open(existing);
+      await act(() => dispatch("click", buttons().find(button => button.getAttribute("class") === "lr-source-option")));
+      expect(startNativeScreen).toHaveBeenCalledWith("room", existing, expect.objectContaining({ showCursor: undefined }));
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
   it("names the share carrying computer sound and offers no second switch", () => {
     setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
@@ -293,21 +376,13 @@ describe("Native sharing capabilities", () => {
     expect(render()).not.toContain('aria-label="OBS input failed"');
   });
 
-  it.each(["picker", "preparing"] as const)("Browser preparation exposes %s as a live status with a scoped Cancel", phase => {
+  it("counts published shares in the compact sharing controls", () => {
     setCopy({ lang: "en" });
-    const channel = { quality: DEFAULT_QUALITY_SETTINGS, pending: new Set([sourceActionKey("room", adding)]), appConnected: false,
-      browserCapturePreparation: () => phase, sourceSelectionCommitting: () => false,
-      nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined,
-    } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(ChannelShareListDisclosure, { rowCount: 3, publishedCount: 2, compact: true, children:
-      createElement(ChannelShareControl, { target: adding, row: true, startAction: idleStart, channel, roomId: "room", disabled: false, onWatch() {} }) }));
+    const html = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
+      rowCount: 3, publishedCount: 2, compact: true, children: null,
+    }));
     expect(html).toContain('aria-label="Sharing controls · 2 shares"');
     expect(html).not.toContain("3 shares");
-    expect(html).toContain('role="status"');
-    expect(html).toContain(t("en", phase === "picker" ? "host.capture.chooseInSystem" : "host.capture.preparingPicture"));
-    expect(html).toContain(t("en", "host.capture.cancelPreparationHint"));
-    const cancel = html.match(/<button\b[^>]*aria-label="Cancel preparation"[^>]*>/)![0];
-    expect(cancel).not.toContain("disabled");
   });
 
   it("shows a failed start in the share control's wait slot until the next preparation", () => {
@@ -323,7 +398,7 @@ describe("Native sharing capabilities", () => {
     expect(failed).toContain(`aria-label="${t("en", "notice.dismiss")}"`);
     channel.browserCapturePreparation = () => "picker";
     const preparing = render(false);
-    expect(preparing).toContain(t("en", "host.capture.chooseInSystem"));
+    expect(preparing).not.toContain(t("en", "host.capture.chooseInSystem"));
     expect(preparing).not.toContain(t("en", "channel.error.captureFailed"));
   });
 

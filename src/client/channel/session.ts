@@ -35,7 +35,7 @@ import { playerViewing, userProfile, type ParticipantViewing } from "./presentat
 import { HISTORY_INLINE_IMAGES, ChannelEventDecoder, encodeChannelCommand, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
 import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import { ChannelAttachments, type DraftFile, type PreparedFile } from "./attachments";
-import { sourceActionKey, type SourceTarget, WatchAddInterrupted, messageRemoved, type ChannelActions, type HostMediaTarget, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SourceMicrophoneSettings } from "./types";
+import { sourceActionKey, type SourceTarget, WatchAddInterrupted, messageRemoved, type ChannelActions, type HostMediaTarget, type CaptureOptions, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SourceMicrophoneSettings } from "./types";
 import { loadRoomHosting, roomDatabaseName } from "./hosting";
 import { BrowserHosting, browserRoomStorage } from "./browser-hosting";
 import type { BrowserRoomSnapshot, BrowserRoomStage } from "../../../prototype/channel-browser/src/hosting-contract";
@@ -216,6 +216,7 @@ export class ChannelSession {
     quality: readPreferredQuality(),
     videoCodecMode: "auto",
     encodingExecution: "auto",
+    captureOptions: {},
     interactionsByRoom: new Map(),
     sourceReactions: new Map(),
     ...this.voicePreferences,
@@ -448,6 +449,7 @@ export class ChannelSession {
     this.patch({ quality: profile });
   };
   setEncodingExecution = (encodingExecution: EncodingExecution): void => { this.patch({ encodingExecution }); };
+  setCaptureOptions = (change: CaptureOptions): void => { this.patch({ captureOptions: { ...this.view.captureOptions, ...change } }); };
 
   setVideoCodecMode = (videoCodecMode: BrowserVideoCodecMode): void => {
     this.patch({ videoCodecMode });

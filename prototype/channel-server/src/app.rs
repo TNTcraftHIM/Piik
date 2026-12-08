@@ -2742,7 +2742,7 @@ mod lifecycle_tests {
             .unwrap()
             .remove("encodingExecution");
         assert!(serde_json::from_value::<Request>(missing_execution).is_err());
-        wire["encodingExecution"] = json!("hardware");
+        wire["encodingExecution"] = json!("gpu");
         assert!(serde_json::from_value::<Request>(wire.clone()).is_err());
         wire["encodingExecution"] = json!("software");
         wire.as_object_mut().unwrap().remove("settings");
