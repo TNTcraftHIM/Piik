@@ -58,7 +58,7 @@ To use your own sound, select **Choose file** beside the sound you want to repla
 
 </details>
 
-**Note:** Chat history is kept on the device or server hosting the room. Keep that host running so friends can read the history. The site administrator can read chat text and inline images sent through the site.
+**Note:** Chat history is kept on the device or server hosting the room. Keep that host running so friends can read the history. The channel administrator can read chat text and inline images sent through the channel.
 
 ## Join and control room voice
 
@@ -134,7 +134,7 @@ To show only the people speaking:
 
 The pinned overlay is translucent and lets clicks pass through it. Select **Adjust voice overlay** in Piik to move it again. To close it, select **Close** in the voice controls; this keeps the voice conversation connected.
 
-**Note:** The speaker overlay is available when your Windows Piik App is hosting the site. A windowed or borderless game lets you keep it visible; exclusive fullscreen may cover it. To show another joined voice room, select that room's name in the voice controls.
+**Note:** The speaker overlay is available when your Windows Piik App is hosting the channel. A windowed or borderless game lets you keep it visible; exclusive fullscreen may cover it. To show another joined voice room, select that room's name in the voice controls.
 
 ## Let a friend control your shared screen
 
@@ -144,13 +144,13 @@ To finish, your friend selects **End control**. You can also withdraw permission
 
 ## Change your name and picture, and see who's here
 
-Beside your name, select **Edit profile** to change your nickname or picture. Select **Remove** to return to the plain coloured person. A blank nickname gives you a guest name; if the site asks for a nickname, you can select **Skip** and change it later.
+Beside your name, select **Edit profile** to change your nickname or picture. Select **Remove** to return to the plain coloured person. A blank nickname gives you a guest name; if the channel asks for a nickname, you can select **Skip** and change it later.
 
 Choose where to look for people:
 
 - **In the current room:** Look at the couch. It includes people reading chat, and each person's headset shows their voice state.
 - **In another room:** Look beside its name in the room list. Expand its arrow to see the people's names and activities.
-- **Across the site:** Select **Users**. The list groups people into **This room**, **Online** and **Offline**. Select **More people** to show more offline members.
+- **Across the channel:** Select **Users**. The list groups people into **This room**, **Online** and **Offline**. Select **More people** to show more offline members.
 
 ## Choose your interface
 
@@ -169,7 +169,7 @@ Do one of the following:
 
 - **Change the room's name, image or access:** Make the changes under **Room**, then select **Save**.
 - **Hide a private room:** Under **Room**, turn on **Hide from users without access**, then select **Save**.
-- **Allow site forwarding:** If **Use site forwarding** appears under **Network**, turn it on and select **Save**. This lets the site help deliver this room's pictures, voice and files.
+- **Allow server forwarding:** If **Use server forwarding** appears under **Network**, turn it on and select **Save**. This lets the server help deliver this room's pictures, voice and files.
 - **Export chat text:** Under **Records**, select **Export chat text (TXT)** to save the messages currently loaded on the page.
 - **Clear this device's attachment cache:** Under **Records**, select **Clear local room cache**. Chat history and saved downloads are kept.
 
@@ -210,9 +210,9 @@ Open **More options → Clear images and file cache…**, choose the location, t
 </details>
 
 <details>
-<summary>Change site settings</summary>
+<summary>Change channel settings</summary>
 
-If you own the site, select its name above the room list to open **Site settings**. You can decide who creates rooms and remove rooms from the site. Opening a private room still requires access to that room.
+If you own the channel, select its name above the room list to open **Channel settings**. You can decide who creates rooms and remove rooms from the channel. Opening a private room still requires access to that room.
 
 Turn on **Ask members without a nickname to choose one** if you want visitors to be prompted for a name. This option starts off.
 
@@ -223,12 +223,12 @@ Turn on **Ask members without a nickname to choose one** if you want visitors to
 In **Room settings → Records**, do one of the following:
 
 - **Back up your room:** Select **Export room backup** and save the ZIP. It contains the room's information, access settings and full chat history, including images in messages. Turn on **Include file originals from this device** to add file originals available here.
-- **Restore the room:** Select **Restore room backup**, choose the ZIP, then confirm the replacement. If the room no longer exists and the site allows room creation, open **Create room → Restore a room backup** instead.
+- **Restore the room:** Select **Restore room backup**, choose the ZIP, then confirm the replacement. If the room no longer exists and the channel allows room creation, open **Create room → Restore a room backup** instead.
 - **Give someone a copy:** Select **Export room copy**. They open **Create room → Load a room copy**, choose the ZIP, then create a room with their own name and access settings.
 
 **Note:** Restoring a backup replaces the room's current records with the backup's contents and may restore the saved account that owns it. Export a backup before replacing data you want to keep. A room copy creates a separate room managed by its recipient.
 
-A site backup keeps the site's settings and room directory; back up each room separately to keep its history. A server-hosted room stays available while its server runs, even when its creator is offline.
+A channel backup keeps the channel identity, accounts, settings and room directory. Back up each room separately to keep its history. A server-hosted room stays available while its server runs, even when its creator is offline.
 
 **See also**
 

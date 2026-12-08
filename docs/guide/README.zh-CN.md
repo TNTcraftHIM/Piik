@@ -68,7 +68,7 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 
 <section class="help-actions">
 
-## 自建和管理站点
+## 自建和管理频道
 
 - [用 App 开站](./getting-started.zh-CN.md#选择-app-模式)
 - [部署 Piik 服务器](../deployment.zh-CN.md)

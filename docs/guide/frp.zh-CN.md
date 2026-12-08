@@ -17,7 +17,7 @@
 2. 在「隧道列表」创建 **TCP** 隧道，选择允许网页流量的节点。本地 IP 填 `127.0.0.1`，本地端口填 Piik 的网页端口。远程端口留空让平台分配，**自动 HTTPS** 选 **自动**。这样朋友用 HTTPS，本机 Piik 仍接收 HTTP。[网页隧道设置](https://doc.natfrp.com/app/http.html) · [自动 HTTPS](https://doc.natfrp.com/frpc/auto-https.html)
 3. 到管理面板的「子域绑定」申请一个 `nyat.app` 子域名，点「新建绑定」并选中刚建的隧道。启动或重启隧道，等日志显示已为该域名加载证书。把日志里的**域名和公网端口一起**复制，加上 `https://`，即为下节要填的地址。[子域绑定与证书图文说明](https://doc.natfrp.com/bestpractice/domain-bind.html)
 
-## 在 Piik 中设置站点地址
+## 在 Piik 中设置公网地址
 
 ### 桌面 App
 
@@ -32,7 +32,7 @@
 
 在现有服务配置中选用对应版本的设置，然后重启 Piik Server。容器部署请把 frp 指向宿主机上发布的 Piik 网页端口。
 
-| 版本 | 本地网页端口 | 公网站点地址 |
+| 版本 | 本地网页端口 | 公网 HTTPS 地址 |
 | --- | --- | --- |
 | 2.x Server | `PORT=8787` | `PUBLIC_BASE_URL=https://piik.example.nyat.app:21080` |
 | 3.0 Server | `PIIK_CHANNEL_PORT=8787` | `PIIK_CHANNEL_INVITATION_ORIGIN=https://piik.example.nyat.app:21080` |
@@ -52,6 +52,6 @@
 另建一条 UDP 隧道，记录服务商分配的公网 IP 和 UDP 端口。网页隧道继续使用原来的地址。
 
 - **2.x Server** 将隧道的本地端口和 `SFU_UDP_PORT` 都设为分配的公网 UDP 端口，`SFU_PUBLIC_IP` 填该节点的公网 IPv4。[2.x 媒体转发配置](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.zh-CN.md#使用托管-frp-服务)
-- **3.0 Server** 将隧道转发到 `PIIK_CHANNEL_UDP_PORT`，`PIIK_CHANNEL_UDP_PUBLIC_ADDRESS` 填实际的公网 `IP:端口`。然后在 Server 上启用[站点转发](../../prototype/channel-server/README.md#site-forwarding)。
+- **3.0 Server** 将隧道转发到 `PIIK_CHANNEL_UDP_PORT`，`PIIK_CHANNEL_UDP_PUBLIC_ADDRESS` 填实际的公网 `IP:端口`。然后在 Server 上启用[服务器转发](../../prototype/channel-server/README.md#site-forwarding)。
 
 </details>

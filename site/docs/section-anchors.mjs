@@ -5,7 +5,7 @@ export const sectionAnchors = {
     ["start-here", "开始使用"],
     ["fix-a-problem", "遇到问题"],
     ["in-the-room", "房间里可以做什么"],
-    ["run-your-own-site", "自建和管理站点"]
+    ["run-your-own-site", "自建和管理站点", ["run-your-own-channel", "自建和管理频道"]]
   ],
   "getting-started.md": [
     ["your-first-piik-room", "第一次用-piik", ["get-started-with-piik", "开始使用-piik"]],
@@ -14,9 +14,9 @@ export const sectionAnchors = {
     ["choose-an-app-mode", "选择-app-模式"],
     ["use-an-existing-public-address", "使用已有公网地址"],
     ["invite-friends", "邀请朋友"],
-    ["use-app-with-an-existing-site", "通过已有站点使用-app"],
+    ["use-app-with-an-existing-site", "通过已有站点使用-app", ["use-app-with-an-existing-channel", "通过已有频道使用-app"]],
     ["upgrading", "版本升级"],
-    ["share-from-an-existing-site", "使用已有站点分享"],
+    ["share-from-an-existing-site", "使用已有站点分享", ["share-from-an-existing-channel", "使用已有频道分享"]],
     ["other-setups", "其他设置"],
     ["next-steps", "接下来可以做什么", ["want-to-learn-more", "想要进一步了解"]]
   ],
@@ -88,7 +88,7 @@ export const sectionAnchors = {
     ["android-cannot-open-a-virtual-lan-invitation","安卓打不开虚拟局域网邀请",["if-a-virtual-lan-invitation-wont-open-on-android","如果安卓打不开虚拟局域网邀请"]],
     ["local-https-certificate-warning","本地-https-证书提示",["if-the-page-shows-a-local-https-certificate-warning","如果页面显示本地-https-证书警告"]],
     ["an-invitation-or-password-is-rejected","邀请或密码被拒绝",["if-an-invitation-or-password-is-rejected","如果邀请或密码被拒绝"]],
-    ["the-page-opens-but-the-site-will-not-connect","网页能打开但站点连接不上",["if-the-page-opens-but-wont-connect","如果网页能打开但连不上站点"]],
+    ["the-page-opens-but-the-site-will-not-connect","如果网页能打开但连不上站点",["if-the-page-opens-but-wont-connect","如果网页能打开但连不上频道"]],
     ["room-creation-returns-403","创建房间返回-403",["if-you-cant-create-a-room","如果无法创建房间"]],
     ["the-page-cannot-connect-to-app","网页连接不上-app",["if-the-page-cant-connect-to-piik-app","如果网页连不上-piik-app"]],
     ["app-and-page-versions-are-incompatible","app-与页面版本不兼容",["if-the-app-and-page-versions-are-incompatible","如果-app-和网页版本不兼容"]],
@@ -117,7 +117,7 @@ export const sectionAnchors = {
     ["microphone-or-remote-controls-are-unavailable","无法使用麦克风或远程控制",["if-you-cant-use-your-microphone-or-remote-control","如果无法使用麦克风或远程控制"]],
     ["gamepads","手柄"],
     ["the-gamepad-does-not-respond","手柄没有响应",["if-a-gamepad-doesnt-respond","如果手柄没有响应"]],
-    ["advanced-network-checks","进阶网络排查",["local-networks-your-own-domain-and-existing-sites","局域网自有域名与已有站点"]],
+    ["advanced-network-checks","局域网自有域名与已有站点",["local-networks-your-own-domain-and-existing-channels","局域网自有域名与已有频道"]],
     ["reporting-a-problem","反馈问题"]
   ],
   "network.md": [
@@ -129,9 +129,9 @@ export const sectionAnchors = {
     ["optional-a-virtual-lan", "可选虚拟局域网"]
   ],
   "frp.md": [
-    ["use-frp-for-a-fixed-public-piik-site-address", "用-frp-给-piik-设置固定公网地址"],
+    ["use-frp-for-a-fixed-public-piik-site-address", "用-frp-给-piik-设置固定公网地址", ["use-frp-for-a-fixed-public-piik-address", "用-frp-给-piik-设置固定公网地址"]],
     ["get-a-public-address", "取得公网地址"],
-    ["set-the-site-address-in-piik", "在-piik-中设置站点地址"],
+    ["set-the-site-address-in-piik", "在-piik-中设置站点地址", ["set-the-public-address-in-piik", "在-piik-中设置公网地址"]],
     ["desktop-app", "桌面-app"],
     ["existing-server", "已部署的-server"],
     ["test-from-another-network", "从外网验证"]

@@ -33,8 +33,7 @@ that design can be replaced by a better one that serves the same statement.
 
 - **Channel, room, activity.** A channel owns identities, the room directory
   and signaling. A room owns its people, policy and history. An activity is
-  something people do together in a room, with its own lifetime. The
-  interface calls a channel a site.
+  something people do together in a room, with its own lifetime.
   [ADR-0016](./adr/0016-shared-rust-core.md)
 - **One authority per room.** A room has exactly one writer, which commits
   before it confirms.
@@ -68,7 +67,7 @@ that design can be replaced by a better one that serves the same statement.
 ## Media And Network
 
 - **P2P first by default.** Media travels between participants, directly or through
-  other participants. A site can offer server forwarding as fallback or require it
+  other participants. A channel can offer server forwarding as fallback or require it
   for participant-to-participant delivery. Rooms decide whether to allow forwarding.
   [Forwarding](./research/channel-forwarding-plan.md)
 - **Load is shared.** No single machine should have to carry a room's media.

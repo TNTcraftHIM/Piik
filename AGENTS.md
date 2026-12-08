@@ -44,7 +44,7 @@ P2P first. Read the [canon](./docs/canon.md) before design work.
 Read [How It Is Built](./docs/canon.md#how-it-is-built) before the first edit, plan or review finding of a task.
 This worktree develops isolated 3.0, whose architecture
 [ADR-0016](./docs/adr/0016-shared-rust-core.md) records, and
-[status](./docs/status.md#isolated-30-prototype) indexes its models and
+[status](./docs/status.md#30-internal-beta) indexes its models and
 implementation. Published 2.x promises remain with the maintenance
 line's [standards](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/README.md)
 and [status](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/status.md).

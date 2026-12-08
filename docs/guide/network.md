@@ -2,18 +2,18 @@
 
 English · [简体中文](./network.zh-CN.md) · [Troubleshooting](./troubleshooting.md)
 
-If you run a Piik site or manage its network, start with the symptom below. If the site opens but picture, voice or file downloads will not connect, check the matching connection path. If you cannot open the site or enter a room, see [Troubleshooting](./troubleshooting.md#common-problems).
+If you run a Piik channel or manage its network, start with the symptom below. If the channel page opens but picture, voice or file downloads will not connect, check the matching connection path. If you cannot open the channel page or enter a room, see [Troubleshooting](./troubleshooting.md#common-problems).
 
 - **The same invitation works in another browser:** [check WebRTC restrictions](#browser-webrtc-restrictions).
 - **It works on a hotspot but not your usual network:** [compare connection options](#campus-networks-and-strict-nat).
 - **Friends on different networks cannot exchange media or files:** [try a shared virtual LAN](#optional-a-virtual-lan).
 - **You have discovery errors or manage the router:** [check STUN, IPv6 and mappings](#stun-ipv6-and-router-checks).
 
-The site connection carries text, history, message reactions and attachment
+The channel connection carries text, history, message reactions and attachment
 descriptions to the room host. Pictures, voice and file content use separate
-peer connections. If chat also fails, first check the [site connection and room hosting](./troubleshooting.md#if-chat-or-history-wont-load).
+peer connections. If chat also fails, first check the [channel connection and room hosting](./troubleshooting.md#if-chat-or-history-wont-load).
 
-![Participants exchange text, history and attachment descriptions through the site with the room host; pictures, voice and file content use peer connections.](../assets/guide/network-paths.en.svg)
+![Participants exchange text, history and attachment descriptions through the channel with the room host; pictures, voice and file content use peer connections.](../assets/guide/network-paths.en.svg)
 
 ## Campus networks and strict NAT
 
@@ -24,20 +24,20 @@ firewall rules. A working web page does not establish that peer traffic is allow
 - Try a browser profile with default WebRTC settings, as described below.
 - If your group can use a shared virtual network, follow the [virtual LAN steps](#optional-a-virtual-lan).
 - On a managed network, ask the network administrator about blocked UDP, or use another network.
-- If you joined a Piik Server site, ask the site operator whether it offers
+- If you joined a channel hosted by Piik Server, ask the channel operator whether it offers
   forwarding for the affected picture, voice or file. When offered, Piik can use
-  it as a fallback. If you manage the room, check **Use site forwarding** under
+  it as a fallback. If you manage the room, check **Use server forwarding** under
   **Room settings → Network**. If you turn it on, select **Save**.
 
 Piik selects routes automatically. The App's automatic **Public address** uses
-Cloudflare Tunnel for the site and signaling. Picture, voice and file
+Cloudflare Tunnel for the channel’s webpage and signaling. Picture, voice and file
 content still need a working WebRTC route.
 [Cloudflare Tunnel routing](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/)
 
 ## Browser WebRTC restrictions
 
 Browser settings, VPNs and privacy extensions can block peer traffic even while
-the site connection and chat work.
+the channel connection and chat work.
 
 1. Open the same invitation in a browser profile with default settings and no relevant privacy extensions.
 2. If it works, check **WebRTC** or **IP-leak protection** in the original browser. Allow the UDP traffic needed for peer connections.
@@ -60,7 +60,7 @@ and [Vivaldi's privacy settings](https://help.vivaldi.com/desktop/privacy/privac
 
 ## STUN, IPv6 and router checks
 
-These checks are for people reading App logs or managing the site or router.
+These checks are for people reading App logs or managing the channel or router.
 Only change equipment and settings you manage.
 
 <details>
@@ -69,7 +69,7 @@ Only change equipment and settings you manage.
 STUN discovers addresses that peer connections can try. In **Local network** mode,
 App supplies only its STUN address on the selected network. **Public address** and
 standalone Server supply public STUN addresses by default.
-Changing STUN only changes address discovery. If the site operator already has a
+Changing STUN only changes address discovery. If the channel operator already has a
 TURN service, they can check compatible builds and configuration in the
 [App and Server ICE configuration reference](../../prototype/channel-server/README.md#ice-server-configuration).
 
@@ -109,10 +109,10 @@ is insufficient. Choose a tool everyone in your group can use:
 - **[UU (Chinese guide)](https://uu.163.com/blog/lan-multiplayer-guide-net.html):** use the general-purpose LAN option and join the same room. Use the App owner's UU virtual IPv4 address.
 - **[Oray 蒲公英 (Chinese guide)](https://service.oray.com/question/10258.html):** install the client on the computer and phone, then join the same peer network. Allow the phone's VPN request; friends can join with their own [member credentials](https://service.oray.com/question/36199.html). In Piik, select the virtual IPv4 address of the device running Piik App from the member list.
 
-![Join the same virtual network, select its address in the App's Local network mode, then send the site address or room link and confirm the local certificate.](../assets/guide/virtual-lan.en.svg)
+![Join the same virtual network, select its address in the App's Local network mode, then send the channel address or room link and confirm the local certificate.](../assets/guide/virtual-lan.en.svg)
 
 1. Everyone runs the networking tool on their device and joins the same virtual network.
-2. On the device running Piik App, the person hosting the local site checks the virtual IPv4 address assigned to that device by the networking tool. In the Piik App launcher, choose **Local network**, select that same address and click **Open Piik**. If App is running in another mode, finish its current activities. Clear **Open my site when App starts** if enabled, then quit normally and reopen App.
+2. On the device running Piik App, the person hosting the local channel checks the virtual IPv4 address assigned to that device by the networking tool. In the Piik App launcher, choose **Local network**, select that same address and click **Open Piik**. If App is running in another mode, finish its current activities. Clear **Open my channel when App starts** if enabled, then quit normally and reopen App.
 3. The host creates or opens the room, copies the room invitation generated by Piik and sends it to friends. Friends [confirm the local certificate](./troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning) with the host before joining.
 4. Try sending a chat message, then try watching, voice or a file download. Everyone keeps the networking tool running. The host also keeps Piik App running.
 
@@ -126,12 +126,12 @@ Do not send `localhost`, which points to each recipient's own device.
 
 Join only with trusted friends. If the issue persists, [collect reports](./troubleshooting.md#reporting-a-problem) from the same attempt.
 
-To give an App or Server a fixed public site address, use a managed or self-hosted tunnel. [frp and SakuraFrp guide](./frp.md)
+To give an App or Server a fixed public address, use a managed or self-hosted tunnel. [frp and SakuraFrp guide](./frp.md)
 
 ## Use an existing public address
 
 1. In Piik App, open **Change settings**. Under **Public address**, choose **Existing address**.
-2. Enter the HTTPS site address without a room, invitation or path.
+2. Enter the HTTPS address without a room, invitation or path.
 3. Set your reverse proxy to forward HTTP and WebSocket traffic to the **Local forwarding target** shown by the App.
 4. Start the App and check the address before sending a room link.
 

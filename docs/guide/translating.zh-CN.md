@@ -31,7 +31,7 @@ App/Server 界面语言及其选择方式见[界面语言](../standards/naming.m
 
 | 内容 | 修改位置 |
 | --- | --- |
-| App 启动页、网页端与 App 共用界面、3.0 站点与房间，含 tooltip 和无障碍标签 | [语言登记表](../../src/client/locales/index.ts)：[英文](../../src/client/locales/en.ts)、[简体中文](../../src/client/locales/zh.ts)、[繁體中文](../../src/client/locales/zh-Hant.ts)、[日文](../../src/client/locales/ja.ts)、[韩文](../../src/client/locales/ko.ts) |
+| App 启动页、网页端与 App 共用界面、3.0 频道与房间，含 tooltip 和无障碍标签 | [语言登记表](../../src/client/locales/index.ts)：[英文](../../src/client/locales/en.ts)、[简体中文](../../src/client/locales/zh.ts)、[繁體中文](../../src/client/locales/zh-Hant.ts)、[日文](../../src/client/locales/ja.ts)、[韩文](../../src/client/locales/ko.ts) |
 | 欢迎语、等待短句 | 各语言文件中的俏皮话；官网欢迎语共用英文和简体中文词库 |
 | 官网 | [页面正文](../../site/index.html)和[交互文案](../../site/main.js)，按 `en`、`zh-CN` 成对组织 |
 | 宣传短片 | [短片源码说明](../../site/film/README.md)，字幕、插画和播放控件有各自的中英文内容 |
@@ -39,7 +39,7 @@ App/Server 界面语言及其选择方式见[界面语言](../standards/naming.m
 
 修改源码后，重新构建提供该内容的页面或程序：
 
-- **App/Server 界面：** 词库随网页资源打包，需发布更新后的 App 或 Server；远程站点的界面由该 Server 提供。
+- **App/Server 界面：** 词库随网页资源打包，需发布更新后的 App 或 Server；远程频道的界面由该 Server 提供。
 - **官网与短片：** 使用[官网工作流](../operations/website.md)。
 - **指南：** 文档网站在下次发布时从仓库 Markdown 生成，导航与搜索文案位于 `site/docs/`。
 

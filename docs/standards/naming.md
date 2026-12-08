@@ -8,15 +8,19 @@ Use the brand for people and predictable lowercase identifiers for tools.
 Use the same role and action vocabulary in the App, Browser, website and guides.
 Role labels describe permission; a person's chosen nickname stays unchanged.
 
-The approved 3.0 design vocabulary is **Channel → Room → Activity**
-(**频道 → 房间 → 业务**). A Channel contains rooms. A room hosts activities
-such as voice and screen sharing. Use these terms in target designs and diagrams.
+Use **Channel → Room → Activity** (**频道 → 房间 → 业务**) for the 3.0
+product hierarchy in the interface, code, guides and diagrams. A channel
+contains rooms. A room hosts activities such as voice and screen sharing.
+Name the activity directly in controls. The shared UI calls the top level
+**Channel** in English, **频道** in Simplified Chinese, **頻道** in Traditional
+Chinese, **チャンネル** in Japanese and **채널** in Korean.
 
-The current prototype UI calls the Channel a **Site / 站点**. Use the visible
-labels when describing its controls until the UI migration lands. Existing
-code and wire identifiers include `Domain` for the technical authority and
-runtime. Preserve identifier spelling when discussing protocol messages.
-WebRTC data channels and DNS domains retain their technical meanings.
+Name the web address when the Browser or App grants access to an origin. Use
+website and webpage terminology for web content and external playback sources.
+Operational instructions name the App or Server and its operator where they
+perform the action. Preserve identifier spelling when discussing protocol
+messages and runtime boundaries such as `Domain`. WebRTC data channels and DNS
+domains retain their technical meanings.
 
 Two words changed meaning between the generations. In 2.x a **Host** is the
 person sharing and controlling the room. In 3.0 a room's **host** is the device
@@ -85,11 +89,10 @@ listing the runtimes a packaged App does not require adds no useful next step.
 Include an exclusion only when it resolves a real reader choice or limitation.
 
 Write tutorials from an explicit starting point: what the reader needs, which
-visible action to take, and what appears next. Distinguish watching an invitation,
-creating an App room, using an existing site, and deploying a server. Say where
-the site or download comes from; “follow the prompts” cannot stand in for a
-missing prerequisite. Mark passwords and audio options as conditional when they
-are optional. Keep App and Server package names distinguishable at download links.
+visible action to take, and what appears next. Distinguish opening an invitation,
+creating an App room, entering an existing channel, and deploying a server.
+Tell the reader where to get the link or download and give each prerequisite.
+Mark passwords and audio options as conditional when they are optional. Keep App and Server package names distinguishable at download links.
 Public platform notes say what has been tested and invite useful feedback;
 internal phrases such as “this phase's acceptance target” belong in status.
 

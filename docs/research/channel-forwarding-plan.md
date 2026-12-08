@@ -649,7 +649,7 @@ flowchart TD
   C["Channel · authority and connection demand"] -->|"authorized state"| R["RoomRuntime · room grants and delivery intent"]
   R -->|"confirmed path"| P["Activity · selected delivery and pending handoff"]
   R -->|"authorized unmet intent"| C
-  C -->|"business, room and channel demand"| T["TransportBook · channel graph, pair attempts and uses"]
+  C -->|"activity, room and channel demand"| T["TransportBook · channel graph, pair attempts and uses"]
   P -->|"flow lease"| T
   T --> E["Browser media / Native Driver · physical transport"]
   A["Page / Native runtime · downstream counts by kind"] --> E

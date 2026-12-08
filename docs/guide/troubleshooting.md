@@ -54,7 +54,7 @@ If you’re sharing:
 
 - Check your preview. If it’s black, choose the window or screen again.
 - If only one friend can’t see the picture, ask them to try the steps above.
-- If no one can watch and you own the room, open **Room settings → Network**. If **Use site forwarding** appears, turn it on and select **Save**.
+- If no one can watch and you own the room, open **Room settings → Network**. If **Use server forwarding** appears, turn it on and select **Save**.
 
 If it still won’t connect, see [Advanced network checks](./network.md) or [report the problem](#reporting-a-problem).
 
@@ -203,8 +203,8 @@ If muting source sound leaves the echo audible, try turning off the host's **sha
    APIs only on an HTTPS or `localhost` page (a secure context). A plain HTTP LAN
    page can still play video, chat and listen to voice. Changing only the
    URL scheme does not enable HTTPS; `localhost` means the current device.
-2. For a microphone, review this site's browser permission and selected input.
-3. For remote control, update the sharer's App and the site, then refresh the watching
+2. For a microphone, review browser permissions for this address and check the selected input.
+3. For remote control, update the sharer's App and the App or Server running the channel, then refresh the watching
    page. Check that the share is one that [can receive control](./remote-control.md#allow-a-friend-to-control-your-computer)
    and follow the [authorization steps](./room-tools.md#let-a-friend-control-your-shared-screen).
 
@@ -267,7 +267,7 @@ with the codec comparison. If both codecs fail, also check
 
 [Startup](#if-piik-app-wont-start) · [Android installation](#if-the-apk-wont-install-on-android) · [macOS](#if-macos-blocks-piik-app) ·
 [Public address / 1033](#if-a-friends-link-wont-open) · [Local invitation](#if-a-local-invitation-wont-open) ·
-[Local certificate](#if-the-page-shows-a-local-https-certificate-warning) · [Invitation or password](#if-an-invitation-or-password-is-rejected) · [Site connection](#if-the-page-opens-but-wont-connect) · [App version](#if-the-app-and-page-versions-are-incompatible)
+[Local certificate](#if-the-page-shows-a-local-https-certificate-warning) · [Invitation or password](#if-an-invitation-or-password-is-rejected) · [Channel connection](#if-the-page-opens-but-wont-connect) · [App version](#if-the-app-and-page-versions-are-incompatible)
 
 ### If Piik App won’t start
 
@@ -278,10 +278,10 @@ with the codec comparison. If both codecs fail, also check
 3. If startup still fails, save the complete error and download the App report
    from **More options → App report** on the local launcher.
 
-If startup opens an expired temporary site address, return to the App launcher,
-start your site and select startup on its current entry again. **Open my site
-when App starts (mode)** saves the launch mode; an external site's star saves
-its fixed address. Clear the owned-site option before restarting App to choose
+If startup opens an expired temporary channel address, return to the App launcher,
+start your channel and select startup on its current entry again. **Open my channel
+when App starts (mode)** saves the launch mode; an external channel’s star saves
+its fixed address. Clear your channel’s startup option before restarting App to choose
 a different mode.
 
 ### If the APK won’t install on Android
@@ -320,7 +320,7 @@ If you sent the link:
 
 **Note:** Replacing the address invalidates old links. Send the new room link to friends, including those already in the room.
 
-If the link uses a permanent domain, ask the site operator to check it.
+If the link uses a permanent domain, ask the channel operator to check it.
 
 ### If a local invitation won’t open
 
@@ -340,43 +340,44 @@ For setup with UU or Oray, see [virtual LAN setup](./network.md#optional-a-virtu
 
 ### If the page shows a local HTTPS certificate warning
 
-Piik App can use a temporary certificate for a local network invitation. Check that the HTTPS address matches the one your friend confirms. For an expected warning, select **Trust and continue** in Piik App or the browser’s option to continue, if available. If the address differs or a public HTTPS site unexpectedly shows a warning, stop and ask the site operator to check it.
+Piik App can use a temporary certificate for a local network invitation. Check that the HTTPS address matches the one your friend confirms. For an expected warning, select **Trust and continue** in Piik App or the browser’s option to continue, if available. If the address differs or a public HTTPS address unexpectedly shows a warning, stop and ask the channel operator to check it.
 
 <details>
 <summary>Advanced: verify the local certificate fingerprint</summary>
 
-1. On the computer running the site, open the App launcher and expand **Local connection details**. Select **Copy verification details** to get the HTTPS address and the certificate’s **SHA-256 fingerprint**.
+1. On the computer running the channel, open the App launcher and expand **Local connection details**. Select **Copy verification details** to get the HTTPS address and the certificate’s **SHA-256 fingerprint**.
 2. In the warning’s certificate details, compare the **SHA-256 fingerprint** with the value your friend confirms over a trusted channel. Continue only if the fingerprints match.
 
-The temporary certificate changes when the host restarts Piik App. If your browser will not let you continue, use a site whose certificate your device already trusts. See the [server setup guide](../../prototype/channel-server/README.md#run).
+The temporary certificate changes when the host restarts Piik App. If your browser will not let you continue, use a channel address whose certificate your device already trusts. See the [server setup guide](../../prototype/channel-server/README.md#run).
 
 </details>
 
 ### If an invitation or password is rejected
 
 Open the full current room link, including its invitation part when present.
-Sites open without a separate invitation or passphrase. A private room can
+Channels open without a separate invitation or passphrase. A private room can
 require its own invitation or room password. Ask its owner for the current link
-after a reset. A rejected room invitation does not stop you using the site or
+after a reset. A rejected room invitation does not stop you using the channel or
 its public rooms. Use the same
 browser profile to retain your existing identity; private/incognito profiles
 have separate saved credentials.
 
-If Piik asks you to refresh, click **Refresh page**. If it asks you to update the
-site, contact the administrator who runs its Piik App or Server.
+If Piik asks you to refresh, click **Refresh page**. If Piik reports that the
+channel needs a newer version, ask the channel administrator to update the Piik
+App or Server hosting it.
 
 ### If the page opens but won’t connect
 
 Open **Connection help** on the connection screen. If Piik answered the web
-request but the site still cannot connect, ask the site administrator to check
+request but the channel still cannot connect, ask the channel administrator to check
 that the proxy forwards WebSockets to the same Piik service as the webpage.
-If the check cannot confirm a Piik response, ask the site administrator for the current site address.
+If the check cannot confirm a Piik response, ask the channel administrator for the current channel address.
 
 #### If you can’t create a room
 
-When room creation fails, check the site connection. Room creation
-uses the site's established WebSocket. If Piik says the room does not meet the
-site's creation policy, ask the site owner which rooms guests can create.
+When room creation fails, check the channel connection. Room creation
+uses the channel's established WebSocket. If Piik says the room does not meet the
+channel's creation policy, ask the channel owner which rooms guests can create.
 If the WebSocket connection itself returns HTTP 403, check the proxy logs,
 the upstream service and the browser's exact origin. [server setup](../../prototype/channel-server/README.md#run)
 
@@ -384,24 +385,24 @@ the upstream service and the browser's exact origin. [server setup](../../protot
 
 Open Piik App and keep it running. Click **App → Retry** in the webpage, then
 allow local-network access if your browser asks. If the **Open App page** button
-does not open the approval page, allow popups for this site and try again.
+does not open the approval page, allow popups for this web address and try again.
 
 ### If the App and page versions are incompatible
 
 If Piik asks you to update the App, install the latest App from the [Piik homepage](https://piik.tv/#download) and restart it. If it asks you to refresh, reload the page. If
-the page still needs an update, contact the site administrator. Then select
+the page still needs an update, contact the channel administrator. Then select
 **App** again.
 
 ## Chat and files
 
 ### If chat or history won’t load
 
-1. Check the site connection at the top. Use **Reconnect** when it is disconnected.
-2. Read the room notice. For an unavailable Browser-hosted room, ask its creator to reopen the hosting page in the original profile. For an App-hosted room, ask them to restart the hosting App. For a Server-hosted room, ask the site operator to check the Server.
+1. Check the channel connection at the top. Use **Reconnect** when it is disconnected.
+2. Read the room notice. For an unavailable Browser-hosted room, ask its creator to reopen the hosting page in the original profile. For an App-hosted room, ask them to restart the hosting App. For a Server-hosted room, ask the channel operator to check the Server.
 3. If the room is online, use **Load messages** after a failed read and keep the complete error. A storage error belongs to the room host; collect its report too.
 
 Chat, history, message reactions and attachment descriptions travel through
-the site connection. They do not need media UDP. If chat works but picture,
+the channel connection. They do not need media UDP. If chat works but picture,
 voice or file transfer fails, check that activity below.
 
 ### If an attachment won’t open or download
@@ -414,14 +415,13 @@ downloading, then choose **Download** again.
 3. If messages arrive but downloads do not, check [peer connectivity](./network.md). File bytes and chat descriptions use separate delivery paths.
 4. If the browser reports a failed save, check its download list, free space and chosen folder permissions. Include the exact browser error in your report.
 
-A failed or canceled file transfer does not end room chat. Do not clear site
-storage to retry; that can remove retained files, identity or a Browser-hosted room.
+A failed or canceled file transfer does not end room chat. Do not clear browser storage for this address to retry; that can remove retained files, identity or a Browser-hosted room.
 
 ### The App reports `unsupported_storage_version`
 
 This error, or `unsupported_domain_checkpoint`, means the running version cannot
 read your saved data. Open it with the Piik build that saved it. For a
-Browser-hosted room, use that build at the original site address in the
+Browser-hosted room, use that build at the original web address in the
 original browser profile.
 
 To try the new build while keeping the old data, use a separate browser profile,
@@ -445,12 +445,12 @@ See [Manage a room](./room-tools.md#manage-a-room).
 
 Watchers only need their browser. Driver checks and installation belong on the sharer.
 
-## Local networks, your own domain, and existing sites
+## Local networks, your own domain, and existing channels
 
 For pictures, voice or file content that cannot connect after the basic checks,
 use the [network guide](./network.md). It groups browser restrictions, network
 comparisons, virtual-LAN solutions and router checks. Chat/history problems
-start with [site connection and hosting](#if-chat-or-history-wont-load).
+start with [channel connection and hosting](#if-chat-or-history-wont-load).
 
 ## Reporting a problem
 

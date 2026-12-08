@@ -29,6 +29,13 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Engineering and delivery
 
+- [ ] **Complete 3.0 terminology.** Apply the accepted Channel → Room → Activity
+  vocabulary to current guides, previews and native console messages. Settle
+  role labels without conflating ownership with the runtime hosting a room.
+  Align internal executable targets and retire prototype directory names in a
+  coordinated build change, including their scripts and imports. Keep measured
+  historical paths and published protocol/storage identifiers attached to their
+  actual contracts. [Naming owner](./standards/naming.md)
 - [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows
   x64 App, Linux x64 Server and universal Android candidate, targeting expanded
   feedback during the week of 7–13 December. Prioritize first
@@ -399,11 +406,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   should remember only explicit changes and preserve an existing share's own
   choices during replacement. Review these shared owners together after the
   current functional candidate is ready.
-- [ ] **Remember App exit choice.** Offer an optional remembered Background or
-  Quit action in the exit confirmation, never saving Cancel. Keep the choice
-  with this App's preferences and let App settings restore the prompt. Preserve
-  platform support for continuing in the background and the current no-impact
-  exit behavior.
+- [ ] **macOS exit-choice acceptance.** Verify the remembered Background/Quit
+  choice and restoring Ask on the native macOS App, including its actual
+  background support and explicit exit action.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the
