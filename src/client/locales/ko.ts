@@ -314,6 +314,7 @@ export const ko = {
   "conversation.editFailed": "변경 사항을 저장하지 못했어요. 다시 시도해 주세요.",
   "screen.retryPicture": "화면 다시 연결",
   "conversation.edited": "수정됨",
+  "conversation.messageActions": "메시지 작업",
   "conversation.deleteMessage": "이 메시지 삭제",
   "conversation.confirmDeleteMessage": "이 메시지와 첨부 파일을 영구 삭제할까요? 이미 다운로드한 파일은 그대로 남아요.",
   "screen.sharedSound": "공유 소리: {title}",

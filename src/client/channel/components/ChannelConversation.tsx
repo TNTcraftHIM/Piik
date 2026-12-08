@@ -29,6 +29,10 @@ import { useProfileDirectory } from "../use-channel";
 import { ChannelMentionSuggestions, editMentions, matchingMentionUsers, mentionQuery } from "./ChannelMentionSuggestions";
 import "./channel-conversation.css";
 
+function usesTouchInput(element: HTMLElement) {
+  return element.ownerDocument.defaultView?.matchMedia("(hover: none) and (pointer: coarse)").matches;
+}
+
 type Draft = { text: string; files: DraftFile[]; mentions: NonNullable<ChatOptions["mentions"]>; reply?: { seq: number; messageId: string; notify: boolean; name: string; text: string } };
 const emptyDraft: Draft = { text: "", mentions: [], files: [] };
 type FailedSend = { bindingId?: string; draft: Draft; message: CopyKey; code?: string | null };
@@ -88,7 +92,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
       view.removeEventListener("focus", refresh);
     };
   }, [surfaceDocument, hidden]);
-  const [deleteTarget, setDeleteTarget] = useState<{ message: ChannelMessage; trigger: HTMLButtonElement } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ message: ChannelMessage; trigger: HTMLElement } | null>(null);
   const conversationScope = JSON.stringify([domainId, selfUserId, roomId]);
   useLayoutEffect(() => { setDeleteTarget(null); }, [conversationScope, bindingId, hidden, !!onDeleteMessage]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -535,7 +539,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     const trigger = deleteTarget?.trigger;
     trigger?.ownerDocument.defaultView?.requestAnimationFrame(() => {
       if (trigger.isConnected) {
-        trigger.closest<HTMLElement>("article")?.focus({ preventScroll: true });
+        trigger.parentElement?.closest<HTMLElement>("article")?.focus({ preventScroll: true });
         trigger.focus({ preventScroll: true });
       } else log.current?.focus({ preventScroll: true });
     });
@@ -722,7 +726,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
           }
           if (query && candidates[activeMention] && event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey) { event.preventDefault(); selectMention(candidates[activeMention], query); return; }
           if (event.key !== "Enter") return;
-          const touchKeyboard = event.currentTarget.ownerDocument.defaultView?.matchMedia("(hover: none) and (pointer: coarse)").matches;
+          const touchKeyboard = usesTouchInput(event.currentTarget);
           if (event.ctrlKey || event.metaKey || (!event.shiftKey && !touchKeyboard)) {
             event.preventDefault(); event.currentTarget.form?.requestSubmit();
           }
@@ -757,7 +761,7 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, users, p
   onMention(user: Pick<ChannelUser, "id" | "name">): void;
   onMessage?(seq: number): void;
   onEdit?(message: ChannelMessage): void;
-  onDelete?(target: { message: ChannelMessage; trigger: HTMLButtonElement }): void;
+  onDelete?(target: { message: ChannelMessage; trigger: HTMLElement }): void;
 }) {
   const { lang } = useCopy();
   const formats = useMemo(() => messageDateFormats(lang, timeZone), [lang, timeZone]);
@@ -806,21 +810,47 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
   mentionName?: string;
   onMention(user: Pick<ChannelUser, "id" | "name">): void;
   onEdit?(message: ChannelMessage): void;
-  onDelete?(target: { message: ChannelMessage; trigger: HTMLButtonElement }): void;
+  onDelete?(target: { message: ChannelMessage; trigger: HTMLElement }): void;
   deleting?: boolean;
 }) {
   const { t } = useCopy();
   const mentioned = message.mentions?.some(mention => mention.userId === selfUserId)
     || (message.reply?.notify && "userId" in message.reply && message.reply.userId === selfUserId);
   const row = useRef<HTMLElement>(null);
+  // A press held for the platform's text selection, or a tap that clears a selection, is not a tap on the message.
+  const held = useRef(false);
+  function showActions(element: HTMLElement) {
+    const panel = element.querySelector<HTMLElement>(".c3-content-actions");
+    panel?.showPopover({ source: element });
+    panel?.focus({ preventScroll: true });
+  }
   const effectAnchor = useCallback(() => row.current?.closest(".c3-message-content")
     ?.querySelector(`[data-message-id="${CSS.escape(authorMessageId)}"] > .lr-person`) ?? null, [authorMessageId]);
   const date = new Date(message.time);
+  const mentionLabel = t("conversation.mention", { name });
   const iso = date.toISOString(), tooltip = formats.tooltip(date);
   return <>
     {newDay && <div className="c3-message-date"><time dateTime={iso}>{formats.divider(date)}</time></div>}
     {unread && <div className="c3-message-date c3-unread-divider">{t("conversation.newMessages")}</div>}
-    <article ref={row} tabIndex={0} className={`c3-message c3-reaction-message${grouped ? " is-continuation" : ""}${mentioned ? " is-mentioned" : ""}`} data-message-id={message.id} data-message-seq={message.seq}>
+    <article ref={row} tabIndex={0}
+      onPointerDown={event => { held.current = !(event.currentTarget.ownerDocument.getSelection()?.isCollapsed ?? true); }}
+      onPointerCancel={() => { held.current = true; }}
+      onContextMenu={() => { held.current = true; }}
+      onClick={event => {
+        if (!usesTouchInput(event.currentTarget) || held.current || event.defaultPrevented) return;
+        if ((event.target as Element).closest("button, a, img, video, audio, input, textarea, select, .c3-message-mention, .c3-message-reference, .c3-attachment, .c3-content-actions")) return;
+        const selection = event.currentTarget.ownerDocument.getSelection();
+        if (selection && !selection.isCollapsed) return;
+        showActions(event.currentTarget);
+      }}
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget || !usesTouchInput(event.currentTarget)) return;
+        if (event.key === "Enter" || event.key === " " || event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+          event.preventDefault();
+          showActions(event.currentTarget);
+        }
+      }}
+      className={`c3-message c3-reaction-message${grouped ? " is-continuation" : ""}${mentioned ? " is-mentioned" : ""}`} data-message-id={message.id} data-message-seq={message.seq}>
     {!grouped && <PawnSvg portrait color={participantColor(message.userId)} identity={message.userId} avatar={avatar} />}
     <div className="c3-message-body" title={grouped ? tooltip : undefined}><div className={grouped ? "visually-hidden" : "c3-message-meta"}><strong>{name}</strong>
       <time dateTime={iso} title={grouped ? undefined : tooltip} aria-label={tooltip}>{formats.clock(date, today)}</time>
@@ -836,21 +866,26 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
     {message.editedAt !== undefined && <time className="c3-message-edited" dateTime={new Date(message.editedAt).toISOString()}
       title={formats.tooltip(new Date(message.editedAt))}>{t("conversation.edited")}</time>}
     <ChannelContentReactions reactions={message.reactions} session={interaction} target={{ messageSeq: message.seq, messageId: message.id }} disabled={!available}
-      effectAnchor={effectAnchor} effectsEnabled={effectsEnabled} actions={<>
-      <Tooltip text={t("conversation.mention", { name })}><button type="button" className="lr-btn is-compact is-quiet c3-mention-author" aria-label={t("conversation.mention", { name })}
-        disabled={mentionName === undefined} onClick={() => { if (mentionName !== undefined) onMention({ id: message.userId, name: mentionName }); }}>@</button></Tooltip>
-      <ChannelAction icon="reply" iconOnly quiet textTooltip
+      row={row} effectAnchor={effectAnchor} effectsEnabled={effectsEnabled} actions={(sheet, close) => <>
+      <Tooltip disabled={sheet} text={mentionLabel}><button type="button" className="lr-btn is-compact is-quiet c3-mention-author" aria-label={mentionLabel}
+        disabled={mentionName === undefined} onClick={() => {
+          close();
+          if (mentionName !== undefined) onMention({ id: message.userId, name: mentionName });
+        }}>@{sheet && <span className="lr-cap">{mentionLabel}</span>}</button></Tooltip>
+      <ChannelAction icon="reply" iconOnly={!sheet} quiet textTooltip={!sheet}
       label={!available ? t("conversation.replyUnavailable") : t("conversation.reply")}
-      disabled={!available || !onReply} onClick={() => onReply?.({
-        seq: message.seq, messageId: message.id, notify: true, name, text: message.text || t("conversation.attachment"),
-      })} />
-      {onEdit && <ChannelAction icon="pencil" iconOnly quiet textTooltip label={t(available ? "conversation.editMessage" : "conversation.editUnavailable")}
-        disabled={!available} onClick={() => onEdit(message)} />}
-      {onDelete && <ChannelAction icon="trash" iconOnly danger textTooltip label={t(available ? "conversation.deleteMessage" : "conversation.deleteUnavailable")}
+      disabled={!available || !onReply} onClick={() => {
+        close();
+        onReply?.({ seq: message.seq, messageId: message.id, notify: true, name, text: message.text || t("conversation.attachment") });
+      }} />
+      {onEdit && <ChannelAction icon="pencil" iconOnly={!sheet} quiet textTooltip={!sheet} label={t(available ? "conversation.editMessage" : "conversation.editUnavailable")}
+        disabled={!available} onClick={() => { close(); onEdit(message); }} />}
+      {onDelete && <ChannelAction icon="trash" iconOnly={!sheet} danger textTooltip={!sheet} label={t(available ? "conversation.deleteMessage" : "conversation.deleteUnavailable")}
         disabled={!available} busy={deleting} hasPopup="dialog" onClick={event => {
           if (!event) return;
-          event.currentTarget.focus({ preventScroll: true });
-          onDelete({ message, trigger: event.currentTarget });
+          const trigger = close() && row.current ? row.current : event.currentTarget;
+          trigger.focus({ preventScroll: true });
+          onDelete({ message, trigger });
         }} />}</>} />
     </div></div>
     </article>

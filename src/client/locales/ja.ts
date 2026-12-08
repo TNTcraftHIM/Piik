@@ -314,6 +314,7 @@ export const ja = {
   "conversation.editFailed": "変更を保存できませんでした。もう一度お試しください。",
   "screen.retryPicture": "映像に再接続",
   "conversation.edited": "編集済み",
+  "conversation.messageActions": "メッセージの操作",
   "conversation.deleteMessage": "このメッセージを削除",
   "conversation.confirmDeleteMessage": "このメッセージと添付ファイルを完全に削除しますか？ダウンロード済みのファイルは残ります。",
   "screen.sharedSound": "共有音声：{title}",

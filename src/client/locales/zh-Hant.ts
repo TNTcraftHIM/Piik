@@ -314,6 +314,7 @@ export const zhHant = {
   "conversation.editFailed": "無法儲存變更，請再試一次。",
   "screen.retryPicture": "重新連接畫面",
   "conversation.edited": "已編輯",
+  "conversation.messageActions": "訊息操作",
   "conversation.deleteMessage": "刪除這則訊息",
   "conversation.confirmDeleteMessage": "要永久刪除這則訊息及其附件嗎？已下載的檔案仍會保留。",
   "screen.sharedSound": "{title}的分享聲音",

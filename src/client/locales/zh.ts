@@ -312,6 +312,7 @@ export const zh = {
   "conversation.saveEdit": "保存修改",
   "conversation.editFailed": "未能保存修改，请重试。",
   "conversation.edited": "已编辑",
+  "conversation.messageActions": "消息操作",
   "conversation.deleteMessage": "删除这条消息",
   "conversation.confirmDeleteMessage": "永久删除这条消息及其附件？已下载的文件仍会保留。",
   "screen.sharedSound": "{title}的分享声音",

@@ -314,6 +314,7 @@ export const en: Record<CopyKey, string> = {
   "conversation.saveEdit": "Save changes",
   "conversation.editFailed": "Could not save changes. Try again.",
   "conversation.edited": "Edited",
+  "conversation.messageActions": "Message actions",
   "conversation.deleteMessage": "Delete this message",
   "conversation.confirmDeleteMessage": "Permanently delete this message and its attachments? Saved downloads are kept.",
   "screen.sharedSound": "Shared sound: {title}",

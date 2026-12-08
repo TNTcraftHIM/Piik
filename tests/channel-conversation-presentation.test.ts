@@ -70,6 +70,79 @@ function mountComposer() {
   return { container, root, button, retry: () => act(() => dispatch("click", button("Retry"))) };
 }
 
+test.each([true, false])("message tap and embedded controls with touch input %s", async touch => {
+  const { container, root, dispatch } = mountReactDOM();
+  const props = conversationProps([1]);
+  props.messages[0].text = "[Piik](https://example.org)";
+  props.messages[0].reactions = { revision: 1, counts: { heart: 1 } };
+  const send = vi.fn();
+  const snapshot = { reactions: [], canSend: true, reactionIds: ["heart"] };
+  const interaction = { subscribe: () => () => {}, getReactionSnapshot: () => snapshot, send };
+  try {
+    await act(() => root.render(createElement(ConversationView, { ...props, interaction: interaction as never })));
+    const row = container.getElementsByTagName("article")[0];
+    const actions = Array.from(row.getElementsByTagName("*")).find(el => el.getAttribute("class")?.includes("c3-content-actions"))!;
+    const show = vi.fn();
+    Object.assign(actions, { showPopover: show, focus: vi.fn() });
+    Object.assign(row, { querySelector: () => actions });
+    Object.assign(row.ownerDocument!, { getSelection: () => null, defaultView: { HTMLIFrameElement: class {}, matchMedia: () => ({ matches: touch }) } });
+    const link = row.getElementsByTagName("a")[0];
+    const chip = Array.from(row.getElementsByTagName("button")).find(el => el.getAttribute("class")?.includes("c3-message-reaction"))!;
+    for (const control of [link, chip]) {
+      Object.assign(control, { closest: (selector: string) => selector.split(",").some(s => s.trim() === control.tagName) ? control : null });
+      await act(() => dispatch("click", control));
+    }
+    expect(send).toHaveBeenCalledOnce();
+    expect(show).not.toHaveBeenCalled();
+    await act(() => dispatch("click", row));
+    expect(show).toHaveBeenCalledTimes(touch ? 1 : 0);
+    if (touch) expect(actions.getAttribute("popover")).toBe("auto");
+    else {
+      const picker = Array.from(actions.getElementsByTagName("button")).find(el => el.getAttribute("class")?.includes("c3-add-reaction"));
+      expect(picker?.getAttribute("aria-haspopup")).toBe("dialog");
+    }
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test("choosing Delete closes message actions and Cancel returns focus to the row", async () => {
+  const { container, root, dispatch } = mountReactDOM();
+  const props = { ...conversationProps([1]), selfUserId: "author", onDeleteMessage: vi.fn() };
+  const page = container.ownerDocument!;
+  Object.assign(page, { body: container, dispatchEvent: vi.fn() });
+  const create = vi.mocked(document.createElement).getMockImplementation()!;
+  const toggles = new Map<Element, EventListener>();
+  vi.mocked(document.createElement).mockImplementation(tag => {
+    const node = create(tag);
+    return Object.assign(node, { addEventListener(type: string, listener: EventListener) {
+      if (type === "toggle" && !toggles.has(node)) toggles.set(node, listener);
+    } });
+  });
+  try {
+    await act(() => root.render(createElement(ConversationView, props)));
+    const row = container.getElementsByTagName("article")[0];
+    const panel = Array.from(row.getElementsByTagName("*")).find(el => el.getAttribute("class")?.includes("c3-content-actions"))!;
+    const button = (label: string) => Array.from(container.getElementsByTagName("button")).find(el => el.getAttribute("aria-label") === label)!;
+
+    const hide = vi.fn(), focus = vi.fn();
+    Object.assign(panel, { matches: (selector: string) => selector === ":popover-open", hidePopover: hide });
+    Object.assign(row, { focus, isConnected: true });
+    const toggle = toggles.get(panel as unknown as Element);
+    expect(toggle).toBeDefined();
+    await act(() => toggle!({ type: "toggle", target: panel, newState: "open" } as unknown as Event));
+    expect(panel.getAttribute("aria-label")).toBe("Message actions");
+    const remove = button("Delete this message");
+    expect(remove.textContent).toContain("Delete this message");
+    await act(() => dispatch("click", remove));
+    expect(hide).toHaveBeenCalledOnce();
+    expect(container.getElementsByTagName("dialog").length).toBe(1);
+    Object.assign(page, { defaultView: { HTMLIFrameElement: class {}, requestAnimationFrame: (next: () => void) => next() } });
+    focus.mockClear();
+    await act(() => dispatch("click", button("Cancel")));
+    expect(focus).toHaveBeenCalledOnce();
+    expect(props.onDeleteMessage).not.toHaveBeenCalled();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
 test("returning a detached conversation to collapsed chat preserves its message edit until the room binding changes", async () => {
   const { container, root, dispatch } = mountReactDOM();
   const popout = Object.assign(new EventTarget(), { defaultView: null }) as unknown as Document;

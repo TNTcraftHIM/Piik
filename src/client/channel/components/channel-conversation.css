@@ -42,9 +42,34 @@
 .c3-message-body { flex: 0 1 auto; width: fit-content; max-width: 100%; min-width: 0; }
 .c3-message-content-body { --message-action-size: 24px; max-width: 80ch; }
 .c3-message-content-body > .c3-message-reactions { display: inline; position: static; margin: 0; }
-.c3-message-content-body .c3-content-actions { margin-inline-start: 6px; vertical-align: top; visibility: hidden; }
+.c3-message-content-body .c3-content-actions:not(:popover-open) {
+  position: static;
+  width: auto;
+  margin: 0;
+  margin-inline-start: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+  vertical-align: top;
+  visibility: hidden;
+}
 .c3-message:is(:hover, :focus-within, :has([aria-expanded="true"])) .c3-content-actions { visibility: visible; }
-.c3-message .c3-content-actions .lr-btn { --button-size: var(--message-action-size); --button-icon-size: 16px; min-width: var(--message-action-size); height: var(--message-action-size); padding: 0 2px; line-height: 1; }
+.c3-message .c3-content-actions:where(:not(:popover-open)) .lr-btn { --button-size: var(--message-action-size); --button-icon-size: 16px; min-width: var(--message-action-size); height: var(--message-action-size); padding: 0 2px; line-height: 1; }
+@media (hover: none) and (pointer: coarse) {
+  .c3-message-content-body .c3-content-actions:not(:popover-open) { display: none; }
+}
+.c3-content-actions:popover-open {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  --sheet-padding-bottom: 8px;
+}
+.c3-content-actions:popover-open .lr-reaction-grid { align-self: center; }
+.c3-content-actions:popover-open > .lr-btn,
+.c3-content-actions:popover-open .c3-mention-author { justify-content: flex-start; min-height: var(--control-compact-size); width: 100%; }
 .c3-message-content-body .c3-message-reaction-counts:not(:empty) { display: inline-flex; flex-wrap: wrap; gap: 5px; margin-inline-start: 6px; vertical-align: middle; }
 .c3-message-edited {
   display: inline-block;
@@ -55,6 +80,7 @@
 }
 .c3-message-markdown:has(> p:only-child) + .c3-message-edited { margin-inline-start: .5em; }
 .c3-mention-author { font-size: var(--button-icon-size); }
+.c3-mention-author.lr-btn > .lr-cap { font-size: var(--control-label-size); }
 @media (pointer: coarse) {
   .c3-message-content-body { --message-action-size: 32px; }
 }
