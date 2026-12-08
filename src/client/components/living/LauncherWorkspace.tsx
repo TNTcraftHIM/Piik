@@ -62,12 +62,6 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
         {bookmarks?.map(site => <SiteRow key={site.id} name={site.name} origin={site.origin}
           compact={!sidebarOpen} onOpen={() => onOpenBookmark(site)} onManage={() => onManageBookmarks(site.origin)} />)}
       </nav>
-      {sidebarOpen && <div className="lr-launcher-local">
-        <span className="lr-launcher-local-icon"><Glyph name="display" size={20} /></span>
-        <div><strong>{t("client.launcher.thisDevice")}</strong>
-          <small role={starting ? "status" : undefined}>{t(starting ? "client.launch.starting" : ready ? "client.launcher.running" : "client.launcher.ready")}</small></div>
-        {ready && <span className="lr-launcher-live-dot" aria-hidden="true" />}
-      </div>}
     </WorkspaceSidebar>
     <div className="lr-launcher-main" inert={narrow && drawerOpen || undefined}>
       <header className="lr-launcher-welcome">
@@ -78,8 +72,10 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
         <WelcomeLine />
       </header>
       <section className="lr-launcher-host">
-        <div className="lr-launcher-host-icon"><Glyph name={ready ? "check" : "cast"} size={26} /></div>
-        <div><h2>{t(ready ? "client.launcher.siteReady" : "client.launch.room")}</h2><p>{ready ? t("client.launcher.siteReadyHint") : published ?? t("client.launcher.hostHint")}</p></div>
+        <div className="lr-launcher-host-summary" aria-live="polite"><h2>
+          {t(starting ? "client.launch.starting" : ready ? "client.launcher.siteReady" : "client.launch.room")}
+          {ready && <Glyph name="check" size={20} />}
+        </h2><p>{ready ? t("client.launcher.siteReadyHint") : published ?? t("client.launcher.hostHint")}</p></div>
         {localSiteAction}
         {children && <div className="lr-launcher-results">{children}</div>}
       </section>

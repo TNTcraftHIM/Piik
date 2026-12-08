@@ -16,12 +16,6 @@
 .lr-launcher-saved-heading { flex: none; margin-block-end: 4px; }
 .lr-launcher-sites { display: grid; min-height: 0; margin-inline: 8px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
 .lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-sites { scrollbar-width: none; }
-.lr-launcher-local { display: flex; flex: none; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 16px 6px 0; margin: auto 12px 0; }
-.lr-launcher-local strong, .lr-launcher-local small { display: block; }
-.lr-launcher-local strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.lr-launcher-local small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); margin-top: 5px; }
-.lr-launcher-local-icon { color: var(--muted); }
-.lr-launcher-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--live); margin-left: auto; }
 .lr-launcher-main { grid-area: 1 / 2; display: flex; flex-direction: column; padding: clamp(16px, 4vh, 32px) clamp(24px, 4vw, 44px) 16px; min-width: 0; }
 .lr-launcher-main > * { flex: none; }
 .lr-launcher-welcome { position: relative; padding: 0 0 clamp(8px, 2vh, 18px); }
@@ -38,10 +32,10 @@
 .lr-launcher-join p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 12px 0 0; color: var(--muted); }
 .lr-launcher-join p[role=alert] { color: var(--danger-ink); }
 .lr-launcher-host { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-block: 12px 18px; }
-.lr-launcher-host > div:nth-child(2) { flex: 1 0 min(100%, 12rem); }
-.lr-launcher-host-icon { color: var(--muted); }
-.lr-launcher-host h2 { margin-bottom: 8px; }
-.lr-launcher-host > div > p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 0; color: var(--muted); }
+.lr-launcher-host > .lr-launcher-host-summary { flex: 1 0 min(100%, 12rem); }
+.lr-launcher-host h2 > svg { color: var(--live-ink); }
+.lr-launcher-host h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.lr-launcher-host-summary > p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 0; color: var(--muted); }
 .lr-launcher-host > .lr-btn { flex-shrink: 0; margin-inline-start: auto; }
 /* Changing the settings and starting go together: they wrap as one group, never one alone on a line. */
 .lr-launcher-host-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-inline-start: auto; }
@@ -78,10 +72,9 @@
   .lr-launcher-welcome-mark svg { width: 48px; height: 48px; }
   .lr-launcher-host { padding-block: 8px 12px; gap: 10px; }
   .lr-launcher-join { padding-top: 12px; }
-  .lr-launcher-host-icon { display: none; }
   .lr-launcher-footer { padding-top: 8px; }
   /* The action keeps one place in every state of the site: under its text, at the end. */
-  .lr-launcher-host > div:nth-child(2) { flex-basis: 100%; }
+  .lr-launcher-host > .lr-launcher-host-summary { flex-basis: 100%; }
 }
 
 .lr-launcher-join form > label { flex: 1 0 min(100%, 14rem); }
