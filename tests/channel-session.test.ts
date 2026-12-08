@@ -2970,17 +2970,25 @@ test("a failed person-started voice unmute preserves the page error", async () =
   } finally { session.close(); }
 });
 
-test("a voice join owned by its control returns the failure without the page banner", async () => {
+test("a timed-out voice join releases its control for retry without waiting for the compensating leave", async () => {
   const { session, socket } = await setup(3, false);
-  microphoneMixer([]);
-  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn().mockRejectedValue(new DOMException("Microphone declined", "NotAllowedError")) } });
+  vi.useFakeTimers();
   try {
-    const denied = expect(session.joinVoice("first", false, false)).rejects.toThrow("voice_microphone_permission_denied");
-    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "voice", roomId: "first", joined: false }));
-    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
-    await denied;
+    const timedOut = expect(session.joinVoice("first", true, false)).rejects.toThrow("request_timeout");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await timedOut;
+    expect(session.voiceBusy("first")).toBe(false);
+    const leave = socket.sent.at(-1)!;
+    expect(leave).toMatchObject({ type: "voice", roomId: "first", joined: false });
     expect(session.getSnapshot().error).toBeNull();
-  } finally { session.close(); }
+    const retry = session.joinVoice("first", true);
+    expect(socket.sent.at(-1)).toMatchObject({ type: "voice", roomId: "first", joined: true });
+    socket.receive({ type: "reply", requestId: leave.requestId, result: { type: "error", code: "room_host_offline" } });
+    expect(session.voiceBusy("first")).toBe(true);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    await retry;
+    expect(session.getSnapshot().error).toBeNull();
+  } finally { session.close(); vi.useRealTimers(); }
 });
 
 test("a manual picture Watch returns its failure and preserves the session notice", async () => {
