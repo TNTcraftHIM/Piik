@@ -126,7 +126,7 @@ export class ChannelMedia {
     this.refresh();
     const updates = [...this.peerRuntimes()].flatMap(peer => peer.plan.outgoing
       .filter(flow => flow.publicationId === id && flow.inputFlowId === null)
-      .map(flow => peer.transport.configureVideoCodec(flow.id, codec.primary, codec.automatic)));
+      .map(flow => peer.transport.configureVideoCodec(flow.id, codec.primary, codec.better)));
     return Promise.all(updates).then(results => {
       if (results.some(outcomes => outcomes.some(outcome => outcome !== "applied"))) throw new Error("capture_codec_not_negotiated");
     });
@@ -768,9 +768,9 @@ export class ChannelMedia {
           }
           break;
         }
-        // A better picture is for a viewer that goes on with this flow under the automatic choice. It is offered once
+        // A better picture is for a viewer that goes on with this flow under a choice that tries one. It is offered once
         // the viewer has proved this picture, while the pair compares no other route.
-        const better = !local?.codec?.automatic || publication.kind !== "screen" || !flow.selected || (local.paused ?? publication.paused) ? undefined
+        const better = !local?.codec?.better.length || publication.kind !== "screen" || !flow.selected || (local.paused ?? publication.paused) ? undefined
           : peer.plan.outgoing.every(other => other.selected)
             && publication.audience.some(viewer => viewer.sessionId === peer.plan.peerId && viewer.state === "active") ? "offer" : "hold";
         outgoing.set(flow.id, { kind: publication.kind, stream: stream ?? null,

@@ -343,7 +343,10 @@ impl Fixture {
                             let payloads=video_payloads(&parent.video_codec,self.frame,keyframe)?;
                             let last=payloads.len()-1;
                             let packets=payloads.into_iter().enumerate().map(|(part,payload)|rtp::Packet{header:rtp::header::Header{version:2,marker:part==last,sequence_number:(self.frame as usize+part)as u16,timestamp:parent.base.wrapping_add(self.frame*1800),..Default::default()},payload}).collect();
-                            send_rid(&self.remote[&parent.pair],parent.video,rid.clone(),packets,wallclock,&self.writable[&parent.video]).await?;
+                            send_rid(
+                                &self.remote[&parent.pair], parent.video, rid.clone(),
+                                &parent.video_codec, packets, wallclock, &self.writable[&parent.video],
+                            ).await?;
                         }
                     }
                 }
@@ -515,17 +518,18 @@ pub(in crate::peer) async fn send(
     at: Instant,
     writable: &Notify,
 ) -> Result<()> {
-    send_rid(transport, id, String::new(), packets, at, writable).await
+    let codec = transport.output_codec(id, String::new()).await?;
+    send_rid(transport, id, String::new(), &codec, packets, at, writable).await
 }
 pub(in crate::peer) async fn send_rid(
     transport: &Transport,
     id: Uuid,
     rid: String,
+    actual_codec: &RtpCodec,
     mut packets: Vec<rtp::Packet>,
     at: Instant,
     writable: &Notify,
 ) -> Result<()> {
-    let actual_codec = transport.output_codec(id, rid.clone()).await?;
     loop {
         let ready = writable.notified();
         tokio::pin!(ready);

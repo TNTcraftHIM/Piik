@@ -71,11 +71,12 @@ pub(crate) fn demands(
 ) -> Vec<VideoDemand> {
     let negotiated: Arc<[RtpCodecParameters]> = codecs.into();
     let picture = inputs.iter().filter_map(|(_, input)| input.upgrade()).find(|input| input.wants_picture());
-    let has_upgrade = source.picture_candidates().next().is_some();
     let grant = allocation.forwarding;
     let accepts = |codec: &super::RtpCodec| {
-        let family = picture.as_ref().map_or_else(|| !has_upgrade || !codec.is_picture_family(), |input| input.accepts_picture_family(codec));
-        family && codecs.iter().any(|negotiated| super::compatible(codec, &negotiated.rtp_codec))
+        // A picture trial narrows the negotiated set. Ordinary RID allocation can
+        // forward a floor and still need a different encoder for its remaining grant.
+        picture.as_ref().is_none_or(|input| input.accepts_picture_family(codec))
+            && codecs.iter().any(|negotiated| super::compatible(codec, &negotiated.rtp_codec))
     };
     let target = source.encoder_target(accepts);
     #[cfg(feature = "capture")]

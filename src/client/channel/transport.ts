@@ -843,9 +843,10 @@ export class ChannelTransport {
       // A floor already sending a better picture has moved: its viewer proved that picture.
       if (!owner.better || owner.editing || owner.failed || owner.replacement || !owner.profile || !owner.codec || !floor || !floor.codecSelection
         || !this.stableSenders?.has(floor.sender) || this.betterCodec(floor)) continue;
+      const families = owner.codec.better;
       const judged = floor.tried?.source === floor.source && videoQualitySettingsEqual(floor.tried.profile, owner.profile)
-        ? BETTER_VIDEO_CODECS.indexOf(floor.tried.family) + 1 : 0;
-      for (const family of BETTER_VIDEO_CODECS.slice(judged)) {
+        ? families.indexOf(floor.tried.family) + 1 : 0;
+      for (const family of families.slice(judged)) {
         const codecs = betterCodecPreferences(owner.codec.primary, family);
         if (codecs) return [id, owner, floor, family, codecs];
       }
@@ -1153,15 +1154,16 @@ export class ChannelTransport {
     }
   }
 
-  configureVideoCodec(id: string, family: BrowserVideoCodec, automatic = false): Promise<SenderCodecOutcome[]> {
+  configureVideoCodec(id: string, family: BrowserVideoCodec, better: readonly BetterVideoCodec[] = []): Promise<SenderCodecOutcome[]> {
     const owner = this.sending.get(id);
     if (!owner) return Promise.resolve([]);
     // A candidate on trial is not the flow's picture yet, and a choice that no longer allows it has already ended the trial.
     return Promise.all(owner.senders.filter(binding => binding.source.kind === "video" && binding !== this.trial?.candidate).map(async (binding): Promise<SenderCodecOutcome> => {
       if (!binding.codecSelection) return "refused";
-      // The automatic choice leaves a better picture where its viewer proved it. A sender it finds on a manual family
-      // takes the automatic family, and the better picture is offered beside it and proved again.
-      return this.changeCodec(id, owner, binding, (automatic && this.betterCodec(binding)) || family);
+      // A choice that still tries the better family a viewer proved leaves that picture. A sender it finds on another
+      // family takes the floor's, and a better picture is offered beside it and proved again.
+      const proved = this.betterCodec(binding);
+      return this.changeCodec(id, owner, binding, proved && better.includes(proved) ? proved : family);
     }));
   }
 

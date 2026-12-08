@@ -58,7 +58,9 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. Compare capture, encoder
   service and output waiting under the same workload before choosing its
-  switching policy. Account for the processing estimator's sample warm-up when
+  switching policy. Include Auto execution that actually falls back to software;
+  the current Windows CPU-return path requires explicit Software.
+  Account for the processing estimator's sample warm-up when
   successful encoding itself is slow; no active restriction does not establish
   spare CPU capacity. Extend Browser CPU-return acceptance to additional real
   workloads and constrained links.
@@ -91,9 +93,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
   [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
-- [ ] **Transparent encoding choices.** Integrate the Browser selectors and
-  App wire mapping with Native's independent format and execution preferences.
-  Verify real hardware-startup fallback and the remaining platform paths;
+- [ ] **Transparent encoding choices.** Verify real hardware-startup fallback
+  and the remaining platform paths for the shared format and execution controls;
   Windows checks cover manual advanced-format trials, compatible siblings and
   actual CPU output. Keep the labels short and actual results separate from
   preference. Automatic selection must account for receiver decoding cost as

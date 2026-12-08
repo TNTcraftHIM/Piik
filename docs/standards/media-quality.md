@@ -269,12 +269,14 @@ defect and does not justify a new quality floor.
 
 ## Codec Decision
 
-The codec selector is `VP8 | Auto | H264` and defaults to Auto. Before sharing
+The codec selector offers `Auto | H264 | VP8`, plus `AV1 | HEVC` where the
+selected runtime advertises a sender, and defaults to Auto. Before sharing
 it sets the next source's preference; during sharing it edits the selected
 source when that runtime supports the operation. This preference is local
 state, separate from each output's observed codec and from room quality.
 
-Auto clones the live video track and tries H.264 on a temporary local WebRTC
+Auto and manual advanced-format choices first select a compatible picture.
+The Browser clones the live video track and tries H.264 on a temporary local WebRTC
 pair: [WebRTC codec discovery](https://www.w3.org/TR/webrtc/#rtcrtpsender-interface)
 is optimistic and reserves no hardware, so an advertised codec does not prove
 that an encoder configuration can start. An outbound H.264 report with at least one
@@ -282,8 +284,8 @@ encoded frame selects H.264 with VP8 fallback. Unsupported, failed or
 inconclusive probes select VP8. Manual VP8 or H264 strictly selects that codec.
 The four-second probe deadline covers setup, negotiation and statistics.
 Cancellation retires its resources even when a Browser operation remains
-pending. Auto runs this selection for a new Browser share or when the person
-selects Auto on an existing share. The [codec preflight](../../src/client/webrtc/video-codec-preflight.ts)
+pending. Auto and manual advanced formats run this selection for a new Browser
+share or when the person selects them on an existing share. The [codec preflight](../../src/client/webrtc/video-codec-preflight.ts)
 owns probe mechanics.
 
 During Browser sharing, the operation applies a negotiated codec to each
@@ -296,6 +298,7 @@ sender capability retain initial codec selection.
 
 After a Browser viewer proves its compatible picture, an automatic share can
 offer H265 where the sender advertises it, then AV1, on the same connection.
+A manual AV1 or HEVC choice offers only that advanced family.
 Only one family is tried at a time. The candidate sends no track until accepted;
 the existing video remains until the receiver decodes and presents a negotiated
 candidate format. Audio keeps its original sender. Refusal or failed
@@ -349,7 +352,7 @@ of the encoder that actually supplied that output. A replacement updates the
 result only after its independent frame is accepted. Pure forwarding and
 adapters without implementation evidence leave that result unknown.
 Native Auto and manual advanced-format preferences open the real compatible
-capture encoder and admits its first independent frame, with a parseable initial
+capture encoder and admit its first independent frame, with a parseable initial
 SPS for H.264. Where VP8 is supported, they allow four seconds for H.264 output
 and retires a failed encoder before starting VP8. Android waits for capture
 input before starting that output timeout. Manual H264 requires valid H.264

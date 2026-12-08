@@ -18,7 +18,7 @@ import type { QualityProfile } from "../media/quality";
 import { activateNativePicker, androidAppIntent } from "../native/activation";
 import { NativeRoomHosting } from "./hosting-api";
 import type { CaptureDevice } from "../media/capture-devices";
-import type { BrowserVideoCodecMode } from "../webrtc/video-codec";
+import { BETTER_VIDEO_CODECS, type BetterVideoCodec, type BrowserVideoCodecMode } from "../webrtc/video-codec";
 import { debugError, debugEvent, debugOperation } from "../lib/debug";
 import { nativeVoiceShortcutEventSchema, nativeVoiceShortcutsReportSchema, type NativeVoiceShortcutsReport } from "../native/wire";
 import type { VoiceToggleAction, VoiceToggleShortcuts } from "./voice-shortcut-binding";
@@ -74,10 +74,12 @@ const nativeRelayCapacitySchema = z.object({
 export type NativeRelayCapacity = z.infer<typeof nativeRelayCapacitySchema>;
 // Capture lists expose only choices this Browser can select.
 const captureDescriptions = nativeCaptureTargetSchema.options.map(target => target.strip());
+// The App names HEVC as its encoder does; the page names it by its RTP format.
 const advertisedCodecs = z.array(z.string()).transform(codecs => codecs.flatMap(codec => {
   const known = nativeVideoCodecSchema.safeParse(codec);
-  return known.success ? [known.data] : [];
+  return known.success ? [known.data] : codec === "av1" ? ["av1" as const] : codec === "hevc" ? ["h265" as const] : [];
 }));
+const appCodecMode = (mode: BrowserVideoCodecMode) => mode === "h265" ? "hevc" : mode;
 const captureSourcesSchema = z.object({ sources: z.array(z.looseObject({ kind: z.string() })).transform((sources, ctx) => {
     const selectable: NativeCaptureTarget[] = [];
     let invalid = false;
@@ -449,6 +451,7 @@ export class ChannelApp {
   captureId(publicationId: string): string | undefined { return this.captures.get(publicationId)?.id; }
   externalInput(publicationId: string): NativeExternalInput | undefined { return this.externalInputs.get(publicationId); }
   supportsCaptureCodec(codec: NativeCaptureSources["codecs"][number]): boolean { return this.captureCodecs.includes(codec); }
+  betterCaptureCodecs(): BetterVideoCodec[] { return BETTER_VIDEO_CODECS.filter(family => this.captureCodecs.includes(family)); }
   supportsLiveCaptureEncoding(publicationId: string): boolean {
     return this.connected && this.liveEncoding && this.captures.get(publicationId)?.kind === "capture";
   }
@@ -845,7 +848,7 @@ export class ChannelApp {
     const unlisten = this.cancelPreparationOnAbort(publicationId, preparation.requestId, signal);
     let reply: unknown;
     try {
-      reply = await this.request({ type: "prepare_capture", publicationId, roomId, target, audio, settings, codecMode, encodingExecution, showCaptureBorder,
+      reply = await this.request({ type: "prepare_capture", publicationId, roomId, target, audio, settings, codecMode: appCodecMode(codecMode), encodingExecution, showCaptureBorder,
         showCursor: this.captureCursorControl && (target.kind === "window" || target.kind === "display") ? showCursor : undefined,
         audioSettings: { bitrate: profile.maxAudioBitrate ?? 128_000, gain }, ...(excludeAudio ? { excludeAudio } : {}), renderEndpointId }, preparation.requestId);
     } catch (error) {
@@ -956,7 +959,7 @@ export class ChannelApp {
 
   async setCaptureEncoding(publicationId: string, codecMode: BrowserVideoCodecMode, encodingExecution: EncodingExecution, signal: AbortSignal) {
     if (!this.supportsLiveCaptureEncoding(publicationId)) throw new Error("capture_unavailable");
-    const result = await this.editCapture(publicationId, { type: "capture_encoding", codecMode, encodingExecution }, signal);
+    const result = await this.editCapture(publicationId, { type: "capture_encoding", codecMode: appCodecMode(codecMode), encodingExecution }, signal);
     return z.object({ codec: z.enum(["h264", "vp8"]) }).parse(result).codec;
   }
 

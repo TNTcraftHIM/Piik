@@ -152,26 +152,35 @@ export function observeDebugPlayback(video: HTMLVideoElement, context: () => { s
 
 function rtcConnectivity(report: RTCStatsReport, traversal: (remote: Record<string, unknown> | undefined) => NatTraversalPath) {
   const pairs = { total: 0, waiting: 0, "in-progress": 0, succeeded: 0, failed: 0, frozen: 0, unknown: 0 };
-  const selected: object[] = [];
-  report.forEach((record) => {
+  const transportSelections = new Map<string, string | null>();
+  const firefoxSelections = new Map<string, null>();
+  report.forEach((record, id) => {
     if (record.type === "candidate-pair") {
       pairs.total++;
       const state = record.state as keyof typeof pairs;
       pairs[Object.hasOwn(pairs, state) && state !== "total" ? state : "unknown"]++;
+      if (record.selected === true) firefoxSelections.set(id, null);
     }
-    if (record.type !== "transport" || typeof record.selectedCandidatePairId !== "string") return;
-    const pair = report.get(record.selectedCandidatePairId);
-    if (pair?.type !== "candidate-pair") return;
+    if (record.type === "transport" && typeof record.selectedCandidatePairId === "string") {
+      const pairId = record.selectedCandidatePairId;
+      if (report.get(pairId)?.type === "candidate-pair") {
+        transportSelections.set(pairId, record.dtlsState ?? null);
+      }
+    }
+  });
+  const selections = transportSelections.size ? transportSelections : firefoxSelections;
+  const selected = Array.from(selections, ([pairId, dtlsState]) => {
+    const pair = report.get(pairId);
     const local = report.get(pair.localCandidateId), remote = report.get(pair.remoteCandidateId);
-    selected.push({
-      state: pair.state ?? null, dtlsState: record.dtlsState ?? null,
+    return {
+      state: pair.state ?? null, dtlsState,
       localType: local?.candidateType ?? null, remoteType: remote?.candidateType ?? null,
       protocol: local?.protocol ?? null,
       localFamily: addressFamily(local?.address ?? local?.ip), remoteFamily: addressFamily(remote?.address ?? remote?.ip),
       natTraversalPath: traversal(remote),
       requestsSent: pair.requestsSent ?? null, responsesReceived: pair.responsesReceived ?? null,
       currentRoundTripTime: pair.currentRoundTripTime ?? null,
-    });
+    };
   });
   return { pairs, selected };
 }

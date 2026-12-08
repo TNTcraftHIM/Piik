@@ -3,7 +3,7 @@ import type { AppPage, ChannelApp } from "./app-link";
 import type { NativeCaptureTarget, EncodingExecution } from "../native/wire";
 import { HostAudio, type CommentaryInput } from "../media/host-audio";
 import { captureBrowserSource, setMediaPaused, screenVideoSettings, screenContentHint, type BrowserCaptureSource, screenAudioBitrate, supportsCaptureProfile, type QualityProfile } from "../media/quality";
-import { switchableCodecPreferences, automaticVideoCodecPreference, manualVideoCodecPreference, type BrowserVideoCodec, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { switchableCodecPreferences, automaticVideoCodecPreference, isBetterVideoCodec, manualVideoCodecPreference, pagePicksFloor, sendableBetterVideoCodecs, type BrowserVideoCodec, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import { audioApplicationKey, type NativeCaptureSelection } from "../native/capture-selection";
 import { sourceActionKey, type SourceTarget, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
 import type { WatchMedia } from "./watch-media";
@@ -146,6 +146,7 @@ export interface BrowserCaptureCandidate {
   video: MediaStreamTrack;
   metadata: ScreenSource;
   codec: BrowserVideoCodecPreference;
+  codecMode: BrowserVideoCodecMode;
   available(): boolean;
   take(): void;
 }
@@ -256,7 +257,7 @@ export class Stage {
     if (this.screens.get(id) !== share || share.browser || share.native !== capture || this.capture.app() !== app) {
       throw new DOMException("Capture replaced", "AbortError");
     }
-    share.codec = mode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
+    share.codec = pagePicksFloor(mode) ? automaticVideoCodecPreference(codec, mode) : manualVideoCodecPreference(codec);
     share.codecMode = mode;
     share.encodingExecution = execution;
     this.changed();
@@ -274,9 +275,9 @@ export class Stage {
         throw new DOMException("Capture replaced", "AbortError");
     };
     try {
-      const codec = mode === "auto"
+      const codec = pagePicksFloor(mode)
         ? automaticVideoCodecPreference(await preferredVideoCodecForTrack(track, signal,
-          screenContentHint(share.profile.degradationPreference, source.source?.kind === "screen")))
+          screenContentHint(share.profile.degradationPreference, source.source?.kind === "screen")), mode)
         : manualVideoCodecPreference(mode);
       checkSource();
       if (!switchableCodecPreferences(codec.primary)) throw new Error("video_codec_unsupported");
@@ -648,6 +649,8 @@ export class Stage {
     this.capture.media.setLocal(share.id, stream, share.profile, candidate.codec, paused);
     this.observeBrowser(share, record);
     candidate.take();
+    share.codec = candidate.codec;
+    share.codecMode = candidate.codecMode;
     if (!retainedAudio) previous?.audio?.dispose();
     previous?.unobserve?.();
     previous?.stream.getVideoTracks().forEach(track => track.stop());
@@ -737,11 +740,12 @@ export class Stage {
     if (share.browser) this.detachBrowser(share.id, share.browser);
   }
 
-  commitNativeScreen(share: ScreenShare, selection: SourceSelection, native: NativeCaptureSelection, codec: BrowserVideoCodec): void {
+  commitNativeScreen(share: ScreenShare, selection: SourceSelection, native: NativeCaptureSelection, codec: BrowserVideoCodec, mode: BrowserVideoCodecMode): void {
     share.native = native;
+    share.codecMode = mode;
     this.applyScreenSelection(share, selection);
     share.paused = undefined;
-    share.codec = share.codecMode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
+    share.codec = pagePicksFloor(share.codecMode) ? automaticVideoCodecPreference(codec, share.codecMode) : manualVideoCodecPreference(codec);
     if (share.browser) this.detachBrowser(share.id, share.browser);
   }
 
@@ -788,13 +792,18 @@ export class Stage {
       }
       const available = () => video.readyState === "live" && (source !== "browser" || !video.muted);
       let codec = share.codec;
+      let mode = share.codecMode;
+      if (isBetterVideoCodec(mode) && !sendableBetterVideoCodecs().includes(mode)) {
+        mode = "auto";
+        if (codec) codec = automaticVideoCodecPreference(codec.primary);
+      }
       if (!codec) {
-        const complete = debugOperation("capture", "codec-selection", { mode: share.codecMode });
+        const complete = debugOperation("capture", "codec-selection", { mode });
         try {
-          codec = share.codecMode === "auto"
+          codec = pagePicksFloor(mode)
             ? automaticVideoCodecPreference(await preferredVideoCodecForTrack(video, selection.controller.signal,
-              screenContentHint(share.profile.degradationPreference, metadata.kind === "screen")))
-            : manualVideoCodecPreference(share.codecMode);
+              screenContentHint(share.profile.degradationPreference, metadata.kind === "screen")), mode)
+            : manualVideoCodecPreference(mode);
           complete("selected", { codec });
         } catch (error) {
           complete(selection.controller.signal.aborted ? "cancelled" : "failed", {}, error);
@@ -802,7 +811,6 @@ export class Stage {
         }
       }
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-      share.codec = codec;
       if (!share.browser?.audio?.outputGainAvailable) {
         const mixer = new HostAudio(candidate, source, () => {
           if (share.browser?.audio === mixer) this.changed();
@@ -816,7 +824,7 @@ export class Stage {
       }
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
       if (!available()) throw new Error("capture_unavailable");
-      return { stream: candidate, audio, video, metadata, codec, available, take() {
+      return { stream: candidate, audio, video, metadata, codec, codecMode: mode, available, take() {
         if (!candidate) throw new DOMException("Capture cancelled", "AbortError");
         candidate = undefined;
         audio = undefined;

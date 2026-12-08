@@ -12,7 +12,7 @@ import { Cap, Chip } from "./primitives";
 import { QualityTileGlyph } from "./QualityTileGlyph";
 import { NumberControl } from "./NumberControl";
 import { Tooltip } from "./Tooltip";
-import type { BrowserVideoCodecMode } from "../../webrtc/video-codec";
+import { isBetterVideoCodec, type BetterVideoCodec, type BrowserVideoCodecMode } from "../../webrtc/video-codec";
 import type { EncodingExecution } from "../../native/wire";
 
 const PRESET_LABELS: Record<QualityProfileId, CopyKey> = {
@@ -27,16 +27,17 @@ const RESOLUTION_HINTS: Partial<Record<keyof typeof QUALITY_RESOLUTIONS, CopyKey
 };
 
 /** `lockedReason` disables the choice and replaces each hint with why it cannot change now. */
-export function VideoCodecControl({ value, disabled, lockedReason, onChange }: {
-  value: BrowserVideoCodecMode; disabled?: boolean; lockedReason?: string; onChange: (mode: BrowserVideoCodecMode) => void;
+/** Auto first, then the floor families, then the better formats this share's encoder can send. */
+export function VideoCodecControl({ value, formats = [], disabled, lockedReason, onChange }: {
+  value: BrowserVideoCodecMode; formats?: readonly BetterVideoCodec[]; disabled?: boolean; lockedReason?: string; onChange: (mode: BrowserVideoCodecMode) => void;
 }) {
   const { t } = useCopy();
   const id = useId();
   return <div className="lr-door-group">
     <span className="lr-door-glyph"><Glyph name="puzzle" size={19} />{t("host.advanced.codec")}</span>
     <div className="lr-row-group" role="group" aria-label={t("host.advanced.codec")}>
-      {(["vp8", "auto", "h264"] as const).map(mode => {
-        const label = mode === "auto" ? t("host.advanced.codec.auto") : mode.toUpperCase();
+      {(["auto", "h264", "vp8", "av1", "h265"] as const).filter(mode => !isBetterVideoCodec(mode) || formats.includes(mode)).map(mode => {
+        const label = mode === "auto" ? t("host.advanced.codec.auto") : mode === "h265" ? "HEVC" : mode.toUpperCase();
         return <Chip key={mode} name={`${id}-codec`} value={mode} selected={mode === value} disabled={disabled || !!lockedReason}
           title={label} hint="hint-codec" hintText={lockedReason ?? t(`host.advanced.codec.${mode}Hint`)} onClick={() => onChange(mode)}>
           {label}
@@ -46,19 +47,23 @@ export function VideoCodecControl({ value, disabled, lockedReason, onChange }: {
   </div>;
 }
 
-export function EncodingExecutionControl({ value, disabled, lockedReason, onChange }: {
-  value: EncodingExecution; disabled?: boolean; lockedReason?: string; onChange: (mode: EncodingExecution) => void;
+export function EncodingExecutionControl({ value, disabled, lockedReason, softwareAvailable, onChange }: {
+  value: EncodingExecution; disabled?: boolean; lockedReason?: string; softwareAvailable: boolean; onChange: (mode: EncodingExecution) => void;
 }) {
   const { t } = useCopy();
   const id = useId();
   return <div className="lr-door-group">
     <span className="lr-door-glyph"><Glyph name="sliders" size={19} />{t("host.advanced.execution")}</span>
     <div className="lr-row-group" role="group" aria-label={t("host.advanced.execution")}>
-      {(["auto", "software"] as const).map(mode => <Chip key={mode} name={`${id}-execution`} value={mode}
-        selected={mode === value} disabled={disabled || !!lockedReason} title={t(`host.advanced.execution.${mode}`)}
-        hint="hint-codec" hintText={lockedReason ?? t(`host.advanced.execution.${mode}Hint`)} onClick={() => onChange(mode)}>
-        {t(`host.advanced.execution.${mode}`)}
-      </Chip>)}
+      {(["auto", "hardware", "software"] as const).map(mode => {
+        const unavailable = mode === "software" && !softwareAvailable;
+        const hint = lockedReason ?? (unavailable ? t("channel.error.captureEncodingUnsupported") : t(`host.advanced.execution.${mode}Hint`));
+        return <Chip key={mode} name={`${id}-execution`} value={mode} selected={mode === value}
+          disabled={disabled || !!lockedReason || unavailable} title={t(`host.advanced.execution.${mode}`)}
+          hint="hint-codec" hintText={hint} onClick={() => onChange(mode)}>
+          {t(`host.advanced.execution.${mode}`)}
+        </Chip>;
+      })}
     </div>
   </div>;
 }

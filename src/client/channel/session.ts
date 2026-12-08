@@ -62,7 +62,7 @@ import { loadCameraPreviews, type CameraPreview } from "../media/camera-previews
 import { prepareHostedRoomArchive, readBackup, writeBackup, type BackupMetadata, type RetainedBackupFile } from "./backup-archive";
 import { NativeDomainHosting, NativeRoomHosting, roomRestoreRecovery } from "./hosting-api";
 import type { RetainedFile } from "./file-store";
-import { supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { isBetterVideoCodec, sendableBetterVideoCodecs, supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 
 const credentialKey = "piik.channel.prototype.credential";
 const nameKey = "piik.channel.prototype.name";
@@ -2900,6 +2900,8 @@ export class ChannelSession {
       } else {
         candidate.take();
         await this.publish("screen", roomId, candidate.stream, { audio: candidate.audio, profile: share.profile, codec, camera: source === "camera", source: metadata, publicationId: share.id, signal: selection.controller.signal });
+        share.codec = codec;
+        share.codecMode = candidate.codecMode;
       }
       stage.applyScreenSelection(share, selection);
       await this.finishScreenSelection(roomId, share.id, selection);
@@ -3927,8 +3929,6 @@ export class ChannelSession {
     const app = await this.connectApp(signal);
     const sources = await app.sources(signal);
     if (this.app !== app || !app.connected || this.closed) throw new Error("app_context_changed");
-    if (this.view.encodingExecution === "software" && !sources.softwareEncodingCodecs.length)
-      this.patch({ encodingExecution: "auto" });
     return sources;
   };
   soundCarrier = (roomId: string, target: SourceTarget, source?: NativeCaptureTarget,
@@ -4043,7 +4043,8 @@ export class ChannelSession {
 
   screenCodec = (publicationId: string) => {
     const share = this.screenStage(publicationId)?.screens.get(publicationId);
-    return share && { mode: share.codecMode, primary: share.codec?.primary, editable: this.screenEncodingExecutionEditable(publicationId)
+    return share && { mode: share.codecMode, primary: share.codec?.primary,
+      formats: share.browser ? sendableBetterVideoCodecs() : share.native ? this.app?.betterCaptureCodecs() ?? [] : [], editable: this.screenEncodingExecutionEditable(publicationId)
       || !!share.browser?.admitted && typeof RTCRtpSender !== "undefined" && typeof RTCRtpSender.getCapabilities === "function"
         && typeof RTCRtpSender.prototype?.setParameters === "function" };
   };
@@ -4070,8 +4071,10 @@ export class ChannelSession {
       stage.reserveNativeSound(selection, native);
       app = await this.connectApp(signal);
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-      const codecMode = !share.codec && share.codecMode === "auto"
-        && app.supportsCaptureCodec("vp8") && !supportsH264Receive() ? "vp8" : share.codecMode;
+      // A better format the App cannot encode is not offered for its capture, which starts on Auto.
+      const mode = isBetterVideoCodec(share.codecMode) && !app.supportsCaptureCodec(share.codecMode) ? "auto" : share.codecMode;
+      const codecMode = !share.codec && mode === "auto"
+        && app.supportsCaptureCodec("vp8") && !supportsH264Receive() ? "vp8" : mode;
       const preparing = app.prepareCapture(share.id, roomId, {
         ...native, excludeAudio: audio ? native.excludeAudio : undefined, renderEndpointId: audio ? renderEndpointId : undefined,
         profile: share.profile, codecMode, encodingExecution: share.encodingExecution, gain: share.volume.muted ? 0 : share.volume.level,
@@ -4090,7 +4093,7 @@ export class ChannelSession {
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
       this.nativeShares.set(share.id, { roomId, roomName: this.view.state?.channel.rooms.find(room => room.id === roomId)?.name ?? roomId,
         title: target.title, captureId: prepared.captureId, sessionId: prepared.sessionId, share });
-      stage.commitNativeScreen(share, selection, native, codec);
+      stage.commitNativeScreen(share, selection, native, codec, mode);
       const remoteControls = new Map(this.view.remoteControls);
       if (replacesCapture) remoteControls.delete(share.id);
       this.patch({ remoteControls });

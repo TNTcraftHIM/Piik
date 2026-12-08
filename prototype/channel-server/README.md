@@ -434,7 +434,10 @@ adaptation; [TODO](../../docs/todo.md) tracks its remaining integration.
 Browser capture retains its existing behavior.
 
 Approval covers room hosting and local window/screen capture and belongs to an
-exact site origin. Discovery exposes only the local
+exact site origin. Opening a verified Piik invitation or site through the App
+grants that origin before navigation; its first page load can connect without
+another approval. Ordinary Browser visits still require site approval.
+Discovery exposes only the local
 approval address; the authorized health response supplies the process token.
 The token never appears in launch or room invitation URLs. Native verifies the
 Browser account through its authenticated site identity before opening its room data.

@@ -5,7 +5,7 @@ import { ChannelTransport } from "../src/client/channel/transport";
 import * as encodingOutput from "../src/client/media/browser-encoding-output";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
 import { videoQualitySettingsEqual, type VideoSenderProfile } from "../src/client/media/quality";
-import { automaticVideoCodecPreference } from "../src/client/webrtc/video-codec";
+import { automaticVideoCodecPreference, BETTER_VIDEO_CODECS, type BrowserVideoCodecPreference } from "../src/client/webrtc/video-codec";
 import { SCREEN_PREPARE_MS } from "../src/shared/core-limits";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -147,7 +147,7 @@ test("manual H264 with no local FMTP uses the existing single-family offer", asy
   vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [vp8, h264] }) });
   try {
     transport.setOutgoing(new Map([["screen", {
-      kind: "screen", stream: new MediaStream([track("video")]), codec: { primary: "h264", vp8Fallback: false, automatic: false },
+      kind: "screen", stream: new MediaStream([track("video")]), codec: { primary: "h264", vp8Fallback: false, automatic: false, better: [] },
     }]]));
     expect(add).toHaveBeenCalledOnce();
     expect(add.mock.results[0].value.setCodecPreferences).toHaveBeenCalledWith([h264]);
@@ -208,9 +208,9 @@ function sharedScreen(codecs: RTCRtpCodec[] = [vp8, h264, av1], videoPool?: Brow
 }
 
 /** A screen its viewer has proved, up to the offer that carries a better picture beside it. */
-async function offeredPicture(codecs?: RTCRtpCodec[]) {
+async function offeredPicture(codecs?: RTCRtpCodec[], codec?: BrowserVideoCodecPreference) {
   const context = sharedScreen(codecs), { add, publish, offer, answer } = context;
-  publish();
+  publish("offer", codec);
   answer(await offer());
   await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
   const offered = await offer();
@@ -289,23 +289,31 @@ test("a screen moved to AV1 and then set to a manual family returns to AV1 throu
     answer(send.mock.lastCall![0]);
 
     // The automatic choice leaves the picture its viewer proved where it is.
-    expect(await transport.configureVideoCodec("screen", "h264", true)).toEqual(["applied"]);
+    expect(await transport.configureVideoCodec("screen", "h264", BETTER_VIDEO_CODECS)).toEqual(["applied"]);
     expect(chosen()).toEqual(av1);
 
-    publish(null, { primary: "h264", vp8Fallback: false, automatic: false });
+    publish(null, { primary: "h264", vp8Fallback: false, automatic: false, better: [] });
     expect(await transport.configureVideoCodec("screen", "h264")).toEqual(["applied"]);
     expect(chosen()).toEqual(h264);
 
     // The automatic choice does not change this sender back in place: the viewer proves the better picture again.
     publish();
-    expect(await transport.configureVideoCodec("screen", "h264", true)).toEqual(["applied"]);
+    expect(await transport.configureVideoCodec("screen", "h264", BETTER_VIDEO_CODECS)).toEqual(["applied"]);
     expect(chosen()).toEqual(h264);
     await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
     const again = await offer();
     expect(again.picture).toMatchObject({ streamId: add.mock.calls[3][1].streams![0].id, state: "offered" });
 
     // A choice made during that trial reaches the flow's sender and leaves the candidate alone.
-    expect(await transport.configureVideoCodec("screen", "h264", true)).toEqual(["applied"]);
+    expect(await transport.configureVideoCodec("screen", "h264", BETTER_VIDEO_CODECS)).toEqual(["applied"]);
+  } finally { transport.close(); }
+});
+
+test("a sharer's chosen better format is the only one offered, though the sender makes H265 too", async () => {
+  const { add, transport, candidate } = await offeredPicture([vp8, h264, av1, h265], automaticVideoCodecPreference("h264", "av1"));
+  try {
+    expect(add.mock.calls[2][1].sendEncodings).toEqual([expect.objectContaining({ codec: av1 })]);
+    expect(candidate.setCodecPreferences).toHaveBeenCalledWith([av1, h264, vp8]);
   } finally { transport.close(); }
 });
 
@@ -637,7 +645,7 @@ test("a better picture this side cannot offer is withdrawn and not tried again, 
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
     await vi.waitFor(() => expect(add.mock.results[2].value.stop).toHaveBeenCalledOnce());
     publish();
-    expect(await transport.configureVideoCodec("screen", "h264", true)).toEqual(["applied"]);
+    expect(await transport.configureVideoCodec("screen", "h264", BETTER_VIDEO_CODECS)).toEqual(["applied"]);
     expect(add).toHaveBeenCalledTimes(3);
     expect(add.mock.results[0].value.stop).not.toHaveBeenCalled();
     expect(outgoingFailed).not.toHaveBeenCalled();
@@ -879,7 +887,7 @@ test.each(["replace source", "manual edit", "pause"] as const)(
       expect(release).toBeTypeOf("function");
       if (operation === "manual edit") {
         transport.setOutgoing(new Map([["screen", { kind: "screen", stream: source, profile: profile(),
-          codec: { primary: "vp8", vp8Fallback: false, automatic: false } }]]));
+          codec: { primary: "vp8", vp8Fallback: false, automatic: false, better: [] } }]]));
         await transport.configureVideoCodec("screen", "vp8");
         expect(candidate.sender.getParameters().encodings[0].codec).toEqual(vp8);
       } else {
