@@ -1168,7 +1168,7 @@ export const ko = {
   "host.commentary.include": "마이크 또는 가상 오디오 입력",
   "host.commentary.unavailable": "마이크 믹싱을 사용할 수 없어요. 화면과 소스 소리는 계속 공유돼요.",
   "host.commentary.description": "방 음성에 참여하지 않고 공유 화면에 내 목소리를 더해요.",
-  "host.commentary.duplicate": "공유용 마이크 소리는 내 공유를 보는 시청자에게, 방 음성용 마이크 소리는 음성 방에 있는 사람에게 전달돼요. 에코가 들리면 둘 중 하나를 꺼 보세요.",
+  "host.commentary.duplicate": "공유용 마이크 소리는 내 공유를 보는 사람에게 들려요. 방 음성용 마이크 소리는 이 방에서 음성 대화에 참여한 사람에게 들려요. 에코가 들리면 둘 중 하나를 꺼 보세요.",
   "host.commentary.device": "공유용 마이크",
   "host.commentary.volume": "공유용 마이크 볼륨",
   "voice.output.permissionHint": "새로고침을 누르고 마이크 접근을 허용하면 다른 재생 기기를 볼 수 있어요.",

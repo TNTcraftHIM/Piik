@@ -1180,7 +1180,7 @@ export const zh = {
   "host.commentary.include": "麦克风或虚拟音频输入",
   "host.commentary.unavailable": "麦克风混音不可用，画面和源声音仍可继续分享。",
   "host.commentary.description": "将你的声音加入分享画面，无需加入房间语音。",
-  "host.commentary.duplicate": "分享麦克风随画面发给观众，房间语音麦克风发给语音房里的人。若听到回声，可以试着关闭其中一路。",
+  "host.commentary.duplicate": "观众听到的是分享麦克风，加入本房间语音的人听到的是房间语音麦克风。若听到回声，可以试着关闭其中一路。",
   "host.commentary.device": "分享麦克风",
   "host.commentary.volume": "分享麦克风音量",
   "voice.output.permissionHint": "点击刷新并允许访问麦克风，即可查看其他播放设备。",

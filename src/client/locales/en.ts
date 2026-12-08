@@ -1182,7 +1182,7 @@ export const en: Record<CopyKey, string> = {
   "host.commentary.include": "Microphone or virtual audio input",
   "host.commentary.unavailable": "Microphone mixing is unavailable. Picture and source sound sharing continue.",
   "host.commentary.description": "Add your voice to the shared picture, without joining room voice.",
-  "host.commentary.duplicate": "The share microphone goes to people watching your share. The room voice microphone goes to people in your voice room. If you hear an echo, try turning off either microphone.",
+  "host.commentary.duplicate": "People watching your share hear the sharing microphone. People who have joined voice in this room hear the room voice microphone. If you hear an echo, try turning off either microphone.",
   "host.commentary.device": "Sharing microphone",
   "host.commentary.volume": "Sharing microphone volume",
   "voice.output.permissionHint": "Click Refresh and allow microphone access to see other playback devices.",

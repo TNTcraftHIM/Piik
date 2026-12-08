@@ -1163,7 +1163,7 @@ export const ja = {
   "host.commentary.include": "マイクまたは仮想音声入力",
   "host.commentary.unavailable": "マイクのミックスを利用できません。映像とソース音声の共有は継続します。",
   "host.commentary.description": "ルームの通話に参加せずに、共有映像に自分の声を加えます。",
-  "host.commentary.duplicate": "共有用マイクの音声は、あなたの共有を見ている人に届きます。ルーム音声用マイクの音声は、同じ通話ルームにいる人に届きます。エコーが聞こえる場合は、どちらかのマイクをオフにしてみてください。",
+  "host.commentary.duplicate": "共有用マイクの音声は、あなたの共有を見ている人に届きます。ルーム音声用マイクの音声は、このルームで通話に参加している人に届きます。エコーが聞こえる場合は、どちらかのマイクをオフにしてみてください。",
   "host.commentary.device": "共有用マイク",
   "host.commentary.volume": "共有用マイクの音量",
   "voice.output.permissionHint": "更新を押してマイクへのアクセスを許可すると、ほかの再生デバイスが表示されます。",

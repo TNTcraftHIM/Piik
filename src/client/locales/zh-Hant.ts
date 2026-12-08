@@ -1163,7 +1163,7 @@ export const zhHant = {
   "host.commentary.include": "麥克風或虛擬音訊輸入",
   "host.commentary.unavailable": "麥克風混音不可用，畫面和源聲音仍可繼續分享。",
   "host.commentary.description": "將你的聲音加入分享畫面，不需要加入房間語音。",
-  "host.commentary.duplicate": "分享麥克風隨畫面傳給觀眾，房間語音麥克風傳給語音房間裡的人。若聽到回聲，可以試著關閉其中一路。",
+  "host.commentary.duplicate": "觀眾聽到的是分享麥克風，加入這個房間語音的人聽到的是房間語音麥克風。若聽到回聲，可以試著關閉其中一路。",
   "host.commentary.device": "分享麥克風",
   "host.commentary.volume": "分享麥克風音量",
   "voice.output.permissionHint": "點擊重新整理並允許存取麥克風，即可查看其他播放裝置。",
