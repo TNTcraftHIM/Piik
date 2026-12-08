@@ -466,6 +466,8 @@
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-identity { display: grid; padding-inline-start: 0; border: 0; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-heading { gap: 0; padding-inline-start: 4px; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-name { gap: 4px; }
+[data-sidebars="phone"] .c3-site-name-action.lr-btn { justify-content: start; min-width: 0; max-width: 100%; padding-inline: 2px; }
+[data-sidebars="phone"] .c3-site-name-action svg { flex: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-pane-back { display: inline-flex; }
 /* The drawer heading track takes its width from the Rooms button. */
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-heading { container-type: normal; padding-inline: 0; }

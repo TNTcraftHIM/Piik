@@ -731,8 +731,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         interfaceMenu}
       {state && !overview && <>
         {!chatInBar && chatToggle}
-        <Btn id="c3-people-trigger" icon="users" disabled={roomToolOpen} title={{ text: roomToolOpen ? t("channel.people.users") + " · " + t("channel.roomTool.inWindow") : t("channel.people.users") }} size="compact" quiet textTooltip
-          pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />
+        {!phone && <Btn id="c3-people-trigger" icon="users" disabled={roomToolOpen} title={{ text: roomToolOpen ? t("channel.people.users") + " · " + t("channel.roomTool.inWindow") : t("channel.people.users") }} size="compact" quiet textTooltip
+          pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />}
       </>}
     </div></div>
   </div>;
@@ -874,7 +874,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       <header className="c3-site-bar" data-tooltip-controls>
         <div className="lr-sidebar-identity c3-site-identity lr-embedded-actions">
           <SidebarHome ref={siteHome} compact={phone} label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")} />
-          <div className="c3-site-name"><ChannelSiteSettings channel={channel} onClosedOutcome={reportClosedOutcome} /></div>
+          <div className="c3-site-name"><ChannelSiteSettings compact={phone} channel={channel} onClosedOutcome={reportClosedOutcome} /></div>
           {/* The room's edge, or the entry page before any room, states the connection; only the phone's open room list covers both. */}
           {!connected && phone && roomListOpen && <LedStrip state={connectionTone}
             label={connectionLabel} comic={connection === "closed" ? "signal-failed"
@@ -884,7 +884,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         <div className="lr-top c3-global-tools">
           <div className="lr-top-right lr-header-controls">
             {appControl}{previewOptions}
-            <ChannelRoomMore channel={channel} appPort={channel.appPort ?? lastAppPort}
+            <ChannelRoomMore people={phone && state && !overview && !roomListOpen ? {
+                open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people"),
+              } : undefined} channel={channel} appPort={channel.appPort ?? lastAppPort}
               onPersonalSettings={trigger => openPersonalSettings({ section: "interface", trigger })} />
           </div>
         </div>
