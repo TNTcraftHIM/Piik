@@ -1,6 +1,6 @@
 import { memberName } from "../channel/member-name";
 import { canWatchInBrowser, originalWatchURL } from "../channel/watch-embed-source";
-import { roomAvailabilityGroups, useRoomOrder } from "../channel/room-order";
+import { useRoomOrder } from "../channel/room-order";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
@@ -285,18 +285,17 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const voiceActivity = resolveVoiceDockControls(channel, voiceFocus).activity;
   const voiceRoomName = state?.channel.rooms.find(room => room.id === voiceActivity?.roomId)?.name ?? voiceActivity?.roomId;
   const { rooms, move: moveRoom } = useRoomOrder(state?.channel.rooms ?? [], state?.channel.id, self?.id);
-  const roomGroups = roomAvailabilityGroups(rooms);
   // What the site lets this viewer remove and shows no row for; availability is not a fact these have.
   const removableRooms = state?.channel.removableRooms ?? [];
-  const canOrderRooms = roomGroups.some(group => group.rooms.length > 1);
+  const canOrderRooms = rooms.length > 1;
   const [orderingRooms, setOrderingRooms] = useState(false);
-  const [draggedRoom, setDraggedRoom] = useState<{ id: string; available: boolean } | null>(null);
+  const [draggedRoom, setDraggedRoom] = useState<string | null>(null);
   const [orderAnnouncement, setOrderAnnouncement] = useState("");
   useEffect(() => { setOrderingRooms(false); setDraggedRoom(null); setOrderAnnouncement(""); }, [state?.channel.id, self?.id]);
-  const activeDrag = draggedRoom && rooms.some(room => room.id === draggedRoom.id && room.available === draggedRoom.available) ? draggedRoom : null;
+  const activeDrag = draggedRoom && rooms.some(room => room.id === draggedRoom) ? draggedRoom : null;
   useEffect(() => { if (!activeDrag && draggedRoom) setDraggedRoom(null); }, [activeDrag, draggedRoom]);
-  const reorderRoom = (available: boolean, source: string, target: string) => {
-    const moved = moveRoom(available, source, target);
+  const reorderRoom = (source: string, target: string) => {
+    const moved = moveRoom(source, target);
     const name = rooms.find(value => value.id === source)?.name;
     if (moved && name) setOrderAnnouncement(t("room.order.moved", { name, position: String(moved.position), total: String(moved.total) }));
   };
@@ -905,19 +904,14 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           {!roomListCompact && orderingRooms && <p className="c3-room-order-help">{t("room.order.scope")}<span id="c3-room-order-help" className="visually-hidden">{t("room.order.help")}</span></p>}
           <span className="visually-hidden" role="status">{orderAnnouncement}</span>
           <nav className="c3-rooms" aria-label={t("channel.previewPage.rooms")}>
-            {roomGroups.flatMap(({ available, rooms: groupedRooms }) => [
-              ...(available ? [] : [<h3 key="group-offline" className={roomListCompact ? "visually-hidden" : "c3-section-label c3-room-group-heading"}>
-                {t("room.list.offline")}
-              </h3>]),
-              ...groupedRooms.map((value, index) => <ChannelRoomListItem key={`room-${value.id}`} channel={channel} room={value}
+            {rooms.map((value, index) => <ChannelRoomListItem key={`room-${value.id}`} channel={channel} room={value}
                 selected={roomId === value.id} settingsOpen={managedRoomId === value.id} unopened={channel.roomOpenFailures.has(value.id)}
-                compact={roomListCompact} ordering={!roomListCompact && orderingRooms && groupedRooms.length > 1 ? { index, total: groupedRooms.length,
-                  active: activeDrag?.available === available && activeDrag.id !== value.id,
-                  onDrag: () => setDraggedRoom({ id: value.id, available }), onEnd: () => setDraggedRoom(null),
-                  onDrop: () => { if (activeDrag) reorderRoom(activeDrag.available, activeDrag.id, value.id); setDraggedRoom(null); },
-                  onMove: direction => { const target = groupedRooms[index + direction]; if (target) reorderRoom(available, value.id, target.id); } } : undefined}
-                onSelect={() => openRoomChat(value.id)} onManage={() => setManagedRoomId(value.id)} />),
-            ])}
+                compact={roomListCompact} ordering={!roomListCompact && orderingRooms && canOrderRooms ? { index, total: rooms.length,
+                  active: !!activeDrag && activeDrag !== value.id,
+                  onDrag: () => setDraggedRoom(value.id), onEnd: () => setDraggedRoom(null),
+                  onDrop: () => { if (activeDrag) reorderRoom(activeDrag, value.id); setDraggedRoom(null); },
+                  onMove: direction => { const target = rooms[index + direction]; if (target) reorderRoom(value.id, target.id); } } : undefined}
+                onSelect={() => openRoomChat(value.id)} onManage={() => setManagedRoomId(value.id)} />)}
             {removableRooms.length > 0 && <h3 className={roomListCompact ? "visually-hidden" : "c3-section-label c3-room-group-heading"}>
               {t("room.list.notJoined")}<span>{removableRooms.length}</span>
             </h3>}
