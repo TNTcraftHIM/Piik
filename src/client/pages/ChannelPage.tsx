@@ -52,7 +52,7 @@ import { isSpeakerOverlay } from "../channel/components/voice-overlay";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { requiredForwarding, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, compareShareKeys, shareTitle, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
+import { requiredForwarding, roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, compareShareKeys, shareTitle, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
 import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-playback";
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
@@ -702,8 +702,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     {/* A phone's header keeps the room's name, so the room's window opens from beside the couch it lifts out. */}
     {connections}{can(room, "read") && !phone && <div ref={setToolTriggerHome} />}
   </div>;
+  const listUnread = !roomListExpanded && rooms.some(value => value.id !== roomId && roomHasUnread(value, channel.readByRoom[value.id]));
   const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"} hint="hint-room-list"
-    title={{ text: t("channel.previewPage.roomList") }} controls="c3-room-list"
+    className={listUnread ? "c3-room-list-unread" : undefined}
+    title={{ text: listUnread ? t("channel.previewPage.roomList") + " · " + t("room.item.unread") : t("channel.previewPage.roomList") }} controls="c3-room-list"
     expanded={roomListExpanded} onClick={toggleRoomList} />;
   const toggleRoomOrdering = () => {
     if (!orderingRooms && !roomListExpanded) { focusRoomListOnOpen.current = true; toggleRoomList(); }
