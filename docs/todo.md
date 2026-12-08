@@ -407,8 +407,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   choice and room menus, preserving host-scoped cleanup and the report's actual
   dismissal behavior. Remove avoidable blank message spacing when the inline
   action group wraps on narrow screens, without moving targets on hover.
-  Fix the phone drawer's header grid: at 390px its Rooms control overlays
-  the channel-settings button, leaving the latter inaccessible by pointer.
   Source-picker defaults
   should remember only explicit changes and preserve an existing share's own
   choices during replacement. Review these shared owners together after the

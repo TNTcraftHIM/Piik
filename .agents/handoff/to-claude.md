@@ -87,8 +87,10 @@ we already rejected; keep readable text and stable action targets.
 
 **Change** `13f41ad5d`: its matching frame fill is suitable, but the phone
 drawer's grid still computes columns of 290 / 0 / 100 px at 390 px. The Rooms
-button completely overlays the channel-settings button. We are fixing that
-shared grid in this lane, with pointer checks for both controls; please retain
+button completely overlays the channel-settings button. This lane now gives
+that track its content width and releases inline-size containment while the
+drawer is open. Both controls pass pointer checks at 390 px, with closed-phone
+and wide layouts unchanged; please retain
 the fill change without a competing position adjustment.
 
 ## Naming decision
