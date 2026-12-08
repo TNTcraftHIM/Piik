@@ -241,10 +241,12 @@ limited-range colour samples and their positions. The worker also checked
 that libaom borrowed the mapped input rather than allocating another image.
 These short controls do not establish sustained real-time throughput.
 
-A matched single-core software-worker control found VP8 slower than AV1 under
-the current presets and adaptation. The receiving Browser did not accept AV1,
-so this did not establish a presentation comparison or an automatic fallback
-policy. The control exposed a sampling reset that treated long synchronous
+A software-worker control bound to one logical CPU found VP8 slower than AV1.
+Stack samples located the VP8 delay in row synchronization among four encoder
+threads sharing that CPU. This artificial affinity condition does not establish
+normal multi-core behavior. The receiving Browser did not accept AV1, so it also
+does not establish a presentation comparison or an automatic fallback policy.
+The control exposed a sampling reset that treated long synchronous
 encoding as idle. The shared software observer now retains that work while
 still resetting after actual idle; its inherited sample warm-up remains.
 

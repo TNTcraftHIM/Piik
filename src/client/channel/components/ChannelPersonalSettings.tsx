@@ -6,11 +6,10 @@ import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { applyTheme, currentTheme, subscribeTheme } from "../../ui/theme";
 import { useCopy } from "../../ui/copy";
 import { useSurfaceDocument } from "../../ui/panel-window";
-import { useSettingsAction } from "../../ui/use-settings-action";
 import type { RoomLayout } from "../../lib/room-preferences";
 import type { ChannelController } from "../types";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
-import { ChannelSettingsDialog, ChannelSettingsError, ChannelSettingsTabs } from "./ChannelSettingsDialog";
+import { ChannelSettingsDialog, ChannelSettingsTabs } from "./ChannelSettingsDialog";
 import { ChannelFeedbackSounds } from "./ChannelFeedbackSounds";
 import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
 import { ChannelVoiceSettingsForm } from "./ChannelVoiceSettings";
@@ -31,7 +30,6 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
   const [visited, setVisited] = useState(() => new Set<PersonalSettingsSection>([entry.section]));
   const theme = useSyncExternalStore(subscribeTheme, currentTheme);
   const microphone = useRef<HTMLDivElement>(null);
-  const { error, run } = useSettingsAction(true, channel.configureVoiceInput);
   const owner = useSurfaceDocument();
   useLayoutEffect(() => {
     setSection(entry.section);
@@ -89,8 +87,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
               <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
             </section>
             <div ref={microphone} className="c3-audio-settings c3-personal-voice">
-              <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} run={run} />
-              <ChannelSettingsError error={error} />
+              <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} />
             </div>
             <ChannelFeedbackSounds channel={channel} />
           </div>}
