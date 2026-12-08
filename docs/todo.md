@@ -29,11 +29,9 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Engineering and delivery
 
-- [ ] **Complete 3.0 terminology.** Apply the accepted Channel → Room → Activity
-  vocabulary to current guides, previews and native console messages. Settle
-  role labels without conflating ownership with the runtime hosting a room.
-  Align internal executable targets and retire prototype directory names in a
-  coordinated build change, including their scripts and imports. Keep measured
+- [ ] **Complete internal 3.0 naming.** Align executable targets and retire
+  prototype directory names in a coordinated build change, including their
+  scripts and imports. Keep measured
   historical paths and published protocol/storage identifiers attached to their
   actual contracts. [Naming owner](./standards/naming.md)
 - [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows

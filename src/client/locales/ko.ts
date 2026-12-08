@@ -966,7 +966,6 @@ export const ko = {
   "host.advanced.hide": "공유 설정 숨기기",
   "host.sourcePicker.audioOn": "소리 공유",
   "host.sourcePicker.audioOff": "소리 공유 중지",
-  "common.host": "호스트",
 
   "client.launch.title": "Piik 열기",
   "client.launch.local": "로컬 네트워크",

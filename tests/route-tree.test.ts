@@ -147,7 +147,7 @@ describe("RouteGraph", () => {
   });
 
   it("keeps distinct connection labels under one participant identity and color", () => {
-    const nodes = [{ id: "source", label: "Source", host: true },
+    const nodes = [{ id: "source", label: "Source", owner: true },
       { id: "desk", label: "Friend", identity: "friend-user", kind: "person" as const, endpointLabel: "Connection 1" },
       { id: "phone", label: "Friend", identity: "friend-user", kind: "person" as const, endpointLabel: "Connection 2", you: true }];
     const edges = [{ from: "source", to: "desk", selected: true, ready: true },
@@ -193,7 +193,7 @@ describe("RouteGraph", () => {
   });
 
   it("keeps the forwarding service's actual edges and their readiness without widening the panel", () => {
-    const nodes = [{ id: "host", label: "Host", host: true }, { id: "sfu", label: "SFU", kind: "sfu" as const },
+    const nodes = [{ id: "host", label: "Host", owner: true }, { id: "sfu", label: "SFU", kind: "sfu" as const },
       { id: "a", label: "A" }, { id: "b", label: "B" }, { id: "c", label: "C" }];
     const edges: RouteGraphEdge[] = [{ from: "host", to: "sfu", selected: true, ready: true, route: "sfu" },
       ...["a", "b", "c"].map(to => ({ from: "sfu", to, selected: true, ready: false, route: "sfu" as const }))];

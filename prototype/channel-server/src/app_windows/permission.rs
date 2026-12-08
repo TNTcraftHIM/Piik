@@ -308,7 +308,6 @@ impl Prompt {
         let position = owner.outer_position()?;
         let parent_size = owner.outer_size();
         let window = window_builder()?
-            .with_title("Piik")
             .with_owner_window(owner.hwnd())
             .with_skip_taskbar(true)
             .with_decorations(false)
