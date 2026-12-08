@@ -592,7 +592,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     </div>
     {!hidden && deleteTarget && onDeleteMessage && <ChannelConfirmDialog key={conversationScope}
       title={t("conversation.deleteMessage")} question={t("conversation.confirmDeleteMessage")}
-      icon="x" label={t("conversation.deleteMessage")} danger
+      icon="trash" label={t("conversation.deleteMessage")} danger
       disabled={!available || !canModerate && deleteTarget.message.userId !== selfUserId}
       onClose={closeDeleteDialog} onConfirm={() => onDeleteMessage(roomId, deleteTarget.message.seq, deleteTarget.message.id)} />}
     <ChannelSettingsError error={jumpError === "message_unavailable"
@@ -845,7 +845,7 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
       })} />
       {onEdit && <ChannelAction icon="pencil" iconOnly quiet textTooltip label={t(available ? "conversation.editMessage" : "conversation.editUnavailable")}
         disabled={!available} onClick={() => onEdit(message)} />}
-      {onDelete && <ChannelAction icon="x" iconOnly quiet danger textTooltip label={t(available ? "conversation.deleteMessage" : "conversation.deleteUnavailable")}
+      {onDelete && <ChannelAction icon="trash" iconOnly danger textTooltip label={t(available ? "conversation.deleteMessage" : "conversation.deleteUnavailable")}
         disabled={!available} busy={deleting} hasPopup="dialog" onClick={event => {
           if (!event) return;
           event.currentTarget.focus({ preventScroll: true });

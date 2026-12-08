@@ -456,7 +456,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
             {membersError && <p role="status">{t("room.settings.profilesFailed")}</p>}
           </details>}
           {removable && <section className="c3-room-removal">
-            {selected === "room" && <ChannelInlineConfirm key={deleteQuestion} size="dense"
+            {selected === "room" && <ChannelInlineConfirm key={deleteQuestion}
               label={t(deleteData ? "room.action.delete" : "room.action.remove")}
               question={t(deleteQuestion, { name: room.name })}
               busy={removing} disabled={!connected || working || deleting}
@@ -490,9 +490,9 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
             onRestore={file => formResult.submit(room.name, () => channel.restoreRoomBackup(file, room.id),
               result => result.cached ? "channel.backupControls.roomRestored" : "channel.backupControls.roomRestoredWithoutFiles")} onRestoreCommitted={() => setDraft({})} />}
           {can(room, "read") && <RoomChatExport messages={channel.messagesByRoom[room.id] ?? []} users={[...(channel.state?.users ?? []), ...channel.profiles.values()]} />}
-          {can(room, "read") && <section className="c3-backup-controls">
+          {can(room, "read") && <section className="c3-room-removal">
             <p>{t("room.settings.localCacheScope")}</p>
-            {selected === "data" && <ChannelInlineConfirm label={t("room.settings.clearLocalCache")} danger={false}
+            {selected === "data" && <ChannelInlineConfirm label={t("room.settings.clearLocalCache")}
               question={t("room.settings.confirmClearLocalCache", { name: room.name })}
               busy={clearingCache} disabled={working || purging}
               onConfirm={() => {
@@ -503,13 +503,13 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
             {cacheCleared && <p role="status">{t("room.cache.cleared")}</p>}
             <ChannelSettingsError error={cacheAction.error} />
           </section>}
-          {canPurge && <div>
+          {canPurge && <section className="c3-room-removal">
             {selected === "data" && <ChannelInlineConfirm label={t("room.chat.purgeHistory")}
               question={t("room.chat.confirmPurgeHistory", { name: room.name })}
               busy={purging} disabled={!available || working}
               onConfirm={() => { void historyAction.run(() => channel.purgeRoomHistory(room.id)); }} />}
             <ChannelSettingsError error={historyAction.error} />
-          </div>}
+          </section>}
         </section>}
       </div>
     </div>
