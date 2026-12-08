@@ -107,11 +107,13 @@ export type ShareStartAction = {
 
 /** A row and its tile use the same source controls, bound to that share's identity. */
 export function ChannelShareControl({ channel, roomId, target, title, displayTitle, row = false, failed = false,
-  compact = false, variant, stopAction, publicationActions, compactCaption, disabled, openRequested,
+  compact = false, variant, startOfferedElsewhere = false, stopAction, publicationActions, compactCaption, disabled, openRequested,
   pickerSource, onPickerRequestHandled, onWatch, startAction, onExternal, screenTitleFor }: {
   channel: ChannelController; roomId: string; target?: SourceTarget; title?: string; displayTitle?: ShareDisplayTitle;
   row?: boolean; failed?: boolean;
   compact?: boolean; variant?: "split"; publicationActions?: PublicationActions; compactCaption?: boolean; disabled: boolean;
+  /** Another start action in view carries the room's one filled look. */
+  startOfferedElsewhere?: boolean;
   stopAction?: { run(): Promise<void>; busy: boolean };
   openRequested?: boolean; pickerSource?: React.RefObject<HTMLButtonElement | null>; onPickerRequestHandled?(): void;
   onWatch(target: SourceTarget, onOtherSources?: () => void, restoreFocus?: () => void): void;
@@ -316,7 +318,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   if (target && !row && !sharing && !watching) return null;
   const hasSettings = !watching || !!sharing || pageWatch;
   const liveRow = row && switchSource;
-  const actionTone = switchSource || target ? undefined : "primary";
+  const actionTone = switchSource || target || startOfferedElsewhere ? undefined : "primary";
   const tonal = split && !actionTone ? " is-tonal" : "";
   const commitLabel = actionTarget?.kind === "add" ? "screen.startingShare" : "screen.switchingSource";
   const cancelLabel = preparation ? "host.capture.cancelPreparation" : "common.cancel";

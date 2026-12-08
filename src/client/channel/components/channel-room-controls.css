@@ -9,7 +9,6 @@
 .c3-room-copy-source { padding-block: 4px; }
 .c3-room-form label { font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .c3-locked-room p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.65; }
-.c3-room-access { margin: 0; min-width: 0; width: 100%; }
 .c3-check { display: flex; align-items: center; gap: 8px; cursor: pointer; line-height: 1.5; }
 .c3-check input { flex: none; accent-color: var(--action); cursor: pointer; }
 .c3-room-removal { display: grid; gap: 8px; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }

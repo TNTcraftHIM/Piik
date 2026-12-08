@@ -117,7 +117,8 @@ export function Btn({
   const caption = capOverflowTooltip && (typeof cap === "string" ? t(cap) : cap?.text);
   const wrapped = Boolean(hint || textTooltip);
   const softDisabled = Boolean(wrapped && disabled);
-  const activeTone = tone ?? (pressed ? "on" : undefined);
+  // A control whose popover, menu or dialog is open reads as on until that surface closes.
+  const activeTone = tone ?? (pressed || expanded && (popoverTarget !== undefined || hasPopup !== undefined) ? "on" : undefined);
   const button = (
     <button
       id={id}

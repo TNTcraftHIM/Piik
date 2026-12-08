@@ -60,7 +60,8 @@ function MicrophoneModeSettings({ channel, disabled, captured, talk, mac, onChan
   const hint = mode === "open" ? t("voice.mode.openHint") : mode === "activity" ? t("voice.mode.activityHint")
     : talk ? t("voice.mode.pushHint", { shortcut: voiceShortcutLabel(talk, mac) }) : t("voice.mode.pushUnbound");
   return <section className="c3-voice-mode" aria-labelledby={`${id}-title`}>
-    <span id={`${id}-title`}>{t("voice.mode")}</span>
+    <div className="c3-setting-row">
+    <div><span id={`${id}-title`} className="c3-setting-name">{t("voice.mode")}</span><p id={`${id}-hint`}>{hint}</p></div>
     <WrappingSegmentedControl role="radiogroup" aria-labelledby={`${id}-title`} aria-describedby={`${id}-hint`}>
       {microphoneModes.map(value => <label key={value} className={value === mode ? "is-selected" : undefined}>
         <input type="radio" name={id} value={value} checked={value === mode} disabled={disabled}
@@ -68,7 +69,7 @@ function MicrophoneModeSettings({ channel, disabled, captured, talk, mac, onChan
         <span>{t(`voice.mode.${value}`)}</span>
       </label>)}
     </WrappingSegmentedControl>
-    <p id={`${id}-hint`}>{hint}</p>
+    </div>
     {mode === "activity" && <ActivationThreshold channel={channel} disabled={disabled} captured={captured} />}
   </section>;
 }

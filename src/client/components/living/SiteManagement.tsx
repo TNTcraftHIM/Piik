@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { BackButton, Btn, Pill } from "./primitives";
+import { BackButton, Btn, Pill, SwitchItem } from "./primitives";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
@@ -163,7 +163,8 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
             disabled={busy} onClick={() => accessAction(onApprove(selected))} />)}</div>
       </section>}
       {siteDetails && approved && selected && <section className="lr-site-section">
-        <label className="lr-client-approval-startup"><input type="checkbox" checked={opensOnStart(selected)} disabled={busy} onChange={() => accessAction(onStartup(selected, !opensOnStart(selected)))} /><Glyph name="play" size={18} /><span>{t("client.connect.openOnStart")}</span></label>
+        <SwitchItem checked={opensOnStart(selected)} disabled={busy} label={t("client.connect.openOnStart")}
+          onChange={open => accessAction(onStartup(selected, open))} />
       </section>}
       {bookmarkForm && (selected ? <details key={`bookmark:${selected}`} className="lr-site-section lr-client-access-options lr-site-bookmark">
         <summary className="lr-btn is-quiet"><Glyph name="star" size={17} />{t(selectedBookmark ? "client.bookmarks.edit" : "client.bookmarks.add")}<Glyph name="chevron" size={15} /></summary>
@@ -187,7 +188,8 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
         </li>;
       })}</ul> : <p className="lr-site-empty">{t("client.sites.empty")}</p>}
     </>}
-    {siteDetails && ownedStartup && !(approved && selected && ownedSites.includes(selected)) && <div className="lr-site-owned-startup lr-site-section"><label className="lr-client-approval-startup"><input type="checkbox" checked disabled={busy} onChange={() => accessAction(onStartup("", false))} /><Glyph name="play" size={18} /><span>{t("client.connect.openOwnedOnStart", { mode: t(ownedStartup === "local" ? "client.launch.local" : "client.launch.link") })}</span></label></div>}
+    {siteDetails && ownedStartup && !(approved && selected && ownedSites.includes(selected)) && <div className="lr-site-owned-startup lr-site-section"><SwitchItem checked disabled={busy} label={t("client.connect.openOwnedOnStart", { mode: t(ownedStartup === "local" ? "client.launch.local" : "client.launch.link") })}
+      onChange={() => accessAction(onStartup("", false))} /></div>}
     {siteDetails && accessError && (accessError.site === selected || accessError.site === null && ownedStartup) &&
       <Pill icon="alert" tone="bad" comic="signal-failed" alert label={accessError.message} />}
   </section>;

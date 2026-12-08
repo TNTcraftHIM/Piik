@@ -24,10 +24,10 @@ test.each(["zh", "en"] as const)("service permission reflects the manager's conf
   expect(render({})).toBe("");
   const standby = { enabled: true, available: false, policy: { screen: "auto", voice: "auto", files: "auto" } } as const;
   expect(render({ serviceRelay: standby, can: ["read"] })).toBe("");
-  expect(render({ serviceRelay: standby })).toContain('aria-checked="true"');
+  expect(render({ serviceRelay: standby })).toContain('type="checkbox" checked=""');
   expect(render({ serviceRelay: standby })).toContain('role="status"');
   const available = render({ serviceRelay: { ...standby, enabled: false, available: true } });
-  expect(available).toContain('aria-checked="false"');
+  expect(available).toContain('<input type="checkbox"/>');
   expect(available).not.toContain('role="status"');
   const serviceRelay = { ...standby, policy: { screen: "off", voice: "auto", files: "required" } } as const;
   expect(requiredForwarding({ ...room, serviceRelay }, lang, say)).toBe(say("room.transit.files"));

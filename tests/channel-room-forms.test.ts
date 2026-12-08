@@ -98,7 +98,7 @@ test("room settings group identity and network fields into their respective edit
   expect(identity).not.toContain('name="relay-capacity"');
   expect(network).toContain('name="relay-capacity"');
   expect(network).toContain('name="audioBitrate"');
-  expect(network).toContain('role="switch"');
+  expect(network).toContain('type="checkbox"');
   expect(network).not.toContain('name="access"');
   for (const form of forms) {
     expect(submitButton(form)).toHaveLength(1);

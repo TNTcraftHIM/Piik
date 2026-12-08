@@ -464,7 +464,7 @@ export class ChannelTransport {
       else if (!bulk && typeof data === "string" && new TextEncoder().encode(data).length <= writer.maxFrameBytes) this.options.data?.("control", data);
     };
     this.reportRoomDataReady();
-    if (opened) this.reportFileDataReady();
+    this.reportFileDataReady();
   }
 
   cancelChunks(label: string): void { this.writers.get("chunk")?.cancel(label); }
