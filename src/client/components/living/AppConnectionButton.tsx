@@ -342,7 +342,8 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         if (event.newState === "closed" && (!pending.current?.popup || pending.current.popup.closed)) pending.current?.cancel?.();
         if (event.newState !== "open" || !trigger.current) return;
         if (ready) checkRelease();
-        event.currentTarget.querySelector<HTMLButtonElement>("button")?.focus();
+        // The phone sheet's close button comes first; opening still focuses the card's first action.
+        event.currentTarget.querySelector<HTMLButtonElement>("button:not(.lr-sheet-close)")?.focus();
       }}>
       <div className="lr-app-connect-head">
         <Btn className="lr-sheet-close" icon="x" quiet size="compact" title="common.close" onClick={() => help.current?.hidePopover()} />
