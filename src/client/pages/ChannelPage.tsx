@@ -893,6 +893,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           </div>
         </div>
       </header>
+      {roomListOpen && !phone && !minimal && <div className="c3-room-list-scrim" aria-hidden="true" onClick={toggleRoomList} />}
       <div className="c3-room-sidebar">
       <WorkspaceSidebar ref={roomSidebar} id="c3-room-list"
         onPointerEnter={event => { if (minimalRail && event.pointerType === "mouse") setRoomListPeek(true); }}
