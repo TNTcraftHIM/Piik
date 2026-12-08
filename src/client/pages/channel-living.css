@@ -453,8 +453,6 @@
   box-shadow: none;
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-companion="chat"] {
-  /* Keep the fit width steady when the picture and conversation make this room scroll. */
-  scrollbar-gutter: stable;
   /* Keep the picture and composer usable. When their minima exceed the shell, scroll the room. */
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) auto minmax(min-content, 1fr) auto;
   grid-template-areas: "top" "stage" "couch" "side" "self";
