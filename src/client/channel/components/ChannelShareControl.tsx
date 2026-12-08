@@ -142,6 +142,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const actionTarget = target ?? chooser.current;
   const captureRequest = actionTarget ? channel.nativeCaptureRequest(roomId, actionTarget) : undefined;
   const selectedNative = actionTarget ? channel.nativeCaptureSelection(roomId, actionTarget) : undefined;
+  const pickerOptions = selectedNative ?? channel.captureOptions;
   const externalInput = actionTarget ? channel.externalInput(roomId, actionTarget) : undefined;
   const externalInputFailed = externalInput?.state === "error" || !!externalInput?.error;
   const soundCarrier = (source: NativeCaptureSelection["target"], options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">) => {
@@ -478,7 +479,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       {open && actionTarget && <CaptureSourcePicker roomName={roomName} nativeSources={pickerSources} browserSupported={browserSupported} cameraSupported={cameraSupported}
         loadCameras={channel.cameraPreviews} initialCamera={currentCamera}
         initialTab="window" selectionDisabled={disabled || busy || qualityPending || microphonePending}
-        initialAudio={selectedNative?.audio} initialRenderEndpointId={selectedNative?.renderEndpointId} initialExcludeAudio={selectedNative?.excludeAudio} initialShowCaptureBorder={selectedNative?.showCaptureBorder} initialShowCursor={selectedNative?.showCursor}
+        initialAudio={pickerOptions.audio} initialRenderEndpointId={selectedNative?.renderEndpointId} initialExcludeAudio={selectedNative?.excludeAudio}
+        initialShowCaptureBorder={pickerOptions.showCaptureBorder} initialShowCursor={pickerOptions.showCursor}
+        onOptions={channel.setCaptureOptions}
         soundCarrier={soundCarrier}
         onBrowser={() => start(() => startScreen(roomId, actionTarget))}
         onWatch={openWatchSource}

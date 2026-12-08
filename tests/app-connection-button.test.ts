@@ -303,6 +303,50 @@ describe("sharing and release controls", () => {
 describe("Native sharing capabilities", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("keeps the native cursor default on replacement after disabling it in a new picker", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const create = vi.mocked(document.createElement).getMockImplementation()!;
+    vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+    const toggles = new Map<Element, EventListener>();
+    vi.mocked(document.createElement).mockImplementation(tag => {
+      const node = create(tag);
+      return Object.assign(node, { hidePopover() {}, scrollTo() {}, focus() {},
+        addEventListener(type: string, listener: EventListener) { if (type === "toggle" && !toggles.has(node)) toggles.set(node, listener); },
+      });
+    });
+    const source = { kind: "window", sourceId: "1", title: "Movie" } as const;
+    const existing = { kind: "screen", id: "existing" } as const;
+    const captureOptions = {};
+    const startNativeScreen = vi.fn();
+    const channel = { pending: new Set(), quality: DEFAULT_QUALITY_SETTINGS, appConnected: true, videoCodecMode: "auto",
+      nativeSources: async () => ({ sources: [source], codecs: ["h264"], softwareEncodingCodecs: [], captureCursorControl: true }),
+      nativeCaptureSelection: (_room: string, target: typeof existing) => target.id === existing.id ? { target: source, current: true } : undefined,
+      captureOptions, setCaptureOptions: (change: object) => Object.assign(captureOptions, change),
+      state: { channel: { rooms: [] }, publications: [{ ...existing, roomId: "room" }], voice: [] },
+      ownedScreens: new Set([existing.id]), streams: new Map(), screenQuality: vi.fn(), screenCodec: vi.fn(),
+      screenEncodingExecution: vi.fn(), sourceAudio: vi.fn(), sourceMicrophone: vi.fn(), screenEncodingExecutionEditable: vi.fn(), startNativeScreen,
+      nativeCaptureRequest: vi.fn(), externalInput: vi.fn(), sourceSelectionCommitting: vi.fn(), browserCapturePreparation: vi.fn(),
+    } as unknown as ChannelController;
+    const buttons = () => Array.from(container.getElementsByTagName("button"));
+    async function open(target?: typeof existing) {
+      await act(() => root.render(createElement(ChannelShareControl, { key: target?.id ?? "add", target, channel, roomId: "room",
+        disabled: false, onWatch() {}, startAction: { ...idleStart, run: (_target, operation) => { void operation(); } } })));
+      await act(() => dispatch("click", buttons()[0]));
+      const [panel, toggle] = [...toggles].find(([node]) => node.getAttribute("class")?.includes("c3-share-picker") && node.parentNode === container)!;
+      await act(async () => toggle({ type: "toggle", target: panel, newState: "open" } as unknown as Event));
+    }
+    const cursor = () => buttons().find(button => button.getAttribute("aria-label") === t("en", "host.sourcePicker.showCursor"))!;
+    try {
+      await open();
+      await act(() => dispatch("click", cursor()));
+      expect(captureOptions).toEqual({ showCursor: false });
+      await open(existing);
+      await act(() => dispatch("click", buttons().find(button => button.getAttribute("class") === "lr-source-option")));
+      expect(startNativeScreen).toHaveBeenCalledWith("room", existing, expect.objectContaining({ showCursor: undefined }));
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
   it("names the share carrying computer sound and offers no second switch", () => {
     setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {

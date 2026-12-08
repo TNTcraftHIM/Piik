@@ -69,6 +69,7 @@ export function CaptureSourcePicker({
   onWatch,
   onCamera,
   onNative,
+  onOptions,
   onExternalInput,
   onPreview,
   onRefresh,
@@ -96,6 +97,8 @@ export function CaptureSourcePicker({
   activeCameraVideo?: HTMLVideoElement | null;
   loadCameras?: typeof loadCameraPreviews;
   onNative: (selection: NativeCaptureSelection) => void;
+  /** A switch the person changes is reported on its own, whether or not a source is picked. */
+  onOptions?: (change: { audio?: boolean; showCaptureBorder?: boolean; showCursor?: boolean }) => void;
   onExternalInput?: () => void;
   onPreview: (
     target: NativeCaptureTarget,
@@ -188,7 +191,7 @@ export function CaptureSourcePicker({
       aria-checked={shareAudio && anyNativeAudio}
       aria-label={audioLabel}
       disabled={!anyNativeAudio}
-      onClick={() => setShareAudio((current) => !current)}
+      onClick={() => { setShareAudio(!shareAudio); onOptions?.({ audio: !shareAudio }); }}
     />
   );
 
@@ -281,14 +284,14 @@ export function CaptureSourcePicker({
               {supportsCaptureBorder ? (
                 <div className="lr-source-picker-option">
                   <span aria-hidden="true"><Glyph name="window" size={19} /></span>
-                  <SwitchItem checked={showCaptureBorder} onChange={setShowCaptureBorder}
+                  <SwitchItem checked={showCaptureBorder} onChange={value => { setShowCaptureBorder(value); onOptions?.({ showCaptureBorder: value }); }}
                     label={t("host.sourcePicker.showCaptureBorder")} note={t("host.sourcePicker.showCaptureBorderHint")}
                     hint={showCaptureBorder ? "hint-hide-capture-border" : "hint-show-capture-border"} />
                 </div>
               ) : null}
               {supportsCaptureCursor && <div className="lr-source-picker-option">
                 <Glyph name="mouse" size={19} />
-                <SwitchItem checked={showCursor ?? true} onChange={setShowCursor} disabled={selectionDisabled} label={t("host.sourcePicker.showCursor")} />
+                <SwitchItem checked={showCursor ?? true} onChange={value => { setShowCursor(value); onOptions?.({ showCursor: value }); }} disabled={selectionDisabled} label={t("host.sourcePicker.showCursor")} />
               </div>}
               {computerCarrier ? <p className="lr-source-picker-status" role="status">
                 {t("screen.computerSoundInUse", { title: computerCarrier })}
