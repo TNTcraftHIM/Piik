@@ -376,6 +376,12 @@ independent frames after bitrate change, forced refresh and resize, then
 stopped normally. This is synthetic platform acceptance, not physical capture
 or an Intel Mac result.
 [Software AV1 platform run](https://github.com/TNTcraftHIM/Piik/actions/runs/47817372508)
+A subsequent macOS run verified the real libaom implementation observation
+before input, after resize and after retirement. The shared output test also
+passed the software CPU return at an independent H264 frame while another
+reader retained AV1. This covers the platform worker and decision separately;
+a loaded macOS share through a real Browser remains open.
+[Implementation and return checks](https://github.com/TNTcraftHIM/Piik/actions/runs/48179229562)
 Earlier checks exercised LaunchServices
 startup and startup-error cleanup. System Quit, Dock/Finder return,
 permissions, physical capture, sound and input require device acceptance.
@@ -414,6 +420,16 @@ the baseline stayed with B. In a subsequent candidate observation at about
 freeze/pause counters did not increase. The independent 16 KiB file completed
 with the expected hash. These are generated Chromium presentations on that
 topology, not a physical-display or general network-latency guarantee.
+
+An ordinary App relay pair also exercised sustained limitation of two external
+outputs. Automatic movement to an independently supplied relay restored larger
+pictures for the moved viewer and its sibling, then retired the old copy.
+The comparison recorded a freeze during overlap and differences before the
+trial; it establishes a beneficial case, not harmlessness across conditions.
+When that bottleneck was removed at the real limitation trigger, the original
+picture recovered and the candidate withdrew before selection.
+The Native endpoints forwarded existing encoded pictures, so worker-owned CPU
+attribution remains separate. [Paired relay evidence](./research/network-lab.md#playable-route-improvement)
 
 Loopback and conditioned networks exercised UDP recovery, relay departure,
 cold file/voice relay through an idle room peer and optional packaged Linux
