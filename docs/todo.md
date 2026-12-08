@@ -423,10 +423,7 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 - [ ] **Shared interface refinement.** Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
-  physical phones. Let resting phone voice and share actions share a row when
-  they fit, without reserving a column for an absent Chat control; preserve
-  wrapping for the active call. Keep these refinements separate from the
-  functional candidate.
+  physical phones. Keep these refinements separate from the functional candidate.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the
