@@ -532,6 +532,8 @@
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence .c3-couch { --c3-couch-zoom: 1; }
 /* Leave the room tool clear of the couch paging targets when both are shown. */
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence { padding-block: 24px 8px; }
+/* With the couch in the room's window the strip still holds the tool. With the couch its content sizes it. */
+[data-layout="living"][data-sidebars="phone"] .c3-room-presence:not(:has(.c3-couch)) { min-block-size: calc(var(--control-compact-size) + 8px); }
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence > .c3-room-tool-entry { position: absolute; z-index: 1; inset-block-start: 4px; inset-inline-end: 4px; }
 
 
