@@ -218,6 +218,15 @@ impl Registry {
             .map(|local| &local.permission)
             .or_else(|| self.approvals.get(site))
     }
+
+    fn grant(&mut self, site: &str) -> Result<()> {
+        if self.permission(site).is_none() {
+            let id = self.sites.approve(site, true, false)?;
+            self.approvals.insert(site.to_owned(), Arc::new(Permission::new(id)));
+            log::info!(target: "piik.app", "{}", json!({"event":"site_permission","allowed":true,"origin":site}));
+        }
+        Ok(())
+    }
 }
 type CaptureCatalog = Option<Result<Value, String>>;
 type CaptureTargets = watch::Receiver<CaptureCatalog>;
@@ -1311,6 +1320,7 @@ async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow
     let origin = url.origin().ascii_serialization();
     let Some(navigation) = &app.config.window_navigation else {
         verify_launcher_site(&app, &origin, request.certificate.as_deref()).await?;
+        app.registry.lock().await.grant(&origin).map_err(operation_failure(SAVE_SETTINGS))?;
         return Ok(Json(json!({"opened":false})));
     };
     let intent = {
@@ -1319,13 +1329,16 @@ async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow
         *latest
     };
     verify_launcher_site(&app, &origin, request.certificate.as_deref()).await?;
-    let local = app.registry.lock().await.local.as_ref().is_some_and(|site| {
+    let mut registry = app.registry.lock().await;
+    let local = registry.local.as_ref().is_some_and(|site| {
         site.origin == origin || (site.invitation().as_deref() == Some(origin.as_str()) && matches!(site.mode, hosted::Mode::Local))
     });
     let latest = navigation.latest.lock().unwrap();
     if *latest != intent {
         return Err((StatusCode::CONFLICT, Json(json!({"detail":"Site selection changed"}))));
     }
+    // Opening a verified site in the App is the user's approval of that exact origin.
+    registry.grant(&origin).map_err(operation_failure(SAVE_SETTINGS))?;
     if !(navigation.dispatch)(request.url, local) {
         return Err((
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1384,21 +1397,16 @@ async fn approve(State(app): State<Arc<App>>, Json(change): Json<Approval>) -> A
             Json(launcher_state(&registry, app.port).map_err(operation_failure(READ_LAUNCHER))?),
         ));
     }
-    let current_invitation = registry
-        .local
-        .as_ref()
-        .is_some_and(|local| local.invitation().as_deref() == Some(site.as_str()));
-    let id = registry
-        .sites
-        .approve(&site, change.allowed, current_invitation)
-        .map_err(operation_failure(SAVE_SETTINGS))?;
-    log::info!(target: "piik.app", "{}", json!({"event":"site_permission","allowed":change.allowed,"origin":site}));
     if change.allowed {
-        registry
-            .approvals
-            .entry(site.clone())
-            .or_insert_with(|| Arc::new(Permission::new(id)));
+        registry.grant(&site).map_err(operation_failure(SAVE_SETTINGS))?;
     } else {
+        let current_invitation = registry
+            .local
+            .as_ref()
+            .is_some_and(|local| local.invitation().as_deref() == Some(site.as_str()));
+        registry.sites.approve(&site, false, current_invitation)
+            .map_err(operation_failure(SAVE_SETTINGS))?;
+        log::info!(target: "piik.app", "{}", json!({"event":"site_permission","allowed":false,"origin":site}));
         if let Some(permission) = registry.approvals.remove(&site) {
             permission.revoked.send_replace(true);
         }
@@ -3713,11 +3721,7 @@ mod lifecycle_tests {
             Router::new(),
             std::future::pending(),
         ));
-        let mut sites = sites::Sites::open(directory.path()).unwrap();
-        let permission = Arc::new(Permission::new(sites.approve(remote, true, false).unwrap()));
-        sites
-            .set_startup(&sites::StartupIntent::External(remote.into()))
-            .unwrap();
+        let sites = sites::Sites::open(directory.path()).unwrap();
         let navigations = Arc::new(StdMutex::new(Vec::new()));
         let available = Arc::new(AtomicBool::new(true));
         let mut app = fixture_app(directory.path(), address.port(), sites);
@@ -3732,9 +3736,10 @@ mod lifecycle_tests {
                 true
             }
         }));
-        app.registry.get_mut().approvals = BTreeMap::from([(remote.into(), permission.clone())]);
         let app = Arc::new(app);
         let router = Router::new()
+            .route("/health", get(health))
+            .route("/connect-discovery", get(discovery))
             .route(
                 "/api/client-launcher/bookmarks",
                 get(bookmarks).post(save_bookmark),
@@ -3744,6 +3749,7 @@ mod lifecycle_tests {
                 axum::routing::delete(delete_bookmark),
             )
             .route("/api/client-launcher/open", post(open_window))
+            .route("/api/client-launcher/site", post(approve))
             .layer(middleware::from_fn_with_state(app.clone(), access))
             .with_state(app.clone());
         let server = tokio::spawn(async move {
@@ -3754,6 +3760,11 @@ mod lifecycle_tests {
             .build()
             .unwrap();
         let endpoint = format!("{local}/api/client-launcher/bookmarks");
+        let health_check = |origin: &str| client.get(format!("{local}/health")).header("Origin", origin).send();
+        let discover = || client.get(format!("{local}/connect-discovery")).header("Origin", remote).send();
+        assert_eq!(discover().await.unwrap().status(), StatusCode::OK);
+        assert_eq!(health_check(remote).await.unwrap().status(), StatusCode::FORBIDDEN);
+        assert!(app.registry.lock().await.sites.approved().unwrap().is_empty());
         let old_origin = "https://legacy-site.trycloudflare.com";
         let old_id = Uuid::new_v4();
         app.registry.lock().await.sites.save_bookmark(&sites::Bookmark {
@@ -3852,6 +3863,8 @@ mod lifecycle_tests {
         );
         let invitation = format!("{remote}/rooms/abc?view=screen#invite=secret");
         let open = format!("{local}/api/client-launcher/open");
+        assert_eq!(health_check(remote).await.unwrap().status(), StatusCode::FORBIDDEN,
+            "saving a bookmark does not approve the site");
         assert_eq!(
             client
                 .post(&open)
@@ -3877,6 +3890,16 @@ mod lifecycle_tests {
             StatusCode::OK
         );
         assert_eq!(*navigations.lock().unwrap(), vec![invitation.as_str()]);
+        let response = health_check(remote).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+        assert_eq!(response["token"], app.token, "the first page load can connect without another approval");
+        let permission = {
+            let registry = app.registry.lock().await;
+            assert_eq!(registry.sites.approved().unwrap().keys().map(String::as_str).collect::<Vec<_>>(), vec![remote]);
+            registry.sites.set_startup(&sites::StartupIntent::External(remote.into())).unwrap();
+            registry.permission(remote).unwrap().clone()
+        };
         // A cold-start launcher and a saved-site window can verify targets concurrently.
         let delayed = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let slow = format!("http://{}", delayed.local_addr().unwrap());
@@ -3898,6 +3921,7 @@ mod lifecycle_tests {
             assert_eq!(select(target).send().await.unwrap().status(), status);
             release.send(()).unwrap();
             assert_eq!(response.await.unwrap().unwrap().status(), StatusCode::CONFLICT);
+            assert!(app.registry.lock().await.permission(&slow).is_none());
             assert_eq!(*navigations.lock().unwrap(), vec![invitation.as_str(), remote]);
         }
         marker.abort();
@@ -3952,6 +3976,7 @@ mod lifecycle_tests {
                     .header("Content-Type", "application/json").body(request.to_string()).send().await.unwrap();
                 assert_eq!(response.status(), expected);
             }
+            assert!(app.registry.lock().await.permission(&origin).is_none());
             server.abort();
             let _ = server.await;
         }
@@ -4015,7 +4040,8 @@ mod lifecycle_tests {
         assert_eq!(check(&open, json!({"url":invite,"certificate":lan_fingerprint})).await.unwrap().status(), StatusCode::OK);
         assert_eq!(navigations.lock().unwrap().last(), Some(&invite));
         assert_eq!(check(&open, json!({"url":invite})).await.unwrap().status(), StatusCode::OK);
-        assert!(app.registry.lock().await.permission(&lan_origin).is_none());
+        assert!(app.registry.lock().await.permission(&lan_origin).is_some());
+        assert_eq!(health_check(&lan_origin).await.unwrap().status(), StatusCode::OK);
 
         // Native WSS uses the same approved leaf and still performs a real TLS handshake.
         let mut request = format!("{}/prototype/channel", lan_origin.replacen("https", "wss", 1))
@@ -4053,8 +4079,28 @@ mod lifecycle_tests {
         let rejected = check(&open, json!({"url":other_origin,"certificate":other_fingerprint})).await.unwrap();
         assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!app.trust.contains("127.0.0.1", &other_cert));
+        assert!(app.registry.lock().await.permission(&other_origin).is_none());
         other_site.abort();
         let _ = other_site.await;
+
+        let revoked = check(&format!("{local}/api/client-launcher/site"), json!({"site":remote,"allowed":false})).await.unwrap();
+        assert_eq!(revoked.status(), StatusCode::OK);
+        assert!(*permission.revoked.borrow());
+        assert_eq!(discover().await.unwrap().status(), StatusCode::OK);
+        assert_eq!(health_check(remote).await.unwrap().status(), StatusCode::FORBIDDEN,
+            "ordinary discovery does not restore revoked permission");
+        assert!(app.registry.lock().await.sites.approved().unwrap().get(remote).is_none());
+        let browser_directory = tempfile::tempdir().unwrap();
+        let browser = Arc::new(fixture_app(browser_directory.path(), address.port(), sites::Sites::open(browser_directory.path()).unwrap()));
+        assert_eq!(open_window(State(browser.clone()), Json(OpenWindow {
+            url: invitation.clone(), certificate: None,
+        })).await.unwrap().0, json!({"opened":false}));
+        assert!(browser.registry.lock().await.permission(remote).is_some(),
+            "an explicit App launcher open also approves its Browser entry");
+        assert_eq!(check(&open, json!({"url":invitation})).await.unwrap().status(), StatusCode::OK);
+        let reapproved = app.registry.lock().await.permission(remote).unwrap().clone();
+        assert_eq!(reapproved.data_id, permission.data_id);
+        assert!(!*reapproved.revoked.borrow());
 
         // The independently owned listener still uses the App's loopback authority.
 

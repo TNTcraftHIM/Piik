@@ -349,7 +349,7 @@ of the encoder that actually supplied that output. A replacement updates the
 result only after its independent frame is accepted. Pure forwarding and
 adapters without implementation evidence leave that result unknown.
 Native Auto and manual advanced-format preferences open the real compatible
-capture encoder and admits its first independent frame, with a parseable initial
+capture encoder and admit its first independent frame, with a parseable initial
 SPS for H.264. Where VP8 is supported, they allow four seconds for H.264 output
 and retires a failed encoder before starting VP8. Android waits for capture
 input before starting that output timeout. Manual H264 requires valid H.264
