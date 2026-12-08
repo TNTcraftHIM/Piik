@@ -197,7 +197,7 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
   };
   const volumeLocked = watchVolumeLocked(player.video);
   const localVolume = listening && audioAvailable && !volumeLocked ? {
-    volume: silent ? 0 : listening.volume, label: "playback.volumeBasic" as const, max: 1,
+    volume: silent ? 0 : listening.volume, label: "playback.volume" as const, max: 1,
     onVolume: (volume: number) => setSound({ volume, muted: false }),
   } : undefined;
   const visibility = usePlaybackControlsVisibility(videoRef, controls, thumbnail || player.blocked || !!player.error || !!actionFeedback);
@@ -570,7 +570,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   const { t } = useCopy();
   const hasAudio = !localSource && streamHasAudio;
   const silent = audio.muted || audio.level === 0;
-  const volumeTitle = !hasAudio ? "playback.noAudio" : audio.boostAvailable ? "playback.volume" : "playback.volumeBasic";
+  const volumeTitle = !hasAudio ? "playback.noAudio" : "playback.volume";
   const playbackRef = useMemo(() => ({ current: activeVideo }), [activeVideo]);
   const picture = usePictureInPicture(playbackRef);
   const backgroundPaused = useHostPreviewPlayback(playbackRef, owned ? displayed?.stream ?? null : null, previewAutoPause, localSource);

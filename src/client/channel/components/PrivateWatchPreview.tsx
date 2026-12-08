@@ -85,7 +85,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
           <Btn icon={muted ? "speakerOff" : "speaker"} title={muted ? "playback.unmute" : "playback.mute"}
             quiet size="compact" disabled={busy} onClick={() => { audio.muted = !audio.muted; }} />
           {watchVolumeLocked(video) ? <small>{t("playback.deviceVolume")}</small> : <span className="c3-private-watch-volume">
-            <AudioVolumeControl label="playback.volumeBasic" max={1} compact disabled={busy} volume={volume}
+            <AudioVolumeControl label="playback.volume" max={1} compact disabled={busy} volume={volume}
               onVolume={level => { video.volume = level; audio.muted = false; }} />
           </span>}
           <span className="c3-watch-time">{formatMediaTime(elapsed)}{total > 0 &&
