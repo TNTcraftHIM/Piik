@@ -39,7 +39,7 @@ export function WatchIndexedTrackPicker({ choices, disabled, busy, mainPlayback,
 }
 
 export function WatchMpdSourcePicker({ choices, onInspect, onConfirm, ...props }: {
-  choices: readonly WatchMpdChoice[]; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; confirmLabel?: CopyKey;
+  choices: readonly WatchMpdChoice[]; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; primary?: boolean; confirmLabel?: CopyKey;
   onInspect(choiceId: string, signal: AbortSignal): Promise<unknown>;
   onConfirm(selection: NativePageMpdSelection): void;
 }) {
@@ -57,7 +57,7 @@ export function WatchMpdSourcePicker({ choices, onInspect, onConfirm, ...props }
 }
 
 function WatchMpdTrackPicker({ choice, onConfirm, ...props }: {
-  choice: WatchMpdChoice; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; confirmLabel?: CopyKey; onConfirm(selection: NativePageMpdSelection): void;
+  choice: WatchMpdChoice; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; primary?: boolean; confirmLabel?: CopyKey; onConfirm(selection: NativePageMpdSelection): void;
 }) {
   const { lang, t } = useCopy();
   const tracks = choice.catalog?.tracks.map(track => {

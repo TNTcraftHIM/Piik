@@ -47,7 +47,9 @@
 .c3-setting-row + .c3-setting-row { border-block-start: 1px solid var(--line); }
 .c3-setting-row :is(h3, .c3-setting-name),
 .c3-personal-settings :is(.lr-switch-item, .lr-capture-device, .lr-audio-settings) > label,
-.c3-personal-settings .lr-quality-heading .lr-cap { color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-settings-panels .lr-quality-heading .lr-cap { color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+/* A quality heading reused in settings names one option among others; its share-panel glyph stays in the share panel. */
+.c3-settings-panels .lr-quality-heading .lr-door-glyph > svg { display: none; }
 .c3-setting-row p { margin-block-start: 4px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 /* Equal segments as wide as the longest option needs, so no option's glyph or word is clipped. */
 .c3-setting-row > :is(.lr-lang, .lr-toggle) {

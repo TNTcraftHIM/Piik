@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { AudioBitrateControl } from "../../components/living/QualityPresets";
 import { Glyph } from "../../ui/icons";
-import { useCopy, type CopyKey } from "../../ui/copy";
+import { joinCompleteSentences, useCopy, type CopyKey } from "../../ui/copy";
 import { downloadBlob } from "../../lib/download";
 import { formatChatTranscript } from "../../lib/room-chat-export";
 import { can, type ChannelMessage, type ChannelUser, type ChannelRoom, type RoomCreationPolicy, type RoomSettings } from "../protocol";
@@ -104,11 +104,6 @@ export function roomHostingNoteKey(channel: ChannelController, room?: ChannelRoo
   return channel.appConnected ? "room.create.appHostedNote" : "room.create.browserHostedNote";
 }
 
-export function RoomHostingNote({ channel, room }: { channel: ChannelController; room?: ChannelRoom }) {
-  const { t } = useCopy();
-  return t(roomHostingNoteKey(channel, room));
-}
-
 export function roomAccessNoteKey(access: RoomDraft["access"] | "invite_only"): CopyKey {
   if (access === "invite_only") return "room.settings.inviteOnlyNote";
   return access === "public" ? "room.settings.publicNote" : "room.settings.privateNote";
@@ -180,7 +175,7 @@ function RoomCreationForm({ channel, inviteOnly, closeOnly, run, onSave, onClose
         <p>{t("room.copy.retainedFileCount", { count: String(copy.retainedFileCount) })}</p><p>{t("room.copy.loadNote")}</p>
         <ChannelAction icon="x" quiet label={t("room.copy.remove")} disabled={busy || backupBusy || inspecting} onClick={() => setCopy(null)} />
       </section>}
-      <p><RoomHostingNote channel={channel} /></p>
+      <p>{t(roomHostingNoteKey(channel))}</p>
       <details className="c3-settings-details">
         <DisclosureSummary><span>{t("room.relay.default")}</span><span className="c3-settings-value">{draft.relayCapacity ?? t("channel.forwarding.auto")}</span></DisclosureSummary>
         <RoomForwardingDefault value={draft.relayCapacity} disabled={disabled} onChange={relayCapacity => change({ relayCapacity })} />
@@ -338,7 +333,7 @@ function BrowserRoomPersistence() {
 function NativeRoomOpenNotice({ channel, roomId, operator, serverHosted = false }: {
   channel: ChannelController; roomId: string; operator: "app" | "domain"; serverHosted?: boolean;
 }) {
-  const { t } = useCopy();
+  const { t, lang } = useCopy();
   const read = channel.nativeRoomOpenFailure;
   const [reason, setReason] = useState<NativeRoomOpenReason>();
   useEffect(() => {
@@ -352,12 +347,12 @@ function NativeRoomOpenNotice({ channel, roomId, operator, serverHosted = false 
   if (!diagnosis) return null;
   return <div className="c3-settings-offline" role="status">
     <strong>{t(operator === "app" ? "room.unopened.localOperator" : serverHosted ? "room.unopened.siteServer" : "room.unopened.domainOperator")}</strong>
-    <p>{t(diagnosis.message)} {diagnosis.next && t(diagnosis.next)}</p>
+    <p>{joinCompleteSentences(lang, [t(diagnosis.message), diagnosis.next && t(diagnosis.next)])}</p>
   </div>;
 }
 
 function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting, onClosedOutcome }: RoomSettingsProps) {
-  const { t } = useCopy();
+  const { t, lang } = useCopy();
   const id = useId();
   const { error, run } = useSettingsAction();
   const formResult = useSubmittedForm(true, onClose, onClosedOutcome);
@@ -435,9 +430,10 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
       <div className="c3-settings-panels">
         {!can(room, "read") && !can(room, "manage") ? <p className="c3-settings-offline">{t("room.settings.notInRoom")}</p>
         : !room.available && (diagnosis ? <div className="c3-settings-offline" role="status">
-          {t(diagnosis.message)} {diagnosis.next && t(diagnosis.next)} <RoomHostingNote channel={channel} room={room} /> <ChannelDiagnosisHelp diagnosis={diagnosis} />
-        </div> : <p className="c3-settings-offline">{can(room, "manage") ? t(serverHosted ? "room.settings.offlineHostedManager" : "room.settings.offlineManager")
-          : t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")} <RoomHostingNote channel={channel} room={room} /></p>)}
+          {joinCompleteSentences(lang, [t(diagnosis.message), diagnosis.next && t(diagnosis.next), t(roomHostingNoteKey(channel, room))])} <ChannelDiagnosisHelp diagnosis={diagnosis} />
+        </div> : <p className="c3-settings-offline">{joinCompleteSentences(lang, [can(room, "manage")
+          ? t(serverHosted ? "room.settings.offlineHostedManager" : "room.settings.offlineManager")
+          : t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty"), t(roomHostingNoteKey(channel, room))])}</p>)}
         {inspectNative && !serverHosted && channel.self?.id === room.creatorId && channel.appConnected &&
           <NativeRoomOpenNotice key={JSON.stringify(["app", site?.id, channel.self?.id, channel.sessionId, channel.appPort])}
             channel={channel} roomId={room.id} operator="app" />}
@@ -448,7 +444,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
           {can(room, "manage") && <RoomForm {...form}>
             <RoomIdentityAndAccess room={room} value={value} onChange={change} inviteOnly={inviteOnly} disabled={disabled}
               imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
-            {room.available && <p><RoomHostingNote channel={channel} room={room} /></p>}
+            {room.available && <p>{t(roomHostingNoteKey(channel, room))}</p>}
           </RoomForm>}
           {can(room, "manage") && room.access === "private" && members.length > 0 && <details className="c3-room-members">
             <DisclosureSummary>{t("room.settings.members")}</DisclosureSummary>
