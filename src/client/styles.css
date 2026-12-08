@@ -665,9 +665,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-app-connect-help .lr-client-release { margin-block: 12px; }
 .lr-anchored-card:popover-open { animation: lr-language-open var(--motion-surface) var(--spring); }
 .lr-anchored-card.is-above { --language-offset: 5px; }
-.lr-app-connect-head { display: grid; grid-template-columns: var(--control-dense-size) minmax(0, 1fr) var(--control-dense-size); align-items: start; }
-.lr-app-connect-head > :first-child { grid-area: 1 / 2; }
-.lr-app-connect-close { grid-area: 1 / 3; justify-self: end; }
+.lr-app-connect-head { display: grid; justify-items: center; }
 .lr-app-connect-scene { width: min(220px, 100%); aspect-ratio: 10 / 3; margin-inline: auto; }
 .lr-app-connect-scene > svg { width: 100% !important; }
 .lr-app-connect-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
