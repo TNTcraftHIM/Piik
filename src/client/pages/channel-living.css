@@ -219,7 +219,7 @@
 }
 .c3-shell[data-layout="living"][data-main-chat] {
   /* Reserve the available-source row before giving the remaining height to history. */
-  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) minmax(min-content, 1fr) minmax(min-content, auto) auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(0, auto) minmax(0, 1fr) auto auto;
   grid-template-areas: "top top top" "rooms stage side" "rooms chat side" "rooms chat side" "rooms couch side";
   overflow: hidden auto;
   overscroll-behavior-y: contain;
@@ -453,13 +453,8 @@
   box-shadow: none;
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-companion="chat"] {
-  /* Keep the picture and composer usable. When their minima exceed the shell, scroll the room. */
-  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) auto minmax(min-content, 1fr) auto;
-  grid-template-areas: "top" "stage" "couch" "side" "self";
-  overflow: hidden auto;
-}
-[data-layout="living"][data-sidebars="phone"][data-companion="chat"] > .c3-chat-panel .c3-conversation {
-  min-height: min-content;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(0, auto) minmax(0, 1fr) auto auto;
+  grid-template-areas: "top" "stage" "side" "couch" "self";
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-sidebar {
   grid-area: 2 / 1 / -2 / -1;
@@ -520,7 +515,7 @@
 
 
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-main-chat] {
-  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) minmax(min-content, 1fr) minmax(min-content, auto) auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(0, auto) minmax(0, 1fr) auto auto;
   grid-template-areas: "top" "stage" "chat" "couch" "self";
 }
 
