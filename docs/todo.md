@@ -146,7 +146,8 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **App approval and report delivery.** Retest the beta.120 Android case
   where approval waits and App report export fails despite an authenticated
   control socket. Cancellation now reloads saved approval state, and a fallback
-  report includes the export failure's stage and exception. Locate the original
+  report includes the export failure's stage and exception. The Native recorder
+  retains save-task failures and platform cause chains. Locate the original
   HTTP failure on the reporting device. Keep the separate Windows report's
   public-name resolution failures and Browser STUN lookup errors separate from
   this phone case; its Native capture did produce a local picture.

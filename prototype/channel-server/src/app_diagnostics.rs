@@ -1,5 +1,6 @@
 //! The App keeps process diagnostics local when an approved site requests a combined export.
 use super::{App, BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
+use anyhow::Context;
 use axum::extract::State;
 use std::sync::Arc;
 use serde::Deserialize;
@@ -97,9 +98,19 @@ pub(super) async fn save_page_report(State(app): State<Arc<App>>, headers: Heade
     let snapshot = app_snapshot(&app, Some(&scope)).await;
     let snapshot = snapshot.with_page_report(page);
     let partial = snapshot.partial();
-    match tokio::task::spawn_blocking(move || save_download(snapshot, options)).await {
-        Ok(Ok(_)) => report_response(StatusCode::NO_CONTENT.into_response(), partial),
-        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    save_page_response(move || save_download(snapshot, options), partial).await
+}
+
+async fn save_page_response(save: impl FnOnce() -> anyhow::Result<()> + Send + 'static, partial: bool) -> Response {
+    let saved = tokio::task::spawn_blocking(save).await
+        .context("join diagnostic save task")
+        .and_then(|saved| saved);
+    match saved {
+        Ok(()) => report_response(StatusCode::NO_CONTENT.into_response(), partial),
+        Err(error) => {
+            log::warn!(target: "piik.app", "Save diagnostic report: {error:#}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     }
 }
 
@@ -165,7 +176,13 @@ mod terminal_tests {
         let directory = tempfile::tempdir()?;
         let destination = directory.path().join("diagnostics");
         std::fs::write(&destination, b"blocked")?;
-        assert!(export_to_directory(destination.clone()).await.is_err());
+        let platform_error = std::fs::create_dir_all(&destination).unwrap_err().to_string();
+        let blocked = destination.clone();
+        let response = save_page_response(move || {
+            write_snapshot(local_snapshot(&blocked), blocked, ExportOptions::default()).map(|_| ())
+        }, false).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(axum::body::to_bytes(response.into_body(), 0).await?.is_empty());
         std::fs::remove_file(&destination)?;
         let first = export_to_directory(destination.clone()).await?;
         let second = export_to_directory(destination.clone()).await?;
@@ -175,7 +192,12 @@ mod terminal_tests {
         let metadata: serde_json::Value = serde_json::from_reader(archive.by_name("metadata.json")?)?;
         assert_eq!(metadata["version"], BUILD_VERSION);
         assert_eq!(metadata["revision"], BUILD_REVISION);
-        assert!(archive.by_name("events.ndjson").is_ok());
+        let mut events = String::new();
+        std::io::Read::read_to_string(&mut archive.by_name("events.ndjson")?, &mut events)?;
+        assert!(events.lines().map(serde_json::from_str::<Value>).any(|event| {
+            let event = event.expect("recorded event");
+            event["target"] == "piik.app" && event["message"] == format!("Save diagnostic report: {platform_error}")
+        }));
         Ok(())
     }
 
