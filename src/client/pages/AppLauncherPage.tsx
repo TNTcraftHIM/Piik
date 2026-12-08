@@ -445,7 +445,7 @@ export function AppLauncherPage() {
           </section>
         ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace
           bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} onRetryBookmarks={navigation.retry}
-          onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage}
+          onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage} onAddBookmark={navigation.add}
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
           localSiteAction={target ? <a className="lr-btn is-primary" href="/client?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
             <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>

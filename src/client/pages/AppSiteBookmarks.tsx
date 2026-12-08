@@ -20,7 +20,7 @@ const readAddressEntry = () => new URLSearchParams(location.hash.slice(1)).get("
 
 type BookmarkView = {
   bookmarks?: SiteBookmark[]; loadError: boolean; retry(): void;
-  open(site: SiteBookmark): void; manage(origin?: string): void; invitationForm: ReactNode;
+  open(site: SiteBookmark): void; manage(origin?: string): void; add(): void; invitationForm: ReactNode;
 };
 
 /** Only the local launcher owns this directory and explicit main-window requests. */
@@ -45,7 +45,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const promptId = useId();
   const originId = useId();
   const [certificatePrompt, setCertificatePrompt] = useState<{ details: SiteCertificateRequired; decide(trust: boolean): void }>();
-  const [management, setManagement] = useState<{ origin?: string }>();
+  const [management, setManagement] = useState<{ origin?: string; adding?: boolean }>();
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const busy = bookmarkBusy || access.busy;
   const openAction = openError ? "common.retry" : windowNavigation ? "client.bookmarks.switchConfirm" : "client.connect.openSite";
@@ -145,7 +145,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   }
   const editor = <>
     {loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}
-    {bookmarks ? <SiteManagement {...access} busy={busy} bookmarks={bookmarks} initialOrigin={management?.origin}
+    {bookmarks ? <SiteManagement {...access} busy={busy} bookmarks={bookmarks} initialOrigin={management?.origin} adding={management?.adding}
       addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; } } : undefined}
       currentOrigin={entry.site ? siteEntryURL(entry.site)?.origin : undefined}
       onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={origin => choose(origin, true)} />
@@ -164,7 +164,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   </>;
   return <>
     {render ? render({ bookmarks, loadError, retry: refreshBookmarks,
-      open: site => choose(site.origin, true), manage: origin => setManagement({ origin }), invitationForm })
+      open: site => choose(site.origin, true), add: () => setManagement({ adding: true }), manage: origin => setManagement({ origin }), invitationForm })
       : <section className="c3-settings-dialog lr-site-bookmark-manager" data-app-shell aria-labelledby="site-bookmarks-title">
         <header className="c3-settings-dialog-heading"><h2 id="site-bookmarks-title">{t("client.sites.title")}</h2>{appSettings}</header>
         <div className="lr-site-bookmark-body">

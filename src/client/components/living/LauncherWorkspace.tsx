@@ -14,12 +14,13 @@ import "./launcher-workspace.css";
 function launcherLayout(width: number) { return { narrow: width <= 600 }; }
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
-export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks, onOpenBookmark, onManageBookmarks,
+export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,
   ready, starting = false, invitationForm, localSiteAction, published, footer, children }: {
   bookmarks?: readonly SiteBookmark[];
   bookmarksError?: boolean;
   onRetryBookmarks(): void;
   onOpenBookmark(site: SiteBookmark): void;
+  onAddBookmark(): void;
   onManageBookmarks(origin?: string): void;
   ready: boolean;
   starting?: boolean;
@@ -44,20 +45,20 @@ export function LauncherWorkspace({ bookmarks, bookmarksError, onRetryBookmarks,
   });
   return <div ref={workspace} className="lr-launcher-shell lr-workspace-shell" data-app-shell
     data-sidebar-drawer={narrow || undefined} data-sidebar-collapsed={!sidebarOpen || undefined}>
-    <WorkspaceSidebar ref={sidebar} id={sidebarId} className="lr-launcher-sidebar" aria-label={t("client.bookmarks.title")}>
+    <WorkspaceSidebar ref={sidebar} id={sidebarId} className="lr-launcher-sidebar" aria-label={t("client.sites.title")}>
       <div className="lr-launcher-identity">
         <BrandLockup size={30} motion="once" className="lr-launcher-brand" suffix={<small>App</small>} />
       </div>
       <SidebarHeading className="is-rail-heading lr-launcher-saved-heading lr-embedded-actions">
-        <SidebarToggle id={toggleId} title="client.bookmarks.title" controls={sidebarId} expanded={sidebarOpen}
+        <SidebarToggle id={toggleId} title="client.sites.title" controls={sidebarId} expanded={sidebarOpen}
           onClick={() => narrow ? setDrawerOpen(open => !open) : setSidebarExpanded(open => !open)} />
-        <h2 className={sidebarOpen ? "lr-sidebar-heading-title" : "visually-hidden"}>{t("client.bookmarks.title")}</h2>
-        {sidebarOpen && window.piikNativeWindow !== "integrated" && <Btn icon="star" quiet size="dense" title="client.launcher.manageSites"
+        <h2 className={sidebarOpen ? "lr-sidebar-heading-title" : "visually-hidden"}>{t("client.sites.title")}</h2>
+        {sidebarOpen && window.piikNativeWindow !== "integrated" && <Btn icon="sliders" quiet size="dense" title="client.sites.manage" cap="client.sites.manage"
           onClick={() => onManageBookmarks()} />}
       </SidebarHeading>
-      <nav className="lr-launcher-sites" aria-label={t("client.bookmarks.title")}>
+      <nav className="lr-launcher-sites" aria-label={t("client.sites.title")}>
         {sidebarOpen && (bookmarksError ? <div className="lr-launcher-empty"><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" quiet size="compact" cap="common.retry" title="common.retry" onClick={onRetryBookmarks} /></div>
-          : bookmarks?.length === 0 ? <p className="lr-launcher-empty">{t("client.sites.empty")}</p>
+          : bookmarks?.length === 0 ? <div className="lr-launcher-empty"><p>{t("client.sites.empty")}</p><Btn icon="plus" quiet size="compact" title="client.bookmarks.add" cap="client.bookmarks.add" onClick={onAddBookmark} /></div>
           : !bookmarks ? <p className="lr-launcher-empty" role="status">{t("common.loading")}</p> : null)}
         {bookmarks?.map(site => <SiteRow key={site.id} name={site.name} origin={site.origin}
           compact={!sidebarOpen} onOpen={() => onOpenBookmark(site)} onManage={() => onManageBookmarks(site.origin)} />)}

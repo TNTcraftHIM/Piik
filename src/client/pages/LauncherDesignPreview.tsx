@@ -47,7 +47,7 @@ export function LauncherDesignPreview() {
     unavailable: { state: "unavailable", reason: "tunnel-exited", status: 1 },
   };
   const sampleAddress = addressSamples[query.get("address") ?? ""];
-  const [dialog, setDialog] = useState<"bookmarks" | "host" | "about">();
+  const [dialog, setDialog] = useState<"bookmarks" | "add" | "host" | "about">();
   const [managedOrigin, setManagedOrigin] = useState<string>();
   const [approved, setApproved] = useState(["https://weekend.example"]);
   const [startupSite, setStartupSite] = useState("");
@@ -67,6 +67,7 @@ export function LauncherDesignPreview() {
       />
     <main><LauncherWorkspace
       bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite}
+      onAddBookmark={() => { setManagedOrigin(undefined); setDialog("add"); }}
       onManageBookmarks={origin => { setManagedOrigin(origin); setDialog("bookmarks"); }} ready={ready}
       invitationForm={<>
         <form onSubmit={event => { event.preventDefault(); const url = siteEntryURL(address); setInvalid(!url); if (url) openSite({ id: "invitation", name: url.hostname, origin: url.origin, invitation: url.href }); }}>
@@ -84,8 +85,8 @@ export function LauncherDesignPreview() {
     >{sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onCheck={async () => {}} onReplace={async () => {}} onCancel={async () => {}} />}
     </LauncherWorkspace>{notice && <output aria-live="polite">{notice}</output>}</main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setSiteState(state === "loaded" ? "configured" : state); setNotice(""); }} />)}</div></details>
-    {dialog === "bookmarks" && <ChannelSettingsDialog title={t("client.sites.title")} onClose={() => setDialog(undefined)}>
-      <SiteManagement bookmarks={sites} sites={approved} initialOrigin={managedOrigin} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} busy={false}
+    {(dialog === "bookmarks" || dialog === "add") && <ChannelSettingsDialog title={t("client.sites.title")} onClose={() => setDialog(undefined)}>
+      <SiteManagement bookmarks={sites} sites={approved} initialOrigin={managedOrigin} adding={dialog === "add"} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} busy={false}
         onApprove={async origin => setApproved(items => [...items, origin])}
         onRevoke={async origin => { setApproved(items => items.filter(item => item !== origin)); if (startupSite === origin) setStartupSite(""); }}
         onStartup={async (origin, enabled) => setStartupSite(enabled ? origin : "")}

@@ -91,7 +91,7 @@ describe("App connection entry", () => {
       await act(async () => { handshake.resolve(); });
       await page.render({ ...props, available: true, connected: true });
       expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
-      const bookmark = Array.from(page.container.getElementsByTagName("a")).find(el => el.getAttribute("aria-label") === t("en", "client.launcher.manageSites"));
+      const bookmark = Array.from(page.container.getElementsByTagName("a")).find(el => el.getAttribute("aria-label") === t("en", "client.sites.title"));
       expect(new URL(bookmark!.getAttribute("href")!).searchParams.get("bookmarks")).toBe("1");
       await page.render({ ...props, connected: true });
       expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));

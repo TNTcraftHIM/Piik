@@ -262,3 +262,15 @@ it("keeps public startup available when LAN discovery returns no addresses", asy
     }
   } finally { await page.close(); }
 });
+
+it("opens the bookmark editor directly from the empty launcher sidebar", async () => {
+  const page = mount(async url => Response.json(url === "/api/client-launcher/bookmarks" ? { bookmarks: [] } : saved));
+  try {
+    await page.render();
+    Object.assign(document, { body: page.container, dispatchEvent() {} });
+    const add = page.button("client.bookmarks.add");
+    expect(add).toBeDefined();
+    await act(() => page.dispatch("click", add));
+    expect(page.button("client.bookmarks.save")).toBeDefined();
+  } finally { await page.close(); }
+});
