@@ -43,6 +43,11 @@ received the new independent input but emitted no subsequent video during
 the observation. Its fixture omitted the commit/terminal boundary, so the
 exact stall is not established. The experiment is not production code:
 immutable input-generation failure attribution must precede integration.
+Independent review then found an earlier ownership gap: external readiness
+can precede the driver's video staging, and commit can reconcile after old
+source removal but before the complete successor batch. I returned the proposal
+to address staging acknowledgment and one complete batch before refreshing,
+without an orphan-sender grace timer or second codec whitelist.
 
 New beta.120 feedback reports several minutes opening an invitation, then
 the temporary-address error. That error includes ordinary probe failures;

@@ -528,6 +528,34 @@ had a 167 ms handoff gap. This confirms the automatic shortcut and continued
 delivery in that control, not a repeatable picture-quality advantage or a
 general continuous route optimizer.
 
+### Native source replacement
+
+A Windows comparison on `609c0695d` replaced one publication's external H264
+input with a distinct generated source, keeping the endpoint, directed flow,
+640×360/24 format and executable identical between arms. Retaining the sender
+and packetizer presented red then blue 34.3 ms apart. MID, SSRC and track
+stayed unchanged, no SDP transition occurred, and the receiver's two bracketing
+RTP timestamps matched actual Native sends. Both local-preview and independent
+viewer outputs retained contiguous packet sequences and increasing RTP time.
+
+The retirement control received the successor's independent input but emitted
+no further video in the 20-second observation. It did not export capture-commit
+acknowledgment or output termination, so that record cannot identify the exact
+stall or a finite recovery gap. This is a same-endpoint source comparison, not
+a relay-parent switch or a field-network result.
+
+The result supports retaining a compatible output while a new input generation
+gets its own readers, feedback and immutable failure attribution. The experiment's
+mutable source attribution is not suitable for production. Incompatible formats
+still need normal negotiation; implementation and lifecycle acceptance remain
+open. Review also found readiness signaled before the driver stages the queued
+video, and intermediate output reconciliation while commit replaces its sources.
+Either can retire an output before the proposed retention path; readiness and
+batch installation need to follow that driver owner. These reachable orderings
+do not establish which one affected the recorded control. Browser's existing
+sender replacement follows the same negotiated-envelope boundary.
+[WebRTC replaceTrack](https://www.w3.org/TR/webrtc/#dom-rtcrtpsender-replacetrack)
+
 ### Congestion feedback after media retirement
 
 Chrome 156.0.8078.80 reproduced the failure with two ordinary PeerConnections,
