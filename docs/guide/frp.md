@@ -1,4 +1,4 @@
-# Use frp for a fixed public Piik site address
+# Use frp for a fixed public Piik address
 
 English · [简体中文](./frp.zh-CN.md) · [Documentation](./README.md)
 
@@ -17,7 +17,7 @@ This example uses **SakuraFrp (樱花映射)**. If you run frps or use another p
 2. In **隧道列表** (Tunnels), create a **TCP** tunnel on a node that permits websites. Use `127.0.0.1` and Piik's local web port. Leave the remote port empty for SakuraFrp to assign it and set **自动 HTTPS** (Automatic HTTPS) to **自动** (Auto). Friends connect over HTTPS and Piik receives HTTP locally. [Web tunnel settings](https://doc.natfrp.com/app/http.html) · [Automatic HTTPS](https://doc.natfrp.com/frpc/auto-https.html)
 3. Under **子域绑定** (Subdomain binding), request a `nyat.app` subdomain. Select **新建绑定** (New binding) and choose your tunnel. Start or restart the tunnel. Once the log confirms it loaded the certificate for your subdomain, copy the **hostname and public port** from the log and prepend `https://`. [Subdomain and certificate walkthrough](https://doc.natfrp.com/bestpractice/domain-bind.html)
 
-## Set the site address in Piik
+## Set the public address in Piik
 
 ### Desktop App
 
@@ -32,7 +32,7 @@ This example uses **SakuraFrp (樱花映射)**. If you run frps or use another p
 
 Apply the settings for your Server version to its existing configuration and restart the service. For a container deployment, point frp at the Piik web port published on the host.
 
-| Version | Local web port | Public site address |
+| Version | Local web port | Public HTTPS address |
 | --- | --- | --- |
 | 2.x Server | `PORT=8787` | `PUBLIC_BASE_URL=https://piik.example.nyat.app:21080` |
 | 3.0 Server | `PIIK_CHANNEL_PORT=8787` | `PIIK_CHANNEL_INVITATION_ORIGIN=https://piik.example.nyat.app:21080` |
@@ -43,7 +43,7 @@ Enter the origin through the port. Piik adds the room path and any private invit
 
 Copy the **full invitation** from the room or show its QR code. Ask a friend to open it over cellular data. Entering the room and receiving a new chat message verifies the website and signaling path. Keep Piik and the tunnel running, start a share, then check picture and sound.
 
-- **The site fails to load or the certificate is untrusted.** Check the invitation's hostname and public port. Look in the SakuraFrp log for a running tunnel and a certificate loaded for that subdomain. [SakuraFrp troubleshooting](https://doc.natfrp.com/faq/site-inaccessible.html)
+- **The page fails to load or the certificate is untrusted.** Check the invitation's hostname and public port. Look in the SakuraFrp log for a running tunnel and a certificate loaded for that subdomain. [SakuraFrp troubleshooting](https://doc.natfrp.com/faq/site-inaccessible.html)
 - **Chat works but the picture will not connect.** The web tunnel is working. Picture and sound use WebRTC. Try switching one device to a phone hotspot. [Media network checks](./network.md)
 
 <details>
@@ -52,6 +52,6 @@ Copy the **full invitation** from the room or show its QR code. Ask a friend to 
 Create a separate UDP tunnel and note the public IP and UDP port assigned by the provider. Keep the existing address for the web tunnel.
 
 - **2.x Server.** Set both the tunnel's local port and `SFU_UDP_PORT` to its assigned public UDP port. Set `SFU_PUBLIC_IP` to the node's public IPv4 address. [2.x media forwarding settings](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.md#using-a-managed-frp-provider)
-- **3.0 Server.** Forward the tunnel to `PIIK_CHANNEL_UDP_PORT` and set `PIIK_CHANNEL_UDP_PUBLIC_ADDRESS` to the actual public `IP:port`. Then enable [site forwarding](../../prototype/channel-server/README.md#site-forwarding) on the Server.
+- **3.0 Server.** Forward the tunnel to `PIIK_CHANNEL_UDP_PORT` and set `PIIK_CHANNEL_UDP_PUBLIC_ADDRESS` to the actual public `IP:port`. Then enable [server forwarding](../../prototype/channel-server/README.md#site-forwarding) on the Server.
 
 </details>

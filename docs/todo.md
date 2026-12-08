@@ -29,6 +29,13 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Engineering and delivery
 
+- [ ] **Complete 3.0 terminology.** Apply the accepted Channel → Room → Activity
+  vocabulary to current guides, previews and native console messages. Settle
+  role labels without conflating ownership with the runtime hosting a room.
+  Align internal executable targets and retire prototype directory names in a
+  coordinated build change, including their scripts and imports. Keep measured
+  historical paths and published protocol/storage identifiers attached to their
+  actual contracts. [Naming owner](./standards/naming.md)
 - [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows
   x64 App, Linux x64 Server and universal Android candidate, targeting expanded
   feedback during the week of 7–13 December. Prioritize first
@@ -42,16 +49,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   reshaping its owner; remove superseded state and work in the same change.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
   behavior beyond the implemented nearer-parent and sustained-limitation
-  comparisons. Establish non-disruptive source-uplink relief and the effect of
-  overlap where the alternate inherits the same constrained supply. The calibrated
-  WAN control completed an automatic handoff without changing the proof, then
-  both viewers froze during a shared Native output stall. The recorded contiguous
-  timestamp change now retires its unmarked prefix without waiting for expiry;
-  measure playback in the corrected WAN control. Validate worker-owned
+  comparisons. Quantify presentation harm during rejected overlap when the
+  alternate inherits the same constrained source supply. Validate worker-owned
   Native encoder limitation attribution under real network pressure and on the
   reported Android and Apple hardware. Define the
-  sustained opportunity and proof of benefit, accounting for harm
-  during a rejected trial, receiver-side limits and delayed natural recovery.
+  sustained opportunity and proof of benefit, accounting for receiver-side
+  limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
   Separately compare stable downstream senders during input replacement, measuring
   SDP, keyframes and visible gaps.
@@ -64,8 +67,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   successful encoding itself is slow; no active restriction does not establish
   spare CPU capacity. Extend Browser CPU-return acceptance to additional real
   workloads and constrained links.
-  Trace encoded-frame overflow under sender backpressure, including delivery
-  of a requested recovery frame and continued playback on other outputs.
+  Field-test the corrected encoded-frame queue under sender backpressure;
+  the OBS control and independent slow-reader checks cover recovery frames
+  and continued playback on other outputs.
   Locate the actual per-frame packet span and receiver reassembly boundary
   before changing large-H264 admission; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
   do not show that removing only Piik's byte limit repairs delivery.
@@ -123,6 +127,14 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Field reports and platform acceptance
 
+- [ ] **Android local room commands time out.** In the beta.120 report,
+  local channel signaling remains connected and the Native room writer stays
+  listed, but browsing and voice commands time out. The same-device RTC pair
+  also fails; those room commands use the channel WebSocket, not RTC.
+  Trace Native request handling and replies on fresh launch and network change.
+  The reporter tried Edge and the device browser. The web-only export omits
+  native tunnel stages, so the separately reported public-address wait remains
+  unclassified until App evidence is available.
 - [ ] **Native remote control interruption.** Retest the abrupt beta.120 control
   endings with the corrected transport. The source export records input-binding
   loss before consent ends, but does not identify the initiating endpoint.
@@ -160,13 +172,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   App capture control verifies the selected audio root; full-desktop exclusion
   on the reporting setup remains unverified. Keep the earlier version-unknown
   desktop-share report separate.
-- [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
-  sparse Native output access units despite OBS reporting 60 fps; most received
-  Browser bytes are RTX and the local pair stays connected. Retest the field
-  case after correcting SDK padding blocking the Native output queue. Compare
-  actual WHIP input, accepted output frames and decoded delivery before declaring
-  the field report fixed. The earlier unknown-demand probe fallback is already
-  removed in later candidates.
+- [ ] **OBS WHIP frame-stall field acceptance.** Retest the corrected reader
+  queue on the reporting setup in a matched package. The high-detail OBS
+  control now forwards and decodes at 60 fps without the reproduced freezes;
+  brief keyframe presentation gaps remain. Keep these separate from built-in
+  capture under CPU load. [Queue policy and control](./research/webrtc-encoder-pool.md)
 - [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
   activity with proxy process state, TCP failures and host/network resources.
   The reporter uses system proxy without TUN, and the trigger is not yet
@@ -401,11 +411,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   should remember only explicit changes and preserve an existing share's own
   choices during replacement. Review these shared owners together after the
   current functional candidate is ready.
-- [ ] **Remember App exit choice.** Offer an optional remembered Background or
-  Quit action in the exit confirmation, never saving Cancel. Keep the choice
-  with this App's preferences and let App settings restore the prompt. Preserve
-  platform support for continuing in the background and the current no-impact
-  exit behavior.
+- [ ] **macOS exit-choice acceptance.** Verify the remembered Background/Quit
+  choice and restoring Ask on the native macOS App, including its actual
+  background support and explicit exit action.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the

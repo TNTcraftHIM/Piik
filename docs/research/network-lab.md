@@ -452,7 +452,7 @@ limit change recovered through a different flow. This pair establishes no
 playback benefit from early release, and separates the relay's received rate
 from the viewer's result. Current encoder output scheduling differs from that
 historical build, so these figures are not current-binary acceptance. Source
-uplink relief remains open; these controls do not justify weakening the proof.
+uplink relief was unresolved by those controls.
 
 A Windows stable-tree comparison used a Chromium page-wide UDP throttle that
 also queued the Browser encoding pool's local RTC traffic. It did not isolate
@@ -479,9 +479,29 @@ Native assembly still waited for its one-second expiry even though no vacant
 sequence could repair that prefix. It now retires that prefix immediately and
 uses the existing independent-frame recovery; an actual sequence hole still
 allows a late marker. The captured boundary fails before the fix and passes
-afterwards, alongside the reordering control. This isolates the assembly delay;
-the corrected end-to-end freeze duration has not yet been measured. The
-existing handoff proof and layer-selection policy remain unchanged.
+afterwards, alongside the reordering control.
+
+With Native rebuilt from `d9a5c8b77`, the same 60-second WAN control observed the
+automatic handoff through completion. This research fixture retained its frozen
+beta.120 Browser/WASM inputs; it was not a packaged-candidate acceptance run.
+The receiver admitted the comparison at +6.864 s and selected
+the proved Native parent at +15.347 s. Its last incumbent frame to first selected
+relay frame took 217 ms. Over the next 44.65 s, both viewers continued presenting
+at about 10 fps, with a maximum frame gap of 200 ms each. The earlier shared
+one-second stall did not recur in this run.
+
+| Shaped phase | Source track / high-layer send fps toward Native | R / V presented fps | Source→Native / source→V WAN kbit/s |
+|---|---:|---:|---:|
+| Direct, first 6.864 s | 20.11 / 12.51 | 10.20 / 9.03 | 824 / 941 |
+| Comparison, next 8.483 s | 14.12 / 9.83 | 9.78 / 8.49 | 849 / 669 |
+| Steady relay, final 39.653 s | 9.99 / 9.97 | 9.96 / 9.99 | 1640 / 1 |
+
+The fixture requested 720p24. In the steady interval the source track itself
+supplied about 10 fps, the high layer reported bandwidth limitation, and both
+viewers presented 480×270 at that cadence. Native sent 1300 kbit/s to V while
+source→V carried only residual traffic. The move removed a source media copy;
+the retained copy used more bandwidth as it adapted. These changing rate
+windows do not establish a fixed saving or delivery at the requested 24 fps.
 
 ### Direct shortcut with a cross-room relay
 

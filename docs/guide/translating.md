@@ -41,7 +41,7 @@ personal content. You can send a suggestion without setting up development tools
 
 | Surface | Editable source |
 | --- | --- |
-| App launcher, shared Browser/App UI and 3.0 site/room UI, including tooltips and accessible labels | [Locale registry](../../src/client/locales/index.ts): [English](../../src/client/locales/en.ts), [Simplified Chinese](../../src/client/locales/zh.ts), [Traditional Chinese](../../src/client/locales/zh-Hant.ts), [Japanese](../../src/client/locales/ja.ts), [Korean](../../src/client/locales/ko.ts) |
+| App launcher, shared Browser/App UI and 3.0 channel and room UI, including tooltips and accessible labels | [Locale registry](../../src/client/locales/index.ts): [English](../../src/client/locales/en.ts), [Simplified Chinese](../../src/client/locales/zh.ts), [Traditional Chinese](../../src/client/locales/zh-Hant.ts), [Japanese](../../src/client/locales/ja.ts), [Korean](../../src/client/locales/ko.ts) |
 | Welcome lines and waiting captions | Playful pools in each locale file; website welcome lines reuse the English and Simplified Chinese pools |
 | Website | [Page markup](../../site/index.html) and [interactive labels](../../site/main.js); text is paired by `en` and `zh-CN` |
 | Introduction film | [Film sources](../../site/film/README.md); captions, artwork and playback labels have their own bilingual text |
@@ -50,7 +50,7 @@ personal content. You can send a suggestion without setting up development tools
 Edit the source, then rebuild the surface that serves it:
 
 - **App/Server UI:** catalogs are bundled with the web assets. Publish the updated
-  App or Server; a remote site's UI comes from that Server.
+  App or Server; a remote channel's UI comes from that Server.
 - **Website/film:** use the [website workflow](../operations/website.md).
 - **Guides:** the documentation website renders repository Markdown at its next
   publication. Navigation and search labels live in `site/docs/`.

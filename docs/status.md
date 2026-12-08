@@ -3,23 +3,23 @@
 Remaining work is in [TODO](./todo.md), and the limits of the evidence are in
 [verification status](./verification-status.md).
 
-## Isolated 3.0 Prototype
+## 3.0 Internal Beta
 
 The internal Windows x64 App, Linux x64 Server and universal Android test APK
 ship the same Web bundle. They use one Rust core shared by Server, Native and
 Browser/WASM, and one Web UI, on `feat/channel-prototype`.
 [Architecture](./adr/0016-shared-rust-core.md)
 
-The channel owns identity and room discovery, and the interface calls it a
-site. [Naming](./standards/naming.md) The room writer runs on the creator's
+The channel owns identity and room discovery.
+[Naming](./standards/naming.md) The room writer runs on the creator's
 device in a lightweight channel, which an App starts, or on the Server for a
 hosted channel. The public Demo profile admits guest-created rooms by
 invitation. [Hosting and moderation](./research/server-hosting-plan.md)
 
-Conversation reaches the room writer through the site WebSocket. Each screen,
+Conversation reaches the room writer through the channel's signaling WebSocket. Each screen,
 voice source, attachment source and forwarded webpage source uses its own delivery
-paths on authorized connections. Site forwarding uses the Server's Native
-endpoint for eligible traffic in rooms that allow it. A site can require it
+paths on authorized connections. Server forwarding uses the Server's Native
+endpoint for eligible traffic in rooms that allow it. A channel can require it
 for screen, voice and byte delivery between participants.
 [Network model](./research/channel-network-design.md) ·
 [Forwarding](./research/channel-forwarding-plan.md)
@@ -32,13 +32,14 @@ from original-file ownership. [Attachments](./research/channel-storage-and-ident
 Automatic screen admission uses current RTC estimates across the participant's
 rooms. Approved linked runtimes share startup copies and one additional-copy
 check, using an active member's reference when the sender has none.
-The shared connection pool grows after business and repair
+The shared connection pool grows after activity and repair
 requests and retains confirmed pairs for reuse. A playing branch can compare
 an admitted nearer parent and move after receiver proof. Sustained sender-side
 limitation can also open a comparison with another participant. Browser and
 Native encoder observations follow their actual encoding lifetimes. A controlled
-intermediate-relay bottleneck improved after such a move; source-uplink relief
-and difficult-network acceptance remain open.
+intermediate-relay bottleneck improved after such a move. A shared-uplink control
+retired the duplicate source copy while both viewers continued presenting;
+difficult-network acceptance remains open.
 [Topology decision](./adr/0018-quiet-topology-improvement.md)
 
 Browser rooms are stored in IndexedDB through WASM and Native rooms in SQLite.

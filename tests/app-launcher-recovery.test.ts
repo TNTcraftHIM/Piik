@@ -229,7 +229,7 @@ const html = renderToStaticMarkup(createElement(SiteManagement, {
   bookmarks: [], sites: saved.sites, startupSite: "", ownedStartup: mode, ownedSites: [], busy: false,
   async onSave() {}, async onRemove() {}, async onApprove() {}, async onRevoke() {}, async onStartup() {}, onOpen() {},
 }));
-expect(html).toMatch(/my site|我的站点/);
+expect(html).toContain("Open my channel when App starts");
 expect(html).toMatch(mode === "local" ? /Local network|局域网使用/ : /Public address|公网地址/);
 expect(html).toContain('role="switch" aria-checked="true"');
 });

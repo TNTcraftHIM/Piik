@@ -160,8 +160,23 @@ encoded AU, both AV1 outputs' actual RTP identities and receiver markers.
 Both receivers cold-decoded from that AU and matched the full-stream suffix.
 The experiment supplied the initial two-codec representation set; it does not
 establish automatic codec creation, different-budget reuse or field-network
-recovery. Per-output queue overflow was observed separately, including discarded
-keyframes, and still needs a backpressure policy justified by delivered media.
+recovery.
+
+Each output reader retains a decodable frame prefix while the SDK paces its
+packets. A new independent picture supersedes unconsumed older frames. The
+reader shares the existing access-unit byte allowance across queued frames,
+while preserving space for any two legal access units. Under sustained
+pressure it retains the decodable prefix and waits for the next independent
+picture; other readers keep their own progress. This is a memory policy, not
+a latency guarantee. It leaves SDK congestion control and writable waits intact.
+
+A generated high-detail OBS/NVENC H264 1080p60 control reproduced the old
+two-frame queue's recovery loop: 3,705 complete input frames yielded only
+50 decoded frames in 61.699 seconds. With this reader policy, input and output
+both advanced by 3,632 frames over 60.536 seconds, with no reader overflow or
+Browser freeze. The control used Native `0cc7ae0e1` plus the reader change and
+the beta.120 Web bundle. Visible presentation still had brief keyframe gaps,
+up to 152.7 ms; field acceptance remains separate.
 
 Windows Auto capture can nominate a hardware AV1 encoder on the capture
 adapter. A positive bitrate allocation can start an encoder for a viewer. The pool shares

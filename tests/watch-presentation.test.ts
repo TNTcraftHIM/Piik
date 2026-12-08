@@ -742,10 +742,10 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       ["no-route", "Connecting picture", "正在连接画面", "signal-connecting"],
       ["connecting", "Connecting to Bo", "正在连接 Bo", "connecting-p2p"],
       ["connecting&picture-peer=friend", "Connecting through Dora", "正在通过 Dora 连接", "connecting-p2p"],
-      ["connecting&picture-peer=site", "Connecting through the site", "正在通过站点连接", "connecting-sfu"],
+      ["connecting&picture-peer=site", "Connecting through the server", "正在通过服务器连接", "connecting-sfu"],
       ["connected", "Connected. Waiting for picture · From Bo", "已连接，正在等待画面 · 来自 Bo", "connecting-p2p"],
       ["connected&picture-peer=friend", "Connected. Waiting for picture · Forwarded by Dora", "已连接，正在等待画面 · 由 Dora 转发", "connecting-p2p"],
-      ["connected&picture-peer=site", "Connected. Waiting for picture · Site forwarding", "已连接，正在等待画面 · 站点转发", "connecting-sfu"],
+      ["connected&picture-peer=site", "Connected. Waiting for picture · Server forwarding", "已连接，正在等待画面 · 服务器转发", "connecting-sfu"],
       ["slow", "Connected. Waiting for picture · From Bo", "已连接，正在等待画面 · 来自 Bo", "connecting-p2p"],
       ["failed", "Picture delivery failed. Retrying.", "画面传输失败，正在重试。", "recovering"],
     ] as const) {

@@ -68,9 +68,9 @@ If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 
 <section class="help-actions">
 
-## Run your own site
+## Run your own channel
 
-- [Start a site with App](./getting-started.md#choose-an-app-mode)
+- [Start a channel with App](./getting-started.md#choose-an-app-mode)
 - [Deploy a Piik server](../deployment.md)
 - [Use a fixed public address with frp](./frp.md)
 

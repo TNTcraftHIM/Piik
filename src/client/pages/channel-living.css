@@ -465,12 +465,13 @@
 }
 [data-layout="living"][data-sidebars="phone"] .c3-site-identity { display: none; }
 [data-layout="living"][data-sidebars="phone"] > .c3-site-bar { grid-template-columns: auto minmax(0, 1fr) max-content; }
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] > .c3-site-bar { grid-template-columns: minmax(0, 1fr) auto max-content; }
+[data-layout="living"][data-sidebars="phone"][data-room-list-open] > .c3-site-bar { grid-template-columns: minmax(0, 1fr) max-content max-content; }
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-identity { display: grid; padding-inline-start: 0; border: 0; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-heading { gap: 0; padding-inline-start: 4px; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-name { gap: 4px; }
 [data-layout="living"][data-sidebars="phone"] .c3-pane-back { display: inline-flex; }
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-heading { padding-inline: 0; }
+/* The drawer heading track takes its width from the Rooms button. */
+[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-heading { container-type: normal; padding-inline: 0; }
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] :is(.c3-room-name, .c3-room-toolbar) { display: none; }
 /* The row's own buttons give up their words on a phone. What opens from the row is not the row. */
 [data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn) .lr-cap { display: none; }
