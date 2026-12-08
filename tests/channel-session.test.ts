@@ -961,8 +961,8 @@ test.each(["new identity", "closed session retry"])("personal feedback reactivat
     expect(contexts).toHaveLength(1);
 
     if (transition === "new identity") {
-      socket.receive({ type: "error", code: "invalid_credential" });
-      session.joinAsNewIdentity();
+      session.reconnect(); await ChannelSocket.current.onopen?.();
+      ChannelSocket.current.receive({ type: "error", code: "invalid_credential" });
     } else {
       socket.receive({ type: "incompatible_version", ...PRODUCT_VERSION, major: PRODUCT_VERSION.major + 1 });
       expect(session.getSnapshot().error).toBe("page_update_required");
@@ -1437,7 +1437,7 @@ test("a browser without WebAssembly reports its capability failure before joinin
   } finally { session.close(); }
 });
 
-test("rejected saved identity stops recovery and preserves credentials for an explicit retry", async () => {
+test("rejected saved identity automatically joins anew once and a fresh rejection stays an error", async () => {
   const { session, socket } = await setup(1000, false, "");
   try {
     vi.useFakeTimers();
@@ -1445,50 +1445,62 @@ test("rejected saved identity stops recovery and preserves credentials for an ex
     const retry = ChannelSocket.current; await retry.onopen?.();
     expect(retry.sent.find(command => command.type === "join")).toMatchObject({ credential: "credential" });
     retry.receive({ type: "error", code: "invalid_credential" });
-    expect(session.getSnapshot()).toMatchObject({ connection: "closed", sessionId: null, state: null, error: "invalid_credential" });
+    const fresh = ChannelSocket.current;
+    expect(fresh).not.toBe(retry);
+    expect(session.getSnapshot()).toMatchObject({ connection: "connecting", sessionId: null, state: null, error: null });
     expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("credential");
+    await fresh.onopen?.();
+    const join = fresh.sent.find(command => command.type === "join")!;
+    for (const field of ["credential", "ownerKey", "sessionId"]) expect(join).not.toHaveProperty(field);
+    fresh.receive({ type: "error", code: "invalid_credential" });
+    expect(session.getSnapshot()).toMatchObject({ connection: "closed", error: "invalid_credential" });
     await vi.advanceTimersByTimeAsync(30000);
-    expect(ChannelSocket.current).toBe(retry);
-    expect(session.getSnapshot().error).toBe("invalid_credential");
+    expect(ChannelSocket.current).toBe(fresh);
     session.reconnect(); await ChannelSocket.current.onopen?.();
-    expect(ChannelSocket.current.sent.find(command => command.type === "join")).toMatchObject({ credential: "credential" });
+    expect(ChannelSocket.current.sent.find(command => command.type === "join")).not.toHaveProperty("credential");
   } finally { session.close(); }
 });
 
-test.each(["rejection", "disconnect"])("new identity %s retains the saved identity until a later successful Welcome", async failure => {
-  const { session, socket } = await setup(1000, false, "");
+test.each(["rejection", "disconnect"])("automatic new identity %s retains storage and the invitation until successful admission", async failure => {
+  const { session } = await setup(1000, false, "room=first&invite=room-link");
   const state = structuredClone(session.getSnapshot().state!);
   try {
-    socket.receive({ type: "error", code: "invalid_credential" });
-    session.joinAsNewIdentity();
+    location.pathname = "/invitation";
+    location.search = "?theme=dark";
+    const invitation = location.href;
+    session.reconnect(); await ChannelSocket.current.onopen?.();
+    ChannelSocket.current.receive({ type: "error", code: "invalid_credential" });
     const joining = ChannelSocket.current; await joining.onopen?.();
     const join = joining.sent.find(command => command.type === "join")!;
     for (const field of ["credential", "ownerKey", "sessionId"]) expect(join).not.toHaveProperty(field);
     expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("credential");
     vi.useFakeTimers();
-    if (failure === "rejection") joining.receive({ type: "error", code: "invalid_name" });
-    else {
+    if (failure === "rejection") {
+      joining.receive({ type: "error", code: "invalid_name" });
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(ChannelSocket.current).toBe(joining);
+      expect(session.getSnapshot()).toMatchObject({ connection: "closed", error: "invalid_name" });
+      session.reconnect(); await ChannelSocket.current.onopen?.();
+    } else {
       joining.close();
       await vi.advanceTimersByTimeAsync(1000);
       const retry = ChannelSocket.current; await retry.onopen?.();
-      expect(retry.sent.find(command => command.type === "join")).toMatchObject({ credential: "credential" });
-      retry.receive({ type: "error", code: "invalid_credential" });
+      expect(retry).not.toBe(joining);
     }
-    const rejected = ChannelSocket.current;
-    await vi.advanceTimersByTimeAsync(30000);
-    expect(ChannelSocket.current).toBe(rejected);
-    expect(session.getSnapshot().connection).toBe("closed");
+    expect(ChannelSocket.current.sent.find(command => command.type === "join")).not.toHaveProperty("credential");
     expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("credential");
-    session.reconnect(); await ChannelSocket.current.onopen?.();
-    expect(ChannelSocket.current.sent.find(command => command.type === "join")).toMatchObject({ credential: "credential" });
-    ChannelSocket.current.receive({ type: "error", code: "invalid_credential" });
-    session.joinAsNewIdentity(); await ChannelSocket.current.onopen?.();
+    expect(location.href).toBe(invitation);
     state.users = [{ id: "new-user", name: "New user", version: profileVersion }];
     state.sessions = [{ id: "new-session", userId: "new-user", online: true, ...PRODUCT_VERSION }];
-    state.channel.rooms = [];
+    state.channel.can = [];
+    for (const room of state.channel.rooms) { room.can = []; room.hasPassword = true; room.reading = false; }
     ChannelSocket.current.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "new-credential", sessionId: "new-session", state });
     expect(session.getSnapshot()).toMatchObject({ connection: "connected", self: { id: "new-user" } });
     expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("new-credential");
+    expect(location.href).toBe(invitation);
+    expect(session.getSnapshot().state?.channel.rooms[0]).toMatchObject({ can: [], hasPassword: true });
+    expect(ChannelSocket.current.sent.find(command => command.type === "enter_room"))
+      .toMatchObject({ roomId: "first", inviteKey: "room-link" });
   } finally { session.close(); }
 });
 
@@ -14456,7 +14468,8 @@ test.each(["close during handshake", "close during admission", "rejected handsha
       await vi.waitFor(() => expect(admission.sent.some(command => command.type === "admit_room")).toBe(true));
     }
     if (phase === "rejected handshake") {
-      admission.receive({ type: "error", code: "invalid_name" });
+      await admission.onopen?.();
+      admission.receive({ type: "error", code: "invalid_credential" });
       expect(await completion).toBeInstanceOf(Error);
       expect(ChannelSocket.current).not.toBe(admission);
       await ChannelSocket.current.onopen?.();
@@ -19879,27 +19892,6 @@ test("external commit failure retires its committing selection while preserving 
   }
 });
 
-
-test("retired room management failure does not overwrite a fresh identity connection", async () => {
-  const { session, socket } = await setup();
-  try {
-    const denied = session.updateRoom("first", { name: "Denied", icon: "couch", access: "public", hidden: false });
-    const rejectedDenied = expect(denied).rejects.toThrow("forbidden");
-    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "error", code: "forbidden" } });
-    await rejectedDenied;
-    expect(session.getSnapshot().error).toBeNull();
-    const updating = session.updateRoom("first", { name: "Changed", icon: "couch", access: "public", hidden: false });
-    const rejected = expect(updating).rejects.toThrow("closed");
-    expect(socket.sent.at(-1)).toMatchObject({ type: "update_room", roomId: "first" });
-    session.joinAsNewIdentity();
-    const replacement = ChannelSocket.current;
-    expect(replacement).not.toBe(socket);
-    await rejected;
-    expect(session.getSnapshot().connection).toBe("connecting");
-    expect(session.getSnapshot().error).toBeNull();
-    expect(session.getSnapshot().pending.has("room:first")).toBe(false);
-  } finally { session.close(); }
-});
 
 test("Browser capture feedback retires with the attempt while late grants leave the current picture intact", async () => {
   const { session, socket } = await setup();

@@ -46,12 +46,12 @@ edits, and the current room writer merges room edits. Concurrent edits to
 different fields both take effect. Setting an image to `null` clears it.
 
 Joining without a credential creates an ordinary identity. An explicitly supplied
-credential must identify an existing user; rejection never silently creates a new
-user or overwrites the client's saved credential. A valid operator bootstrap key
-can explicitly select that operator identity. After a rejection, the Browser can
-retry the saved identity or let the user choose a new one; only a successful
-Welcome saves its replacement. This does not erase local room data or transfer
-the original user's room access.
+credential must identify an existing user; the authority rejects an unrecognized
+credential. A valid operator bootstrap key can explicitly select that operator
+identity. When a saved identity is rejected during normal site entry, the Browser
+automatically joins without that credential. Only a successful Welcome saves its
+replacement. The requested room and invitation are preserved; local room data is
+not erased, and the original user's room access does not transfer.
 
 Live projections carry the lightweight identities they currently reference.
 Full profiles and the offline directory are read in bounded batches through the

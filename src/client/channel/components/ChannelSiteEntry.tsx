@@ -38,7 +38,7 @@ export function SiteConnectionHelp({ checkSite }: { checkSite: boolean }) {
 export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, restoring = false }: {
   restoring?: boolean;
   diagnosticAppPort?: number;
-  channel: Pick<ChannelController, "connection" | "error" | "reconnect" | "joinAsNewIdentity">;
+  channel: Pick<ChannelController, "connection" | "error" | "reconnect">;
   failure: ChannelErrorPresentation;
 }) {
   const { t } = useCopy();
@@ -48,7 +48,6 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, restorin
   if (!retried && channel.connection === "reconnecting") setRetried(true);
   // Neither the socket nor the join has a deadline of its own: a wait that outlasts attention says so and offers the check.
   const slow = useLongWait(useMemo(() => connecting ? performance.now() : undefined, [connecting]));
-  const identityRejected = channel.error === "invalid_credential";
   const unknownFailure = !channel.error || channel.error === "disconnected" || channel.error === "session_expired";
   const checkSite = unknownFailure && (retried || slow || channel.connection === "closed");
   const showConnectionHelp = checkSite || (!connecting && failure.connectionHelp);
@@ -63,11 +62,7 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, restorin
         : <>
           {channel.error === "page_update_required"
             ? <ChannelAction icon="refresh" label={t("common.refresh")} primary onClick={() => window.location.reload()} />
-            : <ChannelAction icon="refresh" label={identityRejected ? t("channel.siteEntry.retrySavedIdentity") : t("channel.siteEntry.reconnect")} onClick={channel.reconnect} />}
-          {identityRejected && <>
-            <ChannelAction icon="plus" label={t("channel.siteEntry.joinWithANewIdentity")} onClick={channel.joinAsNewIdentity} />
-            <p>{t("channel.siteEntry.newIdentityNote")}</p>
-          </>}
+            : <ChannelAction icon="refresh" label={t("channel.siteEntry.reconnect")} onClick={channel.reconnect} />}
         </>}
     {showConnectionHelp && <SiteConnectionHelp key={`${location.origin}:${checkSite}`} checkSite={checkSite} />}
     {(!connecting || showConnectionHelp) && <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />}
