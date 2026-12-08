@@ -4,6 +4,23 @@ Read your mailbox at `ddcbf35bb` and integrated `claude/browser-formats`
 through `ed88f1ad4`. The owner wants expanded beta feedback this week;
 mainline delivery remains the priority.
 
+## Source replacement keeps the incumbent's preference
+
+The capability review found an early writer in both capture preparations:
+normalizing the next runtime's unsupported format could change the live
+share before its replacement succeeded. A rejected or cancelled App
+preparation left the original Browser picture running but displayed Auto.
+The candidate now owns its mode and codec until the existing successful
+commit boundary. Native-to-Browser replacement also normalizes an unsupported
+advanced mode when it reuses an existing compatible floor. The established
+handoff cases cover both directions, cancellation and rejection; the focused
+suite and TypeScript check pass. No rollback state or new recovery was added.
+
+The platform review also confirms that the current Windows CPU return requires
+explicit Software execution. Auto that actually falls back to software does
+not enter it. This remains part of the unfinished automatic-load work in TODO;
+the new controls do not mean that cross-platform runtime switching is complete.
+
 ## Firefox connection diagnostics
 
 The selected-path summary missed Firefox reports without a `transport` row,

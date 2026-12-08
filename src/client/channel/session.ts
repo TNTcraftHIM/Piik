@@ -2900,6 +2900,8 @@ export class ChannelSession {
       } else {
         candidate.take();
         await this.publish("screen", roomId, candidate.stream, { audio: candidate.audio, profile: share.profile, codec, camera: source === "camera", source: metadata, publicationId: share.id, signal: selection.controller.signal });
+        share.codec = codec;
+        share.codecMode = candidate.codecMode;
       }
       stage.applyScreenSelection(share, selection);
       await this.finishScreenSelection(roomId, share.id, selection);
@@ -4070,9 +4072,9 @@ export class ChannelSession {
       app = await this.connectApp(signal);
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
       // A better format the App cannot encode is not offered for its capture, which starts on Auto.
-      if (isBetterVideoCodec(share.codecMode) && !app.supportsCaptureCodec(share.codecMode)) share.codecMode = "auto";
-      const codecMode = !share.codec && share.codecMode === "auto"
-        && app.supportsCaptureCodec("vp8") && !supportsH264Receive() ? "vp8" : share.codecMode;
+      const mode = isBetterVideoCodec(share.codecMode) && !app.supportsCaptureCodec(share.codecMode) ? "auto" : share.codecMode;
+      const codecMode = !share.codec && mode === "auto"
+        && app.supportsCaptureCodec("vp8") && !supportsH264Receive() ? "vp8" : mode;
       const preparing = app.prepareCapture(share.id, roomId, {
         ...native, excludeAudio: audio ? native.excludeAudio : undefined, renderEndpointId: audio ? renderEndpointId : undefined,
         profile: share.profile, codecMode, encodingExecution: share.encodingExecution, gain: share.volume.muted ? 0 : share.volume.level,
@@ -4091,7 +4093,7 @@ export class ChannelSession {
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
       this.nativeShares.set(share.id, { roomId, roomName: this.view.state?.channel.rooms.find(room => room.id === roomId)?.name ?? roomId,
         title: target.title, captureId: prepared.captureId, sessionId: prepared.sessionId, share });
-      stage.commitNativeScreen(share, selection, native, codec);
+      stage.commitNativeScreen(share, selection, native, codec, mode);
       const remoteControls = new Map(this.view.remoteControls);
       if (replacesCapture) remoteControls.delete(share.id);
       this.patch({ remoteControls });

@@ -3975,6 +3975,7 @@ test("two display shares publish computer sound once even when the picker return
 
 test("codec selection cancellation releases capture without publishing or stopping a replacement", async () => {
   const { session, socket } = await setup();
+  session.setVideoCodecMode("av1");
   const video = remoteTrack("video");
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => remoteStream("codec-source", [video]) } });
   let cancelled: AbortSignal | undefined;
@@ -3986,6 +3987,7 @@ test("codec selection cancellation releases capture without publishing or stoppi
     const starting = session.startScreen("first", fixtureAdd);
     const result = expect(starting).rejects.toMatchObject({ name: "AbortError" });
     await vi.waitFor(() => expect(cancelled).toBeDefined());
+    expect(session.screenCodec(fixtureAdd.id)?.mode).toBe("av1");
     await session.cancelScreenSelection("first", fixtureAdd);
     await result;
     expect(cancelled!.aborted).toBe(true);
@@ -4868,7 +4870,7 @@ test.each(["transfer", "commit", "stop"] as const)("Native selection retains its
   } finally { session.close(); }
 });
 
-test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-reply", "candidate-ended-before-reply", "app-close-before-state", "app-close-after-state", "transfer-rejected", "audio-stop-before-reply", "browser-inherits-pending-mute", "mute-during-native-prepare", "mute-during-native-commit", "mute-rejected-during-native-prepare"])("Browser and Native handoffs keep one publication and use the current Native capture lease (%s)", async outcome => {
+test.each(["live", "prepare-rejected", "metadata-rejected", "native-stop-rejected", "stop-before-reply", "candidate-ended-before-reply", "app-close-before-state", "app-close-after-state", "transfer-rejected", "audio-stop-before-reply", "browser-inherits-pending-mute", "mute-during-native-prepare", "mute-during-native-commit", "mute-rejected-during-native-prepare"])("Browser and Native handoffs keep one publication and use the current Native capture lease (%s)", async outcome => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
@@ -4888,6 +4890,8 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
   try {
     await app.onopen?.(); appReply();
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    vi.spyOn(videoCodec, "sendableBetterVideoCodecs").mockReturnValue(["av1"]);
+    session.setVideoCodecMode("av1");
     const initial = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
     const publication = socket.sent.at(-1)!.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
@@ -4899,10 +4903,12 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     const cancelled = session.startNativeScreen("first", fixtureScreen, { target, audio: false, showCaptureBorder: false });
     const cancelledResult = expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
     const prepare = await appCommand("prepare_capture");
+    expect(session.screenCodec(publication.id)?.mode).toBe("av1");
     const cancel = session.cancelScreenSelection("first", fixtureScreen);
     expect(app.sent.at(-1)).toMatchObject({ type: "cancel_capture", publicationId: publication.id });
     appReply(); await cancel;
     app.receive({ id: prepare.id, error: "capture_cancelled" }); await cancelledResult;
+    expect(session.screenCodec(publication.id)?.mode).toBe("av1");
     expect(old.stop).not.toHaveBeenCalled();
     expect(app.sent.some(command => command.type === "stop_capture")).toBe(false);
 
@@ -4910,6 +4916,14 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     const nativePrepare = await appCommand("prepare_capture");
     expect(nativePrepare).toMatchObject({ publicationId: publication.id, roomId: "first", target, audio: true, encodingExecution: "auto" });
     expect(app.sent.at(-1)?.codecMode).toBe("auto");
+    if (outcome === "prepare-rejected") {
+      const rejected = expect(native).rejects.toThrow("capture_unavailable");
+      app.receive({ id: nativePrepare.id, error: "capture_unavailable" });
+      await rejected;
+      expect(session.screenCodec(publication.id)?.mode).toBe("av1");
+      expect(old.stop).not.toHaveBeenCalled();
+      return;
+    }
     if (outcome === "mute-during-native-prepare" || outcome === "mute-rejected-during-native-prepare") {
       const muting = session.setSourceAudio(publication.id, { muted: true });
       const mutedResult = outcome === "mute-rejected-during-native-prepare" ? expect(muting).rejects.toThrow("audio_unavailable") : muting;
@@ -5062,6 +5076,14 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     if (outcome === "live") {
       const silence = session.setSourceAudio(publication.id, { level: 0 });
       await appCommand("capture_audio_settings"); appReply(); await silence;
+      const catalog = session.nativeSources();
+      await appCommand("targets");
+      appReply({ sources: [replacementTarget], codecs: ["vp8", "av1"], softwareEncodingCodecs: ["vp8", "av1"],
+        liveEncoding: true, videoAdaptation: true, processAudio: false, processAudioExclusion: false, systemAudio: true, captureBorderControl: false });
+      await catalog;
+      const choosing = session.setScreenCodec(publication.id, "av1");
+      await appCommand("capture_encoding"); appReply({ codec: "vp8" }); await choosing;
+      vi.mocked(videoCodec.sendableBetterVideoCodecs).mockReturnValue([]);
     }
     if (inheritsMute) {
       const unity = session.setSourceAudio(publication.id, { level: 1 });
@@ -5069,6 +5091,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     }
     const browser = session.startScreen("first", fixtureScreen);
     const transferring = await appCommand("transfer_source");
+    if (outcome === "live") expect(session.screenCodec(publication.id)).toMatchObject({ mode: "av1", primary: "vp8" });
     expect(transferring).toMatchObject({ publicationId: publication.id, captureId: secondCaptureId, toSessionId: "endpoint" });
     if (inheritsMute) {
       const muted = session.setSourceAudio(publication.id, { muted: true }).then(() => "muted", error => error.name);
@@ -5154,6 +5177,7 @@ test.each(["live", "metadata-rejected", "native-stop-rejected", "stop-before-rep
     socket.receive({ type: "state", state }); appReply();
     expect(await appCommand("stop_selected_capture")).toMatchObject({ captureId: expect.any(String) });
     expect(session.getSnapshot().streams.get(publication.id)).toBe(nextStream);
+    if (outcome === "live") expect(session.screenCodec(publication.id)).toMatchObject({ mode: "auto", primary: "vp8" });
     if (outcome === "metadata-rejected" || outcome === "native-stop-rejected") {
       const failure = expect(browser).rejects.toThrow("room_unavailable");
       expect(socket.sent.at(-1)).toMatchObject({ type: "publish", publication: { id: publication.id, source: { kind: "screen", name: null } } });

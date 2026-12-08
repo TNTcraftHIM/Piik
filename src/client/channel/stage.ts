@@ -146,6 +146,7 @@ export interface BrowserCaptureCandidate {
   video: MediaStreamTrack;
   metadata: ScreenSource;
   codec: BrowserVideoCodecPreference;
+  codecMode: BrowserVideoCodecMode;
   available(): boolean;
   take(): void;
 }
@@ -648,6 +649,8 @@ export class Stage {
     this.capture.media.setLocal(share.id, stream, share.profile, candidate.codec, paused);
     this.observeBrowser(share, record);
     candidate.take();
+    share.codec = candidate.codec;
+    share.codecMode = candidate.codecMode;
     if (!retainedAudio) previous?.audio?.dispose();
     previous?.unobserve?.();
     previous?.stream.getVideoTracks().forEach(track => track.stop());
@@ -737,8 +740,9 @@ export class Stage {
     if (share.browser) this.detachBrowser(share.id, share.browser);
   }
 
-  commitNativeScreen(share: ScreenShare, selection: SourceSelection, native: NativeCaptureSelection, codec: BrowserVideoCodec): void {
+  commitNativeScreen(share: ScreenShare, selection: SourceSelection, native: NativeCaptureSelection, codec: BrowserVideoCodec, mode: BrowserVideoCodecMode): void {
     share.native = native;
+    share.codecMode = mode;
     this.applyScreenSelection(share, selection);
     share.paused = undefined;
     share.codec = pagePicksFloor(share.codecMode) ? automaticVideoCodecPreference(codec, share.codecMode) : manualVideoCodecPreference(codec);
@@ -788,10 +792,12 @@ export class Stage {
       }
       const available = () => video.readyState === "live" && (source !== "browser" || !video.muted);
       let codec = share.codec;
+      let mode = share.codecMode;
+      if (isBetterVideoCodec(mode) && !sendableBetterVideoCodecs().includes(mode)) {
+        mode = "auto";
+        if (codec) codec = automaticVideoCodecPreference(codec.primary);
+      }
       if (!codec) {
-        // A better format this Browser cannot send is not offered for its share, which starts on Auto.
-        if (isBetterVideoCodec(share.codecMode) && !sendableBetterVideoCodecs().includes(share.codecMode)) share.codecMode = "auto";
-        const mode = share.codecMode;
         const complete = debugOperation("capture", "codec-selection", { mode });
         try {
           codec = pagePicksFloor(mode)
@@ -805,7 +811,6 @@ export class Stage {
         }
       }
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-      share.codec = codec;
       if (!share.browser?.audio?.outputGainAvailable) {
         const mixer = new HostAudio(candidate, source, () => {
           if (share.browser?.audio === mixer) this.changed();
@@ -819,7 +824,7 @@ export class Stage {
       }
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
       if (!available()) throw new Error("capture_unavailable");
-      return { stream: candidate, audio, video, metadata, codec, available, take() {
+      return { stream: candidate, audio, video, metadata, codec, codecMode: mode, available, take() {
         if (!candidate) throw new DOMException("Capture cancelled", "AbortError");
         candidate = undefined;
         audio = undefined;

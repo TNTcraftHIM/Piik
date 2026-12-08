@@ -58,7 +58,9 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. Compare capture, encoder
   service and output waiting under the same workload before choosing its
-  switching policy. Account for the processing estimator's sample warm-up when
+  switching policy. Include Auto execution that actually falls back to software;
+  the current Windows CPU-return path requires explicit Software.
+  Account for the processing estimator's sample warm-up when
   successful encoding itself is slow; no active restriction does not establish
   spare CPU capacity. Extend Browser CPU-return acceptance to additional real
   workloads and constrained links.
