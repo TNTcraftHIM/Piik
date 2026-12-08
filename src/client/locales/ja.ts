@@ -348,6 +348,7 @@ export const ja = {
   "screen.sharingControls": "共有の操作：{title}",
   "screen.stopSharing": "{title}の共有を停止",
   "screen.stopWatching": "{title}の視聴を停止",
+  "screen.stopWatching.short": "視聴を停止",
   "screen.availableScreens": "利用可能な画面",
   "screen.availableToWatch": "視聴可能",
   "screen.watch": "視聴",

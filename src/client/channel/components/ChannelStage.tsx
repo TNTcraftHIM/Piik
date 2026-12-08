@@ -559,8 +559,8 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                       title={{ text: t("screen.stopSharing", { title }) }}
                       hint="hint-share-stop" busy={source.pending} disabled={source.pending} onClick={() => onStop(source.id)} /></span>
                   </div>}
-                  {(waiting || !source.owned) && <span className="c3-monitor-close"><Btn icon="x" quiet size="dense"
-                    title={{ text: t("screen.stopWatching", { title }) }}
+                  {(waiting || !source.owned) && <span className="c3-monitor-close"><Btn icon="eyeOff" quiet size="dense"
+                    title={{ text: t("screen.stopWatching", { title }) }} cap={compactCaption ? undefined : "screen.stopWatching.short"}
                     hint="hint-close" busy={unwatchBusy} disabled={unwatchBusy} onClick={waiting ? source.onClose : () => onUnwatch(source.id)} /></span>}
                 </div>
               </div>
@@ -650,8 +650,9 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
           <span className="c3-monitor-close"><Btn icon="stop" tone="danger" size="dense"
             title={{ text: t("screen.stopSharing", { title: source.title }) }} busy={source.stopPending} disabled={source.stopPending} onClick={source.onStop} /></span>
         </div> :
-        <span className="c3-monitor-close"><Btn icon="x" quiet size="dense"
+        <span className="c3-monitor-close"><Btn icon={source.subscribed ? "eyeOff" : "x"} quiet size="dense"
           title={source.subscribed ? { text: t("screen.stopWatching", { title: source.title }) } : "common.cancel"}
+          cap={compactCaption ? undefined : source.subscribed ? "screen.stopWatching.short" : "common.cancel"}
           hint="hint-close" busy={source.leaving} disabled={source.leaving}
           onClick={source.onLeave} /></span>}
       </div>

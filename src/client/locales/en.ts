@@ -364,6 +364,7 @@ export const en: Record<CopyKey, string> = {
   "screen.preparingShare": "Preparing share",
   "screen.computerSoundInUse": "{title} is sharing what this computer plays.",
   "screen.stopWatching": "Stop watching {title}",
+  "screen.stopWatching.short": "Stop watching",
   "screen.availableScreens": "Available screens",
   "screen.availableToWatch": "Available to watch",
   "screen.watch": "Watch",

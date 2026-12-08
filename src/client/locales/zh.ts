@@ -362,6 +362,7 @@ export const zh = {
   "screen.preparingShare": "正在准备分享",
   "screen.computerSoundInUse": "{title} 正在分享这台电脑播放的声音。",
   "screen.stopWatching": "停止观看 {title}",
+  "screen.stopWatching.short": "停止观看",
   "screen.availableScreens": "可观看的画面",
   "screen.availableToWatch": "正在分享",
   "screen.watch": "观看",

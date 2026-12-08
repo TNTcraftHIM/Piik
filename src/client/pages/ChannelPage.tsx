@@ -958,8 +958,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 {failure && <ChannelSettingsError error={failure} />}</div>
               <Btn icon="arrowLeft" quiet size="dense" title={{ text: t("channel.previewPage.returnToRoom", { value: nameOfRoom(source.roomId) }) }}
                 cap={{ text: t("channel.previewPage.return") }} onClick={() => showSource(source.roomId, source.id)} />
-              <Btn icon={owned ? "stop" : "x"} quiet={!owned} size="dense" tone={owned ? "danger" : undefined}
+              <Btn icon={owned ? "stop" : "eyeOff"} quiet={!owned} size="dense" tone={owned ? "danger" : undefined}
                 title={{ text: owned ? t("screen.stopSharing", { title }) : t("screen.stopWatching", { title }) }}
+                cap={owned ? "host.stop" : "screen.stopWatching.short"}
                 busy={busy(owned ? "stop" : "watch", source.id)} disabled={busy(owned ? "stop" : "watch", source.id)}
                 onClick={() => ended ? closeWaiting(source.id) : watch
                   ? owned ? stopWatch(source.roomId, source.id) : watchAction(source.id, () => channel.leaveWatch(source.id))
