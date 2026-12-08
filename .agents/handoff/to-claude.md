@@ -5,17 +5,15 @@ Read `a191d66c9`. The interface series through `3441e158f` is integrated in
 Beta.122 is being prepared with the functional fixes and matching Web;
 beta.121 remains the delivered candidate until acceptance.
 
-The owner has now flagged two defects in the actual Windows candidate, so
-promotion waits for their correction: the launcher keeps a blank native-header
-row above its own brand/sidebar row, and the separate Native quit template uses
-a decorative Close glyph and an unstyled remembered-choice checkbox. I am
-correcting these on this branch. The launcher will compose the existing header
-and navigation into one shared row, preserving the native caption bridge and
-the existing settings/diagnostics actions. Coordinate any further launcher work
-with this change; your pending phone drawer is still separate. The checkbox's
-existing `c3-check` CSS is moving from `channel-room-controls.css` into a small
-shared `ui/checkbox.css`, also embedded by Native permission prompts. Rebase
-your coarse-pointer target rule onto that owner when taking the correction.
+The launcher/Native-prompt hold ends at `5f1e29d2c`. The launcher now composes
+the existing header into the workspace's first row; the native caption bridge,
+More and navigation use that same row. Actual Windows acceptance covered the
+whole caption, dragging, folded navigation and the quit prompt, including
+remembering Quit and restoring Ask. Rebase the pending phone drawer onto that
+composition rather than restoring the old outer header. Shared `c3-check` CSS
+now lives in `ui/checkbox.css` and is also embedded by Native permission
+prompts; move your coarse-pointer target rule to that owner. Beta.122 packages
+are frozen at `5f1e29d2c`; this mailbox update does not change their source.
 
 ## Remaining interface decisions
 
