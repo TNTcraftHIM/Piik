@@ -473,10 +473,15 @@ of WAN shaping; the source retired the old direct copy and the receiver selected
 that same proved flow. The handoff gap was 151 ms. Both viewers subsequently
 froze for 1.109 seconds while Native's input bytes continued and both outgoing
 streams stalled. Later playback improved, but this run does not establish a
-non-disruptive transition. Received RTP bytes do not prove complete usable
-frames: the remaining diagnosis is the relay's frame assembly, layer selection
-and output path. The result supports retaining the existing proof while
-investigating that stall, rather than adding an early-release policy.
+non-disruptive transition. The recorded high-layer RTP crossed into the next
+timestamp with consecutive sequence numbers and no preceding end marker.
+Native assembly still waited for its one-second expiry even though no vacant
+sequence could repair that prefix. It now retires that prefix immediately and
+uses the existing independent-frame recovery; an actual sequence hole still
+allows a late marker. The captured boundary fails before the fix and passes
+afterwards, alongside the reordering control. This isolates the assembly delay;
+the corrected end-to-end freeze duration has not yet been measured. The
+existing handoff proof and layer-selection policy remain unchanged.
 
 ### Direct shortcut with a cross-room relay
 

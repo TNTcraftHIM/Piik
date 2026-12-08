@@ -45,8 +45,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   comparisons. Establish non-disruptive source-uplink relief and the effect of
   overlap where the alternate inherits the same constrained supply. The calibrated
   WAN control completed an automatic handoff without changing the proof, then
-  both viewers froze during a shared Native output stall. Trace complete-frame
-  availability, layer selection and writing in that recorded interval. Validate worker-owned
+  both viewers froze during a shared Native output stall. The recorded contiguous
+  timestamp change now retires its unmarked prefix without waiting for expiry;
+  measure playback in the corrected WAN control. Validate worker-owned
   Native encoder limitation attribution under real network pressure and on the
   reported Android and Apple hardware. Define the
   sustained opportunity and proof of benefit, accounting for harm
@@ -127,8 +128,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   Correlate the release reason and controller transport when reproducing;
   transient send-buffer growth alone must not close a usable input channel.
 - [ ] **2.x invitation and viewing failure (#583).** The public-address
-  allocator returned HTTP 429. Correlate the separate viewing failure with
-  its time and whether room entry completed before choosing a media remedy.
+  allocator returned HTTP 429. A later viewing retry entered the room and was
+  still checking its P2P path when exported; the original disconnection is not
+  recorded. Direct further NAT testing to the 3.0 beta or suggest a virtual LAN.
+  Further 2.x network investigation is deferred while the 3.0 mainline converges.
 - [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
   Edge attempt across browser handoff, App request admission, system consent
   and capture-service startup using the correlated permission stages in the
