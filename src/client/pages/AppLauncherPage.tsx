@@ -3,7 +3,8 @@ import { z } from "zod";
 
 import { BrandMark, BrandLockup } from "../components/living/BrandMark";
 import { HintComic } from "../components/living/hints";
-import { LoadingStatus } from "../components/living/WaitingStatus";
+import { PageStatus } from "../components/living/PageStatus";
+import { LoadingStatus, PageLoading } from "../components/living/WaitingStatus";
 import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import { AppHeader, DiagnosticsButton } from "../components/living/Header";
 import { LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls } from "../components/living/LauncherForm";
@@ -394,24 +395,12 @@ export function AppLauncherPage() {
         diagnosticControl={<DiagnosticsButton launcher size="compact" quiet />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>
         {loading ? (
-          <LoadingStatus label={starting ? "client.launch.starting" : "common.loading"} waitingCaption={starting} />
+          <PageLoading label={starting ? "client.launch.starting" : "common.loading"} waitingCaption={starting} />
         ) : error?.kind === "load" ? (
-          <div className="lr-client-launch-panel">
-            <Pill
-              icon="alert"
-              tone="bad"
-              label={t("client.launch.loadFailed")}
-              alert
-              comic="signal-failed"
-            />
-            <Btn
-              icon="refresh"
-              title="common.refresh"
-              cap="common.refresh"
-              hint="page-refresh"
-              onClick={() => window.location.reload()}
-            />
-          </div>
+          <PageStatus title={t("startup.failed")}>
+            <p role="alert">{t("client.launch.loadFailed")}</p>
+            <Btn icon="refresh" tone="primary" title="common.refresh" cap="common.refresh" onClick={() => window.location.reload()} />
+          </PageStatus>
         ) : bookmarksOnly ? (
           <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen appSettings={nativeBookmarkWindow && appSettings}
             {...siteManagement} />

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AppHeader } from "../components/living/Header";
-import { LoadingStatus } from "../components/living/WaitingStatus";
+import { PageLoading } from "../components/living/WaitingStatus";
 import { StartupFailure } from "../components/living/StartupFailure";
 import { useCopy, type CopyKey } from "../ui/copy";
 import { locales } from "../locales";
@@ -44,7 +44,7 @@ function StatusCatalog() {
             <option value="">结束等待</option>
           </select></label>
           <div className="sp-loading-preview">
-            {loadingLabel ? <LoadingStatus label={loadingLabel} still={reducedMotion}
+            {loadingLabel ? <PageLoading label={loadingLabel} still={reducedMotion}
               waitingCaption={loadingLabel === "client.launch.starting"} /> : <span>等待组件已卸载。</span>}
           </div>
           <details className="sp-title-catalog"><summary>等待短句 · {waitingLines.length} 条</summary>

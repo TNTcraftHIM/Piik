@@ -1178,6 +1178,10 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
   justify-items: center;
   gap: 20px;
 }
+.lr-page-status { display: grid; justify-items: center; gap: 12px; width: min(100%, 42ch); margin-inline: auto; text-align: center; overflow-wrap: anywhere; }
+.lr-page-status h1 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); }
+.lr-page-status > p { margin: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); }
+.lr-page-status > :is(a:not(.lr-btn), details) { color: var(--muted); font-size: var(--type-caption-size); }
 .lr-join-site { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 .lr-join-go {
   display: grid;
