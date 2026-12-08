@@ -644,6 +644,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
       <div className="c3-monitor-source-info">
         <PawnSvg centered color={participantColor(source.userId)} identity={source.userId} avatar={source.avatar} />
         <div className="c3-monitor-source"><ShareTitleText title={source.title} displayTitle={source.displayTitle} />
+          {source.paused && <small className="c3-watch-paused"><Glyph name="pause" size={14} />{t("host.paused")}</small>}
         </div>
         <SourceSocial source={source} />
       </div>
