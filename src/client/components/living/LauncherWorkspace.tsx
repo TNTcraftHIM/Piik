@@ -53,16 +53,18 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBo
     main.current?.scrollIntoView({ block: "start" });
     heading.current?.focus({ preventScroll: true });
   }
+  const toggle = <SidebarToggle id={toggleId} title="client.sites.title" controls={sidebarId} expanded={sidebarOpen}
+          onClick={() => narrow ? setDrawerOpen(open => !open) : setSidebarExpanded(open => !open)} />;
   return <div ref={workspace} className="lr-launcher-shell lr-workspace-shell" data-app-shell
     data-sidebar-drawer={narrow || undefined} data-sidebar-collapsed={!sidebarOpen || undefined}>
     <AppHeader {...header} homeHref="/client" leadingControl={<div className="lr-launcher-identity lr-embedded-actions">
+      {narrow && toggle}
       <SidebarHome label={t("brand.home")} onClick={goHome} />
       <strong>Piik<span className="lr-brand-dot">.</span><small>App</small></strong>
     </div>} />
-    <WorkspaceSidebar ref={sidebar} id={sidebarId} className="lr-launcher-sidebar" aria-label={t("client.sites.title")}>
+    <WorkspaceSidebar inert={narrow && !drawerOpen || undefined} ref={sidebar} id={sidebarId} className="lr-launcher-sidebar" aria-label={t("client.sites.title")}>
       <SidebarHeading className="is-rail-heading lr-launcher-saved-heading lr-embedded-actions">
-        <SidebarToggle id={toggleId} title="client.sites.title" controls={sidebarId} expanded={sidebarOpen}
-          onClick={() => narrow ? setDrawerOpen(open => !open) : setSidebarExpanded(open => !open)} />
+        {!narrow && toggle}
         <h2 className={sidebarOpen ? "lr-sidebar-heading-title" : "visually-hidden"}>{t("client.sites.title")}</h2>
         {sidebarOpen && window.piikNativeWindow !== "integrated" && <Btn icon="sliders" quiet size="dense" title="client.sites.manage" cap="client.sites.manage"
           onClick={() => onManageBookmarks()} />}
