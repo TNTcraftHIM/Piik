@@ -163,8 +163,13 @@ Delivery readiness and published 2.x verification have separate records.
   output from the encoding pool. The old video retired only after that proof;
   the original audio continued across promotion and pause/resume. A real
   answer excluding AV1 retained the compatible picture and audio. These local
-  controls do not establish upgrade cost on a constrained network.
-  A subsequent real Chrome pair sent and presented H265 Main through an
+  controls do not establish upgrade cost on a constrained network. A calibrated
+  1.2 Mbps UDP path also admitted and presented the product AV1 candidate,
+  while the original audio continued. The incumbent's bitrate target and
+  presentation cadence fell during preparation. Early retirement prevented a
+  matched ordinary-keyframe comparison, and the sampled RTP reports did not
+  resolve overlap onset, so this does not isolate contention from handoff cost.
+  A separate real Chrome pair sent and presented H265 Main through an
   ordinary sender, outside the encoding pool. The trial completed in 428 ms;
   a user quality edit reached 1.8 Mbps and 24 fps while retaining source audio.
   The browser did not expose encoder implementation or hardware efficiency.
@@ -190,8 +195,10 @@ Delivery readiness and published 2.x verification have separate records.
   changes, and preserve the requested execution mode. Their CPU-duration
   counters are supplied by the test. A separate loaded App control now joins
   real CPU limitation, the returning output's hardware H264 and fresh Chrome
-  presentation on its existing track. An independent Viewer retained AV1;
-  comparative performance benefits remain unmeasured.
+  presentation on its existing track. A later return/stay comparison delivered
+  larger frames after return but worse cadence and more freezes; differing
+  output histories and allocations limit attribution. Net playback benefit
+  remains unproven.
   [Loaded receiver evidence](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
 - **Microphone modes.** Real Chrome AudioWorklet/WebRTC loopback with synthetic
   PCM verified push-to-talk release, changed bindings, detached room-tool focus

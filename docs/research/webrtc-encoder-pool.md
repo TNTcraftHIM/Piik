@@ -407,6 +407,20 @@ between codecs or broad hardware coverage. Earlier failure-triggered and
 unlabelled returns were insufficient evidence of that path. Presentation
 cadence alone remains insufficient to change the CPU policy.
 
+A follow-up return/stay control reached the real CPU boundary in both arms.
+Both Host baselines presented 766×430 AV1. Returning to H264 produced mostly
+1280×720 frames, but the next 20 seconds had 9.65 visible fps and 3.072 seconds
+of recorded freezes, against 11.90 fps and 0.468 seconds while staying on AV1.
+Neither arm lost RTP packets. Source supply, realized CPU load, the other
+Viewer's earlier codec history and subsequent worker allocations differed;
+this is not an isolated codec-cost comparison. The longest visible pause
+coincided with a reader changing H264 workers while the original worker still
+served another viewer with a higher grant. The trace does not establish whether
+that worker still fit the Host's reduced grant; the implementation retains an
+incumbent that fits until the replacement's independent frame. Larger delivered
+frames do not by themselves establish a playback benefit. This video-only
+control does not change the return policy.
+
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture
 time, as the [media-quality standard](../standards/media-quality.md#framework-owned-adaptation)
