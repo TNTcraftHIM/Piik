@@ -566,7 +566,6 @@ export const ko = {
   "channel.previewPage.rooms": "방 목록",
   "channel.previewPage.createRoom": "방 만들기",
   "channel.previewPage.noRoomsAvailableYet": "아직 이용 가능한 방이 없어요",
-  "channel.previewPage.yourName": "내 이름",
   "channel.previewPage.room": "방",
   "channel.previewPage.openRoom": "방 열기",
   "channel.previewPage.roomsOverview": "방 목록",

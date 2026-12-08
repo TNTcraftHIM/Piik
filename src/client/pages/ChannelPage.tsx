@@ -762,7 +762,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const identity = self && <div className="c3-identity" key={JSON.stringify([state?.channel.id, self.id])}>
       {(bar || !roomListCompact) && <PawnSvg centered color={participantColor(self.id)} identity={self.id} avatar={self.avatar ?? undefined} />}
       <ChannelProfileEditor triggerStyle={!bar && roomListCompact ? "pawn" : "name"}
-        displayName={nameOfUser(self.id)} caption={minimal ? undefined : t("channel.previewPage.yourName")}
+        displayName={nameOfUser(self.id)}
         siteId={state?.channel.id} askUnnamedMemberName={state?.channel.askUnnamedMemberName ?? false}
         userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} connection={connection} profileReady={channel.profiles.has(self.id)}
         busy={busy("profile")} onSave={channel.updateProfile} />
