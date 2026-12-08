@@ -461,7 +461,7 @@ export const ja = {
   "channel.interfaceControl.interface": "表示形式",
   "channel.interfaceControl.chooseYourView": "表示形式を選択",
   "channel.interfaceControl.default": "既定",
-  "channel.interfaceControl.changeLater": "後からルーム一覧を開き、「表示形式」で変更できます。",
+  "channel.interfaceControl.changeLater": "後からルーム一覧を開き、「{interface}」で変更できます。",
   "channel.inviteQrCode.generationFailed": "QR コードを作成できませんでした。招待リンクをコピーしてください。",
   "channel.inviteQrCode.saveImage": "画像を保存",
   "channel.inviteQrCode.saveFailed": "画像を保存できませんでした。再試行してください。",
