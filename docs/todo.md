@@ -42,9 +42,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   reshaping its owner; remove superseded state and work in the same change.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
   behavior beyond the implemented nearer-parent and sustained-limitation
-  comparisons. Establish automatic source-uplink relief and the effect of overlap
-  where the alternate inherits the same constrained supply. The stable-tree WAN
-  comparison supports a relay end state, not the migration policy. Validate worker-owned
+  comparisons. Establish non-disruptive source-uplink relief and the effect of
+  overlap where the alternate inherits the same constrained supply. The calibrated
+  WAN control completed an automatic handoff without changing the proof, then
+  both viewers froze during a shared Native output stall. Trace complete-frame
+  availability, layer selection and writing in that recorded interval. Validate worker-owned
   Native encoder limitation attribution under real network pressure and on the
   reported Android and Apple hardware. Define the
   sustained opportunity and proof of benefit, accounting for harm
@@ -89,11 +91,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   profile-only compatibility rule.
   [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 - [ ] **Transparent encoding choices.** Extend explicit format choices to AV1
-  and HEVC alongside the separate execution preference. Show the actual encoder
-  and any software fallback without interrupting a working share. Resolve the
-  meaning of a hardware preference and receiver compatibility before changing
-  manual selection semantics. Automatic selection must account for receiver
-  decoding cost as well as successful presentation.
+  and HEVC alongside the separate Auto/Hardware/Software execution preference.
+  Keep the execution labels short; Hardware may fall back to software, and the
+  actual result stays separate from the selected preference. Complete the
+  platform fallback and per-output compatibility paths through the existing
+  controls and metrics. Automatic selection must account for receiver decoding
+  cost as well as successful presentation.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
   from measured process resources and validate the five-second active deadlines.
   Extend the completed three-request, two-direction kernel control to constrained
@@ -118,6 +121,11 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Field reports and platform acceptance
 
+- [ ] **Native remote control interruption.** Retest the abrupt beta.120 control
+  endings with the corrected transport. The source export records input-binding
+  loss before consent ends, but does not identify the initiating endpoint.
+  Correlate the release reason and controller transport when reproducing;
+  transient send-buffer growth alone must not close a usable input channel.
 - [ ] **2.x invitation and viewing failure (#583).** The public-address
   allocator returned HTTP 429. Correlate the separate viewing failure with
   its time and whether room entry completed before choosing a media remedy.

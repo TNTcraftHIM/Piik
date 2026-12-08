@@ -4070,8 +4070,8 @@ export class ChannelSession {
       stage.reserveNativeSound(selection, native);
       app = await this.connectApp(signal);
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-      const codecMode = share.codec?.primary ?? (share.codecMode === "auto"
-        && app.supportsCaptureCodec("vp8") && !supportsH264Receive() ? "vp8" : share.codecMode);
+      const codecMode = !share.codec && share.codecMode === "auto"
+        && app.supportsCaptureCodec("vp8") && !supportsH264Receive() ? "vp8" : share.codecMode;
       const preparing = app.prepareCapture(share.id, roomId, {
         ...native, excludeAudio: audio ? native.excludeAudio : undefined, renderEndpointId: audio ? renderEndpointId : undefined,
         profile: share.profile, codecMode, encodingExecution: share.encodingExecution, gain: share.volume.muted ? 0 : share.volume.level,

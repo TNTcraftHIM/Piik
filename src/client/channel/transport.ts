@@ -30,7 +30,6 @@ const STARTUP_FRAME_SAMPLE_MS = 500;
  * the restoration before the next one (libwebrtc `kStandardRampUpDelayMs`, video/adaptation/overuse_frame_detector.cc).
  */
 const ENCODER_LOAD_RUN_MS = 40_000;
-const INPUT_SEND_BUFFER_BYTES = 8192;
 const DATA_SEND_BUFFER_BYTES = 65536;
 
 export type ReplayCandidates = (sdp: string, completed: boolean) => void;
@@ -361,7 +360,7 @@ export class ChannelTransport {
   sendInput(frame: string): boolean {
     const channel = this.input;
     if (!this.inputEnabled || channel?.readyState !== "open" || this.closed || this.pc.connectionState !== "connected") return false;
-    if (!inputFrameFits(frame) || channel.bufferedAmount > INPUT_SEND_BUFFER_BYTES) { channel.close(); return false; }
+    if (!inputFrameFits(frame)) { channel.close(); return false; }
     try { channel.send(frame); return true; }
     catch { channel.close(); return false; }
   }

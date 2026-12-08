@@ -54,8 +54,6 @@ impl Estimate {
     }
 }
 
-const INPUT_SEND_BUFFER_BYTES: usize = 8192;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BandwidthDemand {
     pub minimum_bps: u64,
@@ -1957,12 +1955,6 @@ impl Channel {
                     .rtc
                     .channel(state.id.context("channel not negotiated")?)
                     .context("channel not open")?;
-                if input {
-                    ensure!(
-                        channel.buffered_amount() + bytes.len() <= INPUT_SEND_BUFFER_BYTES,
-                        "input_channel_busy"
-                    );
-                }
                 Ok(channel.write(binary, &bytes)?)
             })
             .await

@@ -467,6 +467,17 @@ the relay end state for that workload, but does not isolate the benefit caused
 by removing one WAN copy or establish when to retire a live incumbent. The
 automatic handoff and its receiver proof remain unchanged.
 
+A follow-up on the same build kept both parents reachable and let the existing
+planner act. Its unchanged proof approved the Native relay after 13.27 seconds
+of WAN shaping; the source retired the old direct copy and the receiver selected
+that same proved flow. The handoff gap was 151 ms. Both viewers subsequently
+froze for 1.109 seconds while Native's input bytes continued and both outgoing
+streams stalled. Later playback improved, but this run does not establish a
+non-disruptive transition. Received RTP bytes do not prove complete usable
+frames: the remaining diagnosis is the relay's frame assembly, layer selection
+and output path. The result supports retaining the existing proof while
+investigating that stall, rather than adding an early-release policy.
+
 ### Direct shortcut with a cross-room relay
 
 A four-Browser control on the `dc57b4867` routing implementation kept A's own

@@ -50,22 +50,44 @@ needed. Browser ICE has no separate Native-style pending socket pool to repair.
 
 ## Encoding choices and source uplink
 
-The owner now proposes explicit AV1/HEVC choices beside Auto/H264/VP8, with
-execution as a separate Auto/hardware/software preference, visible software
-fallback and an observable actual encoder. The current UI exposes only
-Auto/H264/VP8 and Auto/software. Successful receiver presentation alone does not
-establish low decoding cost. Please review the smallest coherent extension of
-the existing selectors and per-output negotiation; the precise hardware
-preference and manual-format compatibility behavior are still being discussed.
-Do not conflate this with a new quality score or a forced codec for every viewer.
-The measured Windows software AV1-to-H264 return is being implemented in the
-existing per-output owner; it is not the whole execution-switching contract.
+The owner accepts explicit AV1/HEVC beside Auto/H264/VP8, with execution as a
+separate Auto/Hardware/Software choice. The Chinese labels must be exactly
+自动、硬件、软件; no longer hardware-preference label. Hardware may fall back to
+software and the actual result is shown separately. The current UI still
+exposes three formats and two execution choices. Please review the smallest
+extension of the current selectors and per-output negotiation; successful
+presentation alone does not establish low receiver decoding cost. No new
+quality score or forced advanced codec for every viewer is intended.
 
-The source-uplink stable-tree control now excludes local encoder traffic from
-the real WAN queue. Under the same 2.1 Mbit/s source cap, relay R/V presented
-23.12/23.00 fps versus direct 8.80/8.96, but the unshaped baselines differed.
-The research owner records that limit. This supports testing the existing
-automatic handoff on the calibrated fixture, not weakening its proof or
-claiming that source-uplink migration is finished. The two-path overlap remains
-the specific question; a reversible pause of the incumbent would change the
-accepted simultaneous-comparison semantics and is not implemented.
+`af305f5b4` adds the narrow Windows Auto-format/Software-execution AV1-to-H264
+return in the existing output owner. Real Chrome decoded the return on the
+same MID/SSRC while the other H264 output and Opus continued. Encoder limitation
+duration was controlled; the separate measured contention owns its performance
+evidence. Hardware switching and the full selector extension remain open.
+
+Reselecting a source or moving Browser capture to Native also overwrote Auto
+with the old observed H264/VP8 family. The correction keeps the selected mode
+and adopts the actual codec only after Native commits. The existing first-start
+VP8-only-preview exception stays until its actual compatibility path is verified;
+we have not added a second hint field merely to preserve that exception.
+
+The calibrated source-WAN fixture now completed an automatic handoff with the
+existing proof: the candidate was approved and the old direct copy retired.
+The handoff gap was 151 ms, followed by a shared Native output stall and a
+1.109-second freeze at both viewers. We are tracing the recorded complete-frame,
+layer and output path. This is a concrete relay-path question, not a reason to
+weaken the proof or introduce early incumbent release. The network research
+owner records both the improvement and this remaining gap.
+
+## Remote input
+
+The owner's beta.120 export has two abrupt input-binding losses after consent.
+The source report cannot identify the initiating endpoint. A focused regression
+did reproduce a separate reachable defect: Piik closed an open, connected input
+channel solely because its send queue exceeded 8 KiB. Browser and Native now
+use the transport's actual write result; no replacement queue limit was added.
+Release logs distinguish route retirement, replacement, remote closure and local
+lane loss. Browser regressions and the focused Windows Native transport checks
+pass: real SCTP input can reopen while video continues, stale writes are dropped
+at the disconnected write boundary, held keys are released and fresh consent
+retains replay protection. The field trigger remains unconfirmed.
