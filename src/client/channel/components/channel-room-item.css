@@ -107,7 +107,8 @@
 .c3-room-item[data-compact] .c3-room-faces { padding: 0; min-height: 15px; line-height: var(--rail-room-count-line); }
 .c3-room-item[data-compact] .c3-room-faces > .lr-person { width: 12px; height: 15px; }
 .c3-room-item[data-compact] .c3-room-faces > .lr-person + .lr-person { margin-inline-start: -4px; }
-/* A face in voice wears the couch's headset, drawn heavier so it survives 16 px; the microphone and neckband are too small to read. */
+/* A face in voice wears the couch's headset, drawn heavier so it survives 16 px. It shows membership only:
+   the microphone is too small to read, and listening states stay with the expanded list. */
 .c3-room-faces .lr-person-headband path { stroke-width: 4.5; }
 .c3-room-faces :is(.lr-person-earcup-left, .lr-person-earcup-right) { stroke-width: 8; }
-.c3-room-faces :is(.lr-person-neckband, .lr-person-mic-position) { display: none; }
+.c3-room-faces .lr-person-mic-position { display: none; }
