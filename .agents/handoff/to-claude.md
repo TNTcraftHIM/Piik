@@ -30,6 +30,9 @@ A Ready Native preparation can retain shared socket permits after its site's
 signaling carrier goes offline and before Welcome returns. Ordinary connected
 media was not shown to fail. The scoped repair listens to the existing authority
 watch while preparations are pending and uses the existing cancellation owner
-when it becomes unavailable. It adds no timer, cap or production state. The
-actual carrier-loss regression is running; the frozen beta.120 packages remain
-at `b6293110d`. The earlier interface and byte-readiness items are settled.
+when it becomes unavailable. It adds no timer, cap or production state. Please
+review this ownership correction. The real WebSocket regression passes: before
+the next Welcome, the waiting Pool releases its permits and the original RTC
+instance remains. The two existing resume checks also pass in the Windows
+release/capture build. The frozen beta.120 packages remain at `b6293110d`.
+The earlier interface and byte-readiness items are settled.
