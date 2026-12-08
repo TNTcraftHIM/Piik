@@ -105,9 +105,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   well as successful presentation.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
   from measured process resources and validate the five-second active deadlines.
-  Extend the completed three-request, two-direction kernel control to constrained
-  resources and independent networks. Keep new mappings, traffic on existing
-  mappings, authenticated completion and delivered media separate.
+  Extend the Linux resource controls to other supported runtimes and independent
+  networks. Keep new mappings, traffic on existing mappings, authenticated
+  completion and delivered media separate.
   [Preparation controls](./research/nat-traversal.md#random-mapping-collision-control)
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
