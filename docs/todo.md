@@ -60,7 +60,10 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. Resolve the measured wait
   between completed encoding and child output dispatch in the mixed Windows
-  software-AV1/hardware-H264 control, separating Read admission from serving it.
+  software-AV1/hardware-H264 control. Read demand was already admitted; raw
+  grants and AU replies share a serialized writer. Priority reversal reduced
+  queue delay but also AV1 cadence, so preserve raw supply and output backpressure
+  when addressing that coupling.
   Choose the CPU-return policy from measured service, waiting and delivery,
   accounting for estimator warm-up. Extend Browser CPU-return acceptance to
   additional real workloads and constrained links.
@@ -230,8 +233,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   Windows setup. Reuse the completed local popup, consecutive-replacement and
   same-page player-selection [controls](./verification-status.md#current-evidence).
 - [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
-  Dock entry after continuing, remembered Quit and restoring Ask, and system
-  termination in the packaged App.
+  Dock entry and continued operation in the background, remembered Background/
+  Quit and restoring Ask, explicit exit and system termination in the packaged App.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
   playback and produces audible sound on physical hardware. Reuse the
   [Driver and SDK controls](./research/network-lab.md#native-desired-capacity).
@@ -410,9 +413,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   and screen-reader feedback, through the touch message and share controls on
   physical phones. Assess interactive cropping at the existing avatar/channel/
   room image owner. Keep these refinements separate from the functional candidate.
-- [ ] **macOS exit-choice acceptance.** Verify the remembered Background/Quit
-  choice and restoring Ask on the native macOS App, including its actual
-  background support and explicit exit action.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the

@@ -312,10 +312,13 @@ delivery was 27.81 fps; output was 9.53 and 10.8 fps. Waiting from completed
 encoding to the child's AU dequeue reached 227.17 and 142.83 ms at p95.
 The command-handling wait reached 80.96 and 72.59 ms. Texture allocation and
 the queue insertion call were small; insertion is separate from residence.
-A NeedFrame request began during every AU wait above 100 ms, usually once.
-Read admission was not stamped, so the wait still combines current read demand
-and child-loop scheduling. These observations do not support changing texture
-ownership, queue priority or codec thresholds.
+A subsequent trace matched Read admission, output generation and raw-frame
+credits. In 233 of 235 long AV1 waits and 79 of 90 long H264 waits, the Read
+was admitted before the AU entered its queue. A NeedFrame write then began
+after both were ready. Most delay was therefore inside the child's serialized
+reply writer, not absent read demand. Usually one grant overlapped the wait;
+continuous-request starvation was not observed. These observations do not
+support changing texture ownership or codec thresholds.
 
 A single counterfactual rebuilt only the child with
 [Tokio BufWriter](https://docs.rs/tokio/1.54.1/tokio/io/struct.BufWriter.html),
@@ -325,8 +328,21 @@ from 62.59 to 40.88 ms, while its mean source-to-AU delay rose from 131.50 to
 148.82 ms. Both output rates fell, to 9.01 and 10.08 fps. All consumed frames
 joined the complete timing chain and both processes exited normally. This pair
 showed no coherent delivery benefit; the buffering change was discarded.
-Resolve the existing Read and dispatch wait before changing the encoder's
-CPU-return policy.
+A second counterfactual served already-demanded output before the next raw
+grant, keeping terminal handling, parent commands, wire messages and flushes
+unchanged. Long AV1/H264 queue waits fell from 235/90 to 5/4, with no remaining
+NeedFrame overlap. Source-to-AU p95 improved from 337/326 to 314/244 ms, but
+the next AV1 raw grant became slower. Before either run changed its 720p
+geometry, AV1 delivery fell from 7.95 to 5.03 fps with comparable source
+cadence. Later geometry and adaptation differed; the longest uninterrupted
+CPU restriction was 12.94 seconds despite 47.96 seconds in aggregate, so no
+40-second return was due. Neither arm measured receiver presentation.
+
+Keep the existing order: neither buffering nor priority reversal provided a
+coherent mixed-provider gain. `worker::serve` serializes independently
+authorized raw grants and AU replies through one stdout, awaiting each complete
+write and flush. Resolve that coupling without delaying raw supply or losing
+output backpressure before choosing the CPU-return policy.
 
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture
