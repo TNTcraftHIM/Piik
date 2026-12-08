@@ -33,6 +33,13 @@ Delivery readiness and published 2.x verification have separate records.
   window on both sides; closing the final source window retired that activity.
   Stage focus and acknowledged page-focus commands were observed, not sustained
   foreground-window focus. Physical audio and remote-site coverage remain open.
+  With original-page synchronization explicitly selected, matched Windows Apps
+  retained the Host's window and viewing intent through document navigation.
+  The old Viewer document paused; confirming a source in the next document
+  retired that Viewer window. Selecting its new player resumed decoded frames
+  without rejoining. Explicit Stop closed both window groups and left a
+  dismissible ended card. A separate new share required a new Watch action.
+  This control forwarded no media bytes; it does not establish grant retirement.
 - **Version pairing.** Same-source SDK and Linux Server artifacts built as 3.0
   and 3.1 passed both pairing directions through real admission, chat
   and orderly leave. The standalone Server rejected a different major without

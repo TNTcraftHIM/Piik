@@ -874,7 +874,7 @@ deadlines and admission to the original RTC. The model and search constants
 belong to `prototype/nat`; the
 [matched control](./nat-traversal.md#random-mapping-collision-control) owns the
 coverage measurements. Their resource and timing basis remains
-[active work](../todo.md#active-work).
+[active work](../todo.md#engineering-and-delivery).
 A pair-scoped refusal ends the counterpart's preparation. Other
 irregular combinations retain ordinary ICE. Observations are sampling facts, not
 guarantees about all destinations or a claimed NAT classification.
