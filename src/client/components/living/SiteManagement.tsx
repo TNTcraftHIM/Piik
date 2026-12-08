@@ -89,7 +89,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
   useLayoutEffect(() => {
     if (detail || addressEntry) {
       if (addressEntry && !detail) focusReturn.current = { origin: selected, index: origins.indexOf(addressEntry.origin) };
-      panel.current?.querySelector<HTMLElement>(".lr-site-detail-heading")?.focus();
+      panel.current?.querySelector<HTMLElement>(addressEntry ? "[data-address-heading]" : ".lr-site-detail-heading")?.focus();
     } else if (focusReturn.current) {
       const previous = focusReturn.current;
       focusReturn.current = null;
@@ -148,7 +148,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
         <Glyph name="globe" size={22} /><div><h3>{selected ? selectedBookmark?.name || selected : t("client.bookmarks.add")}</h3>{selected && selectedBookmark?.name && <span dir="ltr">{selected}</span>}</div>
       </div>
       {(addressEntry || automatic && temporaryAddress) && <section className="lr-site-section">
-        <h4><Glyph name="link" size={18} /><span>{t("client.launch.publicAddress")}</span></h4>
+        <h4 data-address-heading tabIndex={addressEntry ? -1 : undefined}><Glyph name="link" size={18} /><span>{t("client.launch.publicAddress")}</span></h4>
         {automatic && temporaryAddress ? temporaryAddress : <p role="status">{t("client.launch.address.notHostedHere")}</p>}
       </section>}
       {siteDetails && selected && <section key={`access:${selected}`} className="lr-site-section">
