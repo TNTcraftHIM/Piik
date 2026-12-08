@@ -13,7 +13,7 @@ import { AppConnectionButton } from "./AppConnectionButton";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { useLongWait } from "../../ui/long-wait";
-import { Btn, Pill, SwitchItem } from "./primitives";
+import { Btn, Notice, Pill, SwitchItem } from "./primitives";
 import "./diagnostic-export.css";
 
 export type LedState = "live" | "busy" | "warn" | "bad" | "off";
@@ -39,11 +39,11 @@ export function LedStrip({
     </button>
   );
   return (
-    <span role="status">
+    <Notice tone={state}>
       <Tooltip toggleOnClick kind={comic} tone={state} motion={state === "busy" || state === "warn" ? "progress" : "still"} text={label} place="below" align="start">
         {strip}
       </Tooltip>
-    </span>
+    </Notice>
   );
 }
 
@@ -117,11 +117,11 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderDialog
           {reportOptions}
         </div>
       </>}
-      {failed && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert label={t("debug.exportFailed")} />}
+      {failed && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert onDismiss={() => setDebugExport("idle")} label={t("debug.exportFailed")} />}
       {offerPageOnly && <Btn size={size} quiet={quiet} icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly"
         onClick={() => beginExport(true)} />}
       {result && <Pill icon={debugExport === "app-saved" || debugExport === "saved" ? "check" : "arrowDown"}
-        tone={debugExport === "app-saved" || debugExport === "saved" ? "live" : "off"} comic="hint-debug-export" label={t(result)} />}
+        tone={debugExport === "app-saved" || debugExport === "saved" ? "live" : "off"} comic="hint-debug-export" onDismiss={() => setDebugExport("idle")} label={t(result)} />}
       {offerPageOnly && <p role="status" className="lr-diagnostic-result">{t("debug.appUnconfirmed")}</p>}
       {result && coverage && <p role="status" className="lr-diagnostic-result">
         {t(coverage.app === "unavailable" ? "debug.appUnavailable" : coverage.app === "skipped" ? "debug.appSkipped"
