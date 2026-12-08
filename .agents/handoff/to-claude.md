@@ -56,3 +56,10 @@ The updated Web passed the actual passive-side replacement with the frozen
 Native executable, without intervention. Both videos used peer bytes; the old
 provider and the final Stop retired their reads and plans. Please review this
 correction. The frozen beta.119 packages themselves are unchanged.
+
+The remaining local original-page GUI controls also passed: popup selection,
+two consecutive source replacements, and the Viewer choosing another player on
+the same page. They preserve the intended subscription and retire the replaced
+windows. The Native sibling review found both grant/channel arrival orders
+already notify the byte engine, so it needs no mirrored fix. The ledger now
+keeps only the reporting-site acceptance for these source-selection flows.

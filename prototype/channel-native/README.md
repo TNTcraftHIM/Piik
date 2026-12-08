@@ -217,7 +217,9 @@ The retained MIT and Apache-2.0 notices accompany the source. The local
 changes retry a Refresh challenged by a stale nonce once, preserving the
 requested lifetime and using a new transaction. TURN permissions track each
 peer IP until its confirmed lease expires, and channel bindings retain their
-peer ports. When an official release passes the Refresh nonce-rotation and
+peer ports. [Upstream 0.21.3](https://github.com/webrtc-rs/rtc/releases/tag/v0.21.3)
+includes Refresh nonce rotation, but still caches permissions by socket address
+without a confirmed expiry. When an official release passes the Refresh nonce-rotation and
 permission-lifetime regressions and the Piik relay check, remove the local crate and override from all three roots and update
 their lockfiles.
 The existing `url` crate parses UDP STUN and TURN addresses. TURN also supports

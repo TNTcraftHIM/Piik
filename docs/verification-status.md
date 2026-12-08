@@ -27,19 +27,21 @@ Delivery readiness and published 2.x verification have separate records.
   simultaneous H.264 pictures to an independent Browser. Replacing, cancelling
   a replacement and stopping one publication preserved the other's capture and
   receiver identity while decoded frames continued. The picker was restricted
-  to those generated windows, and sound was disabled. Two isolated Windows Apps
-  also played two independent original-page activities from local silent videos,
-  without byte forwarding. Stopping one preserved the other page and native
-  window on both sides; closing the final source window retired that activity.
-  Stage focus and acknowledged page-focus commands were observed, not sustained
-  foreground-window focus. Physical audio and remote-site coverage remain open.
-  With original-page synchronization explicitly selected, matched Windows Apps
-  retained the Host's window and viewing intent through document navigation.
-  The old Viewer document paused; confirming a source in the next document
-  retired that Viewer window. Selecting its new player resumed decoded frames
-  without rejoining. Explicit Stop closed both window groups and left a
-  dismissible ended card. A separate new share required a new Watch action.
-  This control forwarded no media bytes; it does not establish grant retirement.
+  to those generated windows, and sound was disabled. Physical sound remains open.
+- **Original-page selection and watching.** Two isolated Windows Apps played
+  independent activities from local silent videos. Stopping one preserved the
+  other's page and Native windows. Document navigation, popup selection and
+  consecutive source replacements retained viewing intent; the Viewer could
+  choose each new page's player without leaving and rejoining. When choosing
+  another player on the same page, the existing player continued decoding until
+  confirmation, then its window retired and the selected player decoded.
+  Closing the Viewer's window ended only its subscription; the Host continued
+  playing. Host Stop retired the activity and its window group, and a separate
+  new share required another Watch action. These controls forwarded no media
+  bytes. The final selection checks used the updated Web with the frozen Native
+  executable. Stage focus and acknowledged page-focus commands were observed,
+  not sustained foreground-window focus. Physical sound and reporting-site
+  acceptance remain open.
 - **Relayed webpage source replacement.** The updated Browser transport and the
   frozen Windows Native executable passed source replacement through two actual
   App windows. The source fixture rejected direct reads, so both videos used
