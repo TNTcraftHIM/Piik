@@ -35,6 +35,7 @@ export const zhHant = {
   "watch.forward.title": "轉發原始影片",
   "watch.forward.upload": "使用本機上傳頻寬，透過房間連線傳送原始影片。",
   "watch.forward.active": "已開啟轉發。停止轉發會保留網頁播放。",
+  "watch.forward.recovering": "轉發暫時無法使用，連線恢復後會繼續。",
   "watch.forward.stop": "停止轉發",
   "watch.forward.prepare": "選擇要轉發的影片",
   "watch.forward.choose": "選擇原始影片資源。確認後開始使用本機上傳頻寬。",

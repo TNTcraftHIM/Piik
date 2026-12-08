@@ -35,6 +35,7 @@ export const ja = {
   "watch.forward.title": "元の動画を転送",
   "watch.forward.upload": "このデバイスのアップロード帯域を使い、ルームの接続を通して元の動画を送信します。",
   "watch.forward.active": "転送中です。停止してもウェブページは開いたままです。",
+  "watch.forward.recovering": "転送は一時的に利用できません。接続が復旧すると再開します。",
   "watch.forward.stop": "転送を停止",
   "watch.forward.prepare": "転送する動画を選択",
   "watch.forward.choose": "元の動画リソースを選択してください。確認後、アップロード帯域を使用します。",

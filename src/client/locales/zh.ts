@@ -58,6 +58,7 @@ export const zh = {
   "watch.forward.title": "转发原始视频",
   "watch.forward.upload": "使用本机上传带宽，通过房间连接发送原始视频。",
   "watch.forward.active": "已开启转发。停止转发会保留网页播放。",
+  "watch.forward.recovering": "转发暂不可用，连接恢复后会继续。",
   "watch.forward.stop": "停止转发",
   "watch.forward.prepare": "选择要转发的视频",
   "watch.forward.choose": "选择原始视频资源。确认后开始使用本机上传带宽。",

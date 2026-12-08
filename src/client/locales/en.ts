@@ -60,6 +60,7 @@ export const en: Record<CopyKey, string> = {
   "watch.forward.title": "Forward original video",
   "watch.forward.upload": "Use this device’s upload bandwidth to send original video through room connections.",
   "watch.forward.active": "Forwarding is on. Stopping it keeps the webpage open.",
+  "watch.forward.recovering": "Forwarding is temporarily unavailable. It will resume when the connection recovers.",
   "watch.forward.stop": "Stop forwarding",
   "watch.forward.prepare": "Choose video to forward",
   "watch.forward.choose": "Choose the original video resource. Confirming starts using this device’s upload bandwidth.",
