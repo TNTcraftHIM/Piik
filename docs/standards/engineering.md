@@ -288,7 +288,7 @@ Apply each pattern where its condition occurs in the affected flow.
 - Deployment configuration describes available services; room preferences
   request allowed behavior. The server enforces the policy even when a client
   requests more. The UI retains the same controls and explains locked choices.
-  See [site forwarding](../../prototype/channel-server/README.md#site-forwarding);
+  See [server forwarding](../../prototype/channel-server/README.md#server-forwarding);
   avoid a second flag with the same job.
 - Comment on non-obvious reasons, constraints and surprising behavior, rather
   than narrating assignments or control flow. Package comments describe current

@@ -18,7 +18,7 @@ Its firewall check compares the nftables ruleset without traffic counters; it
 does not depend on a particular table name. Coordinate other firewall writers
 outside the cutover window. See [nft output options](https://netfilter.org/projects/nftables/manpage.html).
 
-## Open the site as its owner
+## Open the channel as its owner
 
 On the Server host, use the command for your deployment. The example systemd service runs as `piik`.
 
@@ -67,7 +67,7 @@ remain with the [versioning contract](./standards/versioning.md#public-compatibi
 Vercel can serve Web assets, and its
 [WebSocket support is now generally available](https://vercel.com/changelog/websocket-support-is-now-generally-available).
 That does not make the current Piik Server a stateless Function: it owns a live
-site authority, durable SQLite files and Native UDP transport. Its fixed UDP
+channel authority, durable SQLite files and Native UDP transport. Its fixed UDP
 media entry must be reachable separately from HTTP/WebSocket; an accessible
 HTTP tunnel or an offered forwarding capability does not prove media
 connectivity. The [Server startup reference](../prototype/channel-server/README.md#public-origin-and-udp)
@@ -112,12 +112,12 @@ For an authorized isolated trial, copy the template outside the checkout as
    Import a private owner seed as `PIIK_CHANNEL_OWNER_KEY` using
    [`fly secrets import --stage --app <app-name>`](https://docs.fly.io/flyctl/cmd/fly_secrets_import)
    from private stdin, so the credential stays out of the template and shell history.
-   Enable [site forwarding](../prototype/channel-server/README.md#site-forwarding)
+   Enable [server forwarding](../prototype/channel-server/README.md#server-forwarding)
    in the trial configuration to verify the Server media path.
 4. Run `fly deploy --config /path/to/fly.toml --ha=false`. This uses the chosen
    image and creates the configured volume on first deployment. Verify that
    exactly one Machine has the volume attached. Keep that single authority;
-   extra independent volumes do not replicate a site. Updates use the ordinary
+   extra independent volumes do not replicate a channel. Updates use the ordinary
    rolling strategy and briefly disconnect the single Machine's participants.
 
 The persistent mount retains the image's `/home/nonroot` data location and
@@ -294,7 +294,7 @@ untagged local candidates use `development`. Schema-2 package descriptors carry
 the same pair and artifact hashes. The [version policy](./standards/versioning.md)
 owns ordering and first-public-release readiness.
 
-The App launcher and site App control check the installed App's identity in the
+The App launcher and channel’s App control check the installed App's identity in the
 background, using GitHub and the AtomGit fallback under the
 [release-source policy](./standards/versioning.md#release-sources). That policy
 owns provenance, version comparison and the distinction between a newer release
@@ -380,7 +380,7 @@ Verify only the surfaces relevant to the release:
 - Piik and the selected proxy have expected active/restart state;
 - the selected media path completes the release's network smoke;
 - the current symlink and served revision match the descriptor;
-- site identity, room admission/hosting and selected media complete the scoped smoke; and
+- channel identity, room admission/hosting and selected media complete the scoped smoke; and
 - infrastructure, config, secrets, ports, and persistent state not named by the
   task are unchanged.
 

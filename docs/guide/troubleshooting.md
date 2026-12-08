@@ -187,13 +187,13 @@ If voice still won’t connect, see the [network guide](./network.md) or [report
 If a viewer hears their own voice coming back through the stream, keep room voice on for this check.
 
 1. Ask the viewer to turn just that stream's playback volume to zero and speak. If the echo stops, turn the volume back up and continue to step 2. If it persists, check the microphones and monitoring settings below.
-2. Have the host temporarily turn off the source audio, labeled **System sound** for a full-screen share. If the echo stops while the host can still hear the viewer in the call, the share is capturing room voices.
+2. Have the sharer temporarily turn off the source audio, labeled **System sound** for a full-screen share. If the echo stops while the sharer can still hear the viewer in the call, the share is capturing room voices.
 
 To keep both game audio and the conversation, select the game under **Apps / Windows** in the Windows App. For a full-screen share, use **Exclude application audio** and choose the window playing the call. In a desktop browser, share the game tab with tab audio and keep the call in a separate tab. Window or full-screen audio can pick up the call. [Sharing sound settings](./sharing.md#exclude-a-voice-app-from-screen-audio)
 
 On a phone, first turn off the **share microphone** and keep room voice on, so the microphone is not sent through both the stream and the call. If source audio is available and turning it off removes the echo, share only the picture; use another device for the call when you also need content sound. Headphones can reduce speaker sound picked up by a microphone, but cannot prevent system recording from capturing the call directly.
 
-If muting source sound leaves the echo audible, try turning off the host's **share microphone**, then have anyone using speakers switch to headphones. Check a virtual mixer's playback and monitoring outputs if one is in use.
+If muting source sound leaves the echo audible, try turning off the sharer’s **share microphone**, then have anyone using speakers switch to headphones. Check a virtual mixer's playback and monitoring outputs if one is in use.
 
 ### If you can’t use your microphone or remote control
 
@@ -280,8 +280,7 @@ with the codec comparison. If both codecs fail, also check
 
 If startup opens an expired temporary channel address, return to the App launcher,
 start your channel and select startup on its current entry again. **Open my channel
-when App starts (mode)** saves the launch mode; an external channel’s star saves
-its fixed address. Clear your channel’s startup option before restarting App to choose
+when App starts (mode)** saves the launch mode. For an external channel, **Open this address when App starts** uses its fixed address. Clear your channel’s startup option before restarting App to choose
 a different mode.
 
 ### If the APK won’t install on Android
@@ -324,11 +323,11 @@ If the link uses a permanent domain, ask the channel operator to check it.
 
 ### If a local invitation won’t open
 
-1. Keep Piik App running on the hosting device. Connect both devices to the same reachable local or virtual network. Guest Wi-Fi may isolate devices.
-2. On the host, select **Local network** and the address friends can reach. For a virtual LAN, use the virtual address assigned to the device running Piik App. Send the full invitation from Piik.
-3. If the page still times out, check that the host's firewall allows the running Piik App on that network. On Windows see [Allow an app through Windows Firewall](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/configure).
+1. Keep Piik App running on the device that runs the channel. Connect both devices to the same reachable local or virtual network. Guest Wi-Fi may isolate devices.
+2. In that App, select **Local network** and the address friends can reach. For a virtual LAN, use the virtual address assigned to the device running Piik App. Send the full invitation from Piik.
+3. If the page still times out, check that the firewall on the device running the channel allows Piik App on that network. On Windows see [Allow an app through Windows Firewall](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/configure).
 
-If Android uses a virtual LAN, [check that the browser uses its VPN](#if-a-virtual-lan-invitation-wont-open-on-android). If the browser shows a certificate warning, [verify the certificate with the host](#if-the-page-shows-a-local-https-certificate-warning). If friends can enter the room, follow [picture connection checks](#if-you-cant-watch-a-shared-picture).
+If Android uses a virtual LAN, [check that the browser uses its VPN](#if-a-virtual-lan-invitation-wont-open-on-android). If the browser shows a certificate warning, [verify the certificate with the channel operator](#if-the-page-shows-a-local-https-certificate-warning). If friends can enter the room, follow [picture connection checks](#if-you-cant-watch-a-shared-picture).
 
 #### If a virtual LAN invitation won’t open on Android
 
@@ -348,7 +347,7 @@ Piik App can use a temporary certificate for a local network invitation. Check t
 1. On the computer running the channel, open the App launcher and expand **Local connection details**. Select **Copy verification details** to get the HTTPS address and the certificate’s **SHA-256 fingerprint**.
 2. In the warning’s certificate details, compare the **SHA-256 fingerprint** with the value your friend confirms over a trusted channel. Continue only if the fingerprints match.
 
-The temporary certificate changes when the host restarts Piik App. If your browser will not let you continue, use a channel address whose certificate your device already trusts. See the [server setup guide](../../prototype/channel-server/README.md#run).
+The temporary certificate changes when the App running the channel restarts. If your browser will not let you continue, use a channel address whose certificate your device already trusts. See the [server setup guide](../../prototype/channel-server/README.md#run).
 
 </details>
 
@@ -468,4 +467,4 @@ on your device until you share them.
 
 When you [report the problem](https://github.com/TNTcraftHIM/Piik/issues), describe
 what you were trying to do, what happened, and when. For a room connection failure,
-include reports from the host and the affected participant if available.
+include reports from the room host and the affected participant if available.

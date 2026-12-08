@@ -633,8 +633,15 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
     const controller = discovery.current = new AbortController();
     void run(() => channel.setWatchByteSource(activityId, choice, controller.signal));
   };
+  const hasMpdTracks = !!sources?.mpd.find(choice => choice.catalog)?.catalog?.tracks.length;
+  const hasChooserHelp = !!(sources?.choices.length || sources?.indexed.length || hasMpdTracks);
+  // One way to forward with its commit on screen is the step's one picker: Cancel joins that commit.
+  const lone = !!sources && [sources.choices, sources.indexed, sources.mpd].filter(way => way.length).length === 1
+    && (sources.indexed.length > 0 || hasMpdTracks);
+  const cancelAction = <Btn icon="x" quiet title="common.cancel" cap="common.cancel" disabled={busy} onClick={cancel} />;
   return <div className="c3-watch-forward-settings c3-external-input">
-    <p>{t("watch.forward.upload")}</p>
+    {/* The chooser's own lines say what confirming uses. */}
+    {(activity?.byteSource || retained || !hasChooserHelp) && <p>{t("watch.forward.upload")}</p>}
     {activity?.byteSource ? <><p role="status">{t("watch.forward.active")}</p>
       <Btn icon="stop" title="watch.forward.stop" cap="watch.forward.stop" disabled={disabled || busy} busy={busy}
         onClick={() => { void run(() => channel.setWatchByteSource(activityId, null), cancel); }} /></>
@@ -658,12 +665,14 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
         </div></>}
         {/* Indexed tracks and an inspected manifest are alternatives: each commit is filled only while it is the one way to forward. */}
         <WatchIndexedTrackPicker choices={sources.indexed} primary={!sources.mpd.some(choice => choice.catalog)} onRetry={sources.retryIndexed} disabled={disabled} busy={busy}
+          cancel={lone ? cancelAction : undefined}
           onConfirm={(videoId, audioId) => {
             const video = sources.indexed.find(value => value.candidate.id === videoId)?.inspection;
             const audio = audioId ? sources.indexed.find(value => value.candidate.id === audioId)?.inspection : undefined;
             if (video) forward(indexedMediaSelection(video, audio));
           }} />
         {sources.mpd.length > 0 && <WatchMpdSourcePicker choices={sources.mpd} primary={!sources.indexed.length} disabled={disabled} busy={busy} onConfirm={forward}
+          cancel={lone ? cancelAction : undefined}
           onInspect={(choiceId, signal) => run(async () => {
             const catalog = await channel.inspectWatchMpdSource(activity!.roomId, activityId, choiceId, signal);
             if (!signal.aborted) setSources(previous => {
@@ -675,7 +684,7 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
             });
           })} />}
         {!sources.choices.length && !sources.indexed.length && !sources.mpd.length && <p role="status">{t("watch.forward.none")}</p>}
-        <Btn icon="x" quiet title="common.cancel" cap="common.cancel" disabled={busy} onClick={cancel} />
+        {!lone && cancelAction}
       </>}
     {failure && <p className="c3-settings-error" role="alert">{channelErrorPresentation(failure, t).message}</p>}
   </div>;

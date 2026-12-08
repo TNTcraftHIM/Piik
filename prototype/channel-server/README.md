@@ -1,11 +1,11 @@
-# Piik 3.0 Site And Room Runtime
+# Piik 3.0 Channel And Room Runtime
 
 This reference describes the internal Piik 3.0 runtime: a shared Rust authority,
 the shared React interface and Browser WebRTC. Published 2.x App and Server
 instructions remain with the [maintenance reference](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/deployment.md).
 The [network design](../../docs/research/channel-network-design.md)
 owns the accepted routing foundation; this file describes what currently runs.
-The product hierarchy is **Site → Room / 站点 → 房间**. `Domain` names the site's
+The product hierarchy is **Channel → Room → Activity / 频道 → 房间 → 业务**. `Domain` names the channel's
 technical authority; existing `Channel` identifiers and package names retain
 their implementation meaning.
 
@@ -44,7 +44,7 @@ describes a different runtime and its SFU controls.
 ### Packaged Server
 
 Use a matching 3.0 Server package and keep its bundled `web/` directory beside
-the executable. For a new site, replace the placeholder below with a private
+the executable. For a new channel, replace the placeholder below with a private
 random owner seed and save it securely. On Linux, run from the extracted directory:
 
 ```sh
@@ -60,9 +60,9 @@ $env:PIIK_CHANNEL_OWNER_KEY = "<private owner bootstrap seed>"
 ```
 
 Open the address printed at startup. With no port or origin override, it is
-`http://127.0.0.1:8791`. The Server stores site and room data in `data/` beside
+`http://127.0.0.1:8791`. The Server stores channel and room data in `data/` beside
 the executable unless `PIIK_CHANNEL_DATA_DIR` selects another directory. An
-existing site's database owns its saved key; changing the seed does not rotate it.
+existing channel's database owns its saved key; changing the seed does not rotate it.
 
 `PIIK_CHANNEL_ROOM_CREATION_POLICY` seeds the policy when a Server creates a
 channel. The default is `ordinary`, which lets members create ordinary rooms.
@@ -77,11 +77,11 @@ The selected mode belongs to the saved channel and survives restarts.
 Restore a hosted channel backup on a standalone Server. App starts and restores
 lightweight channels.
 
-A new Server site starts with Living room, Studio and Quiet corner hosted on
+A new Server channel starts with Living room, Studio and Quiet corner hosted on
 the Server. The channel's hosting mode assigns the host for rooms created in
 the page. Hosting determines where room settings and history are stored.
 
-### Site forwarding
+### Server forwarding
 
 Set `PIIK_CHANNEL_SERVICE_TRANSIT` when starting or restarting Piik Server. It
 sets the default for each kind of traffic.
@@ -106,8 +106,8 @@ kinds. Adding `PIIK_CHANNEL_SERVICE_TRANSIT_FILES=auto` lets attachments and
 forwarded videos use participant paths first. The 2.x `SFU_ONLY` setting is
 rejected by the 3.0 Server.
 
-This policy applies to Server-, Browser- and App-hosted rooms on the site.
-The room manager controls **Use site forwarding** under **Room settings →
+This policy applies to Server-, Browser- and App-hosted rooms in the channel.
+The room manager controls **Use server forwarding** under **Room settings →
 Network**. Turning it off stops delivery for each required kind and keeps
 other traffic on eligible participant paths. The setting defaults to on, stays
 with the room across reconnections, and returns to the default for a room copy.
@@ -125,19 +125,19 @@ first, and rebuild it after changing the shared Rust core. From the repository
 root, start Rust in one terminal:
 
 ```powershell
-$env:PIIK_CHANNEL_OWNER_KEY = "<private owner bootstrap seed for a new site>"
+$env:PIIK_CHANNEL_OWNER_KEY = "<private owner bootstrap seed for a new channel>"
 $env:PIIK_CHANNEL_WEB_DIR = (Resolve-Path build/channel-web).Path
 $env:PIIK_CHANNEL_WEB_ORIGIN = "http://127.0.0.1:8790"
 cargo +1.91.0 run --manifest-path prototype/channel-server/Cargo.toml
 ```
 
 The value above is a placeholder. Supply a generated owner seed through
-your local environment when creating a site. Thereafter its database owns the
+your local environment when creating a channel. Thereafter its database owns the
 owner key; changing or removing the environment value does not rotate it.
 Server does not print key-bearing URLs.
 
 The [Compose recipe](../../deploy/container/compose.yaml) keeps the root filesystem
-read-only. `piik-data` holds durable site/room data; the separate `piik-tmp` disk
+read-only. `piik-data` holds durable channel and room data; the separate `piik-tmp` disk
 volume at `/tmp` holds backup snapshots and room import staging. The Server stages one
 full room restore or room copy import at a time and accepts a history ZIP up to one eighth of
 the scratch space available at the start of that upload. SQLite staging and
@@ -152,7 +152,7 @@ In another terminal, start the development interface:
 node node_modules/vite/bin/vite.js --config prototype/channel-server/vite.config.ts
 ```
 
-To sign in as the site owner, run this command in another terminal on the Server host
+To sign in as the channel owner, run this command in another terminal on the Server host
 using the same OS account and data directory as the running Server.
 
 ```powershell
@@ -161,11 +161,11 @@ cargo +1.91.0 run --manifest-path prototype/channel-server/Cargo.toml -- owner-l
 
 With a packaged Server, run `./piik-server owner-link` (Windows: `.\piik-server.exe owner-link`).
 Open the printed link in your owner browser profile within 60 seconds, which
-leaves time for a browser to start and load the site. It can be used once.
+leaves time for a browser to start and load the channel page. It can be used once.
 The browser saves the owner credential for later visits. Ordinary users open
 `http://127.0.0.1:8790/` directly and can create their own rooms.
 Beside a room title, copy its public-room link or, as its owner, a private-room
-invitation. Private-room admission is handled after joining the site.
+invitation. Private-room admission is handled after joining the channel.
 Separate browser profiles represent separate users; tabs in one profile share a saved user credential but
 have independent live sessions. The default loopback ports are 8791 for Rust and
 8790 for the interface. `PIIK_CHANNEL_PORT`, `PIIK_CHANNEL_UI_PORT` and
@@ -201,7 +201,7 @@ deployed frontend requires no Node runtime.
 
 ### Native outbound proxies
 
-Native site verification, release metadata, watch-media HTTP requests, room
+Native channel verification, release metadata, watch-media HTTP requests, room
 signaling and TURN TCP/TLS streams use HTTP(S) proxies from `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`
 (with lowercase variants) and the matcher's `NO_PROXY` exclusions. Secure
 signaling uses the HTTPS proxy setting. Windows also reads an enabled manual
@@ -249,7 +249,7 @@ Once the unit and any drop-in are in place, run `sudo systemctl daemon-reload`
 and `sudo systemctl enable --now piik3.service`.
 
 For an existing lightweight channel, the owner can select **Unlisted,
-invitation-only rooms** in site settings. An existing hosted channel keeps its
+invitation-only rooms** in Channel settings. An existing hosted channel keeps its
 room writers and history on the Server when this policy changes. To run a
 lightweight Demo alongside that saved data, initialize the Demo in a separate
 empty data directory using the drop-in.
@@ -296,12 +296,12 @@ executable and its matching Web bundle together;
 ## Local App Link
 
 The `piik-channel-app` entry uses the same App button, local approval page and
-saved-site controls as the shared Web interface.
-Its own local site defaults to port 8787 and retains the successfully bound port
-across restarts. **Site port** in the startup settings selects another port before
-the site starts. An occupied port reports an error instead of silently choosing
-another. The loopback HTTP entry and Local-network HTTPS entry use this site port;
-the separate App management/discovery listener is not a site-forwarding endpoint.
+saved-channel controls as the shared Web interface.
+Its own local channel defaults to port 8787 and retains the successfully bound port
+across restarts. **Port** in the startup settings selects another port before
+the channel starts. An occupied port reports an error instead of silently choosing
+another. The loopback HTTP entry and Local-network HTTPS entry use this port;
+the separate App management/discovery listener is not a server forwarding endpoint.
 Changing the port retains App-hosted rooms but changes the web origin. Browser
 identity, preferences and cached files remain associated with the old address.
 
@@ -319,7 +319,7 @@ cargo +1.91.0 run --manifest-path prototype/channel-server/Cargo.toml --features
 ```
 
 On Windows, the App opens the shared interface in its own window using the installed
-system WebView. Window controls belong to the shell; rooms, media and site approval
+system WebView. Window controls belong to the shell; rooms, media and web address approval
 keep their existing owners. Right-click the main title bar and choose **Hide to tray**
 to hide the main window while your current activity continues. The Piik notification
 area icon opens the same window and its menu offers **Open Piik** and **Quit Piik**.
@@ -329,36 +329,36 @@ when the system WebView cannot be created. Windows only creates a new terminal
 window for that fallback. Other desktop platforms use the Browser.
 The launcher and saved startup choice work in either interface.
 Windows microphone and camera requests use a Piik permission window naming the
-requesting site. Allow is remembered by the system WebView profile for that exact
+requesting web address. Allow is remembered by the system WebView profile for that exact
 origin and permission kind, including microphone changes and later visits.
 Rejecting, closing or pressing Esc denies only the current request. Closing the
 requesting window cancels its pending requests without saving a denial.
-The App menu opens site management without leaving the current page. One
-list combines saved destinations and approved exact origins; each site's details
+The App menu opens **My channels** without leaving the current page. One
+list combines saved destinations and approved exact origins; each channel's details
 separate its bookmark, App consent and startup preference. Bookmarks store a
-site address and optional name separately from device approval. Editing or
+channel address and optional name separately from device approval. Editing or
 removing a bookmark does not grant or revoke access. A changed invitation address
 can be updated manually; saved bookmarks contain no room invitation key.
-The launcher checks the public Piik marker at the site origin before adding, changing or
-opening a site address. A saved bookmark can be renamed offline. An unavailable site can be retried. In the Windows workspace,
+The launcher checks the public Piik marker at the web origin before adding, changing or
+opening a channel address. A saved bookmark can be renamed offline. An unavailable channel can be retried. In the Windows workspace,
 external links open in the system Browser. The webpage player accepts ordinary media sites.
 
 From a Browser page, **App → Open in client** finds a running native-window App
 and opens its local confirmation page. The original room invitation can be passed
 without granting device access or transferring the Browser's identity. Confirming
-a different site ends the old page's personal activities and Browser-hosted rooms;
-App-hosted rooms continue. Same-site room links retain ordinary room navigation.
-The star remains available when a site fails to load. Platforms using the Browser
-entry can use the launcher's saved-site list without a native-window handoff.
+a different channel ends the old page's personal activities and Browser-hosted rooms;
+App-hosted rooms continue. Room links within the same channel retain ordinary room navigation.
+The star remains available when a channel fails to load. Platforms using the Browser
+entry can use **My channels** in the launcher without a native-window handoff.
 
-The launcher and Site's App control show release notes and update notices.
+The launcher and the channel's App control show release notes and update notices.
 Follow the download link to get a newer release. See
 [App downloads](../../docs/standards/versioning.md#app-download-and-installation) for package sources.
-An external site's startup choice opens its fixed address. Selecting startup on the current
-App-owned site saves its launch selection: the next App run starts that mode and
+An external channel's startup choice opens its fixed address. Selecting startup on the current
+App-owned channel saves its launch selection: the next App run starts that mode and
 enters the new ready owner address, rather than reopening an expired invitation.
 Ownership follows the running App's exact local and invitation origins, not a
-hostname pattern. This preference grants no site access or capture permission;
+hostname pattern. This preference grants no access to the web address or capture permission;
 its launcher checkbox clears it, as does revoking its current origin.
 The shared launcher offers **Local network** and **Public address**. Local uses a
 temporary certificate on the selected IPv4 or IPv6 address, including a virtual-LAN
@@ -366,9 +366,9 @@ adapter; its fingerprint is printed locally. Follow the existing
 [LAN HTTPS instructions](../../docs/guide/troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning) before
 accepting that certificate on another device. Public address uses Cloudflare Quick
 Tunnel by default. **Public address → Existing address** accepts an HTTPS
-site origin for an already configured reverse proxy, such as frp. Forward that
+web origin for an already configured reverse proxy, such as frp. Forward that
 proxy's HTTP and WebSocket traffic to the displayed **Local forwarding target**,
-not the separate App management port. The address must be a site origin without
+not the separate App management port. The address must be a web origin without
 a path, query or invitation fragment. TLS and the proxy remain operator-owned;
 frp's [HTTPS-to-HTTP example](https://gofrp.org/en/docs/examples/https2http/) describes
 that proxy side. No frp process or credentials are managed by Piik.
@@ -377,12 +377,12 @@ In public address mode, the local owner entry opens on loopback and remains
 available while the public address is acquired, replaced or withdrawn. The
 local entry and current exact public origin reach the same room authority.
 Current room invitations use the public origin when available. In temporary
-address mode, the launcher can check reachability from the Host's network or
+address mode, the launcher can check reachability from the network running the App or
 request a replacement. A failed check reports reachability without withdrawing
 the address. Tunnel process exit or replacement withdraws the old public origin
 while local rooms continue. Automatic startup saves the selected mode and any
 configured existing address. An existing address requires its own device
-approval. This HTTP/WSS entry carries site and signaling traffic.
+approval. This HTTP/WSS entry carries web and signaling traffic.
 
 The development command explicitly selects `cloudflared` from PATH;
 `PIIK_CHANNEL_CLOUDFLARED` can instead name an installed executable.
@@ -403,13 +403,13 @@ Neither the LAN nor public listener exposes App approval or control. Returning
 to the launcher reopens the same running domain. Startup continues if that page closes;
 a failed attempt releases its resources before the next retry.
 
-On a running domain, click **App** and approve the site on that local page.
+On a running channel, select **App → Open App page** and approve its web address on the local page.
 New rooms then use the App's SQLite storage. The create-room form names the
 current hosting runtime. Existing Browser rooms remain in their pages and are
 not migrated; a remembered App preference cannot prevent Browser hosting when
 the App is absent.
 
-An incompatible App Link prompts the user to update the older App or site.
+An incompatible App Link prompts the user to update the older App or Server.
 Without a selected port, discovery keeps looking for a compatible process
 before it reports the mismatch, and Browser capture stays available. Discovery
 has one bounded deadline, which starts once the Browser's local-network consent
@@ -417,9 +417,9 @@ is no longer pending; a failed fetch alone does not establish that consent was
 denied. An explicit App action waits for that consent. Automatic checks do not:
 while local App access still needs consent or is denied, they treat the App as
 unavailable and ask again on a later attempt. In its main WebView2 window, a
-launched site with a selected App port also tries that single port within the
+launched page with a selected App port also tries that single port within the
 network deadline when WebView2 reports a pending permission. The App still
-checks the site's approval. Loopback pages, including App Local,
+checks approval for the web address. Loopback pages, including App Local,
 need no cross-address-space consent, and Browsers without a permission query keep
 the bounded discovery.
 
@@ -434,44 +434,44 @@ adaptation; [TODO](../../docs/todo.md) tracks its remaining integration.
 Browser capture retains its existing behavior.
 
 Approval covers room hosting and local window/screen capture and belongs to an
-exact site origin. Opening a verified Piik invitation or site through the App
+exact web origin. Opening a verified Piik invitation or channel through the App
 grants that origin before navigation; its first page load can connect without
-another approval. Ordinary Browser visits still require site approval.
+another approval. Ordinary Browser visits still require approval for the web address.
 Discovery exposes only the local
 approval address; the authorized health response supplies the process token.
 The token never appears in launch or room invitation URLs. Native verifies the
-Browser account through its authenticated site identity before opening its room data.
+Browser account through its authenticated channel identity before opening its room data.
 Each approved origin owns a separate local namespace; replacing a tunnel origin
-does not silently grant access to an earlier site's data.
+does not silently grant access to data associated with an earlier origin.
 
 Closing the page ends its personal calls and shares, while App hosting continues.
-Revoking a site's approval stops that site's hosting and control connections,
-preserves its saved rooms and leaves other sites running. Reapproving the same
-site reuses its data; returning with the same domain account restores its rooms
+Revoking approval for a web address stops App hosting and control connections for that address,
+preserves its saved rooms and leaves other channels running. Reapproving the same
+address reuses its data; returning with the same domain account restores its rooms
 without restarting personal activities.
 
 The App's own local entry is approved for its current runtime. `app.sqlite` retains
 approved origins, startup settings and the local permission namespace.
-`domain/channel.sqlite` owns the site's identity from creation onward,
+`domain/channel.sqlite` owns the channel's identity from creation onward,
 user credentials, owner key and directory; room databases stay under `rooms/`. A new local
 port or public tunnel address does not select another copy of those rooms.
-External sites retain their separate exact-origin approval boundary.
+External channels retain their separate exact-origin approval boundary.
 App shutdown retires its Native hosts before the domain and tunnel. A local-domain
-failure leaves unrelated approved sites' hosting alone. In a terminal, Ctrl+C
+failure leaves hosting for unrelated approved addresses alone. In a terminal, Ctrl+C
 requests normal App shutdown.
 
 The Browser entry and WebView fallback offer an interactive terminal when stdin
 and stderr are terminals. Use O + Enter to open the launcher, S + Enter to open a
-ready site, R + Enter to refresh, or Q + Enter / Ctrl+C for normal App shutdown.
+ready channel, R + Enter to refresh, or Q + Enter / Ctrl+C for normal App shutdown.
 Use D + Enter to save an App report under the App data directory's `diagnostics/`
 folder.
 The terminal displays the build, actual startup state, local/public addresses
 and any WebView fallback cause. It reads the existing launcher projection once
 per second and appends only changed status; existing diagnostic lines stay in
-scrollback. Site configuration and room actions remain in the Web UI.
+scrollback. Channel configuration and room actions remain in the Web UI.
 
 Displayed addresses exclude query/fragment credentials; copy private invitations
-from the room UI. Site event messages follow the launcher's language, while
+from the room UI. Channel event messages follow the launcher's language, while
 terminal commands use English/Chinese labels. Redirected streams, TERM=dumb and
 NO_BROWSER keep plain output with no input reader. The ordinary Native window
 also creates no terminal reader.
@@ -597,10 +597,10 @@ granularity affects the interval, and one in-flight probe bounds the backlog.
 
 Each Browser page keeps up to 512 events per kind and 8 MiB of event data in
 memory until reload or close. **More options → Diagnostic report** on the room
-or site entry page collects recent history and samples current media and
+or channel entry page collects recent history and samples current media and
 connections. With a linked App, the App saves a ZIP with `page-report.json`
 in the system Downloads folder. App report contents stay on the App side of
-the approved-site connection. Without a linked App, the Browser downloads a
+the connection to the approved web address. Without a linked App, the Browser downloads a
 page JSON. If the App reports a save failure, you can retry the combined export
 or choose **Save page report only**. If the App does not reply, the control
 offers the page-only export after a wait. The page report
@@ -642,7 +642,7 @@ decode and presentation evidence.
 
 ## UI previews
 
-The full room layout is the default. An empty site without a saved interface choice
+The full room layout is the default. An empty channel without a saved interface choice
 offers the optional minimal layout below **Create your first room**. Choosing
 or skipping saves the preference in this Browser origin; invitations and existing
 rooms remain direct. Change it later in the room overview.
@@ -661,19 +661,19 @@ the shared OBS settings with inert values. It does not connect an API or start a
 
 These previews use the current shared components without a Rust service,
 real capture or network permissions. Sample actions change preview state only;
-use the normal site and App to verify admission, persistence and media delivery.
+use the normal channel page and App to verify admission, persistence and media delivery.
 The guide-image generator uses the same component catalogue.
 
 ## Rooms, conversation and media
 
-A site contains rooms. Users allowed to create rooms manage their own rooms
-as room owners (房主). The site operator maintains site metadata and backups
+A channel contains rooms. Users allowed to create rooms manage their own rooms
+as room owners (房主). The channel operator maintains channel metadata and backups
 and can remove any room from the channel, including private or offline rooms.
 To read or moderate a private room's history in Piik, the operator must first
 be admitted. Users can share independently of maintenance or room ownership.
 Room admission permits
 chatting, voice, sharing and watching without separate role groups. Public rooms
-are open to site users. Private rooms require a room invitation or password, and hidden rooms do
+are open to channel users. Private rooms require a room invitation or password, and hidden rooms do
 not appear in an unauthorized user's directory. Changing a password or invitation
 controls new admission; existing grants require explicit revocation.
 
@@ -689,7 +689,7 @@ blocks with a copy action. Formatting preserves the saved message and confirmed
 mention identities; code remains literal and message HTML is not executed.
 Room history keeps a [bounded static thumbnail](../../docs/research/channel-storage-and-identity.md#retained-files-and-images).
 Original pictures and animations come from a readable local copy or the sender’s file source.
-Read pages and drafts stay in memory; refreshing retrieves history from the host.
+Read pages and drafts stay in memory; refreshing retrieves history from the room host.
 There is no separate offline history database or peer history replication.
 
 Browse rooms without moving an existing call, share or subscription. Join voice
@@ -741,7 +741,7 @@ demand ends. A failed DataChannel repairs its room paths without closing healthy
 media on the same connection. Stopping one share keeps unrelated received and
 forwarded media alive. Browser relays can decode and re-encode. The Native
 participant forwards encoded Opus, VP8 and H264, and publishes App capture through
-those same plans. When available, [site forwarding](#site-forwarding) uses the
+those same plans. When available, [server forwarding](#server-forwarding) uses the
 same publication plan to repair failed participant paths.
 The 2.x-specific SFU-only and peer-only operator policies are not implemented.
 WebRTC owns ICE and congestion control.
@@ -762,7 +762,7 @@ uses the separate App connection.
 **Public address** and standalone Server use public STUN services by default.
 `PIIK_CHANNEL_ICE_SERVERS` replaces that list with an ICE-server JSON array.
 Use `[]` to disable configured ICE servers for isolated loopback checks.
-The site sends the configured URLs and credentials to Browser and Native
+The channel sends the configured URLs and credentials to Browser and Native
 endpoints when they join. Use participant credentials issued by your TURN service.
 The local checks do not establish a public-NAT success rate or reliable
 background Browser service.
@@ -802,8 +802,8 @@ After it shuts down, another instance can reopen the same directory.
 The domain checkpoint stores catalog summaries, identities and its
 owner admission key. Room files under `rooms/<domainId>/<ownerId>/`
 store each room's policy, grants and confirmed history. Only a newly created
-standalone Server site bootstraps Living room, Studio and Quiet corner;
-subsequent starts reopen actual files. A new App site starts with an empty room
+standalone Server channel bootstraps Living room, Studio and Quiet corner;
+subsequent starts reopen actual files. A new App channel starts with an empty room
 list; users create rooms through the shared interface. A domain-only import leaves directory entries without room data
 unavailable. Existing room names and policy are not overwritten. The Native
 endpoint authenticates with that domain's saved owner key and restored owner identity;
@@ -816,28 +816,28 @@ the original confirmed message without rebroadcasting it, including after restar
 Storage failure leaves the send unconfirmed and preserves existing records.
 User credentials are stored as digests, and room passwords as password hashes.
 The room owner retains a private invitation's digest and recoverable key so it
-can read the current link. The site's bootstrap key is private hosting data.
+can read the current link. The channel's bootstrap key is private hosting data.
 
 Domain hosting metadata version 2 contains domain authority version 6.
-Portable site archives use version 3. Room storage and backups have separate
+Portable channel archives use version 3. Room storage and backups have separate
 versions. The [storage reference](../../docs/research/channel-storage-and-identity.md#backups)
 records the supported SQLite, IndexedDB, room backup and room copy formats.
 **One hosted room is offline.** If the Server cannot read a room database, or
 two files claim the same room, that room may be unavailable while other rooms
-stay online. Keep the original files and ask the site operator to check the
+stay online. Keep the original files and ask the channel operator to check the
 Server log. If you have a room copy, you can import it as a new room from
 **Create room**.
 
 **Server stops with `unsupported_room_storage_layout`.** An older room database
 sits directly under `rooms/`. Keep the original data directory and use the
-build that created it to export supported room backups. To start an empty site,
+build that created it to export supported room backups. To start an empty channel,
 use a separate directory via `PIIK_CHANNEL_DATA_DIR`.
 
 For other unsupported private stores or archives, keep the original and open
-it with the build that created it. To start an empty App site, choose a
+it with the build that created it. To start an empty App channel, choose a
 separate directory with `PIIK_CHANNEL_APP_DATA_DIR`.
 
-The current site operator's personal credential authorizes `GET` and `PUT` on
+The current channel operator's personal credential authorizes `GET` and `PUT` on
 `/prototype/channel/backup`. The App or Server service validates the complete
 archive, stops its Native operators and waits for them to exit, replaces the domain checkpoint
 and retires old connections. Server bootstrap and the App owner entry then use
@@ -907,9 +907,9 @@ Browser, App and Server endpoints use separate sessions. A person's endpoints
 share one user identity. Each endpoint may publish one screen and one voice
 source per room. Multi-room acceptance has exercised 20 users per room.
 Live user summaries are lightweight; full profiles and the offline directory
-use bounded pages of up to 32 records over the existing site connection.
-Portable backups bound each JSON record, including the site metadata manifest,
-to 4 MiB. Site identities are separate NDJSON records, so this bound applies to
+use bounded pages of up to 32 records over the existing channel connection.
+Portable backups bound each JSON record, including the channel metadata manifest,
+to 4 MiB. Channel identities are separate NDJSON records, so this bound applies to
 each user rather than the complete user directory.
 
 ## Checks

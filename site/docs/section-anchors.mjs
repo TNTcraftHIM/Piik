@@ -67,7 +67,7 @@ export const sectionAnchors = {
     ["local-network", "局域网使用"],
     ["public-invite", "公网邀请"],
     ["join-or-create-a-room", "加入或创建房间"],
-    ["approved-site", "已授权站点"],
+    ["approved-site", "已授权站点", ["approved-channel", "已授权频道"]],
     ["return-to-app-or-stop-it", "返回-app-或结束运行"],
     ["data-and-backups", "数据与备份"],
     ["upgrading", "升级"],
@@ -138,7 +138,7 @@ export const sectionAnchors = {
   ],
   "deployment.md": [
     ["server-release-and-recovery", "服务端部署与恢复"],
-    ["open-the-site-as-its-owner", null],
+    ["open-the-site-as-its-owner", null, ["open-the-channel-as-its-owner", null]],
     ["release-boundary", null],
     ["managed-one-click-hosting", null],
     ["flyio-candidate", null],

@@ -5,7 +5,7 @@ downloads and the online Demo still use 2.x; use the [2.x App reference](https:/
 
 English · [简体中文](./README.zh-CN.md) · [Getting started](../../docs/guide/getting-started.md)
 
-Piik App can run your group's site, host rooms while their pages are closed,
+Piik App can run your group's channel, host rooms while their pages are closed,
 and provide the picture and sound capture available on your device.
 
 ## Run A Package
@@ -33,9 +33,9 @@ For a blocked Mac build, follow the [Mac opening steps](../../docs/guide/trouble
 Select **Set up and start**, choose **Local network** or **Public invite**,
 then select **Open Piik**. App remembers a successful setup. Next time, select
 **Start** to reuse it or **Change settings** to edit it. To return to a running
-site, select **Continue**.
+channel, select **Continue**.
 
-To change a running site's setup, clear **Open my site when App starts** if
+To change a running channel's setup, clear **Open my channel when App starts (mode)** if
 enabled, finish your activities and quit App normally. Reopen App and select
 **Change settings**.
 
@@ -48,66 +48,66 @@ If several addresses appear, choose one on the network your friends use.
 Friends open the full HTTPS invitation on that address. On their first visit,
 compare the [local certificate fingerprint](../../docs/guide/troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning)
 with **Local connection details** below **Continue** in the launcher (or
-**Certificate SHA-256** in a desktop terminal). Send friends the selected site
+**Certificate SHA-256** in a desktop terminal). Send friends the selected channel
 address or room link instead of a `localhost` address.
 
 ### Public Invite
 
 The packaged Cloudflare helper provides a temporary HTTPS address. Send the
-site address or room link from the opened Piik page. Keep App running: stopping
+channel address or room link from the opened Piik page. Keep App running: stopping
 it ends access through that address. A later run may get a different address,
-while the saved site and rooms remain the same.
+while the saved channel and rooms remain the same.
 
-Text, history and attachment descriptions use the domain connection. Pictures,
+Text, history and attachment descriptions use the channel connection. Pictures,
 room voice and file content use peer connections separately. If chat works but a
 transfer fails, use the [matching connection checks](../../docs/guide/troubleshooting.md#common-problems).
 
 ## Join Or Create A Room
 
 To visit someone else's group, open their complete **3.0** invitation in a
-browser. Starting your own App site creates a separate place; it does not
+browser. Starting your own App channel creates a separate place; it does not
 join or take over theirs.
 
-To make a room, open your own or another **3.0** site and select
+To make a room, open your own or another **3.0** channel and select
 **Create room**. Read the form's hosting note:
 
 - **Hosted by App:** the linked App saves the room and keeps it available after
   this page closes, while the App remains running.
 - **Hosted by this page:** the browser saves the room; closing this page pauses
   hosting. Connecting App later does not move that room automatically.
-- In a hosted site, the Server saves the room. The room remains available
+- In a hosted channel, the Server saves the room. The room remains available
   while the Server runs, even when its creator is offline.
 
 People admitted to a room can chat, join voice, share and watch. See
 [Sharing and playback](../../docs/guide/sharing.md) and
 [Chat, voice and remote control](../../docs/guide/room-tools.md).
 
-### Approved Site
+### Approved Channel
 
-To use App with an existing **3.0** site:
+To use App with an existing **3.0** channel:
 
-1. Keep App running. On that site's page, select **App → Open App page**.
-2. On the local approval page, check the complete site address, then **Allow access**.
+1. Keep App running. On the channel page, select **App → Open App page**.
+2. On the local approval page, check the complete web address, then **Allow access**.
    Allow browser local-network access if asked.
-3. Return to the site. Wait until App is ready before creating an App-hosted
+3. Return to the channel. Wait until App is ready before creating an App-hosted
    room or choosing an App capture source.
 
-You can also use **Open a site** in the launcher to enter and approve an address.
-Approval applies to that exact site address. Another address or browser may need
+You can also use **Open a channel or invitation** in the launcher to enter and approve an address.
+Approval applies to that exact web address. Another address or browser may need
 its own connection step. Room admission and remote-control consent remain separate.
 
-Open **Bookmarks** in the launcher. Use **Open** beside a site to visit it, or
+Open **My channels** in the launcher. Use **Open** beside a channel to visit it, or
 **Manage** to change its separate settings:
 
-- **Bookmark** saves the site's address and optional name for later visits.
-- **Open this site when App starts** opens an external site's fixed address.
-  For the current App-owned site, it uses the saved setup and opens the new
+- **Save for later** saves the channel's address and optional name for later visits.
+- **Open this address when App starts** opens an external channel's fixed address.
+  For the current App-owned channel, it uses the saved setup and opens the new
   ready address. The launcher names
-  this choice **Open my site when App starts (mode)**. Clear it to return to
-  the launcher on the next start; the current site keeps running.
-- **Revoke App access** stops that site's App hosting and control connections.
-  Saved rooms remain and other sites continue. Reapprove the same site and use
-  the same domain account to reopen its rooms.
+  this choice **Open my channel when App starts (mode)**. Clear it to return to
+  the launcher on the next start; the current channel keeps running.
+- **Revoke App access** stops App hosting and control connections for that address.
+  Saved rooms remain and other channels continue. Reapprove the same address and use
+  the same channel account to reopen its rooms.
 
 ## Return To App Or Stop It
 
@@ -127,16 +127,16 @@ confirmed history remain for the next start. Do not delete data to close a room.
 
 ## Data And Backups
 
-App saves domain identity, approved sites and hosted room databases in its
-application-data directory. Its local site keeps the same address across restarts,
+App saves channel identity, approved web addresses and hosted room databases in its
+application-data directory. Its local channel keeps the same address across restarts,
 preserving the browser's file cache and preferences. A changed public invitation
 address does not create new copies of the App's rooms. Browser-hosted rooms instead
 use that browser's site storage; clearing it can delete their data.
 
 Use the room's **Settings → Records** for a room backup when you manage
 the room. A text export keeps the loaded messages for reading; it is not a
-restorable room backup. The site operator uses **Site settings → Backup** to save
-site identity and directory metadata at the hosting service; this does not export
+restorable room backup. The channel operator uses **Channel settings → Backup** to save
+channel identity and directory metadata at the hosting service; this does not export
 other users' room histories. Room histories need their room backups separately. Attachment file
 copies are separate from their history descriptions.
 
@@ -167,7 +167,7 @@ switching to a different public channel.
 ## Troubleshooting
 
 Start with [the symptom index](../../docs/guide/troubleshooting.md#common-problems).
-Chat/history needs the domain connection and actual room host. Picture, voice
+Chat/history needs the channel connection and actual room host. Picture, voice
 and file content also need their peer connections.
 
 ### Chromium WebRTC Connections
