@@ -499,6 +499,7 @@ export class ChannelSession {
       recoveringViews: this.following.recoveringViews(),
       hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: this.following.waitingIds(), watchPlayers: new Map(this.watchPlayers()), pendingOwnedWatches: this.pendingOwnedWatches(), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
       appPort: this.app?.connected ? this.app.port : undefined,
+      diagnosticAppPort: this.app?.port,
       canManageSiteAddress: this.app?.connected === true && this.app.canManageSiteAddress,
       backgroundVoiceShortcuts: this.app?.connected ? this.app.backgroundVoiceShortcuts : undefined,
       externalScreenInputAvailable: this.app?.connected === true && this.app.externalScreenInputAvailable, browserScreenActive, ownedScreens, localScreens, remoteControls };
@@ -1497,6 +1498,7 @@ export class ChannelSession {
           },
         });
         this.app = app;
+        this.patch({});
         void app.ready.then(() => {
           if (this.app !== app || this.closed) return;
           this.patch({});

@@ -109,6 +109,8 @@ export interface ChannelView {
   appConnected: boolean;
   nativePreparation?: readonly import("./app-link").NativePreparation[];
   appPort?: number;
+  /** Verified App control endpoint, including while Native admission is pending. */
+  diagnosticAppPort?: number;
   backgroundVoiceShortcuts?: BackgroundVoiceShortcuts;
   browserScreenActive: boolean;
   ownedScreens: ReadonlySet<string>;
