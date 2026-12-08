@@ -187,14 +187,11 @@ impl Codec {
                 }
                 DequeuedOutputBufferInfoResult::Buffer(buffer) => {
                     let info = buffer.info();
-                    let length: usize = info.size().try_into()?;
                     let flags = info.flags();
                     let pts = info.presentation_time_us();
-                    // MediaCodec's NDK output pointer already starts at the payload.
                     let data = buffer
                         .buffer()
-                        .get(..length)
-                        .ok_or_else(|| anyhow!("invalid codec buffer range"))?;
+                        .context("invalid codec buffer range")?;
                     if flags & 2 != 0 {
                         ensure!(data.len() <= crate::media::MAX_AU, "Android codec configuration exceeds source limit");
                         if matches!(self.video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {

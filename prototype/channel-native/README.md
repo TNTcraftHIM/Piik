@@ -204,6 +204,18 @@ Each outgoing lease references its admitted incoming flow. Incumbent and shadow
 inputs can forward concurrently; selecting the shadow preserves its already
 warm output, stream, SSRC, source clock and feedback owner.
 
+## Android NDK Binding
+
+The Native, Server and Android workspaces use the same local patch of
+`ndk` 0.9.0 in `native/third_party/ndk`. The source is from the published
+crate (SHA-256 `c3f42e7bbe13d351b6bead8286a43aac9534b82bd3cc43e47037f012ebfd62d4`)
+at [upstream commit 49bbbba](https://github.com/rust-mobile/ndk/tree/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/ndk)
+with both upstream licenses; links to sibling upstream crates point to that revision.
+The patch uses `BufferInfo.size` directly at
+the returned payload pointer, as required by the [Android NDK output buffer contract](https://developer.android.com/ndk/reference/group/media#group___media_1gae06204eb516af7546b4f4535bbca1dba).
+Remove all three overrides and the local crate when a published binding
+provides this behavior across supported Android API levels.
+
 ## RTC Dependency
 
 Native, Server and Android use the published `rtc-rtp` and `rtc-shared` 0.21.2.
