@@ -35,10 +35,12 @@ pub struct NativeStreamMetric {
     pub counters: StreamCounters,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct VideoOutput {
     pub frames: u64,
     pub dimensions: Option<(u32, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoder: Option<crate::capture::EncoderImplementation>,
 }
 
 #[derive(Clone, Debug, Serialize)]

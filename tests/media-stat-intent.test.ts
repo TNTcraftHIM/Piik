@@ -8,7 +8,7 @@ import { secondaryMetrics } from "../src/client/components/living/Metrics";
 import { ConnectionDetails } from "../src/client/components/living/ConnectionDetails";
 import { setCopy } from "../src/client/ui/copy";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../src/client/channel/native-connection-metrics";
-import type { NativeConnectionMetrics } from "../src/client/channel/app-link";
+import { nativeConnectionMetricsSchema, type NativeConnectionMetrics } from "../src/client/channel/app-link";
 
 // A screen has already negotiated video, but its first picture has not arrived.
 // Its Opus source sound already produces an independent RTP/statistics row.
@@ -91,4 +91,31 @@ test("Native egress loss retains the receiver's last report until this output re
   expect(read()).toBe(4);
   stream.lossFraction = null; stream.sampleTimestampMs += 1000; stream.bytes = 0;
   expect(read()).toBeNull();
+});
+
+test("Native sender details follow the implementation reported by each output", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const stream = { flowId: id, publicationId: id, selected: true, direction: "send" as const, media: "video" as const,
+    outputId: id, mid: "video", codec: "video/H264", sampleTimestampMs: 1000,
+    ageMs: 1, bytes: 1000, packets: 10, rttMs: 20, lossFraction: 0, jitterMs: 1 };
+  const videoOutput = { frames: 30, dimensions: [1280, 720] as [number, number] };
+  const report: NativeConnectionMetrics = { sessionId: id, bindingId: id, connections: [{ pairId: id, connectionId: id, peerId: id,
+    sampleTimestampMs: 1000, ageMs: 1, rttMs: 20, bweBps: 8_000_000, streams: [
+      { ...stream, rid: "h", videoOutput: { ...videoOutput, encoder: { provider: "Hardware MFT", execution: "hardware" } } },
+      { ...stream, rid: "q", videoOutput: { ...videoOutput, encoder: { provider: "Software MFT", execution: "software" } } },
+      { ...stream, rid: "forwarded", videoOutput },
+    ],
+  }] };
+  const previous: NativeMetricSamples = new Map();
+  const read = () => collectNativeConnectionMetrics(nativeConnectionMetricsSchema.parse(report), previous)
+    .map(({ metrics }) => {
+      expect(metrics.powerEfficientEncoder).toBeNull();
+      return secondaryMetrics(metrics, "send", key => key, "video")
+        .flatMap(group => group.values).find(value => value.label === "stats.encoder")?.value;
+    });
+  expect(read()).toEqual(["Hardware MFT · stats.encoder.hardware", "Software MFT · stats.encoder.software", undefined]);
+  report.connections[0].streams[0].videoOutput = {
+    ...videoOutput, encoder: { provider: null, execution: "software" },
+  };
+  expect(read()).toEqual(["stats.encoder.software", "Software MFT · stats.encoder.software", undefined]);
 });

@@ -1517,6 +1517,8 @@ export const zh = {
   "stats.jitter": "网络抖动",
   "stats.dropped": "本次丢帧",
   "stats.encoder": "编码器",
+  "stats.encoder.hardware": "硬件",
+  "stats.encoder.software": "软件",
   "stats.audio": "音频码率",
   "stats.unknown": "未知",
   "stats.outgoing": "上行估计",

@@ -37,15 +37,20 @@ Please implement the Browser half on your branch: offered formats from actual
 sender capabilities, the better-family list, the shared selectors and their
 existing result presentation. The App half stays here. Native already has a
 sources `codecs` catalog; extend that owner's actual capability reporting
-rather than add another catalog. Keep Browser `h265` and Native `hevc` mapped
-at their existing boundary, and keep the Browser's lack of execution control.
+rather than add another catalog. Your TS half owns `native/wire.ts` and the
+prepare/edit mapping in `app-link.ts`: map Browser `h265` to Native `hevc`,
+including the advertised source families, and add `hardware` execution there.
+Keep the Browser's lack of implementation control.
 
-Native actual encoder identity is staged here and awaiting its focused
-Windows check: the selected output reports `encoderImplementation` and a
+Native actual encoder identity is now implemented and its focused Windows
+checks pass: the selected output reports `encoderImplementation` and a
 separate `encoderExecution` (`hardware` or `software`). It is read from the
 current admitted encoder, not inferred from Auto, codec family or the energy
 efficiency flag. Shared outputs reuse that fact; opaque forwarding stays
-unknown. Please fetch that commit before editing the shared result fields.
+unknown. Real libaom output, sparse IPC updates, replacement admission and
+per-RID binding checks passed on the freshly rebuilt release/capture library;
+this is not a physical hardware-MFT fallback measurement. Please fetch this
+change before editing the shared result fields.
 We will not edit the Browser selector files in parallel with you.
 
 ## Source-uplink follow-up

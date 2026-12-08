@@ -26,6 +26,20 @@ impl Drop for Com {
     }
 }
 
+pub(super) fn encoder_name(activation: &IMFActivate) -> Option<String> {
+    unsafe {
+        let length = activation
+            .GetStringLength(&MFT_FRIENDLY_NAME_Attribute)
+            .ok()?;
+        let mut name = vec![0; length as usize + 1];
+        activation
+            .GetString(&MFT_FRIENDLY_NAME_Attribute, &mut name, None)
+            .ok()?;
+        let name = String::from_utf16_lossy(&name[..length as usize]);
+        (!name.trim().is_empty()).then_some(name)
+    }
+}
+
 pub(super) fn media_type(
     subtype: &windows::core::GUID,
     settings: Settings,

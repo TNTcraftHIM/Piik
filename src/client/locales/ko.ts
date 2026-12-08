@@ -1519,6 +1519,8 @@ export const ko = {
   "stats.jitter": "지터",
   "stats.dropped": "누락 프레임",
   "stats.encoder": "인코더",
+  "stats.encoder.hardware": "하드웨어",
+  "stats.encoder.software": "소프트웨어",
   "stats.audio": "오디오 비트레이트",
   "stats.unknown": "알 수 없음",
   "stats.outgoing": "추정 업로드 대역폭",

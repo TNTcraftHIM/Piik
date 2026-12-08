@@ -355,6 +355,10 @@ impl Encoder {
                 error
             }
         })?;
+        let implementation = super::EncoderImplementation {
+            provider: super::mf_common::encoder_name(&encoder.activate),
+            execution: super::ActualEncoderExecution::Hardware,
+        };
         let mut converter = Converter::new(&device, current)?;
         let mut need_input = 0;
         let mut resizing = false;
@@ -453,12 +457,15 @@ impl Encoder {
                             policy.report_encoded(qp, started.elapsed().as_micros() as u64);
                             dropper.fill(bytes.len(), !keyframe);
                             let presentation_time = clock.instant(origin.unwrap() + pts);
-                            if !shared.output(EncodedFrame {
-                                vp8: None,
-                                bytes,
-                                presentation_time,
-                                keyframe,
-                            }) {
+                            if !shared.output(
+                                EncodedFrame {
+                                    vp8: None,
+                                    bytes,
+                                    presentation_time,
+                                    keyframe,
+                                },
+                                &implementation,
+                            ) {
                                 break;
                             }
                         } else if kind == METransformDrainComplete.0 as u32 && resizing {

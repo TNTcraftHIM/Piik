@@ -327,8 +327,11 @@ pub async fn run() -> Result<serde_json::Value> {
     let withheld = tx.offer().await?.context("missing withheld signaling offer")?;
     let (retired_ssrcs, queued_before, rtx_enabled) = tx
         .call(move |e| {
-            ensure!(e.outputs[&output_id].video_outputs.get("q").map(|v| v.frames) == Some(1));
-            ensure!(e.outputs[&output_id].video_outputs.get("h").map(|v| v.frames) == Some(1));
+            for (rid, expected) in [("q", &q), ("h", &h)] {
+                let sample = &e.outputs[&output_id].video_outputs[rid];
+                ensure!(sample.frames == 1);
+                ensure!(sample.feed.as_ref().is_some_and(|feed| feed.points_to(expected)));
+            }
             ensure!(e.pending.is_some(), "offer was not withheld");
             let mid = e.outputs[&output_id].mid.unwrap();
             let mut direct = e.rtc.direct_api();

@@ -76,7 +76,7 @@ pub(super) fn available() -> Result<bool> {
 }
 
 pub(super) struct Encoder {
-    _activation: Activation,
+    activation: Activation,
     transform: IMFTransform,
     api: ICodecAPI,
     info: MFT_OUTPUT_STREAM_INFO,
@@ -85,6 +85,14 @@ pub(super) struct Encoder {
 }
 
 impl Encoder {
+    pub(super) fn name(&self) -> Option<String> {
+        let activation = &self.activation.0;
+        super::mf_common::encoder_name(activation).or_else(|| {
+            let clsid = unsafe { activation.GetGUID(&MFT_TRANSFORM_CLSID_Attribute) }.ok()?;
+            (clsid == CLSID_MSH264EncoderMFT).then(|| "Microsoft H.264 Video Encoder".into())
+        })
+    }
+
     pub fn new(settings: Settings) -> Result<Self> {
         let com = Com::start()?;
         unsafe {
@@ -116,7 +124,7 @@ impl Encoder {
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             Ok(Self {
-                _activation: activation,
+                activation,
                 transform,
                 api,
                 info,

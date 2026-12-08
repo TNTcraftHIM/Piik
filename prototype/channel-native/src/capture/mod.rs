@@ -1,4 +1,18 @@
 //! Native capture producers, independent of rooms and RTP.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncoderImplementation {
+    pub provider: Option<String>,
+    pub execution: ActualEncoderExecution,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActualEncoderExecution {
+    Hardware,
+    Software,
+}
+
 #[cfg(any(feature = "capture", test))]
 mod source_thread;
 mod preview;

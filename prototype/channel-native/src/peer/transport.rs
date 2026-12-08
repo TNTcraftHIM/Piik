@@ -315,9 +315,17 @@ struct Outgoing {
     reusable: bool,
     feedback: mpsc::Sender<String>,
     seq: HashMap<String, SeqNo>,
-    video_outputs: HashMap<String, VideoOutput>,
+    video_outputs: HashMap<String, VideoOutputState>,
     writable: Arc<Notify>,
     waiting: HashSet<String>,
+}
+
+#[derive(Default)]
+struct VideoOutputState {
+    frames: u64,
+    dimensions: Option<(u32, u32)>,
+    codec: Option<RtpCodec>,
+    feed: Option<crate::media::video::WeakVideo>,
 }
 // Memory available to the reliable receive handoff on one physical peer.
 // Permits are returned as the application drains individual events.
@@ -1756,9 +1764,15 @@ impl Transport {
         .await
     }
     #[cfg(test)]
-    pub async fn output_codec(&self, id: Uuid) -> Result<RtpCodec> {
-        self.call(move |e| Ok(e.outputs.get(&id).context("output retired")?.codec.clone()))
-            .await
+    pub async fn output_codec(&self, id: Uuid, rid: String) -> Result<RtpCodec> {
+        self.call(move |e| {
+            let output = e.outputs.get(&id).context("output retired")?;
+            Ok(output.video_outputs.get(&rid)
+                .and_then(|video| video.codec.as_ref())
+                .unwrap_or(&output.codec)
+                .clone())
+        })
+        .await
     }
     pub async fn retire_output(&self, id: Uuid) -> Result<()> {
         self.call(move |e| {
@@ -1910,9 +1924,14 @@ impl Transport {
                     input.sent_trial_packet(feed, selected.rtp_codec);
                 }
                 let video = out.video_outputs.entry(rid).or_default();
-                out.codec = actual_codec;
+                video.codec = Some(actual_codec);
                 video.frames += 1;
                 video.dimensions = dimensions;
+                match &feed {
+                    Some(feed)
+                        if video.feed.as_ref().is_some_and(|current| current.points_to(feed)) => {}
+                    feed => video.feed = feed.as_ref().map(crate::media::video::Video::downgrade),
+                }
             }
             Ok((true, None))
         })
@@ -2597,9 +2616,21 @@ impl Engine {
             }
             RtcEvent::MediaEgressStats(stats) => {
                 if let Some((id, out)) = self.egress_owner(&stats) {
+                    let rid = stats.rid.as_deref().unwrap_or("");
+                    let video = out.video_outputs.get(rid);
+                    let codec = video
+                        .and_then(|video| video.codec.as_ref())
+                        .unwrap_or(&out.codec)
+                        .clone();
                     let video_output = (out.kind == MediaKind::Video).then(|| {
-                        let rid = stats.rid.as_deref().unwrap_or("");
-                        let video = out.video_outputs.get(rid).copied().unwrap_or_default();
+                        let video = video
+                            .map(|video| VideoOutput {
+                                frames: video.frames,
+                                dimensions: video.dimensions,
+                                encoder: video.feed.as_ref().and_then(|feed| feed.upgrade())
+                                    .and_then(|feed| feed.implementation()),
+                            })
+                            .unwrap_or_default();
                         crate::diagnostics::video_admission(crate::diagnostics::VideoAdmission {
                             pair: self.handle.pair,
                             output: *id,
@@ -2624,7 +2655,7 @@ impl Engine {
                     let sent = previous.is_some_and(|metric| metric.sent)
                         || rate.is_some_and(|rate| rate.bps > 0);
                     self.egress_stats.insert(key, EgressMetric {
-                        output: *id, sent, stats, codec: out.codec.clone(), video_output, rate,
+                        output: *id, sent, stats, codec, video_output, rate,
                     });
                 }
             }
@@ -2943,7 +2974,7 @@ impl Engine {
                 media: output.kind,
                 counters: StreamCounters {
                     output_id: Some(*id),
-                    video_output: *video_output,
+                    video_output: video_output.clone(),
                     send_bps: rate.map(|window| window.bps),
                     mid: stats.mid.to_string(),
                     rid: stats.rid.map(|rid| rid.to_string()),

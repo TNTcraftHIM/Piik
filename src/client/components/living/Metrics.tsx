@@ -120,16 +120,12 @@ export function secondaryMetrics(
       values.push({ label: "stats.capture", value: captureParts.join(" · ") });
     }
     addNumber("stats.inputFps", metrics.mediaSourceFramesPerSecond, "fps", 1);
-    if (metrics.encoderImplementation) {
+    if (metrics.encoderImplementation || metrics.encoderExecution) {
+      const execution = metrics.encoderExecution ? t(`stats.encoder.${metrics.encoderExecution}`) : null;
+      const efficiency = metrics.powerEfficientEncoder === true ? "✓" : metrics.powerEfficientEncoder === false ? "✗" : null;
       values.push({
         label: "stats.encoder",
-        value: `${metrics.encoderImplementation}${
-          metrics.powerEfficientEncoder === true
-            ? " · ✓"
-            : metrics.powerEfficientEncoder === false
-              ? " · ✗"
-              : ""
-        }`,
+        value: [metrics.encoderImplementation, execution, efficiency].filter(Boolean).join(" · "),
       });
     }
     addNumber("stats.encodeMs", metrics.intervalEncodeMs, "ms", 1);
