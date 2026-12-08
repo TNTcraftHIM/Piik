@@ -49,10 +49,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   waiting and delivery rather than inferring CPU pressure from low frame rate.
   Account for estimator warm-up and worker replacement, and separate return
   benefit from the cold-start cost of a required H264 handoff.
-  Verify the macOS libaom return through its actual worker and a directly
+  Verify macOS and Linux libaom return through the actual worker and a directly
   connected Browser, including the compatible output and independent subscriber.
-  Complete software-encoder processing observations on Linux and Android;
-  their current QP and dropped-frame feedback does not establish CPU overload.
+  Complete software-encoder processing observations on Android; its current QP
+  and dropped-frame feedback does not establish CPU overload.
   Extend Browser CPU-return acceptance to real workloads and constrained links.
   [Existing load controls](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
   Field-test the corrected encoded-frame queue under sender backpressure.

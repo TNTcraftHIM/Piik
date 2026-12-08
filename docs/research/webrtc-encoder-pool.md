@@ -441,6 +441,20 @@ time, as the [media-quality standard](../standards/media-quality.md#framework-ow
 states. A Windows D3D control confirmed that after access-unit backpressure
 cleared, a requested IDR carried the newest texture at its original timestamp.
 
+Linux AOM feeds the same software-usage estimator from matched input and output
+at the selected encoder's own pads. Its src DATA probe runs before the downstream
+push, following [GStreamer's probe order](https://gstreamer.freedesktop.org/documentation/additional/design/probes.html#push-dataflow).
+Only an unambiguous same-PTS, same-thread pair supplies a duration; reconfiguration
+discards a pending pair. This observes element service elapsed time, including
+scheduling, rather than CPU time or the subsequent parser and sink wait.
+
+A GStreamer 1.28.3 / libaom 3.14.1 paired control used identical 640×360 frames
+and ten 60 ms downstream holds. The following frame's median pre-encoder wait
+rose from 0.094 to 28.941 ms, while its encoder service median was 1.684 and
+1.714 ms. All 110 steady frames matched in both arms. This supports the selected
+boundary for that synchronous AOM pipeline. Sustained processing overload and
+visible CPU return through a Linux worker remain to be verified.
+
 ## Pinned Baseline
 
 The initial review used Chrome 152.0.7977.82. Its [DEPS][chromium-deps] pins libwebrtc
