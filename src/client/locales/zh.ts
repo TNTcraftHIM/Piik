@@ -978,7 +978,6 @@ export const zh = {
   "host.advanced.hide": "收起分享设置",
   "host.sourcePicker.audioOn": "分享声音",
   "host.sourcePicker.audioOff": "停止分享声音",
-  "common.host": "房主",
 
   "client.launch.title": "打开 Piik",
   "client.launch.local": "局域网使用",

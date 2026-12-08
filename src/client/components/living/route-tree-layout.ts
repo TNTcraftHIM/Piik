@@ -11,7 +11,8 @@ export interface RouteGraphNode {
   identity?: string;
   avatar?: string;
   you?: boolean;
-  host?: boolean;
+  /** The room's creator: a fact of the person, the same on each of their connections. */
+  owner?: boolean;
   kind?: "person" | "endpoint" | "sfu";
   endpointLabel?: string;
 }

@@ -965,7 +965,6 @@ export const zhHant = {
   "host.advanced.hide": "收起分享設定",
   "host.sourcePicker.audioOn": "分享聲音",
   "host.sourcePicker.audioOff": "停止分享聲音",
-  "common.host": "房主",
   "client.launch.title": "開啟 Piik",
   "client.launch.local": "區域網路使用",
   "client.launch.localHint": "同一區域網路內使用",

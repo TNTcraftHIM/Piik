@@ -965,7 +965,6 @@ export const ja = {
   "host.advanced.hide": "共有設定を非表示",
   "host.sourcePicker.audioOn": "音声を共有",
   "host.sourcePicker.audioOff": "音声の共有を停止",
-  "common.host": "ホスト",
   "client.launch.title": "Piik を開く",
   "client.launch.local": "ローカルネットワーク",
   "client.launch.localHint": "同じローカルネットワークで使用",

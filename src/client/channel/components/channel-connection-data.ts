@@ -79,14 +79,14 @@ export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, s
     const userId = identity(id);
     if (!userId) return { id, kind: "endpoint", you, label: t("connection.endpoint", { number: String(index + 1) }) };
     const siblings = groups.get(userId)!;
-    const host = userId === room?.creatorId && endpoints.some(endpoint => endpoint === room?.delivery?.hostSessionId);
-    // A person's separate devices stay separate endpoints; so does one that carries for the room without being in it.
-    const showEndpoint = siblings.length > 1 || !host && !endpoints.some(endpoint => roomMembers.has(endpoint));
+    // A person's separate devices stay separate endpoints; so does one that carries for the room without hosting it or being in it.
+    const showEndpoint = siblings.length > 1
+      || !endpoints.some(endpoint => endpoint === room?.delivery?.hostSessionId || roomMembers.has(endpoint));
     const user = users.get(userId);
     return { id, identity: userId, avatar: user ? profileAvatar(user, profiles?.get(userId)) ?? undefined : undefined,
       kind: "person",
       ...(showEndpoint ? { endpointLabel: t("connection.endpoint", { number: String(siblings.indexOf(id) + 1) }) } : {}),
-      you, host, label: names.get(userId) ?? t("voice.participant") };
+      you, owner: userId === room?.creatorId, label: names.get(userId) ?? t("voice.participant") };
   });
   return { nodes, rootId: screen ? whole(screen.sourceSessionId) : null, edges };
 }

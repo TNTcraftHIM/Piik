@@ -901,10 +901,7 @@ impl Pages {
                         .and_then(|value| url::Url::parse(&value).ok())
                         .filter(|url| matches!(url.scheme(), "http" | "https"))
                         .map(|url| url.origin().ascii_serialization());
-                    let title = origin.map_or_else(
-                        || "Piik · Video".into(),
-                        |origin| format!("Piik · Video — {origin}"),
-                    );
+                    let title = window_title(origin.as_deref());
                     view.window.set_title(&title);
                     view.caption.title(&title);
                 }
@@ -1240,6 +1237,12 @@ fn allows_page_navigation(url: &str) -> bool {
     url == "about:blank" || page::valid_url(url)
 }
 
+/// The watch window names the application, then the page's origin once it has one.
+fn window_title(origin: Option<&str>) -> String {
+    let name = super::APP_NAME;
+    origin.map_or_else(|| format!("{name} · Video"), |origin| format!("{name} · Video — {origin}"))
+}
+
 fn page_view(
     builder: WebViewBuilder<'_>,
     key: Uuid,
@@ -1248,7 +1251,7 @@ fn page_view(
 ) -> Result<PageView> {
     let controls: WindowControls = serde_json::from_str(super::CONTROLS)?;
     let window = super::window_builder()?
-        .with_title("Piik · Video")
+        .with_title(window_title(None))
         .with_decorations(false)
         .with_undecorated_shadow(true)
         .with_inner_size(caption::window_size(
@@ -1275,7 +1278,7 @@ fn page_view(
     super::disable_drag_regions(&view);
     super::download::install(&view, None, None)?;
     let caption = caption::Caption::new(&window, &view, events.clone(), &controls, true)?;
-    caption.title("Piik · Video");
+    caption.title(&window_title(None));
     caption.layout(&window, &view, &controls);
     let popups = Rc::new(RefCell::new(VecDeque::new()));
     let pending = popups.clone();

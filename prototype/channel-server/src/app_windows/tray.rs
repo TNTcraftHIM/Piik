@@ -111,7 +111,7 @@ impl Tray {
             },
             ..Default::default()
         };
-        for (target, unit) in data.szTip.iter_mut().zip("Piik".encode_utf16()) {
+        for (target, unit) in data.szTip.iter_mut().zip(super::APP_NAME.encode_utf16()) {
             *target = unit;
         }
 

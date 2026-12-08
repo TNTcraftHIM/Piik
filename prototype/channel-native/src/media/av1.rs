@@ -285,6 +285,85 @@ mod tests {
     }
 
     #[test]
+    fn incoming_av1_keeps_its_announced_operating_point() -> Result<()> {
+        use crate::media::{clock::SourceTime, incoming::Incoming, packetizer::Packetizer};
+        use rtc_shared::time::SystemInstant;
+        use std::time::{Duration, Instant};
+
+        let high = independent_format(KEY)?;
+        let mut low_key = KEY.to_vec();
+        low_key[5] &= !0x04;
+        let low = independent_format(&low_key)?;
+        assert_eq!(
+            low,
+            OperatingPoint {
+                tier: 0,
+                ..high
+            }
+        );
+        let mut high_inter = KEY.to_vec();
+        *high_inter.last_mut().unwrap() = 0x30;
+        let epoch = Instant::now();
+        let negotiated = high.rtp();
+
+        for starts_high in [true, false] {
+            let mut sender = Packetizer::new(
+                &negotiated,
+                45,
+                17,
+                SourceTime::local(epoch, SystemInstant::now(epoch)),
+                Default::default(),
+            )?;
+            let mut input = Incoming::for_codec(
+                &negotiated,
+                SourceTime::incoming(epoch, 0, Default::default()),
+                Default::default(),
+            )?;
+            let feed = input.video().clone();
+            let mut sequence = 0;
+            let mut push = |input: &mut Incoming, bytes: &[u8], ms| -> Result<()> {
+                let packets = sender.packetize(
+                    bytes.to_vec(),
+                    epoch + Duration::from_millis(ms),
+                    None,
+                )?;
+                assert!(!packets.is_empty());
+                for packet in packets {
+                    sequence += 1;
+                    input.push(sequence, packet.header.timestamp.into(), packet);
+                }
+                Ok(())
+            };
+            push(&mut input, &high_inter, 20)?;
+            assert!(input.pop()?.is_none());
+            assert!(feed.codec().is_none());
+
+            let first = if starts_high { KEY } else { &low_key };
+            let announced = if starts_high { high } else { low };
+            push(&mut input, first, 40)?;
+            assert!(input.pop()?.unwrap().keyframe);
+            assert_eq!(feed.codec(), Some(&announced.rtp()));
+
+            if starts_high {
+                for (bytes, ms) in [(low_key.as_slice(), 60), (KEY, 80)] {
+                    push(&mut input, bytes, ms)?;
+                    assert!(input.pop()?.unwrap().keyframe);
+                    assert!(input.video().same(&feed));
+                    assert_eq!(feed.codec(), Some(&announced.rtp()));
+                }
+            } else {
+                // This operating point fits negotiation but exceeds the feed's
+                // announcement, even when a new sequence arrives with an inter frame.
+                push(&mut input, &high_inter, 60)?;
+                let error = input.pop().unwrap_err().to_string();
+                assert!(error.contains("exceeds announced feed format"));
+                assert_eq!(feed.codec(), Some(&announced.rtp()));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn separate_configuration_primes_a_displayed_key() -> Result<()> {
         let mut sequence = Sequence::default();
         let split = KEY.len() - 3;

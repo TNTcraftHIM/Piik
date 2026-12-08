@@ -173,7 +173,7 @@ describe("channel connection presentation", () => {
     expect(graph.edges.map(({ from, to, ready }) => [from, to, ready])).toEqual([
       ["self", "host", true], ["friend", "host", true], ["friend", "self", true],
     ]);
-    expect(graph.nodes.filter(node => node.host).map(node => node.id)).toEqual(["host"]);
+    expect(graph.nodes.filter(node => node.owner).map(node => node.id)).toEqual(["host"]);
     const nori = graph.nodes.filter(node => node.identity === "self-user");
     expect(nori.map(node => [node.id, node.endpointLabel, node.you])).toEqual([["self", undefined, true]]);
     const html = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture));
@@ -248,7 +248,7 @@ describe("channel connection presentation", () => {
     expect(reader).not.toContain(say("connection.localDisplay"));
   });
 
-  it("makes the participant whose App hosts the room its host, never the site owner, and keeps unlinked endpoints apart", () => {
+  it("crowns the room's creator wherever the room is hosted, never the site owner, and keeps unlinked endpoints apart", () => {
     const fixture = channelConnectionPreview("host-endpoints");
     const graph = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(fixture.state.channel.ownerId).not.toBe(fixture.state.channel.rooms[0].creatorId);
@@ -256,23 +256,30 @@ describe("channel connection presentation", () => {
     expect(graph.rootId).toBe("self");
     expect(graph.edges.map(({ from, to }) => [from, to])).toEqual([["self", "friend"]]);
     const nori = graph.nodes.find(node => node.id === "self")!;
-    expect(nori).toMatchObject({ host: true, you: true, identity: "self-user", kind: "person" });
+    expect(nori).toMatchObject({ owner: true, you: true, identity: "self-user", kind: "person" });
     expect(nori.endpointLabel).toBeUndefined();
-    // A different participant's picture root never takes the room host's marker.
+    // A different participant's picture root never takes the room owner's marker.
     fixture.topology.screen!.sourceSessionId = "friend";
     const otherSource = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(otherSource.rootId).toBe("friend");
-    expect(otherSource.nodes.find(node => node.id === "self")?.host).toBe(true);
-    expect(otherSource.nodes.find(node => node.id === "friend")?.host).toBe(false);
+    expect(otherSource.nodes.find(node => node.id === "self")?.owner).toBe(true);
+    expect(otherSource.nodes.find(node => node.id === "friend")?.owner).toBe(false);
     fixture.topology.screen!.edges.push({ ...fixture.topology.screen!.edges[0], sender: "friend", receiver: "app", presentation: false });
     const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('</summary><ul>')[1];
-    expect(reader.replace(/<\/?span>/g, "")).toContain(`<li>Nori · ${say("common.host")} · ${say("channel.user.you")} ← Kiki`);
+    expect(reader.replace(/<\/?span>/g, "")).toContain(`<li>Nori · ${say("channel.user.roomOwner")} · ${say("channel.user.you")} ← Kiki`);
     // Without a picture or a declared helper nothing links the two endpoints: they are one person's two connections.
     fixture.topology.screen = null;
     const unlinked = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(unlinked.nodes.filter(node => node.identity === "self-user").map(node => [node.id, node.label, node.endpointLabel])).toEqual([
       ["app", "Nori", "connection.endpoint"], ["self", "Nori", "connection.endpoint"],
     ]);
+    // A room hosted by the Server keeps its owner's crown, read once for the owner's two devices.
+    fixture.state.channel.rooms[0].delivery!.hostSessionId = "server";
+    const serverHosted = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
+    expect(serverHosted.nodes.filter(node => node.owner).map(node => node.id)).toEqual(["app", "self"]);
+    const owned = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('</summary><ul>')[1].split("</ul></details>")[0];
+    expect(owned).toContain(`<li>Nori · ${say("channel.user.roomOwner")}<ul>`);
+    expect(owned.split(say("channel.user.roomOwner"))).toHaveLength(2);
   });
 
   it("draws every linked pair as one participant and never merges people by name", () => {

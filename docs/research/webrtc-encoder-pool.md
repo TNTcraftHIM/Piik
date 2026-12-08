@@ -230,10 +230,12 @@ the tested WebView2 158 did not advertise HEVC RTP. These controls establish the
 implemented Main-tier path on the tested hardware, not broad device coverage
 or an efficiency ranking against H264/AV1. Remaining field work stays in TODO.
 
-A local encoded feed keeps its first announced format as its admission envelope.
+A Native encoded feed keeps its first announced format as its admission envelope.
 Later AV1 or HEVC keyframes may use a lower level or tier within that envelope;
 an expansion still fails at the producer. The pump reuses the feed's directional
-compatibility check instead of requiring identical format parameters. This
+compatibility check instead of requiring identical format parameters. AV1
+reception applies the same operating-point relation per picture, retaining its
+negotiated bound and initial keyframe requirement. This
 follows the receiver bounds in the
 [AV1 RTP offer/answer rules](https://aomediacodec.github.io/av1-rtp-spec/#usage-with-the-sdp-offeranswer-model)
 and [HEVC offer/answer rules](https://www.rfc-editor.org/rfc/rfc7798.html#section-7.2.2).
@@ -241,6 +243,8 @@ Incoming representation replacement and scoped advanced-format trials retain
 their separate owners. The Native regression retains one AV1 feed through
 Main/9/1 → Main/9/0 → Main/9/1 and rejects an expansion from Main/8/0;
 the HEVC check retains its announced level through a compatible reduction.
+The packetizer-to-receiver check covers compatible AV1 changes and refuses an
+inter frame whose new sequence exceeds the feed's announcement.
 
 ### Rust Worker Cadence Control
 
