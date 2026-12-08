@@ -545,7 +545,9 @@ function ShareFailure({ error, onDismiss }: { error?: string; onDismiss(): void 
   </span>;
 }
 
-export function ChannelShareListDisclosure({ rowCount, publishedCount, compact, inlineLimit = 1, children }: { rowCount: number; publishedCount: number; compact: boolean; inlineLimit?: number; children: ReactNode }) {
+export function ChannelShareListDisclosure({ rowCount, publishedCount, failed = false, compact, inlineLimit = 1, children }: {
+  rowCount: number; publishedCount: number; failed?: boolean; compact: boolean; inlineLimit?: number; children: ReactNode;
+}) {
   const { t } = useCopy();
   const id = useId();
   const trigger = useRef<HTMLSpanElement>(null);
@@ -573,7 +575,8 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, compact, 
   }, [disclosed, updateEngagement]);
   return <>
     {disclosed && <span ref={trigger} className="c3-share-list-trigger">
-      <Btn size="compact" quiet icon="cast" cap={publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
+      {/* A folded failed start keeps its alert on the list's button, as the OBS button marks its failure. */}
+      <Btn size="compact" quiet icon={failed ? "alert" : "cast"} cap={publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
         hasPopup="dialog" expanded={open} controls={id} popoverTarget={id} />
     </span>}
     <div ref={panelRef} id={id} popover={disclosed ? "auto" : undefined}

@@ -772,11 +772,13 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   });
   const shareActions = room && can(room, "read") && <div className="c3-share-dock" data-tooltip-controls
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
-    <ChannelShareListDisclosure rowCount={orderedShareTargets.length} publishedCount={publishedCount} compact={compactShareDock} inlineLimit={phone ? 0 : 1}>
+    {/* A phone folds every row. The rail's width holds a share's icons but not a failure's message. */}
+    <ChannelShareListDisclosure rowCount={orderedShareTargets.length + failedAdds.length} publishedCount={publishedCount}
+      failed={failedAdds.length > 0} compact={compactShareDock} inlineLimit={phone || railDock && failedAdds.length > 0 ? 0 : 1}>
       {orderedShareTargets.map(target => shareControl(target, railDock))}
+      {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
     </ChannelShareListDisclosure>
     {shareControl(undefined, phone || railDock)}
-    {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
   </div>;
   const closeExternalSource = () => setExternalSource(current => current === externalSource ? null : current);
   const external = externalSource?.roomId === roomId ? channel.externalInput(roomId, externalSource.target) : undefined;
