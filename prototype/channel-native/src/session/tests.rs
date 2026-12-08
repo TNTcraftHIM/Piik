@@ -1300,6 +1300,63 @@ async fn capture_projection_session() -> (
 }
 
 #[tokio::test]
+async fn signaling_loss_releases_a_ready_pool_before_the_next_welcome() -> Result<()> {
+    use piik_channel_core::wire::{PairInfo, UdpPreparation};
+    let (mut session, mut setup, _site, mut state) = capture_projection_session().await;
+    let local = session.live.as_ref().unwrap().session;
+    let pair = Uuid::new_v4();
+    state.pairs.push(PairInfo {
+        id: pair,
+        peer_id: state.sessions.iter().find(|s| s.id != local).unwrap().id,
+        udp_preparation: Some(UdpPreparation::Available),
+        can_receive_video_layers: false,
+        rooms: vec![], incoming: vec![], outgoing: vec![],
+    });
+    session.event(Event::State { state: state.clone() }, &mut setup).await?;
+    let live = session.live.as_ref().unwrap();
+    let before = live.peers.diagnostic_connection_metrics().await?;
+    let instance = before["connections"][0]["connectionId"].as_str().unwrap();
+    let mut authority = live.room.snapshot.subscribe();
+    let (installed, ready) = oneshot::channel();
+    let pool = crate::peer::pool_retirement(&live.peers, pair, installed).await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    session.config.url = format!("ws://{}", listener.local_addr()?);
+    let (stop, stopped) = oneshot::channel();
+    let mut stopping = std::pin::pin!(async { let _ = stopped.await; });
+    let site = async move {
+        let mut socket = tokio_tungstenite::accept_async(listener.accept().await?.0).await?;
+        let join = socket.next().await.ok_or_else(|| anyhow!("missing Join"))??;
+        let request = piik_channel_core::wire::Request::parse(join.to_text()?).map_err(|(_, error)| anyhow!(error))?;
+        assert!(matches!(request.command, Command::Join { .. }));
+        let welcome = Event::Welcome {
+            connection_id: Uuid::new_v4(), version: PRODUCT_VERSION, self_profile: self_profile(&state, local),
+            credential: "fixture".into(), session_id: local, state,
+        };
+        socket.send(Message::Text(piik_channel_core::wire_images::StateImageEncoder::default().encode(&welcome)?.into())).await?;
+        authority.changed().await?;
+        assert!(authority.borrow().is_some());
+        let lose_carrier = async {
+            ready.await?;
+            socket.close(None).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        tokio::try_join!(pool, lose_carrier)?;
+        // The retry is still in its handshake. The session's driver remains live for inspection.
+        let _retry = listener.accept().await?;
+        let _ = stop.send(());
+        Ok::<_, anyhow::Error>(())
+    };
+    tokio::try_join!(site, session.drive(&mut stopping, Routing::Configured))?;
+    let live = session.live.as_ref().unwrap();
+    assert!(live.room.snapshot.borrow().is_none());
+    let after = live.peers.diagnostic_connection_metrics().await?;
+    assert_eq!(after["connections"][0]["connectionId"], instance);
+    assert!(after["connections"][0]["preparation"].is_null());
+    session.release().await
+}
+
+#[tokio::test]
 async fn dial_releases_stopped_driver_and_accepts_fresh_generation() -> Result<()> {
     let (mut session, mut socket, _remote, mut state) = capture_projection_session().await;
     let live = session.live.as_mut().unwrap();

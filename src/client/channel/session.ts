@@ -3959,7 +3959,7 @@ export class ChannelSession {
     try {
       const app = await this.connectApp(selection.controller.signal);
       if (!current()) throw new DOMException("Input cancelled", "AbortError");
-      await app.prepareExternalInput(share.id, roomId);
+      if (!app.externalInput(share.id)) await app.prepareExternalInput(share.id, roomId, selection.controller.signal);
       if (!current()) throw new DOMException("Input cancelled", "AbortError");
       share.armedTarget = target;
       this.patch({});
@@ -4075,7 +4075,7 @@ export class ChannelSession {
       const preparing = app.prepareCapture(share.id, roomId, {
         ...native, excludeAudio: audio ? native.excludeAudio : undefined, renderEndpointId: audio ? renderEndpointId : undefined,
         profile: share.profile, codecMode, encodingExecution: share.encodingExecution, gain: share.volume.muted ? 0 : share.volume.level,
-      });
+      }, signal);
       this.patch({});
       const prepared = await preparing;
       ownsPreparation = true;
