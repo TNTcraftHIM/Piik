@@ -27,7 +27,7 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ## Now
 
-### Active work
+### Engineering and delivery
 
 - [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows
   x64 App, Linux x64 Server and universal Android candidate, targeting expanded
@@ -35,51 +35,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   invitation, actual picture and voice, continued use and attachment access.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
-- [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
-  Edge attempt across browser handoff, App request admission, system consent
-  and capture-service startup using the correlated permission stages in the
-  browser diagnostic report. The reported spinner alone does not identify
-  which owner is waiting; the reporting device has not been retested.
-- [ ] **Android self-preview loses its video track.** A beta.108 report on a
-  Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
-  phone. Its local ICE/DTLS connection succeeds,
-  but two assigned flows fail immediately after a second remote offer and lose
-  one of their two tracks. Neither output admits a video access unit. Identify
-  the Native output-retirement reason and negotiated video format with the
-  completed capture diagnostics before changing capture or network policy;
-  zero sent frames does not establish no encoder output.
-- [ ] **2.x SFU remote control recovery.** Field-test the maintenance candidate
-  for [#578](https://github.com/TNTcraftHIM/Piik/issues/578), where input becomes
-  unavailable while media continues. Identify the original close trigger and
-  verify that a fresh control request remains available on the reporting setup.
-- [ ] **Linux VA encoding colour corruption (#580).** Compare the reported
-  Intel Arc low-resolution system-memory NV12 upload with packed-RGB input
-  converted to VA memory on the same device. Verify image geometry and format
-  negotiation before changing the maintenance pipeline or its 3.0 counterpart;
-  inserting a converter after the affected NV12 upload may preserve the fault.
-- [ ] **Desktop sharing recaptures room voice.** Retest the 3.0 explicit Piik
-  exclusion report after the WebView audio-process correction. The generated
-  App capture control verifies the selected audio root; full-desktop exclusion
-  on the reporting setup remains unverified. Keep the earlier version-unknown
-  desktop-share report separate.
-- [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
-  sparse Native output access units despite OBS reporting 60 fps; most received
-  Browser bytes are RTX and the local pair stays connected. Retest the field
-  case after correcting SDK padding blocking the Native output queue. Compare
-  actual WHIP input, accepted output frames and decoded delivery before declaring
-  the field report fixed. The earlier unknown-demand probe fallback is already
-  removed in later candidates.
-- [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
-  activity with proxy process state, TCP failures and host/network resources.
-  The reporter uses system proxy without TUN, and the trigger is not yet
-  confirmed. Native UDP preparation uses direct sockets and UDP observations;
-  neither a Clash UDP-association failure nor a product proxy-setting change
-  has been established. Collect a timestamped failure before choosing a remedy.
-- [ ] **Green edge in local preview.** Trace the reported beta.108 AV1 preview
-  at 1920×1082 through capture, its selected representation and WebView2
-  D3D11 playback. Only the local preview is reported affected. Generated
-  same-size controls have not reproduced the edge; compare decoded top rows
-  with their composed display before changing cropping or encoding.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
   simplest form that serves its product role. Review connection-pool leases,
   path planning, discovery, admission and password verification, forwarding, encoding, watch and file
@@ -132,17 +87,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
   [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
-- [ ] **Windows process exit.** Retest the corrected child-output reads with
-  physical capture on the reporting setup. Verify the interrupted-session
-  record and manual export. The overnight sharing failure is a separate
-  report: identify which live resource stopped.
-- [ ] **iOS synchronized playback.** Verify ManagedMediaSource admission on the
-  reported iPhone 11 and periodic stalls on iPhone 17 Pro Max. Record actual
-  format, playback mode, reads and seek events. Check element-volume
-  restrictions against audible output.
-- [ ] **App path-preparation field acceptance.** On independent networks, verify
-  preparation feedback through App-assisted viewing and Native voice relay paths.
-  Correlate the displayed result with the selected path and actual playback.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
   from measured process resources and validate the five-second active deadlines.
   Extend the completed three-request, two-direction kernel control to constrained
@@ -160,6 +104,87 @@ features and reports awaiting field reproduction remain in Now or Next.
   For the reported Linux Browser ICE failures beside working IPv6 viewers,
   compare both endpoints within the failed attempt's collection window before
   attributing the failure to a NAT mapping class or changing the probe budget.
+- [ ] **Native window typography.** Verify the shared type scale in the Windows
+  App's caption and permission windows.
+- [ ] **Browser session ownership.** Continue accepted
+  [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with remaining
+  history and operation-feedback ownership. Follow started room requests
+  through confirmation or uncertain outcome, independently of the visible
+  room and Stage-owned players.
+- [ ] **Webpage source selection and watching continuity.** Complete
+  matching-package GUI checks for popup selection, consecutive source
+  replacements and a viewer choosing another video within the same webpage.
+  Verify retirement of active media-byte grants through the actual Native
+  windows. Keep member-site field acceptance separate.
+  On the reporting website, verify that choosing another video reuses the
+  current App page and that changing its media source, confirming or cancelling
+  private preview preserves the expected viewing state.
+  If the original webpage closes when a viewer joins, correlate its stop reason
+  with the activity, selected page and first App control close on the reporting
+  Windows setup. [Original-page controls](./verification-status.md#current-evidence)
+- [ ] **Remaining ownership reductions.** Preserve platform queue retirement
+  semantics and the destination writer's validation when sharing their owners.
+  Review a full byte-tree wire change only with its concrete ownership benefit
+  and regression cost; it is not a demonstrated runtime defect.
+
+### Field reports and platform acceptance
+
+- [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
+  Edge attempt across browser handoff, App request admission, system consent
+  and capture-service startup using the correlated permission stages in the
+  browser diagnostic report. The reported spinner alone does not identify
+  which owner is waiting; the reporting device has not been retested.
+- [ ] **Android self-preview loses its video track.** A beta.108 report on a
+  Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
+  phone. Its local ICE/DTLS connection succeeds,
+  but two assigned flows fail immediately after a second remote offer and lose
+  one of their two tracks. Neither output admits a video access unit. Identify
+  the Native output-retirement reason and negotiated video format with the
+  completed capture diagnostics before changing capture or network policy;
+  zero sent frames does not establish no encoder output.
+- [ ] **2.x SFU remote control recovery.** Field-test the maintenance candidate
+  for [#578](https://github.com/TNTcraftHIM/Piik/issues/578), where input becomes
+  unavailable while media continues. Identify the original close trigger and
+  verify that a fresh control request remains available on the reporting setup.
+- [ ] **Linux VA encoding colour corruption (#580).** Compare the reported
+  Intel Arc low-resolution system-memory NV12 upload with packed-RGB input
+  converted to VA memory on the same device. Verify image geometry and format
+  negotiation before changing the maintenance pipeline or its 3.0 counterpart;
+  inserting a converter after the affected NV12 upload may preserve the fault.
+- [ ] **Desktop sharing recaptures room voice.** Retest the 3.0 explicit Piik
+  exclusion report after the WebView audio-process correction. The generated
+  App capture control verifies the selected audio root; full-desktop exclusion
+  on the reporting setup remains unverified. Keep the earlier version-unknown
+  desktop-share report separate.
+- [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
+  sparse Native output access units despite OBS reporting 60 fps; most received
+  Browser bytes are RTX and the local pair stays connected. Retest the field
+  case after correcting SDK padding blocking the Native output queue. Compare
+  actual WHIP input, accepted output frames and decoded delivery before declaring
+  the field report fixed. The earlier unknown-demand probe fallback is already
+  removed in later candidates.
+- [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
+  activity with proxy process state, TCP failures and host/network resources.
+  The reporter uses system proxy without TUN, and the trigger is not yet
+  confirmed. Native UDP preparation uses direct sockets and UDP observations;
+  neither a Clash UDP-association failure nor a product proxy-setting change
+  has been established. Collect a timestamped failure before choosing a remedy.
+- [ ] **Green edge in local preview.** Trace the reported beta.108 AV1 preview
+  at 1920×1082 through capture, its selected representation and WebView2
+  D3D11 playback. Only the local preview is reported affected. Generated
+  same-size controls have not reproduced the edge; compare decoded top rows
+  with their composed display before changing cropping or encoding.
+- [ ] **Windows process exit.** Retest the corrected child-output reads with
+  physical capture on the reporting setup. Verify the interrupted-session
+  record and manual export. The overnight sharing failure is a separate
+  report: identify which live resource stopped.
+- [ ] **iOS synchronized playback.** Verify ManagedMediaSource admission on the
+  reported iPhone 11 and periodic stalls on iPhone 17 Pro Max. Record actual
+  format, playback mode, reads and seek events. Check element-volume
+  restrictions against audible output.
+- [ ] **App path-preparation field acceptance.** On independent networks, verify
+  preparation feedback through App-assisted viewing and Native voice relay paths.
+  Correlate the displayed result with the selected path and actual playback.
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
   Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
@@ -170,8 +195,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Keep Native queue summaries separate from renderer
   timing and physical frame presentation.
-- [ ] **Native window typography.** Verify the shared type scale in the Windows
-  App's caption and permission windows.
 - [ ] **Missing chat thumbnails.** On the reporting setup, trace the message
   through stored history, media clearing and rendering. Check whether the
   failure affects older history, new messages or both.
@@ -181,12 +204,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   Define the delivery owner's outcome for a completed route search before adding
   a terminal Watch state; a missing upstream alone also covers pending attempts
   and capacity that can become available.
-- [ ] **Browser session ownership.** Continue accepted
-  [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with remaining
-  history ownership, operation feedback, capture, embed
-  and source-setting operations. Review
-  acquisition and release at the actual resource owner. Keep room-request
-  coordination and uncertain outcomes separate from Stage-owned players.
 - [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
   Dock entry after continuing, and system termination in the packaged App.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
@@ -207,19 +224,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   does when its graphics device is lost (`capture/gpu.rs`, `capture/frames.rs`),
   then state the accepted behaviour in the
   [media standard](./standards/media-quality.md).
-- [ ] **Webpage source selection and watching continuity.** Complete
-  matching-package GUI checks for document navigation, popup selection,
-  consecutive source replacements and a viewer reselecting its local video.
-  Verify retained viewing, retired media grants and window-group closure through
-  the actual Native windows. After an explicit stop, verify the waiting tile,
-  viewer dismissal and a separately started share that requires a new Watch
-  action. Keep member-site field acceptance separate.
-  On the reporting website, verify that choosing another video reuses the
-  current App page and that changing its media source, confirming or cancelling
-  private preview preserves the expected viewing state.
-  If the original webpage closes when a viewer joins, correlate its stop reason
-  with the activity, selected page and first App control close on the reporting
-  Windows setup. [Original-page controls](./verification-status.md#current-evidence)
 - [ ] **Webpage viewer readiness.** Reproduce reports of a loading viewer shown
   as already watching, including Native original-page playback, in the viewer
   surface and the participant list.
@@ -235,10 +239,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   Separately, a beta.110 shared-screen report has repeated picture recovery and about one
   second of voice delay; identify its actual endpoints and first retirement
   event. The frozen package predates the new Auto admission and idle-pool growth.
-- [ ] **Remaining ownership reductions.** Preserve platform queue retirement
-  semantics and the destination writer's validation when sharing their owners.
-  Review a full byte-tree wire change only with its concrete ownership benefit
-  and regression cost; it is not a demonstrated runtime defect.
 - [ ] **Calibrate 3.0 forwarding on independent networks.** Compare the
   [bounded probe and standby policy](./research/channel-forwarding-plan.md#route-planning-procedure)
   with on-demand routing on Browser/App combinations under matched workloads. Measure time to usable media,
@@ -319,9 +319,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   [PCM continuity correction](./research/media-fidelity.md#30-pcm-continuity)
   fixes a separate reproduced defect: verify the corrected candidate on the
   reported setup and whether intended sound remains after exclusion.
-- [ ] **Release mirror platform integration.** Verify a supported way to create
-  the platform's Release tag or trigger its immediate synchronization during
-  publication. [Mirror operations](./operations/github.md#atomgit-download-mirror) owns setup.
 - [ ] **Blue-tinted sharing (#529).** The report has no source, codec, GPU or
   HDR/SDR details. Existing SDR conversion evidence cannot identify its cause;
   obtain a sender/receiver colour-bar or solid-colour comparison before changing
@@ -335,6 +332,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   [#499](https://github.com/TNTcraftHIM/Piik/issues/499) on niri/Wayland with
   GStreamer NVENC. The Browser report records capture ending before connection
   cleanup; obtain the native capture failure to distinguish the encoder and Portal.
+
+### Upstream and publication
+
+- [ ] **Release mirror platform integration.** Verify a supported way to create
+  the platform's Release tag or trigger its immediate synchronization during
+  publication. [Mirror operations](./operations/github.md#atomgit-download-mirror) owns setup.
 - [ ] **2.x: return LiveKit to an upstream pin.** Follow
   [upstream #5016](https://github.com/livekit/livekit/pull/5016). Once upstream
   supplies the allocator input Piik needs, verify recovery and remove the
