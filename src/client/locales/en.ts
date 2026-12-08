@@ -1294,7 +1294,7 @@ export const en: Record<CopyKey, string> = {
   "floating.move": "Move window",
   "floating.moveHint": "Drag the title bar or use arrow keys to move the window.",
   "floating.resize": "Resize window",
-  "floating.resizeHint": "Drag a corner or use arrow keys to resize.",
+  "floating.resizeHint": "Drag the corner or use arrow keys to resize.",
   "interaction.overlay.show": "Show chat on screen",
   "interaction.overlay.hide": "Hide chat on screen",
   "interaction.overlay.showHint": "Show new messages over the picture, just for you.",
