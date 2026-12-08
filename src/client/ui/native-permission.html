@@ -13,7 +13,7 @@ html, body { margin: 0; height: 100%; }
 body { background: var(--paper); color: var(--ink); font: var(--type-body-size)/var(--type-body-line) var(--font); }
 button { font-family: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
-.c3-settings-dialog { position: static; width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
+.c3-settings-dialog { position: static; width: 100%; height: 100%; max-height: none; margin: 0; border: 0; border-radius: 0; box-shadow: none; }
 .c3-settings-dialog-heading { align-items: center; padding-block: 8px; user-select: none; touch-action: none; }
 .c3-settings-dialog-heading .lr-btn { flex: none; }
 .permission-brand { display: flex; align-items: center; gap: 8px; font-size: var(--type-body-size); line-height: var(--type-body-line); letter-spacing: -.03em; }
@@ -31,9 +31,9 @@ button:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
 .permission-glyph, #close svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #close svg { width: 18px; height: 18px; }
 </style>
-<dialog open class="c3-settings-dialog" aria-labelledby="permission-title" aria-describedby="permission-origin">
+<dialog open class="c3-settings-dialog" role="alertdialog" aria-modal="true" aria-labelledby="permission-title" aria-describedby="permission-origin">
   <header class="c3-settings-dialog-heading">
-    <div class="permission-brand">__PIIK_BRAND_MARK__<strong>Piik</strong></div>
+    <span class="permission-brand">__PIIK_BRAND_MARK__<strong>Piik</strong></span>
     <button id="close" class="lr-btn is-quiet is-compact" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"></svg></button>
   </header>
   <div class="c3-settings-panels permission-body">
