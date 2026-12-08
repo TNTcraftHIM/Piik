@@ -85,7 +85,8 @@ function workspaceLayout(width: number) {
     roomListFits: width >= 900,
     // The room list folds to its rail first; the companion pane closes after it.
     picturesFitWithChat: width >= ROOM_RAIL + COMPANION + PICTURE_STAGE_MIN,
-    picturesFitWithRoomList: width >= ROOM_LIST + COMPANION + PICTURE_STAGE_MIN,
+    picturesFitWithRoomList: width >= ROOM_LIST + PICTURE_STAGE_MIN,
+    picturesFitWithRoomListAndCompanion: width >= ROOM_LIST + COMPANION + PICTURE_STAGE_MIN,
   };
 }
 
@@ -428,7 +429,14 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   }, [roomId, mine.map(source => source.id).join(","), watches.map(source => source.id).join(",")]);
   const hasPictures = visibleScreens.length > 0;
   const chatHasToggle = hasPictures || minimal;
-  const roomListForced = phone || !workspace.roomListFits || (hasPictures && !workspace.picturesFitWithRoomList);
+  const defaultCompanion = !minimal && (!hasPictures || (phone ? visibleScreens.length === 1 : workspace.picturesFitWithChat)) ? "chat" : "none";
+  const baseCompanion = companionChoice ?? defaultCompanion;
+  const companionPane = phone && (mobilePane === "people" || mobilePane === "chat") ? mobilePane : baseCompanion;
+  const roomToolOpen = toolSurface.open && !isSpeakerOverlay(toolSurface.mode);
+  const companionShown = !overview && !roomToolOpen && companionPane !== "none";
+  // Beside a picture the room list counts the companion's column only while the companion takes it.
+  const roomListForced = phone || !workspace.roomListFits || (hasPictures
+    && !(companionShown ? workspace.picturesFitWithRoomListAndCompanion : workspace.picturesFitWithRoomList));
   const minimalDesktop = minimal && !phone;
   const [minimalRoomListOpen, setMinimalRoomListOpen] = useState(false);
   if (!minimalDesktop && minimalRoomListOpen) setMinimalRoomListOpen(false);
@@ -483,11 +491,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     }
   }, [roomListForced, minimalDesktop, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane]);
 
-  const defaultCompanion = !minimal && (!hasPictures || (phone ? visibleScreens.length === 1 : workspace.picturesFitWithChat)) ? "chat" : "none";
-  const baseCompanion = companionChoice ?? defaultCompanion;
-  const companionPane = phone && (mobilePane === "people" || mobilePane === "chat") ? mobilePane : baseCompanion;
-  const roomToolOpen = toolSurface.open && !isSpeakerOverlay(toolSurface.mode);
-  const companionVisible = !overview && !roomToolOpen && !(phone && roomListOpen) && companionPane !== "none";
+  const companionVisible = companionShown && !(phone && roomListOpen);
   const inlineChatOpen = companionVisible && companionPane === "chat";
   const chatAside = inlineChatOpen && chatHasToggle;
   const chatPanel = useRef<HTMLDivElement>(null);
