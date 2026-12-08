@@ -37,7 +37,7 @@
 .c3-room-activity:empty { display: none; }
 
 /* The room name and its activity share a column. The disclosure centers on the card. */
-.c3-room-navigation { --room-row-padding: 5px; --room-line: 28px; --room-disclosure-width: 16px; --room-icon-size: 24px; --room-content-gap: 8px; --room-end-inset: 6px;
+:is(.c3-room-navigation, .c3-overview-rooms) { --room-row-padding: 5px; --room-line: 28px; --room-disclosure-width: 16px; --room-icon-size: 24px; --room-content-gap: 8px; --room-end-inset: 6px;
   --room-text-start: calc(var(--room-disclosure-width) + var(--room-icon-size) + var(--room-content-gap)); }
 .c3-room-list-item > .c3-room-item { display: grid; grid-template-columns: var(--room-disclosure-width) var(--room-icon-size) minmax(0, 1fr) auto; grid-template-rows: var(--room-line) auto;
   align-items: center; padding: var(--room-row-padding) var(--room-end-inset) var(--room-row-padding) 0; }

@@ -34,7 +34,9 @@
 .c3-first-room h2 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); letter-spacing: -.025em; }
 .c3-first-room p { color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); text-wrap: pretty; }
 .c3-overview-rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 16px; }
-.c3-overview-rooms .c3-room-item { border: 1px solid var(--line); border-radius: var(--c3-surface-radius); padding: 12px; }
+.c3-overview-rooms .c3-room-faces > .lr-person { width: 28px; height: 28px; }
+.c3-overview-rooms .c3-room-activity > svg { width: 18px; height: 18px; }
+.c3-overview-rooms .c3-room-list-item > .c3-room-item { border: 1px solid var(--line); border-radius: var(--c3-surface-radius); padding: 12px; }
 .c3-site-identity .lr-leds-label { display: none; }
 .c3-section-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); min-height: 32px; padding-inline: 10px; }
 .c3-room-list-heading { flex: none; }
@@ -566,6 +568,8 @@
   padding-inline: 6px calc(var(--heading-end-inset) + var(--heading-caption, 0px));
 }
 [data-layout="living"] .c3-global-tools::before { content: ""; position: absolute; inset-inline-start: 0; inset-block: calc(50% - 10px); width: 1px; background: var(--line); }
+/* The divider separates the room's tools from the channel's; with no room tool there is nothing to separate. */
+[data-layout="living"] .c3-site-bar:not(:has(.c3-room-tools button)) .c3-global-tools::before { content: none; }
 [data-layout="living"] .c3-global-tools > .lr-top-right { flex: none; gap: 2px; margin: 0; }
 
 /* With a narrow native caption, put the complete tool groups below the title line. */
