@@ -78,6 +78,9 @@
 .c3-shell[data-companion="none"] :is(.c3-main-body, .c3-room-presence) { grid-column-end: 4; }
 .c3-shell[data-overview] .c3-main-body { grid-row: 3 / 5; }
 .c3-workspace { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.c3-room-return { margin: auto; padding: 16px; display: grid; justify-items: center; gap: 8px; text-align: center; overflow-wrap: anywhere; }
+.c3-room-return p, .c3-popout-voice { color: var(--muted); }
+.c3-popout-voice { min-width: 0; overflow-wrap: anywhere; }
 .c3-workspace[hidden] { display: none; }
 .c3-workspace > .c3-monitor, .c3-workspace :is(.c3-conversation, .c3-locked-room) { grid-column: 1; grid-row: 1; min-height: 0; }
 .c3-chat-panel { grid-column: 3; grid-row: 3 / 5; display: flex; min-width: 0; min-height: 0; background: var(--wall); }

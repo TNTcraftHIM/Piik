@@ -204,6 +204,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   };
   const closeRoomSettings = useCallback(() => setManagedRoomId(null), []);
   const previousDrawer = useRef<typeof mobilePane>("room");
+  const [returnHome, setReturnHome] = useState<HTMLDivElement | null>(null);
   const [toolSurface, setToolSurface] = useState<RoomToolSurface>({ open: false, document: null });
   const [personalSettings, setPersonalSettings] = useState<PersonalSettingsEntry | null>(null);
   const soundSettingsId = useId();
@@ -692,7 +693,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const connectionLabel = connected ? t("channel.previewPage.connected") : connection === "connecting"
     ? t("channel.previewPage.connecting") : connection === "reconnecting" ? t("channel.previewPage.reconnecting") : t("channel.previewPage.disconnected");
 
-  const chatToggle = state && !overview && !roomToolOpen && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" title="conversation.chat" size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
+  const chatToggle = state && !overview && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" disabled={roomToolOpen} title={{ text: roomToolOpen ? t("conversation.chat") + " · " + t("channel.roomTool.inWindow") : t("conversation.chat") }} size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
         textTooltip pressed={!conversationHidden} controls="c3-chat" onClick={() => toggleCompanion("chat")} />;
   const connections = can(room, "read") && <ChannelConnections key={`connections:${roomId}`} channel={channel} roomId={roomId} />;
   const standingTools = <div className="c3-standing-room-tools">
@@ -716,9 +717,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       {standingTools}
       {state && overview && (!offerLayout || rooms.length > 0) &&
         <ChannelInterfaceMenu value={layout} onChange={onLayoutChange} narrow={phone} fallbackFocus={roomListTrigger} />}
-      {state && !overview && !roomToolOpen && <>
+      {state && !overview && <>
         {!chatInBar && chatToggle}
-        <Btn id="c3-people-trigger" icon="users" title={{ text: t("channel.people.users") }} size="compact" quiet textTooltip
+        <Btn id="c3-people-trigger" icon="users" disabled={roomToolOpen} title={{ text: roomToolOpen ? t("channel.people.users") + " · " + t("channel.roomTool.inWindow") : t("channel.people.users") }} size="compact" quiet textTooltip
           pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />
       </>}
     </div></div>
@@ -781,6 +782,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>
     {bar && identity}
     <div className="c3-living-actions">
+      {roomToolOpen && <small className="c3-popout-voice">{voiceRoomName
+        ? t("channel.voiceDock.voiceJoined") + " · " + voiceRoomName
+        : t(hasVoiceIntent ? "channel.voiceDock.voiceConnecting" : "channel.voiceDock.notJoined")}</small>}
       <div ref={voiceSlot} className="c3-room-slot" />
       {shareActions}
       {chatInBar && chatToggle}
@@ -1076,6 +1080,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             onPause={channel.setScreenPaused}
             onStop={id => { void stopScreen(roomId, id); }} onPresentation={channel.screenPresentation}
             onInputPolicy={channel.inputPolicy} onInputDecide={channel.inputDecide} onInputSimultaneous={channel.inputSimultaneous} onInputShortcut={channel.inputShortcut} />
+          {roomToolOpen && room && <div ref={setReturnHome} className="c3-room-return" />}
           <div ref={mainConversationHome} className="c3-room-slot" />
         </div>
         </div>
@@ -1089,7 +1094,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       <ChannelPeople channel={channel} roomId={roomId} active={companionVisible && companionPane === "people"} onBack={() => toggleCompanion("people")} />
       <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={(phone && roomListOpen) || peopleCoverRoom || undefined}>
         <ChannelRoomTool key={JSON.stringify([state?.channel.id, self?.id])} sessionId={sessionId} title={room?.name ?? t("channel.previewPage.room")} voiceRoomName={voiceRoomName}
-          triggerHome={toolTriggerHome} surface={toolSurface} onSurfaceChange={setToolSurface}
+          returnHome={returnHome} triggerHome={toolTriggerHome} surface={toolSurface} onSurfaceChange={setToolSurface}
           caption={room ? t("channel.previewPage.roomFriends", { name: room.name }) : t("channel.previewPage.friendsInThisRoom")}
           home={{ couch: couchSlot, conversation: conversationSlot, voice: voiceSlot }}
           couch={can(room, "read") && <ChannelCouch compact={phone && visibleScreens.length >= 2} className="c3-room-company" people={state ? roomPeople(state, roomId, channel.profiles, channel) : []}
