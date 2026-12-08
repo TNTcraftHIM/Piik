@@ -38,7 +38,7 @@ import { ChannelAttachments, type DraftFile, type PreparedFile } from "./attachm
 import { sourceActionKey, type SourceTarget, WatchAddInterrupted, messageRemoved, type ChannelActions, type HostMediaTarget, type CaptureOptions, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SourceMicrophoneSettings } from "./types";
 import { loadRoomHosting, roomDatabaseName } from "./hosting";
 import { BrowserHosting, browserRoomStorage } from "./browser-hosting";
-import type { BrowserRoomSnapshot, BrowserRoomStage } from "../../../prototype/channel-browser/src/hosting-contract";
+import type { BrowserRoomSnapshot, BrowserRoomStage } from "../../../crates/browser/src/hosting-contract";
 import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, type AppPageMediaSelection, type ChannelStopShortcut, type NativeCaptureSources, type NativeConnectionMetrics, type NativeExternalInputState, type NativeRelayCapacity } from "./app-link";
 import { nativeVideoCodecSchema, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";

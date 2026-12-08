@@ -43,7 +43,7 @@ async function run(name: keyof typeof cases): Promise<void> {
   const output = resolve(values.output ?? `build/network-lab/${name}-${Date.now()}`);
   const executable = resolve(values.executable ?? (process.env.CARGO_TARGET_DIR
     ? join(process.env.CARGO_TARGET_DIR, "debug/examples/network_lab")
-    : "prototype/channel-server/target/debug/examples/network_lab"));
+    : "crates/server/target/debug/examples/network_lab"));
   await mkdir(dirname(output), { recursive: true });
   await mkdir(output); // A failed observation is retained; never reuse its output.
   const network = new LabNetwork(), processes: LabProcess[] = [];

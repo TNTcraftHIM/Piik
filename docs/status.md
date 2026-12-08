@@ -47,12 +47,12 @@ A person can have separate Browser and App endpoints. App hosting follows the
 Native process and Browser hosting follows its page: connecting an App leaves
 existing Browser rooms in their pages.
 [Data model](./research/channel-storage-and-identity.md) ·
-[App link](../prototype/channel-server/README.md#local-app-link)
+[App link](../crates/server/README.md#local-app-link)
 
 The Windows App uses the shared interface in a system WebView and offers a
 Browser entry. [Desktop runtime](./research/cross-platform-client-runtime.md#30-system-webview-client-evaluation)
-The [Server/App reference](../prototype/channel-server/README.md),
-[Native reference](../prototype/channel-native/README.md) and
+The [Server/App reference](../crates/server/README.md),
+[Native reference](../crates/native/README.md) and
 [Android runtime](../mobile/README.md) cover platform setup and use.
 
 ## Accepted Release Contract
@@ -75,7 +75,7 @@ share one room layout and activity lifecycle. Full is the default.
 ## Deployment
 
 3.0 remains an internal candidate. The
-[Server/App reference](../prototype/channel-server/README.md) owns Rust runtime
+[Server/App reference](../crates/server/README.md) owns Rust runtime
 setup and [deployment](./deployment.md) owns packaging and rollout.
 
 Published Demo/private services, website delivery and mirrors remain on the

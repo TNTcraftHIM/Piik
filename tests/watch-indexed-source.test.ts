@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
-import initializeCore from "../prototype/channel-browser/pkg/piik_channel_browser";
+import initializeCore from "../crates/browser/pkg/piik_browser";
 import { mediaFragmentBytes } from "../src/shared/media-resource";
 import { BoxParser, createFile, DataStream, MP4BoxBuffer, type Box, type ISOFile } from "mp4box";
 import { beforeAll, expect, test, vi } from "vitest";
 import { inspectIndexedTrack, indexedMediaSelection, type IndexedMetadataRead } from "../src/client/channel/watch-indexed-source";
 import { nativePageIndexedTrackRecipeSchema } from "../src/client/native/wire";
 
-beforeAll(async()=>{await initializeCore({module_or_path:readFileSync("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm")});});
+beforeAll(async()=>{await initializeCore({module_or_path:readFileSync("crates/browser/pkg/piik_browser_bg.wasm")});});
 
 // Six seconds of owned synthetic picture/sine, encoded AV1 or copied AAC into fMP4.
 // Fixtures contain no website bytes. GPAC writes structural variants without a second parser.

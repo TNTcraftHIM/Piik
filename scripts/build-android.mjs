@@ -6,7 +6,7 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeAndroidLicenseNotices } from './package-licenses.mjs';
 import { copyChannelWeb } from './channel-web-artifact.mjs';
-import { buildChannelWeb } from './build-channel-web.mjs';
+import { buildWeb } from './build-web.mjs';
 import { writeAndroidAppIcon } from './app-icons.mjs';
 import { CLOUDFLARED_VERSION, CLOUDFLARED_SOURCE_SHA256, ANDROID_APP_PACKAGE_TARGET, androidVersionCode } from './app-package-targets.mjs';
 import { buildVersion } from './release-version.mjs';
@@ -153,7 +153,7 @@ for (const { abi, goarch, rust, machine } of targets) {
 }
 if (!tunnelOnly) {
   const variant = release ? 'release' : 'debug';
-  const rustLibrary = 'libpiik_channel_android.so';
+  const rustLibrary = 'libpiik_android.so';
   const versionCode = androidVersionCode(version);
   const versionName = version === 'development' ? `${version}-${revision.slice(0, 7)}` : version;
   const launcher = readdirSync(join(gradleHome, 'lib')).find(name => /^gradle-launcher-.*\.jar$/.test(name));
@@ -176,10 +176,11 @@ if (!tunnelOnly) {
       [`CC_${key}`]: clang, [`CXX_${key}`]: join(tools, `clang++${exe}`),
       [`AR_${key}`]: join(tools, `llvm-ar${exe}`),
       [`CFLAGS_${key}`]: `--target=${rust}29`, [`CXXFLAGS_${key}`]: `--target=${rust}29` };
-    run('cargo', ['+1.91.0', 'build', '--locked', '--manifest-path', join(root, 'prototype', 'channel-android', 'Cargo.toml'),
+    run('cargo', ['+1.91.0', 'build', '--locked', '--manifest-path', join(root, 'crates', 'android', 'Cargo.toml'),
       '--target', rust, '--lib', ...(release ? ['--release'] : [])], { env });
     run(join(tools, `llvm-strip${exe}`),
       ['--strip-unneeded', '-o', output, join(cargoTarget, rust, variant, rustLibrary)]);
+    rmSync(join(dirname(output), 'libpiik_channel_android.so'), { force: true });
     rmSync(join(dirname(output), 'libpiik_frame_dropper.so'), { force: true });
     const elf = execFileSync(join(tools, `llvm-readelf${exe}`), ['-h', '-l', '-d', output], { encoding: 'utf8', windowsHide: true });
     if (!elf.includes(machine) || !/Type:\s+DYN/.test(elf) || !hasAndroidLoadAlignment(elf))
@@ -189,7 +190,7 @@ if (!tunnelOnly) {
         throw new Error(`Unexpected Rust JNI Android dependency: ${library}`);
     console.log(`Android Rust runtime: ${abi} (16KB)`);
   }
-  const frontend = reusedFrontend ?? buildChannelWeb(root, { version, revision, cargoTarget });
+  const frontend = reusedFrontend ?? buildWeb(root, { version, revision, cargoTarget });
   rmSync(webAssets, { recursive: true, force: true });
   mkdirSync(webAssets, { recursive: true });
   const frontendArchive = join(webAssets, 'frontend.zip');

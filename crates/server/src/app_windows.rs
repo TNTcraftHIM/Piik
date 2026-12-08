@@ -1,0 +1,1823 @@
+//! Windows owns presentation; the existing HTTP App owns all room and capture work.
+mod activity;
+mod console;
+mod caption;
+mod reveal;
+mod watch_mount;
+mod download;
+mod page;
+mod permission;
+mod popup;
+mod tray;
+mod window_loop;
+mod audio;
+
+pub use console::attach as attach_console;
+
+use crate::app::{self, Config};
+use anyhow::{Context, Result};
+use permission::{permissions, PendingPermissions, Prompt};
+use serde::{Deserialize, Serialize};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{atomic::{AtomicBool, Ordering}, Arc},
+    thread,
+    time::Instant,
+};
+use tao::{
+    dpi::{LogicalPosition, LogicalSize, PhysicalSize},
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
+    platform::{
+        run_return::EventLoopExtRunReturn,
+        windows::{IconExtWindows, WindowBuilderExtWindows},
+    },
+    window::{Fullscreen, Icon, Window, WindowBuilder, WindowId},
+};
+use tokio::sync::oneshot;
+use webview2_com::{
+    Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    },
+    ContainsFullScreenElementChangedEventHandler, ProcessFailedEventHandler, WindowCloseRequestedEventHandler,
+};
+use wry::{
+    NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
+    WebViewExtWindows,
+};
+
+const CONTROLS: &str = include_str!("../../../src/client/ui/window-controls.json");
+const CAPTION_TOUCH: &str = include_str!("../../../src/client/ui/caption-touch.js");
+const CAPTION: &str = include_str!("../../../src/client/ui/native-window-caption.html");
+const MODAL_BACKDROP: &str = include_str!("../../../src/client/ui/modal-backdrop.css");
+const TYPOGRAPHY: &str = include_str!("../../../src/client/ui/typography.css");
+const PALETTE: &str = include_str!("../../../src/client/ui/palette.css");
+const CAPABILITY: &str =
+    "Object.defineProperty(window, 'piikNativeWindow', { value: 'integrated' });";
+const SYSTEM_PRESENTATION: &str =
+    "Object.defineProperty(window, 'piikNativeWindow', { value: 'system' });\
+     (() => {\
+       window.addEventListener('message', event => {\
+         if (event.source !== window.opener || event.data?.type !== 'piik-native-window-presentation') return;\
+         const message = event.data.message;\
+         if (message?.kind === 'panel' || message?.kind === 'appearance') window.ipc.postMessage(JSON.stringify(message));\
+       });\
+       const ready = () => window.opener?.postMessage('piik-native-window-ready', '*');\
+       if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', ready, { once: true });\
+       else ready();\
+     })();";
+
+thread_local! {
+    static APP_ICON: RefCell<Option<Icon>> = const { RefCell::new(None) };
+}
+
+/// The standalone application's display name, on every window, dialog and the tray.
+const APP_NAME: &str = "Piik App";
+
+pub(super) fn window_builder() -> Result<WindowBuilder> {
+    APP_ICON.with(|cached| {
+        let mut cached = cached.borrow_mut();
+        if cached.is_none() {
+            *cached = Some(Icon::from_resource(1, None)?);
+        }
+        let icon = cached.as_ref().expect("App icon loaded").clone();
+        Ok(WindowBuilder::new()
+            .with_title(APP_NAME)
+            .with_window_icon(Some(icon.clone()))
+            .with_taskbar_icon(Some(icon)))
+    })
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn MessageBoxW(owner: isize, text: *const u16, caption: *const u16, flags: u32) -> i32;
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Language {
+    En,
+    Zh,
+    #[serde(rename = "zh-Hant")]
+    ZhHant,
+    Ja,
+    Ko,
+}
+impl Language {
+    fn code(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Zh => "zh",
+            Self::ZhHant => "zh-Hant",
+            Self::Ja => "ja",
+            Self::Ko => "ko",
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Theme {
+    Light,
+    Dark,
+}
+impl Theme {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ModalMaterial {
+    Surface,
+    Image,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum ContentMessage {
+    Appearance {
+        theme: Theme,
+        language: Language,
+        material: Option<ModalMaterial>,
+    },
+    Header {
+        slot: Option<[f64; 2]>,
+    },
+    /// A press on the page's top bar outside its controls.
+    Drag,
+    /// The second press of a double click there.
+    Maximize,
+    SystemMenu,
+    Present,
+    Sharing { active: bool },
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum CaptionMotion {
+    CaptionMove { dx: i32, dy: i32 },
+}
+
+#[derive(Clone)]
+enum WindowAction {
+    Motion(CaptionMotion),
+    SystemMenu,
+    Minimize,
+    Maximize,
+    Close,
+    /// Start the system's own move of the window from the pointer's position.
+    Drag,
+}
+
+/// WebView2 recomputes a page's CSS drag regions on this thread, in the embedding process, after
+/// each layout change and answers each pointer move over one from here. Measured in this App:
+/// the window thread answered up to 200 ms late on maximize and 500 ms late while the pointer
+/// moved along the top bar, and never late without regions. The host moves its windows itself
+/// ([`WindowAction::Drag`]), so no page's style can hold this thread. Wry turns the support on.
+fn disable_drag_regions(view: &WebView) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings9;
+    use windows_core::Interface;
+    unsafe {
+        if let Ok(settings) = view.webview().Settings().and_then(|settings| settings.cast::<ICoreWebView2Settings9>()) {
+            let _ = settings.SetIsNonClientRegionSupportEnabled(false);
+        }
+    }
+}
+
+fn process_ended_view(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> bool {
+    matches!(
+        kind,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+            | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+    )
+}
+
+fn on_process_exit(view: &WebView, role: &'static str, ended: impl Fn() + 'static) -> Result<()> {
+    unsafe {
+        view.webview().add_ProcessFailed(
+            &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                    args.ProcessFailedKind(&mut kind)?;
+                    if process_ended_view(kind) {
+                        let failure = if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                            "browser_process_exited"
+                        } else {
+                            "render_process_exited"
+                        };
+                        piik_native::diagnostics::webview_process_exited(role, failure);
+                        ended();
+                    }
+                }
+                Ok(())
+            })),
+            &mut Default::default(),
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn whole_webview_process_exits_retire_the_view() {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    assert!(process_ended_view(COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED));
+    assert!(process_ended_view(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED));
+    for kind in [
+        COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
+    ] {
+        assert!(!process_ended_view(kind));
+    }
+}
+
+#[derive(Clone)]
+enum ServiceEvent {
+    #[cfg(test)]
+    TestBrowserExited,
+    AskQuit(QuitIntent),
+    QuitImpact(app::QuitImpact, app::QuitPreference),
+    PageSharing(bool, String, u64),
+    WindowLoopProbe(Instant, Arc<AtomicBool>),
+    ResetWebsitePermissions(
+        std::sync::Arc<
+            std::sync::Mutex<Option<(String, oneshot::Sender<std::result::Result<(), String>>)>>,
+        >,
+    ),
+    PageCommand(std::sync::Arc<std::sync::Mutex<Option<crate::app::page::Command>>>),
+    PageMessage(uuid::Uuid, String),
+    PageNavigate(uuid::Uuid),
+    PageProcessExited(uuid::Uuid),
+    PagePopup(uuid::Uuid),
+    Ready {
+        entry: String,
+        launcher: url::Url,
+    },
+    Navigate(Arc<std::sync::Mutex<Option<(String, bool, app::NavigationReply)>>>),
+    OverlayAvailable(String, u64),
+    VoiceOverlay(popup::Overlay, String, u64),
+    Activity(WindowId),
+    ContentChanged(WindowId, Option<String>),
+    Mount(watch_mount::Request, String, u64),
+    Finished,
+    PopupClosed(WindowId),
+    PopupLoaded(WindowId),
+    PopupPresentation(WindowId, popup::Message),
+    PopupAppearance(WindowId, Theme, Language, Option<ModalMaterial>),
+    Reveal(reveal::Request, String, u64),
+    Download(WindowId, String, download::Status),
+    Permission,
+    PermissionReady(WindowId),
+    PermissionDecision(WindowId, permission::Decision, bool),
+    Fullscreen(bool),
+    Caption(WindowId, WindowAction),
+    CaptionReady(WindowId),
+    Tray(tray::Event),
+    ShareWatchPage(WindowId),
+    OpenBookmarks { window: WindowId, address: bool },
+    PopupTitle(WindowId, String),
+    Content(ContentMessage),
+}
+
+#[derive(Clone, Copy, Deserialize)]
+struct WindowControls {
+    width: f64,
+    height: f64,
+}
+impl WindowControls {
+    fn size(&self) -> LogicalSize<f64> {
+        LogicalSize::new(self.width, self.height)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuitIntent { CloseWindow, Exit }
+
+#[derive(Default, PartialEq, Eq)]
+enum QuitRequest {
+    #[default]
+    Idle,
+    Pending(QuitIntent),
+    Checking(QuitIntent),
+}
+
+impl QuitRequest {
+    fn request(&mut self, showing_quit: bool, intent: QuitIntent) {
+        if !showing_quit && *self == Self::Idle {
+            *self = Self::Pending(intent);
+        }
+    }
+
+    fn begin_check(&mut self, showing_prompt: bool) -> Option<QuitIntent> {
+        let Self::Pending(intent) = *self else { return None };
+        if showing_prompt { return None; }
+        *self = Self::Checking(intent);
+        Some(intent)
+    }
+
+    fn accept_impact(&mut self, showing_prompt: bool) -> bool {
+        let Self::Checking(intent) = *self else { return false };
+        if showing_prompt {
+            // The active prompt can outlive this activity snapshot.
+            *self = Self::Pending(intent);
+            return false;
+        }
+        *self = Self::Idle;
+        true
+    }
+}
+
+#[test]
+fn quit_waits_for_current_prompt_and_rechecks_if_another_prompt_opens() {
+    let mut quit = QuitRequest::default();
+    quit.request(false, QuitIntent::Exit);
+    quit.request(false, QuitIntent::Exit);
+    assert_eq!(quit.begin_check(true), None);
+    assert_eq!(quit.begin_check(false), Some(QuitIntent::Exit));
+    quit.request(false, QuitIntent::Exit);
+    assert_eq!(quit.begin_check(false), None);
+    assert!(!quit.accept_impact(true));
+    assert_eq!(quit.begin_check(true), None);
+    assert_eq!(quit.begin_check(false), Some(QuitIntent::Exit));
+    assert!(quit.accept_impact(false));
+    assert_eq!(quit.begin_check(false), None);
+}
+
+#[test]
+fn reopening_quit_confirmation_does_not_queue_another_check() {
+    let mut quit = QuitRequest::default();
+    quit.request(true, QuitIntent::Exit);
+    assert_eq!(quit.begin_check(false), None);
+}
+
+struct Core {
+    quit: app::QuitCheck,
+    stop: Option<oneshot::Sender<()>>,
+    worker: Option<thread::JoinHandle<std::thread::Result<Result<()>>>>,
+}
+
+#[cfg(test)]
+#[test]
+fn worker_finishes_after_headless_close() -> Result<()> {
+    use tao::platform::windows::EventLoopBuilderExtWindows;
+    let directory = tempfile::tempdir()?;
+    let config = Config {
+        data_root: directory.path().into(),
+        assets: directory.path().into(),
+        open_browser: false,
+        terminal_notice: None,
+        page_player: None,
+        website_permission_reset: None,
+        window_navigation: None,
+        cloudflared: Default::default(),
+        ice_servers: vec![],
+    };
+    let mut events = EventLoopBuilder::with_user_event().with_any_thread(true).build();
+    let mut core = Core::start(config, Some(0), events.create_proxy(), false)?;
+    let mut ready = false;
+    let mut finished = false;
+    events.run_return(|event, _, flow| {
+        *flow = ControlFlow::Wait;
+        match event {
+            Event::UserEvent(ServiceEvent::Ready { .. }) => {
+                ready = true;
+                core.stop();
+            }
+            Event::UserEvent(ServiceEvent::Finished) => {
+                finished = true;
+                *flow = ControlFlow::Exit;
+            }
+            _ => {}
+        }
+    });
+    core.finish(Ok(()), &mut "window_error")?;
+    assert!(ready && finished);
+    Ok(())
+}
+#[cfg(test)]
+#[test]
+fn window_failure_keeps_checkpoint_after_service_exits_cleanly() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let current = directory.path().join("diagnostics/current-session.json");
+    let result = with_session(directory.path(), |failure| {
+        let running = std::fs::read(&current)?;
+        assert!(with_session(directory.path(), |_| panic!("duplicate profile admitted")).is_err());
+        assert_eq!(std::fs::read(&current)?, running);
+        let core = Core {
+            quit: Default::default(),
+            stop: None,
+            worker: Some(thread::spawn(|| Ok(Ok(())))),
+        };
+        core.finish(Err(anyhow::anyhow!("test window error")), failure)
+    });
+    assert!(result.is_err());
+    let record = std::fs::read(current)?;
+    let record: serde_json::Value = serde_json::from_slice(&record)?;
+    assert_eq!(record["outcome"], "window_error");
+    assert!(record["events"].as_array().unwrap().iter().any(|event| {
+        event["detail"]["message"] == "App window runtime ended: test window error"
+    }));
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn service_panic_survives_clean_restart_in_export() -> Result<()> {
+    for (panic_worker, expected) in [
+        ((|| panic!("literal cause")) as fn(), "App service thread panicked: literal cause"),
+        (|| std::panic::panic_any(String::from("owned cause")), "App service thread panicked: owned cause"),
+        (|| std::panic::panic_any(715u32), "App service thread panicked"),
+    ] {
+        let directory = tempfile::tempdir()?;
+        let error = with_session(directory.path(), |failure| {
+            let core = Core {
+                quit: Default::default(), stop: None,
+                worker: Some(thread::spawn(move || catch_unwind(|| { panic_worker(); Ok(()) }))),
+            };
+            core.finish(Ok(()), failure)
+        }).unwrap_err();
+        assert_eq!(error.to_string(), expected);
+        with_session(directory.path(), |_| {
+            let record = std::fs::read(directory.path().join("diagnostics/previous-session.json"))?;
+            let mut output = Vec::new();
+            piik_native::diagnostics::snapshot().with_previous_session(Some(record))
+                .write_archive(&mut output, "test", "test", "fixture", Default::default())?;
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(output))?;
+            let previous: serde_json::Value = serde_json::from_reader(zip.by_name("previous-session.json")?)?;
+            assert_eq!(previous["outcome"], "service_panic");
+            assert!(previous["events"].as_array().unwrap().iter().any(|event|
+                event["detail"]["message"] == format!("App window runtime ended: {expected}")));
+            Ok(())
+        })?;
+        let previous: serde_json::Value = serde_json::from_slice(&std::fs::read(
+            directory.path().join("diagnostics/previous-session.json"))?)?;
+        assert_eq!(previous["outcome"], "service_panic");
+    }
+    Ok(())
+}
+
+impl Core {
+    fn start(
+        config: Config,
+        port: Option<u16>,
+        events: EventLoopProxy<ServiceEvent>,
+        has_window: bool,
+    ) -> Result<Self> {
+        let (stop, stopped) = oneshot::channel();
+        let quit = app::QuitCheck::default();
+        let worker_quit = quit.clone();
+        let worker = thread::Builder::new().name("piik-app".into()).spawn(move || {
+            let completed = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+                let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+                runtime.block_on(async {
+                    let signal = piik_native::shutdown_signal()?;
+                    let listener = app::listen(port).await?;
+                    let launcher = url::Url::parse(&format!("http://{}/client", listener.local_addr()?))?;
+                    let (ready, entry) = oneshot::channel();
+                    let service = app::serve_owned(listener, config, async {
+                        tokio::select! { _ = stopped => {}, _ = signal => {} }
+                    }, Some(ready), has_window.then_some(worker_quit));
+                    let service = async {
+                        tokio::pin!(service);
+                        tokio::select! {
+                            result = &mut service => result,
+                            entry = entry => {
+                                if let Ok(entry) = entry { let _ = events.send_event(ServiceEvent::Ready { entry, launcher }); }
+                                service.await
+                            },
+                        }
+                    };
+                    if has_window {
+                        tokio::pin!(service);
+                        tokio::select! {
+                            result = &mut service => result,
+                            () = window_loop::sample(&events) => service.await,
+                        }
+                    } else {
+                        service.await
+                    }
+                })
+            }));
+            let _ = events.send_event(ServiceEvent::Finished);
+            completed
+        })?;
+        Ok(Self {
+            stop: Some(stop),
+            worker: Some(worker),
+            quit,
+        })
+    }
+    fn stop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+    fn finish(mut self, window: Result<()>, failure: &mut &'static str) -> Result<()> {
+        self.stop();
+        let service = self.worker.take().expect("App worker").join().and_then(|result| result);
+        if window.is_ok() {
+            match &service {
+                Err(_) => *failure = "service_panic",
+                Ok(Err(_)) => *failure = "service_error",
+                _ => (),
+            }
+        }
+        window.and_then(|()| service.map_err(|payload| {
+            let cause = payload.downcast_ref::<String>().map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied());
+            match cause {
+                Some(text) => anyhow::anyhow!("App service thread panicked: {text}"),
+                None => anyhow::anyhow!("App service thread panicked"),
+            }
+        })?)
+    }
+}
+impl Drop for Core {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+// The App service selects the workspace origin. Page links cannot select another one.
+#[derive(Clone, Default)]
+struct WorkspaceOrigins {
+    launcher: Option<url::Origin>,
+    site: Option<url::Origin>,
+    opening: Option<(url::Origin, bool)>,
+    local_room: Option<url::Origin>,
+}
+impl WorkspaceOrigins {
+    // The launcher adds presentation and App affinity for a fresh document. Only
+    // a room destination in the current verified workspace can keep that document.
+    fn room_navigation(&self, current: &str, target: &str) -> Option<url::Url> {
+        let mut current = url::Url::parse(current).ok()?;
+        let target = url::Url::parse(target).ok()?;
+        let route_query = |key: &str| !matches!(key, "piik-client-port" | "piik-preferences");
+        if self.opening.is_some()
+            || self.site.as_ref() != Some(&current.origin())
+            || current.origin() != target.origin()
+            || current.path() != target.path()
+            || !current.query_pairs().filter(|(key, _)| route_query(key))
+                .eq(target.query_pairs().filter(|(key, _)| route_query(key)))
+        {
+            return None;
+        }
+        let mut fragment = url::form_urlencoded::Serializer::new(String::new());
+        let mut room = false;
+        for (key, value) in url::form_urlencoded::parse(target.fragment()?.as_bytes()) {
+            match key.as_ref() {
+                "room" if !value.is_empty() => {
+                    room = true;
+                    fragment.append_pair(&key, &value);
+                }
+                "invite" => { fragment.append_pair(&key, &value); }
+                "piik-client" | "piik-lang" | "piik-theme" | "piik-layout" => {}
+                _ => return None,
+            }
+        }
+        if !room {
+            return None;
+        }
+        current.set_fragment(Some(&fragment.finish()));
+        Some(current)
+    }
+
+    fn commit_opening(&mut self, loaded: Option<&url::Origin>) -> bool {
+        let Some((origin, local)) = self.opening.as_ref() else { return false };
+        if loaded != Some(origin) { return false; }
+        self.local_room = local.then(|| origin.clone());
+        self.site = Some(origin.clone());
+        self.opening = None;
+        true
+    }
+
+    fn overlay_document(&self, address: &str) -> bool {
+        url::Url::parse(address).is_ok_and(|url| {
+            let origin = Some(url.origin());
+            (origin == self.local_room || origin == self.launcher) && matches!(url.path(), "/" | "/index.html")
+        })
+    }
+    fn handles(&self, address: &str, open_external: bool) -> bool {
+        if address == "about:blank" {
+            return true;
+        }
+        let Ok(url) = url::Url::parse(address) else { return false };
+        let origin = url.origin();
+        if matches!(url.scheme(), "http" | "https" | "blob")
+            && (self.launcher.as_ref() == Some(&origin) || self.site.as_ref() == Some(&origin) || self.opening.as_ref().is_some_and(|(pending, _)| pending == &origin))
+        {
+            return true;
+        }
+        if open_external && matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none() {
+            if let Err(error) = webbrowser::open(url.as_str()) {
+                eprintln!("Open link in browser: {error}");
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_room_navigation_ignores_launch_metadata_but_preserves_routing() {
+    let current = "https://site.example/view?layout=screen&label=two+words#room=one";
+    let mut origins = WorkspaceOrigins {
+        site: Some(url::Url::parse(current).unwrap().origin()),
+        ..WorkspaceOrigins::default()
+    };
+    let target = "https://site.example/view?layout=screen&label=two%20words&piik-client-port=19883&piik-preferences=theme#room=two&invite=key&piik-client=1&piik-theme=dark&piik-layout=minimal";
+    assert_eq!(
+        origins.room_navigation(current, target).unwrap().as_str(),
+        "https://site.example/view?layout=screen&label=two+words#room=two&invite=key"
+    );
+    for target in [
+        target.replace("site.example", "elsewhere.example"),
+        target.replace("/view?", "/other?"),
+        target.replace("layout=screen", "layout=room"),
+        target.replace("#room=two", "&layout=room#room=two"),
+        target.replace("room=two", "owner=key"),
+        target.replace("piik-theme=dark", "owner=key"),
+    ] {
+        assert!(origins.room_navigation(current, &target).is_none());
+    }
+    origins.opening = origins.site.take().map(|origin| (origin, false));
+    assert!(origins.room_navigation(current, target).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn pending_site_keeps_current_local_overlay_until_commit() {
+    let local = url::Url::parse("http://localhost:9800/").unwrap();
+    let next = url::Url::parse("http://localhost:9801/").unwrap();
+    let mut origins = WorkspaceOrigins {
+        site: Some(local.origin()),
+        local_room: Some(local.origin()),
+        opening: Some((next.origin(), false)),
+        ..WorkspaceOrigins::default()
+    };
+    assert!(!origins.commit_opening(Some(&local.origin())));
+    assert!(origins.overlay_document(local.as_str()));
+    assert!(origins.commit_opening(Some(&next.origin())));
+    assert!(!origins.overlay_document(local.as_str()));
+}
+
+fn workspace_navigation(view: &WebView, origins: Rc<RefCell<WorkspaceOrigins>>) -> Result<()> {
+    unsafe {
+        view.webview().add_NavigationStarting(
+            &webview2_com::NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut uri = windows_core::PWSTR::null();
+                args.Uri(&mut uri)?;
+                let mut redirected = Default::default();
+                args.IsRedirected(&mut redirected)?;
+                let mut user_initiated = Default::default();
+                args.IsUserInitiated(&mut user_initiated)?;
+                let allowed = origins.borrow().handles(
+                    &webview2_com::take_pwstr(uri), user_initiated.as_bool() && !redirected.as_bool(),
+                );
+                args.SetCancel(!allowed)
+            })),
+            &mut Default::default(),
+        )?;
+    }
+    Ok(())
+}
+
+struct PopupWindow {
+    overlay_document: Option<u64>,
+    overlay_token: uuid::Uuid,
+    overlay_mode: std::cell::Cell<popup::Mode>,
+    panel_geometry: std::cell::Cell<Option<(LogicalSize<f64>, bool)>>,
+    caption: caption::Caption,
+    content: WebView,
+    window: Rc<Window>,
+}
+impl PopupWindow {
+    fn new(
+        window: Rc<Window>,
+        overlay_document: Option<u64>,
+        focused: bool,
+        environment: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment,
+        events: EventLoopProxy<ServiceEvent>,
+        pending: PendingPermissions,
+        origins: Rc<RefCell<WorkspaceOrigins>>,
+        controls: &WindowControls,
+    ) -> Result<Self> {
+        let id = window.id();
+        let presentation = events.clone();
+        let title_events = events.clone();
+        let load_events = events.clone();
+        let document = Rc::new(std::cell::Cell::new(0u64));
+        let loading_document = document.clone();
+        let token = uuid::Uuid::new_v4();
+        let mut builder = WebViewBuilder::new().with_focused(focused);
+        if overlay_document.is_some() {
+            builder = builder.with_initialization_script_for_main_only(popup::overlay_script(token), true);
+        }
+        let webview = builder.with_environment(environment)
+            .with_new_window_req_handler({
+                let origins = origins.clone();
+                move |url, _| {
+                    origins.borrow().handles(&url, true);
+                    NewWindowResponse::Deny
+                }
+            })
+            .with_initialization_script(SYSTEM_PRESENTATION)
+            .with_initialization_script_for_main_only("window.piikNativeActive = false;", true)
+            .with_initialization_script(download::SCRIPT)
+            .with_document_title_changed_handler(move |title| { let _ = title_events.send_event(ServiceEvent::PopupTitle(id, title)); })
+            .with_on_page_load_handler(move |event, url| {
+                if matches!(event, PageLoadEvent::Started) {
+                    loading_document.set(loading_document.get().wrapping_add(1));
+                    let _ = load_events.send_event(ServiceEvent::ContentChanged(id, Some(url)));
+                } else {
+                    let _ = load_events.send_event(ServiceEvent::PopupLoaded(id));
+                }
+            })
+            .with_ipc_handler(move |request| {
+                if let Ok(message) = serde_json::from_str::<popup::Message>(request.body()) {
+                    let _ = presentation.send_event(ServiceEvent::PopupPresentation(id, message));
+                } else if let Ok(ContentMessage::Appearance { theme, language, material }) = serde_json::from_str(request.body()) {
+                    let _ = presentation.send_event(ServiceEvent::PopupAppearance(id, theme, language, material));
+                }
+            })
+            .build_as_child(window.as_ref())?;
+        let failures = events.clone();
+        on_process_exit(&webview, "popup", move || {
+            let _ = failures.send_event(ServiceEvent::PopupClosed(id));
+        })?;
+        disable_drag_regions(&webview);
+        let download_events = events.clone();
+        workspace_navigation(&webview, origins)?;
+        download::install(&webview, Some(Rc::new(move |url, status| {
+            let _ = download_events.send_event(ServiceEvent::Download(id, url, status));
+        })), None)?;
+        activity::install(&window, events.clone(), false)?;
+        let caption = caption::Caption::new(&window, &webview, events.clone(), controls, true)?;
+        caption.title(APP_NAME);
+        caption.layout(&window, &webview, controls);
+        permissions(&webview, id, document, pending, events.clone())?;
+        let closed = events.clone();
+        // The WebView closes its container; this adapter retires the top-level window.
+        unsafe {
+            webview.webview().add_WindowCloseRequested(
+                &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                    let _ = closed.send_event(ServiceEvent::PopupClosed(id));
+                    Ok(())
+                })), &mut Default::default(),
+            )?;
+        }
+        Ok(Self {
+            overlay_document, overlay_token: token,
+            overlay_mode: std::cell::Cell::new(popup::Mode::Panel), panel_geometry: Default::default(), caption, content: webview, window,
+        })
+    }
+
+    fn set_overlay_mode(&self, mode: popup::Mode, controls: &WindowControls, opener: &MainWindow) {
+        let pinned = matches!(mode, popup::Mode::Pinned | popup::Mode::PanelPinned);
+        if self.window.set_ignore_cursor_events(pinned).is_err() {
+            return;
+        }
+        let previous = self.overlay_mode.replace(mode);
+        self.window.set_focusable(!pinned);
+        if matches!(mode, popup::Mode::Panel | popup::Mode::PanelPinned) {
+            if let Some((size, maximized)) = self.panel_geometry.take() {
+                self.window.set_maximized(false);
+                self.window.set_inner_size(size);
+                self.window.set_maximized(maximized);
+            }
+        } else if self.panel_geometry.get().is_none() {
+            let maximized = self.window.is_maximized();
+            if maximized {
+                self.window.set_maximized(false);
+            }
+            let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+            self.panel_geometry.set(Some((size, maximized)));
+            self.window.set_inner_size(caption::window_size(LogicalSize::new(304., 216.), controls));
+        }
+        self.window.set_always_on_top(true);
+        if pinned {
+            use tao::platform::windows::WindowExtWindows;
+            use windows::Win32::{
+                Foundation::{COLORREF, HWND},
+                UI::WindowsAndMessaging::{SetLayeredWindowAttributes, LWA_ALPHA},
+            };
+            const PINNED_OVERLAY_ALPHA: u8 = 204; // 80% opacity on the desktop.
+            // Tao applies WS_EX_LAYERED for click-through and removes it on unlock.
+            // SAFETY: this popup owns the live HWND on the UI thread.
+            let hwnd = HWND(self.window.hwnd() as _);
+            let _ = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), PINNED_OVERLAY_ALPHA, LWA_ALPHA) };
+        }
+        if matches!(mode, popup::Mode::Editing) || matches!((previous, mode), (popup::Mode::PanelPinned, popup::Mode::Panel)) {
+            self.window.set_focus();
+            let _ = self.content.focus();
+        } else if pinned && activity::foreground(&self.window) {
+            opener.window.set_focus();
+            let _ = opener.content.focus();
+        }
+    }
+
+    fn follow_main_appearance(&self, launcher: Option<&url::Url>, theme: &Theme, language: Language) {
+        let Some(page) = self.content.url().ok().and_then(|url| url::Url::parse(&url).ok()) else {
+            return;
+        };
+        if launcher.is_some_and(|url| url.origin() == page.origin())
+            && page.path() == "/client"
+            && page.query_pairs().any(|(key, _)| key == "bookmarks")
+        {
+            let origin = serde_json::json!(page.origin().ascii_serialization());
+            let appearance = serde_json::json!({ "theme": theme.code(), "language": language.code() });
+            let _ = self.content.evaluate_script(&format!(
+                "if(location.origin==={origin}&&location.pathname==='/client'&&new URLSearchParams(location.search).has('bookmarks'))window.dispatchEvent(new CustomEvent('piik-window-appearance',{{detail:{appearance}}}));"
+            ));
+        }
+    }
+}
+type Popups = Rc<RefCell<Vec<PopupWindow>>>;
+
+fn install_site_trust(view: &WebView, trust: crate::app_tls::Trust) -> Result<()> {
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
+    use windows_core::Interface;
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_14, COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW,
+            COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL,
+            COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID,
+        },
+        ServerCertificateErrorDetectedEventHandler,
+    };
+    // SAFETY: the live WebView is owned by this UI thread for the handler's lifetime.
+    unsafe {
+        view.webview().cast::<ICoreWebView2_14>()?.add_ServerCertificateErrorDetected(
+            &ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()); };
+                let mut uri = windows_core::PWSTR::null();
+                args.RequestUri(&mut uri)?;
+                let Ok(url) = url::Url::parse(&webview2_com::take_pwstr(uri)) else { return Ok(()); };
+                let Some(host) = crate::app_tls::tls_host(&url) else { return Ok(()); };
+                if !trust.knows_host(host) { return Ok(()); }
+                let mut status = Default::default();
+                args.ErrorStatus(&mut status)?;
+                if status == COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID {
+                    let mut pem = windows_core::PWSTR::null();
+                    args.ServerCertificate()?.ToPemEncoding(&mut pem)?;
+                    let pem = webview2_com::take_pwstr(pem);
+                    if CertificateDer::from_pem_slice(pem.as_bytes()).is_ok_and(|cert| trust.contains(host, &cert)) {
+                        return args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW);
+                    }
+                }
+                args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)
+            })),
+            &mut 0,
+        )?;
+    }
+    Ok(())
+}
+
+// Fields drop in this order: both WebViews retire before their native owner.
+struct MainWindow {
+    origins: Rc<RefCell<WorkspaceOrigins>>,
+    receipts: Rc<download::ReceiptBook>,
+    document: Rc<std::cell::Cell<u64>>,
+    caption: caption::Caption,
+    content: WebView,
+    window: Rc<Window>,
+}
+impl MainWindow {
+    fn background(&self, tray: Option<&tray::Tray>) {
+        if tray.is_some_and(tray::Tray::can_hide) { self.window.set_visible(false); }
+        else { self.window.set_visible(true); self.window.set_minimized(true); }
+    }
+
+    fn new(
+        target: &EventLoopWindowTarget<ServiceEvent>,
+        events: EventLoopProxy<ServiceEvent>,
+        context: &mut WebContext,
+        receipts: Rc<download::ReceiptBook>,
+        pending: PendingPermissions,
+        popups: Popups,
+        trust: crate::app_tls::Trust,
+        controls: &WindowControls,
+    ) -> Result<Self> {
+        let window = Rc::new(
+            window_builder()?
+                .with_decorations(false)
+                .with_undecorated_shadow(true)
+                .with_inner_size(LogicalSize::new(1120.0, 760.0))
+                .with_visible(false)
+                .build(target)?,
+        );
+        fit_initial_window(&window);
+        set_minimum_client_size(&window);
+        let id = window.id();
+        let popup_controls = *controls;
+        let popup_target = target.clone();
+        let popup_events = events.clone();
+        let popup_pending = pending.clone();
+        let content_events = events.clone();
+        let load_events = events.clone();
+        let document = Rc::new(std::cell::Cell::new(0u64));
+        let loading_document = document.clone();
+        let ipc_document = document.clone();
+        let origins = Rc::new(RefCell::new(WorkspaceOrigins::default()));
+        let popup_origins = origins.clone();
+        let opener_generation = document.clone();
+        let popup_opener = window.clone();
+        let popup_trust = trust.clone();
+        let content = WebViewBuilder::new_with_web_context(context).with_url("about:blank")
+            .with_initialization_script(CAPABILITY)
+            .with_initialization_script(reveal::SCRIPT)
+            .with_initialization_script_for_main_only(watch_mount::SCRIPT, true)
+            .with_initialization_script_for_main_only("window.piikNativeActive = false;", true)
+            .with_initialization_script(download::SCRIPT)
+            .with_on_page_load_handler(move |event, url| {
+                // Wry maps Started to top-level ContentLoading, after cancellation is resolved.
+                if matches!(event, PageLoadEvent::Started) {
+                    loading_document.set(loading_document.get().wrapping_add(1));
+                    let _ = load_events.send_event(ServiceEvent::ContentChanged(id, Some(url)));
+                } else {
+                    let _ = load_events.send_event(ServiceEvent::OverlayAvailable(url, loading_document.get()));
+                }
+            })
+            .with_ipc_handler(move |request| {
+                if let Ok(message) = serde_json::from_str::<popup::Overlay>(request.body()) {
+                    let _ = content_events.send_event(ServiceEvent::VoiceOverlay(message, request.uri().to_string(), ipc_document.get()));
+                    return;
+                }
+                if let Ok(request_body) = serde_json::from_str::<watch_mount::Request>(request.body()) {
+                    let _ = content_events.send_event(ServiceEvent::Mount(request_body, request.uri().to_string(), ipc_document.get()));
+                    return;
+                }
+                if let Ok(message) = serde_json::from_str::<reveal::Request>(request.body()) {
+                    let _ = content_events.send_event(ServiceEvent::Reveal(message, request.uri().to_string(), ipc_document.get()));
+                    return;
+                }
+                if let Ok(motion) = serde_json::from_str::<CaptionMotion>(request.body()) {
+                    let _ = content_events.send_event(ServiceEvent::Caption(id, WindowAction::Motion(motion)));
+                    return;
+                }
+                if let Ok(message) = serde_json::from_str::<ContentMessage>(request.body()) {
+                    let event = match message {
+                        ContentMessage::Sharing { active } => ServiceEvent::PageSharing(active, request.uri().to_string(), ipc_document.get()),
+                        other => ServiceEvent::Content(other),
+                    };
+                    let _ = content_events.send_event(event);
+                }
+            })
+            .with_new_window_req_handler(move |url, features| {
+                if !popup_origins.borrow().handles(&url, true) { return NewWindowResponse::Deny; }
+                if url::Url::parse(&url).is_ok_and(|page| {
+                    popup_origins.borrow().launcher.as_ref() == Some(&page.origin()) && page.path() == "/client"
+                        && page.query_pairs().any(|(key, _)| key == "bookmarks")
+                        && page.fragment().is_some_and(|hash| url::form_urlencoded::parse(hash.as_bytes()).any(|(key, _)| key == "address"))
+                }) {
+                    let _ = popup_events.send_event(ServiceEvent::OpenBookmarks { window: id, address: true });
+                    return NewWindowResponse::Deny;
+                }
+                let create = || -> Result<NewWindowResponse> {
+                    let focused = activity::foreground(&popup_opener);
+                    let window = Rc::new(popup::builder(window_builder()?, features.size, features.position, &popup_controls)
+                        .with_focused(focused).with_decorations(false).with_undecorated_shadow(true).build(&popup_target)?);
+                    let mut opener = windows_core::PWSTR::null();
+                    unsafe { features.opener.webview.Source(&mut opener)?; }
+                    let address = webview2_com::take_pwstr(opener);
+                    let overlay_document = (url == "about:blank" && popup_origins.borrow().overlay_document(&address))
+                        .then(|| opener_generation.get());
+                    let popup = PopupWindow::new(window, overlay_document, focused, features.opener.environment, popup_events.clone(),
+                        popup_pending.clone(), popup_origins.clone(), &popup_controls)?;
+                    install_site_trust(&popup.content, popup_trust.clone())?;
+                    let response = NewWindowResponse::Create { webview: popup.content.webview() };
+                    popups.borrow_mut().push(popup);
+                    Ok(response)
+                };
+                create().unwrap_or_else(|error| {
+                    log::warn!(target: "piik.app", "popup window creation failed: {error:#}");
+                    NewWindowResponse::Deny
+                })
+            })
+            .with_bounds(wry::Rect { position: LogicalPosition::new(0.0, 0.0).into(), size: window.inner_size().into() })
+            .build_as_child(window.as_ref())?;
+        let failed_document = document.clone();
+        let failures = events.clone();
+        on_process_exit(&content, "workspace", move || {
+            failed_document.set(failed_document.get().wrapping_add(1));
+            let _ = failures.send_event(ServiceEvent::ContentChanged(id, None));
+        })?;
+        disable_drag_regions(&content);
+        let download_events = events.clone();
+        workspace_navigation(&content, origins.clone())?;
+        install_site_trust(&content, trust)?;
+        download::install(&content, Some(Rc::new(move |url, status| {
+            let _ = download_events.send_event(ServiceEvent::Download(id, url, status));
+        })), Some(receipts.clone()))?;
+        permissions(&content, id, document.clone(), pending, events.clone())?;
+        let fullscreen_events = events.clone();
+        unsafe {
+            content.webview().add_ContainsFullScreenElementChanged(
+                &ContainsFullScreenElementChangedEventHandler::create(Box::new(
+                    move |sender, _| {
+                        if let Some(sender) = sender {
+                            let mut active = Default::default();
+                            sender.ContainsFullScreenElement(&mut active)?;
+                            let _ = fullscreen_events
+                                .send_event(ServiceEvent::Fullscreen(active.as_bool()));
+                        }
+                        Ok(())
+                    },
+                )),
+                &mut Default::default(),
+            )?;
+        }
+
+        activity::install(&window, events.clone(), true)?;
+        let caption = caption::Caption::new(&window, &content, events, controls, false)?;
+        let result = Self {
+            receipts, document, origins,
+            caption,
+            content,
+            window,
+        };
+        result.position_caption(controls, None);
+        Ok(result)
+    }
+
+    fn present(&self) {
+        self.window.set_visible(true);
+        self.window.set_minimized(false);
+        self.window.set_focus();
+    }
+
+    fn position_caption(&self, controls: &WindowControls, slot: Option<[f64; 2]>) {
+        let size = self
+            .window
+            .inner_size()
+            .to_logical::<f64>(self.window.scale_factor());
+        // Loading and the runtime's network-error page have no shared header.
+        // Keep window controls reachable there without introducing another band.
+        let [x, y] = slot.unwrap_or([size.width - controls.width, 0.0]);
+        let _ = self.caption.view.set_bounds(wry::Rect {
+            position: LogicalPosition::new(
+                x.clamp(0.0, (size.width - controls.width).max(0.0)),
+                y.clamp(0.0, (size.height - controls.height).max(0.0)),
+            )
+            .into(),
+            size: controls.size().into(),
+        });
+        let _ = self.caption.view.set_visible(self.window.fullscreen().is_none());
+    }
+}
+
+fn fit_initial_window(window: &Window) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::{
+        Foundation::{HWND, RECT},
+        Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+        UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER},
+    };
+    let hwnd = HWND(window.hwnd() as _);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let mut frame = RECT::default();
+    // SAFETY: Tao owns the live HWND and the outputs live through both queries.
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if !GetMonitorInfoW(monitor, &mut info).as_bool()
+            || GetWindowRect(hwnd, &mut frame).is_err()
+        {
+            return;
+        }
+        let area = info.rcWork;
+        let (x, width) = fit_axis(frame.left, frame.right, area.left, area.right);
+        let (y, height) = fit_axis(frame.top, frame.bottom, area.top, area.bottom);
+        if (x, y, x + width, y + height) != (frame.left, frame.top, frame.right, frame.bottom) {
+            let _ = SetWindowPos(hwnd, None, x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+    }
+}
+
+fn fit_axis(start: i32, end: i32, work_start: i32, work_end: i32) -> (i32, i32) {
+    let size = (end - start).min(work_end - work_start);
+    (start.clamp(work_start, work_end - size), size)
+}
+
+#[test]
+fn initial_frame_fits_the_monitor_work_area() {
+    for (frame, work, expected) in [
+        ((32, 1168), (0, 1024), (0, 1024)),
+        ((48, 824), (0, 728), (0, 728)),
+        ((-750, -150), (-1920, -200), (-800, 600)),
+        ((50, 1190), (0, 1920), (50, 1140)),
+    ] {
+        assert_eq!(fit_axis(frame.0, frame.1, work.0, work.1), expected);
+    }
+}
+
+fn set_minimum_client_size(window: &Window) {
+    let outer = window.outer_size();
+    let inner = window.inner_size();
+    let minimum = LogicalSize::new(520.0, 360.0).to_physical::<u32>(window.scale_factor());
+    // Tao 0.37 removes border styles from undecorated minimum constraints, but
+    // its shadow retains a frame inset. Use GetWindowRect/GetClientRect-backed
+    // sizes so this constraint describes usable content at the current DPI.
+    window.set_min_inner_size(Some(PhysicalSize::new(
+        minimum.width + outer.width.saturating_sub(inner.width),
+        minimum.height + outer.height.saturating_sub(inner.height),
+    )));
+}
+
+fn message_box(owner: isize, text: &str, flags: u32) -> i32 {
+    let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    let caption: Vec<u16> = APP_NAME.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: Both terminated strings remain live for the synchronous native dialog.
+    unsafe { MessageBoxW(owner, text.as_ptr(), caption.as_ptr(), flags) }
+}
+
+pub fn report_error(detail: &str) {
+    if !console::shared() {
+        message_box(0, detail, 0x10);
+    }
+}
+
+pub fn run(config: Config, port: Option<u16>) -> Result<()> {
+    let profile = config.data_root.clone();
+    with_session(&profile, |failure| run_window(config, port, failure))
+}
+
+// Lock before rotating the checkpoint; all window and service resources live inside run.
+fn with_session(profile: &std::path::Path, run: impl FnOnce(&mut &'static str) -> Result<()>) -> Result<()> {
+    let _owner = app::lock_directory(profile)?;
+    piik_native::diagnostics::install()?;
+    let session = app::session_history::Session::for_profile(profile);
+    let mut failure = "window_error";
+    let result = run(&mut failure);
+    if let Err(error) = &result {
+        log::error!(target: "piik.app", "App window runtime ended: {error:#}");
+    }
+    if let Some(session) = session {
+        session.finish(if result.is_ok() { "clean" } else { failure });
+    }
+    result
+}
+
+fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str) -> Result<()> {
+    config.open_browser = false;
+    let controls: WindowControls =
+        serde_json::from_str(CONTROLS).context("Read window controls")?;
+    let mut events = EventLoopBuilder::<ServiceEvent>::with_user_event().build();
+    let pending: PendingPermissions = Rc::default();
+    let popups: Popups = Rc::default();
+    let mut context = WebContext::new(Some(config.data_root.join("webview")));
+    let mut pages = page::Pages::new(config.data_root.join("web-player"));
+    let site_trust = crate::app_tls::Trust::default();
+    let window = match MainWindow::new(
+        &events,
+        events.create_proxy(),
+        &mut context,
+        Rc::new(download::ReceiptBook::new(config.data_root.join("download-receipts"))),
+        pending.clone(),
+        popups.clone(),
+        site_trust.clone(),
+        &controls,
+    ) {
+        Ok(window) => {
+            log::info!(target: "piik.app", "main window ready");
+            Some(window)
+        },
+        Err(error) => {
+            log::warn!(target: "piik.app", "main window creation failed: {error:#}");
+            let mut notice = format!("System WebView unavailable: {error:#}");
+            if let Err(error) = attach_console(true) {
+                notice.push_str(&format!(". Could not open the fallback App terminal: {error}"));
+            }
+            config.terminal_notice = Some(notice);
+            config.open_browser = true;
+            None
+        }
+    };
+    let permission_profile = window
+        .as_ref()
+        .and_then(|main| permission::profile(&main.content).ok());
+    let permission_reset_events = events.create_proxy();
+    config.website_permission_reset = permission_profile.as_ref().map(|_| {
+        std::sync::Arc::new(move |site, reply| {
+            permission_reset_events
+                .send_event(ServiceEvent::ResetWebsitePermissions(std::sync::Arc::new(
+                    std::sync::Mutex::new(Some((site, reply))),
+                )))
+                .is_ok()
+        }) as app::WebsitePermissionReset
+    });
+    let navigation = events.create_proxy();
+    config.window_navigation = window.as_ref().map(|_| {
+        let mut owner = app::WindowNavigation::new(move |url, local, reply| {
+            navigation.send_event(ServiceEvent::Navigate(Arc::new(std::sync::Mutex::new(
+                Some((url, local, reply)),
+            )))).is_ok()
+        });
+        owner.trust = site_trust;
+        owner
+    });
+    let page_events = events.create_proxy();
+    config.page_player = window.as_ref().map(|_| {
+        std::sync::Arc::new(move |command| {
+            page_events
+                .send_event(ServiceEvent::PageCommand(std::sync::Arc::new(
+                    std::sync::Mutex::new(Some(command)),
+                )))
+                .is_ok()
+        }) as crate::app::page::Dispatcher
+    });
+    let mut core = Core::start(config, port, events.create_proxy(), window.is_some())?;
+    let mut result = Ok(());
+    let mut language = Language::En;
+    let mut theme = Theme::Light;
+    let mut launcher_url: Option<url::Url> = None;
+    let mut tray = None::<tray::Tray>;
+    let mut bookmarks_window = None;
+    let mut prompt: Option<Prompt> = None;
+    let mut slot = None;
+    let mut minimum_scale = window.as_ref().map(|main| main.window.scale_factor());
+    let permission_events = events.create_proxy();
+    let page_events = events.create_proxy();
+    let mut samples = window_loop::Samples::default();
+    let mut quit = QuitRequest::default();
+    let mut sharing_document = None;
+    events.run_return(|event, target, flow| {
+        *flow = ControlFlow::Wait;
+        let event = match event {
+            Event::UserEvent(ServiceEvent::WindowLoopProbe(posted, pending)) => {
+                let handled = Instant::now();
+                pending.store(false, Ordering::Relaxed);
+                samples.received(posted, handled);
+                return;
+            }
+            event => event,
+        };
+        let present_permission = matches!(&event, Event::UserEvent(ServiceEvent::Permission));
+        let had_prompt = prompt.is_some();
+        match event {
+            Event::UserEvent(ServiceEvent::AskQuit(intent)) => {
+                if let Some(dialog) = &prompt {
+                    dialog.show();
+                }
+                quit.request(prompt.as_ref().is_some_and(Prompt::is_quit), intent);
+            }
+            Event::UserEvent(ServiceEvent::PageSharing(active, source, generation)) => {
+                if let Some(main) = &window {
+                    let origin = url::Url::parse(&source).ok().map(|u| u.origin());
+                    if generation == main.document.get() && origin.is_some() && origin == main.origins.borrow().site
+                        && main.content.url().ok().and_then(|u| url::Url::parse(&u).ok()).map(|u| u.origin()) == origin {
+                        sharing_document = active.then_some(generation);
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::QuitImpact(mut impact, choice)) => {
+                let current = quit.accept_impact(prompt.is_some());
+                if let Some(main) = window.as_ref().filter(|_| current) {
+                    impact.sharing |= sharing_document == Some(main.document.get()) || pages.sharing();
+                    if choice == app::QuitPreference::Background {
+                        main.background(tray.as_ref());
+                    } else if choice == app::QuitPreference::Quit || (!impact.rooms && !impact.sharing) { core.stop(); }
+                    else {
+                        match Prompt::new(target, permission_events.clone(), &mut context, permission::Action::Quit(impact),
+                            main.window.clone(), &theme, language) {
+                            Ok(next) => prompt = Some(next),
+                            Err(error) => log::warn!(target: "piik.app", "Open quit confirmation: {error:#}"),
+                        }
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::Reveal(request, source, generation)) => {
+                if let Some(main) = &window {
+                    if let Some(confirm) = reveal::Confirmation::prepare(main, request, &source, generation) {
+                        if prompt.is_some() {
+                            confirm.answer(main, false);
+                        } else {
+                            let next = Prompt::new(target, permission_events.clone(), &mut context, permission::Action::Reveal(confirm.clone()), main.window.clone(), &theme, language);
+                            match next {
+                                Ok(next) => prompt = Some(next),
+                                Err(_) => confirm.answer(main, false),
+                            }
+                        }
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::Download(id, url, status)) => {
+                if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
+                    download::report(&main.content, &url, status);
+                } else if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
+                    download::report(&child.content, &url, status);
+                }
+            }
+            Event::UserEvent(ServiceEvent::Content(ContentMessage::Appearance {
+                theme: next_theme,
+                language: next,
+                material,
+            })) => {
+                let language_changed = language != next;
+                let preferences_changed = language_changed || theme != next_theme;
+                language = next;
+                theme = next_theme;
+                if let Some(main) = &window {
+                    main.caption.appearance(&theme, language, material);
+                }
+                if language_changed {
+                    if let Some(tray) = &tray {
+                        tray.set_language(language);
+                    }
+                }
+                if preferences_changed {
+                    pages.appearance(&theme, language);
+                    for child in popups.borrow().iter() {
+                        child.follow_main_appearance(launcher_url.as_ref(), &theme, language);
+                    }
+                    if let Some(prompt) = &prompt {
+                        prompt.update_appearance(&theme, language);
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::Mount(request, source, generation)) => {
+                if let Some(main) = &window { request.apply(main, &mut pages, &source, generation); }
+            }
+            Event::UserEvent(ServiceEvent::Activity(id)) => {
+                if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
+                    activity::sync(&main.window, &main.content);
+                } else if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
+                    activity::sync(&child.window, &child.content);
+                }
+            }
+            Event::UserEvent(ServiceEvent::ContentChanged(id, url)) => {
+                if prompt.as_ref().is_some_and(Prompt::media_is_stale) {
+                    prompt.take();
+                }
+                permission::retire_pending(&pending, |request| !request.is_current());
+                if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
+                    pages.release_mounts();
+                    if prompt.as_ref().is_some_and(|dialog| dialog.stale(main)) { prompt.take(); }
+                    let origin = url.as_deref().and_then(|address| url::Url::parse(address).ok()).map(|page| page.origin());
+                    let mut origins = main.origins.borrow_mut();
+                    let switch_site = origins.commit_opening(origin.as_ref());
+                    if switch_site {
+                        main.window.set_fullscreen(None);
+                    }
+                    // The new document has not reported its caption slot yet.
+                    slot = None;
+                    main.position_caption(&controls, slot);
+                    drop(origins);
+                    let retires = |id| popups.borrow().iter().any(|child| {
+                        child.window.id() == id && (switch_site || !matches!(child.overlay_mode.get(), popup::Mode::Panel))
+                    });
+                    if prompt.as_ref().is_some_and(|dialog| retires(dialog.owner())) {
+                        prompt.take();
+                    }
+                    permission::retire_pending(&pending, |request| retires(request.owner));
+                    popups.borrow_mut().retain(|child| !switch_site && matches!(child.overlay_mode.get(), popup::Mode::Panel));
+                    main.caption.content_loading();
+                }
+            }
+            Event::UserEvent(ServiceEvent::ResetWebsitePermissions(command)) => {
+                if let Some((site, reply)) = command.lock().unwrap().take() {
+                    if let Some(profile) = &permission_profile {
+                        permission::reset(profile, &site, pending.clone(), permission_events.clone(), reply);
+                    } else {
+                        let _ = reply.send(Err("Website permission reset is unavailable".into()));
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::PageCommand(command)) => {
+                if let Some(command) = command.lock().unwrap().take() {
+                    match command {
+                        app::page::Command::AudioProcess { target, reply } => {
+                            if !reply.is_closed() {
+                                let result = audio::selected_process(&target, window.as_ref(), &popups.borrow(), &pages, prompt.as_ref());
+                                let _ = reply.send(result.map_err(|error| error.to_string()));
+                            }
+                        }
+                        command => pages.command(command, target, page_events.clone()),
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::PageMessage(id, body)) => pages.message(id, &body),
+            Event::UserEvent(ServiceEvent::PageProcessExited(id)) => pages.process_exited(id),
+            Event::UserEvent(ServiceEvent::PageNavigate(id)) => pages.navigate(id),
+            Event::UserEvent(ServiceEvent::PagePopup(id)) => {
+                pages.popup(id, target, page_events.clone())
+            }
+            Event::UserEvent(ServiceEvent::Content(ContentMessage::Drag)) => {
+                if let Some(main) = &window { caption::apply(&main.window, &WindowAction::Drag); }
+            }
+            Event::UserEvent(ServiceEvent::Content(ContentMessage::SystemMenu)) => {
+                if let Some(main) = &window { caption::apply(&main.window, &WindowAction::SystemMenu); }
+            }
+            Event::UserEvent(ServiceEvent::Tray(action)) => {
+                if let Some(main) = &window {
+                    match (action, tray.as_ref()) {
+                        (tray::Event::Hide, Some(shell)) => {
+                            if shell.can_hide() {
+                                main.window.set_visible(false);
+                            } else {
+                                tray.take();
+                            }
+                        }
+                        (tray::Event::Open, Some(_)) => main.present(),
+                        (tray::Event::Menu, Some(shell)) => match shell.menu(language) {
+                            Ok(Some(tray::Choice::Open)) => main.present(),
+                            Ok(Some(tray::Choice::Exit)) => { let _ = permission_events.send_event(ServiceEvent::AskQuit(QuitIntent::Exit)); }
+                            Ok(None) => {}
+                            Err(error) => log::warn!(target: "piik.app", "Open Piik tray menu: {error:#}"),
+                        },
+                        (tray::Event::TaskbarCreated, previous)
+                            if launcher_url.is_some() && core.stop.is_some() =>
+                        {
+                            let restored = match previous {
+                                Some(shell) => shell.restore(),
+                                None => tray::Tray::install(&main.window, language)
+                                    .map(|shell| tray = Some(shell)),
+                            };
+                            if let Err(error) = restored {
+                                log::warn!(target: "piik.app", "Restore Piik tray icon: {error:#}");
+                                tray.take();
+                                if !main.window.is_visible() {
+                                    main.present();
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::Content(ContentMessage::Maximize)) => {
+                if let Some(main) = &window { caption::apply(&main.window, &WindowAction::Maximize); }
+            }
+            Event::UserEvent(ServiceEvent::Content(ContentMessage::Present)) => {
+                if let Some(main) = &window { main.present(); }
+            }
+            Event::UserEvent(ServiceEvent::Content(ContentMessage::Header { slot: next })) => {
+                slot = next;
+                if let Some(main) = &window {
+                    main.position_caption(&controls, slot);
+                }
+            }
+            Event::UserEvent(ServiceEvent::Caption(id, action)) => {
+                if matches!(action, WindowAction::Close) {
+                    if window.as_ref().is_some_and(|main| main.window.id() == id) { let _ = permission_events.send_event(ServiceEvent::AskQuit(QuitIntent::CloseWindow)); }
+                    else { let _ = permission_events.send_event(ServiceEvent::PopupClosed(id)); }
+                } else if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
+                    caption::apply(&main.window, &action);
+                } else if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
+                    caption::apply(&child.window, &action);
+                } else if let Some(prompt) = prompt.as_ref().filter(|prompt| prompt.id() == id) {
+                    prompt.window_action(&action);
+                } else { pages.window_action(id, &action); }
+            }
+            Event::UserEvent(ServiceEvent::ShareWatchPage(id)) => {
+                if let Some(main) = &window {
+                    let site = main.content.url().ok().and_then(|url| reveal::origin(&url));
+                    if site.is_some_and(|site| pages.request_share_picker(id, &site, main.document.get())) {
+                        main.present();
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::CaptionReady(id)) => {
+                if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
+                    main.caption.ready(&theme, language);
+                    let _ = main.caption.view.evaluate_script(&format!(
+                        "window.updateMaximized({})", main.window.is_maximized()
+                    ));
+                }
+                else if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
+                    child.caption.ready(&theme, language);
+                    child.caption.layout(&child.window, &child.content, &controls);
+                } else { pages.caption_ready(id, &theme, language, &controls); }
+            }
+            Event::UserEvent(ServiceEvent::PopupTitle(id, title)) => {
+                if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
+                    child.window.set_title(&title); child.caption.title(&title);
+                }
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                window_id,
+                ..
+            } if window
+                .as_ref()
+                .is_some_and(|main| main.window.id() == window_id) =>
+            {
+                let main = window.as_ref().unwrap();
+                let owner = &main.window;
+                if !owner.is_maximized()
+                    && !owner.is_minimized()
+                    && owner.fullscreen().is_none()
+                    && minimum_scale != Some(owner.scale_factor())
+                {
+                    minimum_scale = Some(owner.scale_factor());
+                    set_minimum_client_size(owner);
+                }
+                let _ = main.content.set_bounds(wry::Rect {
+                    position: LogicalPosition::new(0.0, 0.0).into(),
+                    size: owner.inner_size().into(),
+                });
+                main.position_caption(&controls, slot);
+                let _ = main
+                    .caption.view
+                    .evaluate_script(&format!("window.updateMaximized({})", owner.is_maximized()));
+            }
+            Event::WindowEvent { event: WindowEvent::Resized(_), window_id, .. } => {
+                if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == window_id) {
+                    child.caption.layout(&child.window, &child.content, &controls);
+                } else { pages.resize(window_id, &controls); }
+            }
+            Event::UserEvent(ServiceEvent::Fullscreen(active)) => {
+                if let Some(main) = &window {
+                    main.window.set_fullscreen(
+                        active.then(|| Fullscreen::Borderless(main.window.current_monitor())),
+                    );
+                    main.position_caption(&controls, slot);
+                }
+            }
+            Event::UserEvent(ServiceEvent::PermissionReady(id)) => {
+                if prompt.as_ref().is_some_and(Prompt::media_is_stale) {
+                    prompt.take();
+                }
+                if let Some(prompt) = prompt.as_ref().filter(|prompt| prompt.id() == id) {
+                    prompt.update_appearance(&theme, language);
+                    prompt.show();
+                }
+            }
+            Event::UserEvent(ServiceEvent::PermissionDecision(id, decision, remember)) => {
+                if prompt.as_ref().is_some_and(|prompt| prompt.id() == id
+                    && (decision != permission::Decision::Background || prompt.is_quit())) {
+                    let current = prompt.take().unwrap();
+                    let owner = current.owner();
+                    let quitting = current.is_quit();
+                    let allowed = decision == permission::Decision::Allow;
+                    if quitting && remember && decision != permission::Decision::Deny {
+                        let choice = if allowed { app::QuitPreference::Quit } else { app::QuitPreference::Background };
+                        if let Err(error) = core.quit.remember(choice) { log::warn!(target: "piik.app", "Save quit preference: {error:#}"); }
+                    }
+                    current.answer(allowed, window.as_ref(), &pending);
+                    if quitting {
+                        if allowed { core.stop(); }
+                        else if let Some(main) = window.as_ref().filter(|_| decision == permission::Decision::Background) {
+                            main.background(tray.as_ref());
+                        }
+                    } else if let Some(main) = window.as_ref().filter(|main| main.window.id() == owner) {
+                        let _ = main.content.focus();
+                    } else if let Some(child) = popups
+                        .borrow()
+                        .iter()
+                        .find(|child| child.window.id() == owner)
+                    {
+                        let _ = child.content.focus();
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::OpenBookmarks { window: id, address }) => {
+                if let (Some(main), Some(launcher)) = (window.as_ref().filter(|main| main.window.id() == id), launcher_url.as_ref()) {
+                    let result = (|| -> Result<()> {
+                        let mut launcher = launcher.clone();
+                        launcher.query_pairs_mut().append_pair("bookmarks", "1");
+                        let mut fragment = url::form_urlencoded::Serializer::new(String::new());
+                        fragment.append_pair("piik-client", "1");
+                        if let Some(site) = main.content.url().ok().and_then(|url| url::Url::parse(&url).ok())
+                            .filter(|url| matches!(url.scheme(), "http" | "https") && url.origin() != launcher.origin())
+                        {
+                            fragment.append_pair(if address { "address" } else { "site" }, &site.origin().ascii_serialization());
+                        }
+                        launcher.set_fragment(Some(&fragment.finish()));
+                        if let Some(open) = popups.borrow().iter().find(|popup| Some(popup.window.id()) == bookmarks_window) {
+                            if address && open.content.url()? != launcher.as_str() {
+                                open.content.load_url(launcher.as_str())?;
+                            }
+                            open.window.set_minimized(false);
+                            open.window.set_focus();
+                            return Ok(());
+                        }
+                        let window = Rc::new(popup::builder(window_builder()?, Some(LogicalSize::new(520.0, 400.0)), None, &controls)
+                            .with_decorations(false).with_undecorated_shadow(true).build(target)?);
+                        let popup = PopupWindow::new(window, None, true, main.content.environment(), page_events.clone(), pending.clone(), main.origins.clone(), &controls)?;
+                        popup.content.load_url(launcher.as_str())?;
+                        bookmarks_window = Some(popup.window.id());
+                        popups.borrow_mut().push(popup);
+                        Ok(())
+                    })();
+                    if let Err(error) = result {
+                        log::warn!(target: "piik.app", "Open My channels: {error:#}");
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::Navigate(command)) => {
+                let Some((url, local, reply)) = command.lock().unwrap().take() else { return };
+                let Some(main) = &window else { return };
+                let current = main.content.url().ok();
+                let room = current.as_ref().and_then(|current| {
+                    main.origins.borrow().room_navigation(current, &url)
+                });
+                let result = if let Some(room) = &room {
+                    if current.as_deref() == Some(room.as_str()) { Ok(()) }
+                    else { main.content.load_url(room.as_str()) }
+                } else {
+                    let origin = url::Url::parse(&url).ok().map(|u| u.origin());
+                    main.origins.borrow_mut().opening = origin.map(|origin| (origin, local));
+                    main.content.load_url(&url)
+                };
+                let accepted = result.map_err(|error| {
+                    if room.is_none() { main.origins.borrow_mut().opening.take(); }
+                    log::warn!(target: "piik.app", "Open link in Piik App: {error:#}");
+                });
+                if accepted.is_ok() { main.present(); }
+                let _ = reply.send(accepted);
+            }
+            Event::UserEvent(ServiceEvent::OverlayAvailable(address, generation)) => {
+                if let Some(main) = &window {
+                    activity::sync(&main.window, &main.content);
+                    if generation == main.document.get() && main.origins.borrow().overlay_document(&address)
+                        && main.content.url().ok().is_some_and(|url| main.origins.borrow().overlay_document(&url))
+                    {
+                        let url = url::Url::parse(&address).expect("eligible room URL");
+                        let origin = serde_json::json!(url.origin().ascii_serialization());
+                        let path = serde_json::json!(url.path());
+                        let _ = main.content.evaluate_script(&format!(
+                            "if(location.origin==={origin}&&location.pathname==={path}){{window.piikVoiceOverlay=true;dispatchEvent(new Event('piik-overlay-available'))}}"
+                        ));
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::VoiceOverlay(message, source, generation)) => {
+                let Some(main) = &window else { return };
+                let children = popups.borrow();
+                let Some(child) = children.iter().find(|child| child.overlay_token == message.token) else { return };
+                let mode = message.voice_overlay;
+                if generation != main.document.get() || !main.origins.borrow().overlay_document(&source) { return; }
+                if child.overlay_document != Some(main.document.get()) || !main.content.url().ok().is_some_and(|url| main.origins.borrow().overlay_document(&url))
+                    || child.content.url().ok().as_deref() != Some("about:blank") { return; }
+                child.set_overlay_mode(mode, &controls, main);
+            }
+            Event::UserEvent(ServiceEvent::PopupPresentation(id, message)) => {
+                if let Some(size) = message.panel_size() {
+                    if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
+                        child.caption.set_panel();
+                        if !matches!(child.overlay_mode.get(), popup::Mode::Panel) { return; }
+                        child.window.set_always_on_top(true);
+                        child.window.set_inner_size(caption::window_size(size, &controls));
+                    }
+                }
+            }
+            Event::UserEvent(ServiceEvent::PopupAppearance(id, theme, language, material)) => {
+                if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
+                    child.caption.appearance(&theme, language, material);
+                    child.window.set_theme(Some(match theme {
+                        Theme::Light => tao::window::Theme::Light,
+                        Theme::Dark => tao::window::Theme::Dark,
+                    }));
+                }
+            }
+            Event::UserEvent(ServiceEvent::PopupLoaded(id)) => {
+                if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
+                    activity::sync(&child.window, &child.content);
+                    child.follow_main_appearance(launcher_url.as_ref(), &theme, language);
+                }
+            }
+            Event::UserEvent(ServiceEvent::Ready { entry, launcher }) => {
+                if let Some(main) = &window {
+                    let site = url::Url::parse(&entry).ok().map(|u| u.origin());
+                    *main.origins.borrow_mut() = WorkspaceOrigins { launcher: Some(launcher.origin()), site, opening: None, local_room: None };
+                }
+                launcher_url = Some(launcher);
+                let opened = match &window {
+                    Some(main) => main.content.load_url(&entry).map_err(anyhow::Error::from),
+                    None => Ok(()),
+                };
+                if let Err(error) = opened {
+                    result = Err(error);
+                    core.stop();
+                } else if let Some(main) = &window {
+                    main.window.set_visible(true);
+                    match tray::Tray::install(&main.window, language) {
+                        Ok(icon) => tray = Some(icon),
+                        Err(error) => log::warn!(target: "piik.app", "Enable Piik tray icon: {error:#}"),
+                    }
+                }
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                window_id,
+                ..
+            }
+            | Event::UserEvent(ServiceEvent::PopupClosed(window_id)) => {
+                if pages.close_window(window_id) {
+                } else if prompt
+                    .as_ref()
+                    .is_some_and(|prompt| prompt.id() == window_id)
+                {
+                    let _ = permission_events
+                        .send_event(ServiceEvent::PermissionDecision(window_id, permission::Decision::Deny, false));
+                } else if window
+                    .as_ref()
+                    .is_some_and(|main| main.window.id() == window_id)
+                {
+                    let _ = permission_events.send_event(ServiceEvent::AskQuit(QuitIntent::CloseWindow));
+                } else {
+                    if prompt
+                        .as_ref()
+                        .is_some_and(|prompt| prompt.owner() == window_id)
+                    {
+                        prompt.take();
+                    }
+                    permission::retire_pending(&pending, |request| request.owner == window_id);
+                    popups
+                        .borrow_mut()
+                        .retain(|child| child.window.id() != window_id);
+                }
+            }
+            Event::UserEvent(ServiceEvent::Finished) => {
+                core.stop();
+                *flow = ControlFlow::Exit;
+            }
+            _ => {}
+        }
+        if core.stop.is_none() {
+            tray.take();
+            prompt.take();
+            pending.borrow_mut().clear();
+        } else {
+            if let Some(intent) = quit.begin_check(prompt.is_some()) {
+                let events = permission_events.clone();
+                core.quit.ask(intent == QuitIntent::CloseWindow, move |impact, choice| { let _ = events.send_event(ServiceEvent::QuitImpact(impact, choice)); });
+            }
+            // Building a WebView during the previous decision can stall its controller creation.
+            if had_prompt && prompt.is_none() && !pending.borrow().is_empty() {
+                let _ = permission_events.send_event(ServiceEvent::Permission);
+            }
+            while present_permission && prompt.is_none() {
+                let Some(mut request) = pending.borrow_mut().pop_front() else {
+                    break;
+                };
+                if !request.is_current() {
+                    continue;
+                }
+                let owner = window
+                    .as_ref()
+                    .filter(|main| main.window.id() == request.owner)
+                    .map(|main| main.window.clone())
+                    .or_else(|| {
+                        popups
+                            .borrow()
+                            .iter()
+                            .find(|child| child.window.id() == request.owner)
+                            .map(|child| child.window.clone())
+                    });
+                if let Some(owner) = owner {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::{
+                        COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+                    };
+                    match request.saved_state(permission_profile.as_ref(), &permission_events) {
+                        None => {
+                            pending.borrow_mut().push_front(request);
+                            break;
+                        }
+                        Some(state) if state != COREWEBVIEW2_PERMISSION_STATE_DEFAULT => {
+                            request.complete(state == COREWEBVIEW2_PERMISSION_STATE_ALLOW, false);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    match Prompt::new(
+                        target,
+                        permission_events.clone(),
+                        &mut context,
+                        permission::Action::Media(request),
+                        owner,
+                        &theme,
+                        language,
+                    ) {
+                        Ok(next) => prompt = Some(next),
+                        Err(error) => log::warn!(target: "piik.app", "Open Piik permission window: {error:#}"),
+                    }
+                }
+            }
+        }
+    });
+    pages.clear();
+    drop(tray);
+    drop(prompt);
+    pending.borrow_mut().clear();
+    popups.borrow_mut().clear();
+    drop(window);
+    core.finish(result, failure)
+}

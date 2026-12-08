@@ -3,7 +3,7 @@
 This document owns evidence and its limits. Current 3.0 behavior belongs to the
 [network model](./channel-network-design.md#reachability-and-repair), execution
 methods to the [laboratory](./network-lab.md), and dependency pins to
-[Native provenance](../../prototype/channel-native/README.md#rtc-dependency).
+[Native provenance](../../crates/native/README.md#rtc-dependency).
 An isolated candidate is not a delivered product feature. Earlier 3.0 trials
 are in the [record at c4e55b99](https://github.com/TNTcraftHIM/Piik/blob/c4e55b99b1eda5302d488ce21949f552a5f5003d/docs/research/nat-traversal.md),
 and the 2.x measurements in the [historical record](#historical-2x-evidence).
@@ -43,8 +43,8 @@ lets an authenticated incoming request trigger the local check while its owner
 continues answering; initial and triggered requests share the finite request
 budget.
 
-Current preparation uses the pure [allocator model](../../prototype/nat/src/mapping.rs),
-[peer plan](../../prototype/nat/src/plan.rs) and [search order](../../prototype/nat/src/search.rs).
+Current preparation uses the pure [allocator model](../../crates/nat/src/mapping.rs),
+[peer plan](../../crates/nat/src/plan.rs) and [search order](../../crates/nat/src/search.rs).
 Native owns the sockets, authenticated checks, pacing and RTC handoff. Naming
 ports predicts where to try; it proves neither filtering nor reachability.
 Unknown observations and failed predictions retain ordinary fallback. This keeps
@@ -316,7 +316,7 @@ Keep whole-attempt failure on resource exhaustion. This control does not choose
 a general socket allowance or establish field success rates; its test-only
 patch SHA-256 is `f58623b5969d76ea75db5838ec48bc55601970d767b73065fc3f7878caf5f7e7`.
 
-The [Native pool](../../prototype/channel-native/src/peer/preparation.rs) keeps
+The [Native pool](../../crates/native/src/peer/preparation.rs) keeps
 its sockets until both peers confirm their checks or preparation ends.
 In a controlled Native run, the pool authenticated on one socket and the peer's
 own check reached another. Keeping both sockets allowed the original RTCs to

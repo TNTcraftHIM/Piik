@@ -90,21 +90,21 @@ networks, failed media connections or virtual LANs, see [Advanced network checks
 ## Self-hosting
 
 This branch develops the internal **3.0 Rust Server**. Use [its startup and
-deployment instructions](./prototype/channel-server/README.md#run) with a matching
+deployment instructions](./crates/server/README.md#run) with a matching
 Server and Web package. Published 2.x users should follow the
 [2.x self-hosting guide](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.md).
 
-<p><a href="./prototype/channel-server/README.md#public-origin-and-udp"><img src="https://img.shields.io/badge/Deploy_with-Docker_Compose-2764c4?style=for-the-badge&amp;logo=docker&amp;logoColor=white" alt="Deploy the 3.0 Rust Server with Docker Compose"></a></p>
+<p><a href="./crates/server/README.md#public-origin-and-udp"><img src="https://img.shields.io/badge/Deploy_with-Docker_Compose-2764c4?style=for-the-badge&amp;logo=docker&amp;logoColor=white" alt="Deploy the 3.0 Rust Server with Docker Compose"></a></p>
 
 For a local 3.0 trial, follow the
-[packaged Server steps](./prototype/channel-server/README.md#packaged-server).
+[packaged Server steps](./crates/server/README.md#packaged-server).
 
-The [3.0 deployment steps](./prototype/channel-server/README.md#public-origin-and-udp)
+The [3.0 deployment steps](./crates/server/README.md#public-origin-and-udp)
 cover HTTPS, fixed media UDP and public address mapping. Rust reads the process
 environment; it does not load `.env` automatically. Server forwarding is optional
-and off by default. [Server forwarding settings](./prototype/channel-server/README.md#server-forwarding)
+and off by default. [Server forwarding settings](./crates/server/README.md#server-forwarding)
 
-[**3.0 Server setup →**](./prototype/channel-server/README.md#run) · [Environment template](./deploy/container/.env.example) · [Run from source](./docs/README.md#run-from-source)
+[**3.0 Server setup →**](./crates/server/README.md#run) · [Environment template](./deploy/container/.env.example) · [Run from source](./docs/README.md#run-from-source)
 
 ## Contributing
 

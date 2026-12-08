@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { recordChannelWeb, verifyChannelWeb } from "../scripts/channel-web-artifact.mjs";
 import { fileRecords } from "../scripts/package-files.mjs";
-import { buildChannelWeb } from "../scripts/build-channel-web.mjs";
+import { buildWeb } from "../scripts/build-web.mjs";
 
 const build = vi.hoisted(() => ({ calls: [] as string[][], source: "clean" }));
 vi.mock("../scripts/package-licenses.mjs", () => ({ writeChannelWebLicenseNotices: () => undefined }));
@@ -74,9 +74,9 @@ it("records final compressed output after the ordinary builder completes", () =>
   const root = mkdtempSync(join(tmpdir(), "piik-built-web-"));
   build.calls = []; build.source = "clean";
   try {
-    const output = buildChannelWeb(root, identity);
+    const output = buildWeb(root, identity);
     expect(build.calls).toHaveLength(3);
-    expect(build.calls[0][0]).toContain("channel-browser");
+    expect(build.calls[0][0]).toBe(join(root, "crates", "browser", "build.mjs"));
     expect(build.calls[1]).toContain("build");
     expect(build.calls[2]).toEqual([join(root, "site", "docs", "build.mjs"), join(output, "docs")]);
     expect(verifyChannelWeb(output, identity)).toBe(output);
@@ -93,7 +93,7 @@ it.each(["dirty", "changed"])("keeps developer output but no reusable receipt wh
   try {
     mkdirSync(join(root, "build"));
     writeFileSync(join(root, "build/channel-web.build.json"), "obsolete receipt");
-    const output = buildChannelWeb(root, identity);
+    const output = buildWeb(root, identity);
     expect(readFileSync(join(output, "index.html"), "utf8")).toContain("index-current.js");
     expect(() => verifyChannelWeb(output, identity)).toThrow("ENOENT");
   } finally { build.source = "clean"; rmSync(root, { recursive: true, force: true }); }

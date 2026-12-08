@@ -91,14 +91,14 @@ it("decodes a wire specimen for every declared Domain event kind", async () => {
 });
 
 it("matches the compiled Core wire contract for schemas built before WASM initialization", async () => {
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  const core = await import("../crates/browser/pkg/piik_browser.js");
+  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   expect(JSON.parse(core.channel_wire_limits())).toEqual({ ...PRODUCT_VERSION, ...coreLimits });
 });
 
 it("WASM reports unknown host input before its first projection and completes the following sync", async () => {
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  const core = await import("../crates/browser/pkg/piik_browser.js");
+  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   const creatorId = crypto.randomUUID(), hostSessionId = crypto.randomUUID(), bindingId = crypto.randomUUID();
   const policy = core.create_room_policy(JSON.stringify({ id: "room", name: "Room", icon: "couch", creatorId, access: "public", hidden: false }));
   const host = new core.RoomHost(policy);

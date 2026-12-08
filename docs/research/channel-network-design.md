@@ -3,7 +3,7 @@
 This document describes the 3.0 runtime and its routing evidence.
 [ADR-0016](../adr/0016-shared-rust-core.md) records the framework. The
 [forwarding model](./channel-forwarding-plan.md) owns forwarding behaviour and
-the [hosting plan](./server-hosting-plan.md) owns channel modes and directory authority. The [prototype README](../../prototype/channel-server/README.md)
+the [hosting plan](./server-hosting-plan.md) owns channel modes and directory authority. The [runtime reference](../../crates/server/README.md)
 describes running behavior; [TODO](../todo.md) owns implementation and decisions.
 The [2.x routing contract](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/routing-transport.md) remains unchanged.
 
@@ -153,7 +153,7 @@ those forwarding endpoints.
 
 ### Capacity And Identity
 
-The [runtime reference](../../prototype/channel-server/README.md)
+The [runtime reference](../../crates/server/README.md)
 owns the acceptance scale per room, current resource values and capacity checks.
 Pure conversation does not require a peer route. Relay fanout is a forwarding
 preference, not a site or room headcount. The
@@ -470,7 +470,7 @@ resources. Original URLs and request credentials remain Native-owned. The Browse
 DASH player reads the selected manifest and media through those resource IDs and
 owns container/MSE playback. Selection does not promise decoder support or grant
 access to another source. Dynamic, protected and externally expanded manifests
-remain unsupported. The [pure parser module](../../prototype/channel-mpd/README.md)
+remain unsupported. The [pure parser module](../../crates/mpd/README.md)
 owns its dependency, generation and resource-budget contract.
 
 ### Screen Demand Uses Reachable Paths
@@ -821,8 +821,8 @@ same socket, with samples ordered by the original sends. A target-specific send
 failure preserves other replies. One reply or equal partial replies retain the
 socket and an unclassified measured endpoint. Two differing ports on one mapped
 IP trigger a wider survey across additional sockets and the destinations that
-answered. The pure [mapping model](../../prototype/nat/src/mapping.rs) reads these
-samples; [the plan](../../prototype/nat/src/plan.rs) tests predictions against
+answered. The pure [mapping model](../../crates/nat/src/mapping.rs) reads these
+samples; [the plan](../../crates/nat/src/plan.rs) tests predictions against
 held-out observer addresses before naming port windows and a meeting port.
 Insufficient predictive evidence stays irregular. Conflicting public addresses
 end preparation. These observations guide attempts; they do not establish
@@ -853,7 +853,7 @@ server-reflexive. Otherwise preparation follows its own outcome and pair lifetim
 Named predictions are hints, not proof of a usable path. Authenticated checks,
 RTC nomination and delivered media remain the success criteria. Prediction,
 random-source or preparation errors retain the ordinary fallback path.
-The [shared search order](../../prototype/nat/src/search.rs) spreads checks across
+The [shared search order](../../crates/nat/src/search.rs) spreads checks across
 the authorized peer's port range with an independent uniform draw per stratum.
 The pool waits for process socket capacity before allocation and signals Ready
 after priming; a named pool can signal after its initial sockets and continue
@@ -868,10 +868,10 @@ target. Ordinary checks remain eligible until a path wins. This uses the
 mutual completion and current-instance admission still govern RTC adoption.
 Session resume retires old preparations before applying the new Welcome.
 The Driver delivers terminal notices after releasing the task's resources.
-The [Native implementation](../../prototype/channel-native/src/peer/preparation.rs)
+The [Native implementation](../../crates/native/src/peer/preparation.rs)
 executes the shared plan and owns socket resources, authentication, pacing,
 deadlines and admission to the original RTC. The model and search constants
-belong to `prototype/nat`; the
+belong to `crates/nat`; the
 [matched control](./nat-traversal.md#random-mapping-collision-control) owns the
 coverage measurements. Their resource and timing basis remains
 [active work](../todo.md#engineering-and-delivery).
@@ -880,7 +880,7 @@ irregular combinations retain ordinary ICE. Observations are sampling facts, not
 guarantees about all destinations or a claimed NAT classification.
 
 Server shares fixed UDP listeners across its peer connections. Piik's
-[socket owner](../../prototype/channel-native/src/peer/transport.rs) dispatches
+[socket owner](../../crates/native/src/peer/transport.rs) dispatches
 packets through str0m's public `Rtc::accepts` and `handle_input` interfaces;
 the SDK owns ICE and media demultiplexing.
 Desktop wildcard candidate discovery reads a runtime-owned netwatch monitor.
@@ -904,7 +904,7 @@ runtime. Coordinated preparation and linear probes retain their exclusive
 sockets. A shared Server listener does not advertise preparation capability.
 
 Native maps its actual default-gateway IPv4 socket using the
-[portmapper client](../../prototype/channel-native/README.md#rtc-dependency). Its
+[portmapper client](../../crates/native/README.md#rtc-dependency). Its
 background probe, protocol selection and renewal stay with that library;
 mapping does not delay ICE or replace IPv6 and STUN candidates. Mapped addresses
 use the existing candidate signaling. Shared sockets have one mapping producer;
@@ -1048,8 +1048,8 @@ defines an answer's independent SDP origin/version.
 Browser/WASM and Native/SQLite adapters execute the shared room core. The domain
 projects their authorized summaries; a failed directory save cannot undo a room
 policy commit. An OS file lock excludes simultaneous writers of a saved room.
-The [Server/App composition](../../prototype/channel-server/README.md) and
-[Native participant](../../prototype/channel-native/README.md) own runtime setup;
+The [Server/App composition](../../crates/server/README.md) and
+[Native participant](../../crates/native/README.md) own runtime setup;
 the [engineering map](../standards/engineering.md#module-map) owns module boundaries.
 Platform FFI stays narrow: a Rust wrapper does not make foreign code memory-safe
 ([safe abstractions](https://doc.rust-lang.org/book/ch20-01-unsafe-rust.html)).
@@ -1072,11 +1072,11 @@ and storage, as defined by [activity and lifecycle](#activity-and-lifecycle).
 
 ### Transport And Encoded Supply
 
-The Native [transport pump](../../prototype/channel-native/src/peer/transport.rs)
+The Native [transport pump](../../crates/native/src/peer/transport.rs)
 drives str0m socket input and deadlines through public APIs. The SDK owns ICE,
 DTLS/SRTP, SCTP, congestion control, probing, pacing and retransmission; Driver/Core
 retain room/flow authority. STUN/TURN use that same socket owner. Exact pins and
-upstream-removal boundaries belong to the [Native dependency owner](../../prototype/channel-native/README.md#rtc-dependency).
+upstream-removal boundaries belong to the [Native dependency owner](../../crates/native/README.md#rtc-dependency).
 Piik owns complete-access-unit assembly/admission, encoder demand and source-time
 mapping; public depacketizers do not supply those application semantics.
 
@@ -1241,7 +1241,7 @@ Playback sound shares projection authorization. Java owns consent/foreground
 service/callbacks; Rust owns capture/encoding. Pending permission and first-frame
 waits leave App control available, and the same page lease stops pending or active
 work. Platform setup and license/dependency details belong to the
-[Native reference](../../prototype/channel-native/README.md) and [Android shell](../../mobile/README.md).
+[Native reference](../../crates/native/README.md) and [Android shell](../../mobile/README.md).
 
 ### Input And Sound Boundaries
 
@@ -1301,7 +1301,7 @@ while explicit [`all` echo cancellation](https://developer.chrome.com/release-no
 needs actual device support and can add mic latency. Browser playback remains
 the accepted owner; processing the whole Native
 mix would change unprocessed source sound. [TODO](../todo.md) owns automatic-exclusion
-work; the [Native reference](../../prototype/channel-native/README.md) and
+work; the [Native reference](../../crates/native/README.md) and
 [verification status](../verification-status.md) own platform setup and acceptance.
 
 ## Design References

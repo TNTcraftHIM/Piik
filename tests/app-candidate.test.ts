@@ -13,7 +13,7 @@ vi.mock("node:child_process", async (original) => ({
   execFileSync: (_command: string, args: string[], options: { cwd: string }) => {
     if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return options.cwd;
     if (args[0] === "rev-parse") return source.revision;
-    if (args[0] === "status") return source.scenario === "dirty" ? " M prototype/channel-native/src/capture/windows.rs\n" : "";
+    if (args[0] === "status") return source.scenario === "dirty" ? " M crates/native/src/capture/windows.rs\n" : "";
     throw new Error(`Unexpected Git observation: ${args.join(" ")}`);
   },
   spawnSync: (_command: string, args: string[]) => {

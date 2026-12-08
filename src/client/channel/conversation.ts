@@ -1,5 +1,5 @@
 import { loadRoomHosting } from "./hosting";
-import type { HostedRoom } from "../../../prototype/channel-browser/src/hosting-contract";
+import type { HostedRoom } from "../../../crates/browser/src/hosting-contract";
 import { conversationCommandPacket, requireConversationDelivery, type ConversationCommand, type ChannelSnapshot, type ConversationAddress, type ConversationNotice, type ConversationReply, type ReceivedConversation, type ReceivedRecord, type ConversationPacket } from "./protocol";
 
 type Runtime = Awaited<ReturnType<typeof loadRoomHosting>>;

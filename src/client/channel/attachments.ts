@@ -4,7 +4,7 @@ import { z } from "zod";
 import { downloadBlob, type DownloadOutcome, type DownloadProgress } from "../lib/download";
 import { FileStore, sameContent, type FileScope, type FileRetentionLimits, type RetainedFile, type SavedReceipt } from "./file-store";
 import { loadRoomHosting } from "./hosting";
-import type { AttachmentHash } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+import type { AttachmentHash } from "../../../crates/browser/pkg/piik_browser";
 import type { ByteDelivery, FileOwner } from "./byte-delivery";
 import { can, attachmentMediaTypeSchema, attachmentSchema, canPreviewImage, fileKeyString, type ChannelAttachment, type ChannelCommand, type ChannelFileKey, type ChannelFilePlan, type ChannelMessage, type ChannelRoom, type ImageRendition } from "./protocol";
 import { VisibleFileAvailability } from "./file-availability";

@@ -15,7 +15,7 @@ Piik App 可以运行你们的频道、在网页关闭后继续托管房间，
 - **Windows：** 完整解压 ZIP，保留 `piik-app.exe` 旁的 `web/` 和 `runtime/`，再打开程序。
 - **Android：** 安装测试 APK 后打开 Piik。同一测试渠道更新时保留 App 数据，步骤见[上手指南](../../docs/guide/getting-started.zh-CN.md#用-piik-app-分享)。
 - **Linux／macOS（提供相应测试包时）：** 保留完整程序包；Linux 运行 `./piik-app`，macOS 打开 `Piik App.app`。
-  平台要求与实机覆盖见 [Native 说明](../../prototype/channel-native/README.md)和[验证范围](../../docs/verification-status.md)（英文）。
+  平台要求与实机覆盖见 [Native 说明](../../crates/native/README.md)和[验证范围](../../docs/verification-status.md)（英文）。
 
 Windows 默认在 Piik 窗口中打开启动页，Android、Linux 和 macOS 使用系统浏览器。
 Windows 运行 `.\piik-app.exe --browser` 可选择浏览器；系统 WebView 不可用时也会改用浏览器。
@@ -108,7 +108,7 @@ Browser 托管房间使用该浏览器在这个网址下的存储，清除它可
 附件文件副本与聊天里的描述也各自存放。
 
 备份应私下保存。换安装渠道、迁移数据或卸载前，先备份需要的内容。
-[保存数据参考](../../prototype/channel-server/README.md#saved-data-and-files)说明备份范围与恢复行为（英文）。
+[保存数据参考](../../crates/server/README.md#saved-data-and-files)说明备份范围与恢复行为（英文）。
 
 ## 升级
 
@@ -143,7 +143,7 @@ Browser 托管房间使用该浏览器在这个网址下的存储，清除它可
 
 ## 配置与开发者参考
 
-日常使用从启动页开始。隔离数据目录、指定本机端口或源码开发，见[当前 Rust App 设置](../../prototype/channel-server/README.md#local-app-link)。
-[Native 说明](../../prototype/channel-native/README.md)负责采集、编码与输入要求；
+日常使用从启动页开始。隔离数据目录、指定本机端口或源码开发，见[当前 Rust App 设置](../../crates/server/README.md#local-app-link)。
+[Native 说明](../../crates/native/README.md)负责采集、编码与输入要求；
 [Android 运行说明](../../mobile/README.md)负责 Android 外壳；
 [App 开发指南](./DEVELOPMENT.md)集中说明源码与打包（英文）。

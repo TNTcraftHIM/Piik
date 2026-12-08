@@ -7,7 +7,7 @@ test("the actual page bridge reports late media after more than 128 startup reso
   const sent: { kind: string; urls?: string[] }[] = [];
   let report!: (list: { getEntries(): { name: string }[] }) => void;
   const page = { chrome: { webview: { postMessage: (message: string) => sent.push(JSON.parse(message)) } } };
-  runInNewContext(readFileSync(new URL("../prototype/channel-server/src/app_windows/page-player.js", import.meta.url), "utf8"), {
+  runInNewContext(readFileSync(new URL("../crates/server/src/app_windows/page-player.js", import.meta.url), "utf8"), {
     crypto: webcrypto, TextEncoder, window: page, top: page, document: { readyState: "loading" }, addEventListener() {},
     PerformanceObserver: class { constructor(callback: typeof report) { report = callback; } observe() {} },
     MutationObserver: class { observe() {} },
@@ -27,7 +27,7 @@ test("long resource URLs fit Native UTF-8 IPC with the full nested-frame envelop
   const listeners: ((event: unknown) => void)[] = [];
   const child = {}, iframe = { contentWindow: child, isConnected: true };
   const page = { chrome: { webview: { postMessage: (message: string) => bodies.push(message) } } };
-  runInNewContext(readFileSync(new URL("../prototype/channel-server/src/app_windows/page-player.js", import.meta.url), "utf8"), {
+  runInNewContext(readFileSync(new URL("../crates/server/src/app_windows/page-player.js", import.meta.url), "utf8"), {
     crypto: webcrypto, TextEncoder, window: page, top: page,
     document: { readyState: "loading", querySelectorAll: () => [iframe] },
     addEventListener: (type: string, listener: (event: unknown) => void) => { if (type === "message") listeners.push(listener); },
@@ -53,7 +53,7 @@ function candidateBridge(clock?: Pick<typeof globalThis, "setTimeout" | "clearTi
   let videos: ReturnType<typeof ownedVideo>[] = [];
   const iframes: { contentWindow: object; isConnected: boolean }[] = [];
   const page = { chrome: { webview: { postMessage: (body: string) => bodies.push(body) } } };
-  runInNewContext(readFileSync(new URL("../prototype/channel-server/src/app_windows/page-player.js", import.meta.url), "utf8"), {
+  runInNewContext(readFileSync(new URL("../crates/server/src/app_windows/page-player.js", import.meta.url), "utf8"), {
     crypto: webcrypto, TextEncoder, URL, AbortController, window: page, top: page,
     location: { hostname: "owned.test" }, document: { readyState: "loading", title: "Owned", querySelectorAll: (tag: string) => tag === "video" ? videos : iframes },
     addEventListener(type: string, listener: (event: unknown) => void) { listeners.set(type, [...listeners.get(type) ?? [], listener]); },

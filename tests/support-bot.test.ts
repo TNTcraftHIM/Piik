@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { expect, test, vi } from 'vitest';
-import { attachSupportBot } from '../prototype/channel-browser/examples/support-bot';
-import type { TextParticipant } from '../prototype/channel-browser/node/text-participant';
+import { attachSupportBot } from '../crates/browser/examples/support-bot';
+import type { TextParticipant } from '../crates/browser/node/text-participant';
 import type { ChannelMessage } from '../src/client/channel/protocol';
 
 const mention = { userId: 'bot', start: 0, end: 6 };

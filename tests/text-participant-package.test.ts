@@ -14,7 +14,7 @@ test("stable SDK packages require their clean source; development and beta keep 
   const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", windowsHide: true }).trim();
   const write = (name: string, text: string) => { const file = join(root, name); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); };
   const buildMarker = join(root, "build/fixture-built");
-  const source = "prototype/channel-browser/node/index.ts";
+  const source = "crates/browser/node/index.ts";
   const packageEntry = join(root, "scripts/package-text-participant.mjs");
   const run = (version: string, suffix: string, changeDuringBuild = false) => {
     const output = join(root, "build", suffix);
@@ -33,18 +33,18 @@ test("stable SDK packages require their clean source; development and beta keep 
       copyFileSync(join(project, "scripts", file), join(root, "scripts", file));
     }
     symlinkSync(resolve(project, "node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir");
-    write(".gitignore", "/build/\n/node_modules/\n/prototype/channel-browser/pkg/\n");
+    write(".gitignore", "/build/\n/node_modules/\n/crates/browser/pkg/\n");
     write("package.json", JSON.stringify({ type: "module", license: "MIT", devDependencies: { ws: "8.23.1", zod: "4.6.6" } }));
-    write("prototype/channel-core/development-version.json", '{"major":3,"minor":0}\n');
+    write("crates/core/development-version.json", '{"major":3,"minor":0}\n');
     write("LICENSE", "Generated fixture license\n");
-    write("prototype/channel-browser/node/README.md", "Generated SDK packaging fixture\n");
+    write("crates/browser/node/README.md", "Generated SDK packaging fixture\n");
     write(source, 'export const generated = "unchanged";\n');
     // Exercise the real package entry, TypeScript, esbuild and npm pack without a Rust build.
     write("scripts/package-licenses.mjs", 'import {writeFileSync} from "node:fs"; export function writeChannelWebLicenseNotices(_root, output) {writeFileSync(output,"Generated notices\\n");}\n');
-    write("prototype/channel-browser/build.mjs", `import {mkdirSync,writeFileSync,appendFileSync} from "node:fs";
+    write("crates/browser/build.mjs", `import {mkdirSync,writeFileSync,appendFileSync} from "node:fs";
 mkdirSync("build",{recursive:true}); writeFileSync("build/fixture-built","built");
-mkdirSync("prototype/channel-browser/pkg",{recursive:true});
-writeFileSync("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm",new Uint8Array([0,97,115,109,1,0,0,0]));
+mkdirSync("crates/browser/pkg",{recursive:true});
+writeFileSync("crates/browser/pkg/piik_browser_bg.wasm",new Uint8Array([0,97,115,109,1,0,0,0]));
 if(process.env.PIIK_SDK_FIXTURE_CHANGE) appendFileSync(${JSON.stringify(source)},"export const duringBuild=true;\\n");
 `);
     git("add", "--", ".");

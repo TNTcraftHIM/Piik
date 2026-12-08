@@ -1,0 +1,665 @@
+//! A temporary video carrier on an existing selected flow. The source generation
+//! and the receiver's exact SDP exchange belong to this Output, not to the room.
+use super::*;
+use piik_core::wire::{PictureSignal, PictureState};
+
+pub(super) struct Picture {
+    pub(super) flow: Uuid,
+    pub(super) incumbent: Uuid,
+    source_feed: crate::media::video::Video,
+    pub(super) output: Output,
+    pub(super) exchange: Option<Uuid>,
+    pub(super) accepted: bool,
+    pub(super) deadline: Instant,
+}
+impl Picture {
+    pub(super) fn has_floor(&self) -> bool {
+        self.output.has_floor(&self.source_feed)
+    }
+
+    pub(super) fn binding(&self, exchange: Uuid) -> PictureSignal {
+        PictureSignal {
+            flow_id: self.flow,
+            stream_id: self.output.stream.clone(),
+            exchange_id: exchange,
+            state: PictureState::Offered,
+        }
+    }
+    fn source_is_current(&self, source: &Source) -> bool {
+        #[cfg(feature = "capture")]
+        {
+            source
+                .video()
+                .is_some_and(|current| current.same(&self.source_feed))
+                && self.output.same_picture_candidates(source)
+        }
+        #[cfg(not(feature = "capture"))]
+        {
+            let _ = source;
+            false
+        }
+    }
+    fn matches(&self, event: &PictureSignal) -> bool {
+        self.flow == event.flow_id
+            && self.exchange == Some(event.exchange_id)
+            && self.output.stream == event.stream_id
+    }
+}
+
+#[cfg(feature = "capture")]
+fn live_capture(producers: &HashMap<Uuid, PreparedSource>, id: Uuid) -> Option<Source> {
+    let owner = producers.get(&id)?;
+    if !owner.selected || owner.producer.is_stopped() {
+        return None;
+    }
+    owner
+        .producer
+        .capture()?
+        .producer
+        .source
+        .borrow()
+        .as_ref()
+        .filter(|s| s.id == id)
+        .cloned()
+}
+
+#[cfg(feature = "capture")]
+pub(super) fn picture_slot(
+    pair: &Pair,
+    producers: &HashMap<Uuid, PreparedSource>,
+    publications: &HashMap<Uuid, PublicationInfo>,
+) -> Option<(Uuid, Uuid)> {
+    if !pair.connected()
+        || pair.pending_offer.is_some()
+        || pair.plan.outgoing.iter().any(|f| !f.selected)
+    {
+        return None;
+    }
+    pair.plan.outgoing.iter().find_map(|flow| {
+        let old = pair.outputs.get(&(flow.id, MediaKind::Video))?;
+        if publications.get(&flow.publication_id)?.paused
+            || old.wants_picture()
+            || !old.delivered.load(Ordering::Relaxed)
+            || !pair.stable_outputs.as_ref()?.contains(&old.id)
+        {
+            return None;
+        }
+        let source = live_capture(producers, old.source)?;
+        if source
+            .video()
+            .zip(old.trial_attempt.as_ref())
+            .is_some_and(|(feed, tried)| tried.same(feed))
+        {
+            return None;
+        }
+        let available = source.picture_candidates().next().is_some();
+        available.then_some((flow.id, old.id))
+    })
+}
+
+#[cfg(feature = "capture")]
+impl Pair {
+    pub(super) fn clear_trial_attempt(&mut self, trial: &Picture) {
+        if let Some(old) = self
+            .outputs
+            .get_mut(&(trial.flow, MediaKind::Video))
+            .filter(|o| o.id == trial.incumbent)
+        {
+            old.trial_attempt = None;
+        }
+    }
+}
+
+impl Driver {
+    /// Project current owner facts without advancing sampling windows or publishing demand.
+    pub(super) fn picture_diagnostics(&self) -> Vec<serde_json::Value> {
+        self.pairs.values().flat_map(|pair| {
+            #[cfg(feature = "capture")]
+            let slot = picture_slot(pair, &self.local_producers, &self.publications);
+            #[cfg(not(feature = "capture"))]
+            let slot: Option<(Uuid, Uuid)> = None;
+            let estimate = *pair.bandwidth.borrow();
+            pair.plan.outgoing.iter().filter(|flow| flow.selected).filter_map(move |flow| {
+                let output = pair.outputs.get(&(flow.id, MediaKind::Video))?;
+                let trial = pair.picture.as_ref().filter(|trial| trial.flow == flow.id);
+                #[cfg(feature = "capture")]
+                let capture = live_capture(&self.local_producers, output.source);
+                #[cfg(feature = "capture")]
+                let attempted = capture.as_ref().and_then(Source::video)
+                    .zip(output.trial_attempt.as_ref())
+                    .is_some_and(|(feed, previous)| previous.same(feed));
+                #[cfg(feature = "capture")]
+                let live_capture = capture.is_some();
+                #[cfg(not(feature = "capture"))]
+                let (attempted, live_capture) = (false, false);
+                let grants = |out: &Output| {
+                    #[cfg(feature = "capture")]
+                    {
+                        let collect = |demands: &[crate::media::encodings::VideoDemand]| {
+                            demands.iter().filter(|demand| demand.output == out.id).map(|demand| {
+                                let (kind, codec, bps) = match demand.encoding {
+                                    crate::media::encodings::EncodingRequest::Forward => ("forward", None, None),
+                                    crate::media::encodings::EncodingRequest::Paused => ("paused", None, None),
+                                    crate::media::encodings::EncodingRequest::Encode(codec, bps) => ("encode", Some(codec), Some(bps.get())),
+                                };
+                                serde_json::json!({"rid":demand.rid, "allocationEncoderBps":demand.allocation.encoder_bps,
+                                    "request":kind, "encoder":codec, "requestedEncoderBps":bps})
+                            }).collect::<Vec<_>>()
+                        };
+                        if let Some(producer) = self.local_producers.get(&out.source)
+                            .filter(|source| source.selected && !source.producer.is_stopped())
+                            .and_then(|source| source.producer.capture())
+                        {
+                            return Some(collect(&producer.producer.diagnostics_demands()));
+                        }
+                        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+                        if let Some(grants) = self.derived.get(&out.source)
+                            .and_then(|producer| producer.with_diagnostic_demands(collect))
+                        {
+                            return Some(grants);
+                        }
+                    }
+                    let _ = out;
+                    None::<Vec<serde_json::Value>>
+                };
+                let formats = |out: &Output| out.codecs().iter().map(|codec| {
+                    crate::media::diagnostic_format(&codec.rtp_codec)
+                }).collect::<Vec<_>>();
+                let trial_state = trial.map(|trial| serde_json::json!({
+                    "outputId":trial.output.id, "incumbentOutputId":trial.incumbent,
+                    "sourceId":trial.output.source, "exchangeId":trial.exchange,
+                    "accepted":trial.accepted, "candidateFormatNegotiated":trial.output.has_trial_codec(),
+                    "floorFormatNegotiated":trial.has_floor(),
+                    "negotiatedFormats":formats(&trial.output), "publishedGrants":grants(&trial.output),
+                }));
+                Some(serde_json::json!({
+                    "pairId":pair.plan.id, "flowId":flow.id, "outputId":output.id, "sourceId":output.source,
+                    "connected":pair.connected(), "feedbackBps":estimate.feedback(),
+                    "pendingOffer":pair.pending_offer.is_some(),
+                    "hasUnselectedFlow":pair.plan.outgoing.iter().any(|flow| !flow.selected),
+                    "publicationPaused":self.publications.get(&flow.publication_id).map(|info|info.paused),
+                    "stableOutput":pair.stable_outputs.as_ref().map(|stable|stable.contains(&output.id)),
+                    "deliveredFloor":output.delivered.load(Ordering::Relaxed),
+                    "wantsPicture":output.wants_picture(), "liveCaptureSource":live_capture, "attemptedForCurrentFeed":attempted,
+                    "selectedPictureSlot":slot == Some((flow.id, output.id)),
+                    "trialAllocationState":if trial.is_some() {"created"} else {"not_created"},
+                    "negotiatedFormats":formats(output), "publishedGrants":grants(output), "trial":trial_state,
+                }))
+            })
+        }).collect()
+    }
+
+    pub(super) async fn picture_receipt(&mut self, pair: Uuid, event: PictureSignal) {
+        let grant = if event.state == PictureState::Presented {
+            let Some(trial) = self.pairs.get(&pair).and_then(|p| p.picture.as_ref()) else {
+                return;
+            };
+            self.bandwidth_plans(Instant::now())
+                .get(&pair)
+                .and_then(|plan| plan.video.get(&trial.output.id))
+                .is_some_and(|allocation| allocation.encoder_bps > 0)
+        } else {
+            true
+        };
+        #[cfg(feature = "capture")]
+        let authoritative = self
+            .pairs
+            .get(&pair)
+            .and_then(|p| p.picture.as_ref())
+            .is_some_and(|trial| {
+                live_capture(&self.local_producers, trial.output.source)
+                    .is_some_and(|s| trial.source_is_current(&s))
+            });
+        #[cfg(not(feature = "capture"))]
+        let authoritative = false;
+        let Some(p) = self.pairs.get_mut(&pair) else {
+            return;
+        };
+        let Some(trial) = &p.picture else { return };
+        if !trial.matches(&event) {
+            return;
+        }
+        let key = (trial.flow, MediaKind::Video);
+        let current = p
+            .outputs
+            .get(&key)
+            .is_some_and(|old| old.id == trial.incumbent && old.source == trial.output.source)
+            && p.plan.outgoing.iter().any(|flow| {
+                flow.selected
+                    && self
+                        .publications
+                        .get(&flow.publication_id)
+                        .is_some_and(|i| !i.paused)
+                    && flow.id == trial.flow
+                    && self.sources.get(&trial.output.source).is_some_and(|s| {
+                        s.matches(flow, MediaKind::Video) && trial.source_is_current(s)
+                    })
+            });
+        if !current || !authoritative {
+            return;
+        }
+        match event.state {
+            PictureState::Accepted => {
+                let trial = p.picture.as_mut().unwrap();
+                trial.accepted = true;
+                trial.output.set_paused(false);
+            }
+            PictureState::Presented
+                if grant
+                    && trial.accepted
+                    && trial.has_floor()
+                    && trial
+                        .output
+                        .video_input()
+                        .and_then(|i| i.upgrade())
+                        .is_some_and(|i| i.promote_trial()) =>
+            {
+                let trial = p.picture.take().unwrap();
+                let selected = p.outputs.get_mut(&key).unwrap();
+                let old = std::mem::replace(selected, trial.output);
+                #[cfg(feature = "capture")]
+                {
+                    // The selected carrier inherits this source's attempt, including after encoder failure.
+                    selected.trial_attempt = Some(trial.source_feed);
+                }
+                // The other media kind retains its existing Output/stream/SSRC.
+                old.close(&p.pc).await;
+            }
+            PictureState::Failed | PictureState::Presented => {
+                let trial = p.picture.take().unwrap();
+                #[cfg(feature = "capture")]
+                if !grant {
+                    p.clear_trial_attempt(&trial);
+                }
+                trial.output.close(&p.pc).await;
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    pub(super) async fn update_pictures(
+        &mut self,
+        plans: &HashMap<Uuid, bandwidth::BandwidthPlan>,
+    ) {
+        let now = Instant::now();
+        for (id, p) in &mut self.pairs {
+            #[cfg(windows)]
+            let connected = p.connected() && p.pending_offer.is_none();
+            for flow in &p.plan.outgoing {
+                let Some(output) = p.outputs.get_mut(&(flow.id, MediaKind::Video)) else {
+                    continue;
+                };
+                #[cfg(windows)]
+                if output.trial_attempt.is_some() {
+                    let source = live_capture(&self.local_producers, output.source);
+                    let owner = self.local_producers.get(&output.source).and_then(|p| p.producer.capture());
+                    let eligible = connected && flow.selected && self.publications.get(&flow.publication_id).is_some_and(|p| !p.paused);
+                    if let Some((floor, owner)) = source.as_ref().and_then(Source::video).zip(owner).filter(|_| eligible) {
+                        let state = p.state.clone();
+                        output.consider_software_return(floor, &owner.producer.control,
+                            move || state.load(Ordering::Acquire) == PeerState::Connected as u8);
+                    } else if let Some(input) = output.video_input().and_then(|i| i.upgrade()) {
+                        input.cancel_cpu_return();
+                    }
+                }
+                if output.trial_attempt.is_some()
+                    && (!flow.selected
+                        || !self
+                            .publications
+                            .get(&flow.publication_id)
+                            .is_some_and(|p| !p.paused)
+                        || !live_capture(&self.local_producers, output.source).is_some_and(|s| {
+                            s.picture_candidates().next().is_some()
+                        }))
+                {
+                    output.trial_attempt = None;
+                }
+            }
+            if let Some(trial) = &p.picture {
+                let serving = p
+                    .outputs
+                    .get(&(trial.flow, MediaKind::Video))
+                    .is_some_and(|o| o.id == trial.incumbent && o.source == trial.output.source);
+                let watching = p.plan.outgoing.iter().any(|f| {
+                    f.id == trial.flow
+                        && f.selected
+                        && self
+                            .publications
+                            .get(&f.publication_id)
+                            .is_some_and(|info| !info.paused)
+                        && self.sources.get(&trial.output.source).is_some_and(|src| {
+                            src.matches(f, MediaKind::Video)
+                                && trial.source_is_current(src)
+                        })
+                });
+                let withdrawn = !serving
+                    || !watching
+                    || !live_capture(&self.local_producers, trial.output.source)
+                        .is_some_and(|s| trial.source_is_current(&s))
+                    || plans[id].rejected.contains(&trial.output.id)
+                    || trial.accepted
+                        && plans[id]
+                            .video
+                            .get(&trial.output.id)
+                            .is_none_or(|v| v.encoder_bps == 0)
+                    || !p.connected();
+                if withdrawn || now >= trial.deadline {
+                    let trial = p.picture.take().unwrap();
+                    if withdrawn {
+                        p.clear_trial_attempt(&trial);
+                    }
+                    trial.output.close(&p.pc).await;
+                }
+                continue;
+            }
+            if !p.connected()
+                || p.bandwidth.borrow().feedback().is_none()
+                || p.pending_offer.is_some()
+                || p.plan.outgoing.iter().any(|f| !f.selected)
+            {
+                continue;
+            }
+            let Some((flow, slot)) = picture_slot(p, &self.local_producers, &self.publications)
+            else {
+                continue;
+            };
+            if !plans[id]
+                .video
+                .get(&slot)
+                .is_some_and(|v| v.encoder_bps > 0)
+            {
+                continue;
+            }
+            let key = (flow, MediaKind::Video);
+            let old = p.outputs.get_mut(&key).unwrap();
+            let Some(source) = live_capture(&self.local_producers, old.source) else {
+                continue;
+            };
+            old.trial_attempt = source.video().cloned();
+            let incumbent = old.id;
+            let stream = Uuid::new_v4().to_string();
+            if let Ok(mut candidate) = Output::new(
+                &p.pc,
+                &source,
+                stream,
+                *id,
+                key,
+                self.events.clone(),
+                p.reports.clone(),
+                false,
+                false,
+            )
+            .await
+            {
+                if candidate.prepare_picture(&p.pc).await.is_err() {
+                    candidate.close(&p.pc).await;
+                    continue;
+                }
+                p.picture = Some(Picture {
+                    flow: key.0,
+                    incumbent,
+                    source_feed: source.video().expect("raw video was selected").clone(),
+                    output: candidate,
+                    exchange: None,
+                    accepted: false,
+                    deadline: now + Duration::from_millis(piik_core::SCREEN_PREPARE_MS),
+                });
+            }
+        }
+    }
+}
+
+#[cfg(all(test, windows, feature = "capture"))]
+#[tokio::test]
+async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> Result<()> {
+    use crate::capture::{VideoCodec, VideoCodecMode};
+    use crate::peer::tests::support::{h264, Fixture};
+
+    let mut fixture = Fixture::new(h264()).await?;
+    let result = async {
+        fixture
+            .until(|f| f.driver.pairs[&f.sink].connected())
+            .await?;
+        let scope = CaptureScope {
+            room_id: fixture.publication.room_id.clone(),
+            publication_id: fixture.publication.id,
+            binding_id: Uuid::new_v4(),
+        };
+        let _lease = fixture.driver.selected_fixture(
+            scope.clone(),
+            CaptureLifetime::PageControl,
+            VideoCodecMode::Auto,
+        )?;
+        let owner = fixture
+            .driver
+            .local_producers
+            .values()
+            .find(|p| p.scope.publication_id == scope.publication_id)
+            .unwrap();
+        let capture = &owner.producer.capture().unwrap().producer;
+        let mut source = capture.source.borrow().as_ref().unwrap().clone();
+        source.origin = SourceOrigin::Capture(vec![VideoCodec::Vp8, VideoCodec::Av1].into());
+        capture.source.send_replace(Some(source.clone()));
+        fixture
+            .driver
+            .publications
+            .get_mut(&scope.publication_id)
+            .unwrap()
+            .session_id = fixture.driver.session;
+        fixture.driver.sources.insert(source.id, source.clone());
+
+        let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
+        pair.plan.outgoing.retain(|f| f.selected);
+        let flow = &mut pair.plan.outgoing[0];
+        flow.input_flow_id = None;
+        let key = (flow.id, MediaKind::Video);
+        let old = Output::new(
+            &pair.pc,
+            &source,
+            "trial-lifetime".into(),
+            fixture.sink,
+            key,
+            fixture.driver.events.clone(),
+            pair.reports.clone(),
+            false,
+            false,
+        )
+        .await?;
+        let id = old.id;
+        old.delivered.store(true, Ordering::Relaxed);
+        if let Some(other) = pair.outputs.insert(key, old) {
+            other.close(&pair.pc).await;
+        }
+        pair.pending_offer = None;
+        pair.stable_outputs
+            .get_or_insert_with(Default::default)
+            .insert(id);
+        pair.bandwidth = watch::channel(transport::Estimate::Feedback(3_000_000.)).1;
+
+        let drive = |driver: &Driver| driver.bandwidth_plans(Instant::now());
+        let plan = drive(&fixture.driver);
+        fixture.driver.reconcile_producers(&plan).await;
+        let sampled = fixture.driver.local_diagnostics().await?;
+        let row = sampled["pictureEligibility"].as_array().unwrap().iter()
+            .find(|row| row["outputId"] == id.to_string()).unwrap();
+        assert_eq!(row["feedbackBps"], 3_000_000.0);
+        assert_eq!(row["selectedPictureSlot"], true);
+        assert_eq!(row["trialAllocationState"], "not_created");
+        assert_eq!(row["publishedGrants"][0]["allocationEncoderBps"],
+            plan[&fixture.sink].video[&key.0].encoder_bps);
+        let source_row = sampled["sources"].as_array().unwrap().iter()
+            .find(|row| row["sourceId"] == source.id.to_string()).unwrap();
+        assert_eq!(source_row["encoderCandidates"], serde_json::json!(["vp8", "av1"]));
+
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
+        let first = pair
+            .picture
+            .as_mut()
+            .expect("positive headroom starts a trial");
+        first.accepted = true;
+        pair.bandwidth = watch::channel(transport::Estimate::Feedback(0.)).1;
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
+        fixture
+            .driver
+            .pairs
+            .get_mut(&fixture.sink)
+            .unwrap()
+            .bandwidth = watch::channel(transport::Estimate::Feedback(3_000_000.)).1;
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        let retry = fixture
+            .driver
+            .pairs
+            .get_mut(&fixture.sink)
+            .unwrap()
+            .picture
+            .as_mut()
+            .expect("restored grant rearms");
+        retry.accepted = true;
+        retry.deadline = Instant::now();
+        for _ in 0..3 {
+            let plans = drive(&fixture.driver);
+            fixture.driver.update_pictures(&plans).await;
+            assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
+        }
+        assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, id);
+
+        // A fresh source opportunity may present, then lose that worker after promotion.
+        let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
+        pair.outputs.get_mut(&key).unwrap().trial_attempt = None;
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        let trial = fixture.driver.pairs.get_mut(&fixture.sink).unwrap().picture.as_mut().unwrap();
+        let exchange = Uuid::new_v4();
+        trial.exchange = Some(exchange);
+        trial.accepted = true;
+        let mut receipt = trial.binding(exchange);
+        receipt.state = PictureState::Presented;
+        let output = trial.output.id;
+        let floor = source.video().unwrap();
+        let av1 = crate::media::video::Video::new(floor.time(), floor.changed());
+        let codec = VideoCodec::Av1.matching_format();
+        av1.set_codec(codec.clone())?;
+        let input = trial.output.video_input().unwrap().upgrade().unwrap();
+        trial.output.confirm(Some(vec![
+            crate::media::RtpCodecParameters { rtp_codec: source.codec().clone(), payload_type: 96 },
+            crate::media::RtpCodecParameters { rtp_codec: codec.clone(), payload_type: 45 },
+        ]), Some(&source));
+        input.select(&av1, true)?;
+        input.set_active(true);
+        av1.write(crate::EncodedFrame { bytes: vec![1], keyframe: true, vp8: None, presentation_time: Instant::now() });
+        input.sent_trial_packet(&av1, codec);
+        fixture.driver.picture_receipt(fixture.sink, receipt).await;
+        assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, output);
+        fixture.driver.event(Event::EncodingFailed {
+            publication_id: scope.publication_id, source: source.id, video: av1, retired_supply: None,
+        }).await?;
+        let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
+        let selected = &pair.outputs[&key];
+        assert!(!selected.wants_picture());
+        selected.delivered.store(true, Ordering::Relaxed);
+        pair.stable_outputs.as_mut().unwrap().insert(output);
+        let plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&plans).await;
+        assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
+        Ok(())
+    }
+    .await;
+    fixture.close().await;
+    result
+}
+
+
+#[cfg(test)]
+#[tokio::test]
+async fn failed_outputs_keep_their_join_after_retirement() -> Result<()> {
+    use crate::media::{clock::SourceTime, video::Video};
+    use crate::peer::tests::support::{vp8, Fixture};
+    use rtc_shared::time::SystemInstant;
+
+    crate::diagnostics::install()?;
+    let mut fixture = Fixture::new(vp8()).await?;
+    let result = async {
+        let pair = fixture.sink;
+        let flow = fixture.plans.last().unwrap().outgoing[0].id;
+        let key = (flow, MediaKind::Video);
+        fixture.until(|f| f.driver.pairs[&pair].outputs.contains_key(&key)).await?;
+        let live = &fixture.driver.pairs[&pair].outputs[&key];
+        let floor = live.id;
+        let source = live.source;
+        let stale = Uuid::new_v4();
+        let current = fixture.driver.sources[&source].clone();
+        let before = fixture.driver.local_diagnostics().await?;
+        let selected = |snapshot: &serde_json::Value| snapshot["pictureEligibility"].as_array().unwrap()
+            .iter().find(|item| item["outputId"] == floor.to_string()).cloned().unwrap();
+        let recorded = selected(&before);
+        anyhow::ensure!(recorded["sourceId"] == source.to_string());
+        anyhow::ensure!(recorded["trialAllocationState"] == "not_created" && recorded["trial"].is_null());
+        let source_row = before["sources"].as_array().unwrap().iter()
+            .find(|item| item["sourceId"] == source.to_string()).unwrap();
+        anyhow::ensure!(source_row["encoderCandidates"].is_array() && source_row["format"]["mime"].is_string());
+        let pc = fixture.driver.pairs[&pair].pc.clone();
+        let output = Output::new(&pc, &current, Uuid::new_v4().to_string(), pair, key,
+            fixture.driver.events.clone(), Default::default(), false, false).await?;
+        let trial = output.id;
+        let now = Instant::now();
+        fixture.driver.pairs.get_mut(&pair).unwrap().picture = Some(Picture {
+            flow, incumbent: floor, source_feed: Video::new(SourceTime::local(now, SystemInstant::now(now)), Default::default()),
+            output, exchange: None, accepted: false, deadline: now + Duration::from_secs(5),
+        });
+
+        let sampled = fixture.driver.local_diagnostics().await?;
+        let recorded = selected(&sampled);
+        anyhow::ensure!(recorded["trial"]["outputId"] == trial.to_string());
+        // No demand names the trial's output yet. Its source has no producer here, or has one that
+        // published none for it: a Windows worker derives a producer for a received VP8 source.
+        anyhow::ensure!(recorded["trial"]["publishedGrants"].as_array().is_none_or(|grants| grants.is_empty()));
+        let mut picture_zip = Vec::new();
+        crate::diagnostics::snapshot().with_app_state(sampled)
+            .write_archive(&mut picture_zip, "test", "test", "fixture", crate::diagnostics::ExportOptions::default())?;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(picture_zip))?;
+        let exported: serde_json::Value = serde_json::from_reader(zip.by_name("app-state.json")?)?;
+        anyhow::ensure!(selected(&exported) == recorded);
+        anyhow::ensure!(!recorded.to_string().contains("candidate:") && !recorded.to_string().contains("sprop-parameter-sets"));
+
+        fixture.driver.output_failed(pair, key, stale, trial).await;
+        anyhow::ensure!(fixture.driver.pairs[&pair].picture.is_some());
+        fixture.driver.output_failed(pair, key, source, trial).await;
+        fixture.driver.output_failed(pair, key, source, trial).await;
+        anyhow::ensure!(fixture.driver.pairs[&pair].picture.is_none());
+        anyhow::ensure!(fixture.driver.pairs[&pair].outputs[&key].id == floor);
+        fixture.driver.output_failed(pair, key, source, floor).await;
+
+        let live = fixture.driver.local_diagnostics().await?;
+        for id in [trial, floor] {
+            anyhow::ensure!(!live["outputs"].as_array().unwrap().iter().any(|item| item["outputId"] == id.to_string()));
+        }
+        let mut bytes = Vec::new();
+        crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "test", "fixture",
+            crate::diagnostics::ExportOptions::default())?;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+        let events = serde_json::Deserializer::from_reader(zip.by_name("events.ndjson")?)
+            .into_iter::<serde_json::Value>();
+        let mut found = Vec::new();
+        for event in events {
+            let message = event?["message"].as_str().unwrap_or_default().to_owned();
+            let Ok(fact) = serde_json::from_str::<serde_json::Value>(&message) else { continue; };
+            if fact["event"] != "failed_output_retired" || fact["pairId"] != pair.to_string() { continue; }
+            anyhow::ensure!(fact["flowId"] == flow.to_string() && fact["sourceId"] == source.to_string());
+            anyhow::ensure!(fact.as_object().unwrap().len() == 6);
+            found.push((fact["output"].as_str().unwrap().to_string(), fact["trial"].as_bool().unwrap()));
+        }
+        anyhow::ensure!(found == [(trial.to_string(), true), (floor.to_string(), false)], "{found:?}");
+        Ok(())
+    }.await;
+    fixture.close().await;
+    result
+}

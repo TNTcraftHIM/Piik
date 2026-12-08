@@ -1152,8 +1152,8 @@ test.each(["cancel", "revoke"])("a retired download cannot retain its OPFS file 
 
 test("small and animated images retain their original file and send a separate thumbnail", async () => {
   const files = setup();
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  const core = await import("../crates/browser/pkg/piik_browser.js");
+  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ initializeRuntime: async () => {},
     attachment_limits: () => JSON.stringify({ maxFileBytes: 2048, maxRetainedBytes: 4096, maxRetainedFiles: 8, maxInlineImageBytes: 1024, maxInlineImageEdge: 1280 }),
     attachment_media_type: core.attachment_media_type,

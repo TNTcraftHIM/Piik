@@ -2,7 +2,7 @@ import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelConversation } from "../src/client/channel/conversation";
 import * as hosting from "../src/client/channel/hosting";
-import type { HostedRoom, PeerDelivery } from "../prototype/channel-browser/src/hosting-contract";
+import type { HostedRoom, PeerDelivery } from "../crates/browser/src/hosting-contract";
 import type { ChannelSnapshot, ConversationReply, ConversationPacket } from "../src/client/channel/protocol";
 import { readFile } from "node:fs/promises";
 
@@ -80,8 +80,8 @@ test("the Browser room host fans out Core-selected reactions and suppresses an a
 });
 
 test("conversation uses Domain delivery without peers and checks sender, recipient and binding", async () => {
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
-  await rust.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
+  await rust.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust,
     initializeRuntime: async () => {},
   } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import semver from "semver";
-import developmentVersion from "../prototype/channel-core/development-version.json" with { type: "json" };
+import developmentVersion from "../crates/core/development-version.json" with { type: "json" };
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 export const isReleaseVersion = (value) => typeof value === "string" &&

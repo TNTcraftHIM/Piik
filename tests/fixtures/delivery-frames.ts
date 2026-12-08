@@ -1,4 +1,4 @@
-import type { OutgoingFrames } from "../../prototype/channel-browser/pkg/piik_channel_browser";
+import type { OutgoingFrames } from "../../crates/browser/pkg/piik_browser";
 
 // A fixture acting as the writer consumes the real encoder cursor.
 export function* framesOf(reply: OutgoingFrames) {

@@ -26,7 +26,7 @@ test.each([
   [{ type: 'welcome', major: PRODUCT_VERSION.major + 1 }, { update: 'participant' }],
   [{ type: 'welcome', major: PRODUCT_VERSION.major }, { name: 'ZodError' }],
 ])('rejects an incompatible or malformed handshake %o before issuing credentials', async (header, expected) => {
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const client = new TextParticipant({ url: 'ws://fixture.invalid', origin: 'http://fixture.invalid', name: 'Fixture' });
   const credential = vi.fn();
   client.on('credential', credential);
@@ -48,7 +48,7 @@ test.each([
 
 
 test('only Welcome or admission refusal can finish startup', async () => {
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const client = new TextParticipant({ url: 'ws://fixture.invalid', origin: 'http://fixture.invalid' });
   const credential = vi.fn();
   client.on('credential', credential);
@@ -68,7 +68,7 @@ test('only Welcome or admission refusal can finish startup', async () => {
 });
 
 test.each(['welcome', 'admission', 'browse'] as const)('stop fences the pending %s continuation before it can subscribe or announce ready', async phase => {
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   vi.useFakeTimers();
   const [local, host, binding, user] = Array.from({ length: 4 }, () => randomUUID());
   const client = new TextParticipant({ url: 'ws://fixture.invalid', origin: 'http://fixture.invalid', roomId: 'room', name: 'Fixture',
@@ -106,7 +106,7 @@ test.each(['welcome', 'admission', 'browse'] as const)('stop fences the pending 
 });
 
 test.each(['revoked', 'rebound'] as const)('a %s room retires requests while preserving pending browse', async change => {
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   vi.useFakeTimers();
   const [local, user, host, binding] = Array.from({ length: 4 }, () => randomUUID());
   const client = new TextParticipant({ url: 'ws://fixture.invalid', origin: 'http://fixture.invalid', name: 'Fixture', roomId: 'room' });
@@ -177,7 +177,7 @@ test.each(['revoked', 'rebound'] as const)('a %s room retires requests while pre
 });
 
 test('concurrent stop callers await the same leave and socket retirement, including its failure', async () => {
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   vi.useFakeTimers();
   const [local, host, binding, user] = Array.from({ length: 4 }, () => randomUUID());
   const client = new TextParticipant({ url: 'ws://fixture.invalid', origin: 'http://fixture.invalid', roomId: 'room', name: 'Fixture' });
@@ -216,7 +216,7 @@ test('concurrent stop callers await the same leave and socket retirement, includ
 });
 
 test.each(['receipt-first', 'close-first'] as const)('browse readiness follows %s socket ordering', async order => {
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   vi.useFakeTimers();
   const [local, host, binding, user] = Array.from({ length: 4 }, () => randomUUID());
   const welcome = { type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local, selfProfile: { id: user },
@@ -251,7 +251,7 @@ test.each(['receipt-first', 'close-first'] as const)('browse readiness follows %
 });
 
 test.each(['hosted', 'lightweight'] as const)('Node room creation respects %s writer placement', async hostingMode => {
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   vi.useFakeTimers();
   const [sessionId, userId] = Array.from({ length: 2 }, () => randomUUID());
   const client = new TextParticipant({ url: 'ws://fixture.invalid', origin: 'http://fixture.invalid', name: 'Fixture' });
@@ -305,7 +305,7 @@ test.each(['hosted', 'lightweight'] as const)('Node room creation respects %s wr
 });
 
 test('failed initial browse retires the welcomed socket before connect rejects', async () => {
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const client = new TextParticipant({ url: 'ws://fixture.invalid', origin: 'http://fixture.invalid', name: 'Fixture', roomId: 'missing' });
   const settled = vi.fn();
   const connected = client.connect().catch((error: Error) => { settled(); return error; });

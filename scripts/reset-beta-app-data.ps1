@@ -11,7 +11,7 @@ if ([string]::IsNullOrWhiteSpace($DataDirectory)) {
   $DataDirectory = Join-Path $localAppData "Piik\channel-app"
 }
 
-$appProcesses = @(Get-Process -Name "piik-app", "piik-channel-app" -ErrorAction SilentlyContinue)
+$appProcesses = @(Get-Process -Name "piik-channel-app", "piik-app" -ErrorAction SilentlyContinue)
 if ($appProcesses.Count -gt 0) {
   throw "Piik App is still running. Close it normally, then run this script again."
 }

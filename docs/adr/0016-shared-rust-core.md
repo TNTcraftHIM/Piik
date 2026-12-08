@@ -19,15 +19,15 @@ ADR-0012 each accepted a larger runtime to avoid.
 
 ## Decision
 
-1. One Rust crate, [`channel-core`](../../prototype/channel-core/src), owns
+1. One Rust crate, [`piik-core`](../../crates/core/src), owns
    domain admission, room authority, conversation and history rules,
    activity and publication plans, and transport leases. Callers supply connection
    identity and time and deliver events. The domain rules are separate from the
    optional SQLite persistence implementation packaged in the same crate.
 2. Three adapters execute that crate and own their local resources:
-   [Browser](../../prototype/channel-browser) through WASM with IndexedDB,
-   [Native](../../prototype/channel-native) with SQLite and the RTC SDK, and
-   [Server](../../prototype/channel-server) for domain HTTP and WebSocket I/O,
+   [Browser](../../crates/browser) through WASM with IndexedDB,
+   [Native](../../crates/native) with SQLite and the RTC SDK, and
+   [Server](../../crates/server) for domain HTTP and WebSocket I/O,
    which also composes the App. Adapters bind runtime identities, invoke the
    shared rules for their role and execute the resulting effects.
 3. The hierarchy is Channel, Room, Activity. A channel owns identities, the room

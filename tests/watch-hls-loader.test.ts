@@ -6,7 +6,7 @@ vi.mock("../src/shared/media-resource", () => ({
 }));
 import { createWatchHlsLoader, watchHlsUrl } from "../src/client/channel/watch-hls-loader";
 import { type WatchByteReader, type WatchByteResult } from "../src/client/channel/watch-resource";
-import { read_window } from "../prototype/channel-browser/pkg/piik_channel_browser";
+import { read_window } from "../crates/browser/pkg/piik_browser";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const bytes = Uint8Array.from({ length: 400000 }, (_, i) => i % 251);

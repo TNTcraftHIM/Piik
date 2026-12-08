@@ -29,11 +29,11 @@ vi.mock("node:child_process", async (original) => ({
       source.nativeBuilt = true;
       expect(args).toContain("--no-default-features");
       expect(args).not.toContain("--features");
-      expect(args[args.indexOf("--bin") + 1]).toBe("piik-channel-prototype");
+      expect(args[args.indexOf("--bin") + 1]).toBe("piik-server");
       expect(args[args.indexOf("--target") + 1]).toBe("x86_64-unknown-linux-musl");
       const binary = join(options.env.CARGO_TARGET_DIR!, args[args.indexOf("--target") + 1]!, "release");
       mkdirSync(binary, { recursive: true });
-      writeFileSync(join(binary, "piik-channel-prototype"), "fixture Server");
+      writeFileSync(join(binary, "piik-server"), "fixture Server");
       if (source.scenario === "shared-replaced") {
         writeFileSync(join(source.web, "assets", "index-fixture.js"), source.revision + " replacement");
         recordChannelWeb(source.web, { version: "v3.0.0-beta.31", revision: source.revision });
@@ -64,8 +64,8 @@ vi.mock("node:fs", async (original) => {
     return stat;
   } };
 });
-vi.mock("../scripts/build-channel-web.mjs", () => ({
-  buildChannelWeb: () => {
+vi.mock("../scripts/build-web.mjs", () => ({
+  buildWeb: () => {
     source.webBuilds++;
     return source.web;
   },

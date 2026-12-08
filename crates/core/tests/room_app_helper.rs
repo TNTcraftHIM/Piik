@@ -1,0 +1,148 @@
+#![cfg(feature = "sqlite")]
+#[allow(dead_code)]
+mod support;
+
+use std::collections::BTreeSet;
+use piik_core::wire::{Event, ReplyResult, RoomAccess};
+use serde_json::{json, Value};
+use support::RoomNetwork;
+use uuid::Uuid;
+
+fn command(net: &mut RoomNetwork, socket: Uuid, request: Value) {
+    let kind = request["type"].as_str().unwrap().to_owned();
+    let effects = net.command(socket, request);
+    let errors: Vec<_> = effects.events.iter().filter_map(|(_, event)| match event {
+        Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } => Some(code),
+        _ => None,
+    }).collect();
+    assert!(errors.is_empty(), "{kind}: {errors:?}");
+}
+fn join(net: &mut RoomNetwork, socket: Uuid, credential: Option<&str>) -> (Uuid, String) {
+    net.command(socket,json!({"type":"join","name":"Generated participant","credential":credential})).events.into_iter()
+        .find_map(|(_,event)| match event {Event::Welcome{session_id,credential,..}=>Some((session_id,credential)),_=>None}).unwrap()
+}
+fn allowed(a: usize, b: usize) -> bool { (a.max(b) < 4 && a.abs_diff(b) == 1) || (a.min(b), a.max(b)) == (2, 4) }
+fn settle(net: &mut RoomNetwork, sockets: &[Uuid], sessions: &[Uuid], observed: &mut BTreeSet<Uuid>) {
+    loop {
+        let next=sockets.iter().enumerate().find_map(|(a,&socket)| net.state(socket).pairs.iter()
+            .find(|p| !observed.contains(&p.id)).map(|p|(a,p.id,p.peer_id)));
+        let Some((a,id,peer))=next else {break};
+        observed.insert(id);
+        let b=sessions.iter().position(|candidate|*candidate==peer).expect("fixture endpoint");
+        if allowed(a,b) {
+            command(net,sockets[a],json!({"type":"link_state","pairId":id,"state":"connected"}));
+            command(net,sockets[b],json!({"type":"link_state","pairId":id,"state":"connected"}));
+        } else {
+            command(net,sockets[a],json!({"type":"link_state","pairId":id,"state":"failed"}));
+        }
+    }
+}
+fn deliveries(net: &RoomNetwork,sockets:&[Uuid],publication:Uuid)->Vec<(usize,usize)> {
+    let sessions:Vec<_>=sockets.iter().map(|s|net.authority.session_for_connection(*s).unwrap()).collect();
+    sockets.iter().enumerate().flat_map(|(sender,&socket)|net.state(socket).pairs.iter().flat_map(move|pair|
+        pair.outgoing.iter().filter(move|f|f.publication_id==publication&&f.selected).map(move |_|(sender,pair.peer_id))))
+        .map(|(sender,peer)|(sender,sessions.iter().position(|s|*s==peer).unwrap())).collect()
+}
+
+#[test]
+fn helper_binding_requires_a_current_same_member_endpoint_and_grants_no_room_access() {
+    let mut net = RoomNetwork::new();
+    let [browser, native, other, text] = [(); 4].map(|_| Uuid::new_v4());
+    let (owner, credential) = join(&mut net, browser, None);
+    let (helper, _) = join(&mut net, native, Some(&credential));
+    let (stranger, _) = join(&mut net, other, None);
+    let text_peer = net.command(text, json!({"type":"join","name":"Text only","credential":credential,"canUsePeerTransport":false}))
+        .events.into_iter().find_map(|(_, e)| match e { Event::Welcome { session_id, .. } => Some(session_id), _ => None }).unwrap();
+    for (target, expected) in [(owner, "invalid_subscription"), (stranger, "forbidden"), (text_peer, "helper_unavailable"), (Uuid::new_v4(), "helper_unavailable")] {
+        let effects = net.command(browser, json!({"type":"set_helper","helperSessionId":target}));
+        assert!(effects.events.iter().any(|(_, event)| matches!(event,
+            Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == expected)));
+    }
+    let room = net.create(other, RoomAccess::Private, false);
+    let durable = serde_json::to_value(net.authority.export_state()).unwrap();
+    command(&mut net, browser, json!({"type":"set_helper","helperSessionId":helper}));
+    assert_eq!(serde_json::to_value(net.authority.export_state()).unwrap(), durable);
+    assert_eq!(net.state(browser).sessions.iter().find(|s| s.id == owner).unwrap().helper_session_id, Some(helper));
+    assert!(!net.state(native).channel.rooms.iter().find(|r| r.id == room).unwrap().reads());
+    assert!(net.state(native).pairs.iter().all(|p| p.rooms.is_empty() && p.incoming.is_empty() && p.outgoing.is_empty()));
+    command(&mut net, native, json!({"type":"leave"}));
+    assert_eq!(net.state(browser).sessions.iter().find(|s| s.id == owner).unwrap().helper_session_id, None);
+}
+
+#[test]
+fn room_helper_is_shared_by_screen_and_voice_until_its_owner_retires() {
+    let mut net=RoomNetwork::new();
+    // Browser A — Native A — Native B — Browser B. A third listener reaches only Native B.
+    let sockets=[();5].map(|_|Uuid::new_v4());
+    let (browser_a,credential_a)=join(&mut net,sockets[0],None);
+    let (native_a,_)=join(&mut net,sockets[1],Some(&credential_a));
+    let (browser_b,credential_b)=join(&mut net,sockets[3],None);
+    let (native_b,_)=join(&mut net,sockets[2],Some(&credential_b));
+    let (listener,_)=join(&mut net,sockets[4],None);
+    let sessions=[browser_a,native_a,native_b,browser_b,listener];
+    let room=net.create(sockets[1],RoomAccess::Public,false);
+    for socket in [sockets[0],sockets[3]] {command(&mut net,socket,json!({"type":"browse","roomId":room,"active":true}));}
+    let screen=Uuid::new_v4();
+    command(&mut net,sockets[1],json!({"type":"publish","publication":{"id":screen,"roomId":room,"kind":"screen","source":{"kind":"screen","name":null},"videoSettings":{"ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":30,"maxBitrate":2500000},"degradationPreference":"balanced"}}}));
+    for (browser,helper) in [(0,native_a),(3,native_b)] {
+        command(&mut net,sockets[browser],json!({"type":"set_helper","helperSessionId":helper}));
+        command(&mut net,sockets[browser],json!({"type":"subscribe","publicationId":screen,"enabled":true}));
+    }
+    let mut observed=BTreeSet::new();
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    let screen_edges=deliveries(&net,&sockets,screen);
+    assert!(screen_edges.contains(&(1,0))&&screen_edges.contains(&(1,2))&&screen_edges.contains(&(2,3)),"screen edges {screen_edges:?}");
+    let voices=[Uuid::new_v4(),Uuid::new_v4()];
+    for (browser,microphone) in [(0,voices[0]),(3,voices[1])] {
+        command(&mut net,sockets[browser],json!({"type":"voice","roomId":room,"joined":true,"muted":false,"deafened":false}));
+        command(&mut net,sockets[browser],json!({"type":"publish","publication":{"id":microphone,"roomId":room,"kind":"voice"}}));
+    }
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    let after=[deliveries(&net,&sockets,voices[0]),deliveries(&net,&sockets,voices[1])];
+    println!("CONTROL shared_room_helpers voice_edges={after:?}");
+    assert!(after[0].contains(&(0,1))&&after[0].contains(&(1,2))&&after[0].contains(&(2,3)),"A voice did not follow confirmed three-edge path");
+    assert!(after[1].contains(&(3,2))&&after[1].contains(&(2,1))&&after[1].contains(&(1,0)),"B voice did not follow confirmed three-edge path");
+    let summary=net.state(sockets[2]).channel.rooms.iter().find(|r|r.id==room).unwrap();
+    assert!(!summary.reading && !summary.participant_session_ids.contains(&native_b), "assistance does not forge a Browser room visit");
+    assert!(net.state(sockets[2]).voice.iter().all(|voice| ![native_a,native_b].contains(&voice.session_id)), "helpers do not join voice themselves");
+    command(&mut net,sockets[1],json!({"type":"unpublish","publicationId":screen}));
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    assert_eq!([deliveries(&net,&sockets,voices[0]),deliveries(&net,&sockets,voices[1])],after,"stopping screen must not retire voice assistance");
+    command(&mut net,sockets[3],json!({"type":"set_helper","helperSessionId":null}));
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    assert!(deliveries(&net,&sockets,voices[0]).is_empty());
+    assert!(net.state(sockets[3]).voice.iter().any(|v|v.session_id==browser_b),"App removal preserves ordinary Browser voice intent");
+    command(&mut net,sockets[3],json!({"type":"set_helper","helperSessionId":native_b}));
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    assert_eq!([deliveries(&net,&sockets,voices[0]),deliveries(&net,&sockets,voices[1])],after);
+    command(&mut net,sockets[4],json!({"type":"voice","roomId":room,"joined":true,"muted":true,"deafened":false}));
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    assert!(deliveries(&net,&sockets,voices[0]).contains(&(2,4)));
+    assert!(deliveries(&net,&sockets,voices[1]).contains(&(2,4)));
+    command(&mut net,sockets[2],json!({"type":"relay_capacity","roomId":room,"capacity":0}));
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    let off=[deliveries(&net,&sockets,voices[0]),deliveries(&net,&sockets,voices[1])];
+    println!("CONTROL explicit_native_b_off voice_edges={off:?}");
+    assert_eq!(off[0], after[0], "Off must stop the third-party branch and retain linked final delivery");
+    assert!(off[1].contains(&(2,4)), "Off preserves delivery of the linked Browser's own voice");
+    command(&mut net,sockets[4],json!({"type":"voice","roomId":room,"joined":false,"muted":true,"deafened":false}));
+    command(&mut net,sockets[2],json!({"type":"relay_capacity","roomId":room,"capacity":null}));
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    assert_eq!([deliveries(&net,&sockets,voices[0]),deliveries(&net,&sockets,voices[1])],after);
+    command(&mut net,sockets[3],json!({"type":"voice","roomId":room,"joined":false,"muted":true,"deafened":false}));
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    command(&mut net,sockets[3],json!({"type":"browse","roomId":room,"active":false}));
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    assert!(net.state(sockets[2]).pairs.iter().all(|pair|pair.incoming.is_empty()&&pair.outgoing.is_empty()),"last room activity retires helper content grants");
+    assert_eq!(net.state(sockets[0]).sessions.iter().find(|s|s.id==browser_b).unwrap().helper_session_id,Some(native_b),"idle Domain binding is not room participation");
+    command(&mut net,sockets[3],json!({"type":"set_helper","helperSessionId":null}));
+    assert_eq!(net.state(sockets[0]).sessions.iter().find(|s|s.id==browser_b).unwrap().helper_session_id,None);
+    command(&mut net,sockets[3],json!({"type":"set_helper","helperSessionId":native_b}));
+    command(&mut net,sockets[3],json!({"type":"voice","roomId":room,"joined":true,"muted":true,"deafened":false}));
+    settle(&mut net,&sockets,&sessions,&mut observed);
+    assert!(deliveries(&net,&sockets,voices[0]).contains(&(2,3)));
+    command(&mut net,sockets[2],json!({"type":"leave"}));
+    assert_eq!(net.state(sockets[0]).sessions.iter().find(|s|s.id==browser_b).unwrap().helper_session_id,None);
+    assert!(net.state(sockets[3]).voice.iter().any(|v|v.session_id==browser_b));
+    assert!(net.state(sockets[3]).pairs.iter().all(|pair|pair.incoming.iter().all(|flow|flow.publication_id!=voices[0])));
+}

@@ -201,7 +201,7 @@ authorized room, as in [Mattermost webhooks](https://docs.mattermost.com/develop
 and [Zulip interactive bots](https://zulip.com/help/interactive-bots-api),
 without a generic webhook server or a second Markdown format. Existing
 cumulative reaction counts are not ballots. The
-[independent text example](../../prototype/channel-browser/examples/README.md)
+[independent text example](../../crates/browser/examples/README.md)
 uses its own identity with the shared Core signer and reply verifier.
 
 Embedding arbitrary web tools adds identity, capability and instance-lifetime
@@ -211,7 +211,7 @@ shows; shared pads, checklists and queues can begin as links or bot replies.
 
 ### Local OBS Input
 
-The [runtime reference](../../prototype/channel-server/README.md#local-obs-input)
+The [runtime reference](../../crates/server/README.md#local-obs-input)
 owns the user flow, credentials and platform scope of
 [OBS WHIP output](https://obsproject.com/kb/whip-streaming-guide).
 [WHIP](https://www.rfc-editor.org/rfc/rfc9725.html) owns each input resource's

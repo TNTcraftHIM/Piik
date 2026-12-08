@@ -5,7 +5,7 @@ import { ByteDelivery } from "../src/client/channel/byte-delivery";
 import { readWatchBytes } from "../src/client/channel/watch-bytes";
 import { createResourceWatchMedia, WATCH_MEDIA_RESPONSE_MS } from "../src/client/channel/watch-media";
 import { windowWatchReads, type WatchByteReader } from "../src/client/channel/watch-resource";
-import { read_window } from "../prototype/channel-browser/pkg/piik_channel_browser";
+import { read_window } from "../crates/browser/pkg/piik_browser";
 import * as hosting from "../src/client/channel/hosting";
 import type { WatchBytePlan } from "../src/client/channel/protocol";
 

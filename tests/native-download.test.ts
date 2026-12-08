@@ -8,7 +8,7 @@ import { ChannelAttachments } from "../src/client/channel/attachments";
 
 const noDelivery = { setFiles() {}, startDownload: async () => {}, cancelDownload() {}, written() {} };
 
-const reportScript = readFileSync(new URL("../prototype/channel-server/src/app_windows/download.rs", import.meta.url), "utf8")
+const reportScript = readFileSync(new URL("../crates/server/src/app_windows/download.rs", import.meta.url), "utf8")
   .match(/const REPORT: &str = r#"([\s\S]*?)"#;/)![1];
 afterEach(() => { vi.runOnlyPendingTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 

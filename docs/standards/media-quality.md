@@ -102,7 +102,7 @@ Piik does not automatically mute either microphone or switch between them.
   selected ceiling, rounded to even dimensions. Small sources are not enlarged
   to a fixed landscape canvas. Windows uses its existing converter; Linux uses
   GStreamer's size negotiation. GStreamer stays a system dependency of the
-  Linux App ([requirements](../../prototype/channel-native/README.md)): bundling
+  Linux App ([requirements](../../crates/native/README.md)): bundling
   a media runtime of more than 80 MB would defeat the thin platform adapter.
   Source resizing does not create a new room or
   route, and frame envelopes carry actual output dimensions. Network adaptation

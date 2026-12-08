@@ -1,6 +1,6 @@
 import { anySignal } from "../lib/abort-signal";
 import type { ISOFile, Movie, Track } from "mp4box";
-import { read_window } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+import { read_window } from "../../../crates/browser/pkg/piik_browser";
 import { readWatchWindows, WATCH_READ_SIZE } from "./watch-read-windows";
 import { hasWatchMediaSource, type WatchByteReader, type WatchByteResult } from "./watch-resource";
 import { watchElementFailure } from "./watch-media-failure";

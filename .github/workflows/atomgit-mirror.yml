@@ -40,7 +40,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/
-            /prototype/channel-core/development-version.json
+            /crates/core/development-version.json
             /package.json
             /package-lock.json
             /.node-version

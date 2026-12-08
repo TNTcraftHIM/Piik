@@ -71,7 +71,7 @@ App supplies only its STUN address on the selected network. **Public address** a
 standalone Server supply public STUN addresses by default.
 Changing STUN only changes address discovery. If the channel operator already has a
 TURN service, they can check compatible builds and configuration in the
-[App and Server ICE configuration reference](../../prototype/channel-server/README.md#ice-server-configuration).
+[App and Server ICE configuration reference](../../crates/server/README.md#ice-server-configuration).
 
 Choose trusted services: they receive participants' public IP addresses. The
 [WebRTC connection guide](https://webrtc.org/getting-started/peer-connections)

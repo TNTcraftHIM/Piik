@@ -20,7 +20,7 @@ import java.util.zip.ZipInputStream;
 
 /** Bootstrap only; Rust owns rooms, site approval, launcher and networking. */
 final class NativeRuntime implements AutoCloseable {
-  static { System.loadLibrary("piik_channel_android"); }
+  static { System.loadLibrary("piik_android"); }
   final CompletableFuture<String> stopped = new CompletableFuture<>();
   private long handle;
   private String entry;

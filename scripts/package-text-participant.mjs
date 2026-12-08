@@ -9,7 +9,7 @@ import { assertCleanRevision } from "./build-workspace.mjs";
 import { buildVersion, isReleaseVersion } from "./release-version.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const browser = "prototype/channel-browser";
+const browser = "crates/browser";
 const entry = `${browser}/node/index`;
 const output = resolve(process.argv[2] ?? join(root, "build", "text-participant"));
 const npm = process.env.npm_execpath;
@@ -41,7 +41,7 @@ try {
     format: "esm",
     external: Object.keys(dependencies),
   });
-  const wasm = `${browser}/pkg/piik_channel_browser_bg.wasm`;
+  const wasm = `${browser}/pkg/piik_browser_bg.wasm`;
   mkdirSync(join(staging, browser, "pkg"), { recursive: true });
   copyFileSync(join(root, wasm), join(staging, wasm));
 

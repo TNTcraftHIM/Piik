@@ -10,7 +10,7 @@ and the Browser Rust/WASM adapter's notices into `third-party-licenses.txt`.
 Rust App, Server and Android notices use the existing
 [cargo-about configuration](./rust-about.toml) and each owning Cargo manifest/lock.
 Missing license text or changed pinned contents stops packaging.
-The [Native dependency owner](../prototype/channel-native/README.md#rtc-dependency)
+The [Native dependency owner](../crates/native/README.md#rtc-dependency)
 records retained Rust repairs and their removal criteria.
 
 App and Android notices also retain the WebRTC

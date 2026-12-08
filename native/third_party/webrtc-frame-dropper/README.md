@@ -1,6 +1,6 @@
 # WebRTC encoder frame dropping
 
-The [Rust encoder utility](../../../prototype/channel-native/src/capture/frame_dropper.rs)
+The [Rust encoder utility](../../../crates/native/src/capture/frame_dropper.rs)
 is a semantic port of WebRTC's `modules/video_coding/utility/frame_dropper.{h,cc}`
 and `rtc_base/numerics/exp_filter.{h,cc}` at commit
 [`6f37672d358475cd17544121a12494da454d85fb`](https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/).

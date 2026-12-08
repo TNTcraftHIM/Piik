@@ -3,7 +3,7 @@
 English · [简体中文](./deployment.zh-CN.md)
 
 This file owns routine immutable Server releases. The Rust runtime's environment
-is described in [Server startup](../prototype/channel-server/README.md#run);
+is described in [Server startup](../crates/server/README.md#run);
 [systemd](../deploy/systemd/piik.service.example) and
 [container](../deploy/container/compose.yaml) examples consume that configuration. Exact production
 identity is owned by the immutable release descriptor, runtime `REVISION`, and
@@ -34,7 +34,7 @@ docker compose --env-file deploy/container/.env -f deploy/container/compose.yaml
 
 Open the printed link in your owner browser profile. It uses the running
 Server’s Web origin; its time limit and single use are described under
-[Development Server](../prototype/channel-server/README.md#development-server).
+[Development Server](../crates/server/README.md#development-server).
 
 ## Release Boundary
 
@@ -70,7 +70,7 @@ That does not make the current Piik Server a stateless Function: it owns a live
 channel authority, durable SQLite files and Native UDP transport. Its fixed UDP
 media entry must be reachable separately from HTTP/WebSocket; an accessible
 HTTP tunnel or an offered forwarding capability does not prove media
-connectivity. The [Server startup reference](../prototype/channel-server/README.md#public-origin-and-udp)
+connectivity. The [Server startup reference](../crates/server/README.md#public-origin-and-udp)
 owns these listener settings. Functions have
 [bounded invocation lifetimes](https://vercel.com/docs/functions/limitations)
 and a [read-only filesystem with temporary scratch space](https://vercel.com/docs/functions/runtimes).
@@ -112,7 +112,7 @@ For an authorized isolated trial, copy the template outside the checkout as
    Import a private owner seed as `PIIK_CHANNEL_OWNER_KEY` using
    [`fly secrets import --stage --app <app-name>`](https://docs.fly.io/flyctl/cmd/fly_secrets_import)
    from private stdin, so the credential stays out of the template and shell history.
-   Enable [server forwarding](../prototype/channel-server/README.md#server-forwarding)
+   Enable [server forwarding](../crates/server/README.md#server-forwarding)
    in the trial configuration to verify the Server media path.
 4. Run `fly deploy --config /path/to/fly.toml --ha=false`. This uses the chosen
    image and creates the configured volume on first deployment. Verify that
@@ -168,7 +168,7 @@ unchanged. The deployment wrapper rejects a package for another host architectur
 `piik-<revision>-windows-amd64-runtime.zip`, with `piik-server.exe` in place of the
 Linux executable. It uses the same descriptor and checksum inventory; containers
 and `release-server.sh` remain Linux-only. Windows operation follows the
-[Rust Server startup reference](../prototype/channel-server/README.md#run).
+[Rust Server startup reference](../crates/server/README.md#run).
 
 Public Release pages expose the runnable packages and put package checksums in
 the release body.
@@ -300,7 +300,7 @@ background, using GitHub and the AtomGit fallback under the
 owns provenance, version comparison and the distinction between a newer release
 and a different build.
 
-The Rust Server provides a [one-shot operator check](../prototype/channel-server/README.md#run)
+The Rust Server provides a [one-shot operator check](../crates/server/README.md#run)
 and one non-blocking startup notice for released builds. Checks fetch metadata
 only; they do not install an update, replace files or interrupt a running share.
 

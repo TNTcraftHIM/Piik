@@ -291,7 +291,7 @@ If Android asks, allow this browser or file manager to install the downloaded AP
 If Android reports a signature or package conflict, check that the APK belongs
 to the same source as the installed App. Do not uninstall or clear App
 data just to retry: that can remove hosted rooms and history. Keep a
-[backup](../../prototype/channel-server/README.md#saved-data-and-files) before
+[backup](../../crates/server/README.md#saved-data-and-files) before
 switching sources. Browser identity and settings are stored separately.
 
 ### If macOS blocks Piik App
@@ -347,7 +347,7 @@ Piik App can use a temporary certificate for a local network invitation. Check t
 1. On the computer running the channel, open the App launcher and expand **Local connection details**. Select **Copy verification details** to get the HTTPS address and the certificate’s **SHA-256 fingerprint**.
 2. In the warning’s certificate details, compare the **SHA-256 fingerprint** with the value your friend confirms over a trusted channel. Continue only if the fingerprints match.
 
-The temporary certificate changes when the App running the channel restarts. If your browser will not let you continue, use a channel address whose certificate your device already trusts. See the [server setup guide](../../prototype/channel-server/README.md#run).
+The temporary certificate changes when the App running the channel restarts. If your browser will not let you continue, use a channel address whose certificate your device already trusts. See the [server setup guide](../../crates/server/README.md#run).
 
 </details>
 
@@ -378,7 +378,7 @@ When room creation fails, check the channel connection. Room creation
 uses the channel's established WebSocket. If Piik says the room does not meet the
 channel's creation policy, ask the channel owner which rooms guests can create.
 If the WebSocket connection itself returns HTTP 403, check the proxy logs,
-the upstream service and the browser's exact origin. [server setup](../../prototype/channel-server/README.md#run)
+the upstream service and the browser's exact origin. [server setup](../../crates/server/README.md#run)
 
 ### If the page can’t connect to Piik App
 
@@ -424,7 +424,7 @@ Browser-hosted room, use that build at the original web address in the
 original browser profile.
 
 To try the new build while keeping the old data, use a separate browser profile,
-or start the desktop App or Server with a fresh data directory. The [saved-data reference](../../prototype/channel-server/README.md#saved-data-and-files) lists the directory settings.
+or start the desktop App or Server with a fresh data directory. The [saved-data reference](../../crates/server/README.md#saved-data-and-files) lists the directory settings.
 
 For attachment cleanup, use **Room settings → Records → Clear local room cache**.
 See [Manage a room](./room-tools.md#manage-a-room).

@@ -1,10 +1,10 @@
 ﻿import { readFile } from "node:fs/promises";
 import { expect, test, vi } from "vitest";
-import { initializeRuntime } from "../prototype/channel-browser/src/room-host";
+import { initializeRuntime } from "../crates/browser/src/room-host";
 
 test("concurrent callers share each WASM download and can retry a failed download", async () => {
   const error = new TypeError("download interrupted");
-  const bytes = await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm");
+  const bytes = await readFile("crates/browser/pkg/piik_browser_bg.wasm");
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(error)
     .mockResolvedValueOnce(new Response(new Uint8Array(bytes), { headers: { "Content-Type": "application/wasm" } }));
   try {

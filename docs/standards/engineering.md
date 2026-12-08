@@ -10,7 +10,7 @@ Keep conventional project entry points and tool-discovered configuration at the
 root. Scope-specific configuration belongs with its owner: `src/tsconfig.json`
 checks the Browser, `scripts/tsconfig.json` checks tooling/tests, and root
 `tsconfig.json` connects them. Cargo manifests and locks stay with each Rust crate.
-The [Module Map](#module-map) owns the source modules under `src/`, `prototype/`
+The [Module Map](#module-map) owns the source modules under `src/`, `crates/`
 and `mobile/`.
 
 | Location | What belongs here |
@@ -37,20 +37,20 @@ sibling `web/` tree without Node.
 
 | Owner | Responsibility and dependency boundary |
 | --- | --- |
-| `prototype/channel-core` | Domain admission, room authority, conversation/history, activity/publication plans, transport leases, wire, storage, routing and file rules; no Browser/Native/Server adapter dependency |
-| `prototype/channel-browser/src` | WASM calls, IndexedDB transactions and participant-owned file storage |
+| `crates/core` | Domain admission, room authority, conversation/history, activity/publication plans, transport leases, wire, storage, routing and file rules; no Browser/Native/Server adapter dependency |
+| `crates/browser/src` | WASM calls, IndexedDB transactions and participant-owned file storage |
 | `src/client/channel` | Browser session, peer carrier, media, room hosting, conversation, voice, files and attended input over core-owned plans |
-| `prototype/channel-native/src/session.rs`, `hosted_room.rs` | Authenticated Native participant, SQLite-backed rooms and admitted peer resources |
-| `prototype/channel-native/src/peer.rs`, `media` | RTC connections, encoded media forwarding and demand; the media library owns network adaptation |
-| `prototype/nat/src/{mapping,plan,search}.rs` | Pure allocator inference, replay, peer preparation plans and port-search order; Native owns sockets, authentication, pacing and RTC admission |
-| `prototype/channel-native/src/capture`, `input` | Platform capture/encoder lifetimes and consent-scoped input; App-selected operations retire with their control/page owner |
-| `prototype/channel-mpd` | Pure source-manifest inspection and selected DASH resources; no transport or page authority |
-| `prototype/channel-server/src/domain.rs` | Domain HTTP/WebSocket admission; persists Core-requested identity/directory checkpoints before delivering their effects |
-| `prototype/channel-server/src/lib.rs` | Explicit Server-owned Native hosting and service shutdown |
-| `prototype/channel-server/src/app*.rs` | Local approval, site namespaces, App-owned domains, launcher and public-link lifetime |
-| `prototype/channel-server/src/web.rs` | Shared static delivery, document cache policy and network entries; build-time compression belongs to `scripts/build-channel-web.mjs` |
+| `crates/native/src/session.rs`, `hosted_room.rs` | Authenticated Native participant, SQLite-backed rooms and admitted peer resources |
+| `crates/native/src/peer.rs`, `media` | RTC connections, encoded media forwarding and demand; the media library owns network adaptation |
+| `crates/nat/src/{mapping,plan,search}.rs` | Pure allocator inference, replay, peer preparation plans and port-search order; Native owns sockets, authentication, pacing and RTC admission |
+| `crates/native/src/capture`, `input` | Platform capture/encoder lifetimes and consent-scoped input; App-selected operations retire with their control/page owner |
+| `crates/mpd` | Pure source-manifest inspection and selected DASH resources; no transport or page authority |
+| `crates/server/src/domain.rs` | Domain HTTP/WebSocket admission; persists Core-requested identity/directory checkpoints before delivering their effects |
+| `crates/server/src/lib.rs` | Explicit Server-owned Native hosting and service shutdown |
+| `crates/server/src/app*.rs` | Local approval, site namespaces, App-owned domains, launcher and public-link lifetime |
+| `crates/server/src/web.rs` | Shared static delivery, document cache policy and network entries; build-time compression belongs to `scripts/build-web.mjs` |
 | `src/client/components`, `locales`, `ui`, `src/shared`, shared media/control helpers | Product controls, presentation and localized copy reused by App, Server and previews |
-| `prototype/channel-android`, `mobile/android` | JNI runtime and Android permission/service ownership; reuse Native capture and shared App composition |
+| `crates/android`, `mobile/android` | JNI runtime and Android permission/service ownership; reuse Native capture and shared App composition |
 | `mobile/cloudflared` | Overlay against its separately pinned upstream Go module; no Piik business core |
 
 [ADR-0016](../adr/0016-shared-rust-core.md) records the 3.0 framework. The
@@ -83,13 +83,13 @@ authorization and media lifecycles.
 
 | Boundary | Schema/validation owners |
 | --- | --- |
-| Domain admission and signaling | Core `wire.rs` and `wire_images.rs`, Browser `src/client/channel/protocol.ts`; I/O dispatch in `prototype/channel-server/src/domain.rs` |
+| Domain admission and signaling | Core `wire.rs` and `wire_images.rs`, Browser `src/client/channel/protocol.ts`; I/O dispatch in `crates/server/src/domain.rs` |
 | Room commands, confirmations and history | Core `host.rs`, `conversation.rs`, `history.rs` and storage adapters; Browser/Native deliver replies after the owned transaction commits |
 | Browser/App discovery and approval | `src/client/channel/app-link.ts`, shared discovery/picker schemas, Server `app.rs` and `app_sites.rs` |
 | Encoded capture/media | Native `capture`, `media` and `peer.rs`; platform producers retain their source clock and resource ownership |
 | Attended input | Core `input.rs`, Browser `channel/input.ts` and Native `input`; consent follows the current publication/page lease |
 | File and shared-media bytes | Core `attachment.rs`/`byte_delivery.rs`, Browser `byte-delivery.ts` with attachment/watch consumers, and Native `byte_delivery.rs` |
-| Configuration and persistence | Rust startup/App composition and Core storage owners; runtime setup in the [Server/App guide](../../prototype/channel-server/README.md) |
+| Configuration and persistence | Rust startup/App composition and Core storage owners; runtime setup in the [Server/App guide](../../crates/server/README.md) |
 | Release/update metadata | Existing packaging scripts and Rust `release.rs`; identity/compatibility in [versioning](./versioning.md) and operations in [deployment](../deployment.md) |
 
 The published 2.x [Browser wire fixture](https://github.com/TNTcraftHIM/Piik/blob/f2f9d27db66565f9234c16d46ddd10f4d143cc16/tests/fixtures/wire-samples.json) stays on its maintenance line.
@@ -155,19 +155,19 @@ the [introduction design](./public-introduction.md) and the [website runbook](..
 | --- | --- |
 | Room UI, share/watch workflow and page lifecycle | [ChannelPage](../../src/client/pages/ChannelPage.tsx), [Browser session](../../src/client/channel/session.ts), [room Stage](../../src/client/channel/stage.ts) for source selection and screen-quality edits |
 | Browser peer/media, playback proof and quality | [Channel media](../../src/client/channel/media.ts), [transport](../../src/client/channel/transport.ts), [decoded-frame proof](../../src/client/media/decoded-frame-proof.ts), [shared capture profiles](../../src/client/media/quality.ts) |
-| Domain admission, room authority and route plans | [Core](../../prototype/channel-core/src), [Domain I/O](../../prototype/channel-server/src/domain.rs) |
-| Confirmed conversation, history and storage | [Core host](../../prototype/channel-core/src/host.rs), [Browser room adapter](../../prototype/channel-browser/src/room-host.ts), [Native hosted room](../../prototype/channel-native/src/hosted_room.rs), [Browser room history](../../src/client/channel/room-history.ts) and its [window rules](../../src/client/channel/message-history.ts) |
+| Domain admission, room authority and route plans | [Core](../../crates/core/src), [Domain I/O](../../crates/server/src/domain.rs) |
+| Confirmed conversation, history and storage | [Core host](../../crates/core/src/host.rs), [Browser room adapter](../../crates/browser/src/room-host.ts), [Native hosted room](../../crates/native/src/hosted_room.rs), [Browser room history](../../src/client/channel/room-history.ts) and its [window rules](../../src/client/channel/message-history.ts) |
 | Binding-scoped interaction subscriptions | [Room reader](../../src/client/channel/room-reader.ts) owns admission and retirement; [interaction session](../../src/client/lib/room-interactions.ts) owns pending reactions and effects |
-| Files and selected copies | [Core delivery](../../prototype/channel-core/src/byte_delivery.rs), [Browser attachments](../../src/client/channel/attachments.ts), [Native delivery](../../prototype/channel-native/src/byte_delivery.rs) |
-| App discovery, approval and hosting | [Browser App link](../../src/client/channel/app-link.ts), [App composition](../../prototype/channel-server/src/app.rs), [site namespaces](../../prototype/channel-server/src/app_sites.rs), [local domain](../../prototype/channel-server/src/app_domain.rs) |
-| Native RTC/media and gateway mapping | [Native peer](../../prototype/channel-native/src/peer.rs), [mapping](../../prototype/channel-native/src/peer/mapping.rs), [media](../../prototype/channel-native/src/media.rs), [dependency provenance](../../prototype/channel-native/README.md#rtc-dependency) |
-| Platform source capture and encoding | [Rust capture](../../prototype/channel-native/src/capture), [upstream provenance](../../native/third_party) |
-| Attended input and committed-route forwarding | [Core input](../../prototype/channel-core/src/input.rs), [Browser input](../../src/client/channel/input.ts), [Native executor](../../prototype/channel-native/src/input) |
-| Android App and platform lifecycle | [Android guide](../../mobile/README.md), [JNI](../../prototype/channel-android), [Native capture](../../prototype/channel-native/src/capture/android), [system shell](../../mobile/android/app/src/main) |
+| Files and selected copies | [Core delivery](../../crates/core/src/byte_delivery.rs), [Browser attachments](../../src/client/channel/attachments.ts), [Native delivery](../../crates/native/src/byte_delivery.rs) |
+| App discovery, approval and hosting | [Browser App link](../../src/client/channel/app-link.ts), [App composition](../../crates/server/src/app.rs), [site namespaces](../../crates/server/src/app_sites.rs), [local domain](../../crates/server/src/app_domain.rs) |
+| Native RTC/media and gateway mapping | [Native peer](../../crates/native/src/peer.rs), [mapping](../../crates/native/src/peer/mapping.rs), [media](../../crates/native/src/media.rs), [dependency provenance](../../crates/native/README.md#rtc-dependency) |
+| Platform source capture and encoding | [Rust capture](../../crates/native/src/capture), [upstream provenance](../../native/third_party) |
+| Attended input and committed-route forwarding | [Core input](../../crates/core/src/input.rs), [Browser input](../../src/client/channel/input.ts), [Native executor](../../crates/native/src/input) |
+| Android App and platform lifecycle | [Android guide](../../mobile/README.md), [JNI](../../crates/android), [Native capture](../../crates/native/src/capture/android), [system shell](../../mobile/android/app/src/main) |
 | Voice, room tool and detached presentation | [Channel components](../../src/client/channel/components), [panel window](../../src/client/ui/panel-window.ts) |
 | Shared UI, copy and previews | [components](../../src/client/components), [locales](../../src/client/locales), [UI primitives](../../src/client/ui), [catalogue](../../src/client/pages/TooltipPreviewPage.tsx) |
-| Web build, compression and delivery | [shared builder](../../scripts/build-channel-web.mjs), [Rust static service](../../prototype/channel-server/src/web.rs), [frontend entry](../../src/client/main.tsx) |
-| Configuration, updates and packaging | [Server/App guide](../../prototype/channel-server/README.md), [Rust release checks](../../prototype/channel-server/src/release.rs), [deployment](../deployment.md) |
+| Web build, compression and delivery | [shared builder](../../scripts/build-web.mjs), [Rust static service](../../crates/server/src/web.rs), [frontend entry](../../src/client/main.tsx) |
+| Configuration, updates and packaging | [Server/App guide](../../crates/server/README.md), [Rust release checks](../../crates/server/src/release.rs), [deployment](../deployment.md) |
 | Independent Android tunnel helper | [Cloudflared owner](../../mobile/cloudflared/README.md), [builder](../../scripts/build-android.mjs) |
 | Public website, film and guides | [site](../../site), [website builder](../../scripts/build-website.mjs), [documentation ownership](./documentation.md) |
 
@@ -288,7 +288,7 @@ Apply each pattern where its condition occurs in the affected flow.
 - Deployment configuration describes available services; room preferences
   request allowed behavior. The server enforces the policy even when a client
   requests more. The UI retains the same controls and explains locked choices.
-  See [server forwarding](../../prototype/channel-server/README.md#server-forwarding);
+  See [server forwarding](../../crates/server/README.md#server-forwarding);
   avoid a second flag with the same job.
 - Comment on non-obvious reasons, constraints and surprising behavior, rather
   than narrating assignments or control flow. Package comments describe current
