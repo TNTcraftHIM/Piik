@@ -36,10 +36,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
-  simplest form that serves its product role. Review path planning, discovery,
-  forwarding, encoding, watch and file
-  delivery, room storage and session lifetimes. Validate a replacement before
-  reshaping its owner; remove superseded state and work in the same change.
+  simplest form that serves its product role. Review encoding, watch and file
+  delivery, room backup/import/replacement and session lifetimes. Validate a
+  replacement before reshaping its owner; remove superseded state and work in
+  the same change.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
   behavior beyond the implemented nearer-parent and sustained-limitation
   comparisons. Validate worker-owned Native encoder limitation attribution
@@ -58,8 +58,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   [loaded presentation control](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
   joins the return to its actual encoder, allocation and rendered output.
   Its paired return/stay follow-up delivered larger frames with worse cadence;
-  separate budget-driven worker startup from CPU-return effects when evaluating
-  playback benefit. The existing trace does not establish an incorrect handoff.
+  evaluate CPU-return benefit separately from the measured cold-start cost of a
+  required H264 handoff. Neither control establishes an incorrect handoff.
   Extend Browser CPU-return acceptance to
   additional real workloads and constrained links.
   Field-test the corrected encoded-frame queue under sender backpressure;
@@ -427,8 +427,7 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 - [ ] **Shared interface refinement.** Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
-  physical phones. Assess interactive cropping at the existing avatar/channel/
-  room image owner. Keep these refinements separate from the functional candidate.
+  physical phones. Keep these refinements separate from the functional candidate.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the

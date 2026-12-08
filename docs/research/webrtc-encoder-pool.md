@@ -421,6 +421,20 @@ incumbent that fits until the replacement's independent frame. Larger delivered
 frames do not by themselves establish a playback benefit. This video-only
 control does not change the return policy.
 
+A separate H264 control joined the reader's actual fit decision to worker
+startup and Chrome presentation. During one imposed grant window, neither
+incumbent fit at the two required selections; between them, the original feed
+was reselected and delivered an independent frame. The delivered replacement
+used the same NVIDIA H264 provider and 720p geometry. Selection to first RTP
+admission took 1.670 seconds, including 684 ms waiting for a usable raw frame
+and device and 456 ms configuring the encoder. Once encoded, the frame reached
+the RTP writer in 2 ms; its matching Chrome callback followed a 1.507-second
+picture gap. Parent raw-send timing does not isolate child receipt, and the
+initial incumbent exceeded the pre-intervention grant too. This identifies a
+cold-start cost without attributing it to the imposed cap or demonstrating
+premature retirement of an eligible feed. It does not justify warm spares,
+an allocation grace period or a CPU-return policy change.
+
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture
 time, as the [media-quality standard](../standards/media-quality.md#framework-owned-adaptation)

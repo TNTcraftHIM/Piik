@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { inlineImageFile, prepareInlineImage } from "../src/client/channel/image-preview";
-import { prepareIdentityImage } from "../src/client/channel/identity-image";
+import { openIdentityImage } from "../src/client/channel/identity-image";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -59,19 +59,15 @@ test("retiring an identity edit revokes the decode URL before a late result", as
   const create = vi.spyOn(URL, "createObjectURL");
   const revoke = vi.spyOn(URL, "revokeObjectURL");
   const detachImage = vi.fn();
-  const createCanvas = vi.fn();
   let finishDecode!: () => void;
   const decode = new Promise<void>(resolve => { finishDecode = resolve; });
   vi.stubGlobal("Image", class { decode() { return decode; } removeAttribute = detachImage; });
-  vi.stubGlobal("document", { createElement: createCanvas });
-
-  const result = prepareIdentityImage(new Blob(["synthetic image"], { type: "image/png" }), request.signal);
+  const result = openIdentityImage(new Blob(["synthetic image"], { type: "image/png" }), request.signal);
   request.abort();
   expect(detachImage).toHaveBeenCalledExactlyOnceWith("src");
   expect(revoke).toHaveBeenCalledExactlyOnceWith(create.mock.results[0].value);
 
   finishDecode();
   await expect(result).rejects.toMatchObject({ name: "AbortError" });
-  expect(createCanvas).not.toHaveBeenCalled();
   expect(revoke).toHaveBeenCalledOnce();
 });
