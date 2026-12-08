@@ -54,6 +54,7 @@ struct ProcessingUsage {
     pending: VecDeque<FrameTiming>,
     count: u64,
     last_processed_start_us: Option<i64>,
+    last_completed_us: Option<i64>,
     max_sample_diff_ms: f32,
     processing_ms: Filter,
     frame_diff_ms: Filter,
@@ -65,6 +66,7 @@ impl ProcessingUsage {
             pending: VecDeque::new(),
             count: 0,
             last_processed_start_us: None,
+            last_completed_us: None,
             max_sample_diff_ms: (1000.0 / 30.0) * 1.35,
             processing_ms: Filter {
                 alpha: 0.995,
@@ -91,6 +93,7 @@ impl ProcessingUsage {
     fn completed(&mut self, id: u32, now_us: i64) -> Option<i32> {
         if let Some(frame) = self.pending.iter_mut().find(|frame| frame.id == id) {
             frame.completed_us = Some(now_us);
+            self.last_completed_us = Some(now_us);
         }
         let mut duration = None;
         // Match the one-second asynchronous/layer observation window. Missing
@@ -173,9 +176,11 @@ impl EncodeUsage {
         self.usage.max_sample_diff_ms = (1000 / self.target_fps.max(7)) as f32 * 1.35;
     }
     pub fn started(&mut self, id: u32, pixels: u32, now_us: i64) {
+        // Synchronous encode time is busy work, not an idle input gap.
         if pixels != self.pixels
             || self
                 .last_started_us
+                .max(self.usage.last_completed_us)
                 .is_some_and(|last| now_us - last > FRAME_TIMEOUT_US)
         {
             self.pixels = pixels;
@@ -298,5 +303,45 @@ mod tests {
         assert_eq!(detector.usage.pending.len(), 1);
         assert_eq!(detector.usage.pending.front().unwrap().id, 3);
         // No spawned work or borrowed callbacks: normal Rust Drop owns retirement.
+    }
+
+    #[test]
+    fn long_synchronous_encodes_preserve_samples_until_real_idle() {
+        let mut detector = EncodeUsage::new(60);
+        let mut next_check = FIRST_CHECK_US;
+        let mut signals = Vec::new();
+        let mut check_due = |detector: &mut EncodeUsage, now| {
+            if now >= next_check {
+                next_check = now + CHECK_INTERVAL_US;
+                if let Some(signal) = detector.check(now) {
+                    signals.push(signal);
+                }
+            }
+        };
+        let mut now = 1_000_000;
+        // A ready source feeds the synchronous worker immediately after each
+        // slow encode. Only successful encoder work supplies usage samples.
+        for id in 0..=130 {
+            check_due(&mut detector, now);
+            detector.started(id, 1920 * 1080, now);
+            now += 2_000_000;
+            check_due(&mut detector, now);
+            detector.completed(id, now);
+            if id < MIN_SAMPLES as u32 {
+                let usage = detector.percent.unwrap();
+                assert!((LOW_USAGE..HIGH_USAGE).contains(&usage));
+            }
+            now += 1_000;
+        }
+        assert!(signals.contains(&UsageSignal::Overuse));
+        assert!(!signals.contains(&UsageSignal::Underuse));
+
+        // A genuine idle interval still resets the observations. A completion
+        // from absent work must not hide that gap.
+        now += FRAME_TIMEOUT_US;
+        detector.completed(u32::MAX, now - 1);
+        detector.started(131, 1920 * 1080, now);
+        assert_eq!(detector.percent, None);
+        assert_eq!(detector.usage.count, 0);
     }
 }

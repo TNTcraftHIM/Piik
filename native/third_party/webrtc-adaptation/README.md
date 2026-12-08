@@ -39,7 +39,7 @@ finds it at each frame, and counts whole buckets where upstream weighs the
 oldest.
 
 Each Windows/Android encoding worker owns one policy, its applied size/cadence
-and real encoder feedback. Synchronous Windows software H264/VP8 workers also
+and real encoder feedback. Windows software encoders and macOS software AV1 also
 measure admitted encode work through successful completion, before output waits;
 conversion/readback and downstream waiting are outside that interval. One policy
 combines QP and processing restrictions; each worker drops its timing state at
@@ -56,6 +56,13 @@ general ResourceAdaptationProcessor. Software usage checks are due after 100 ms,
 then every 5 s, on the existing worker's admission/completion callbacks; blocked
 workers do not synthesize catch-up checks. Upstream balanced defaults and recovery
 hysteresis are retained. This is not the complete WebRTC sender pipeline.
+
+For synchronous software workers, the idle reset uses the later of the last
+admission and its matching completion, rather than only the last admission in
+the pinned implementation. A long successful encode is busy time, so it does
+not clear the sample history. Genuine idle still resets it. The upstream
+120-sample bootstrap remains unchanged. The absence of a processing restriction
+does not by itself mean that the encoder has spare CPU capacity.
 
 The pinned C++ implementation and Rust candidate matched across VP8/H264,
 balanced/motion, disabled detail, threshold/drop boundaries, delayed size changes,
