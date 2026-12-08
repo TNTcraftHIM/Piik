@@ -70,10 +70,12 @@ pub(crate) fn demands(
     now: Instant,
 ) -> Vec<VideoDemand> {
     let negotiated: Arc<[RtpCodecParameters]> = codecs.into();
-    let directed = inputs.iter().any(|(_, input)| input.upgrade().is_some_and(|i|i.wants_av1()));
+    let picture = inputs.iter().filter_map(|(_, input)| input.upgrade()).find(|input| input.wants_picture());
+    let has_upgrade = source.picture_candidates().next().is_some();
     let grant = allocation.forwarding;
     let accepts = |codec: &super::RtpCodec| {
-        (!directed || codec.mime_type.eq_ignore_ascii_case("video/AV1")) && codecs.iter().any(|negotiated| super::compatible(codec, &negotiated.rtp_codec))
+        let family = picture.as_ref().map_or_else(|| !has_upgrade || !codec.is_picture_family(), |input| input.accepts_picture_family(codec));
+        family && codecs.iter().any(|negotiated| super::compatible(codec, &negotiated.rtp_codec))
     };
     let target = source.encoder_target(accepts);
     #[cfg(feature = "capture")]
@@ -584,6 +586,40 @@ mod tests {
             }],
             now,
         )
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn manual_picture_family_keeps_floor_and_binds_only_its_trial_to_the_receiver() -> Result<()> {
+        use crate::media::{MediaKind, SourceFeed, SourceOrigin};
+        use crate::capture::VideoCodecMode;
+        let now = Instant::now();
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let changed = Arc::new(Notify::new());
+        let floor = Video::new(time.clone(), changed.clone());
+        floor.set_codec(VideoCodec::H264.matching_format())?;
+        let viewer = Input::new(time.clone(), changed.clone());
+        let trial = Input::new(time, changed);
+        trial.mark_trial();
+        let hevc = VideoCodec::Hevc { main_tier_ceiling: 123 };
+        let formats: Vec<_> = [VideoCodec::H264, VideoCodec::Av1, hevc].into_iter().enumerate()
+            .map(|(n, codec)| RtpCodecParameters { rtp_codec: codec.matching_format(), payload_type: 100 + n as u8 })
+            .collect();
+        for (mode, expected) in [(VideoCodecMode::Hevc, hevc), (VideoCodecMode::Av1, VideoCodec::Av1)] {
+            assert_eq!(mode.initial(), VideoCodec::H264);
+            let mut candidates = vec![VideoCodec::H264];
+            candidates.extend([VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 30 }].into_iter().filter(|c| mode.allows_picture(*c)));
+            let source = Source { id: Uuid::new_v4(), publication_id: Uuid::new_v4(), kind: MediaKind::Video,
+                feed: SourceFeed::Video(floor.clone()), layers: None, origin: SourceOrigin::Capture(candidates.into()) };
+            let resolve = |input: &Arc<Input>, negotiated: &[RtpCodecParameters]| super::demands(
+                &source, Uuid::nil(), vec![(String::new(), Arc::downgrade(input))],
+                VideoAllocation { forwarding: EncodingDemand::Original, encoder_bps: 300_000 }, negotiated, now,
+            )[0].encoding;
+            assert_eq!(resolve(&viewer, &formats), EncodingRequest::Forward);
+            assert_eq!(resolve(&trial, &formats), EncodingRequest::Encode(expected, 300_000.try_into().unwrap()));
+            assert_eq!(resolve(&trial, &formats[..1]), EncodingRequest::Paused);
+        }
+        Ok(())
     }
 
     #[test]

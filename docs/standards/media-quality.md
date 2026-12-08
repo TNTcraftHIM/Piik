@@ -336,8 +336,9 @@ proves the candidate. It does not force every viewer to decode that family.
 Successful presentation alone does not establish low decoding cost. The
 remaining control and platform work is in [TODO](../todo.md#now).
 
-Current Native capture exposes VP8/Auto/H264. Windows H264 supports
-automatic or explicit software execution; VP8 uses the bundled libvpx encoder
+Native capture accepts the two independent preferences above. Its source catalog
+nominates locally available formats; the selected capture and actual output
+determine which can run. Windows VP8 uses the bundled libvpx encoder
 and software AV1 uses libaom. macOS also uses libaom for software AV1; Linux
 uses the installed AOM `av1enc` plugin. These codec paths do not establish
 hardware acceleration or successful startup on a particular device. Android's
@@ -347,17 +348,17 @@ Windows output details report the provider and hardware/software implementation
 of the encoder that actually supplied that output. A replacement updates the
 result only after its independent frame is accepted. Pure forwarding and
 adapters without implementation evidence leave that result unknown.
-Native Auto opens the real
+Native Auto and manual advanced-format preferences open the real compatible
 capture encoder and admits its first independent frame, with a parseable initial
-SPS for H.264. Where VP8 is supported, Auto allows four seconds for H.264 output
+SPS for H.264. Where VP8 is supported, they allow four seconds for H.264 output
 and retires a failed encoder before starting VP8. Android waits for capture
 input before starting that output timeout. Manual H264 requires valid H.264
 output and reports failure. Successful startup reuses the encoder and its first
 frame as the shared source and preview. Individual outputs can use another
 negotiated representation.
 
-Native automatic capture can try AV1 for an output when the capture
-adapter supplies it and bandwidth is available. The compatible video remains
+Native capture can try an allowed AV1 or HEVC candidate for an output when the
+capture adapter supplies it and bandwidth is available. The compatible video remains
 until that receiver decodes and presents the candidate. Manual codec changes
 use the MID's retained negotiated formats; a new representation cannot borrow
 an old candidate's proof. Software execution and manual H264/VP8 keep their
@@ -370,7 +371,7 @@ reader switches on a fresh independent frame; other outputs and audio keep
 their own delivery. Source, settings, encoder or connection changes invalidate
 the old observation. This does not change the default hardware policy.
 
-Native Auto can also nominate platform-provided HEVC for a compatible ordinary peer.
+Native capture can nominate platform-provided HEVC for a compatible ordinary peer.
 The negotiated Main-tier level limits what that peer can receive. Capture and
 forwarding identify the actual format from the VPS and SPS used by an
 independent picture. An incoming format change replaces the encoded feed for

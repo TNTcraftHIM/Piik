@@ -144,7 +144,7 @@ impl Frames {
     pub(super) fn has_encoder(&self, codec: VideoCodec) -> Result<bool> {
         let texture = self.shared.state.lock().unwrap().latest.as_ref().map(|f| f.texture.clone());
         let Some(texture) = texture else {return Ok(false)};
-        super::mf::has_encoder(&unsafe { texture.GetDevice()? }, codec)
+        super::mf::has_encoder(Some(&unsafe { texture.GetDevice()? }), codec)
     }
 
     pub fn control(&self) -> Control {

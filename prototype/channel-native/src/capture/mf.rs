@@ -77,19 +77,21 @@ fn output_subtype(codec: VideoCodec) -> windows::core::GUID {
         VideoCodec::Vp8 => unreachable!("VP8 uses libvpx") }
 }
 
-fn activation(device: &ID3D11Device, subtype: windows::core::GUID) -> Result<Option<IMFActivate>> {
+fn activation(device: Option<&ID3D11Device>, subtype: windows::core::GUID) -> Result<Option<IMFActivate>> {
     unsafe {
-            let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?;
             let mut attributes = None;
             MFCreateAttributes(&mut attributes, 1)?;
             let attributes = attributes.unwrap();
-            attributes.SetBlob(
-                &MFT_ENUM_ADAPTER_LUID,
-                std::slice::from_raw_parts(
-                    (&adapter.AdapterLuid as *const _) as *const u8,
-                    std::mem::size_of_val(&adapter.AdapterLuid),
-                ),
-            )?;
+            if let Some(device) = device {
+                let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?;
+                attributes.SetBlob(
+                    &MFT_ENUM_ADAPTER_LUID,
+                    std::slice::from_raw_parts(
+                        (&adapter.AdapterLuid as *const _) as *const u8,
+                        std::mem::size_of_val(&adapter.AdapterLuid),
+                    ),
+                )?;
+            }
             let input = MFT_REGISTER_TYPE_INFO {
                 guidMajorType: MFMediaType_Video,
                 guidSubtype: MFVideoFormat_NV12,
@@ -123,7 +125,7 @@ fn activation(device: &ID3D11Device, subtype: windows::core::GUID) -> Result<Opt
     }
 }
 
-pub(super) fn has_encoder(device: &ID3D11Device, codec: VideoCodec) -> Result<bool> {
+pub(super) fn has_encoder(device: Option<&ID3D11Device>, codec: VideoCodec) -> Result<bool> {
     let _com = Com::start()?;
     Ok(activation(device, output_subtype(codec))?.is_some())
 }
@@ -145,7 +147,7 @@ impl Encoder {
     fn new(device: &ID3D11Device, settings: Settings, codec: VideoCodec, shared: Arc<Shared>) -> Result<Self> {
         unsafe {
             let com = Com::start()?;
-            let activate = activation(device, output_subtype(codec))?.context("no hardware encoder for this capture adapter and format")?;
+            let activate = activation(Some(device), output_subtype(codec))?.context("no hardware encoder for this capture adapter and format")?;
             let transform: IMFTransform = activate.ActivateObject()?;
             // Until the Encoder owner is complete, every failed initialization still
             // shuts down the activated asynchronous MFT before MF/COM are released.
@@ -349,7 +351,7 @@ impl Encoder {
         };
         let (mut current, initial_limit) = codec.encoding_settings(fitted_initial, requested_max);
         let mut encoder = Self::new(&device, current, codec, shared.clone()).map_err(|error| {
-            if codec == VideoCodec::H264 {
+            if matches!(codec, VideoCodec::H264 | VideoCodec::Av1) {
                 error.context(super::mf_common::HardwareEncoderFailed)
             } else {
                 error

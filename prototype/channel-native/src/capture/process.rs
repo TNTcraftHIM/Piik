@@ -359,8 +359,8 @@ async fn supervise(
                 }
             }
             Err(error)
-                if codec == VideoCodec::H264
-                    && resolved_execution == EncodingExecution::Auto
+                if matches!(codec, VideoCodec::H264 | VideoCodec::Av1)
+                    && resolved_execution != EncodingExecution::Software
                     && error.is::<super::mf_common::HardwareEncoderFailed>()
                     && gpu::device_lost(&error).is_none() =>
             {

@@ -9,7 +9,7 @@ public final class VideoEncoders {
   private VideoEncoders() {}
 
   public static String surfaceEncoder(String mime, int width, int height, int fps, int bitrate,
-      boolean softwareOnly) {
+      String execution) {
     MediaFormat format = new MediaFormat();
     format.setString(MediaFormat.KEY_MIME, mime);
     format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
@@ -21,9 +21,10 @@ public final class VideoEncoders {
       format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
     }
     MediaCodecList codecs = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
-    if (!softwareOnly) return codecs.findEncoderForFormat(format);
+    if (execution.equals("auto")) return codecs.findEncoderForFormat(format);
+    boolean hardware = execution.equals("hardware");
     for (MediaCodecInfo codec : codecs.getCodecInfos()) {
-      if (!codec.isEncoder() || !codec.isSoftwareOnly()) continue;
+      if (!codec.isEncoder() || !(hardware ? codec.isHardwareAccelerated() : codec.isSoftwareOnly())) continue;
       for (String type : codec.getSupportedTypes()) {
         if (!type.equalsIgnoreCase(mime)) continue;
         MediaCodecInfo.CodecCapabilities capabilities = codec.getCapabilitiesForType(type);
