@@ -592,13 +592,15 @@ describe("Webpage watch presentation", () => {
     setCopy({ lang: "en" });
     const source: WatchStageSource = { kind: "watch", id: "activity", userId: "friend", name: "Bo", title: "video.example/watch/evening",
       roomName: "Friday", audience: [], owned: false, subscribed: false, paused: true, website: true, originalPageAvailable: true, browserSource: false,
-      onRoom: vi.fn(), onJoin: vi.fn(), onLeave: vi.fn(), onStop: vi.fn(), onResume: vi.fn(), onPlayback: vi.fn(), onFocusWindow: vi.fn(), onAppWatch: vi.fn() };
+      onJoin: vi.fn(), onLeave: vi.fn(), onStop: vi.fn(), onResume: vi.fn(), onPlayback: vi.fn(), onFocusWindow: vi.fn(), onAppWatch: vi.fn() };
     const render = (value: WatchStageSource) => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()], sources: [value], focusedId: null, canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
       onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() }));
     expect(render(source)).toContain('aria-label="Open webpage and select video"');
     const browser = render({ ...source, browserSource: true });
     expect(browser).toContain('aria-label="Watch"');
+    expect(browser).not.toContain(source.roomName);
+    expect(browser.split('class="c3-monitor-offer-actions"')[1]).toContain(t("en", "host.paused"));
     expect(browser).not.toContain('aria-label="Open webpage and select video"');
     const offline = { ...source, browserSource: true, available: false };
     expect(render(offline)).toMatch(/<button[^>]*aria-label="Watch"[^>]*disabled/);

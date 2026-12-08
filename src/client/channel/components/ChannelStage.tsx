@@ -117,7 +117,6 @@ export interface ScreenStageSource extends StagePictureSource {
   source: ScreenSource;
   title: string | null;
   displayTitle?: ShareDisplayTitle;
-  onRoom?: () => void;
   avatar?: string;
   roomName: string;
   /** This page controls the share; its actual endpoint can be the App. */
@@ -172,7 +171,7 @@ export interface WatchStageSource extends StagePictureSource {
   interaction?: RoomInteractionSession | null;
   reactions?: MessageReactions;
   audience: readonly AudiencePerson[];
-  onRoom(): void; onJoin(): void; onLeave(): void; onStop(): void; onResume(): Promise<void>;
+  onJoin(): void; onLeave(): void; onStop(): void; onResume(): Promise<void>;
   onPlayback(patch: Partial<Pick<import("../protocol").WatchPlayback, "paused" | "position" | "rate">>): Promise<void>;
 }
 export interface WaitingStageSource {
@@ -270,6 +269,11 @@ export function SourceAudience({ people, joined = false }: { people: readonly Au
       }) : <><h3>{label}</h3><p>{t(joined ? "watch.noViewers" : "screen.noViewers")}</p></>}
     </div>
   </span>;
+}
+
+function PausedCaption() {
+  const { t } = useCopy();
+  return <small className="c3-watch-paused"><Glyph name="pause" size={14} />{t("host.paused")}</small>;
 }
 
 function PictureCaption({ source, title }: { source: ChannelStageSource; title: string }) {
@@ -599,13 +603,14 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
       </div>
       <div className="c3-monitor-offers">
         {available.map(source => <div key={source.id} className="c3-monitor-offer" data-source-id={source.id}
-          role="group" aria-label={`${stageTitle(source, t)} / ${source.name} / ${source.roomName}`}>
+          role="group" aria-label={`${stageTitle(source, t)}, ${source.name}`}>
           <div className="c3-monitor-offer-identity">
             <PawnSvg centered color={participantColor(source.userId)} identity={source.userId} avatar={source.avatar} />
-            <div><ShareTitleText title={stageTitle(source, t)} displayTitle={source.displayTitle} /><small>{source.name}<span aria-hidden="true"> / </span>{source.onRoom ? <button type="button" className="c3-source-room" onClick={source.onRoom}>{source.roomName}</button> : source.roomName}{source.paused ? ` / ${t("host.paused")}` : ""}</small></div>
+            <div><ShareTitleText title={stageTitle(source, t)} displayTitle={source.displayTitle} /><small>{source.name}</small></div>
           </div>
           <div className="c3-monitor-offer-actions" data-tooltip-controls>
             {source.kind === "watch" ? <SourceAudience people={source.audience} joined /> : <SourceAudience people={source.audience} />}
+            {source.paused && <PausedCaption />}
             <SourceOfferAction source={source} disabled={!canSubscribe || source.available === false} onWatch={onWatch} />
           </div>
           {source.kind === "watch" && source.actionFailure && <PictureFailure error={source.actionFailure} onDismiss={source.clearActionFailure} />}
@@ -661,7 +666,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
       <div className="c3-monitor-source-info">
         <PawnSvg centered color={participantColor(source.userId)} identity={source.userId} avatar={source.avatar} />
         <div className="c3-monitor-source"><PictureCaption source={source} title={source.title} />
-          {source.paused && <small className="c3-watch-paused"><Glyph name="pause" size={14} />{t("host.paused")}</small>}
+          {source.paused && <PausedCaption />}
         </div>
         <SourceSocial source={source} />
       </div>

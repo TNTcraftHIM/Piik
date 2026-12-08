@@ -9,7 +9,7 @@
 .c3-monitor-offer-identity { display: flex; flex: 1 1 min-content; align-items: center; gap: 8px; min-width: 0; }
 .c3-monitor-offer-identity > svg { flex: none; width: 26px; height: 33px; }
 .c3-monitor-offer-identity > div { min-width: 0; }
-.c3-monitor-offer-actions { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
+.c3-monitor-offer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
 .c3-monitor-offer strong, .c3-monitor-source strong { display: block; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; }
 .c3-monitor-offer strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; }
 .c3-monitor-offer small { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
@@ -97,7 +97,7 @@
 .c3-monitor-source-row { align-items: center; min-width: 0; }
 .c3-monitor-source-info > svg { width: 20px; height: 26px; flex: none; }
 .c3-monitor-source { min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 3px; }
-.c3-monitor-source .c3-watch-paused { display: inline-flex; align-items: center; gap: 4px; color: var(--ink); }
+.c3-monitor .c3-watch-paused { display: inline-flex; align-items: center; gap: 4px; margin: 0; color: var(--ink); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-watch-paused > .lr-glyph { color: var(--warn); }
 /* The sharer's name shows whole or not at all: where it does not fit beside the title it wraps onto a line the caption clips,
    so it gives way before the title truncates. The block padding keeps the title's focus ring inside the clip. */
@@ -181,6 +181,3 @@
   .c3-monitor-grid { grid-auto-rows: minmax(min-content, 1fr); }
   .c3-monitor-heading:not(:has(.c3-monitor-layout)) { display: none; }
 }
-
-.c3-source-room { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
-.c3-source-room:hover { color: var(--ink); }

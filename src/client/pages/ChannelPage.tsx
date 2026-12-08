@@ -681,7 +681,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       pending: busy("watch", activity.id) || busy("watch-video", activity.id) || busy("stop", activity.id),
       retryPending: busy("watch-retry", activity.id), stopPending: busy("stop", activity.id),
       leaving: busy("watch", activity.id),
-      onRoom: () => openRoomChat(activity.roomId), onJoin: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, () => channel.joinWatch(activity.id)); },
+      onJoin: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, () => channel.joinWatch(activity.id)); },
       onLeave: () => watchAction(activity.id, () => channel.leaveWatch(activity.id)), onStop: () => stopWatch(activity.roomId, activity.id),
       onResume: () => channel.resumeWatch(activity.id), onPlayback: patch => channel.setWatchPlayback(activity.id, patch),
     };
@@ -1027,7 +1027,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             kind: "screen" as const, id: publication.id, roomId: publication.roomId, predecessor: publication.predecessor, pictureAdmitted: rooms.some(room => room.id === publication.roomId && can(room, "read")), userId: publication.userId, name: nameOfUser(publication.userId),
             hidden: !displayedSources.has(publication.id),
             source: publication.source, title: screenTitleFor(publication.id) ?? publication.title,
-            displayTitle: titles.get(shareTitleKey("screen", publication.id)), onRoom: () => openRoomChat(publication.roomId),
+            displayTitle: titles.get(shareTitleKey("screen", publication.id)),
             avatar: userProfile(state, channel.profiles, publication.userId)?.avatar ?? undefined,
             audience: state ? screenAudience(state, publication, channel.profiles, channel.nativePreparation) : [],
             roomName: nameOfRoom(publication.roomId), owned: channel.ownedScreens.has(publication.id), localSource: channel.localScreens.has(publication.id),
