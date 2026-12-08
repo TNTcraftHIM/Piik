@@ -387,7 +387,7 @@ fn encoder_factories(codec: VideoCodec, execution: EncodingExecution) -> Vec<gst
     )
     .into_iter()
     .filter(|factory| {
-        execution == EncodingExecution::Auto
+        execution != EncodingExecution::Software
             && factory.metadata("klass")
             .is_some_and(|class| class.split('/').any(|part| part == "Hardware"))
             && factory.static_pad_templates().iter().any(|pad| {

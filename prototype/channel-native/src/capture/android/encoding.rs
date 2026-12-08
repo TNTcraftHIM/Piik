@@ -67,8 +67,19 @@ struct Codec {
 }
 impl Codec {
     fn new(frames: &Frames, settings: Settings, video_codec: VideoCodec, execution: EncodingExecution) -> Result<Self> {
+        let attempt = Self::start(frames, settings, video_codec, execution);
+        match attempt {
+            Err(error) if execution == EncodingExecution::Hardware => {
+                log::info!(target: "piik.encoder", "{video_codec:?} hardware startup failed: {error:#}; trying software");
+                Self::start(frames, settings, video_codec, EncodingExecution::Software)
+            }
+            result => result,
+        }
+    }
+
+    fn start(frames: &Frames, settings: Settings, video_codec: VideoCodec, execution: EncodingExecution) -> Result<Self> {
         let mime = mime(video_codec);
-        let codec = if execution == EncodingExecution::Software || matches!(video_codec, VideoCodec::Hevc { .. } | VideoCodec::Av1) {
+        let codec = if execution != EncodingExecution::Auto || matches!(video_codec, VideoCodec::Hevc { .. } | VideoCodec::Av1) {
             let name = super::platform::surface_encoder(mime, Some(settings), execution)?
                 .ok_or_else(|| anyhow!("{video_codec:?} {execution:?} Surface encoder unavailable for requested format"))?;
             MediaCodec::from_codec_name(&name)

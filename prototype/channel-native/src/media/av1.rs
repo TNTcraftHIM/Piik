@@ -517,7 +517,7 @@ mod tests {
         assert!(pool.retired_or_failed(&failed, result).unwrap().unwrap_err().to_string().contains("encoder format changed"));
         for input in [&waiting, &serving] {
             assert!(!input.failed(&failed));
-            assert!(!input.wants_av1() && !input.is_closed());
+            assert!(!input.wants_picture() && !input.is_closed());
             input.select(&floor, true)?;
         }
         floor.write(frame(vec![0, 0, 1, 0x65, 1], 4));

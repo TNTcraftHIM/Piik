@@ -13,10 +13,10 @@ pub use encoding::{Encoding, EncodingControl};
 use jni::{jni_sig, jni_str, objects::JString};
 pub use source::{Capture, Control};
 
-pub(crate) fn software_video_codecs() -> Result<Vec<VideoCodec>> {
+pub(crate) fn platform_video_codecs(execution: EncodingExecution) -> Result<Vec<VideoCodec>> {
     [VideoCodec::H264, VideoCodec::Vp8, VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 30 }]
         .into_iter().filter_map(|codec| {
-            match platform::surface_encoder(encoding::mime(codec), None, EncodingExecution::Software) {
+            match platform::surface_encoder(encoding::mime(codec), None, execution) {
                 Ok(Some(_)) => Some(Ok(codec)),
                 Ok(None) => None,
                 Err(error) => Some(Err(error)),

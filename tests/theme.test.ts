@@ -60,6 +60,18 @@ describe("theme preference", () => {
     expect(theme.currentThemePreference()).toBeNull();
     onChange({ matches: false });
     expect(dataset.theme).toBe("light");
+
+    // A person returns to the system's theme; the preference's readers hear it though the theme stays light.
+    dark = false;
+    theme.applyTheme("light");
+    const notified = vi.fn();
+    theme.subscribeTheme(notified);
+    theme.applyTheme(null);
+    expect(values.has("piik:ui-theme")).toBe(false);
+    expect(theme.currentThemePreference()).toBeNull();
+    expect(notified).toHaveBeenCalled();
+    onChange({ matches: true });
+    expect(dataset.theme).toBe("dark");
   });
 
   it.each([false, true])("applies launch theme with blocked storage=%s", async (blocked) => {

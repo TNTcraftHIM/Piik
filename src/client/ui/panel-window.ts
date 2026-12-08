@@ -8,7 +8,6 @@ export const useSurfaceDocument = () => useContext(SurfaceDocument) ?? (typeof d
 
 type PictureInPicture = EventTarget & { readonly window: Window | null;
   requestWindow(options: { width: number; height: number; preferInitialWindowPlacement: boolean }): Promise<Window> };
-export const PANEL_SIZE = { width: 420, height: 560 };
 type PanelSize = { width: number; height: number };
 export function panelWindowAPI(view: Window | null) {
   return view && view === view.top

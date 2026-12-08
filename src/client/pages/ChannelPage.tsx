@@ -752,7 +752,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
     <ChannelShareListDisclosure rowCount={shareTargets.length} publishedCount={mine.filter(screen => screen.roomId === roomId).length
       + confirmedWatches.filter(watch => watch.roomId === roomId && watch.sessionId === sessionId).length} compact={compactShareDock}>
-      {orderedShareTargets.map(target => shareControl(target, phone || railDock))}
+      {orderedShareTargets.map(target => shareControl(target, railDock))}
     </ChannelShareListDisclosure>
     {shareControl(undefined, phone || railDock)}
     {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
@@ -948,6 +948,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             const watch = "playback" in source;
             const ended = !("source" in source);
             const owned = watch ? ownsWatch(source.id) : channel.ownedScreens.has(source.id);
+            const requestingScreen = !watch && !ended && !owned && !state?.subscriptions.includes(source.id);
             const title = ended ? source.title : titles.get(shareTitleKey(watch ? "watch" : "screen", source.id))?.text ?? shareTitle(source, t);
             const viewing = !ended && !owned ? roomSessionViewing(watch ? [] : [source], watch ? confirmedWatches.filter(activity => activity.id === source.id) : [], state?.subscriptions ?? [], channel) : undefined;
             const appearance = viewingAppearance[viewing ?? "preparing"];
@@ -958,12 +959,18 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 {failure && <ChannelSettingsError error={failure} />}</div>
               <Btn icon="arrowLeft" quiet size="dense" title={{ text: t("channel.previewPage.returnToRoom", { value: nameOfRoom(source.roomId) }) }}
                 cap={{ text: t("channel.previewPage.return") }} onClick={() => showSource(source.roomId, source.id)} />
-              <Btn icon={owned ? "stop" : "x"} quiet={!owned} size="dense" tone={owned ? "danger" : undefined}
+              {requestingScreen ? <Btn icon="x" quiet size="dense" title="common.cancel" cap="common.cancel" hint="hint-close"
+                busy={channel.screenUnwatchPending?.(source.id)} disabled={channel.screenUnwatchPending?.(source.id)}
+                onClick={() => attemptPicture(source.id, () => channel.unwatch(source.id))} />
+              : ended && !source.recovering ? <Btn icon="x" quiet size="dense" title="notice.dismiss" hint="hint-close"
+                onClick={() => closeWaiting(source.id)} />
+              : <Btn icon={owned ? "stop" : "eyeOff"} quiet={!owned} size="dense" tone={owned ? "danger" : undefined}
                 title={{ text: owned ? t("screen.stopSharing", { title }) : t("screen.stopWatching", { title }) }}
+                cap={owned ? "host.stop" : "screen.stopWatching.short"}
                 busy={busy(owned ? "stop" : "watch", source.id)} disabled={busy(owned ? "stop" : "watch", source.id)}
                 onClick={() => ended ? closeWaiting(source.id) : watch
                   ? owned ? stopWatch(source.roomId, source.id) : watchAction(source.id, () => channel.leaveWatch(source.id))
-                  : owned ? stopScreen(source.roomId, source.id) : attemptPicture(source.id, () => channel.unwatch(source.id))} />
+                  : owned ? stopScreen(source.roomId, source.id) : attemptPicture(source.id, () => channel.unwatch(source.id))} />}
             </div>;
           })}
         </div>}
@@ -998,7 +1005,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                   onClick={() => { void createDefaultRoom(t("channel.previewPage.livingRoom"), "invite"); }} />}
                 <ChannelSettingsError error={quickStart.error} />
                 {offerLayout && connected && <ChannelInterfaceSuggestion value={layout}
-                  onChange={chooseInitialLayout} onDismiss={() => chooseInitialLayout(layout)} />}
+                  onChange={chooseInitialLayout} />}
               </div>}
           </section>}
         <div className={`c3-workspace${visibleScreens.length ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>

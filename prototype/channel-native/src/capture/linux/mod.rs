@@ -8,8 +8,7 @@ mod source;
 pub use audio::{audio_capabilities, microphones, AudioCapture, AudioControl};
 pub(super) use encoding::encoding_available;
 
-pub(super) fn software_video_codecs() -> anyhow::Result<Vec<super::VideoCodec>> {
-    let execution = super::EncodingExecution::Software;
+pub(super) fn platform_video_codecs(execution: super::EncodingExecution) -> anyhow::Result<Vec<super::VideoCodec>> {
     use super::VideoCodec;
     let mut available = Vec::new();
     for codec in [VideoCodec::H264, VideoCodec::Hevc { main_tier_ceiling: 30 }, VideoCodec::Av1] {

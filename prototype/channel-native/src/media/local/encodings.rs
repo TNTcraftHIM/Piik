@@ -14,15 +14,30 @@ use tokio::sync::Notify;
 
 fn source_candidates(capture: &Capture, mode: VideoCodecMode, baseline: VideoCodec, execution: EncodingExecution) -> Arc<[VideoCodec]> {
     let mut candidates = mode.candidates(baseline, execution);
-    if mode == VideoCodecMode::Auto && execution == EncodingExecution::Auto {
+    if execution != EncodingExecution::Software && mode.flexible_floor() {
         // Nominate the HEVC family here. Each output binds its negotiated ceiling.
         for codec in [VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 30 }] {
-            if capture.has_encoder(codec) {
+            if mode.allows_picture(codec) && !candidates.contains(&codec) && capture.has_encoder(codec) {
                 candidates.push(codec);
             }
         }
     }
     candidates.into()
+}
+
+async fn publish_formats(
+    published: &watch::Sender<Option<Source>>, route: &watch::Receiver<Option<CaptureOutput>>,
+    frames: &Video, candidates: Arc<[VideoCodec]>,
+) {
+    let mut source = published.borrow().as_ref().unwrap().clone();
+    source.feed = SourceFeed::Video(frames.clone());
+    source.origin = SourceOrigin::Capture(candidates);
+    published.send_replace(Some(source.clone()));
+    let output = route.borrow().clone();
+    if let Some(output) = output {
+        source.publication_id = output.publication;
+        let _ = output.sources.send(SourceReady { source, media: InitialMedia::AttachedVideo }).await;
+    }
 }
 
 struct Prepared {
@@ -184,7 +199,7 @@ pub(super) async fn run(
     let mut preparing = None;
     let result = async {
         let mut codec = mode.initial();
-        let fallback = mode == VideoCodecMode::Auto && VideoCodec::Vp8.supported();
+        let fallback = mode.flexible_floor() && VideoCodec::Vp8.supported();
         let prepared = initial(&capture, &control.video, settings, codec, execution,
             fallback.then_some(Duration::from_secs(4)), &mut cancelled).await;
         let (prepared, rtp) = match prepared {
@@ -230,7 +245,7 @@ pub(super) async fn run(
                     let (next_settings, next_mode, next_codec, next_execution) = match request.change {
                         VideoChange::Quality(next) => (next, mode, codec, execution),
                         VideoChange::Encoding(mode, next_execution) => {
-                            let target = if mode == VideoCodecMode::Auto { codec } else { mode.initial() };
+                            let target = if mode.flexible_floor() { codec } else { mode.initial() };
                             if !target.supported() {
                                 let _ = request.result.send(Err(anyhow!("capture_codec_unsupported")));
                                 continue;
@@ -239,6 +254,14 @@ pub(super) async fn run(
                         }
                     };
                     if (next_settings, next_mode, next_codec, next_execution) == (settings, mode, codec, execution) {
+                        let _ = request.result.send(Ok(codec));
+                    } else if next_mode != mode && next_mode.flexible_floor() && next_execution == execution {
+                        // Only the allowed upgrade families changed. Keep capture, floor and its consumers.
+                        let candidates = source_candidates(&capture, next_mode, codec, execution);
+                        mode = next_mode;
+                        publish_formats(&published_source, &route, &frames, candidates).await;
+                        control.encoding.send_replace(Some((codec, mode, execution)));
+                        if let Some(output) = route.borrow().as_ref() { output.bandwidth.notify_one(); }
                         let _ = request.result.send(Ok(codec));
                     } else {
                         let candidate = capture.encode_with_execution(next_settings, next_codec, next_execution);
@@ -326,15 +349,7 @@ pub(super) async fn run(
                     install_lower(encodings, codec, &layers, &low, lower);
                     control.video_settings.send_replace(settings);
                     if encoding_changed {
-                        let mut source = published_source.borrow().as_ref().unwrap().clone();
-                        source.feed = SourceFeed::Video(frames.clone());
-                        source.origin = SourceOrigin::Capture(candidates);
-                        published_source.send_replace(Some(source.clone()));
-                        let output = route.borrow().clone();
-                        if let Some(output) = output {
-                            source.publication_id = output.publication;
-                            let _ = output.sources.send(SourceReady { source, media: InitialMedia::AttachedVideo }).await;
-                        }
+                        publish_formats(&published_source, &route, &frames, candidates).await;
                     }
                     let next = current_demands(published_source.borrow().as_ref().unwrap(), &demands.borrow(), std::time::Instant::now());
                     let failed = encodings.reconcile(&next, None, |target, bitrate| {

@@ -422,7 +422,7 @@ impl VideoCodec {
     }
 }
 
-pub fn video_codecs() -> anyhow::Result<Vec<VideoCodec>> {
+fn floor_codecs() -> anyhow::Result<Vec<VideoCodec>> {
     #[cfg(all(feature = "capture", target_os = "linux"))]
     if !linux::encoding_available()? {
         return Ok(Vec::new());
@@ -433,6 +433,27 @@ pub fn video_codecs() -> anyhow::Result<Vec<VideoCodec>> {
         .collect())
 }
 
+pub fn video_codecs() -> anyhow::Result<Vec<VideoCodec>> {
+    let mut codecs = floor_codecs()?;
+    #[cfg(feature = "capture")]
+    if !codecs.is_empty() {
+        #[cfg(target_os = "windows")]
+        {
+            codecs.push(VideoCodec::Av1); // libaom is bundled.
+            let hevc = VideoCodec::Hevc { main_tier_ceiling: 30 };
+            if mf::has_encoder(None, hevc).unwrap_or(false) { codecs.push(hevc); }
+        }
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+        {
+            #[cfg(target_os = "android")] use android::platform_video_codecs;
+            #[cfg(target_os = "linux")] use linux::platform_video_codecs;
+            #[cfg(target_os = "macos")] use macos::platform_video_codecs;
+            codecs.extend(platform_video_codecs(EncodingExecution::Auto)?.into_iter().filter(|codec| codec.is_picture_candidate()));
+        }
+    }
+    Ok(codecs)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VideoCodecMode {
@@ -440,6 +461,8 @@ pub enum VideoCodecMode {
     Auto,
     H264,
     Vp8,
+    Av1,
+    Hevc,
 }
 
 /// Local encoder execution intent, independent of its codec family.
@@ -448,6 +471,7 @@ pub enum VideoCodecMode {
 pub enum EncodingExecution {
     #[default]
     Auto,
+    Hardware,
     Software,
 }
 
@@ -459,6 +483,8 @@ impl EncodingExecution {
                 VideoCodecMode::Auto => available.contains(&VideoCodec::H264) || available.contains(&VideoCodec::Vp8),
                 VideoCodecMode::H264 => available.contains(&VideoCodec::H264),
                 VideoCodecMode::Vp8 => available.contains(&VideoCodec::Vp8),
+                VideoCodecMode::Av1 | VideoCodecMode::Hevc => available.iter().any(|c| mode.allows_picture(*c))
+                    && available.iter().any(|c| matches!(c, VideoCodec::H264 | VideoCodec::Vp8)),
             };
             anyhow::ensure!(supported, "unsupported_encoding_execution");
         }
@@ -473,11 +499,11 @@ pub fn software_video_codecs() -> anyhow::Result<Vec<VideoCodec>> {
         return Ok(windows_software_codecs(mf_software::available()));
     }
     #[cfg(all(feature = "capture", target_os = "linux"))]
-    return linux::software_video_codecs();
+    return linux::platform_video_codecs(EncodingExecution::Software);
     #[cfg(all(feature = "capture", target_os = "android"))]
-    return android::software_video_codecs();
+    return android::platform_video_codecs(EncodingExecution::Software);
     #[cfg(all(feature = "capture", target_os = "macos"))]
-    return macos::software_video_codecs();
+    return macos::platform_video_codecs(EncodingExecution::Software);
     #[cfg(not(all(feature = "capture", any(target_os = "windows", target_os = "linux", target_os = "android", target_os = "macos"))))]
     Ok(Vec::new())
 }
@@ -493,16 +519,28 @@ fn windows_software_codecs(h264: anyhow::Result<bool>) -> Vec<VideoCodec> {
 }
 
 impl VideoCodecMode {
+    pub(crate) fn allows_picture(self, codec: VideoCodec) -> bool {
+        #[cfg(feature = "capture")]
+        { matches!((self, codec), (Self::Auto | Self::Av1, VideoCodec::Av1) | (Self::Auto | Self::Hevc, VideoCodec::Hevc { .. })) }
+        #[cfg(not(feature = "capture"))]
+        { let _ = codec; false }
+    }
+
+    #[cfg(feature = "capture")]
+    pub(crate) fn flexible_floor(self) -> bool { matches!(self, Self::Auto | Self::Av1 | Self::Hevc) }
+
     #[cfg(feature = "capture")]
     pub(crate) fn candidates(self, baseline: VideoCodec, execution: EncodingExecution) -> Vec<VideoCodec> {
         let mut candidates = vec![baseline];
-        if self == Self::Auto {
-            let available = match execution {
-                EncodingExecution::Auto => video_codecs(),
-                EncodingExecution::Software => software_video_codecs(),
-            };
+        if self.flexible_floor() {
+            let available = if execution == EncodingExecution::Software { software_video_codecs() } else { floor_codecs() };
             if let Ok(available) = available {
-                candidates.extend(available.into_iter().filter(|codec| *codec != baseline));
+                candidates.extend(available.into_iter().filter(|c| *c != baseline && (!c.is_picture_candidate() || self.allows_picture(*c))));
+            }
+            if execution != EncodingExecution::Software && (self != Self::Auto || execution == EncodingExecution::Hardware) {
+                if let Ok(software) = software_video_codecs() {
+                    candidates.extend(software.into_iter().filter(|c| self.allows_picture(*c)));
+                }
             }
         }
         candidates
@@ -511,7 +549,7 @@ impl VideoCodecMode {
     #[cfg(feature = "capture")]
     pub(crate) fn initial(self) -> VideoCodec {
         match self {
-            Self::Auto | Self::H264 => VideoCodec::H264,
+            Self::Auto | Self::Av1 | Self::Hevc | Self::H264 => VideoCodec::H264,
             Self::Vp8 => VideoCodec::Vp8,
         }
     }
