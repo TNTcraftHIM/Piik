@@ -139,10 +139,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   HTTP failure on the reporting device. Keep the separate Windows report's
   public-name resolution failures and Browser STUN lookup errors separate from
   this phone case; its Native capture did produce a local picture.
-  Preserve an available Native session snapshot and completed room reports
-  when one room writer outlasts the existing export deadline. Current room
-  aggregation withholds them together and reports only a host timeout;
-  collection should retain partial results without another timeout policy.
 - [ ] **Native remote control interruption.** Retest the abrupt beta.120 control
   endings with the corrected transport. The source export records input-binding
   loss before consent ends, but does not identify the initiating endpoint.

@@ -769,7 +769,7 @@ pub enum HostCommand {
     LocalEndpoint(oneshot::Sender<Option<Uuid>>),
     ClearMedia(oneshot::Sender<Result<MediaClearReport, String>>),
     Describe(oneshot::Sender<Result<HostingDescription, String>>),
-    LocalDiagnostics(oneshot::Sender<Result<serde_json::Value, String>>),
+    LocalDiagnostics(oneshot::Sender<LocalDiagnostics>),
     ConnectionMetrics {
         room_id: String,
         publication_id: Option<Uuid>,
@@ -799,6 +799,72 @@ pub enum HostCommand {
     TransferSource(TransferSource),
     EditCapture(EditCapture),
     PublishCaptureSettings(PublishCaptureSettings),
+}
+
+/// The export owns the collected session state and the outstanding writer reads.
+pub struct LocalDiagnostics {
+    snapshot: serde_json::Value,
+    reads: Option<Vec<room_owner::DiagnosticRead>>,
+    metrics: Option<oneshot::Receiver<Result<serde_json::Value, String>>>,
+}
+
+impl LocalDiagnostics {
+    pub async fn finish(self, deadline: Instant) -> serde_json::Value {
+        use serde_json::json;
+
+        let Self { mut snapshot, reads, metrics } = self;
+        let mut rooms = reads.as_ref().map(|reads| {
+            reads.iter().map(|(room_id, _)| {
+                (room_id.clone(), json!({"roomId":room_id,"collectorError":"timeout"}))
+            }).collect::<BTreeMap<_, _>>()
+        });
+        let mut measured = metrics.as_ref().map(|_| Err("peer_metrics_timeout".into()));
+        let collect_rooms = async {
+            if let (Some(reads), Some(rooms)) = (reads, &mut rooms) {
+                let mut pending: futures_util::stream::FuturesUnordered<_> =
+                    reads.into_iter().map(|(room_id, read)| async move {
+                        let value = match read {
+                            Err(error) => json!({"roomId":room_id,"collectorError":error}),
+                            Ok(receive) => match receive.await {
+                                Ok(Some(value)) => value,
+                                Ok(None) => json!({"roomId":room_id,"state":"not-open"}),
+                                Err(_) => json!({"roomId":room_id,"collectorError":"room_owner_stopped"}),
+                            },
+                        };
+                        (room_id, value)
+                    }).collect();
+                while let Some((room_id, value)) = pending.next().await {
+                    rooms.insert(room_id, value);
+                }
+            }
+        };
+        let collect_metrics = async {
+            if let Some(metrics) = metrics {
+                measured = Some(metrics.await.unwrap_or_else(|_| Err("peer_metrics_stopped".into())));
+            }
+        };
+        let _ = time::timeout_at(deadline, async { tokio::join!(collect_rooms, collect_metrics); }).await;
+        if let Some(measured) = measured {
+            match measured {
+                Ok(serde_json::Value::Object(fields)) => {
+                    for (name, value) in fields {
+                        snapshot[name] = value;
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    snapshot["collectorError"] = json!(error);
+                    snapshot["partial"] = json!(true);
+                }
+            }
+        }
+        if let Some(rooms) = rooms {
+            let failed = rooms.values().any(|room| room.get("collectorError").is_some());
+            snapshot["partial"] = json!(snapshot["partial"].as_bool().unwrap_or(false) || failed);
+            snapshot["storage"]["rooms"] = json!(rooms.into_values().collect::<Vec<_>>());
+        }
+        snapshot
+    }
 }
 
 /// Hand the command to its reserved queue slot now so callers can time or detach just the reply.
@@ -838,7 +904,7 @@ impl HostCommand {
                 let _ = result.send(Err("hosting_unavailable".into()));
             }
             Self::LocalDiagnostics(result) => {
-                session.collect_local_diagnostics(serde_json::json!({"admitted":false}), result);
+                session.send_local_diagnostics(false, None, result);
             }
             Self::ConnectionMetrics { result, .. } => {
                 let _ = result.send(Err("hosting_unavailable".into()));
@@ -1383,19 +1449,20 @@ impl Session {
                                     let _ = result.send(self.hosting_description());
                                 },
                                 HostCommand::LocalDiagnostics(result) => {
-                                    let measured = async {
-                                        let live = self.live.as_mut().ok_or_else(|| anyhow!("hosting_unavailable"))?;
-                                        live.await_peer(&self.pending_captures, socket, NativePeers::diagnostic_connection_metrics).await
-                                    }.await;
-                                    let snapshot = match measured {
-                                        Ok(mut value) => { value["admitted"] = serde_json::json!(true); value },
-                                        Err(error) if error.is::<SocketError>() => {
-                                            self.collect_local_diagnostics(serde_json::json!({"admitted":false,"partial":true,"collectorError":"disconnected"}), result);
-                                            return Err(error);
-                                        },
-                                        Err(error) => serde_json::json!({"admitted":true,"partial":true,"collectorError":error.to_string()}),
-                                    };
-                                    self.collect_local_diagnostics(snapshot, result);
+                                    let (metrics, receive) = oneshot::channel();
+                                    if self.send_local_diagnostics(true, Some(receive), result) {
+                                        let measured = async {
+                                            let live = self.live.as_mut().ok_or_else(|| anyhow!("hosting_unavailable"))?;
+                                            live.await_peer(&self.pending_captures, socket, NativePeers::diagnostic_connection_metrics).await
+                                        }.await;
+                                        match measured {
+                                            Err(error) if error.is::<SocketError>() => {
+                                                let _ = metrics.send(Err("disconnected".into()));
+                                                return Err(error);
+                                            }
+                                            measured => { let _ = metrics.send(measured.map_err(|error| error.to_string())); }
+                                        }
+                                    }
                                 }
                                 HostCommand::ConnectionMetrics { room_id, publication_id, result } => {
                                     let measured = self.connection_metrics(&room_id, publication_id, socket).await;
@@ -3068,13 +3135,17 @@ impl Session {
         impact
     }
 
-    fn collect_local_diagnostics(
+    fn send_local_diagnostics(
         &mut self,
-        mut snapshot: serde_json::Value,
-        result: oneshot::Sender<Result<serde_json::Value, String>>,
-    ) {
-        if result.is_closed() { return; }
-        snapshot["sessionId"] = serde_json::json!(self.live.as_ref().map(|live| live.session));
+        admitted: bool,
+        metrics: Option<oneshot::Receiver<Result<serde_json::Value, String>>>,
+        result: oneshot::Sender<LocalDiagnostics>,
+    ) -> bool {
+        if result.is_closed() { return false; }
+        let mut snapshot = serde_json::json!({
+            "admitted":admitted,
+            "sessionId":self.live.as_ref().map(|live| live.session),
+        });
         snapshot["storage"] = serde_json::json!({
             "backend":"sqlite",
             "supportedSchemaVersion":piik_channel_core::storage::Storage::SCHEMA_VERSION,
@@ -3095,15 +3166,16 @@ impl Session {
             })).collect::<Vec<_>>(),
             "discovery":self.room_discovery.as_ref().map(|job| serde_json::json!({"finished":job.is_finished()})),
         });
-        if let Some(live) = self.live.as_mut() {
+        let reads = if let Some(live) = self.live.as_mut() {
             snapshot["storage"]["owners"] = live.room.rooms.diagnostic_state();
             snapshot["storage"]["unavailable"] = serde_json::json!(live.room_open_failures.iter()
                 .map(|(id, reason)| serde_json::json!({"roomId":id,"reason":reason})).collect::<Vec<_>>());
-            live.room.rooms.collect_diagnostics(snapshot, result);
+            Some(live.room.rooms.diagnostic_reads())
         } else {
             snapshot["storage"]["state"] = serde_json::json!("session-unavailable");
-            let _ = result.send(Ok(snapshot));
-        }
+            None
+        };
+        result.send(LocalDiagnostics { snapshot, reads, metrics }).is_ok()
     }
 
     fn hosting_description(&self) -> Result<HostingDescription, String> {

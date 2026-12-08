@@ -122,7 +122,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const { t, lang } = useCopy();
   const [lastAppPort, setLastAppPort] = useState(channel.appPort);
   if (channel.appPort !== undefined && channel.appPort !== lastAppPort) setLastAppPort(channel.appPort);
-  const diagnosticAppPort = channel.diagnosticAppPort ?? channel.appPort ?? lastAppPort;
+  const diagnosticAppPort = channel.diagnosticAppPort ?? lastAppPort;
   const [pickerRoom, setPickerRoom] = useState<string | null>(null);
   const [invitationRoom, setInvitationRoom] = useState<string | null>(null);
   if (invitationRoom !== null && invitationRoom !== selected) setInvitationRoom(null);
