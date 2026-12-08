@@ -168,7 +168,7 @@ duplicating private internals into an adapter does not remove maintenance cost.
 When public APIs are insufficient, reconsider the integration or dependency
 choice instead of classifying the gap as an upstream defect.
 
-The [Native provenance](./prototype/channel-native/README.md#rtc-dependency) and
+The [Native provenance](./crates/native/README.md#rtc-dependency) and
 [independent Cloudflared owner](./mobile/cloudflared/README.md) record official
 baselines, retained patches and removal criteria. Review upstream when
 changing a patched dependency. Do not create a second patch inventory or edit
@@ -209,7 +209,7 @@ GitHub Actions at review and acceptance boundaries.
   CI uses this same command. Install the tools listed in
   [Run from source](./docs/README.md#run-from-source) first.
 - `npm run check:rust` owns the shared runtime, frontend build and protocol checks
-  described by the [Rust verification owner](./prototype/channel-server/README.md#checks).
+  described by the [Rust verification owner](./crates/server/README.md#checks).
   It uses `CARGO_TARGET_DIR`, defaulting to `build/rust-check`, and supplies its
   built executables to the integration tests.
   To test a packaged Web build, set `PIIK_CHANNEL_WEB_DIR` to its verified Web
@@ -219,15 +219,15 @@ GitHub Actions at review and acceptance boundaries.
   acceptance belong to the platform checks.
 - `npm run typecheck` generates WASM before checking the shared UI, tooling/tests
   and Browser adapter. `npm test` runs the unit tests. `npm run build:web` uses the
-  [shared frontend builder](./prototype/channel-browser/README.md) consumed by App
+  [shared frontend builder](./crates/browser/README.md) consumed by App
   and Server packaging.
 - `npm run check:container -- <local-image> <full-SHA>` checks the Compose recipe
   against a packaged Linux image (amd64 or arm64): shared Web identity,
   authenticated Native-hosted rooms, persistence across recreation and clean shutdown.
   It requires Docker Compose v2 and available recipe ports on an isolated runner;
   its temporary project and volumes are removed after the check.
-- Browser/media acceptance uses the finite [Browser runner](./prototype/channel-server/README.md#checks)
-  and [Native checks](./prototype/channel-native/README.md#checks).
+- Browser/media acceptance uses the finite [Browser runner](./crates/server/README.md#checks)
+  and [Native checks](./crates/native/README.md#checks).
   Synthetic capture does not establish physical-device or real-NAT acceptance.
 - Run Cargo from the source root so its checked-in configuration applies. A
   Cargo target directory handed between source copies that preserve timestamps

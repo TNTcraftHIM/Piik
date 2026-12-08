@@ -48,7 +48,7 @@ test("a room database open retains QuotaExceededError instead of losing it to th
     const request = { error: failure, onerror: undefined as (() => void) | undefined };
     queueMicrotask(() => request.onerror?.()); return request;
   } });
-  const { BrowserRoomHost } = await import("../prototype/channel-browser/src/room-host");
+  const { BrowserRoomHost } = await import("../crates/browser/src/room-host");
   const debug = await import("../src/client/lib/debug");
   await expect(BrowserRoomHost.storedRoomIds("PRIVATE-DATABASE-NAME")).rejects.toBe(failure);
   const report = JSON.parse(await debug.exportBrowserDebug());

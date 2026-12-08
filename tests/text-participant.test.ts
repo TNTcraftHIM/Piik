@@ -7,9 +7,9 @@ import { WebSocketServer } from 'ws';
 import { snapshotSchema, type ChannelMessage, type StoredMessage } from '../src/client/channel/protocol';
 
 test('Node text conversation ignores unrelated media descriptions and retains delivery checks', async () => {
-  const rust = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
-  await rust.default({ module_or_path: await readFile('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const rust = await import('../crates/browser/pkg/piik_browser.js');
+  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const [host, local, user, owner, binding] = Array.from({ length: 5 }, () => randomUUID());
   const message = { id: randomUUID(), seq: 1, userId: user, text: 'fixture', time: 1, attachments: [] };
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -188,7 +188,7 @@ test('Node text conversation ignores unrelated media descriptions and retains de
 });
 
 test('a rejected room selection can be retried without exposing or mixing unconfirmed rooms', async () => {
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const userId = randomUUID();
   let sessionId = randomUUID();
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -243,7 +243,7 @@ test('a rejected room selection can be retried without exposing or mixing unconf
 });
 
 test('reconnect during stop preserves the socket until leave receives its reply', async () => {
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await once(server, 'listening');
   const address = server.address();
@@ -274,8 +274,8 @@ test('reconnect during stop preserves the socket until leave receives its reply'
 });
 
 test('narrow conversation verification keeps authority required and records closed', async () => {
-  const rust = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
-  await rust.default({ module_or_path: await readFile('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
+  const rust = await import('../crates/browser/pkg/piik_browser.js');
+  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
   const [host, local, binding] = Array.from({ length: 3 }, () => randomUUID());
   const address = { roomId: 'room', bindingId: binding, sender: host, recipient: local, requestId: 'reply' };
   const state = { channel: { rooms: [{ id: 'room', can: ["read"], available: true,
@@ -302,9 +302,9 @@ test('narrow conversation verification keeps authority required and records clos
 });
 
 test('text pagination, replies and mentions use Core commands and host confirmations', async () => {
-  const rust = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
-  await rust.default({ module_or_path: await readFile('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const rust = await import('../crates/browser/pkg/piik_browser.js');
+  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const [host, local, user, owner, binding] = Array.from({ length: 5 }, () => randomUUID());
   const room = new rust.RoomHost(rust.create_room_policy(JSON.stringify({ id: 'room', name: 'Room', icon: 'couch',
     creatorId: owner, access: 'public', hidden: false, password: null })));
@@ -405,9 +405,9 @@ test('text pagination, replies and mentions use Core commands and host confirmat
 });
 
 test('text retries keep one nonce across a lost confirmation and address the current host binding', async () => {
-  const rust = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
-  await rust.default({ module_or_path: await readFile('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const rust = await import('../crates/browser/pkg/piik_browser.js');
+  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const [host, local, user, owner] = Array.from({ length: 4 }, () => randomUUID());
   const policy = rust.create_room_policy(JSON.stringify({ id: 'room', name: 'Room', icon: 'couch',
     creatorId: owner, access: 'public', hidden: false, password: null }));
@@ -493,9 +493,9 @@ test('text retries keep one nonce across a lost confirmation and address the cur
 });
 
 test('text message reactions use Core counted-history nonce semantics', async () => {
-  const rust = await import('../prototype/channel-browser/pkg/piik_channel_browser.js');
-  await rust.default({ module_or_path: await readFile('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
-  const { TextParticipant } = await import('../prototype/channel-browser/node/text-participant');
+  const rust = await import('../crates/browser/pkg/piik_browser.js');
+  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const [host, user, owner] = Array.from({ length: 3 }, () => randomUUID());
   let local = randomUUID(), binding = randomUUID(), revision = 0;
   const room = new rust.RoomHost(rust.create_room_policy(JSON.stringify({ id: 'room', name: 'Room', icon: 'couch',

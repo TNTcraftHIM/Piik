@@ -1,6 +1,6 @@
 # WebRTC VP8 base-QP reader
 
-`prototype/channel-native/src/capture/qp/vp8.rs` is a bounded Rust semantic port
+`crates/native/src/capture/qp/vp8.rs` is a bounded Rust semantic port
 of `modules/video_coding/utility/vp8_header_parser.cc` at WebRTC commit
 `3710345e71ad3a7c1f4ed4efef152fd4fc24869a`.
 

@@ -10,9 +10,9 @@ the published 2.x package or its data.
 the final entry URL, and cancels and joins the runtime when the Service stops.
 `MainActivity` retains notification permission and opens the existing launcher
 in the system browser. The JNI entry in
-[`prototype/channel-android`](../prototype/channel-android/) only supplies
+[`crates/android`](../crates/android/) only supplies
 Application Context and data/cache/frontend/helper paths; the shared
-[App runtime](../prototype/channel-server/README.md#local-app-link) owns sites, room
+[App runtime](../crates/server/README.md#local-app-link) owns sites, room
 hosting and networking.
 
 Application Context is initialized before networking. Android WSS uses the
@@ -38,7 +38,7 @@ Install the JDK, Gradle, Android platform/build-tools and NDK versions that the
 `android-universal` target of the [repository hygiene workflow](../.github/workflows/repository-hygiene.yml)
 installs, the `aarch64-linux-android`, `x86_64-linux-android` and
 `wasm32-unknown-unknown` Rust targets, and the WASM and notice tools of the
-[shared frontend](../prototype/channel-browser/README.md).
+[shared frontend](../crates/browser/README.md).
 Set `ANDROID_HOME`, `ANDROID_NDK_HOME` and `GRADLE_HOME`, then run the shared
 packaging entry point:
 
@@ -48,7 +48,7 @@ node scripts/build-android.mjs
 
 That script configures API 29 and 16 KB alignment, builds the ARM64 and x64
 Rust JNI libraries and cloudflared helpers, bundles the
-[shared frontend](../prototype/channel-browser/README.md), and passes those
+[shared frontend](../crates/browser/README.md), and passes those
 inputs, icons and third-party notices to the existing Gradle project.
 `CARGO_TARGET_DIR` can place build output outside the checkout;
 `WASM_BINDGEN` and `CARGO_ABOUT` can point to installed tool executables.

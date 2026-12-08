@@ -29,11 +29,6 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Engineering and delivery
 
-- [ ] **Complete internal 3.0 naming.** Align executable targets and retire
-  prototype directory names in a coordinated build change, including their
-  scripts and imports. Keep measured
-  historical paths and published protocol/storage identifiers attached to their
-  actual contracts. [Naming owner](./standards/naming.md)
 - [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows
   x64 App, Linux x64 Server and universal Android candidate, targeting expanded
   feedback during the week of 7–13 December. Prioritize first
@@ -41,8 +36,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
 - [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
-  simplest form that serves its product role. Review connection-pool leases,
-  path planning, discovery, admission and password verification, forwarding, encoding, watch and file
+  simplest form that serves its product role. Review path planning, discovery,
+  forwarding, encoding, watch and file
   delivery, room storage and session lifetimes. Validate a replacement before
   reshaping its owner; remove superseded state and work in the same change.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
@@ -262,7 +257,7 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Apple UDP source selection.** Include the merged
   [Apple IPv4 source-selection fix](https://github.com/n0-computer/noq/pull/912)
   in macOS acceptance before changing the UDP dependency. Keep patch ownership
-  in the [Native provenance](../prototype/channel-native/README.md#rtc-dependency).
+  in the [Native provenance](../crates/native/README.md#rtc-dependency).
 - [ ] **Audio device acceptance.** Verify physical output selection across shared
   players. Retest beta.120's first-use device refresh on the reporting PC:
   opening settings should not capture, while an explicit refresh can request
@@ -407,15 +402,15 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Retire the vendored rtc-turn override.** Wait for a release with confirmed
   peer-IP permission lifetimes. Verify permission expiry, Refresh nonce rotation
   and Piik relay operation before removing the override.
-  [Native dependency provenance](../prototype/channel-native/README.md#rtc-dependency)
+  [Native dependency provenance](../crates/native/README.md#rtc-dependency)
   owns its cause.
 - [ ] **Return str0m to a published release.** Verify consent, ICE restart and
   Native/Browser interoperability against the candidate version using the
-  [Native dependency checks](../prototype/channel-native/README.md#rtc-dependency).
+  [Native dependency checks](../crates/native/README.md#rtc-dependency).
 - [ ] **Return portmapper to an upstream release.** Follow
   [upstream PR #268](https://github.com/n0-computer/net-tools/pull/268), then
   verify an official release containing the repair.
-  [Native dependency provenance](../prototype/channel-native/README.md#rtc-dependency)
+  [Native dependency provenance](../crates/native/README.md#rtc-dependency)
   owns the temporary pin and removal procedure.
 - [ ] **GNOME cancellation cleanup submission.** Submit the independently
   verified Mutter repair when GitLab authentication is available, under the upstream
@@ -437,7 +432,7 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the
-  [runtime reference](../prototype/channel-server/README.md) owns supported settings.
+  [runtime reference](../crates/server/README.md) owns supported settings.
 
 - [ ] **Push-to-talk release behavior.** Compare the existing post-release
   transmission tail and click ramp with immediate gating before changing what
@@ -471,7 +466,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   Windows hardware control beyond the tested NVIDIA encoder and short sequence.
   Compare admitted input and actual output around forced frames and codec priming.
   Complete Android output-buffer acceptance across supported API levels using
-  the corrected dequeued-size binding. [Binding provenance](../prototype/channel-native/README.md#android-ndk-binding)
+  the corrected dequeued-size binding. [Binding provenance](../crates/native/README.md#android-ndk-binding)
 - [ ] **Rust formatting and diagnostics.** Apply a mechanical format pass as
   its own change and review actionable Clippy findings by owner.
 - [ ] **3.0 documentation ownership.** Review remaining research files that
@@ -545,7 +540,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   backend before deciding the native capture support scope.
   [#552](https://github.com/TNTcraftHIM/Piik/issues/552) ·
   [Device evidence](./verification-status.md#device-evidence-boundary) ·
-  [Local OBS input](../prototype/channel-server/README.md#local-obs-input)
+  [Local OBS input](../crates/server/README.md#local-obs-input)
 - [ ] **Enhanced microphone suppression on physical devices (#518).** Compare
   matched-level voice clarity, acoustic echo and mobile runtime cost for the
   optional RNNoise mode.

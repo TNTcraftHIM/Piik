@@ -1,7 +1,7 @@
 import { debugError, debugEvent } from "../lib/debug";
 import { changeSenderCodec, type SenderCodecOutcome } from "../webrtc/sender-codec";
 import type { LaneData } from "./byte-delivery";
-import { control_queue_frames, data_frame_bytes } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+import { control_queue_frames, data_frame_bytes } from "../../../crates/browser/pkg/piik_browser";
 import { inputFrameFits } from "../remote-control/protocol";
 import { candidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";

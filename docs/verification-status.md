@@ -388,7 +388,7 @@ was necessary for rate control. Headless Native AV1
 controls additionally forwarded Main8 and Main10, restored a late reader's
 sequence header and retained the negotiated tier restriction.
 [Platform findings](./research/channel-network-design.md#implementation-boundary) ·
-[Local OBS input](../prototype/channel-server/README.md#local-obs-input)
+[Local OBS input](../crates/server/README.md#local-obs-input)
 
 ## Adaptation Boundaries
 

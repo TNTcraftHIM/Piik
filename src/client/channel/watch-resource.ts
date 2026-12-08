@@ -1,5 +1,5 @@
 import { anySignal } from "../lib/abort-signal";
-import { read_window } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+import { read_window } from "../../../crates/browser/pkg/piik_browser";
 
 export interface WatchByteResult {
   mimeType: string;

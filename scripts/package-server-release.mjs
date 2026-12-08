@@ -23,7 +23,7 @@ import { buildVersion } from "./release-version.mjs";
 import { SERVER_PACKAGE_TARGETS, serverReleaseNames } from "./server-package-targets.mjs";
 import { sha256, fileRecords, compareFileRecords } from "./package-files.mjs";
 import { copyChannelWeb } from "./channel-web-artifact.mjs";
-import { buildChannelWeb } from "./build-channel-web.mjs";
+import { buildWeb } from "./build-web.mjs";
 import { webSourceAssets } from "./container-web-identity.mjs";
 
 // A Windows build ships the same archive shape with an `.exe` binary, so the
@@ -111,7 +111,7 @@ try {
   mkdirSync(runtimeRoot, { recursive: true });
   copyFileSync(join(repositoryRoot, "LICENSE"), join(runtimeRoot, "LICENSE"));
   const identity = { version, revision };
-  const web = values.web ?? buildChannelWeb(repositoryRoot, { ...identity, cargoTarget });
+  const web = values.web ?? buildWeb(repositoryRoot, { ...identity, cargoTarget });
   const stagedWeb = join(runtimeRoot, "web");
   copyChannelWeb(web, stagedWeb, values.web === undefined ? undefined : identity);
   const mainAsset = mainAssetOf(stagedWeb);
@@ -126,11 +126,11 @@ try {
     buildEnv[`CC_${key}`] ??= "musl-gcc";
   }
   run("cargo", ["+1.91.0", "build", "--locked", "--release", "--no-default-features",
-    "--manifest-path", join(repositoryRoot, "prototype", "channel-server", "Cargo.toml"),
-    "--target", target.rustTarget, "--bin", "piik-channel-prototype"], repositoryRoot,
+    "--manifest-path", join(repositoryRoot, "crates", "server", "Cargo.toml"),
+    "--target", target.rustTarget, "--bin", "piik-server"], repositoryRoot,
   buildEnv);
   copyFileSync(join(cargoTarget, target.rustTarget, "release",
-    target.goos === "windows" ? "piik-channel-prototype.exe" : "piik-channel-prototype"), serverPath);
+    target.goos === "windows" ? "piik-server.exe" : "piik-server"), serverPath);
   if (target.goos === "linux") {
     const elf = run("readelf", ["--program-headers", "--dynamic", serverPath], repositoryRoot);
     if (/^\s*INTERP\s/m.test(elf) || /\(NEEDED\)/.test(elf)) {

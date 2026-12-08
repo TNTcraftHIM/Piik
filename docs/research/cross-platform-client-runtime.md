@@ -2,7 +2,7 @@
 
 This record holds the platform and dependency facts behind the App shell, the
 public invitation tunnel and the Android entry. The
-[App reference](../../prototype/channel-server/README.md#local-app-link) owns
+[App reference](../../crates/server/README.md#local-app-link) owns
 the App's behavior, the [Android runtime reference](../../mobile/README.md) the
 Android shell, [verification status](../verification-status.md#windows-and-android)
 current coverage and [TODO](../todo.md) remaining work. The 2.x Go App's control
@@ -14,7 +14,7 @@ boundary, package runs and update-checker replay are in the
 The App listens on IPv4 loopback, by default on the first free port of
 `39721`–`39730`; `PIIK_CHANNEL_APP_PORT` names one port instead, and a failure
 to bind it is an error with no scan of the range
-([`app.rs`](../../prototype/channel-server/src/app.rs) `listen`). A hosted
+([`app.rs`](../../crates/server/src/app.rs) `listen`). A hosted
 site's page that reaches it makes a cross-origin request into the local
 network: Chromium blocks it unless the user grants the
 [Local Network Access](https://developer.chrome.com/blog/local-network-access)
@@ -88,7 +88,7 @@ separate from foreground activity.
 ## Public Invitation Startup
 
 The App starts cloudflared Quick Tunnel for a public invitation
-([`app_tunnel.rs`](../../prototype/channel-server/src/app_tunnel.rs)). The
+([`app_tunnel.rs`](../../crates/server/src/app_tunnel.rs)). The
 upstream source below was reviewed at cloudflared 2026.8.3.
 
 Quick Tunnel defaults to explicit QUIC, which disables its HTTP/2 fallback.
@@ -248,7 +248,7 @@ brought a 960x540 output at 100 kbps to 99.1 kbps and 1080p at 1 Mbps to about
 1.03 Mbps; at 1080p and 100 kbps output stayed near 175 kbps, because the
 component bounds frame suppression rather than promising a hard byte ceiling.
 Android therefore runs that component at each encoder's Surface input
-([`capture/frame_dropper.rs`](../../prototype/channel-native/src/capture/frame_dropper.rs)),
+([`capture/frame_dropper.rs`](../../crates/native/src/capture/frame_dropper.rs)),
 with one capture clock. These are synthetic emulator results; physical-device
 codec capacity is open.
 

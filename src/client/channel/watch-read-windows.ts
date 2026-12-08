@@ -1,5 +1,5 @@
 import { anySignal } from "../lib/abort-signal";
-import { read_window } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+import { read_window } from "../../../crates/browser/pkg/piik_browser";
 import type { WatchByteReader } from "./watch-resource";
 
 export const WATCH_READ_SIZE = 65536;

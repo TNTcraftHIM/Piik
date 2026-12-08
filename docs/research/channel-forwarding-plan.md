@@ -74,7 +74,7 @@ current connections of $u$ and $v$. A pending pair can already have demand.
 For a publication $p$ in room $r$, $E_{r,p}(t)$ contains the directions of
 confirmed pairs that the room authorizes and the payload can use. A relay
 assignment also requires capacity at the sending endpoint.
-[TransportBook](../../prototype/channel-core/src/transport.rs)
+[TransportBook](../../crates/core/src/transport.rs)
 
 The signaling authority supplies eligible candidates on demand. The channel
 ranks activity needs, room interest and sparse standby proposals.
@@ -146,8 +146,8 @@ are required; the channel retains the completed path until the room grants its
 payload use. Room output keeps its complete authority reply and adds only the
 optional discovery advice that fits in the same command's size limit. Other
 demands retain ordinary discovery.
-[Room path search](../../prototype/channel-core/src/routes.rs) ·
-[Connection admission](../../prototype/channel-core/src/channel/discovery.rs)
+[Room path search](../../crates/core/src/routes.rs) ·
+[Connection admission](../../crates/core/src/channel/discovery.rs)
 
 ### Payloads
 
@@ -236,7 +236,7 @@ $D_{v,k}$ satisfies
 $D_{v,k}\subseteq R_{v,k}$ and $|D_{v,k}|=\min(L,|R_{v,k}|)$. Auto removes
 that personal cap. Existing requests retain priority for available slots.
 Two screen flows to the same peer use one screen slot and produce two streams.
-Adding voice on that connection uses one voice slot. [ForwardingBudget](../../prototype/channel-core/src/forwarding.rs)
+Adding voice on that connection uses one voice slot. [ForwardingBudget](../../crates/core/src/forwarding.rs)
 
 An endpoint reports a refused attachment or watch-byte branch to its room.
 The report identifies the activity, current byte source and downstream. Both
@@ -386,9 +386,9 @@ bounded ranges, and stops with the transfer. The receiving endpoint verifies
 the original's digest. A transit-only server supplies neither indefinite
 retention nor a download source after the sender leaves. An external
 storage link is opened through its provider.
-[Byte delivery](../../prototype/channel-core/src/byte_delivery.rs) · [WebRTC Data Channels](https://www.rfc-editor.org/rfc/rfc8831.html)
+[Byte delivery](../../crates/core/src/byte_delivery.rs) · [WebRTC Data Channels](https://www.rfc-editor.org/rfc/rfc8831.html)
 
-The [server forwarding settings](../../prototype/channel-server/README.md#server-forwarding)
+The [server forwarding settings](../../crates/server/README.md#server-forwarding)
 determine which traffic the operator offers.
 A room uses the offer unless its manager declines it. Eligibility is the
 intersection of the offered kinds, the service's actual capabilities and the
@@ -409,7 +409,7 @@ change contribution limits or screen presentation. A missing service or withheld
 room grant leaves remote delivery undelivered. Direct-from-origin playback uses the original provider.
 Channel hosting mode determines
 where history and thumbnails are stored.
-[Operator switches](../../prototype/channel-server/src/main.rs) · [Service transit tests](../../prototype/channel-core/tests/service_transit.rs)
+[Operator switches](../../crates/server/src/main.rs) · [Service transit tests](../../crates/core/tests/service_transit.rs)
 
 Suppose B publishes, C watches and their working room path is B–A–C. The
 pool can seek B–C because A is their only intermediate, or the publication
@@ -537,7 +537,7 @@ $u(v)$ the user of session $v$, the displayed viewer count is
 $|\{u(v)\mid v\in Q_p\cap A_p,\ u(v)\ne u(s)\}|$. A received-frame report
 on the selected stream supplies the delivery proof. A prepared replacement
 may coexist with the selected route during handoff.
-[Room projection](../../prototype/channel-core/src/room.rs) · [Audience projection](../../src/client/channel/presentation.ts)
+[Room projection](../../crates/core/src/room.rs) · [Audience projection](../../src/client/channel/presentation.ts)
 
 Let $(w_1,\ldots,w_m)$ be the waiting endpoints considered in request order
 in one planning pass. Write $x_i(T)=1$ when $T$ assigns $w_i$ a parent, and
@@ -553,7 +553,7 @@ The entries measure coverage, which requests can be served, total tree edges
 and total hop depth for the newly served requests. An edge is one planned
 delivery, irrespective of its bitrate. Each candidate extends existing
 delivery. A full tie keeps the earlier candidate. The tuple ranks assignments
-before the receivers report delivery. [Plan::extend_confirmed](../../prototype/channel-core/src/routes.rs)
+before the receivers report delivery. [Plan::extend_confirmed](../../crates/core/src/routes.rs)
 
 If a viewer already has a confirmed connection to the publisher, first try
 the paths that fit the current tree, including an available relay. When all
@@ -667,11 +667,11 @@ reservation. A late result belongs to its original attempt. The last
 assignment of one kind to a peer releases its slot for that kind. The
 physical pair can still serve other flows or standby.
 
-The relevant existing owners are [RoomRuntime](../../prototype/channel-core/src/room.rs),
-[Publication](../../prototype/channel-core/src/publication.rs),
-[TransportBook](../../prototype/channel-core/src/transport.rs),
+The relevant existing owners are [RoomRuntime](../../crates/core/src/room.rs),
+[Publication](../../crates/core/src/publication.rs),
+[TransportBook](../../crates/core/src/transport.rs),
 [Browser media](../../src/client/channel/media.ts), and
-[Native Driver](../../prototype/channel-native/src/peer.rs).
+[Native Driver](../../crates/native/src/peer.rs).
 
 Room planning borrows the channel's authorized adjacency view. Reuse the existing
 path search to extend an activity's selected parent map for unmet receivers,

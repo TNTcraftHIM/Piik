@@ -12,7 +12,7 @@ npm ci
 npm run build:web
 ```
 
-Follow the [Rust App startup owner](../../prototype/channel-server/README.md#local-app-link)
+Follow the [Rust App startup owner](../../crates/server/README.md#local-app-link)
 for capture-enabled builds, local approval, saved sites and the tunnel helper.
 The App and Server consume the same Rust core and shared Web bundle; native
 capture is integrated through the Rust Native adapter.
@@ -32,13 +32,13 @@ App, sibling `web/` tree, `REVISION`, licenses and the optional pinned
 
 App packages contain no optional input SDKs or drivers; the
 [gamepad setup guide](../../docs/guide/remote-control.md#use-a-gamepad) and the
-[Native platform owner](../../prototype/channel-native/README.md) cover their
+[Native platform owner](../../crates/native/README.md) cover their
 installation.
 
 ### Desktop Icons
 
 The Windows x64 App build embeds the shared Piik ICO through the
-[channel-server build script](../../prototype/channel-server/build.rs).
+[Server build script](../../crates/server/build.rs).
 Linux packages include the standard `share/applications` desktop entry and
 hicolor icon. macOS packages include `Piik App.app` with an ICNS resource,
 the App executable and its helpers. For terminal use, the executable is
@@ -54,6 +54,6 @@ and check the small sizes on light and dark backgrounds.
 
 ## Checks
 
-Use the [shared Rust/Browser checks](../../prototype/channel-server/README.md#checks)
-and [Native checks](../../prototype/channel-native/README.md#checks). Their
+Use the [shared Rust/Browser checks](../../crates/server/README.md#checks)
+and [Native checks](../../crates/native/README.md#checks). Their
 finite runners own isolated profiles, test data, processes and cleanup.

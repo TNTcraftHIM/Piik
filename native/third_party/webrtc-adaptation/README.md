@@ -1,6 +1,6 @@
 # WebRTC quality adaptation
 
-The [Rust capture policy](../../../prototype/channel-native/src/capture/adaptation.rs)
+The [Rust capture policy](../../../crates/native/src/capture/adaptation.rs)
 is a semantic port at WebRTC commit
 [`3710345e71ad3a7c1f4ed4efef152fd4fc24869a`](https://webrtc.googlesource.com/src/+/3710345e71ad3a7c1f4ed4efef152fd4fc24869a/):
 

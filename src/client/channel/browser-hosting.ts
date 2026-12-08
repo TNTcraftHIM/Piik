@@ -1,4 +1,4 @@
-import type { HostedRoom } from "../../../prototype/channel-browser/src/hosting-contract";
+import type { HostedRoom } from "../../../crates/browser/src/hosting-contract";
 import { loadRoomHosting, roomDatabaseName } from "./hosting";
 import type { ChannelCommand, ChannelSnapshot, RoomSummary } from "./protocol";
 import { roomOpenFailure, type ChannelView, type RoomOpenFailure } from "./types";

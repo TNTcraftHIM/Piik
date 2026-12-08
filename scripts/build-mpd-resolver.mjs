@@ -10,10 +10,10 @@ if (args.some((value) => value !== "--check") || args.length > 1)
   throw new Error("Usage: node scripts/build-mpd-resolver.mjs [--check]");
 const check = args.includes("--check");
 const root = fileURLToPath(new URL("../", import.meta.url));
-const output = join(root, "prototype/channel-mpd/src/resolver.js");
-const notice = join(root, "prototype/channel-mpd/THIRD-PARTY-NOTICES.txt");
+const output = join(root, "crates/mpd/src/resolver.js");
+const notice = join(root, "crates/mpd/THIRD-PARTY-NOTICES.txt");
 const generated = await build({
-  entryPoints: [join(root, "prototype/channel-mpd/resolver-entry.js")],
+  entryPoints: [join(root, "crates/mpd/resolver-entry.js")],
   bundle: true,
   platform: "neutral",
   mainFields: ["module", "main"],

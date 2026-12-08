@@ -271,7 +271,7 @@ describe("release automation", () => {
       git("add", ".");
       git("commit", "-m", "feat: launch");
       git("tag", "v1.0.0");
-      const inputs = ["src/client/styles.css", "src/shared/protocol.ts", "prototype/channel-server/src/domain.rs",
+      const inputs = ["src/client/styles.css", "src/shared/protocol.ts", "crates/server/src/domain.rs",
         "cmd/piik-app/piik.ico", "scripts/windows-capture-deps.mjs", "public/guide.md",
         "licenses/NOTICE.md", "LICENSE", "package-lock.json", ".go-version",
         "scripts/check-rust.mjs", "scripts/app-package-targets.mjs", ".github/workflows/repository-hygiene.yml",

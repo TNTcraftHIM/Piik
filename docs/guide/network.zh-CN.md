@@ -56,7 +56,7 @@ Vivaldi 在 **设置 → 隐私和安全 → WebRTC IP 处理** 中提供 **广�
 
 STUN 用于发现点对点连接可以尝试的地址。App 的 **局域网使用** 模式只下发所选网络上的本地 STUN 地址。
 **公网地址** 和独立 Server 默认下发公共 STUN 地址。
-更换 STUN 只影响地址发现。频道管理员已有 TURN 服务时，可查看适用构建与配置。[App 和 Server 的 ICE 配置参考](../../prototype/channel-server/README.md#ice-server-configuration)
+更换 STUN 只影响地址发现。频道管理员已有 TURN 服务时，可查看适用构建与配置。[App 和 Server 的 ICE 配置参考](../../crates/server/README.md#ice-server-configuration)
 
 STUN 服务会收到参与者的公网 IP，请选择信任的服务。
 [WebRTC 连接说明](https://webrtc.org/getting-started/peer-connections)介绍了地址发现的作用（英文）。

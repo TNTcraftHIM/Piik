@@ -85,7 +85,7 @@ playback resets or transport workarounds.
 For a deafened relay, check received audio bytes and packets locally and
 decoded samples at downstream listeners: an unplayed local track can stop
 advancing its decoded-sample counter.
-[Browser acceptance](../../prototype/channel-server/browser-acceptance.mjs)
+[Browser acceptance](../../crates/server/browser-acceptance.mjs)
 
 ## Rust Process Controls
 
@@ -95,8 +95,8 @@ adapter. Build the matching source and WASM, then select a control on the
 isolated Linux host:
 
 ```sh
-cargo +1.91.0 build --locked --manifest-path prototype/channel-server/Cargo.toml --example network_lab -j2
-node prototype/channel-browser/build.mjs
+cargo +1.91.0 build --locked --manifest-path crates/server/Cargo.toml --example network_lab -j2
+node crates/browser/build.mjs
 node --import tsx scripts/network-lab.ts --list
 node --import tsx scripts/network-lab.ts --case ordinary --output build/network-lab/ordinary-current
 ```
@@ -140,7 +140,7 @@ public room from the runner's Chrome. Share only test content in that room:
 the runner saves a frame of the picture, and the workflow uploads it with the
 results. Supply that trial's member invitation,
 expected identities and package provenance through the `CHANNEL_PUBLIC_LAB`
-repository secret; the [runner](../../prototype/channel-server/browser-public-peer.mjs)
+repository secret; the [runner](../../crates/server/browser-public-peer.mjs)
 owns its input contract.
 
 ```sh
@@ -157,7 +157,7 @@ settings, and keeps only redacted results and the test picture.
 
 These are isolated kernel-NAT results, not physical-network success rates.
 Failed controls and exact source closures are in the
-[Native evidence index](../../prototype/channel-native/README.md#rtc-dependency).
+[Native evidence index](../../crates/native/README.md#rtc-dependency).
 
 - **Coordinated preparation.** In a two-Native control with a
   port-preserving source and a sequential receiver, omitting preparation gave
@@ -635,7 +635,7 @@ SDP/DTLS/SRTP/RTCP and received RTP events, through a proxy adding 25 ms each
 way, holding reverse feedback for 350 ms and delaying repairs by 120 ms. For one
 lost video packet, official str0m `8e0067cc` emits five repairs within its
 measured 53 ms round trip; the
-[patched dependency](../../prototype/channel-native/README.md#rtc-dependency)
+[patched dependency](../../crates/native/README.md#rtc-dependency)
 emits one and recovers. When the first repair is also lost, it retries after
 68 ms and recovers. The SDK reset regression also clears resend history when
 transmit buffers or the SSRC reset, and Piik's immediate-retirement check keeps

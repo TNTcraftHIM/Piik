@@ -21,7 +21,7 @@ import { collectAppBundleLayout } from "./app-bundle-layout.mjs";
 import { writeAppPlatformAssets } from "./app-icons.mjs";
 import { writeAppLicenseNotices } from "./package-licenses.mjs";
 import { copyChannelWeb } from "./channel-web-artifact.mjs";
-import { buildChannelWeb } from "./build-channel-web.mjs";
+import { buildWeb } from "./build-web.mjs";
 import { assertBuildInputRetained, assertCleanRevision, resetBuildWorkspace } from "./build-workspace.mjs";
 import { buildVersion } from "./release-version.mjs";
 import { assertTargetExecutable } from "./check-app-package.mjs";
@@ -118,7 +118,7 @@ const runtimeRoot = join(packageRoot, appPackageDirectory(target));
 let outputOwned = false;
 try {
   const identity = { version, revision };
-  const web = webArgument ?? buildChannelWeb(repositoryRoot, identity);
+  const web = webArgument ?? buildWeb(repositoryRoot, identity);
   mkdirSync(runtimeRoot, { recursive: true });
   copyChannelWeb(web, join(runtimeRoot, "web"), webArgument === undefined ? undefined : identity);
 
@@ -146,17 +146,17 @@ try {
   writeFileSync(join(runtimeRoot, "REVISION"), `${revision}\n`, "ascii");
   const bundleLayout = collectAppBundleLayout(packageRoot,
     relative(packageRoot, appPath).replaceAll("\\", "/"), { pendingEntrypoint: true });
-  const cargoTarget = resolve(repositoryRoot, process.env.CARGO_TARGET_DIR || "prototype/channel-server/target");
+  const cargoTarget = resolve(repositoryRoot, process.env.CARGO_TARGET_DIR || "crates/server/target");
   const captureEnvironment = target.goos === "windows" ? windowsCaptureEnvironment(repositoryRoot) : {};
   run("cargo", ["+1.91.0", "build", "--locked", "--release",
-    "--manifest-path", "prototype/channel-server/Cargo.toml", "--target-dir", cargoTarget,
-    "--target", target.rustTarget, "--features", "capture", "--bin", "piik-channel-app"],
+    "--manifest-path", "crates/server/Cargo.toml", "--target-dir", cargoTarget,
+    "--target", target.rustTarget, "--features", "capture", "--bin", "piik-app"],
   repositoryRoot, { ...process.env, ...captureEnvironment,
     ...(target.goos === "darwin" ? { MACOSX_DEPLOYMENT_TARGET: MACOS_MIN_VERSION } : {}),
     PIIK_APP_BUNDLE_LAYOUT: target.goos === "windows" ? JSON.stringify(bundleLayout) : "",
     PIIK_BUILD_VERSION: version, PIIK_BUILD_REVISION: revision, PIIK_BUILD_TARGET: target.id });
   copyFileSync(join(cargoTarget, target.rustTarget, "release",
-    `piik-channel-app${target.goos === "windows" ? ".exe" : ""}`), appPath);
+    `piik-app${target.goos === "windows" ? ".exe" : ""}`), appPath);
   chmodSync(appPath, 0o755);
   assertTargetExecutable(appPath, target, "App executable");
 

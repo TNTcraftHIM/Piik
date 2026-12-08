@@ -27,8 +27,8 @@
     "browser-estimate-probe.ts",
     "network-lab.ts",
     "../tests",
-    "../prototype/channel-browser/node/text-participant.ts",
-    "../prototype/channel-browser/examples/text-participant.ts",
-    "../prototype/channel-browser/examples/support-bot.ts"
+    "../crates/browser/node/text-participant.ts",
+    "../crates/browser/examples/text-participant.ts",
+    "../crates/browser/examples/support-bot.ts"
   ]
 }

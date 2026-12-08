@@ -1,6 +1,6 @@
 import { loadRoomHosting } from "./hosting";
-import type { AttachmentHash } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
-import { validBackupSequence, type BackupHistoryRow } from "../../../prototype/channel-browser/src/hosting-contract";
+import type { AttachmentHash } from "../../../crates/browser/pkg/piik_browser";
+import { validBackupSequence, type BackupHistoryRow } from "../../../crates/browser/src/hosting-contract";
 import type { ChannelAttachment, ChannelCommand, RoomSettings, RoomSummary } from "./protocol";
 import type { FileEntry } from "@zip.js/zip.js";
 

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { fixture } from "../prototype/channel-server/browser-fixture.mjs";
+import { fixture } from "../crates/server/browser-fixture.mjs";
 
 test("progressing requires new frames after replacing a prewarmed player", async () => {
   const sample = (id: string, frames: number, time: number) => ({

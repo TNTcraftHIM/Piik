@@ -32,7 +32,7 @@ the [reader index](../guide/README.md) serves usage and support.
 | 3.0 hosting design | [Server hosting design](../research/server-hosting-plan.md) | Target channel modes, authority and moderation |
 | Architecture decisions | `docs/adr/` | Decision status, rationale and consequences; explicitly supersede changed clauses |
 | Measurements and external evidence | `docs/research/` | Date, sources, observations, inference and license scope; the source revision, environment and limits of measured evidence |
-| Deployment and configuration | `docs/deployment.md`, [Server and App runtime](../../prototype/channel-server/README.md#run), `docs/operations/` | Runnable operator reference; no per-release diary |
+| Deployment and configuration | `docs/deployment.md`, [Server and App runtime](../../crates/server/README.md#run), `docs/operations/` | Runnable operator reference; no per-release diary |
 | Main protection and automatic publishing | [GitHub operations](../operations/github.md) | Repository settings and the procedures for the publication hold, container registry, update signing and download mirror |
 | Documentation website | [Website runbook](../operations/website.md#documentation-build) | Generation and publication; the site renders selected repository Markdown without owning another copy |
 | Using the product | Root README, [reader guides](../guide/README.md) | First-use guides stop at a working room; detailed controls belong to task guides, symptoms and report collection to troubleshooting, and connection procedures to the network guide |

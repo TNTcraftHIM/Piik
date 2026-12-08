@@ -1,5 +1,5 @@
 import { loadRoomHosting } from "./hosting";
-import type { ByteDelivery as Core, OutgoingFrames } from "../../../prototype/channel-browser/pkg/piik_channel_browser";
+import type { ByteDelivery as Core, OutgoingFrames } from "../../../crates/browser/pkg/piik_browser";
 import type { ChannelFileKey, ChannelFilePlan, ChannelPair, WatchBytePlan } from "./protocol";
 
 export interface WatchKey { roomId: string; activityId: string; resourceId: string }

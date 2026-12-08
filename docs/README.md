@@ -13,9 +13,9 @@ This page indexes developer and maintainer references.
 | Try or change the source code | [Run from source](#run-from-source) |
 | Find a module, interface, lifecycle or source entry point | [Engineering maps and source index](./standards/engineering.md#repository-layout) |
 | Find the shared product, design and lifecycle rules | [Standards and their owners](./standards/documentation.md#owners) |
-| Run or deploy the current 3.0 runtime | [Rust Server startup](../prototype/channel-server/README.md#run) · [Packaging and deployment](./deployment.md) |
+| Run or deploy the current 3.0 runtime | [Rust Server startup](../crates/server/README.md#run) · [Packaging and deployment](./deployment.md) |
 | Operate published 2.x | [Self-hosting](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.md) · [Configuration](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/configuration.md) · [Service management](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/service-management.md) |
-| Build App packages and native capture | [Rust App](../prototype/channel-server/README.md#local-app-link) · [Packaging](./deployment.md#build-host) |
+| Build App packages and native capture | [Rust App](../crates/server/README.md#local-app-link) · [Packaging](./deployment.md#build-host) |
 | Build, publish or recover a maintained release | [Maintainer release tooling](./deployment.md) |
 | Send a useful 3.0 bug report | [Diagnostics and export](./guide/troubleshooting.md#reporting-a-problem) |
 | Translate Piik or improve wording | [Translation guide](./guide/translating.md) · [中文翻译教程](./guide/translating.zh-CN.md) |
@@ -27,7 +27,7 @@ This branch uses the shared Rust 3.0 runtime and Browser/WASM frontend. Install
 Node from [.node-version](../.node-version), npm from
 [package.json](../package.json) and Rust from
 [rust-toolchain.toml](../rust-toolchain.toml). The
-[Browser build instructions](../prototype/channel-browser/README.md) name the
+[Browser build instructions](../crates/browser/README.md) name the
 WASM target, the wasm-bindgen CLI and cargo-about with their versions and path
 overrides. From the repository root:
 
@@ -37,17 +37,17 @@ npm run build:web
 npm run dev
 ```
 
-In a second terminal, follow [Rust Server startup](../prototype/channel-server/README.md#run)
+In a second terminal, follow [Rust Server startup](../crates/server/README.md#run)
 with `PIIK_CHANNEL_WEB_ORIGIN=http://127.0.0.1:8787` for this development UI.
 It describes the private startup keys and listener configuration;
-[saved data and files](../prototype/channel-server/README.md#saved-data-and-files)
+[saved data and files](../crates/server/README.md#saved-data-and-files)
 covers storage.
 Open [127.0.0.1:8787](http://127.0.0.1:8787), using the operator entry described
 there to manage the site. Vite serves the UI and proxies signaling to the Rust runtime.
 Browsers offer capture only in a secure context, ordinarily loopback or HTTPS.
 
 For the self-contained App and platform capture requirements, follow the
-[Rust App setup](../prototype/channel-server/README.md#local-app-link) and
+[Rust App setup](../crates/server/README.md#local-app-link) and
 [packaging](./deployment.md#build-host).
 
 ## Work on Piik

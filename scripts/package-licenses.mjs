@@ -81,13 +81,13 @@ export function writeMpdLicenseNotices(repositoryRoot, outputFile) {
 
 function mpdEngineNotices(repositoryRoot) {
   return section("Bundled MPD resolver JavaScript", readFileSync(join(repositoryRoot,
-    "prototype", "channel-mpd", "THIRD-PARTY-NOTICES.txt"), "utf8")) +
+    "crates", "mpd", "THIRD-PARTY-NOTICES.txt"), "utf8")) +
     // rquickjs-core's crate omits its workspace license; cargo-about uses a template.
     section("rquickjs and rquickjs-core 0.15.0 (MIT)", pinnedNotice("rquickjs@0.15.0"));
 }
 
 export function writeServerLicenseNotices(repositoryRoot, outputFile, target) {
-  const notices = rustNotices(repositoryRoot, "prototype/channel-server/Cargo.toml", [target.rustTarget]);
+  const notices = rustNotices(repositoryRoot, "crates/server/Cargo.toml", [target.rustTarget]);
   writeFileSync(outputFile, "Piik Server third-party software notices\n" +
     WEB_NOTICE_LINE + notices + mpdEngineNotices(repositoryRoot));
 }
@@ -113,7 +113,7 @@ function rustNotices(repositoryRoot, manifest, targets, features = []) {
 export function writeChannelWebLicenseNotices(repositoryRoot, outputFile, packages) {
   writeWebLicenseNotices(repositoryRoot, outputFile, packages);
   appendFileSync(outputFile, section("Browser Rust/WASM adapter",
-    rustNotices(repositoryRoot, "prototype/channel-browser/Cargo.toml", ["wasm32-unknown-unknown"])));
+    rustNotices(repositoryRoot, "crates/browser/Cargo.toml", ["wasm32-unknown-unknown"])));
 }
 
 function webrtcMediaNotices(repositoryRoot) {
@@ -126,7 +126,7 @@ function webrtcMediaNotices(repositoryRoot) {
 }
 
 export function writeAndroidLicenseNotices(repositoryRoot, outputFile) {
-  const runtime = rustNotices(repositoryRoot, "prototype/channel-android/Cargo.toml",
+  const runtime = rustNotices(repositoryRoot, "crates/android/Cargo.toml",
     ["aarch64-linux-android", "x86_64-linux-android"]);
   mkdirSync(dirname(outputFile), { recursive: true });
   writeFileSync(outputFile, "Piik Android third-party software notices\n" +
@@ -146,7 +146,7 @@ export function writeAppLicenseNotices(repositoryRoot, packageRoot, target, tunn
     writeFileSync(join(packageRoot, "runtime", "tunnel", "THIRD-PARTY-NOTICES.txt"),
       pinnedNotice(`cloudflared@${tunnelVersion}`));
   }
-  const notices = rustNotices(repositoryRoot, "prototype/channel-server/Cargo.toml", [target.rustTarget], ["capture"]);
+  const notices = rustNotices(repositoryRoot, "crates/server/Cargo.toml", [target.rustTarget], ["capture"]);
   let text = "Piik App third-party software notices\n" +
     WEB_NOTICE_LINE +
     (tunnelVersion ? "Cloudflared: runtime/tunnel/THIRD-PARTY-NOTICES.txt\n" : "") +

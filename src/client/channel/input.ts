@@ -1,4 +1,4 @@
-import type { InputRouting } from "../../../prototype/channel-browser/src/room-host";
+import type { InputRouting } from "../../../crates/browser/src/room-host";
 import { inputFrameFits } from "../remote-control/protocol";
 import { EncryptedInput, type InputPacket, type InputTransport } from "../remote-control/input-route";
 import { debugEvent } from "../lib/debug";

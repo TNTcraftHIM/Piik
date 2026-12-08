@@ -24,7 +24,7 @@ import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { BrowserUpdateRequired } from "../src/client/lib/abort-signal";
 import { exportDiagnostics } from "../src/client/lib/diagnostic-export";
 import * as hosting from "../src/client/channel/hosting";
-import type { BackupHistoryRow } from "../prototype/channel-browser/src/hosting-contract";
+import type { BackupHistoryRow } from "../crates/browser/src/hosting-contract";
 import { listeningVoicePublications, roomPeople, roomSessionViewing, screenAudience, screenDeliveryFailed, stagePeer } from "../src/client/channel/presentation";
 import { resolveRoomVoiceControls } from "../src/client/channel/voice-dock-controls";
 import * as backupArchive from "../src/client/channel/backup-archive";
@@ -220,9 +220,9 @@ class ChannelSocket {
 }
 
 beforeAll(async () => {
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
 });
 
 const profileVersion = "0".repeat(64);
@@ -8350,7 +8350,7 @@ test.each(["timeout", "cancel"])("same draft retries its prepared attachment aft
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new Error("optional_cache_unavailable"));
   const { session, peer } = await setup();
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   const file = new File(["synthetic original"], "note.txt"), files = [{ id: crypto.randomUUID(), file }];
   const slice = vi.spyOn(file, "slice"), confirmed = vi.spyOn(session.attachments, "confirmed");
@@ -8860,7 +8860,7 @@ test("stopping a watch during signaling recovery closes its input before retirin
   const { session, socket } = await setup(1000, false);
   const viewer = "00000000-0000-4000-8000-000000000001", source = "00000000-0000-4000-8000-000000000002";
   const [userId, sourceUser, domainId, bindingId, publicationId, pairId, flowId] = Array.from({ length: 7 }, () => crypto.randomUUID());
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   let control: RemoteInputSession | undefined;
   let sourceRoutes: ReturnType<typeof core.InputRouting.from_snapshot>;
   try {
@@ -11328,7 +11328,7 @@ test("a queued bulk frame is dropped by either of its labels without closing the
 });
 
 test.each(["revoked", "source ended"] as const)("a viewer's Watch cancel follows the room grant when the path ends (%s)", async outcome => {
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   const { session, media, state, pc } = await setupRoomMedia();
   const [viewer, provider, activityId, resourceId] = Array.from({ length: 4 }, () => crypto.randomUUID());
@@ -11378,7 +11378,7 @@ test.each(["revoked", "source ended"] as const)("a viewer's Watch cancel follows
 });
 
 test("a relay's failed bulk send writes one Error to its viewer and drops the rest of that reply", async () => {
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   const { session, media, state, pc } = await setupRoomMedia();
   const [viewer, relay, provider, activityId, resourceId, requestId] = Array.from({ length: 6 }, () => crypto.randomUUID());
@@ -11425,7 +11425,7 @@ test("a relay's failed bulk send writes one Error to its viewer and drops the re
 });
 
 test.each([true, false])("a viewer's File cancel follows the room grant (revoked %s)", async revoked => {
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   stubTransferStorage({
@@ -11477,7 +11477,7 @@ test.each([true, false])("a viewer's File cancel follows the room grant (revoked
 
 test("a cancelled request's queued frames are dropped and a failed send reports its request once", async () => {
   const { session, media, pc } = await setupRoomMedia(false, "zz");
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   const holder = crypto.randomUUID(), viewer = crypto.randomUUID();
@@ -11561,9 +11561,9 @@ test("rejected file admission cancels its download in the engine and releases th
 });
 
 test.each(["initial", "resume"])("a stale %s file admission cannot retire a replacement download", async origin => {
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
   const { readFile } = await import("node:fs/promises");
-  await rust.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  await rust.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new Error("optional_cache_unavailable"));
@@ -12385,7 +12385,7 @@ test("physical data channels can precede room leases without admitting retired w
   const key = { roomId: "room", activityId, resourceId };
   const source: WatchByteSource = { sessionId: provider, resourceId, format: "file" };
   const plan = { roomId: key.roomId, activityId, source, upstream: provider, downstream: [], receiving: true };
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   const transport: ChannelTransport = new ChannelTransport({ ...options, polite: true,
     dataState: ready => { dataState(ready); delivery.lane(provider, ready); } });
@@ -12866,7 +12866,7 @@ test("Browser forwarding preferences persist by identity across rooms", async ()
 
 test("Browser state and the shared forwarding budget retain a future screen origin and retire its flow on removal", async () => {
   const { session, socket } = await setup(1000, false, "");
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   const budget = new core.ForwardingBudget();
   const apply = vi.spyOn(budget, "apply");
   vi.spyOn(ChannelConversation.prototype, "forwardingBudget").mockReturnValue(budget);
@@ -12933,7 +12933,7 @@ test("Browser state and the shared forwarding budget retain a future screen orig
 
 test("Browser applies the shared per-kind budget before dispatching assignments across rooms", async () => {
   const { session, socket } = await setup(1000, false, "");
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   const budget = vi.spyOn(ChannelConversation.prototype, "forwardingBudget").mockImplementation(() => new core.ForwardingBudget());
   const media = vi.spyOn(ChannelMedia.prototype, "update").mockImplementation(() => {});
   const files = vi.spyOn(session.attachments, "update").mockImplementation(() => {});
@@ -13887,9 +13887,9 @@ test("room backup exports its actual Browser host snapshot, full nonce/reactions
 });
 
 test("backup failures preserve operation error copy and allow the next valid archive", async () => {
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...core, initializeRuntime: async () => {} } as never);
   const metadata: backupArchive.BackupMetadata = { kind: "room_copy", version: 2, authors: {}, retainedFiles: [] };
   const unsupported = { ...metadata, version: 999 } as unknown as typeof metadata;
@@ -13921,9 +13921,9 @@ test("backup failures preserve operation error copy and allow the next valid arc
 });
 
 test("a copy without room information round-trips real ZIP content and remaps historical identity in Core", async () => {
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   const { session, snapshot, row, read } = await setupRoomBackup();
   read.mockRestore();
   vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ ...core, initializeRuntime: async () => {} } as never);
@@ -14009,9 +14009,9 @@ test("a copy without room information round-trips real ZIP content and remaps hi
 });
 
 test.each(["backup", "copy", "copy-with-settings"] as const)("%s without file originals preserves every history row and inline image in the real ZIP", async kind => {
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   const { session, socket, state, snapshot, row, read } = await setupRoomBackup();
   read.mockRestore();
   vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ ...core, initializeRuntime: async () => {} } as never);
@@ -14050,9 +14050,9 @@ test.each(["backup", "copy", "copy-with-settings"] as const)("%s without file or
 });
 
 test("Core archive budget failures stay distinct from malformed retained inventory", async () => {
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   const limits = JSON.parse(core.attachment_limits());
   const inventory = (sizes: number[]) => sizes.map((size, index) => ({ messageSeq: index + 1,
     attachment: { id: crypto.randomUUID(), name: "owned.bin", size, mediaType: "application/octet-stream", sha256: index.toString(16).padStart(64, "0") } }));
@@ -14685,9 +14685,9 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
 });
 
 test.each(["tail", "first"])("late bulk %s fragments from a cancelled file cannot fail its replacement download", async stale => {
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
   const { readFile } = await import("node:fs/promises");
-  await rust.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  await rust.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new Error("optional_cache_unavailable"));
@@ -14740,9 +14740,9 @@ test.each(["tail", "first"])("late bulk %s fragments from a cancelled file canno
 });
 
 test("a delayed source busy error cannot fail a cancelled file's successful retry", async () => {
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
   const { readFile } = await import("node:fs/promises");
-  await rust.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  await rust.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new Error("optional_cache_unavailable"));
@@ -20246,7 +20246,7 @@ test("the site tells a closed room's reason to its operator and to the creator o
 
 test("a full upstream control queue preserves an admitted sibling file range", async () => {
   const { session, media, pc } = await setupRoomMedia();
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
   vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   const [holder, relay, fast, slow] = Array.from({ length: 4 }, () => crypto.randomUUID());
@@ -20310,9 +20310,9 @@ test("two blocked file requests leave the pair's control and screen input writab
 });
 
 test.each(["surface", "session"])("export retires the ZIP reader when its %s closes", async owner => {
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   const { session, snapshot, row } = await setupRoomBackup();
   vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ ...core, initializeRuntime: async () => {} } as never);
   vi.spyOn(session.attachments, "retained").mockResolvedValue([]);
@@ -20451,9 +20451,9 @@ async function debugChannelSession() {
   const { ChannelConversation: DebugConversation } = await import("../src/client/channel/conversation");
   vi.spyOn(DebugConversation.prototype, "initialize").mockResolvedValue(undefined);
   const { exportBrowserDebug } = await import("../src/client/lib/debug");
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   return { ...await setup(1000, false, "room=first", true, ["first"], "saved", DebugSession), exportBrowserDebug };
 }
 
@@ -22154,7 +22154,7 @@ test.each(["exit", "reconnect"])("Browser creation does not submit its room reco
 
 test.each([false, true])("Browser Auto gates a real copy until its current stats window completes (previous copy sent before idle: %s)", async idleSent => {
   const { session, socket } = await setup(1000, false, "");
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   vi.spyOn(ChannelConversation.prototype, "forwardingBudget").mockImplementation(() => new core.ForwardingBudget());
   const media = vi.spyOn(ChannelMedia.prototype, "update").mockImplementation(() => {});
   vi.spyOn(session.attachments, "update").mockImplementation(() => {});
@@ -22221,7 +22221,7 @@ test.each([false, true])("Browser Auto gates a real copy until its current stats
 
 test("a Browser sender tells the room once the network has held a screen copy down for a run, and when it no longer does", async () => {
   const { session, socket } = await setup(1000, false, "");
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   vi.spyOn(ChannelConversation.prototype, "limitedCopies").mockImplementation(() => new core.LimitedCopies());
   vi.spyOn(ChannelMedia.prototype, "update").mockImplementation(() => {});
   vi.spyOn(session.attachments, "update").mockImplementation(() => {});
@@ -22261,7 +22261,7 @@ test("a Browser sender tells the room once the network has held a screen copy do
 
 test.each([true, false])("Browser Auto costs the first copy from its configured layers and audio cap (fits: %s)", async fits => {
   const { session, socket } = await setup(1000, false, "");
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   vi.spyOn(ChannelConversation.prototype, "forwardingBudget").mockImplementation(() => new core.ForwardingBudget());
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const senderRates = vi.spyOn(ChannelMedia.prototype, "senderRates");
@@ -22309,7 +22309,7 @@ test.each([true, false])("Browser Auto costs the first copy from its configured 
 
 test("Browser sender rates use the same external paths and leased output tracks as the shared estimate", async () => {
   const { session, media, state, sent } = await setupRoomMedia(true);
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   const budget = new core.ForwardingBudget();
   const [sessionId, userId, publicationId, pairId, filePair, appPair, pendingPair, appPeer, flowId, pendingId, appFlow] =
     Array.from({ length: 11 }, () => crypto.randomUUID());
@@ -22605,7 +22605,7 @@ test("a late OBS transfer rejection leaves retired candidate feedback local and 
 
 test("Domain linked output classes survive Browser parsing and Off keeps only personal carriage", async () => {
   const { session, socket } = await setup(1000, false, "");
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   vi.spyOn(ChannelConversation.prototype, "forwardingBudget").mockImplementation(() => new core.ForwardingBudget());
   const media = vi.spyOn(ChannelMedia.prototype, "update").mockImplementation(() => {});
   const files = vi.spyOn(session.attachments, "update").mockImplementation(() => {});
@@ -22669,7 +22669,7 @@ test("Domain linked output classes survive Browser parsing and Off keeps only pe
 
 async function sharedScreenReferenceFixture() {
   const { session, socket } = await setup(1000, false, "");
-  const core = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  const core = await import("../crates/browser/pkg/piik_browser.js");
   const budget = new core.ForwardingBudget();
   vi.spyOn(ChannelConversation.prototype, "forwardingBudget").mockReturnValue(budget);
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);

@@ -1,5 +1,5 @@
 import { framesOf, emittedFrames } from "./fixtures/delivery-frames";
-import type { OutgoingFrames } from "../prototype/channel-browser/pkg/piik_channel_browser";
+import type { OutgoingFrames } from "../crates/browser/pkg/piik_browser";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, test, vi } from "vitest";
 import { ByteDelivery, type ByteLanes, type FileOwner } from "../src/client/channel/byte-delivery";
@@ -11,8 +11,8 @@ import type { ChannelFileKey, WatchBytePlan } from "../src/client/channel/protoc
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 async function actualRuntime() {
-  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
-  await rust.default({ module_or_path: await readFile("prototype/channel-browser/pkg/piik_channel_browser_bg.wasm") });
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
+  await rust.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   return rust;
 }

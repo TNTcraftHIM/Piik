@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
-import { describeError, fixture } from '../../prototype/channel-server/browser-fixture.mjs';
+import { describeError, fixture } from '../../crates/server/browser-fixture.mjs';
 import { readPacketFlows } from './packets';
 import { connectedNativePair } from './scenarios';
 import { command } from './network';

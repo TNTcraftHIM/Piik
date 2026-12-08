@@ -56,7 +56,7 @@ creating session ends and is omitted from the checkpoint. If a guest writer
 saved a new room locally but never registered it, that local draft cannot
 reopen the expired directory entry. Removing a bound entry retires it.
 [Prosody MUC room creation](https://prosody.im/doc/modules/mod_muc) ·
-[Room admission](../../prototype/channel-core/src/channel.rs)
+[Room admission](../../crates/core/src/channel.rs)
 
 ### Reopening a room
 

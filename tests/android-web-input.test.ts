@@ -20,8 +20,8 @@ vi.mock("../scripts/app-package-targets.mjs", async original => ({
   ...await original<typeof import("../scripts/app-package-targets.mjs")>(),
   CLOUDFLARED_SOURCE_SHA256: createHash("sha256").update("fixture upstream").digest("hex"),
 }));
-vi.mock("../scripts/build-channel-web.mjs", () => ({
-  buildChannelWeb: () => {
+vi.mock("../scripts/build-web.mjs", () => ({
+  buildWeb: () => {
     source.webBuilds++;
     return source.web;
   },
@@ -42,7 +42,7 @@ vi.mock("node:child_process", () => ({
     else if (command === "go") output(args[args.indexOf("-o") + 1]!);
     else if (command === "cargo") {
       source.cargoEnvs.push(options.env);
-      output(join(options.env.CARGO_TARGET_DIR!, args[args.indexOf("--target") + 1]!, "debug/libpiik_channel_android.so"));
+      output(join(options.env.CARGO_TARGET_DIR!, args[args.indexOf("--target") + 1]!, "debug/libpiik_android.so"));
       if (source.replaceFrontend && source.cargoEnvs.length === 1) {
         output(join(source.web, "assets/index-fixture.js"), source.revision + " replacement");
         recordChannelWeb(source.web, { version: "v3.0.0-beta.31", revision: source.revision });

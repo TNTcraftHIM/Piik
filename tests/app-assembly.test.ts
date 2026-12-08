@@ -36,7 +36,7 @@ vi.mock("node:child_process", async (original) => ({
       }
       const directory = join(source.cargoTarget, args[args.indexOf("--target") + 1]!, "release");
       mkdirSync(directory, { recursive: true });
-      writeFileSync(join(directory, "piik-channel-app"), executable);
+      writeFileSync(join(directory, "piik-app"), executable);
       source.built = true;
       if (source.finalState === "output-created") {
         mkdirSync(source.output);
@@ -62,8 +62,8 @@ vi.mock("node:fs", async (original) => {
   } };
 });
 vi.mock("../scripts/package-licenses.mjs", () => ({ writeAppLicenseNotices: () => undefined }));
-vi.mock("../scripts/build-channel-web.mjs", () => ({
-  buildChannelWeb: (root: string) => {
+vi.mock("../scripts/build-web.mjs", () => ({
+  buildWeb: (root: string) => {
     source.webBuilds++;
     return join(root, "build", "channel-web");
   },

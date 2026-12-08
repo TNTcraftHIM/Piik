@@ -186,12 +186,12 @@ source class requires a separately requested form.
 The wire types and fixtures specify validation and fallback for descriptive
 extensions. Extensions use the existing version handshake and requested forms.
 Runtime descriptions remain scoped to the current runtime.
-[Core wire types](../../prototype/channel-core/src/wire.rs)
+[Core wire types](../../crates/core/src/wire.rs)
 · [Browser decoder](../../src/client/channel/protocol.ts)
 · [Browser wire tests](../../tests/channel-wire-images.test.ts)
 · [Browser session tests](../../tests/channel-session.test.ts)
 · [Page-media reader](../../src/client/native/wire.ts)
-· [Room conversation and peer controls](../../prototype/channel-core/src/conversation.rs)
+· [Room conversation and peer controls](../../crates/core/src/conversation.rs)
 · [App discovery and control](../../src/client/channel/app-link.ts)
 
 A change is additive only once released readers and new producers have run

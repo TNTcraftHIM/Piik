@@ -135,8 +135,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/channel-network"
       - name: Build the matching Native process and Browser adapter
         run: |
-          cargo +1.91.0 build --locked --manifest-path prototype/channel-server/Cargo.toml --example network_lab -j2 2>&1 | tee "$RUNNER_TEMP/channel-network/native-build.log"
-          node prototype/channel-browser/build.mjs 2>&1 | tee "$RUNNER_TEMP/channel-network/wasm-build.log"
+          cargo +1.91.0 build --locked --manifest-path crates/server/Cargo.toml --example network_lab -j2 2>&1 | tee "$RUNNER_TEMP/channel-network/native-build.log"
+          node crates/browser/build.mjs 2>&1 | tee "$RUNNER_TEMP/channel-network/wasm-build.log"
       - name: Run the selected kernel-NAT control
         env:
           CHANNEL_NETWORK_CASE: ${{ inputs.channel_network_lab }}
@@ -149,7 +149,7 @@ jobs:
             node --version
             "$AGENT_BROWSER_BIN" --version
             "$CHROMIUM_BIN" --version
-            sha256sum "$CARGO_TARGET_DIR/debug/examples/network_lab" prototype/channel-browser/pkg/piik_channel_browser_bg.wasm
+            sha256sum "$CARGO_TARGET_DIR/debug/examples/network_lab" crates/browser/pkg/piik_browser_bg.wasm
           } | tee "$RUNNER_TEMP/channel-network/identity.log"
           sudo --preserve-env=PATH,CARGO_TARGET_DIR,AGENT_BROWSER_BIN,CHROMIUM_BIN,SOURCE_HEAD "$(command -v node)" --import tsx scripts/network-lab.ts \
             --case "$CHANNEL_NETWORK_CASE" --output "$RUNNER_TEMP/channel-network/$CHANNEL_NETWORK_CASE" 2>&1 | tee "$RUNNER_TEMP/channel-network/run.log"
@@ -176,7 +176,7 @@ jobs:
       - name: Validate the temporary public LAB contract
         env:
           CHANNEL_PUBLIC_LAB: ${{ secrets.CHANNEL_PUBLIC_LAB }}
-        run: node prototype/channel-server/browser-public-peer.mjs --check-contract
+        run: node crates/server/browser-public-peer.mjs --check-contract
       - name: Install the existing browser driver
         run: npm install --prefix "$RUNNER_TEMP/channel-public-tools" --no-save --package-lock=false agent-browser@0.36.0
       - name: Confirm the normal Android room and picture
@@ -185,7 +185,7 @@ jobs:
           CHANNEL_ACCEPTANCE_OUTPUT: ${{ runner.temp }}/channel-public-peer
           AGENT_BROWSER_BIN: ${{ runner.temp }}/channel-public-tools/node_modules/agent-browser/bin/agent-browser-linux-x64
           AGENT_BROWSER_EXECUTABLE_PATH: /usr/bin/google-chrome
-        run: node prototype/channel-server/browser-public-peer.mjs
+        run: node crates/server/browser-public-peer.mjs
       - name: Save redacted public-peer evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -230,10 +230,10 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           mkdir -p "$RUNNER_TEMP/channel-native-logs"
-          cargo +1.91.0 build --locked --manifest-path prototype/channel-server/Cargo.toml --features capture --bins 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/server-app.log"
+          cargo +1.91.0 build --locked --manifest-path crates/server/Cargo.toml --features capture --bins 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/server-app.log"
       - name: Compile Native tests without running them
         if: runner.os == 'macOS'
-        run: cargo +1.91.0 test --locked --manifest-path prototype/channel-native/Cargo.toml --features capture --tests --no-run 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/native-tests.log"
+        run: cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml --features capture --tests --no-run 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/native-tests.log"
       - name: Prepare independent AV1 test decoder
         if: runner.os == 'macOS'
         run: command -v ffmpeg >/dev/null || brew install ffmpeg
@@ -241,7 +241,7 @@ jobs:
         if: runner.os == 'macOS'
         timeout-minutes: 2
         run: >-
-          cargo +1.91.0 test --locked --manifest-path prototype/channel-native/Cargo.toml
+          cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml
           --features capture --lib capture::macos::tests::
           -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/synthetic-h264.log"
       - name: Save macOS build and codec logs
@@ -275,7 +275,7 @@ jobs:
         env:
           # The hosted MSVC linker exceeds its PDB symbol limit for this test binary.
           _LINK_: '/DEBUG:NONE'
-        run: cargo +1.91.0 test --locked --manifest-path prototype/channel-server/Cargo.toml --features capture --lib --no-run
+        run: cargo +1.91.0 test --locked --manifest-path crates/server/Cargo.toml --features capture --lib --no-run
       - name: Bundle the shared controls for the Windows stage regression
         if: runner.os == 'Windows'
         shell: pwsh
@@ -300,7 +300,7 @@ jobs:
           $runtimeVersions = Get-ItemPropertyValue -Path $runtimeKeys -Name pv -ErrorAction SilentlyContinue
           "WebView2 Runtime registry versions: $($runtimeVersions -join ', ')"
           "Interactive desktop: $([Environment]::UserInteractive)"
-          $manifest = 'prototype/channel-server/Cargo.toml'
+          $manifest = 'crates/server/Cargo.toml'
           $testName = 'app_windows::page::cancelled_prepare_and_queued_close_release_native_windows'
           cargo +1.91.0 test --locked --manifest-path $manifest --features capture --lib $testName `
             -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
@@ -314,7 +314,7 @@ jobs:
           _LINK_: '/DEBUG:NONE'
         run: |
           $testName = 'app_windows::page::source_matrix::native_source_matrix'
-          cargo +1.91.0 test --locked --manifest-path prototype/channel-server/Cargo.toml --features capture --lib $testName `
+          cargo +1.91.0 test --locked --manifest-path crates/server/Cargo.toml --features capture --lib $testName `
             -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }
@@ -328,7 +328,7 @@ jobs:
         run: |
           if (-not [Environment]::UserInteractive) { throw 'The menu check requires an isolated interactive desktop' }
           $testName = 'app_windows::reveal::menu_tests::native_system_menu_targets_main_and_permission'
-          cargo +1.91.0 test --locked --manifest-path prototype/channel-server/Cargo.toml --features capture --lib $testName `
+          cargo +1.91.0 test --locked --manifest-path crates/server/Cargo.toml --features capture --lib $testName `
             -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }
@@ -337,7 +337,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.compile_windows_app.outcome == 'success' }}
         env:
           _LINK_: '/DEBUG:NONE'
-        run: cargo +1.91.0 test --locked --manifest-path prototype/channel-native/Cargo.toml --features capture --lib --no-run
+        run: cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml --features capture --lib --no-run
       - name: Verify stopping control on the isolated Windows desktop
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.compile_windows_input.outcome == 'success' }}
         timeout-minutes: 2
@@ -348,7 +348,7 @@ jobs:
         run: |
           if (-not [Environment]::UserInteractive) { throw 'The input check requires an isolated interactive desktop' }
           $testName = 'input::tests::windows_stop_shortcut_on_isolated_desktop'
-          cargo +1.91.0 test --locked --manifest-path prototype/channel-native/Cargo.toml --features capture --lib $testName `
+          cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml --features capture --lib $testName `
             -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }

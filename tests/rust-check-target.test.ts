@@ -41,8 +41,8 @@ vi.mock("node:child_process", () => ({
   },
 }));
 
-vi.mock("../scripts/build-channel-web.mjs", () => ({
-  buildChannelWeb: (_root: string, options: { cargoTarget?: string }) => {
+vi.mock("../scripts/build-web.mjs", () => ({
+  buildWeb: (_root: string, options: { cargoTarget?: string }) => {
     expect(options.cargoTarget).toBe(process.env.CARGO_TARGET_DIR);
     return "matched-web";
   },
@@ -69,11 +69,11 @@ test.each([undefined, "x86_64-pc-windows-msvc"])(
     await import("../scripts/check-rust.mjs");
     const cargo = build.calls.filter(call => call.command === "cargo");
     expect(cargo.every(call => call.env.CARGO_BUILD_TARGET === target)).toBe(true);
-    const serverTests = cargo.find(call => call.args[1] === "test" && call.args.some(arg => arg.endsWith("channel-server/Cargo.toml")))!;
-    expect(serverTests.env.CHANNEL_NATIVE_EXECUTABLE).toBe(build.paths["piik-channel-native"]);
-    const protocol = build.calls.find(call => call.args[0] === "prototype/channel-server/run-browser-check.mjs")!;
-    expect(protocol.env.CHANNEL_EXECUTABLE).toBe(build.paths["piik-channel-prototype"]);
-    expect(protocol.env.CHANNEL_NATIVE_EXECUTABLE).toBe(build.paths["piik-channel-native"]);
+    const serverTests = cargo.find(call => call.args[1] === "test" && call.args.includes("crates/server/Cargo.toml"))!;
+    expect(serverTests.env.CHANNEL_NATIVE_EXECUTABLE).toBe(build.paths["piik-native"]);
+    const protocol = build.calls.find(call => call.args[0] === "crates/server/run-browser-check.mjs")!;
+    expect(protocol.env.CHANNEL_EXECUTABLE).toBe(build.paths["piik-server"]);
+    expect(protocol.env.CHANNEL_NATIVE_EXECUTABLE).toBe(build.paths["piik-native"]);
     expect(protocol.args).toContain("--built-server");
     expect(protocol.env.PIIK_CHANNEL_WEB_DIR).toBe("matched-web");
     expect(cargo.filter(call => call.args[1] === "build").every(call => call.args.includes("--message-format=json-render-diagnostics"))).toBe(true);
@@ -86,7 +86,7 @@ test.each(["missing", "failed"])("standard checks never fall back to an old exec
   build.missing = failure === "missing"; build.fail = failure === "failed";
   vi.stubEnv("CHANNEL_NATIVE_EXECUTABLE", "previous-run.exe");
   await expect(import("../scripts/check-rust.mjs")).rejects.toThrow(failure === "missing"
-    ? "Cargo did not report the piik-channel-native executable" : "cargo build failed with exit code 101");
-  expect(build.calls.some(call => call.args[1] === "test" && call.args.some(arg => arg.endsWith("channel-native/Cargo.toml")))).toBe(false);
-  expect(build.calls.some(call => call.args[0] === "prototype/channel-server/run-browser-check.mjs")).toBe(false);
+    ? "Cargo did not report the piik-native executable" : "cargo build failed with exit code 101");
+  expect(build.calls.some(call => call.args[1] === "test" && call.args.includes("crates/native/Cargo.toml"))).toBe(false);
+  expect(build.calls.some(call => call.args[0] === "crates/server/run-browser-check.mjs")).toBe(false);
 });

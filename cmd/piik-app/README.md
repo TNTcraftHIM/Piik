@@ -18,7 +18,7 @@ Use the matching platform package supplied for this test:
   updating the same test channel. See [installation steps](../../docs/guide/getting-started.md#share-with-piik-app).
 - **Linux/macOS, when supplied:** keep the complete package. Run `./piik-app`
   on Linux, or open `Piik App.app` on macOS. Platform requirements and device
-  coverage are in the [Native reference](../../prototype/channel-native/README.md)
+  coverage are in the [Native reference](../../crates/native/README.md)
   and [verification status](../../docs/verification-status.md).
 
 Windows opens the launcher in the Piik window; Android, Linux and macOS use the
@@ -141,7 +141,7 @@ other users' room histories. Room histories need their room backups separately. 
 copies are separate from their history descriptions.
 
 Keep backups private. Back up needed data before changing installation channels,
-moving data or uninstalling. The [saved-data reference](../../prototype/channel-server/README.md#saved-data-and-files)
+moving data or uninstalling. The [saved-data reference](../../crates/server/README.md#saved-data-and-files)
 explains backup scope and restore behavior.
 
 ## Upgrading
@@ -187,7 +187,7 @@ keeps you waiting, choose **Save page report only**. For connection problems, tu
 ## Configuration And Developer Reference
 
 Normal use starts with the launcher. Isolated data, a specific loopback port and
-source development use the [current Rust App settings](../../prototype/channel-server/README.md#local-app-link).
-The [Native reference](../../prototype/channel-native/README.md) owns capture,
+source development use the [current Rust App settings](../../crates/server/README.md#local-app-link).
+The [Native reference](../../crates/native/README.md) owns capture,
 encoding and input requirements; [Android runtime](../../mobile/README.md) owns
 the shell. [App development](./DEVELOPMENT.md) covers source builds and packaging.

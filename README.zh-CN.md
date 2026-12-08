@@ -81,18 +81,18 @@ Piik App 可创建本地房间或临时公网邀请，也能在后台为已授�
 ## 自行部署
 
 本分支开发内部测试的 **3.0 Rust Server**。请使用匹配的 Server 与网页程序包，
-按 [Rust 启动与部署说明](./prototype/channel-server/README.md#run)操作。
+按 [Rust 启动与部署说明](./crates/server/README.md#run)操作。
 已发布的 2.x 请继续使用 [2.x 部署指南](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.zh-CN.md)。
 
-<p><a href="./prototype/channel-server/README.md#public-origin-and-udp"><img src="https://img.shields.io/badge/Deploy_with-Docker_Compose-2764c4?style=for-the-badge&amp;logo=docker&amp;logoColor=white" alt="使用 Docker Compose 部署 3.0 Rust Server"></a></p>
+<p><a href="./crates/server/README.md#public-origin-and-udp"><img src="https://img.shields.io/badge/Deploy_with-Docker_Compose-2764c4?style=for-the-badge&amp;logo=docker&amp;logoColor=white" alt="使用 Docker Compose 部署 3.0 Rust Server"></a></p>
 
-在本机试用 3.0 时，按[程序包启动步骤](./prototype/channel-server/README.md#packaged-server)操作。
+在本机试用 3.0 时，按[程序包启动步骤](./crates/server/README.md#packaged-server)操作。
 
-[3.0 部署步骤](./prototype/channel-server/README.md#public-origin-and-udp)介绍 HTTPS、
+[3.0 部署步骤](./crates/server/README.md#public-origin-and-udp)介绍 HTTPS、
 固定媒体 UDP 和公网地址映射。Rust Server 读取进程环境变量，不会自动读取 `.env`。
-服务器转发默认关闭，可按需启用。[服务器转发设置](./prototype/channel-server/README.md#server-forwarding)
+服务器转发默认关闭，可按需启用。[服务器转发设置](./crates/server/README.md#server-forwarding)
 
-[**3.0 Server 部署 →**](./prototype/channel-server/README.md#run) · [环境变量模板](./deploy/container/.env.example) · [从源码运行](./docs/README.md#run-from-source)
+[**3.0 Server 部署 →**](./crates/server/README.md#run) · [环境变量模板](./deploy/container/.env.example) · [从源码运行](./docs/README.md#run-from-source)
 
 ## 参与贡献
 

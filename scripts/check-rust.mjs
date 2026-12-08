@@ -25,11 +25,11 @@ function run(command, args) {
 
 function cargo(command, crate, ...args) {
   run("cargo", ["+1.91.0", command, "--locked", "--manifest-path",
-    `prototype/channel-${crate}/Cargo.toml`, ...args]);
+    `crates/${crate}/Cargo.toml`, ...args]);
 }
 
 async function buildExecutable(crate, name, ...args) {
-  const manifest = resolve(root, `prototype/channel-${crate}/Cargo.toml`);
+  const manifest = resolve(root, `crates/${crate}/Cargo.toml`);
   const child = spawn("cargo", ["+1.91.0", "build", "--locked", "--manifest-path", manifest,
     ...args, "--bin", name, "--message-format=json-render-diagnostics"], {
     cwd: root, env, stdio: ["inherit", "pipe", "inherit"], windowsHide: true,
@@ -63,16 +63,16 @@ cargo("test", "mpd");
 cargo("test", "core");
 cargo("test", "core", "--features", "sqlite");
 // Native's default capture feature needs platform SDKs; forwarding does not.
-env.CHANNEL_NATIVE_EXECUTABLE = await buildExecutable("native", "piik-channel-native", "--no-default-features");
+env.CHANNEL_NATIVE_EXECUTABLE = await buildExecutable("native", "piik-native", "--no-default-features");
 cargo("test", "native", "--no-default-features");
 // native_session launches the exact Native executable built above.
 cargo("test", "server");
-env.CHANNEL_EXECUTABLE = await buildExecutable("server", "piik-channel-prototype");
-const { buildChannelWeb, verifyCheckoutWeb } = await import(pathToFileURL(join(root, "scripts/build-channel-web.mjs")).href);
+env.CHANNEL_EXECUTABLE = await buildExecutable("server", "piik-server");
+const { buildWeb, verifyCheckoutWeb } = await import(pathToFileURL(join(root, "scripts/build-web.mjs")).href);
 env.PIIK_CHANNEL_WEB_DIR = env.PIIK_CHANNEL_WEB_DIR
   ? verifyCheckoutWeb(root, env.PIIK_CHANNEL_WEB_DIR)
-  : buildChannelWeb(root, { version: env.PIIK_BUILD_VERSION || "development",
+  : buildWeb(root, { version: env.PIIK_BUILD_VERSION || "development",
     revision: env.PIIK_BUILD_REVISION || "development", cargoTarget: target });
-run(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "prototype/channel-browser/tsconfig.json"]);
-run(process.execPath, ["prototype/channel-server/run-browser-check.mjs", "--protocol", "--built-server"]);
+run(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "crates/browser/tsconfig.json"]);
+run(process.execPath, ["crates/server/run-browser-check.mjs", "--protocol", "--built-server"]);
 process.stdout.write("Rust, Web/WASM and protocol checks passed (capture disabled).\n");

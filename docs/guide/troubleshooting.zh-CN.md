@@ -265,7 +265,7 @@ Chrome 的首选显卡设置用于浏览器采集，Piik App 会单独选择原�
 
 安卓提示签名或软件包冲突时，先核对 APK 是否与已安装 App 来自同一来源。
 不要为重试直接卸载或清除数据，这可能删除托管的房间和历史；更换安装包来源前先保留
-[备份](../../prototype/channel-server/README.md#saved-data-and-files)。浏览器的身份和设置独立保存。
+[备份](../../crates/server/README.md#saved-data-and-files)。浏览器的身份和设置独立保存。
 
 ### 如果 macOS 阻止打开 Piik App
 
@@ -320,7 +320,7 @@ Piik App 的局域网邀请可以使用临时证书。先确认 HTTPS 网址与�
 1. 在运行频道的电脑上，打开 App 启动页并展开**局域网连接详情**。点击**复制核对信息**，获取 HTTPS 网址和证书的 **SHA-256 指纹**。
 2. 打开警告页的证书详情，通过可信渠道向频道维护者核对 **SHA-256 指纹**。只有指纹一致才继续。
 
-运行频道的 Piik App 重启后，临时证书会更换。如果浏览器不允许继续，请改用设备已经信任证书的频道地址。请参阅[服务器运行说明](../../prototype/channel-server/README.md#run)。
+运行频道的 Piik App 重启后，临时证书会更换。如果浏览器不允许继续，请改用设备已经信任证书的频道地址。请参阅[服务器运行说明](../../crates/server/README.md#run)。
 
 </details>
 
@@ -342,7 +342,7 @@ Piik App 的局域网邀请可以使用临时证书。先确认 HTTPS 网址与�
 
 无法创建房间时，请检查频道连接。创建房间需要已建立的频道 WebSocket。
 如果 Piik 提示“这间房间不符合此频道的创建规则。”，请向频道所有者确认访客可以创建哪些房间。
-如果 WebSocket 连接本身返回 HTTP 403，管理员应检查代理日志、代理转发到的 Piik 服务和浏览器实际访问的来源地址。[服务器运行配置](../../prototype/channel-server/README.md#run)（英文）
+如果 WebSocket 连接本身返回 HTTP 403，管理员应检查代理日志、代理转发到的 Piik 服务和浏览器实际访问的来源地址。[服务器运行配置](../../crates/server/README.md#run)（英文）
 
 ### 如果网页连不上 Piik App
 
@@ -382,7 +382,7 @@ Piik 提示存储空间不足时，先在下载文件的设备上腾出空间，
 对于浏览器托管的房间，请在原浏览器配置文件中，用原网页地址打开对应版本。
 
 如需保留数据并试用新版，可使用独立的浏览器配置文件，或让桌面 App 或 Server 使用新的数据目录。
-目录设置见[数据参考](../../prototype/channel-server/README.md#saved-data-and-files)。
+目录设置见[数据参考](../../crates/server/README.md#saved-data-and-files)。
 
 要清理附件缓存，使用**房间设置 → 记录 → 清除本机房间缓存**。详见[管理房间](./room-tools.zh-CN.md#管理房间)。
 

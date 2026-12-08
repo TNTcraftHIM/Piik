@@ -113,8 +113,8 @@ test('leaving while preparing main playback keeps the original page playing', as
 });
 
 test('failed source checks retry on request while automatic discovery keeps their cache', async () => {
-  const { default: initializeCore } = await import('../prototype/channel-browser/pkg/piik_channel_browser');
-  await initializeCore({ module_or_path: readFileSync('prototype/channel-browser/pkg/piik_channel_browser_bg.wasm') });
+  const { default: initializeCore } = await import('../crates/browser/pkg/piik_browser');
+  await initializeCore({ module_or_path: readFileSync('crates/browser/pkg/piik_browser_bg.wasm') });
   const bytes = Uint8Array.from(readFileSync(new URL('./fixtures/indexed-av1.mp4', import.meta.url)));
   const working = { id: crypto.randomUUID(), order: 2, name: 'Working track', hostname: 'source.test', totalSize: bytes.length, mimeType: 'video/mp4' };
   const failed = { ...working, id: crypto.randomUUID(), name: 'Failed track' };

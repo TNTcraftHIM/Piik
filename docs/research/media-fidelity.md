@@ -158,7 +158,7 @@ encoding. Exact 20 ms timestamps produced identical packets. The defect was in
 Piik's continuity before encoding, not in Opus or stereo.
 
 The mixer (`Mix` in
-[`media/local/audio.rs`](../../prototype/channel-native/src/media/local/audio.rs))
+[`media/local/audio.rs`](../../crates/native/src/media/local/audio.rs))
 therefore carries capture-segment sample positions: continuous frames keep their
 PCM order, and a new segment uses the current capture-time correlation for
 alignment. Audio RTP follows output sample positions, including known queue
@@ -197,7 +197,7 @@ primary colors through this WebRTC receiver. Chromium's
 can use BT.601 when color metadata is unspecified. White Y=235 is normal for
 limited-range YUV; it must become display RGB=255.
 
-The [converter](../../prototype/channel-native/src/capture/converter.rs)
+The [converter](../../crates/native/src/capture/converter.rs)
 declares RGB capture as full range and reads decoded H.264 color metadata from
 Media Foundation; unspecified SDR and VP8 use the WebRTC BT.601 convention. It
 produces limited-range BT.601 NV12, and the H.264 media types declare matching
@@ -244,7 +244,7 @@ A format change recreates WGC resources inside the source owner; it does not
 restart routes or encoders. WGC supplies no per-frame MaxCLL, so conversion uses
 the display peak (at least the configured SDR white), or the HDR10 10,000-nit
 range when usable peak metadata is absent
-([`capture/sdr.rs`](../../prototype/channel-native/src/capture/sdr.rs)). A
+([`capture/sdr.rs`](../../crates/native/src/capture/sdr.rs)). A
 stable platform policy avoids a second image-content adaptation loop.
 
 Real-GPU synthetic controls of the Rust source adapter preserve highlight
