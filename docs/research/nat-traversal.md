@@ -271,7 +271,20 @@ pacer removed sub-5 ms aggregate gaps but increased the initial pool's
 activation-to-authentication time from 4.14 to 5.49 seconds and the queued
 pool's from 1.68 to 2.28 seconds. This single corrected comparison establishes
 neither a completion advantage nor lower resource use, so it does not replace
-the per-task policy. Concurrent media impact remains unmeasured.
+the per-task policy. That comparison did not measure concurrent media.
+
+A later control kept all three requests, first with an irregular source and
+three stable readers, then with a stable source and three irregular readers.
+All six pairs completed both authenticated checks and delivered decoded Opus.
+The irregular source created 777 new destination tuples using 769 external
+ports; in the reverse direction each irregular reader created 259 tuples and
+used 259 ports. Traffic on existing tuples was counted separately. The source's
+sampled socket peak was 530 in the first direction. An existing Opus stream
+crossing the same source router had no missing RTP sequence numbers during
+either authentication window; its maximum packet gap rose from about 22 ms to
+28 and 32 ms respectively. These two short, unshaped kernel runs establish
+concurrent completion and measured traffic, not a general socket allowance,
+field success rate or absence of delay under constrained bandwidth.
 
 A separate late-mapping control compared the existing Named-plus-fallback
 order with one repeated target replaced. In both arms the first Named packet

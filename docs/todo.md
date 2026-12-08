@@ -30,7 +30,8 @@ features and reports awaiting field reproduction remain in Now or Next.
 ### Active work
 
 - [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows
-  x64 App, Linux x64 Server and universal Android candidate. Prioritize first
+  x64 App, Linux x64 Server and universal Android candidate, targeting expanded
+  feedback during the week of 7–13 December. Prioritize first
   invitation, actual picture and voice, continued use and attachment access.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
@@ -112,9 +113,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
-  Verify Android Auto through an independent subscribed receiver. A controlled
-  run negotiated a secondary AV1 track but retired it before encoder startup;
-  determine the actual receiver/Native admission decision while retaining H264.
+  Complete Android trial withdrawal under falling feedback. An isolated
+  allocation change delivered AV1 to an independent subscribed receiver;
+  the constrained run did not establish the sender's grant at promotion.
+  Keep that experiment separate until its effect on the compatible picture is
+  established. [Android evidence](./verification-status.md#windows-and-android)
   Compare one-flow Browser codec changes with ordinary keyframe recovery on
   a constrained uplink. Browser H265 and AV1 trials have real local codec and
   presentation evidence. Their trial ceiling is not proof of spare capacity;
@@ -140,10 +143,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   Correlate the displayed result with the selected path and actual playback.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
   from measured process resources and validate the five-second active deadlines.
-  Run three simultaneous App viewers in both irregular-NAT directions on owned
-  NATs. Measure admitted external mappings, authenticated completion and effects
-  on concurrent media under aggregate probe traffic. Distinguish new mapping
-  requests from replies and traffic on existing mappings.
+  Extend the completed three-request, two-direction kernel control to constrained
+  resources and independent networks. Keep new mappings, traffic on existing
+  mappings, authenticated completion and delivered media separate.
   [Preparation controls](./research/nat-traversal.md#random-mapping-collision-control)
 - [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
   and early relay preparation on independent networks and during concurrent
