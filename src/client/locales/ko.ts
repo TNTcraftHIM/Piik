@@ -546,7 +546,7 @@ export const ko = {
   "channel.user.roomOwner": "방 소유자",
   "channel.user.avatar": "{name}의 프로필 사진",
   "channel.voiceDock.voiceControls": "음성 제어",
-  "channel.voiceDock.otherVoiceRoomCount": "참여 중인 다른 음성 방 ({count})",
+  "channel.voiceDock.otherVoiceRoomCount": "음성 대화에 참여 중인 다른 방 ({count})",
   "channel.voiceDock.openRoomOverlay": "{name}에서 말하는 사람 표시",
   "channel.voiceDock.speakersOverlay": "말하는 사람 표시",
   "channel.voiceDock.adjustOverlay": "음성 오버레이 조정",

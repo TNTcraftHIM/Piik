@@ -560,7 +560,7 @@ export const en: Record<CopyKey, string> = {
   "channel.user.roomOwner": "Room owner",
   "channel.user.avatar": "{name}'s avatar",
   "channel.voiceDock.voiceControls": "Voice controls",
-  "channel.voiceDock.otherVoiceRoomCount": "Other joined voice rooms ({count})",
+  "channel.voiceDock.otherVoiceRoomCount": "Other rooms where you've joined voice ({count})",
   "channel.voiceDock.openRoomOverlay": "Show active speakers in {name}",
   "channel.voiceDock.speakersOverlay": "Show active speakers",
   "channel.voiceDock.adjustOverlay": "Adjust voice overlay",

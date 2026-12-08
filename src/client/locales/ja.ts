@@ -546,7 +546,7 @@ export const ja = {
   "channel.user.roomOwner": "ルームの所有者",
   "channel.user.avatar": "{name}のアバター",
   "channel.voiceDock.voiceControls": "通話の操作",
-  "channel.voiceDock.otherVoiceRoomCount": "ほかの参加中の通話ルーム（{count}）",
+  "channel.voiceDock.otherVoiceRoomCount": "ほかに通話に参加しているルーム（{count}）",
   "channel.voiceDock.openRoomOverlay": "{name}で話している人を表示",
   "channel.voiceDock.speakersOverlay": "話している人を表示",
   "channel.voiceDock.adjustOverlay": "通話オーバーレイを調整",

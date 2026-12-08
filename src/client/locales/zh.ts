@@ -558,7 +558,7 @@ export const zh = {
   "channel.user.roomOwner": "房主",
   "channel.user.avatar": "{name} 的头像",
   "channel.voiceDock.voiceControls": "语音控制",
-  "channel.voiceDock.otherVoiceRoomCount": "其他已加入的语音房间（{count}）",
+  "channel.voiceDock.otherVoiceRoomCount": "其他已加入语音的房间（{count}）",
   "channel.voiceDock.openRoomOverlay": "显示{name}的发言浮层",
   "channel.voiceDock.speakersOverlay": "显示发言浮层",
   "channel.voiceDock.adjustOverlay": "调整语音浮层",
