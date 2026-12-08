@@ -849,7 +849,7 @@ pub(crate) async fn serve_owned(
                             match hosted::owner_target(&app).await {
                                 Ok(target) => target,
                                 Err((_, error)) => {
-                                    terminal.as_ref().unwrap().message(error["detail"].as_str().unwrap_or("Site is not ready"));
+                                    terminal.as_ref().unwrap().message(error["detail"].as_str().unwrap_or("Channel is not ready"));
                                     continue;
                                 }
                             }
@@ -1186,7 +1186,7 @@ async fn save_bookmark(
     Json(request): Json<SaveBookmark>,
 ) -> ApiResult {
     let origin =
-        web::origin(&request.origin).map_err(|_| invalid_request("Invalid site address"))?;
+        web::origin(&request.origin).map_err(|_| invalid_request("Invalid web address"))?;
     let name = request.name.trim();
     if origin.len() > 4096 || name.encode_utf16().count() > 40 {
         return Err(invalid_request("Invalid bookmark"));
@@ -1223,7 +1223,7 @@ async fn save_bookmark(
     {
         return Err((
             StatusCode::CONFLICT,
-            Json(json!({"detail":"Site already bookmarked"})),
+            Json(json!({"detail":"Address already bookmarked"})),
         ));
     }
     Ok(Json(
@@ -1376,14 +1376,14 @@ struct OpenWindow {
     certificate: Option<String>,
 }
 async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow>) -> ApiResult {
-    let url = url::Url::parse(&request.url).map_err(|_| invalid_request("Invalid site URL"))?;
+    let url = url::Url::parse(&request.url).map_err(|_| invalid_request("Invalid channel address"))?;
     if request.url.len() > 4096
         || !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
     {
-        return Err(invalid_request("Invalid site URL"));
+        return Err(invalid_request("Invalid channel address"));
     }
     let origin = url.origin().ascii_serialization();
     let Some(navigation) = &app.config.window_navigation else {
@@ -1403,7 +1403,7 @@ async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow
     });
     let latest = navigation.latest.lock().unwrap();
     if *latest != intent {
-        return Err((StatusCode::CONFLICT, Json(json!({"detail":"Site selection changed"}))));
+        return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
     }
     // Opening a verified site in the App is the user's approval of that exact origin.
     registry.grant(&origin).map_err(operation_failure(SAVE_SETTINGS))?;
@@ -1419,7 +1419,7 @@ async fn reset_website_permissions(
     State(app): State<Arc<App>>,
     Json(request): Json<Startup>,
 ) -> ApiResult {
-    let site = web::origin(&request.site).map_err(|_| invalid_request("Invalid site origin"))?;
+    let site = web::origin(&request.site).map_err(|_| invalid_request("Invalid web address"))?;
     let Some(reset) = &app.config.website_permission_reset else {
         return Err((
             StatusCode::NOT_IMPLEMENTED,
@@ -1451,7 +1451,7 @@ async fn approve(State(app): State<Arc<App>>, Json(change): Json<Approval>) -> A
     let site = web::origin(&change.site).map_err(|_| {
         (
             StatusCode::BAD_REQUEST,
-            Json(json!({"detail":"Invalid site address"})),
+            Json(json!({"detail":"Invalid web address"})),
         )
     })?;
     let mut registry = app.registry.lock().await;

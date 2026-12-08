@@ -17,7 +17,7 @@ async fn reader_preserves_rejection_and_malformed_frame_before_close() {
         ),
         (
             serde_json::json!({"type":"incompatible_version","major":major-1,"minor":minor}).to_string(),
-            "Update the Site's Server",
+            "Ask the channel administrator to update the Piik App or Server that hosts this channel.",
             Some("domain_update_required"),
         ),
         (

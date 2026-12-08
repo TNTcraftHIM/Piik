@@ -10,7 +10,7 @@ import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDial
 import { ChannelExternalInput, ConnectionField } from "../channel/components/ChannelExternalInput";
 import "./channel-integration-preview.css";
 
-const textCommand = 'node --import tsx prototype/channel-browser/examples/text-participant.ts --url wss://YOUR_SITE/prototype/channel --origin https://YOUR_SITE --room YOUR_ROOM_ID --name "Build notices"';
+const textCommand = 'node --import tsx prototype/channel-browser/examples/text-participant.ts --url wss://YOUR_CHANNEL_HOST/prototype/channel --origin https://YOUR_CHANNEL_HOST --room YOUR_ROOM_ID --name "Build notices"';
 const textExample = "https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/prototype/channel-browser/examples/README.md";
 const obsKey = "EXAMPLE_ONLY.whip.input_permit";
 const obsEndpoint = "https://inert.example/whip/owned-input";
@@ -69,7 +69,7 @@ export function ChannelIntegrationPreview() {
     {panel === "bot" && <ChannelSettingsDialog title={copy("接入文字客户端", "Connect a text client")} caption={copy("使用普通用户身份参与房间", "Join rooms as an ordinary user")} compact onClose={close}>
       <div className="c3-settings-panels c3-integration-panel">
         <p>{copy("在自己的 Node 进程中运行仓库示例。它建立独立用户身份，通过现有聊天接口读取历史、发送消息，并响应新的 !ping 消息。", "Run the repository example in your own Node process. It creates an independent user identity, reads history and sends messages through the existing chat API, and replies to new !ping messages.")}</p>
-        <ConnectionField label={copy("示例命令（先替换站点和房间）", "Example command (replace site and room first)")} value={textCommand} />
+        <ConnectionField label={copy("示例命令（先替换频道主机名和房间编号）", "Example command (replace the channel hostname and room ID first)")} value={textCommand} />
         <p>{copy("私密房间仍需现有邀请或密码。凭据由外部进程本地管理；此页面不创建身份或密钥。", "Private rooms still require an existing invitation or password. Credentials stay with the external process; this page creates no identity or key.")}</p>
         <p>{copy("示例默认只在内存保留身份。需要恢复同一用户时，按接入说明选择本地身份文件；发送失败会明确返回错误。", "The example keeps its identity in memory by default. To restore the same user, follow the instructions for an optional local identity file. Failed sends return an error.")}</p>
         <a href={textExample} target="_blank" rel="noopener noreferrer">{copy("查看示例与完整接入说明", "Read the example and setup instructions")}</a>

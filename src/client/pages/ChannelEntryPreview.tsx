@@ -10,8 +10,8 @@ const cases = [
   { value: "offline", zh: "连接断开", en: "Disconnected", error: "disconnected" },
   { value: "runtime", zh: "组件加载失败", en: "Components unavailable", error: "room_runtime_unavailable" },
   { value: "page-version", zh: "页面需要刷新", en: "Page needs reloading", error: "page_update_required" },
-  { value: "site-version", zh: "站点需要更新", en: "Site needs updating", error: "domain_update_required" },
-  { value: "admission", zh: "无法加入站点", en: "Site entry rejected", error: "invalid_credential" },
+  { value: "site-version", zh: "频道需要更新", en: "Channel needs updating", error: "domain_update_required" },
+  { value: "admission", zh: "无法加入频道", en: "Couldn’t join channel", error: "invalid_credential" },
   { value: "browser", zh: "浏览器不支持", en: "Browser unsupported", error: "webassembly_unavailable" },
 ] as const;
 
@@ -30,14 +30,14 @@ export function ChannelEntryPreview() {
   return <div className="lr-app sp-page">
     <AppHeader appControl={null} diagnosticControl={null} homeHref="/__status-preview" />
     <div className="sp-main">
-      <h1>{zh ? "站点连接" : "Site connection"}</h1>
+      <h1>{zh ? "频道连接" : "Channel connection"}</h1>
       <label className="sp-failure-choice">{zh ? "状态示例" : "Sample state"}
         <select className="lr-input" value={selected} onChange={event => { setSelected(event.target.value); setAction(null); }}>
           {cases.map(value => <option key={value.value} value={value.value}>{zh ? value.zh : value.en}</option>)}
         </select>
       </label>
       <p role="status">{action === "retry" ? (zh ? "预览已收到重连操作。" : "Reconnect action received in this preview.")
-        : (zh ? "正式组件与示例状态，不会连接站点。" : "Production components with sample states; no site connection.")}</p>
+        : (zh ? "正式组件与示例状态，不会连接频道。" : "Production components with sample states; no channel connection.")}</p>
     </div>
     <ChannelSiteEntry key={sample.value} channel={channel}
       failure={channelErrorPresentation(sample.error, t)} />

@@ -177,7 +177,7 @@ export function RemoteControlsPreview() {
       <RemoteTouchSettings mode={touchMode} onChange={setTouchMode} />
     </div>
     <div className="cp-tools">
-      <label className="lr-input"><span>{en ? "Host platform" : "房主平台"}</span>
+      <label className="lr-input"><span>{en ? "Sharing computer’s platform" : "分享电脑的操作系统"}</span>
         <select value={platform} onChange={event => setPlatform(event.target.value as RemoteInputPlatform)}>
           <option value="windows">Windows</option><option value="darwin">macOS</option><option value="linux">Linux</option>
         </select>
@@ -246,8 +246,8 @@ function PermissionRequestPreview() {
   return <section id="remote-permission-preview" className="cp-section">
     <header className="cp-section-head"><div>
       <h2>{en ? "Request remote control" : "权限申请"}</h2>
-      <p>{en ? "Use the mouse button below the picture, then handle the request in the Host's remote-control window. The local sample picture does not control your computer."
-        : "点击画面下方的鼠标按钮，再到房主的远控浮窗处理请求。这里是本地示例画面，不会操作电脑。"}</p>
+      <p>{en ? "Use the mouse button below the picture, then handle the request in the sharer’s remote-control window. The local sample picture does not control your computer."
+        : "点击画面下方的鼠标按钮，再到分享者的远控浮窗处理请求。这里是本地示例画面，不会操作电脑。"}</p>
     </div></header>
     <div className="cp-permission-flow">
       <div className="cp-permission-viewer">
@@ -258,8 +258,8 @@ function PermissionRequestPreview() {
           <RemoteControl channel={channel} videoRef={video} available />
         </div>
       </div>
-      <aside className="cp-permission-host" aria-label={en ? "Host" : "房主侧"}>
-        <h3>{en ? "Host" : "房主侧"}</h3>
+      <aside className="cp-permission-host" aria-label={en ? "Sharer" : "分享者"}>
+        <h3>{en ? "Sharer" : "分享者"}</h3>
         <HostRemoteControl mode={state.mode} platform="windows"
           requests={hasRequest ? [{ id: "preview-request", name: "Player 1", peerId: "preview-player-one", state: state.state as "pending" | "active" | "suspended" }] : []}
           onPolicy={async (mode, password) => channel.policy(mode, password)} onDecide={async (_id, allow) => channel.decide(allow)} />

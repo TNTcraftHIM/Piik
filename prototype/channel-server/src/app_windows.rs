@@ -1612,7 +1612,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         Ok(())
                     })();
                     if let Err(error) = result {
-                        log::warn!(target: "piik.app", "Open saved sites: {error:#}");
+                        log::warn!(target: "piik.app", "Open My channels: {error:#}");
                     }
                 }
             }
@@ -1634,7 +1634,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         Ok(()) => main.present(),
                         Err(error) => {
                             if room.is_none() { main.origins.borrow_mut().opening.take(); }
-                            log::warn!(target: "piik.app", "Open site in Piik: {error:#}");
+                            log::warn!(target: "piik.app", "Open link in Piik App: {error:#}");
                         }
                     }
                 }
