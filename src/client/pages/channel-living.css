@@ -453,11 +453,9 @@
   box-shadow: none;
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-companion="chat"] {
-  /* Keep the fit width steady when the picture and conversation make this room scroll. */
-  scrollbar-gutter: stable;
   /* Keep the picture and composer usable. When their minima exceed the shell, scroll the room. */
-  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) auto minmax(min-content, 1fr) auto;
-  grid-template-areas: "top" "stage" "couch" "side" "self";
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) minmax(min-content, 1fr) auto auto;
+  grid-template-areas: "top" "stage" "side" "couch" "self";
   overflow: hidden auto;
 }
 [data-layout="living"][data-sidebars="phone"][data-companion="chat"] > .c3-chat-panel .c3-conversation {
@@ -473,6 +471,8 @@
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-identity { display: grid; padding-inline-start: 0; border: 0; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-heading { gap: 0; padding-inline-start: 4px; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-name { gap: 4px; }
+[data-sidebars="phone"] .c3-site-name-action.lr-btn { justify-content: start; min-width: 0; max-width: 100%; padding-inline: 2px; }
+[data-sidebars="phone"] .c3-site-name-action svg { flex: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-pane-back { display: inline-flex; }
 /* The drawer heading track takes its width from the Rooms button. */
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-heading { container-type: normal; padding-inline: 0; }
@@ -488,13 +488,30 @@
 [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) .c3-identity:not(:focus-within, :has(.c3-name-popover:popover-open)),
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-living-actions { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-identity { width: 100%; }
-[data-layout="living"][data-sidebars="phone"] .c3-living-actions { flex-direction: row; flex-wrap: wrap; justify-content: center; max-width: 100%; }
-/* A phone's bar is as wide as the phone. With more than one voice room, the others stand on the line that names
-   the room, above the controls, so the controls keep the one line they have with a single room. The name's line
-   takes the controls' width and no more, whatever the room is called. */
-[data-layout="living"][data-sidebars="phone"] .c3-voice-room-row[data-direct]:has(> .c3-voice-room-disclosure) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
-[data-layout="living"][data-sidebars="phone"] .c3-voice-room-row[data-direct]:has(> .c3-voice-room-disclosure) > .c3-voice-room-info { contain: inline-size; }
-[data-layout="living"][data-sidebars="phone"] .c3-voice-room-row[data-direct]:has(> .c3-voice-room-disclosure) > .c3-voice-room-actions { grid-column: 1 / -1; }
+[data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-living-actions {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) var(--control-compact-size);
+  grid-template-rows: repeat(2, minmax(var(--control-compact-size), auto));
+  align-items: center;
+  gap: 4px;
+  & > .c3-room-slot { display: block; grid-area: 1 / 1 / 2 / -1; }
+  & > .c3-share-dock { grid-area: 2 / 1; justify-content: flex-end; }
+  & > .c3-dock-chat { grid-area: 2 / 2; }
+  & > .c3-popout-voice { grid-area: 1 / 1 / 2 / -1; }
+}
+/* The overview keeps the voice row where the room puts it. */
+[data-layout="living"][data-sidebars="phone"][data-overview]:not([data-room-list-open]) .c3-living-actions { align-self: stretch; align-items: start; }
+[data-sidebars="phone"] .c3-voice-room-row[data-direct] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  & > .c3-voice-room-info { min-width: 0; }
+  & > .c3-voice-room-actions { flex: none; }
+  & .c3-voice-room-disclosure > span svg { display: none; }
+  &[data-current] > .c3-voice-room-info,
+  & > .c3-voice-room-status:has(> [data-status="joined"]) { display: none; }
+}
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor { --stage-padding: 0px; padding: 0; }
 /* A phone's picture runs edge to edge. What is offered beside it is content and keeps the room's inset. */
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor > .c3-monitor-directory { padding: 8px var(--room-inset) 4px; }
@@ -686,7 +703,7 @@
 .c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-identity { max-width: none; }
 .c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-profile-label strong { max-inline-size: 15ch; }
 .c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-living-actions { display: none; }
-.c3-shell[data-minimal][data-sidebars="phone"] .c3-personal[data-identity-only] .c3-identity { display: flex; }
+.c3-shell[data-sidebars="phone"]:not([data-room-list-open]) .c3-personal[data-identity-only] { display: none; }
 /* Words are the first thing a narrow bar gives up: the icons and their names for assistive technology stay. */
 @container living-bar (max-width: 860px) {
   .c3-voice-room-actions .lr-btn .lr-cap { display: none; }

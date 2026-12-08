@@ -4,7 +4,7 @@ export function navigateMenu(event: KeyboardEvent<HTMLDivElement>) {
   if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   const menu = event.currentTarget;
-  const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="menuitem"]'));
+  const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="menuitemcheckbox"]:not(:disabled), [role="menuitem"]'));
   const current = items.findIndex(item => item === menu.ownerDocument.activeElement);
   if (current < 0) return;
   let next: HTMLElement | undefined;

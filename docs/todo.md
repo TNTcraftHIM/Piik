@@ -409,13 +409,10 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ## Next
 
-- [ ] **Shared interface refinement.** Finish the phone interaction batch:
-  preserve action focus and dismissal through shared sheets, keep share and
-  voice actions in consistent rendered and keyboard order, and verify chat
-  space in short windows. Remove the blank line reserved for wrapped message
-  actions on touch screens while preserving text selection and fine-pointer
-  access. Assess interactive cropping at the existing avatar/channel/room
-  image owner. Keep these refinements separate from the functional candidate.
+- [ ] **Shared interface refinement.** Verify platform text selection and Copy,
+  and screen-reader feedback, through the touch message and share controls on
+  physical phones. Assess interactive cropping at the existing avatar/channel/
+  room image owner. Keep these refinements separate from the functional candidate.
 - [ ] **macOS exit-choice acceptance.** Verify the remembered Background/Quit
   choice and restoring Ask on the native macOS App, including its actual
   background support and explicit exit action.

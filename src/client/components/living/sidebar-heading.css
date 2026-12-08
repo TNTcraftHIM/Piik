@@ -50,7 +50,7 @@
 }
 [data-sidebars="phone"] .lr-workspace-sidebar[hidden],
 [data-sidebar-drawer][data-sidebar-collapsed] .lr-workspace-sidebar {
-  translate: calc(var(--workspace-drawer-rest, 0px) - 100%) 0;
+  translate: -100% 0;
 }
 .lr-workspace-sidebar[hidden] { pointer-events: none; }
 @starting-style {

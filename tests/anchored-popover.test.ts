@@ -18,7 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function surface({ native = false, anchorTop = 600, startsOpen = true, centered = false } = {}) {
+function surface({ native = false, anchorTop = 600, startsOpen = true, centered = false, phoneSheet = false } = {}) {
   const frame = new Map<number, FrameRequestCallback>();
   let sequence = 0, visible = true, open = startsOpen;
   const field = {};
@@ -46,6 +46,7 @@ function surface({ native = false, anchorTop = 600, startsOpen = true, centered 
   });
   Object.defineProperty(menu, "offsetHeight", { get: () => Math.min(700, parseFloat(style.maxHeight) || 700) });
   useAnchoredPopover({ current: anchor as unknown as HTMLElement }, { current: menu as unknown as HTMLElement }, {
+    phoneSheet,
     ...(centered ? { side: "viewport" as const, maxHeight: 560 } : {}),
     returnFocus: () => opener as unknown as HTMLElement,
   });
@@ -69,6 +70,13 @@ function surface({ native = false, anchorTop = 600, startsOpen = true, centered 
 }
 
 describe("Anchored popover input ownership", () => {
+  it("keeps a phone sheet across the bottom of the visible viewport when the keyboard opens", () => {
+    const current = surface({ centered: true, phoneSheet: true });
+    expect(current.style).toMatchObject({ width: "390px", left: "0px", top: "284px" });
+    current.resize(400);
+    expect(current.style).toMatchObject({ maxHeight: "400px", top: "0px" });
+  });
+
   it("centers a selection surface in the available viewport below the native caption", () => {
     const current = surface({ native: true, anchorTop: 5, centered: true });
     expect(current.style).toMatchObject({ left: "45px", top: "171px", maxHeight: "560px" });

@@ -2,6 +2,8 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 import { observePopover } from "../../ui/layer-history";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { surfaceViewport } from "../../ui/window-appearance";
+import { PHONE_WIDTH } from "../../lib/use-element-width";
+import { observeSheetSwipe, placePhoneSheet } from "./phone-sheet";
 
 const roomWorkspace = (anchor: HTMLElement) => anchor.closest<HTMLElement>('[data-app-shell][data-layout="living"]');
 
@@ -10,7 +12,8 @@ const roomWorkspace = (anchor: HTMLElement) => anchor.closest<HTMLElement>('[dat
 export function useAnchoredPopover(
   trigger: RefObject<HTMLElement | null>, panel: RefObject<HTMLElement | null>,
   { side = "below", align = "end", maxHeight = Infinity, preferredHeight, minVisibleHeight = Infinity, enabled = true,
-    closeWhenAnchorClipped = false, returnFocus, scrollContent }: {
+    phoneSheet = false, closeWhenAnchorClipped = false, returnFocus, scrollContent }: {
+    phoneSheet?: boolean;
     side?: "above" | "below" | "viewport"; align?: "start" | "end" | "center";
     maxHeight?: number; preferredHeight?: number; minVisibleHeight?: number; enabled?: boolean; closeWhenAnchorClipped?: boolean;
     returnFocus?: () => HTMLElement | null | undefined;
@@ -46,9 +49,16 @@ export function useAnchoredPopover(
         || rect.right < bounds.left || rect.left > bounds.right;
       // A keyboard can cover the anchor while its popover still owns input.
       // Keep that editing surface placed in view; a removed trigger still closes it.
-      if (!anchor.getClientRects().length || (anchorOutside && (closeWhenAnchorClipped || !menu.contains(menu.ownerDocument.activeElement)))) {
+      const sheet = phoneSheet && view.innerWidth <= PHONE_WIDTH;
+      if (!anchor.getClientRects().length || (!sheet && anchorOutside && (closeWhenAnchorClipped || !menu.contains(menu.ownerDocument.activeElement)))) {
         menu.hidePopover();
         return;
+      }
+      if (phoneSheet) {
+        menu.classList.toggle("lr-phone-sheet", sheet);
+        if (sheet) { placePhoneSheet(menu, maxHeight); return; }
+        menu.style.width = "";
+        menu.style.height = "";
       }
       menu.style.maxWidth = `${right - left}px`;
       if (side === "viewport") {
@@ -138,16 +148,18 @@ export function useAnchoredPopover(
       place();
     };
     // `toggle` is queued by the browser; position before the first painted frame.
+    const removeSwipe = phoneSheet ? observeSheetSwipe(menu) : undefined;
     menu.addEventListener("beforetoggle", beforeToggle);
     menu.addEventListener("toggle", toggled);
     toggled();
     return () => {
+      removeSwipe?.();
       reposition.current = null;
       stopTracking();
       menu.removeEventListener("beforetoggle", beforeToggle);
       menu.removeEventListener("toggle", toggled);
     };
-  }, [trigger, panel, side, align, maxHeight, preferredHeight, minVisibleHeight, enabled, closeWhenAnchorClipped, returnFocus, scrollContent, ownerDocument]);
+  }, [trigger, panel, phoneSheet, side, align, maxHeight, preferredHeight, minVisibleHeight, enabled, closeWhenAnchorClipped, returnFocus, scrollContent, ownerDocument]);
   return useCallback((element: HTMLElement | null) => {
     panel.current = element;
     if (!element) return;

@@ -24,3 +24,5 @@
 .lr-panel-window .lr-floating-header { display: none; }
 [data-comic-reduced-motion] .lr-floating-panel:popover-open { animation: none; }
 @media (prefers-reduced-motion: reduce) { .lr-floating-panel:popover-open { animation: none; } }
+
+.lr-phone-sheet .lr-floating-header { cursor: default; touch-action: pan-y; }

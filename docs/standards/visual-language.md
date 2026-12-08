@@ -226,7 +226,8 @@ separate from a room's access settings.
 The room list shows who is present in each available room the viewer can enter,
 with a person's Browser and App sessions combined into one identity. The arrow
 beside the room name reveals names, including people browsing chat; folding it
-changes only the local presentation.
+changes only the local presentation. A folded navigation entry retains the
+unread indication of the rooms it contains.
 The couch seats people present through chat or media. Selecting a seated person
 opens their reaction palette. The headset shows voice state. The figure wears
 one activity mark: sharing, files, then viewing, with remote control taking
@@ -242,7 +243,7 @@ The couch anchors the bottom of the central body and reserves the full height
 of its people, owner crowns, self markers and names outside the picture.
 The personal area sizes to its controls; voice and sharing rows share the same
 main-action and secondary-action columns. Sidebars collapse
-independently. Full, Minimal and the launcher share the left navigation frame:
+independently. On desktop, Full, Minimal and the launcher share the left navigation frame:
 the identity above, then the sidebar toggle inside the navigation column.
 Full and the launcher preserve useful targets in a folded desktop rail. Minimal
 has a concealed state, a temporarily revealed compact rail and a pinned full
@@ -266,11 +267,18 @@ existing room list. Only an ongoing voice activity places voice controls on the
 overview, and those controls name their actual room. The room sidebar's expanded heading offers the Full
 and Minimal choice; its folded rail
 does not. The launcher contains saved-site navigation and no room-view choice.
-Narrow layouts use temporary drawers without replacing those desktop preferences.
+Narrow layouts put the shared navigation toggle in the header and use temporary
+drawers without replacing desktop preferences or reserving an empty rail.
 In a narrow room, Back dismisses the uppermost share picker or settings dialog,
 then the drawer that opened it. Once the room is visible, Back resumes normal
 page navigation. Closing a drawer preserves the chat draft and returns keyboard
 focus to its trigger.
+
+On a phone, a task card or tool window uses the visible width as a bottom sheet
+with its own scrolling. Its close control, a downward swipe and Back dismiss
+the surface through the same owner. Only sheets that close on an outside tap
+dim the content behind them. Menus, reactions and volume remain at their
+triggers unless they form part of the sheet's task.
 
 The media stage uses the available workspace. Grid gives watched pictures
 equal weight; focus gives one picture the main area and keeps the others in a
@@ -372,10 +380,13 @@ in conversation, room lists and compact tool panels:
 
 Use a reply arrow for quoting a message and the straight back arrow for navigation.
 Following [Discord's contextual reply interaction](https://support.discord.com/hc/en-us/articles/360057382374-Replies-FAQ),
-message actions stay close to their content and appear on hover or focus;
-tapping a focusable message reveals the same controls on touch. Existing reaction
-counts remain visible when those actions are hidden. Showing the actions keeps
-the message layout stable; their reaction picker uses the shared floating surface.
+fine-pointer message actions appear beside their content on hover or focus
+without moving the row; their reaction picker uses the shared floating surface.
+In the touch layout, actions reserve no blank row: tapping the message opens
+reactions and labelled actions in a phone sheet or beside the message on a
+wider screen. Links, attachments, media and reaction counts keep their own
+actions. Message text retains platform selection and Copy. Existing reaction
+counts remain visible when actions are closed.
 The conversation begins with the room's icon or picture and name, including
 when it already has messages. This context stays with the conversation when
 it moves into a companion pane or detached room tool. Empty-history guidance
@@ -453,7 +464,7 @@ Each reusable component loads the styles required for its own appearance and
 state layers, so a meter or badge does not change a control's grid because a
 sibling panel was not loaded.
 Narrow headers keep one row with the brand or Back, signaling dots, App and More.
-Channel's More opens personal settings and help. In the App launcher, More
+Channel's More opens personal settings and help, plus People on a phone. In the App launcher, More
 contains language, theme and help.
 `segmented-control.css` owns the sliding treatment for language, mode selection,
 tabs and native radio groups. Consumers supply selection and layout; they do

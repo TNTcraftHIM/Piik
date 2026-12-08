@@ -12,7 +12,7 @@ import { BackupControls } from "./BackupControls";
 import "./channel-room-controls.css";
 
 /** Whoever the site lets manage it maintains its identity and hosted metadata. */
-export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: ChannelController; onClosedOutcome?: ClosedFormOutcome }) {
+export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false }: { compact?: boolean; channel: ChannelController; onClosedOutcome?: ClosedFormOutcome }) {
   const { t } = useCopy();
   const current = channel.state?.channel ?? null;
   const manages = can(current, "manage_site");
@@ -47,12 +47,15 @@ export function ChannelSiteSettings({ channel, onClosedOutcome }: { channel: Cha
     { value: "rooms", label: t("channel.siteSettings.rooms"), icon: "couch" },
     { value: "backup", label: t("channel.siteSettings.backup"), icon: "save", hint: "hint-advanced" },
   ] as const;
+  const openSettings = () => { resetDraft(); setTask("site"); setOpen(true); };
+  const identityContent = <><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{current?.name ?? "Piik"}</strong></>;
   return <>
     <Tooltip overflow={{ text: current?.name ?? "Piik", selector: "strong" }}>
-      <span className="c3-site-name-readonly"><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{current?.name ?? "Piik"}</strong></span>
+      {compact && manages ? <button type="button" className="lr-btn is-compact is-quiet c3-site-name-action" aria-label={`${current?.name ?? "Piik"} · ${title}`}
+        aria-haspopup="dialog" aria-expanded={open} onClick={openSettings}>{identityContent}</button> : <span className="c3-site-name-readonly">{identityContent}</span>}
     </Tooltip>
-    {manages && <Btn icon="sliders" size="dense" quiet title={{ text: title }} textTooltip expanded={open}
-      onClick={() => { resetDraft(); setTask("site"); setOpen(true); }} />}
+    {manages && !compact && <Btn icon="sliders" size="dense" quiet title={{ text: title }} textTooltip expanded={open}
+      onClick={openSettings} />}
     {open && (manages || restoring) && <ChannelSettingsDialog compact connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={error} onClose={formResult.close}>
       <div className="c3-settings-body">
         {manages && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}

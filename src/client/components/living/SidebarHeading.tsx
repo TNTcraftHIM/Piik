@@ -13,7 +13,7 @@ export function SidebarHome({ label, onClick, ref, compact }: {
 }
 
 export function SidebarToggle(props: Pick<ComponentProps<typeof Btn>,
-  "id" | "size" | "hint" | "title" | "controls" | "expanded" | "onClick">) {
+  "className" | "id" | "size" | "hint" | "title" | "controls" | "expanded" | "onClick">) {
   return <Btn icon="sidebar" quiet size="dense" {...props} />;
 }
 
