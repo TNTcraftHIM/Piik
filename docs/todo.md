@@ -67,8 +67,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   successful encoding itself is slow; no active restriction does not establish
   spare CPU capacity. Extend Browser CPU-return acceptance to additional real
   workloads and constrained links.
-  Trace encoded-frame overflow under sender backpressure, including delivery
-  of a requested recovery frame and continued playback on other outputs.
+  Field-test the corrected encoded-frame queue under sender backpressure;
+  the OBS control and independent slow-reader checks cover recovery frames
+  and continued playback on other outputs.
   Locate the actual per-frame packet span and receiver reassembly boundary
   before changing large-H264 admission; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
   do not show that removing only Piik's byte limit repairs delivery.
@@ -126,6 +127,14 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Field reports and platform acceptance
 
+- [ ] **Android local room commands time out.** In the beta.120 report,
+  local channel signaling remains connected and the Native room writer stays
+  listed, but browsing and voice commands time out. The same-device RTC pair
+  also fails; those room commands use the channel WebSocket, not RTC.
+  Trace Native request handling and replies on fresh launch and network change.
+  The reporter tried Edge and the device browser. The web-only export omits
+  native tunnel stages, so the separately reported public-address wait remains
+  unclassified until App evidence is available.
 - [ ] **Native remote control interruption.** Retest the abrupt beta.120 control
   endings with the corrected transport. The source export records input-binding
   loss before consent ends, but does not identify the initiating endpoint.
@@ -163,15 +172,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   App capture control verifies the selected audio root; full-desktop exclusion
   on the reporting setup remains unverified. Keep the earlier version-unknown
   desktop-share report separate.
-- [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
-  sparse Native output access units despite OBS reporting 60 fps; most received
-  Browser bytes are RTX and the local pair stays connected. The reporter still
-  reproduces the stall in beta.120, which contains the SDK padding-queue fix.
-  The same beta.120 package reproduces with a high-detail moving OBS source:
-  Native admission and Browser decoding both stall, while a simpler source
-  plays at 60 fps with the same encoder settings. Correlate complete WHIP input,
-  reader recovery and output waits before changing queue ownership. The earlier
-  unknown-demand probe fallback is already removed.
+- [ ] **OBS WHIP frame-stall field acceptance.** Retest the corrected reader
+  queue on the reporting setup in a matched package. The high-detail OBS
+  control now forwards and decodes at 60 fps without the reproduced freezes;
+  brief keyframe presentation gaps remain. Keep these separate from built-in
+  capture under CPU load. [Queue policy and control](./research/webrtc-encoder-pool.md)
 - [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
   activity with proxy process state, TCP failures and host/network resources.
   The reporter uses system proxy without TUN, and the trigger is not yet
@@ -402,6 +407,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   choice and room menus, preserving host-scoped cleanup and the report's actual
   dismissal behavior. Remove avoidable blank message spacing when the inline
   action group wraps on narrow screens, without moving targets on hover.
+  Fix the phone drawer's header grid: at 390px its Rooms control overlays
+  the channel-settings button, leaving the latter inaccessible by pointer.
   Source-picker defaults
   should remember only explicit changes and preserve an existing share's own
   choices during replacement. Review these shared owners together after the

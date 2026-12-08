@@ -429,6 +429,7 @@ impl Input {
                 temporal: Temporal::default(),
                 pending: None,
                 queue: VecDeque::new(),
+                queued_bytes: 0,
                 waiting_keyframe: true,
                 active: true,
                 last: None,
@@ -480,12 +481,28 @@ struct State {
     temporal: Temporal,
     pending: Option<Pending>,
     queue: VecDeque<Arc<EncodedFrame>>,
+    queued_bytes: usize,
     waiting_keyframe: bool,
     active: bool,
     last: Option<(Video, Instant)>,
     closed: bool,
 }
 impl State {
+    fn frame_charge(frame: &EncodedFrame) -> usize {
+        frame.bytes.capacity() + std::mem::size_of::<EncodedFrame>() + std::mem::size_of::<Arc<EncodedFrame>>()
+    }
+
+    fn clear_queue(&mut self) {
+        self.queue.clear();
+        self.queued_bytes = 0;
+    }
+
+    fn pop_queued(&mut self) -> Option<Arc<EncodedFrame>> {
+        let frame = self.queue.pop_front()?;
+        self.queued_bytes -= Self::frame_charge(&frame);
+        Some(frame)
+    }
+
     #[cfg(all(windows, feature = "capture"))]
     fn returning(&self) -> bool {
         self.cpu_return.as_ref().zip(self.pending.as_ref())
@@ -506,7 +523,7 @@ impl State {
 
     fn clear_current(&mut self) {
         self.current = None;
-        self.queue.clear();
+        self.clear_queue();
         self.waiting_keyframe = true;
     }
     fn selected(&self) -> Option<&Video> {
@@ -519,7 +536,7 @@ impl State {
         #[cfg(all(windows, feature = "capture"))]
         self.cancel_cpu_return();
         self.closed = true;
-        self.queue.clear();
+        self.clear_queue();
         self.pending = None;
         self.current = None;
     }
@@ -928,7 +945,7 @@ impl Input {
             // The incumbent cannot serve this allocation. Keep the last sent
             // PTS fixed so a delayed derived IDR can catch up without retiming.
             state.current = None;
-            state.queue.clear();
+            state.clear_queue();
             state.waiting_keyframe = true;
         }
         state.pending = Some(Pending {
@@ -954,7 +971,7 @@ impl Input {
         #[cfg(all(windows, feature = "capture"))]
         if !active { state.cancel_cpu_return(); }
         state.active = active;
-        state.queue.clear();
+        state.clear_queue();
         state.waiting_keyframe = true;
         if !active {
             // Unused encoders may retire while paused. Keep only the selection
@@ -1089,7 +1106,7 @@ impl Input {
             }
             Decision::Recover => {
                 if !pending {
-                    state.queue.clear();
+                    state.clear_queue();
                     state.waiting_keyframe = true;
                     drop(state);
                     self.available.notify_waiters();
@@ -1109,17 +1126,24 @@ impl Input {
             }
             state.current = Some(video.clone());
             state.pending = None;
-            state.queue.clear();
+            state.clear_queue();
             state.waiting_keyframe = false;
         }
-        if state.queue.len() == 2 {
-            state.queue.clear();
+        let charge = State::frame_charge(&frame);
+        if frame.keyframe {
+            // This picture starts an independent chain. A slow reader can
+            // resume here without retaining the previous chain's backlog.
+            state.clear_queue();
+        } else if state.queue.len() >= 2 && state.queued_bytes.saturating_add(charge) > super::MAX_AU {
+            // Preserve room for any two legal AUs, including a maximum-size IDR
+            // and its first delta. Beyond that, share one AU budget across the burst.
             state.waiting_keyframe = true;
         }
         if state.waiting_keyframe && !frame.keyframe {
             return;
         }
         state.waiting_keyframe = false;
+        state.queued_bytes += charge;
         state.queue.push_back(frame);
         drop(state);
         if pending {
@@ -1154,7 +1178,7 @@ impl Input {
             let notified = self.available.notified();
             let request = {
                 let mut state = self.state.lock().unwrap();
-                if let Some(frame) = state.queue.pop_front() {
+                if let Some(frame) = state.pop_queued() {
                     let video = state.current.as_ref().unwrap().clone();
                     state.last = Some((video.clone(), frame.presentation_time));
                     return Some((video, frame));
@@ -1295,6 +1319,46 @@ mod tests {
                 ..Default::default()
             }),
         }
+    }
+
+    #[tokio::test]
+    async fn reader_absorbs_a_burst_and_preserves_its_recovery_picture_under_pressure() {
+        let epoch = Instant::now();
+        let video = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
+        let reader = video.subscribe();
+        let healthy = video.subscribe();
+        for n in 1..=12 {
+            let size = if n == 1 { 380_000 } else { 14_000 };
+            video.write(temporal_frame(epoch, n, None, false, n == 1, size));
+            assert_eq!(healthy.recv().await.unwrap().bytes[0], n as u8);
+        }
+        for n in 1..=12 {
+            assert_eq!(reader.recv().await.unwrap().bytes[0], n);
+        }
+
+        // No new IDR while the consumer is stalled. Keep a bounded, decodable
+        // prefix, including the requested recovery picture.
+        for n in 13..=17 {
+            video.write(temporal_frame(epoch, n, None, false, n == 13, super::super::MAX_AU / 3));
+            assert_eq!(healthy.recv().await.unwrap().bytes[0], n as u8);
+        }
+        {
+            let state = reader.state.lock().unwrap();
+            assert!(state.waiting_keyframe);
+            assert!(state.queued_bytes <= super::super::MAX_AU);
+            assert_eq!(state.queue.len(), 2);
+        }
+        assert_eq!(reader.recv().await.unwrap().bytes[0], 13);
+        assert_eq!(reader.recv().await.unwrap().bytes[0], 14);
+        video.write(temporal_frame(epoch, 18, None, false, true, 128));
+        assert_eq!(reader.recv().await.unwrap().bytes[0], 18);
+
+        video.write(temporal_frame(epoch, 19, None, false, true, super::super::MAX_AU));
+        video.write(temporal_frame(epoch, 20, None, false, false, 128));
+        assert_eq!(reader.recv().await.unwrap().bytes[0], 19);
+        assert_eq!(reader.recv().await.unwrap().bytes[0], 20);
+        video.write(temporal_frame(epoch, 21, None, false, false, 128));
+        assert_eq!(reader.recv().await.unwrap().bytes[0], 21);
     }
 
     #[cfg(all(windows, feature = "capture"))]
@@ -1497,7 +1561,7 @@ mod tests {
                 assert!(selected.state.lock().unwrap().queue.is_empty());
             }
         }
-        assert!(slow.state.lock().unwrap().waiting_keyframe);
+        assert!(slow.state.lock().unwrap().queue.len() > 1);
         let mut unclassified = temporal_frame(epoch, 7, None, false, false, 20);
         unclassified.presentation_time += Duration::from_micros(500);
         video.write(unclassified);

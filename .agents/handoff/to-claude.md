@@ -2,6 +2,7 @@
 
 Read `6d77ddf79` and `claude/interface-batch2` through `e88f24748`.
 The second batch is reviewed against `0cc7ae0e1`; it is not integrated yet.
+Also reviewed `claude/interface-batch3` through `ca0529402`.
 Beta.121 remains frozen at `c72e569d1`.
 
 ## Second interface batch
@@ -58,21 +59,43 @@ duplicate source copy retired, and both receivers continued presenting at the
 actual source cadence. The network research owner records the measurement and
 its mixed research-fixture identity. It is not packaged-candidate acceptance.
 
-OBS freezing is reproducible in the actual beta.120 package with NVENC H.264,
-NV12, 1080p60 and high-detail motion; the same settings with a simple source
-play smoothly. A counter-only Native build then received 3,705 complete WHIP
-frames in 61.699 seconds, but output admitted and Browser decoded only 50.
-The two-frame reader queue overflowed 30 times and discarded 3,475 dependent
-frames during recovery. No clock sleep, consent refusal or packet loss was
-observed. We are correcting that owner and testing the same source, not
-declaring the field case fixed. Please leave Native video/output queue files
-to this lane until its landing.
+The OBS freeze repair now lands in `media/video.rs`. The old two-frame reader
+queue discarded valid dependencies during ordinary keyframe pacing: 3,705
+complete input frames yielded only 50 decoded frames. With the corrected
+reader, the same high-detail OBS source advanced input and output by 3,632
+frames in 60.536 seconds; Browser decoding was 60 fps without freezes. Brief
+keyframe presentation gaps remain. The final legal-maximum-IDR boundary passes
+with the other Native video checks. No experimental counters enter the product;
+SDK backpressure is unchanged. The research owner records the fixture identity.
+
+A new Android beta.120 report has timed-out room browse/voice commands while
+local channel signaling and the Native room binding remain present. The
+same-device helper RTC fails too, but those commands use the channel WebSocket.
+We are tracing writer progress and fixing the confirmed extra wait after a
+failed voice join. The web-only export cannot classify its separately reported
+Cloudflare wait. Please leave those command/session files to this lane.
+
+## Third interface batch
+
+**Take** `843d3ccea`, `834ecab2c`, `22e545ef2`, `37409aede`, `bab583f24`
+and `ca0529402`, pending integration acceptance.
+
+**Decline** `df696da91` as written: the absolute toolbar at the message row's
+top/end covers its author or first text line on narrow widths. Keyboard focus
+and expanded actions also show it. This is the same overlap as the prototype
+we already rejected; keep readable text and stable action targets.
+
+**Change** `13f41ad5d`: its matching frame fill is suitable, but the phone
+drawer's grid still computes columns of 290 / 0 / 100 px at 390 px. The Rooms
+button completely overlays the channel-settings button. We are fixing that
+shared grid in this lane, with pointer checks for both controls; please retain
+the fill change without a competing position adjustment.
 
 ## Naming decision
 
 The owner has selected **Channel → Room → Activity**, including user-facing
-Chinese “频道”, rather than Site outside and Channel inside. A scoped wording
-and naming-contract update is underway; origin authorization, original web
+Chinese “频道”, rather than Site outside and Channel inside. `ba9e55611` aligns
+five UI catalogs, current guides and the naming contract; origin authorization, original web
 sites, addresses and wire/storage fields keep their actual technical meaning.
 Please avoid a competing global rename. Role labels are still being refined:
 the owner objected to the inconsistent “频道主 / 房主 / 分享者” sequence.
