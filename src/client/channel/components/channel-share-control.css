@@ -95,7 +95,7 @@
 .c3-watch-source-list { gap: 12px; }
 .lr-anchored-card.c3-quality-picker { width: min(640px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); }
 .c3-share-settings-content { display: contents; }
-.c3-quality-picker .lr-sharing-panel { margin: 0; padding: 16px; border: 0; border-radius: inherit; box-shadow: none; animation: none; }
+.c3-quality-picker .lr-sharing-panel { margin: 0; padding: var(--floating-inset); border: 0; background: transparent; box-shadow: none; animation: none; }
 .c3-quality-picker > header .c3-settings-error { margin: 8px 0 0; font-size: var(--type-label-size); line-height: var(--type-label-line); overflow-wrap: anywhere; }
 .c3-quality-description { margin: 0; padding: 12px 16px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .lr-anchored-card.c3-share-picker {
