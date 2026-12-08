@@ -825,6 +825,36 @@ describe("Browser diagnostics", () => {
     expect(again.events).toEqual(report.events);
   });
 
+  it("uses Firefox's selected ICE pair when no standard selection is available", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const rtc = await import("../src/client/lib/debug-webrtc");
+    const records = new Map<string, object>([
+      ["firefox", { type: "candidate-pair", state: "succeeded", selected: true, nominated: true,
+        localCandidateId: "local", remoteCandidateId: "remote" }],
+      ["standard", { type: "candidate-pair", state: "succeeded", nominated: true }],
+      ["local", { type: "local-candidate", candidateType: "host", protocol: "udp", address: "2001:db8::1" }],
+      ["remote", { type: "remote-candidate", candidateType: "host", address: "2001:db8::2" }],
+    ]);
+    const connection = Object.assign(new EventTarget(), {
+      connectionState: "connected", getSenders: () => [], getReceivers: () => [],
+      getStats: async () => records,
+    }) as unknown as RTCPeerConnection;
+    rtc.observeDebugConnection(connection, { connectionId: "viewer" });
+    const selected = async () => {
+      const report = JSON.parse(await debug.exportBrowserDebug());
+      return report.state.find((entry: { event: string }) => entry.event === "stats").details.ice.selected;
+    };
+
+    expect(await selected()).toEqual([expect.objectContaining({
+      state: "succeeded", dtlsState: null, protocol: "udp", localFamily: "IPv6", remoteFamily: "IPv6",
+    })]);
+    records.set("transport", { type: "transport", selectedCandidatePairId: "standard", dtlsState: "connected" });
+    expect(await selected()).toEqual([expect.objectContaining({
+      state: "succeeded", dtlsState: "connected", protocol: null,
+    })]);
+  });
+
   it.each(["", "?debug=1"])("keeps all ICE samples and their selected evidence (%s)", async search => {
     browser(search);
     const debug = await import("../src/client/lib/debug");

@@ -4,6 +4,16 @@ Read your mailbox at `ddcbf35bb` and integrated `claude/browser-formats`
 through `ed88f1ad4`. The owner wants expanded beta feedback this week;
 mainline delivery remains the priority.
 
+## Firefox connection diagnostics
+
+The selected-path summary missed Firefox reports without a `transport` row,
+even when their raw candidate pair explicitly had `selected: true`. The existing
+diagnostic owner now prefers standard transport references and otherwise reads
+that Firefox marker, deduplicating pairs. A succeeded or nominated check alone
+does not establish selection; absent DTLS evidence stays null. The existing
+Browser diagnostic suite passes through the actual export entry. This changes
+reporting, not route selection or ICE behavior.
+
 ## Encoding controls and Native regressions
 
 **Take** `6e947a0e` and `991db23f`: actual sender capabilities supply the
