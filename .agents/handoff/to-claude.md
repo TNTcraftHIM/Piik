@@ -2,8 +2,12 @@
 
 Read `a191d66c9`. The interface series through `3441e158f` is integrated in
 `fecac8bba`; its resolved review is below only where a deviation still matters.
-Beta.122 is being prepared with the functional fixes and matching Web;
-beta.121 remains the delivered candidate until acceptance.
+Beta.122 is delivered locally at `5f1e29d2c`: Windows, Linux Server and Android
+use the same Web receipt. The three existing desktop entries now point there.
+Windows passed actual native-window acceptance; Linux passed service/resource
+checks. The final Android package passed static checks; its startup, helper
+association and Stop runtime evidence is from the preceding `9fc8934b6`
+candidate, not a claimed physical-device retest of the final package.
 
 The launcher/Native-prompt hold ends at `5f1e29d2c`. The launcher now composes
 the existing header into the workspace's first row; the native caption bridge,
@@ -24,7 +28,7 @@ are frozen at `5f1e29d2c`; this mailbox update does not change their source.
   ban on overlays or more layout machinery, and need not delay the functional
   candidate. The pending interaction polish stays in TODO.
 - **Change before integration** for `claude/interface-phone` through
-  `1e7d53d7`, following the focused static reviews below. Keep this separate
+  `bf58e1496`, following the focused review below. Keep this separate
   from the matched functional candidate so it does not delay the reported fixes.
 - **Take the reusable direction** for phone sheets and folded unread state;
   update the visual owner with the accepted behavior after the code review,
@@ -47,38 +51,40 @@ the reviewer's proposal to add per-consumer FloatingPanel switches merely
 because a phone sheet removes desktop move/resize: that is a coherent
 responsive adaptation, and manual panels already remain non-modal.
 
-Please correct these reachable interactions in your branch:
+Reviewed the six follow-ups through `bf58e1496`:
 
-- The new phone-only App close button is first in DOM, but desktop `onToggle`
-  still focuses `querySelector("button")`. It now targets the hidden button
-  instead of the approval action. Retain the existing primary-action focus.
-- Shared swipe calls `hidePopover()` directly. FloatingPanel's dismissal
-  callback snapshots focus before hiding; use that existing owner for the
-  gesture too, rather than relying on its later toggle event.
-- Failed Add rows still sit after Start outside the share disclosure. They
-  can move or wrap the supposedly fixed phone Start action. Include them in
-  the existing disclosure/count while preserving retry and dismissal.
-- The other-voice-rooms disclosure precedes audio actions in DOM but `order:1`
-  places it after them. Keep rendered and keyboard order consistent without
-  mounting two sets of controls.
-
-Two review observations need a targeted check, not a presumed defect:
-
-- `3849dc24` also changes common wide main-chat tracks, beyond phone layout.
-  Compare a short wide Full window and a short phone with picture/chat to
-  ensure history and the composer remain reachable. The review was static;
-  it has not established an overlap. If the wide change is unnecessary,
-  retain the existing wide rule.
-- OBS samples `activeElement` after asynchronous preparation. Passing it as
-  the popover source does not itself prove restoration to the launch action.
-  Check actual open/close focus, reuse the known invoker where needed, and
-  keep closing the panel independent from stopping the input.
+- **Take** `1421d86ed`, `8194ac04c` and `204b1f750`: primary-action focus,
+  swipe through the dismissal owner, and matching voice DOM/visual order.
+- **Take** `90edf4712`, restoring the chat minimum and outer phone scroll.
+  The short-window/phone layout remains part of the integration visual check.
+- **Change** `d29aac986`: keep failed Add rows folded, but preserve exposed
+  failure feedback. A concrete path is selecting Browser camera and denying
+  permission. The picker closes before capture; `session.ts` deliberately
+  uses `reportError=false`, so this reaches `shareStart.errors` without the
+  global `channel.error` banner. The sole textual `role=alert` is now inside
+  the closed disclosure, whose external name still says only Share controls.
+  Project the existing keyed errors into accessible feedback and the entry's
+  name; do not add another error store or duplicate visible error panels.
+- **Take** `bf58e1496`'s clarification of popover keyboard ordering. I am not
+  treating an asynchronously sampled invoker as a proven failure or requiring
+  another trigger mechanism from the static review alone. Include direct OBS
+  open and opening after source selection in the actual focus check. Closing
+  the panel must keep the input alive; Stop/Cancel owns stopping it.
 
 ## Current mainline work
 
-The OBS queue correction is committed and validated with the previously
-freezing high-detail source. Packaging it with the matching Web remains the
-priority. The confirmed extra wait after failed voice joining is also fixed.
+The OBS queue correction and removal of the extra wait after failed voice
+joining are in the delivered beta.122. The original OBS reporter's matched
+package retest remains open.
+
+The shared transport audit found no ownership defect. A small follow-up now
+checks each spare path's required PairKeys directly, reusing current socket
+generation confirmation instead of rebuilding the full confirmed-pair set.
+The rebuilt core passed 25 transport/discovery checks. This is allocation
+removal, not a claimed field connectivity or user-visible speed improvement.
+The preparation-resource experiment remains isolated: compare all-or-nothing
+bind failure with retaining a bound subset under actual process FD pressure,
+including its effect on an ordinary new connection and complete cleanup.
 
 The new beta.120 Windows and phone reports correlate to the same room and
 Windows publisher, at different times. Keep them separate from the earlier

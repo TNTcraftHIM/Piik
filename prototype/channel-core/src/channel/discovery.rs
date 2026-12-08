@@ -787,11 +787,11 @@ impl Channel {
             ))
         });
         for (direct, missing, segments) in plan.spare {
-            if self.transports.pending(&direct) && !self.transports.has_pair(missing.endpoints) {
-                let confirmed = self.transports.confirmed_pairs(&self.identity).collect();
-                if segments.is_subset(&confirmed) {
-                    self.transports.try_completion(&missing, &segments, Interest::Spare, now, &mut changed);
-                }
+            if self.transports.pending(&direct)
+                && !self.transports.has_pair(missing.endpoints)
+                && segments.iter().all(|&key| self.transports.is_confirmed(key, &self.identity))
+            {
+                self.transports.try_completion(&missing, &segments, Interest::Spare, now, &mut changed);
             }
         }
         if peer_standby {
