@@ -656,13 +656,14 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
               disabled={disabled || busy} onSelect={() => forward(choice.id)} />;
           })}
         </div></>}
+        {/* Indexed tracks and an inspected manifest are alternatives: each commit is filled only while it is the one way to forward. */}
         <WatchIndexedTrackPicker choices={sources.indexed} primary={!sources.mpd.some(choice => choice.catalog)} onRetry={sources.retryIndexed} disabled={disabled} busy={busy}
           onConfirm={(videoId, audioId) => {
             const video = sources.indexed.find(value => value.candidate.id === videoId)?.inspection;
             const audio = audioId ? sources.indexed.find(value => value.candidate.id === audioId)?.inspection : undefined;
             if (video) forward(indexedMediaSelection(video, audio));
           }} />
-        {sources.mpd.length > 0 && <WatchMpdSourcePicker choices={sources.mpd} disabled={disabled} busy={busy} onConfirm={forward}
+        {sources.mpd.length > 0 && <WatchMpdSourcePicker choices={sources.mpd} primary={!sources.indexed.length} disabled={disabled} busy={busy} onConfirm={forward}
           onInspect={(choiceId, signal) => run(async () => {
             const catalog = await channel.inspectWatchMpdSource(activity!.roomId, activityId, choiceId, signal);
             if (!signal.aborted) setSources(previous => {
