@@ -732,7 +732,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const canStop = target && (ownScreen || ownWatch);
     return <ChannelShareControl key={target ? sourceActionKey(roomId, target) : roomId} channel={channel} roomId={roomId}
       target={target} title={title} displayTitle={displayTitle} row={!!target} failed={!!failed}
-      variant="split" compact={compact} startOfferedElsewhere={stageOffersStart} disabled={!connected || !room?.available}
+      variant="split" compact={compact} startOfferedElsewhere={stageOffersStart && !peopleCoverRoom} disabled={!connected || !room?.available}
       stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
         busy: busy("stop", target.id) } : undefined}
       openRequested={!target && pickerRoom === roomId} pickerSource={stageShareButton} onPickerRequestHandled={() => { stageShareButton.current = null; setPickerRoom(null); }}

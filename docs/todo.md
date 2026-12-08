@@ -104,19 +104,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   For the reported Linux Browser ICE failures beside working IPv6 viewers,
   compare both endpoints within the failed attempt's collection window before
   attributing the failure to a NAT mapping class or changing the probe budget.
-- [ ] **Native window typography.** Verify the shared type scale in the Windows
-  App's caption and permission windows.
-- [ ] **Webpage source selection and watching continuity.** Complete
-  matching-package GUI checks for popup selection, consecutive source
-  replacements and a viewer choosing another video within the same webpage.
-  Verify retirement of active media-byte grants through the actual Native
-  windows. Keep member-site field acceptance separate.
-  On the reporting website, verify that choosing another video reuses the
-  current App page and that changing its media source, confirming or cancelling
-  private preview preserves the expected viewing state.
-  If the original webpage closes when a viewer joins, correlate its stop reason
-  with the activity, selected page and first App control close on the reporting
-  Windows setup. [Original-page controls](./verification-status.md#current-evidence)
 - [ ] **Remaining ownership reductions.** Preserve platform queue retirement
   semantics and the destination writer's validation when sharing their owners.
   Review a full byte-tree wire change only with its concrete ownership benefit
@@ -199,6 +186,13 @@ features and reports awaiting field reproduction remain in Now or Next.
   Define the delivery owner's outcome for a completed route search before adding
   a terminal Watch state; a missing upstream alone also covers pending attempts
   and capacity that can become available.
+- [ ] **Webpage source selection on the reporting setup.** Verify that choosing
+  another video, changing its media source, and confirming or cancelling private
+  preview preserve the expected viewing state on the reporting website.
+  If the original webpage closes when a viewer joins, correlate its stop reason
+  with the activity, selected page and first App control close on the reporting
+  Windows setup. Reuse the completed local popup, consecutive-replacement and
+  same-page player-selection [controls](./verification-status.md#current-evidence).
 - [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
   Dock entry after continuing, and system termination in the packaged App.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
@@ -338,8 +332,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   supplies the allocator input Piik needs, verify recovery and remove the
   temporary replacement. [Dependency provenance](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/internal/thirdparty/README.md#local-encoder-probe-demand)
   owns the patch and removal boundary.
-- [ ] **Retire the vendored rtc-turn override.** Check an official release against
-  Refresh nonce rotation and Piik relay operation before removing the override.
+- [ ] **Retire the vendored rtc-turn override.** Wait for a release with confirmed
+  peer-IP permission lifetimes. Verify permission expiry, Refresh nonce rotation
+  and Piik relay operation before removing the override.
   [Native dependency provenance](../prototype/channel-native/README.md#rtc-dependency)
   owns its cause.
 - [ ] **Return str0m to a published release.** Verify consent, ICE restart and

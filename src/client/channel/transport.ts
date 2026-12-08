@@ -390,6 +390,7 @@ export class ChannelTransport {
       return;
     }
     this.reportRoomDataReady();
+    if (added) this.reportFileDataReady();
     if (changed) this.retryOffer();
   }
 
@@ -463,6 +464,7 @@ export class ChannelTransport {
       else if (!bulk && typeof data === "string" && new TextEncoder().encode(data).length <= writer.maxFrameBytes) this.options.data?.("control", data);
     };
     this.reportRoomDataReady();
+    this.reportFileDataReady();
   }
 
   cancelChunks(label: string): void { this.writers.get("chunk")?.cancel(label); }

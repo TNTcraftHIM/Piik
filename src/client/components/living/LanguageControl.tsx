@@ -42,7 +42,8 @@ export function LanguageControl() {
         <button type="button" lang={pinned?.tag}
           className={`lr-lang-marker${selected ? " is-selected" : ""}${openedBy === "marker" ? " is-on" : ""}`}
           aria-label={pinned?.name ?? t("mode.more")} aria-pressed={pinned ? selected : undefined}
-          aria-haspopup={opensMenu ? "menu" : undefined} aria-expanded={opensMenu ? open : undefined}
+          aria-haspopup={opensMenu || openedBy === "marker" ? "menu" : undefined}
+          aria-expanded={opensMenu || openedBy === "marker" ? open : undefined}
           popoverTarget={opensMenu ? menuId : undefined}
           onClick={event => {
             if (opensMenu) openerRef.current = event.currentTarget;

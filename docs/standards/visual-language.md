@@ -165,7 +165,9 @@ and the composer get space before decorative scenery. A compact presence strip
 and the existing room tool keep participant interactions accessible in short
 windows. Media and history own their scrolling; the composer and live voice
 controls remain reachable. When columns fit, use them instead of forcing every
-region into a short vertical stack. Moving content between surfaces preserves
+region into a short vertical stack. Beside a picture, the room list folds before
+the companion pane. Count only occupied columns when deciding what fits, while
+preserving explicit navigation and companion choices. Moving content between surfaces preserves
 the same component and session rather than creating a second UI or connection.
 
 Apply these priorities through existing layout and control owners, with no
@@ -400,7 +402,7 @@ verified in the actual platform, not imitated.
 | --- | --- |
 | Perform an action or open a tool | `Btn`; use a stable caption and `aria-expanded` for disclosures |
 | Turn a setting on or off immediately | `SwitchItem`; compact toolbar actions such as mute use a pressed `Btn` |
-| Select independent options within a task | Native checkboxes or independent pressed `Chip`s, such as held modifier keys; a selection awaiting Apply must not look like a committed setting |
+| Select independent options within a task | Native checkboxes for saved choices, or independent pressed `Chip`s for actions such as held modifier keys; a selection awaiting Apply must not look like a committed setting |
 | Choose a short, fixed mode | Shared `.lr-toggle` sliding selection; option chips/cards when individual choices need explanations, richer previews or wrapping |
 | Switch related content pages | A named tablist with one selected tab and its associated panel; use the shared sliding treatment for short labels, including capture categories, and `navigateTabs` for Arrow/Home/End navigation |
 | Pick a device or an item from a variable list | Existing named selector/menu; use source thumbnails when appearance helps identify the item |
@@ -420,6 +422,9 @@ one axis. Header utilities share compact alignment and icon scale with the
 language track. Low-frequency help stays unframed and quiet, without the outline
 or shadow of direct settings. Narrow layouts shorten captions or spacing before
 changing that hierarchy.
+Settings arrange a named option and its selector in one row, with supporting
+copy below the name. Narrow surfaces stack the selector below its label; tabs
+remain distinct from the options inside their panels.
 
 Stacked split buttons retain the target size of each action. A navigation
 row fits its contents and makes the area around its embedded actions
@@ -473,8 +478,9 @@ that every popup should acquire.
 
 A card groups an object's details and actions. Keep immediate adjustments beside
 the object. A draft editor has a title and explicit Save and Cancel actions and
-stays open when the user clicks outside. Long contents scroll inside that
-surface, its primary action stays reachable, and focus returns to the invoking
+stays open when the user clicks outside. Its close control aligns with the title,
+below any caption. Long contents scroll inside that surface while the action row
+stays reachable, and focus returns to the invoking
 object or its surviving neighbour. The actual operation owns pending feedback:
 saving and removing do not animate each other's buttons. Cancelling presentation
 does not undo a committed operation or retire an unrelated room activity.
@@ -1039,15 +1045,19 @@ App, website and documentation use the shared surface palette in
 `src/client/ui/palette.css`: a fresh pale canvas, warm white paper, blue-grey dark
 surfaces and clear text contrast. Source selection follows the same theme.
 Green is reserved for cast identity and semantic state, not the general canvas
-or hover fill. Light mode uses blue for actions, focus and selected controls;
-dark mode keeps navy surfaces with soft-white selection highlights and navy text.
+or hover fill. Both themes use a quiet ink-tinted selection fill with their own
+text colour and an accent outline; dark mode retains navy surfaces.
 Primary actions such as starting a share, joining and confirming retain their
 blue fill and white foreground in both themes, so theme selection does not erase
 their identity. The active remote-input outline uses that same fixed blue;
 suspended input uses the muted state. Use the shared foreground/background pairs
 for both themes.
-Selected choices, including sliding segments and language shortcuts, use the
+Selected choices and open controls, including sliding segments and language shortcuts, use the
 shared `--control-selected` / `--control-selected-ink` pair and accent outline.
+An open menu highlights its actual opener while preserving the selected value.
+Where the same action appears twice, the main visible entry carries the primary
+fill and its secondary entry stays quiet. Voice controls mark a muted microphone
+or paused listening with a red crossed glyph and their actual pressed state.
 Unselected hover uses `--control-hover`. Subtle surface highlights
 and shadows add depth without changing control geometry or press feedback.
 Gold upholstery, illustration and badge artwork retain their own palettes.
