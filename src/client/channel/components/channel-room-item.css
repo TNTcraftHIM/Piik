@@ -67,8 +67,8 @@
 .c3-room-activity > .c3-room-faces { margin-inline-start: 4px; gap: 0; }
 .c3-room-activity > .c3-room-faces:first-child { margin-inline-start: 0; }
 .c3-room-faces { display: flex; align-items: center; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-variant-numeric: tabular-nums; }
-.c3-room-faces > .lr-person { width: 16px; height: 16px; }
-.c3-room-faces > .lr-person + .lr-person { margin-inline-start: -5px; }
+.c3-room-faces > .lr-person { width: 22px; height: 22px; flex: none; }
+.c3-room-faces > .lr-person + .lr-person { margin-inline-start: -4px; }
 .c3-room-faces > span { margin-inline-start: 4px; }
 /* Expanded people use the same mark and name columns as the room. */
 .c3-room-people { padding-block: 4px 8px; padding-inline: var(--room-disclosure-width) var(--room-end-inset); }
@@ -107,7 +107,7 @@
 .c3-room-item[data-compact] .c3-room-faces { padding: 0; min-height: 15px; line-height: var(--rail-room-count-line); }
 .c3-room-item[data-compact] .c3-room-faces > .lr-person { width: 12px; height: 15px; }
 .c3-room-item[data-compact] .c3-room-faces > .lr-person + .lr-person { margin-inline-start: -4px; }
-/* A face in voice wears the couch's headset, drawn heavier so it survives 16 px. It shows membership only:
+/* A face in voice wears the couch's headset, drawn heavier to remain legible in the room list. It shows membership only:
    the microphone is too small to read, and listening states stay with the expanded list. */
 .c3-room-faces .lr-person-headband path { stroke-width: 4.5; }
 .c3-room-faces :is(.lr-person-earcup-left, .lr-person-earcup-right) { stroke-width: 8; }
