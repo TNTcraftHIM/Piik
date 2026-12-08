@@ -461,8 +461,6 @@ export const ko = {
   "channel.interfaceControl.interface": "인터페이스",
   "channel.interfaceControl.chooseYourView": "사용할 화면을 선택하세요",
   "channel.interfaceControl.default": "기본값",
-  "channel.interfaceControl.useView": "이 화면 사용",
-  "channel.interfaceControl.skip": "건너뛰기",
   "channel.interfaceControl.changeLater": "나중에 방 목록을 열고 ‘인터페이스’에서 바꿀 수 있어요.",
   "channel.inviteQrCode.generationFailed": "QR 코드를 만들지 못했어요. 초대 링크를 복사해 주세요.",
   "channel.inviteQrCode.saveImage": "이미지 저장",

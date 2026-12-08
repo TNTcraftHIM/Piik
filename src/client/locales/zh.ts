@@ -472,8 +472,6 @@ export const zh = {
   "channel.interfaceControl.interface": "界面",
   "channel.interfaceControl.chooseYourView": "选择适合你的界面",
   "channel.interfaceControl.default": "默认",
-  "channel.interfaceControl.useView": "使用此外观",
-  "channel.interfaceControl.skip": "跳过",
   "channel.interfaceControl.changeLater": "以后可展开房间列表，在「界面」中切换。",
   "channel.inviteQrCode.generationFailed": "无法生成二维码，请复制邀请链接。",
   "channel.inviteQrCode.saveImage": "保存图片",

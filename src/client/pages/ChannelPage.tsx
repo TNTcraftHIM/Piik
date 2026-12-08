@@ -1001,7 +1001,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                   onClick={() => { void createDefaultRoom(t("channel.previewPage.livingRoom"), "invite"); }} />}
                 <ChannelSettingsError error={quickStart.error} />
                 {offerLayout && connected && <ChannelInterfaceSuggestion value={layout}
-                  onChange={chooseInitialLayout} onDismiss={() => chooseInitialLayout(layout)} />}
+                  onChange={chooseInitialLayout} />}
               </div>}
           </section>}
         <div className={`c3-workspace${visibleScreens.length ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>

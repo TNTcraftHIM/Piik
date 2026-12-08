@@ -461,8 +461,6 @@ export const zhHant = {
   "channel.interfaceControl.interface": "介面",
   "channel.interfaceControl.chooseYourView": "選擇適合你的介面",
   "channel.interfaceControl.default": "預設",
-  "channel.interfaceControl.useView": "使用此外觀",
-  "channel.interfaceControl.skip": "跳過",
   "channel.interfaceControl.changeLater": "以後可展開房間清單，在「介面」中切換。",
   "channel.inviteQrCode.generationFailed": "無法產生 QR Code，請複製邀請連結。",
   "channel.inviteQrCode.saveImage": "儲存圖片",
