@@ -803,8 +803,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         ? t("channel.voiceDock.voiceJoined") + " · " + voiceRoomName
         : t(hasVoiceIntent ? "channel.voiceDock.voiceConnecting" : "channel.voiceDock.notJoined")}</small>}
       <div ref={voiceSlot} className="c3-room-slot" />
-      {shareActions}
       {chatInBar && chatToggle && <span className="c3-dock-chat">{chatToggle}</span>}
+      {shareActions}
     </div>
     {!bar && identity}
   </div>;
