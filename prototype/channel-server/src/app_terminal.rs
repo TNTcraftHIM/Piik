@@ -230,11 +230,11 @@ fn render(state: &Value, notice: Option<&str>, error: Option<&str>, width: usize
     let status = if error.is_some() {
         "Launcher status unavailable / 暂时无法读取启动页状态"
     } else if state["starting"].as_bool() == Some(true) {
-        "Site starting / 站点正在启动"
+        "Channel starting / 频道正在启动"
     } else if site_failed {
-        "Site unavailable / 站点暂不可用"
+        "Channel unavailable / 频道暂不可用"
     } else if state["target"].is_string() {
-        "Site ready / 站点已就绪"
+        "Channel ready / 频道已就绪"
     } else {
         "Standby / 待命"
     };
@@ -271,7 +271,7 @@ fn render(state: &Value, notice: Option<&str>, error: Option<&str>, width: usize
         "O + Enter  Open launcher / 打开启动页".into()
     });
     if state["target"].is_string() {
-        lines.push("S + Enter  Open site / 打开当前站点".into());
+        lines.push("S + Enter  Open channel / 打开当前频道".into());
     }
     lines.push("R + Enter  Refresh / 刷新状态".into());
     lines.push("D + Enter  Export App report / 导出 App 报告".into());
@@ -290,9 +290,9 @@ mod tests {
             "localSite":"http://127.0.0.1:8787",
             "ownedSites":["http://127.0.0.1:8787/","https://192.0.2.1:8787/"]});
         let view = render(&state, Some("System WebView unavailable"), None, 32);
-        assert!(view.contains("Site ready"));
+        assert!(view.contains("Channel ready"));
         assert!(view.contains("Local entry / 本机入口\n  http://127.0.0.1:8787"));
-        assert!(view.contains("Site address / 站点地址\n  https://192.0.2.1:8787/"));
+        assert!(view.contains("Channel address / 频道地址\n  https://192.0.2.1:8787/"));
         assert_eq!(view.matches("http://127.0.0.1:8787").count(), 1);
         assert!(view.contains("[aaaaaaaa]"));
         assert!(view.contains("S + Enter"));
@@ -301,7 +301,7 @@ mod tests {
         assert!(!view.contains("owner="));
         assert!(view.contains(&"─".repeat(32)));
         let starting = render(&json!({"starting":true}), None, None, 20);
-        assert!(starting.contains("Site starting"));
+        assert!(starting.contains("Channel starting"));
         assert!(!starting.contains("S + Enter"));
         let failed = render(
             &json!({"reason":"local-server","detail":"private raw error"}),
@@ -325,7 +325,7 @@ mod tests {
         let view = render(&state, None, None, 32);
         assert!(view
             .contains("Configured public address / 已配置的公开地址\n  https://fixture.invalid"));
-        assert!(!view.contains("Site address"));
+        assert!(!view.contains("Channel address"));
         assert!(!view.contains("secret"));
     }
 
