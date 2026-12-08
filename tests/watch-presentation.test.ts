@@ -334,7 +334,7 @@ describe("Webpage watch presentation", () => {
     expect(originalPage).toBeDefined();
     expect(originalPage).not.toContain("disabled");
     expect(html.match(/<button[^>]*aria-label="Owned video"/g) ?? []).toHaveLength(direct ? 1 : 0);
-    expect(html.includes('<summary>Playback method</summary>')).toBe(direct);
+    expect(/<summary\b[^>]*>(?:(?!<\/summary>).)*Playback method<\/summary>/.test(html)).toBe(direct);
     if (direct) {
       expect(html).toContain('<option value="forward" selected="">'+t("en", "watch.forward.originFallback")+'</option>');
       expect(html).toContain('<option value="direct">'+t("en", "watch.forward.direct")+'</option>');
@@ -368,7 +368,7 @@ describe("Webpage watch presentation", () => {
     expect(html).toContain(inspected ? 'aria-label="Video"' : 'aria-label="Select video Popup video"');
     if (inspected) {
       expect(html.match(/<button[^>]*aria-label="Video"/g)).toHaveLength(1);
-      expect(html).toContain('<summary>Playback method</summary>');
+      expect(html).toMatch(/<summary\b[^>]*>(?:(?!<\/summary>).)*Playback method<\/summary>/);
       expect(html).toMatch(/<button[^>]*aria-label="Local preview"(?![^>]*disabled)/);
       expect(html).not.toContain('aria-label="Start watching together"');
     }

@@ -1,7 +1,7 @@
 import { Fragment, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { Tooltip } from "./Tooltip";
 import { NumberControl } from "./NumberControl";
-import { Btn, Pill } from "./primitives";
+import { DisclosureSummary, Btn, Pill } from "./primitives";
 import type { HintKind } from "./hints";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
@@ -19,8 +19,7 @@ export function LocalConnectionDetails({ certificate }: { certificate: LocalCert
   const clipboard = useClipboardResult(`${certificate.origin}\nSHA-256 ${fingerprint}`);
   const label = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "client.launch.copyCertificate";
   return <details className="lr-client-access-options lr-client-certificate">
-    <summary className="lr-btn"><Glyph name="lock" size={17} />
-      <span>{t("client.launch.localDetails")}</span><Glyph name="chevron" size={15} /></summary>
+    <DisclosureSummary><span>{t("client.launch.localDetails")}</span></DisclosureSummary>
     <div><p>{certificate.origin}</p><p>{t("client.launch.certificateHint")}</p>
       <strong>{t("client.launch.certificate")}</strong>
       <code>{bytes.map((byte, index) => <Fragment key={index}>{byte}{index < bytes.length - 1 && <>:<wbr /></>}</Fragment>)}</code>
@@ -267,9 +266,8 @@ export function SiteStartControls({
         {t("client.launch.localHTTPS")}
       </p>}
       {port && <details className="lr-client-access-options lr-client-port-options">
-        <summary className="lr-btn"><Glyph name="sliders" size={17} />
-          <span>{t("client.launch.sitePort")}</span>
-          <span>{port.value}</span><Glyph name="chevron" size={15} /></summary>
+        <DisclosureSummary><span>{t("client.launch.sitePort")}</span>
+          <span className="c3-settings-value">{port.value}</span></DisclosureSummary>
         <NumberControl value={port.value} min={1} max={65535} step={1} unit="" showUnit={false}
           name="site-port" label={t("client.launch.sitePort")} invalidMessage={t("client.launch.sitePortInvalid")}
           disabled={false} onChange={port.onChange} className="lr-client-port">

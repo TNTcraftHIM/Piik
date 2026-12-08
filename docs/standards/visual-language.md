@@ -406,6 +406,7 @@ verified in the actual platform, not imitated.
 | Choose a short, fixed mode | Shared `.lr-toggle` sliding selection; option chips/cards when individual choices need explanations, richer previews or wrapping |
 | Switch related content pages | A named tablist with one selected tab and its associated panel; use the shared sliding treatment for short labels, including capture categories, and `navigateTabs` for Arrow/Home/End navigation |
 | Pick a device or an item from a variable list | Existing named selector/menu; use source thumbnails when appearance helps identify the item |
+| Expand related content in place | Native `details` with shared `DisclosureSummary`; a leading chevron turns with the open state, and an optional current value sits at the row end |
 | Adjust a numeric value | Range slider for quick adjustment, with a visible value; reuse `NumberControl` when exact entry or a wider accepted range is useful |
 | Return within a room tool | Shared `BackButton`: left arrow and **Back**, with the same quiet dense treatment in settings and expanded reactions |
 | Apply several settings together | A named preset tile/chip; allow no preset to be selected when the current values are custom |
@@ -422,9 +423,15 @@ one axis. Header utilities share compact alignment and icon scale with the
 language track. Low-frequency help stays unframed and quiet, without the outline
 or shadow of direct settings. Narrow layouts shorten captions or spacing before
 changing that hierarchy.
-Settings arrange a named option and its selector in one row, with supporting
-copy below the name. Narrow surfaces stack the selector below its label; tabs
-remain distinct from the options inside their panels.
+Dialog text, number and select fields share the compact 44 px height, body-role
+text, inset corners and control edge. Disclosures use the same target height
+with a label-role title; they keep native keyboard and expansion behavior.
+Settings use heading-role group titles, label-role option names and caption-role
+supporting copy. A switch sits at the row end; wide controls such as device
+selectors and sliders sit below their label. Compact selectors keep their
+content width, stacking below the label on narrow surfaces. Tabs remain
+distinct from the options inside their panels. A settings dialog with one
+draft saves its edited tabs together through one Save action.
 
 Deleting or removing a stored object and stopping a share use the shared
 outlined danger treatment. Page-level removal belongs in its own group at the

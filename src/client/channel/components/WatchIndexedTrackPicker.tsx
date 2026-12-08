@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useCopy } from "../../ui/copy";
 import type { CopyKey } from "../../locales/zh";
 import { ChannelAction } from "./ChannelAction";
-import { Btn } from "../../components/living/primitives";
+import { DisclosureSummary, Btn } from "../../components/living/primitives";
 import { Glyph } from "../../ui/icons";
 import { CaptureSourceCard } from "../../components/living/CaptureSourceCard";
 import type { WatchIndexedChoice, WatchMpdChoice } from "../watch-page-media";
@@ -129,7 +129,7 @@ function WatchTrackPicker({ choices, disabled, busy, mainPlayback, confirmLabel,
     <Btn icon="share" tone="primary" title={confirmLabel ?? "watch.forward.confirmTracks"} cap={confirmLabel ?? "watch.forward.confirmTracks"} busy={busy}
       disabled={disabled || busy || !selectedVideo || !videoOnly && !selectedAudio}
       onClick={() => { if (selectedVideo) onConfirm(selectedVideo.id, selectedAudio?.id); }} />
-    <details className="c3-settings-details"><summary>{t("watch.forward.trackOptions")}</summary>
+    <details className="c3-settings-details"><DisclosureSummary>{t("watch.forward.trackOptions")}</DisclosureSummary>
       {choices.map(choice => <p className="lr-source-option-copy" key={choice.id}><span>{choice.name}</span>
         <small>{choice.metadata}</small></p>)}
     </details>

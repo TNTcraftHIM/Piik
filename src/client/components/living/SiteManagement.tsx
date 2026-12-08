@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { BackButton, Btn, Pill, SwitchItem } from "./primitives";
+import { DisclosureSummary, BackButton, Btn, Pill, SwitchItem } from "./primitives";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
@@ -167,7 +167,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
           onChange={open => accessAction(onStartup(selected, open))} />
       </section>}
       {bookmarkForm && (selected ? <details key={`bookmark:${selected}`} className="lr-site-section lr-client-access-options lr-site-bookmark">
-        <summary className="lr-btn is-quiet"><Glyph name="star" size={17} />{t(selectedBookmark ? "client.bookmarks.edit" : "client.bookmarks.add")}<Glyph name="chevron" size={15} /></summary>
+        <DisclosureSummary>{t(selectedBookmark ? "client.bookmarks.edit" : "client.bookmarks.add")}</DisclosureSummary>
         {bookmarkForm}
       </details> : bookmarkForm)}
       {bookmarkForm && bookmarkError && <Pill icon="alert" tone="bad" comic="signal-failed" alert label={t(bookmarkError)} />}

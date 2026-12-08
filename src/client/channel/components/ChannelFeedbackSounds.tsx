@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type CSSProperties } from "react";
-import { Btn, SwitchItem } from "../../components/living/primitives";
+import { DisclosureSummary, Btn, SwitchItem } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
@@ -24,16 +24,19 @@ export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelContro
     catch (error) { setError(error instanceof Error ? error.message : ""); }
     finally { setBusy(null); }
   }
-  return <section className="c3-feedback-sounds" aria-label={label}>
-    <SwitchItem checked={enabled} label={label} onChange={enabled => channel.setFeedbackSound({ enabled })} />
+  return <section className="c3-feedback-sounds" aria-labelledby={`${id}-heading`}>
+    <h3 id={`${id}-heading`}>{label}</h3>
+    <SwitchItem checked={enabled} label={t("common.enable", { name: label })} onChange={enabled => channel.setFeedbackSound({ enabled })} />
     {enabled && <>
       <p>{t("interaction.feedbackSoundsHint")}</p>
-      <label htmlFor={id}><span>{volumeLabel}</span><output htmlFor={id}>{percent}%</output></label>
-      <input id={id} type="range" min={0} max={100} step={1} value={percent}
-        style={{ "--range-fill": `${percent}%` } as CSSProperties} aria-label={volumeLabel} aria-valuetext={`${percent}%`}
-        onChange={event => channel.setFeedbackSound({ volume: Number(event.target.value) / 100 })} />
+      <div className="c3-setting-row c3-setting-wide lr-audio-settings">
+        <label htmlFor={id}><span>{volumeLabel}</span><output htmlFor={id}>{percent}%</output></label>
+        <input id={id} type="range" min={0} max={100} step={1} value={percent}
+          style={{ "--range-fill": `${percent}%` } as CSSProperties} aria-label={volumeLabel} aria-valuetext={`${percent}%`}
+          onChange={event => channel.setFeedbackSound({ volume: Number(event.target.value) / 100 })} />
+      </div>
       <details className="c3-settings-details c3-feedback-customize">
-      <summary>{t("interaction.feedbackCustomize")}</summary>
+      <DisclosureSummary>{t("interaction.feedbackCustomize")}</DisclosureSummary>
       {(["message", "throw"] as const).map(cue => {
         const title = t(cue === "message" ? "interaction.feedbackMessageCue" : "interaction.feedbackThrowCue");
         const muted = channel.feedbackSound.muted?.[cue] ?? false;

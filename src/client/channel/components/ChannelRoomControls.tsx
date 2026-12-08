@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "../../components/living/primitives";
 import { memberName } from "../member-name";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ForwardingLimit } from "./ChannelForwardingSettings";
@@ -61,7 +62,7 @@ export function ServiceTransit({ room, enabled, disabled, onChange }: {
   if (!can(room, "manage") || !can(room, "read") || !room.available || !relay) return null;
   const kinds = requiredForwarding(room, lang, t);
   return <section className="c3-room-relay">
-    <h4>{t("room.transit.title")}</h4>
+    <h3>{t("room.transit.title")}</h3>
     <label className="c3-check"><input type="checkbox" checked={enabled ?? relay.enabled} disabled={disabled}
       onChange={event => onChange(event.target.checked)} />{t("room.transit.allow")}</label>
     <p>{kinds ? t("room.transit.required", { kinds }) : t("room.transit.note")}</p>
@@ -181,7 +182,7 @@ function RoomCreationForm({ channel, inviteOnly, closeOnly, run, onSave, onClose
       </section>}
       <p><RoomHostingNote channel={channel} /></p>
       <details className="c3-settings-details">
-        <summary><span>{t("room.relay.default")}</span><span className="c3-settings-value">{draft.relayCapacity ?? t("channel.forwarding.auto")}</span></summary>
+        <DisclosureSummary><span>{t("room.relay.default")}</span><span className="c3-settings-value">{draft.relayCapacity ?? t("channel.forwarding.auto")}</span></DisclosureSummary>
         <RoomForwardingDefault value={draft.relayCapacity} disabled={disabled} onChange={relayCapacity => change({ relayCapacity })} />
       </details>
     </RoomForm>
@@ -256,7 +257,7 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
               if (result.cached) onClose(); else setCompleted("uncached");
             }
           })} />}
-        {(canRestore || restoreStarted) && <details className="c3-settings-details c3-room-restore"><summary>{t("room.backup.restore")}</summary>
+        {(canRestore || restoreStarted) && <details className="c3-settings-details c3-room-restore"><DisclosureSummary>{t("room.backup.restore")}</DisclosureSummary>
           {inviteOnly && <p>{t("room.backup.inviteOnlyNote")}</p>}
           <BackupControls fileOwner={owner} onClose={formResult.close} available={canRestore} disabled={!canRestore || !connected || busy} busy={backupBusy} replacing={false}
             onRecovery={setCompleted} onRestore={file => { setRestoreStarted(true); return formResult.submit(file.name, () => channel.restoreRoomBackup(file),
@@ -450,7 +451,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
             {room.available && <p><RoomHostingNote channel={channel} room={room} /></p>}
           </RoomForm>}
           {can(room, "manage") && room.access === "private" && members.length > 0 && <details className="c3-room-members">
-            <summary>{t("room.settings.members")}</summary>
+            <DisclosureSummary>{t("room.settings.members")}</DisclosureSummary>
             {members.map(userId => <RoomMemberAccess key={userId}
               channel={channel} room={room} userId={userId} disabled={!available || working} />)}
             {membersError && <p role="status">{t("room.settings.profilesFailed")}</p>}

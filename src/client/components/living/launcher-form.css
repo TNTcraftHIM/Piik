@@ -5,7 +5,6 @@
 .lr-site-start-fields .lr-client-mode { min-height: clamp(76px, 15vh, 108px); padding: 12px; gap: 8px; }
 /* One grid in the dialog: every group uses the column's width and starts on its edge. */
 .lr-site-start-fields :is(.lr-client-public-entry, .lr-client-room-settings) { width: 100%; }
-.lr-site-start-fields .lr-client-access-options > summary { margin-inline: 0 auto; }
 @media (max-width: 600px) {
   .lr-site-start-fields { padding-inline: 16px; gap: 12px; }
   .lr-site-start-actions { padding: 12px 16px 16px; }

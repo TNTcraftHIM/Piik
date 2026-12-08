@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "../../components/living/primitives";
 import { useId, useLayoutEffect, useRef } from "react";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { useCopy } from "../../ui/copy";
@@ -49,7 +50,7 @@ export function ChannelExternalInput({ input, busy, onStop, onClose }: {
       <ConnectionField label="Server" value={input.endpoint} />
       <ConnectionField label="Bearer Token" value={input.token} />
       <details className="c3-settings-details">
-        <summary>{t("screen.obsFormat")}</summary>
+        <DisclosureSummary>{t("screen.obsFormat")}</DisclosureSummary>
         <p>{t("screen.obsFormatHelp")}</p>
       </details>
       <p>{t("screen.obsLifecycle")}</p>

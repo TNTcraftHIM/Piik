@@ -290,6 +290,12 @@ export function Pill({
   );
 }
 
+export function DisclosureSummary({ children, className, ...props }: ComponentProps<"summary">) {
+  return <summary {...props} className={className ? `lr-disclosure-summary ${className}` : "lr-disclosure-summary"}>
+    <Glyph name="chevron" size={16} />{children}
+  </summary>;
+}
+
 export function SwitchItem({
   checked,
   disabled,

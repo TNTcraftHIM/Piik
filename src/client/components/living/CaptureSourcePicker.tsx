@@ -11,7 +11,7 @@ import { Glyph, type GlyphName } from "../../ui/icons";
 import { navigateTabs } from "../../ui/tab-navigation";
 import { Tooltip } from "./Tooltip";
 import { HintComic } from "./hints";
-import { Btn, Pill, SwitchItem } from "./primitives";
+import { DisclosureSummary, Btn, Pill, SwitchItem } from "./primitives";
 import { AudioDeviceSelect } from "./AudioDeviceSelect";
 import { CameraSources, useCameraSources } from "./CameraSources";
 import { CaptureSourceCard } from "./CaptureSourceCard";
@@ -314,11 +314,9 @@ export function CaptureSourcePicker({
                 <details className="lr-source-exclusion" onToggle={event => {
                   if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: "nearest" });
                 }}>
-                  <summary>
-                    <Glyph name="speakerOff" size={18} />
-                    <span>{t("host.sourcePicker.excludeAudio")}{excludeAudio ? `: ${excludeAudio.title}` : ""}</span>
-                    <Glyph name="chevron" size={14} />
-                  </summary>
+                  <DisclosureSummary>{t("host.sourcePicker.excludeAudio")}
+                    {excludeAudio && <span className="c3-settings-value">{excludeAudio.title}</span>}
+                  </DisclosureSummary>
                   <AudioExclusionSelect sources={canExcludeAudio ? applications : []} value={excludeAudio}
                     showLabel={false} disabled={selectionDisabled} onChange={setExcludeAudio} />
                 </details>

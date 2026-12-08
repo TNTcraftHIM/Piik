@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, 
 import { z } from "zod";
 import { SiteManagement, type SiteManagementProps } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
-import { Btn } from "../components/living/primitives";
+import { Btn, DisclosureSummary } from "../components/living/primitives";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
@@ -188,7 +188,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         <strong id={originId} className="lr-site-bookmark-target" dir="ltr">{certificatePrompt.details.origin}</strong>
         <p id={promptId}>{t("client.bookmarks.certificateHint")}</p>
         <details>
-          <summary>{t("client.bookmarks.certificateFingerprint")}</summary>
+          <DisclosureSummary>{t("client.bookmarks.certificateFingerprint")}</DisclosureSummary>
           <code className="lr-site-bookmark-target" dir="ltr">{certificatePrompt.details.fingerprint}</code>
         </details>
         <div className="lr-site-bookmark-form-actions lr-site-bookmark-certificate-actions"><div>

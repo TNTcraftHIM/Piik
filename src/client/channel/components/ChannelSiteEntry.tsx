@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useCopy } from "../../ui/copy";
 import { useLongWait } from "../../ui/long-wait";
+import { DisclosureSummary } from "../../components/living/primitives";
 import { Glyph } from "../../ui/icons";
 import { DiagnosticsButton } from "../../components/living/Header";
 import type { ChannelController } from "../types";
@@ -26,7 +27,7 @@ export function SiteConnectionHelp({ checkSite }: { checkSite: boolean }) {
       if (!request.signal.aborted) setResponded(result);
     });
   }}>
-    <summary className="lr-btn is-compact is-quiet"><Glyph name="book" size={18} />{t("channel.siteEntry.connectionHelp")}</summary>
+    <DisclosureSummary>{t("channel.siteEntry.connectionHelp")}</DisclosureSummary>
     {checkSite ? <p role="status">{t(responded === null ? "channel.siteEntry.checkingSite" :
       responded ? "channel.siteEntry.siteResponded" : "channel.siteEntry.siteUnconfirmed")}</p>
       : <p>{t("channel.siteEntry.connectionAdvice")}</p>}

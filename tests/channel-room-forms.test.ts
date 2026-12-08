@@ -1,6 +1,8 @@
 import { act, createElement, type KeyboardEvent, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
+import { ChannelSiteSettings } from "../src/client/channel/components/ChannelSiteSettings";
+import * as identityImages from "../src/client/channel/identity-image";
 import { BackupControls } from "../src/client/channel/components/BackupControls";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog } from "../src/client/channel/components/ChannelRoomControls";
 import { ChannelUnlistedRoomEntry } from "../src/client/channel/components/ChannelRoomEntry";
@@ -49,9 +51,9 @@ test("room creation keeps its optional forwarding default and validates the crea
     onClose() {}, onCreated() {},
   });
   const markup = renderToStaticMarkup(dialog());
-  expect(markup).toMatch(/<details[^>]*><summary>[^]*?<\/summary>(?:(?!<\/details>).)*name="relay-capacity"/);
+  expect(markup).toMatch(/<details[^>]*><summary\b[^>]*>[^]*?<\/summary>(?:(?!<\/details>).)*name="relay-capacity"/);
   const forwarding = markup.match(/<details\b[^>]*>.*?<\/details>/g)?.find(section => section.includes('name="relay-capacity"'));
-  expect(forwarding?.match(/<summary>(.*?)<\/summary>/)?.[1]).toContain(say("channel.forwarding.auto"));
+  expect(forwarding?.match(/<summary\b[^>]*>(.*?)<\/summary>/)?.[1]).toContain(say("channel.forwarding.auto"));
   expect(markup).not.toContain('name="audioBitrate"');
   try {
     await act(() => root.render(dialog()));
@@ -320,5 +322,39 @@ test.each(["person", "site"])("the room creation draft and unsubmitted archives 
     expect(hasInput("Late inspection")).toBe(false);
     expect(container.textContent).not.toContain("still-inspecting.zip");
     expect(restoreRoomBackup).not.toHaveBeenCalled();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test("site settings saves both tabs from the backup tab and closes", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const updateDomain = vi.fn(), setRoomCreationPolicy = vi.fn();
+  let finishImage!: (image: string) => void;
+  vi.spyOn(identityImages, "prepareIdentityImage").mockReturnValue(new Promise(resolve => { finishImage = resolve; }));
+  const channel = { connection: "connected", pending: new Set(), updateDomain, setRoomCreationPolicy,
+    state: { channel: { name: "Garden", icon: "couch", can: ["manage_site"], roomCreationPolicy: "ordinary" } } } as unknown as ChannelController;
+  const buttons = () => Array.from(container.getElementsByTagName("button"));
+  const tab = (label: string) => buttons().find(node => node.getAttribute("aria-label") === label);
+  try {
+    await act(() => root.render(createElement(ChannelSiteSettings, { channel })));
+    await act(() => dispatch("click", buttons()[0]));
+    const imageInput = Array.from(container.getElementsByTagName("input")).find(node => node.getAttribute("accept") === "image/*")!;
+    await act(() => dispatch("change", Object.assign(imageInput, { type: "file", files: [new File(["image"], "site.png", { type: "image/png" })] })));
+    const name = Array.from(container.getElementsByTagName("input")).find(node => node.hasAttribute("required"))!;
+    await act(() => dispatch("change", Object.assign(name, { type: "text", value: "Terrace" })));
+    await act(() => dispatch("click", tab(say("channel.siteSettings.rooms"))));
+    Object.assign(document, { querySelectorAll: () => [] });
+    const policy = Array.from(container.getElementsByTagName("input")).find(node => node.parentNode?.textContent === say("channel.siteSettings.creation.invite_only"))!;
+    await act(() => dispatch("click", Object.assign(policy, { type: "radio", checked: true })));
+    await act(() => finishImage("data:image/png;base64,aWNvbg=="));
+    await act(() => dispatch("click", tab(say("channel.siteSettings.backup"))));
+    const save = buttons().find(node => node.textContent === say("channel.siteSettings.save"));
+    expect(save).toBeDefined();
+    for (let parent = save?.parentNode; parent && "hasAttribute" in parent; parent = parent.parentNode) {
+      expect((parent as typeof save)?.hasAttribute("hidden")).toBe(false);
+    }
+    await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+    expect(updateDomain).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "Terrace", icon: "data:image/png;base64,aWNvbg==" }));
+    expect(setRoomCreationPolicy).toHaveBeenCalledExactlyOnceWith("invite_only");
+    expect(tab(say("channel.siteSettings.rooms"))).toBeUndefined();
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });

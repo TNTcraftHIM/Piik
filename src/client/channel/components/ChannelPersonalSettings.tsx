@@ -84,8 +84,11 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
         <div role="tabpanel" id={`${id}-audio`} aria-labelledby={`${id}-audio-tab`} hidden={section !== "audio"}>
           {visited.has("audio") && <div className="c3-audio-settings">
             <section className="lr-audio-settings">
+              <h3>{t("stats.group.playback")}</h3>
               <PlaybackDeviceSelect />
-              <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
+              <div className="c3-setting-row c3-setting-wide lr-audio-settings">
+                <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
+              </div>
             </section>
             <div ref={microphone} className="c3-audio-settings c3-personal-voice">
               <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} />
