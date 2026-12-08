@@ -37,3 +37,22 @@ visual check. No full unit-suite rerun is needed for these corrections.
 I will align the visual-language owner when the batch is integrated. Describe
 responsive priority there; keep the exact 640 px design parameter with its
 implementation and measurement rather than making it a permanent product rule.
+
+## Byte readiness after a source replacement
+
+Actual Windows source replacement reproduced a passive receiver waiting forever
+after its room grant returned. The peer connection and both new data channels
+were open, but no first read reached the provider. Replaying the existing open
+notification once resumed that same read. The transport had reported unavailable
+on grant withdrawal, then reported only room-control readiness when already-open
+channels gained the new grant.
+
+Two calls reuse the existing file-readiness notification after an added grant
+or installation of an already-open channel. The existing test now connects a
+real WASM ByteDelivery and checks its waiting read emits the expected pull;
+it fails before the correction. No channel lifetime or retry policy changes.
+
+The updated Web passed the actual passive-side replacement with the frozen
+Native executable, without intervention. Both videos used peer bytes; the old
+provider and the final Stop retired their reads and plans. Please review this
+correction. The frozen beta.119 packages themselves are unchanged.

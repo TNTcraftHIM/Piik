@@ -40,6 +40,15 @@ Delivery readiness and published 2.x verification have separate records.
   without rejoining. Explicit Stop closed both window groups and left a
   dismissible ended card. A separate new share required a new Watch action.
   This control forwarded no media bytes; it does not establish grant retirement.
+- **Relayed webpage source replacement.** The updated Browser transport and the
+  frozen Windows Native executable passed source replacement through two actual
+  App windows. The source fixture rejected direct reads, so both videos used
+  peer byte delivery. On the passive receiver, the same connected pair lost
+  and regained its room grant during replacement. The next video received
+  bytes and presented decoded frames without another Watch action, refresh or
+  manually replayed event. Replacement retired the first provider and its reads;
+  explicit Stop retired the second provider, activity, subscriptions and byte
+  plan. Both App processes exited normally.
 - **Version pairing.** Same-source SDK and Linux Server artifacts built as 3.0
   and 3.1 passed both pairing directions through real admission, chat
   and orderly leave. The standalone Server rejected a different major without

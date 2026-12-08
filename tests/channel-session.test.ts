@@ -12266,7 +12266,15 @@ test("physical data channels can precede room leases without admitting retired w
   mediaOnly.setRooms([]);
   expect(RoomPeerConnection.instances.at(-1)!.channels).toHaveLength(0);
   mediaOnly.close(); dataState.mockClear();
-  const transport = new ChannelTransport({ ...options, polite: true });
+  const [viewer, provider, activityId, resourceId] = Array.from({ length: 4 }, () => crypto.randomUUID());
+  const key = { roomId: "room", activityId, resourceId };
+  const source: WatchByteSource = { sessionId: provider, resourceId, format: "file" };
+  const plan = { roomId: key.roomId, activityId, source, upstream: provider, downstream: [], receiving: true };
+  const rust = await import("../prototype/channel-browser/pkg/piik_channel_browser.js");
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust, initializeRuntime: async () => {} } as never);
+  const transport: ChannelTransport = new ChannelTransport({ ...options, polite: true,
+    dataState: ready => { dataState(ready); delivery.lane(provider, ready); } });
+  const delivery = new ByteDelivery({ send: (_, kind, frame) => transport.sendData(kind, frame), drop() {} }, noFileOwner());
   const pc = RoomPeerConnection.instances.at(-1)!;
   const incoming = pc.ondatachannel!;
   const arrive = () => {
@@ -12275,6 +12283,7 @@ test("physical data channels can precede room leases without admitting retired w
     return channels;
   };
   try {
+    delivery.update(viewer, [plan], [{ peerId: provider, rooms: [] }]);
     pc.connected(); transport.setRooms([]);
     expect(dataState).toHaveBeenLastCalledWith(false);
     const [control, bulk] = arrive();
@@ -12287,8 +12296,14 @@ test("physical data channels can precede room leases without admitting retired w
     await expect(transport.sendData("control", "before admission")).rejects.toThrow("peer_data_unavailable");
     expect(data).toHaveBeenCalledExactlyOnceWith("control", "early control");
     expect(roomData).not.toHaveBeenCalled();
+    const read = await delivery.read({ kind: "watch", ...key }, 0, 65536, vi.fn());
+    delivery.update(viewer, [plan], [{ peerId: provider, rooms: ["room"] }]);
     transport.setRooms(["room"]);
     expect(transport.isRoomDataReady()).toBe(true);
+    await vi.waitFor(() => expect(control.send).toHaveBeenCalledOnce());
+    expect(controlBody(rust, control.send.mock.calls[0][0])).toMatchObject({ type: "pull", key, offset: 0, length: 65536 });
+    delivery.cancel(read);
+    await vi.waitFor(() => expect(control.send).toHaveBeenCalledTimes(2));
     control.onmessage?.({ data: "current room" });
     await transport.sendData("control", "current room");
     expect(data).toHaveBeenLastCalledWith("control", "current room");
@@ -12334,7 +12349,7 @@ test("physical data channels can precede room leases without admitting retired w
     transport.close();
     expect([afterFailure.readyState, afterFailureBulk.readyState]).toEqual(["closed", "closed"]);
     expect(pendingAfterFailure.map(channel => channel.readyState)).toEqual(["closed", "closed"]);
-  } finally { transport.close(); }
+  } finally { transport.close(); delivery.reset(); }
 });
 
 test("base proof waits for open data and connected transport; removing leases preserves media", async () => {

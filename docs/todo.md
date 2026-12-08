@@ -109,8 +109,7 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Webpage source selection and watching continuity.** Complete
   matching-package GUI checks for popup selection, consecutive source
   replacements and a viewer choosing another video within the same webpage.
-  Verify retirement of active media-byte grants through the actual Native
-  windows. Keep member-site field acceptance separate.
+  Keep member-site field acceptance separate.
   On the reporting website, verify that choosing another video reuses the
   current App page and that changing its media source, confirming or cancelling
   private preview preserves the expected viewing state.
