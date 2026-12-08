@@ -1,6 +1,6 @@
 import { debugError, debugEvent } from "../lib/debug";
 import { MAX_WATCH_RATE } from "../../shared/core-limits";
-import { watchPlaybackSchema, type WatchPlayback, type WatchMode } from "./protocol";
+import { watchPlaybackSchema, type WatchByteSource, type WatchPlayback, type WatchMode } from "./protocol";
 import { watchSeekPosition, type WatchListening, type WatchMedia, type WatchMediaPatch, type WatchMediaState } from "./watch-media";
 
 const mediaFailure = (error?: unknown): string => error instanceof Error && error.message ? error.message : "watch_media_failed";
@@ -27,6 +27,8 @@ export class WatchPlayer {
   /** The route this player took over from when that one failed. */
   fallbackFrom: WatchMode | null = null;
   stopRequested = false;
+  /** The owner's forwarding choice survives a temporary loss of the room grant. */
+  forwarding: { desired?: WatchByteSource } = {};
   blockedReason: "autoplay" | "local-seek" | null = null;
   get blocked(): boolean { return this.blockedReason !== null; }
   private displacedWithoutRange = false;

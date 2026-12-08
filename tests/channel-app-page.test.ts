@@ -491,7 +491,7 @@ test("page media listings retain supported choices alongside future formats", as
     const future = { format: "future" };
     const list = (choices: unknown[], byteSource: unknown = null) => {
       const reading = page.mediaSources();
-      socket.reply({ choices, indexedCandidates: [], mpdCandidates: [], byteSource });
+      socket.reply({ choices, indexedCandidates: [], mpdCandidates: [], reader: null, byteSource });
       return reading;
     };
     expect((await list([file, future, hls])).choices).toEqual([file, hls]);
@@ -508,7 +508,7 @@ test("MPD replies keep selectable tracks alongside future kinds and validate kno
   try {
     const page = await openPage(app, socket), candidate = { id: crypto.randomUUID(), order: 0, name: "Manifest", hostname: "media.test" };
     const listing = page.mediaSources();
-    socket.reply({ choices: [], indexedCandidates: [], mpdCandidates: [candidate], byteSource: null });
+    socket.reply({ choices: [], indexedCandidates: [], mpdCandidates: [candidate], reader: null, byteSource: null });
     expect((await listing).mpdCandidates).toEqual([candidate]);
     const missing = page.mediaSources(); socket.reply({ choices: [], indexedCandidates: [], byteSource: null });
     await expect(missing).rejects.toThrow();
@@ -602,7 +602,7 @@ test.each(["caller", "unsubscribe"])("%s cancellation stops source enumeration w
     await vi.waitFor(() => expect(failure).toMatchObject({ name: "AbortError" }), { timeout: 200 });
     expect(app.connected).toBe(true);
     expect(socket.sent.some(command => command.type === "page_close" || command.type === "page_media_stop")).toBe(false);
-    socket.receive({ id: old.id, result: { choices: [], indexedCandidates: [], mpdCandidates: [], byteSource: null } });
+    socket.receive({ id: old.id, result: { choices: [], indexedCandidates: [], mpdCandidates: [], reader: null, byteSource: null } });
     expect(publish).not.toHaveBeenCalled();
     socket.receive({ id: readRequest.id, result: state });
     await expect(reading).resolves.toEqual(state);
@@ -611,7 +611,7 @@ test.each(["caller", "unsubscribe"])("%s cancellation stops source enumeration w
     socket.reply(null); await seek;
     fresh = observeWatchSources(page, new AbortController().signal, publish);
     expect(socket.sent.at(-1)).toMatchObject({ type: "page_media_sources", pageId: page.id });
-    socket.reply({ choices: [], indexedCandidates: [], mpdCandidates: [], byteSource: null });
+    socket.reply({ choices: [], indexedCandidates: [], mpdCandidates: [], reader: null, byteSource: null });
     await fresh.ready;
     expect(publish).toHaveBeenCalledOnce();
     expect(media.page).toBe(page);
@@ -723,7 +723,7 @@ test.each(['file', 'hls'] as const)('%s byte source registration retains the pag
     const choiceId = crypto.randomUUID();
     const choices = page.mediaSources();
     expect(socket.sent.at(-1)).toMatchObject({ type: 'page_media_sources', pageId });
-    socket.reply({ choices: [{ id: choiceId, displayURL: 'https://media.test/movie.m3u8', order: 0, name: 'Movie', format }], indexedCandidates: [], mpdCandidates: [], byteSource: null });
+    socket.reply({ choices: [{ id: choiceId, displayURL: 'https://media.test/movie.m3u8', order: 0, name: 'Movie', format }], indexedCandidates: [], mpdCandidates: [], reader: null, byteSource: null });
     expect((await choices).choices[0]?.format).toBe(format);
     const preparing = page.prepareMedia(choiceId, new AbortController().signal);
     expect(socket.sent.at(-1)).toMatchObject({ type: 'page_media_prepare', pageId, choiceId });
@@ -745,14 +745,14 @@ test("App 13 keeps indexed resource candidates separate from direct media choice
     const candidate = { id: crypto.randomUUID(), order: 1, name: "Observed track", hostname: "media.test", mimeType: "video/mp4", totalSize: 1000000 };
     const direct = { id: crypto.randomUUID(), displayURL: "https://media.test/movie.m3u8", order: 0, name: "Movie", format: "hls" };
     const sources = page.mediaSources();
-    socket.reply({ choices: [direct], indexedCandidates: [candidate], mpdCandidates: [], byteSource: null });
-    await expect(sources).resolves.toEqual({ choices: [direct], indexedCandidates: [candidate], mpdCandidates: [], byteSource: null });
+    socket.reply({ choices: [direct], indexedCandidates: [candidate], mpdCandidates: [], reader: null, byteSource: null });
+    await expect(sources).resolves.toEqual({ choices: [direct], indexedCandidates: [candidate], mpdCandidates: [], reader: null, byteSource: null });
     const missingHost = page.mediaSources();
     const { hostname: _hostname, ...oldCandidate } = candidate;
-    socket.reply({ choices: [], indexedCandidates: [oldCandidate], mpdCandidates: [], byteSource: null });
+    socket.reply({ choices: [], indexedCandidates: [oldCandidate], mpdCandidates: [], reader: null, byteSource: null });
     await expect(missingHost).rejects.toThrow();
     const privateHost = page.mediaSources();
-    socket.reply({ choices: [], indexedCandidates: [{ ...candidate, hostname: "media.test?private=grant" }], mpdCandidates: [], byteSource: null });
+    socket.reply({ choices: [], indexedCandidates: [{ ...candidate, hostname: "media.test?private=grant" }], mpdCandidates: [], reader: null, byteSource: null });
     await expect(privateHost).rejects.toThrow();
     const obsolete = page.mediaSources();
     socket.reply({ choices: [direct], byteSource: null });
@@ -760,8 +760,8 @@ test("App 13 keeps indexed resource candidates separate from direct media choice
     const extended = page.mediaSources();
     const byteSource = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" };
     socket.reply({ choices: [{ ...direct, label: "video" }], indexedCandidates: [{ ...candidate, url: "https://media.test/private-track" }],
-      mpdCandidates: [], byteSource: { ...byteSource, label: "audio" }, discoveredAt: 1 });
-    await expect(extended).resolves.toEqual({ choices: [direct], indexedCandidates: [candidate], mpdCandidates: [], byteSource });
+      mpdCandidates: [], reader: byteSource, byteSource: { ...byteSource, label: "audio" }, discoveredAt: 1 });
+    await expect(extended).resolves.toEqual({ choices: [direct], indexedCandidates: [candidate], mpdCandidates: [], reader: { resourceId: byteSource.resourceId, format: byteSource.format }, byteSource });
   } finally { app.close(); }
 });
 

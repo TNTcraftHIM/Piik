@@ -2087,8 +2087,9 @@ async fn connection(
                             };
                         let mut result = pages.request(operation).await;
                         if let (Some(page), Ok(value)) = (source_page, &mut result) {
-                            value["byteSource"] =
-                                serde_json::to_value(pages.scoped_source(page.0, page.1))?;
+                            let sources = pages.media_sources(page.0, page.1);
+                            value["reader"] = serde_json::to_value(sources.reader)?;
+                            value["byteSource"] = serde_json::to_value(sources.byte_source)?;
                         }
                         // Selection facts (including the current top-level URL) precede confirmation.
                         for _ in 0..event_queue.len() {
@@ -3007,6 +3008,23 @@ mod lifecycle_tests {
         .await
         .unwrap();
         assert!(!*stop.borrow());
+        let failed_hello = exchange(&mut delayed_hello, json!({
+            "id":"failed-hello","type":"hello","channelId":key.1,
+            "userId":key.2,"credential":"owned","name":"Test"
+        }));
+        let fail_dial = async {
+            timeout(IO_TIMEOUT, async {
+                while ready.receiver_count() != 2 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            ready.send_replace(Some(Err("hosting_unavailable".into())));
+        };
+        let (reply, ()) = tokio::join!(failed_hello, fail_dial);
+        assert_eq!(reply, json!({"id":"failed-hello","error":"hosting_unavailable"}));
+        assert!(!*stop.borrow());
         ready.send_replace(Some(Ok(())));
         assert_eq!(exchange(&mut delayed_hello, json!({
             "id":"late-hello","type":"hello","channelId":key.1,
@@ -3356,6 +3374,8 @@ mod lifecycle_tests {
                 page_calls.send(reply).unwrap();
             } else if let page::Command::Request { operation: page::Operation::PageMediaStop { candidate_id: Some(_), .. }, reply, .. } = command {
                 let _ = reply.send(Err("page_player_closed".into()));
+            } else if let page::Command::Request { operation: page::Operation::PageMediaSources { .. }, reply, .. } = command {
+                let _ = reply.send(Ok(json!({"sources":[]})));
             } else if let page::Command::Media { reply, .. } = command {
                 let _ = reply.send(Ok((page::MediaContext {
                     url: media_url.clone(),
@@ -3466,6 +3486,11 @@ mod lifecycle_tests {
             .to_string();
         let (registered_root, reader) = registrations.recv().await.unwrap();
         assert_eq!(registered_root.to_string(), root);
+        let sources = json!({"id":"sources","type":"page_media_sources","pageId":page});
+        send!(sources);
+        assert_eq!(receive!(), json!({"id":"sources","result":{
+            "sources":[], "reader":{"resourceId":root,"format":"file"}, "byteSource":prepared["result"]
+        }}));
         assert_eq!(
             reader.read(registered_root, 0, Some(1)).await.unwrap().bytes,
             vec![0]
@@ -3522,6 +3547,8 @@ mod lifecycle_tests {
         assert!(receive!()["error"].is_null());
         send!(json!({"id":"stop","type":"page_media_stop","pageId":page}));
         assert!(receive!()["error"].is_null());
+        send!(sources);
+        assert_eq!(receive!(), json!({"id":"sources","result":{"sources":[],"reader":null,"byteSource":null}}));
         send!(read(Uuid::new_v4(), 0, 1));
         assert_eq!(receive!()["error"], "watch_source_retired");
         assert_eq!(

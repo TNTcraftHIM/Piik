@@ -150,7 +150,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     connection
         .prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), true, host.clone())?
         .await?;
-    let root_a = connection.scoped_source(page, None).unwrap().resource_id;
+    let root_a = connection.media_sources(page, None).byte_source.unwrap().resource_id;
     assert_ne!(root_a, source_a);
     let before = connection
         .read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 65536)?
@@ -179,7 +179,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     assert!(
         matches!(connection.prepare_mpd_media(page, None, source_b, video_b, Some(audio_b), false, host.clone()), Err(e) if e.to_string() == "watch_source_busy")
     );
-    assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, root_a);
+    assert_eq!(connection.media_sources(page, None).byte_source.unwrap().resource_id, root_a);
     // Both players live inside the same document.
     let candidate = connection
         .inspect_mpd(page, Some(candidate_page), choice_b, Uuid::new_v4())?
@@ -201,8 +201,8 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
         .await
         .unwrap_err();
     assert_eq!(failed.to_string(), "hosting_unavailable");
-    assert!(connection.scoped_source(page, Some(candidate_page)).is_none());
-    assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, root_a);
+    assert!(connection.media_sources(page, Some(candidate_page)).byte_source.is_none());
+    assert_eq!(connection.media_sources(page, None).byte_source.unwrap().resource_id, root_a);
     let after_failure = connection
         .read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 65536)?
         .await?;
@@ -223,7 +223,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
             host.clone(),
         )?
         .await?;
-    let root_b = connection.scoped_source(page, Some(candidate_page)).unwrap().resource_id;
+    let root_b = connection.media_sources(page, Some(candidate_page)).byte_source.unwrap().resource_id;
     assert_ne!(root_b, failed_root);
     connection.retire_media(page, failed_root);
     let bytes = connection.read_resource(page, root_b, root_b, Uuid::new_v4(), 0, 65536)?.await?;
@@ -231,9 +231,9 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     assert_eq!(manifest.matches("<BaseURL>").count(), 1);
     assert!(connection.resource_reads.lock().unwrap().is_empty());
     connection.cancel_candidate(page, candidate_page);
-    assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, root_a);
+    assert_eq!(connection.media_sources(page, None).byte_source.unwrap().resource_id, root_a);
     connection.stop_media(page);
-    assert!(connection.scoped_source(page, None).is_none());
+    assert!(connection.media_sources(page, None).byte_source.is_none());
     assert!(
         matches!(connection.read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 16), Err(e) if e.to_string() == "watch_source_retired")
     );

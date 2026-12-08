@@ -35,11 +35,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   invitation, actual picture and voice, continued use and attachment access.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
-- [ ] **Mechanism-level necessity audit.** Compare each mechanism with the
-  simplest form that serves its product role. Review encoding, watch and file
-  delivery, room backup/import/replacement and session lifetimes. Validate a
-  replacement before reshaping its owner; remove superseded state and work in
-  the same change.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
   behavior beyond the implemented nearer-parent and sustained-limitation
   comparisons. Validate worker-owned Native encoder limitation attribution
@@ -82,10 +77,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   the constrained run did not establish the sender's grant at promotion.
   Keep that experiment separate until its effect on the compatible picture is
   established. [Android evidence](./verification-status.md#windows-and-android)
-  Compare one-flow Browser codec changes with ordinary keyframe recovery on
-  a constrained uplink. The first constrained comparison presented AV1 and
-  retained audio, but incumbent retirement preceded the matched recovery
-  observation; establish actual overlap before attributing its cadence dip.
+  Measure the compatible picture's quality during Browser codec changes on
+  constrained uplinks, separating concurrent transmission from the player's
+  handoff. Presentation of previously buffered frames does not establish the
+  cost of the concurrently transmitted frames.
   Browser H265 and AV1 trials have real local codec and
   presentation evidence. Their trial ceiling is not proof of spare capacity;
   measure its effect on the compatible picture, including unknown and low

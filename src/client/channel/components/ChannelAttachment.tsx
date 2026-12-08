@@ -141,9 +141,8 @@ export function ChannelAttachment({ roomId, messageSeq, file, client, inlineImag
   const isImage = canPreviewImage(file.mediaType);
   const imageDescription = !originalShown && inlineImage ? t("channel.attachment.thumbnail") : undefined;
   const originalStatus = unavailable ? t("channel.attachment.sourceUnavailable") : undefined;
-  const currentPreviewError = availability === true && previewError === "file_source_unavailable" ? null : previewError;
-  const previewMessage = channelErrorPresentation(currentPreviewError, t, preview ? "channel.attachment.originalUnavailable" : "channel.attachment.previewFailed").message;
-  const downloadError = availability === true && download.error === "file_source_unavailable" ? null : download.error;
+  const previewMessage = channelErrorPresentation(previewError, t, preview ? "channel.attachment.originalUnavailable" : "channel.attachment.previewFailed").message;
+  const downloadError = download.error;
   const downloadMessage = channelErrorPresentation(downloadError, t, "channel.attachment.downloadFailed").message;
   const progressLabel = progress ? t(progress.state === "waiting-source" ? "channel.attachment.waitingSource"
     : progress.state === "waiting" ? "channel.attachment.waitingData" : progress.state === "connecting" ? "channel.attachment.connecting" : progress.state === "finishing"

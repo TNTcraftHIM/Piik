@@ -2,6 +2,7 @@ use super::*;
 use anyhow::{ensure, Context as _};
 use piik_core::{wire::Request, Authority};
 use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request as UpgradeRequest};
 
 async fn local_endpoint(commands: &mpsc::Sender<HostCommand>) -> Result<Option<Uuid>> {
     request(commands.reserve().await, HostCommand::LocalEndpoint).await
@@ -68,6 +69,21 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
         },
     ));
     let observed = async {
+        let (stream, _) = listener.accept().await?;
+        ensure!(status.borrow().is_none());
+        let refused = tokio_tungstenite::accept_hdr_async(stream, |_: &UpgradeRequest, _| {
+            let mut response = ErrorResponse::new(None);
+            *response.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::SERVICE_UNAVAILABLE;
+            Err(response)
+        })
+        .await;
+        ensure!(refused.is_err());
+        status
+            .wait_for(|value| matches!(value, Some(Err(code)) if code == "hosting_unavailable"))
+            .await?;
+        ensure!(local_endpoint(&commands).await?.is_none());
+
+        // The same Host stays alive and dials again after the refused upgrade.
         let connection = Uuid::new_v4();
         let (stream, _) = listener.accept().await?;
         let mut first = tokio_tungstenite::accept_async(stream).await?;

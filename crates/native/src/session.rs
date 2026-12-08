@@ -1270,6 +1270,8 @@ impl Session {
                     leave(&mut socket).await;
                     return result.map(|_| ()).and(released);
                 }
+            } else if let Some(hosting) = &self.hosting {
+                hosting.ready.send_replace(Some(Err("hosting_unavailable".into())));
             }
             if self.wait_unadmitted(time::sleep(Duration::from_secs(1)), stop).await?.is_none() {
                 return Ok(());

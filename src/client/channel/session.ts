@@ -894,8 +894,7 @@ export class ChannelSession {
         }
       }
     }
-    for (const stage of this.stages.values()) stage.reconcileWatches(this.roomSnapshot, previous, restoring,
-      id => { void this.stopWatchResource(id, "provider-session-ended").catch(() => {}); });
+    for (const stage of this.stages.values()) stage.reconcileWatches(this.roomSnapshot, previous, restoring);
     const visible = this.projectActivity(state);
     const sameChannel = !previous || previous.channel.id === state.channel.id;
     if (!sameChannel) this.clearReadings();
@@ -3281,45 +3280,90 @@ export class ChannelSession {
     if (!player?.owner || !(media?.page instanceof AppPage) || media.retainedByteSource) throw new Error("watch_page_unavailable");
     return observeWatchSources(media.page, anySignal([signal, player.signal]), sources => onChange?.(sources)).ready;
   }, false);
+  private watchProviderOnline(sessionId: string): boolean {
+    return this.roomSnapshot?.sessions.some(endpoint =>
+      endpoint.id === sessionId && endpoint.online && endpoint.userId === this.view.self?.id) === true;
+  }
+
+  private sameWatchResource<T extends Pick<WatchByteSource, "resourceId" | "format">>(selected: WatchByteSource, actual: T | null): actual is T {
+    return selected.resourceId === actual?.resourceId && selected.format === actual.format;
+  }
+
   private async reconcileWatchBytes(id: string, player: WatchPlayer): Promise<void> {
-    const declaredSource = () => this.view.state?.watchActivities.find(activity => activity.id === id)?.byteSource;
-    const declared = declaredSource(), page = player.media.page, socket = this.socket;
-    if (!declared || !(page instanceof AppPage)) return;
+    const { media } = player;
+    const page = media.page, socket = this.socket;
+    if (!(page instanceof AppPage)) return;
+    const activity = () => this.roomSnapshot?.watchActivities.find(value => value.id === id && value.sessionId === this.view.sessionId);
     const key = `watch-source:${id}`;
-    const current = () => this.socket === socket && this.watchPlayer(id) === player && sameWatchByteSource(declared, declaredSource());
-    let actual: WatchByteSource | null;
-    while (true) {
-      actual = page.selectedCandidateId ? (await page.mediaSources()).byteSource : null;
-      if (!current() || sameWatchByteSource(declared, actual)) return;
-      if (!this.pendingActions.has(key)) break;
-      await this.waitForState(() => !current() || !this.pendingActions.has(key));
+    const current = () => this.socket === socket && this.watchPlayer(id) === player && !player.signal.aborted &&
+      !!activity();
+    while (current()) {
+      while (current() && this.pendingActions.has(key))
+        await this.waitForState(() => !current() || !this.pendingActions.has(key), player.signal);
       if (!current()) return;
+      const declared = activity()?.byteSource;
+      const desired = player.forwarding.desired;
+      const selected = desired ?? media.retainedByteSource;
+      if (!selected && !declared) return;
+      const sources = media instanceof PageSuppliedMedia || page.selectedCandidateId
+        ? await page.mediaSources(undefined, player.signal) : null;
+      const actual = sources?.byteSource ?? null;
+      const grant = activity()?.byteSource;
+      if (!current() || player.forwarding.desired !== desired ||
+        (declared ? !sameWatchByteSource(declared, grant) : grant)) return;
+      if (this.pendingActions.has(key)) continue;
+      const matching = selected && this.sameWatchResource(selected, actual) ? actual : null;
+      const provider = matching && this.watchProviderOnline(matching.sessionId) ? matching : null;
+      if (provider && media instanceof PageSuppliedMedia) media.updateProvider(provider);
+      const retired = desired && !(media instanceof PageSuppliedMedia) && !this.sameWatchResource(desired, sources?.reader ?? null);
+      if (retired) delete player.forwarding.desired;
+      const next = desired && !retired ? provider : null;
+      if (!retired && (next ? sameWatchByteSource(next, declared) : !declared)) return;
+      await this.action(key, async () => {
+        try {
+          if (declared || next) await this.request({ type: "set_watch_byte_source", roomId: player.roomId, id, byteSource: next },
+            undefined, player.roomId, { signal: player.signal });
+        } finally {
+          if (retired && actual && this.watchPlayer(id) === player) await page.stopMedia();
+        }
+      }, false);
+      return;
     }
-    await this.action(key, async () => {
-      await this.request({ type: "set_watch_byte_source", roomId: player.roomId, id, byteSource: null },
-        undefined, player.roomId, { signal: player.signal });
-      if (actual && this.watchPlayer(id) === player && !player.media.retainedByteSource) await page.stopMedia();
-    }, false);
   }
   setWatchByteSource = (id: string, selection: AppPageMediaSelection | null, signal = new AbortController().signal): Promise<void> => this.action(`watch-source:${id}`, async () => {
     const player = this.watchPlayer(id), media = player?.media;
-    if (player?.owner && media?.retainedByteSource) {
-      signal.throwIfAborted();
-      if (selection !== null && selection !== media.retainedByteSource.resourceId) throw new Error("watch_page_unavailable");
-      // Remote forwarding can stop without revoking the Host's still-used local reader.
-      await this.request({ type: "set_watch_byte_source", roomId: player.roomId, id, byteSource: selection === null ? null : media.retainedByteSource }, undefined, player.roomId);
-      return;
-    }
     if (!player?.owner || !(media?.page instanceof AppPage)) throw new Error("watch_page_unavailable");
     const page = media.page;
     if (selection === null) {
-      try { await this.request({ type: "set_watch_byte_source", roomId: player.roomId, id, byteSource: null }, undefined, player.roomId); }
-      finally {
-        if (this.watchPlayer(id) === player) await page.stopMedia();
+      delete player.forwarding.desired;
+      try {
+        if (!this.stages.get(player.roomId)?.watchReadmission(player) ||
+          this.roomSnapshot?.watchActivities.some(activity => activity.id === id && activity.sessionId === this.view.sessionId))
+          await this.request({ type: "set_watch_byte_source", roomId: player.roomId, id, byteSource: null }, undefined, player.roomId);
+      } finally {
+        // Remote forwarding can stop while the main player still uses the local reader.
+        if (!(media instanceof PageSuppliedMedia) && this.watchPlayer(id) === player) await page.stopMedia();
       }
       return;
     }
-    if (this.view.state?.watchActivities.find(activity => activity.id === id)?.byteSource) throw new Error("watch_source_already_active");
+    if (media instanceof PageSuppliedMedia) {
+      signal.throwIfAborted();
+      if (selection !== media.retainedByteSource.resourceId) throw new Error("watch_page_unavailable");
+      const actual = (await page.mediaSources(undefined, anySignal([signal, player.signal]))).byteSource;
+      if (this.watchPlayer(id) !== player) throw new DOMException("Cancelled", "AbortError");
+      signal.throwIfAborted();
+      if (!this.sameWatchResource(media.retainedByteSource, actual) || !this.watchProviderOnline(actual.sessionId))
+        throw new Error("watch_provider_unavailable");
+      await this.request({ type: "set_watch_byte_source", roomId: player.roomId, id, byteSource: actual }, undefined, player.roomId);
+      const current = this.watchPlayer(id);
+      if (current?.forwarding === player.forwarding && current.media instanceof PageSuppliedMedia) {
+        current.media.updateProvider(actual);
+        current.forwarding.desired = actual;
+      }
+      return;
+    }
+    if (player.forwarding.desired || this.view.state?.watchActivities.find(activity => activity.id === id)?.byteSource)
+      throw new Error("watch_source_already_active");
     let submitted = false;
     try {
       const byteSource = await page.prepareMedia(selection, signal);
@@ -3327,6 +3371,7 @@ export class ChannelSession {
       if (this.watchPlayer(id) !== player) throw new DOMException("Cancelled", "AbortError");
       submitted = true;
       await this.request({ type: "set_watch_byte_source", roomId: player.roomId, id, byteSource }, undefined, player.roomId);
+      if (this.watchPlayer(id) === player) player.forwarding.desired = byteSource;
     } catch (error) {
       if (error instanceof BrowserUpdateRequired || this.watchPlayer(id) !== player) throw error;
       await page.stopMedia().catch(() => {});
@@ -3468,6 +3513,7 @@ export class ChannelSession {
       }
       stage.confirmHostWatch(candidate);
       committed = true;
+      player.forwarding.desired = byteSource;
       if (media instanceof PageSuppliedMedia) void media.page.hide().catch(() => {});
       this.activateWatchOwner(id, player);
       this.patch({});
@@ -3735,7 +3781,7 @@ export class ChannelSession {
     await Promise.all(work);
   }
 
-  private async stopWatchResource(id: string, reason: "stop-requested" | "provider-session-ended" | "media-closed" | "screen-replacement"): Promise<void> {
+  private async stopWatchResource(id: string, reason: "stop-requested" | "media-closed" | "screen-replacement"): Promise<void> {
     const player = this.watchPlayer(id);
     if (!player?.owner) {
       if (player || reason !== "stop-requested" || this.view.connection !== "connected") return;
@@ -3795,30 +3841,6 @@ export class ChannelSession {
       await player.editPlayback(patch);
     });
   };
-  private async readmitWatchBytes(previous: WatchActivity, player: WatchPlayer, signal: AbortSignal): Promise<WatchByteSource | undefined> {
-    const page = player.media.page;
-    const declared = previous.byteSource;
-    if (!declared || !(page instanceof AppPage)) return;
-    for (;;) {
-      const actual = (await page.mediaSources(undefined, signal)).byteSource;
-      signal.throwIfAborted();
-      if (actual?.resourceId === declared.resourceId && actual.format === declared.format
-        && this.roomSnapshot?.sessions.some(endpoint => endpoint.id === actual.sessionId && endpoint.online && endpoint.userId === this.view.self?.id)) {
-        if (player.media instanceof PageSuppliedMedia) player.media.updateProvider(actual);
-        return actual;
-      }
-      await new Promise<void>((resolve, reject) => {
-        const finish = () => {
-          release(); unsubscribe(); signal.removeEventListener("abort", finish);
-          if (signal.aborted) reject(signal.reason); else resolve();
-        };
-        const release = page.listenMediaSources(finish);
-        const unsubscribe = this.subscribe(finish);
-        if (signal.aborted) finish(); else signal.addEventListener("abort", finish, { once: true });
-      });
-    }
-  }
-
   private pendingOwnedWatches(): NonNullable<ChannelView["pendingOwnedWatches"]> {
     const sessionId = this.view.sessionId;
     if (!sessionId) return [];
@@ -3840,13 +3862,11 @@ export class ChannelSession {
       const source = previous.source;
       const roomId = player.roomId;
       void this.admitRetainedSource(roomId, signal, async current => {
-        const byteSource = await this.readmitWatchBytes(previous, player, signal);
         const playback = await player.sample();
         signal.throwIfAborted();
         if (!current()) return;
         const start = performance.now();
-        await this.request({ type: "start_watch", roomId, id, source, previousId: previous.id,
-          playback, ...(byteSource ? { byteSource } : {}) }, event => {
+        await this.request({ type: "start_watch", roomId, id, source, previousId: previous.id, playback }, event => {
           if (event.type === "watch_ready" && !signal.aborted) player.calibrate(event.serverTime, start);
         }, roomId, { signal, begin: () => { pending.submitted = current; } });
       }).then(() => {
@@ -3880,12 +3900,19 @@ export class ChannelSession {
           void this.reconcileWatchBytes(id, player).catch(() => {});
       };
       const release = page.listenMediaSources(reconcile);
-      let previous: WatchByteSource | undefined;
+      let previous = this.roomSnapshot;
       const publicationChanged = () => {
-        const declared = this.view.state?.watchActivities.find(activity => activity.id === id)?.byteSource;
-        if (previous === declared || (previous && sameWatchByteSource(previous, declared))) return;
-        previous = declared;
-        if (declared) reconcile();
+        const state = this.roomSnapshot, before = previous;
+        if (state === before) return;
+        previous = state;
+        const activity = state?.watchActivities.find(value => value.id === id);
+        if (!activity) return;
+        const prior = before?.watchActivities.find(value => value.id === id);
+        const declared = prior?.byteSource;
+        const providers = (snapshot: typeof state) => snapshot?.sessions.filter(endpoint => endpoint.online && endpoint.userId === this.view.self?.id) ?? [];
+        const old = providers(before), next = providers(state);
+        if (!prior || (declared ? !sameWatchByteSource(declared, activity.byteSource) : activity.byteSource) ||
+          old.length !== next.length || next.some(endpoint => !old.some(prior => prior.id === endpoint.id))) reconcile();
       };
       const unsubscribe = this.subscribe(publicationChanged);
       releaseRegistration = () => {
@@ -3895,7 +3922,7 @@ export class ChannelSession {
         }
         release(); unsubscribe();
       };
-      publicationChanged();
+      reconcile();
     }
     player.activate(async playback => {
       if (this.watchPlayer(id) === player && this.view.connection === "connected")
@@ -3925,6 +3952,7 @@ export class ChannelSession {
         player.signal.throwIfAborted();
         if (this.watchPlayer(id) !== player) throw new DOMException("Cancelled", "AbortError");
         next.mode = player.mode;
+        next.forwarding = player.forwarding;
         this.stage(next.roomId).useWatch(id, next);
         this.activateWatchOwner(id, next);
       } catch (error) {

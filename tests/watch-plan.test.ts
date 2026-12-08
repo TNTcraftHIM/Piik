@@ -88,7 +88,7 @@ test.each([true, false])("the App's source order survives mixed DASH and HLS lis
     currentChoiceId: dashFirst ? id(3) : id(2),
     choices: [{ id: id(2), order: dashFirst ? 1 : 0, name: "Playlist", displayURL: "https://media.test/master.m3u8", format: "hls" }],
     mpdCandidates: [{ id: id(3), order: dashFirst ? 0 : 1, name: "Manifest", hostname: "media.test" }],
-    indexedCandidates: [], byteSource: null,
+    indexedCandidates: [], reader: null, byteSource: null,
   }), () => {}, () => {});
   const { currentChoiceId, choices, mpdCandidates } = await page.mediaSources();
   const offers = watchOffers({ choices, mpd: mpdCandidates.map(candidate => ({ candidate })), currentChoiceId });

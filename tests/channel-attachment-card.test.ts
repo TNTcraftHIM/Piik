@@ -1,10 +1,12 @@
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChannelAttachment } from "../src/client/channel/components/ChannelAttachment";
-import type { ChannelAttachments } from "../src/client/channel/attachments";
+import { ChannelAttachments } from "../src/client/channel/attachments";
+import * as download from "../src/client/lib/download";
 import { setCopy, t } from "../src/client/ui/copy";
 import { SurfaceDocument } from "../src/client/ui/panel-window";
+import { mountReactDOM } from "./fixtures/react-dom";
 
 beforeEach(() => setCopy({ lang: "zh" }));
 
@@ -67,6 +69,49 @@ describe("attachment original availability", () => {
     expect(markup).toContain(t("zh", "channel.attachment.transferInterrupted"));
     expect(markup).toContain(t("zh", "channel.attachment.sourceUnavailable"));
     expect(markup).not.toContain(t("zh", "common.retry"));
+  });
+
+  it("shows a failed read even while the source is available, and clears it on retry", async () => {
+    const { root, container, dispatch } = mountReactDOM();
+    const client = new ChannelAttachments(vi.fn(), {
+      setFiles: vi.fn(), startDownload: vi.fn(), cancelDownload: vi.fn(), written: vi.fn(),
+    });
+    vi.spyOn(client, "originalAvailability").mockReturnValue(true);
+    const failure = new Error("file_source_unavailable");
+    vi.spyOn(client, "content")
+      .mockRejectedValueOnce(failure)
+      .mockImplementationOnce((_key, _file, signal) => new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }))
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce(new File(["test"], "room.png", { type: "image/png" }));
+    const send = vi.spyOn(download, "downloadBlob").mockImplementation((_blob, _name, options) => options?.outcome?.("dispatched"));
+    const click = async (label: string) => {
+      const button = Array.from(container.getElementsByTagName("button"))
+        .find(node => node.getAttribute("aria-label")?.startsWith(label));
+      expect(button).toBeDefined();
+      expect(button?.hasAttribute("disabled")).toBe(false);
+      await act(async () => { dispatch("click", button); });
+    };
+    const message = t("zh", "channel.attachment.sourceUnavailable");
+    try {
+      await act(() => root.render(createElement(ChannelAttachment, {
+        client, roomId: "room", messageSeq: 10,
+        file: { id: "image", name: "room.png", mediaType: "image/png", size: 4, sha256: "0".repeat(64) },
+      })));
+      await click(t("zh", "channel.attachment.viewImage"));
+      expect(container.textContent).toContain(message);
+      await click(t("zh", "channel.attachment.viewImage"));
+      expect(container.textContent).not.toContain(message);
+      await click(t("zh", "channel.attachment.cancelImageLoading"));
+
+      await click(t("zh", "channel.attachment.downloadOriginal"));
+      expect(container.textContent).toContain(message);
+      await click(t("zh", "common.retry"));
+      expect(send).toHaveBeenCalledOnce();
+      expect(container.textContent).toContain(t("zh", "channel.attachment.downloadSent"));
+      expect(container.textContent).not.toContain(message);
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
   });
 
   it("keeps a failed native save visible when the sender leaves", () => {
