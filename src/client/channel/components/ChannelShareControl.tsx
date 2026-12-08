@@ -656,7 +656,7 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
               disabled={disabled || busy} onSelect={() => forward(choice.id)} />;
           })}
         </div></>}
-        <WatchIndexedTrackPicker choices={sources.indexed} onRetry={sources.retryIndexed} disabled={disabled} busy={busy}
+        <WatchIndexedTrackPicker choices={sources.indexed} primary={!sources.mpd.some(choice => choice.catalog)} onRetry={sources.retryIndexed} disabled={disabled} busy={busy}
           onConfirm={(videoId, audioId) => {
             const video = sources.indexed.find(value => value.candidate.id === videoId)?.inspection;
             const audio = audioId ? sources.indexed.find(value => value.candidate.id === audioId)?.inspection : undefined;

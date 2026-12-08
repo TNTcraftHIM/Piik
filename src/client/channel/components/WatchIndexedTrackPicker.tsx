@@ -20,9 +20,9 @@ export function resolveWatchTrack<T extends { id: string }>(choices: readonly T[
 }
 
 /** Only a unique usable track is a default; metadata never guesses a pairing. */
-export function WatchIndexedTrackPicker({ choices, disabled, busy, mainPlayback, confirmLabel, onConfirm, onRetry }: {
+export function WatchIndexedTrackPicker({ choices, disabled, busy, mainPlayback, primary, confirmLabel, onConfirm, onRetry }: {
   onRetry?: () => Promise<void>;
-  choices: readonly WatchIndexedChoice[]; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; confirmLabel?: CopyKey;
+  choices: readonly WatchIndexedChoice[]; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; primary?: boolean; confirmLabel?: CopyKey;
   onConfirm(videoId: string, audioId?: string): void;
 }) {
   const { t } = useCopy();
@@ -35,7 +35,7 @@ export function WatchIndexedTrackPicker({ choices, disabled, busy, mainPlayback,
         value?.language && value.language !== "und" ? value.language : undefined,
         value?.channels ? t("watch.forward.channels", { count: String(value.channels) }) : undefined,
         value?.codec, value ? formatMediaTime(value.duration) : undefined].filter(Boolean).join(" · ") };
-  })} disabled={disabled} busy={busy} mainPlayback={mainPlayback} confirmLabel={confirmLabel} onConfirm={onConfirm} onRetry={onRetry} />;
+  })} disabled={disabled} busy={busy} mainPlayback={mainPlayback} primary={primary} confirmLabel={confirmLabel} onConfirm={onConfirm} onRetry={onRetry} />;
 }
 
 export function WatchMpdSourcePicker({ choices, onInspect, onConfirm, ...props }: {
@@ -80,9 +80,9 @@ function WatchMpdTrackPicker({ choice, onConfirm, ...props }: {
   </section>;
 }
 
-function WatchTrackPicker({ choices, disabled, busy, mainPlayback, confirmLabel, onConfirm, onRetry }: {
+function WatchTrackPicker({ choices, disabled, busy, mainPlayback, primary = !mainPlayback, confirmLabel, onConfirm, onRetry }: {
   onRetry?: () => Promise<void>;
-  choices: readonly TrackChoice[]; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; confirmLabel?: CopyKey;
+  choices: readonly TrackChoice[]; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; primary?: boolean; confirmLabel?: CopyKey;
   onConfirm(videoId: string, audioId?: string): void;
 }) {
   const { t } = useCopy();
@@ -126,7 +126,7 @@ function WatchTrackPicker({ choices, disabled, busy, mainPlayback, confirmLabel,
           void onRetry().finally(() => setRetrying(active => active === onRetry ? null : active));
         }} />}
     </div>}
-    <Btn icon="share" tone="primary" title={confirmLabel ?? "watch.forward.confirmTracks"} cap={confirmLabel ?? "watch.forward.confirmTracks"} busy={busy}
+    <Btn icon="share" tone={primary ? "primary" : undefined} title={confirmLabel ?? "watch.forward.confirmTracks"} cap={confirmLabel ?? "watch.forward.confirmTracks"} busy={busy}
       disabled={disabled || busy || !selectedVideo || !videoOnly && !selectedAudio}
       onClick={() => { if (selectedVideo) onConfirm(selectedVideo.id, selectedAudio?.id); }} />
     <details className="c3-settings-details"><DisclosureSummary>{t("watch.forward.trackOptions")}</DisclosureSummary>
