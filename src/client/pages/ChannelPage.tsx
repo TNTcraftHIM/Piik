@@ -718,6 +718,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const id = key.slice(startPrefix.length);
     return shareTargets.some(target => target.id === id) ? [] : [{ id, title: error.label }];
   });
+  // Minimal's empty television carries the room's start action.
+  const stageOffersStart = minimal && !!room && can(room, "read") && room.available && !hasPictures;
   const shareControl = (target: SourceTarget | undefined, compact: boolean, failed?: { title?: string }) => {
     const displayTitle = target && target.kind !== "add" ? titles.get(shareTitleKey(target.kind, target.id)) : undefined;
     const title = target && (displayTitle?.text ?? failed?.title ?? (channel.externalInput(roomId, target) ? "OBS" : t("screen.preparingShare")));
@@ -726,7 +728,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const canStop = target && (ownScreen || ownWatch);
     return <ChannelShareControl key={target ? sourceActionKey(roomId, target) : roomId} channel={channel} roomId={roomId}
       target={target} title={title} displayTitle={displayTitle} row={!!target} failed={!!failed}
-      variant="split" compact={compact} disabled={!connected || !room?.available}
+      variant="split" compact={compact} startOfferedElsewhere={stageOffersStart} disabled={!connected || !room?.available}
       stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
         busy: busy("stop", target.id) } : undefined}
       openRequested={!target && pickerRoom === roomId} pickerSource={stageShareButton} onPickerRequestHandled={() => { stageShareButton.current = null; setPickerRoom(null); }}
@@ -996,7 +998,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
               </div>}
           </section>}
         <div className={`c3-workspace${visibleScreens.length ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>
-          {minimal && room && can(room, "read") && room.available && !hasPictures && <div className="c3-living-tv">
+          {stageOffersStart && <div className="c3-living-tv">
             <StageTv hasEntry label={t("channel.previewPage.shareAScreen")}><div className="c3-quick-start">
               <p>{t("channel.previewPage.quickStartHint")}</p>
               <Btn icon="cast" tone="primary" title="channel.previewPage.startSharing" cap="channel.previewPage.startSharing"
