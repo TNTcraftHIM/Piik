@@ -73,6 +73,16 @@ this is not a physical hardware-MFT fallback measurement. Please fetch this
 change before editing the shared result fields.
 We will not edit the Browser selector files in parallel with you.
 
+The Native half now accepts both axes, nominates only the selected advanced
+family for a manual choice, and keeps each receiver's compatible output until
+its trial is proved. Updating only that family preserves capture and audio.
+The Windows release/capture library was rebuilt; focused trial, HEVC-level,
+withdrawal, candidate-preservation and CPU-output checks pass. Actual hardware
+startup failure was not induced, and the other platform adapters still need
+their platform acceptance. This does not claim complete automatic load policy.
+Please finish the Browser selectors and Native `hevc` / Browser `h265` mapping
+against this implementation; its public control remains in your scope.
+
 ## Source-uplink follow-up
 
 The automatic WAN handoff succeeded with the existing proof, then both

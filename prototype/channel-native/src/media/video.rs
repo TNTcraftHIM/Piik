@@ -440,7 +440,7 @@ fn accepts_presented_format(actual: &RtpCodec, receiver: &RtpCodec, remote: &Rtp
 }
 
 // The receiver proved this actual representation on this output. The feed identifies its current worker.
-enum Av1Trial {
+enum PictureTrial {
     Pending(Option<(Video, RtpCodec)>),
     Presented(Video, RtpCodec),
 }
@@ -467,7 +467,7 @@ impl CpuReturn {
 struct State {
     #[cfg(all(windows, feature = "capture"))]
     cpu_return: Option<CpuReturn>,
-    trial: Option<Av1Trial>,
+    trial: Option<PictureTrial>,
     rejected_format: Option<((crate::capture::VideoCodec, std::num::NonZeroU32), RtpCodec)>,
     current: Option<Video>,
     temporal: Temporal,
@@ -544,7 +544,7 @@ impl Input {
     }
     pub(crate) fn promote_trial(&self) -> bool {
         let mut state = self.state.lock().unwrap();
-        let Some(Av1Trial::Pending(Some((feed, receiver)))) = &state.trial else {
+        let Some(PictureTrial::Pending(Some((feed, receiver)))) = &state.trial else {
             return false;
         };
         if !state.active
@@ -554,16 +554,16 @@ impl Input {
         {
             return false;
         }
-        state.trial = Some(Av1Trial::Presented(feed.clone(), receiver.clone()));
+        state.trial = Some(PictureTrial::Presented(feed.clone(), receiver.clone()));
         true
     }
     pub(crate) fn mark_trial(&self) {
-        self.state.lock().unwrap().trial = Some(Av1Trial::Pending(None));
+        self.state.lock().unwrap().trial = Some(PictureTrial::Pending(None));
     }
     #[cfg(feature = "capture")]
     pub(crate) fn presented_feed(&self) -> Option<Video> {
         match &self.state.lock().unwrap().trial {
-            Some(Av1Trial::Presented(feed, _)) => Some(feed.clone()),
+            Some(PictureTrial::Presented(feed, _)) => Some(feed.clone()),
             _ => None,
         }
     }
@@ -578,7 +578,7 @@ impl Input {
         const CPU_RETURN_MS: u64 = 40_000;
         let mut state = self.state.lock().unwrap();
         let reading = match (&state.trial, &state.current) {
-            (Some(Av1Trial::Presented(proved, _)), Some(current))
+            (Some(PictureTrial::Presented(proved, _)), Some(current))
                 if state.active && !state.closed && proved.same(current)
                     && (state.pending.is_none() || state.returning()) =>
                 current.limitation().map(|reading| (current.clone(), reading)),
@@ -603,11 +603,20 @@ impl Input {
         floor.request_keyframe();
     }
 
-    pub(crate) fn wants_av1(&self) -> bool {
+    pub(crate) fn wants_picture(&self) -> bool {
         self.state.lock().unwrap().trial.is_some()
     }
+    pub(super) fn accepts_picture_family(&self, codec: &RtpCodec) -> bool {
+        match &self.state.lock().unwrap().trial {
+            Some(PictureTrial::Pending(None)) => codec.is_picture_family(),
+            Some(PictureTrial::Pending(Some((feed, _))) | PictureTrial::Presented(feed, _)) =>
+                feed.codec().is_some_and(|actual| actual.mime_type.eq_ignore_ascii_case(&codec.mime_type)),
+            None => false,
+        }
+    }
+
     pub(super) fn is_optional_trial(&self) -> bool {
-        matches!(self.state.lock().unwrap().trial, Some(Av1Trial::Pending(_)))
+        matches!(self.state.lock().unwrap().trial, Some(PictureTrial::Pending(_)))
     }
     pub(crate) fn permits_write(&self, feed: &Video) -> Option<bool> {
         let state = self.state.lock().unwrap();
@@ -615,8 +624,8 @@ impl Input {
             return None;
         }
         Some(match &state.trial {
-            Some(Av1Trial::Pending(None)) => true,
-            Some(Av1Trial::Pending(Some((v, _))) | Av1Trial::Presented(v, _)) => v.same(feed),
+            Some(PictureTrial::Pending(None)) => true,
+            Some(PictureTrial::Pending(Some((v, _))) | PictureTrial::Presented(v, _)) => v.same(feed),
             _ => false,
         })
     }
@@ -631,11 +640,11 @@ impl Input {
             return false;
         }
         match &state.trial {
-            Some(Av1Trial::Pending(first)) => {
+            Some(PictureTrial::Pending(first)) => {
                 first.as_ref().is_none_or(|(old, _)| old.same(feed))
                     && super::picture_compatible(actual, remote)
             }
-            Some(Av1Trial::Presented(proved, receiver)) => {
+            Some(PictureTrial::Presented(proved, receiver)) => {
                 proved.same(feed) && accepts_presented_format(actual, receiver, remote)
             }
             None => false,
@@ -647,14 +656,14 @@ impl Input {
         if !state.current.as_ref().is_some_and(|v| v.same(feed)) {
             return;
         }
-        if let Some(Av1Trial::Pending(first)) = &mut state.trial {
+        if let Some(PictureTrial::Pending(first)) = &mut state.trial {
             first.get_or_insert_with(|| (feed.clone(), receiver));
         }
     }
     /// Return a promoted consumer to ordinary negotiation before the old encoder is retired.
     pub(crate) fn resume_ordinary(&self, replaced: Option<&Video>) -> bool {
         let mut state = self.state.lock().unwrap();
-        if !matches!(&state.trial,Some(Av1Trial::Presented(feed,_)) if replaced.is_none_or(|v|v.same(feed)))
+        if !matches!(&state.trial,Some(PictureTrial::Presented(feed,_)) if replaced.is_none_or(|v|v.same(feed)))
         {
             return false;
         }
@@ -815,7 +824,7 @@ impl Input {
         );
         // Only the encoder pool can replace a proved worker within this capture configuration.
         // A fresh worker publishes its actual format before delivering its first independent AU.
-        if matches!(&state.trial, Some(Av1Trial::Presented(prior, _)) if !prior.same(video)
+        if matches!(&state.trial, Some(PictureTrial::Presented(prior, _)) if !prior.same(video)
             && (constraints.is_none() || video.codec().is_some_and(|codec| Some(codec) != prior.codec()))) {
             state.clear_presentation();
             drop(state);
@@ -976,7 +985,7 @@ impl Input {
             #[cfg(all(windows, feature = "capture"))]
             if state.returning() {
                 let run = state.cpu_return.as_ref().unwrap();
-                if !matches!(&state.trial, Some(Av1Trial::Presented(feed, _)) if feed.same(&run.av1))
+                if !matches!(&state.trial, Some(PictureTrial::Presented(feed, _)) if feed.same(&run.av1))
                     || !run.av1.limitation().is_some_and(|now| run.continues(now)) {
                     state.cancel_cpu_return();
                     return;
@@ -989,7 +998,7 @@ impl Input {
             }
             let candidate = state.pending.as_ref().unwrap();
             if let Some((formats, request)) = &candidate.formats {
-                if let Some(Av1Trial::Presented(proved, receiver)) = &state.trial {
+                if let Some(PictureTrial::Presented(proved, receiver)) = &state.trial {
                     if !proved.same(video) && !video.codec().is_some_and(|actual| {
                         Some(actual) == proved.codec()
                             && formats.iter().any(|p| accepts_presented_format(actual, receiver, &p.rtp_codec))
@@ -1087,7 +1096,7 @@ impl Input {
                 state.trial = None;
                 state.cpu_return = None;
             }
-            if let Some(Av1Trial::Presented(proved, _)) = &mut state.trial {
+            if let Some(PictureTrial::Presented(proved, _)) = &mut state.trial {
                 *proved = video.clone();
             }
             state.current = Some(video.clone());
@@ -1177,7 +1186,7 @@ impl Input {
         let required = pending && state.pending.as_ref().unwrap().required;
         // A promoted reader may be waiting for a replacement worker to deliver
         // its first usable IDR. Its ordinary negotiated formats still belong to this output.
-        if matches!(&state.trial, Some(Av1Trial::Presented(proved, _))
+        if matches!(&state.trial, Some(PictureTrial::Presented(proved, _))
             if proved.same(video) || pending && (required || state.current.is_none()))
         {
             state.clear_presentation();
@@ -1313,14 +1322,14 @@ mod tests {
         record.lock().unwrap().encoder = 2;
         floor.write(temporal_frame(epoch, 2, None, true, true, 8));
         assert!(!floor.needed());
-        assert!(input.wants_av1());
+        assert!(input.wants_picture());
         input.observe_cpu_return(&floor, || true);
         record.lock().unwrap().durations.cpu += 40_000;
         input.observe_cpu_return(&floor, || true);
         floor.write(temporal_frame(epoch, 2, None, false, false, 8));
-        assert!(input.wants_av1());
+        assert!(input.wants_picture());
         floor.write(temporal_frame(epoch, 3, None, true, true, 8));
-        assert!(!input.wants_av1());
+        assert!(!input.wants_picture());
         assert!(input.recv_with_source().await.unwrap().0.same(&floor));
         assert!(sibling.recv_with_source().await.unwrap().0.same(&av1));
         Ok(())
@@ -1394,7 +1403,7 @@ mod tests {
         input.select_format(&fresh, true, None, Some((&formats, request)))?;
         fresh.set_codec(format(9))?;
         fresh.write(temporal_frame(epoch, 4, None, true, true, 10));
-        assert!(!input.wants_av1());
+        assert!(!input.wants_picture());
         assert!(!input.is_closed());
         assert_eq!(input.permits_write(&fresh), None);
         Ok(())
@@ -1417,7 +1426,7 @@ mod tests {
         assert!(input.select(&next, true).is_err());
         assert_eq!(input.permits_write(&first), None);
         assert_eq!(input.permits_write(&next), None);
-        assert!(!input.wants_av1());
+        assert!(!input.wants_picture());
         input.select(&floor, true)?;
         floor.write(temporal_frame(epoch, 2, None, true, true, 10));
         assert!(input.recv_with_source().await.unwrap().0.same(&floor));

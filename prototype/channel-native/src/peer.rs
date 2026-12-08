@@ -913,11 +913,11 @@ impl Pair {
                 continue;
             };
             #[cfg(feature = "capture")]
-            let previous = (output.trial_attempt.is_some() || output.wants_av1()).then(|| output.av1_receive_points());
+            let previous = (output.trial_attempt.is_some() || output.wants_picture()).then(|| output.picture_receive_points());
             let available = output.confirm(codec, capture_source(output.source).as_ref());
             #[cfg(feature = "capture")]
             if let Some(old)=previous {
-                let current=output.av1_receive_points();
+                let current=output.picture_receive_points();
                 if old!=current {
                     output.trial_attempt=None;
                     output.restore_removed_format();
@@ -3140,7 +3140,7 @@ impl Driver {
                     if !picture_received || !has_floor || !has_trial_codec {
                         let trial = p.picture.take().unwrap();
                         log::info!(target: "piik.rtc",
-                            "AV1 picture answer retired pair={id} exchange={exchange} flow={} stream={} output={} picture_received={picture_received} has_floor={has_floor} has_trial_codec={has_trial_codec}",
+                            "Picture answer retired pair={id} exchange={exchange} flow={} stream={} output={} picture_received={picture_received} has_floor={has_floor} has_trial_codec={has_trial_codec}",
                             trial.flow, trial.output.stream, trial.output.id);
                         trial.output.close(&p.pc).await;
                     }
@@ -4186,6 +4186,14 @@ impl Driver {
             }
         }
         let replaced = self.sources.insert(source.id, source.clone()).is_some();
+        #[cfg(feature = "capture")]
+        if replaced && matches!(source.origin, SourceOrigin::Capture(_)) {
+            for pair in self.pairs.values_mut() {
+                for output in pair.outputs.values_mut().filter(|o| o.source == source.id) {
+                    output.refresh_picture_candidates(&source);
+                }
+            }
+        }
         self.refresh_outputs().await;
         match media {
             InitialMedia::AttachedVideo => {

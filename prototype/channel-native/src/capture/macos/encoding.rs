@@ -30,7 +30,7 @@ fn vt_codec(codec: VideoCodec) -> Result<cm::VideoCodec> {
 
 fn specification(execution: EncodingExecution) -> Result<arc::R<cf::Dictionary>> {
     let hardware = match execution {
-        EncodingExecution::Auto => cf::Boolean::value_true(),
+        EncodingExecution::Auto | EncodingExecution::Hardware => cf::Boolean::value_true(),
         EncodingExecution::Software => cf::Boolean::value_false(),
     };
     cf::Dictionary::with_keys_values(
@@ -49,9 +49,9 @@ pub(super) fn available(codec: VideoCodec, execution: EncodingExecution) -> bool
     ).is_ok() && id.is_some()
 }
 
-pub fn software_video_codecs() -> Result<Vec<VideoCodec>> {
+pub fn platform_video_codecs(execution: EncodingExecution) -> Result<Vec<VideoCodec>> {
     Ok([VideoCodec::H264, VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 30 }]
-        .into_iter().filter(|codec| available(*codec, EncodingExecution::Software)).collect())
+        .into_iter().filter(|codec| available(*codec, execution)).collect())
 }
 
 impl Encoding {
@@ -97,6 +97,16 @@ struct Codec {
 }
 impl Codec {
     fn new(settings: Settings, format: VideoCodec, execution: EncodingExecution) -> Result<Self> {
+        match Self::start(settings, format, execution) {
+            Err(error) if execution == EncodingExecution::Hardware => {
+                log::info!(target: "piik.encoder", "{format:?} VideoToolbox startup failed: {error:#}; trying software");
+                Self::start(settings, format, EncodingExecution::Software)
+            }
+            result => result,
+        }
+    }
+
+    fn start(settings: Settings, format: VideoCodec, execution: EncodingExecution) -> Result<Self> {
         use vt::compression::{keys, profile_level};
         let attrs = cf::Dictionary::with_keys_values(
             &[

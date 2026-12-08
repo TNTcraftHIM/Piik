@@ -91,13 +91,13 @@ features and reports awaiting field reproduction remain in Now or Next.
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
   [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
-- [ ] **Transparent encoding choices.** Extend explicit format choices to AV1
-  and HEVC alongside the separate Auto/Hardware/Software execution preference.
-  Keep the execution labels short; Hardware may fall back to software, and the
-  actual result stays separate from the selected preference. Complete the
-  platform fallback and per-output compatibility paths through the existing
-  controls and metrics. Automatic selection must account for receiver decoding
-  cost as well as successful presentation.
+- [ ] **Transparent encoding choices.** Integrate the Browser selectors and
+  App wire mapping with Native's independent format and execution preferences.
+  Verify real hardware-startup fallback and the remaining platform paths;
+  Windows checks cover manual advanced-format trials, compatible siblings and
+  actual CPU output. Keep the labels short and actual results separate from
+  preference. Automatic selection must account for receiver decoding cost as
+  well as successful presentation.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
   from measured process resources and validate the five-second active deadlines.
   Extend the completed three-request, two-direction kernel control to constrained

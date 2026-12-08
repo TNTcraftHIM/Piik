@@ -38,6 +38,10 @@ pub(crate) struct RtpCodec {
     pub sdp_fmtp_line: String,
 }
 impl RtpCodec {
+    pub(crate) fn is_picture_family(&self) -> bool {
+        self.mime_type.eq_ignore_ascii_case("video/AV1") || self.mime_type.eq_ignore_ascii_case("video/H265")
+    }
+
     pub fn h264(profile: [u8; 3]) -> Self {
         Self {
             mime_type: "video/H264".into(),
@@ -80,6 +84,12 @@ impl crate::capture::VideoCodec {
             return actual.mime_type.eq_ignore_ascii_case("video/AV1");
         }
         compatible(actual, &self.matching_format())
+    }
+
+    pub(crate) fn is_picture_candidate(self) -> bool {
+        #[cfg(feature = "capture")]
+        if matches!(self, Self::Av1 | Self::Hevc { .. }) { return true; }
+        false
     }
 
     /// Representative family/profile for matching the existing adapters. The first AU owns the actual format and H264 level.
@@ -218,14 +228,14 @@ fn h264_format(codec: &RtpCodec) -> Option<(u32, u32)> {
 fn h264_level(codec: &RtpCodec) -> Option<u8> {
     h264_format(codec).map(|(value, _)| value as u8)
 }
-/// Only a scoped AV1 picture trial may exceed a receiver's level or tier declaration.
+/// A scoped AV1 trial may prove a higher operating point. HEVC stays within its negotiated level.
 pub(crate) fn picture_compatible(actual: &RtpCodec, remote: &RtpCodec) -> bool {
     if actual.mime_type.eq_ignore_ascii_case("video/AV1") && remote.mime_type.eq_ignore_ascii_case("video/AV1")
         && actual.clock_rate == 90000 && remote.clock_rate == 90000 {
         return av1::OperatingPoint::receive(actual).zip(av1::OperatingPoint::receive(remote))
             .is_some_and(|(a,b)| a.profile == 0 && b.profile == 0);
     }
-    false
+    actual.mime_type.eq_ignore_ascii_case("video/H265") && compatible(actual, remote)
 }
 pub(crate) fn compatible(source: &RtpCodec, negotiated: &RtpCodec) -> bool {
     if !source.mime_type.eq_ignore_ascii_case(&negotiated.mime_type)
@@ -371,6 +381,10 @@ impl Source {
             Some(VideoCodec::Av1 | VideoCodec::Hevc { .. }) => &[],
             None => &[],
         }
+    }
+
+    pub(crate) fn picture_candidates(&self) -> impl Iterator<Item = crate::capture::VideoCodec> + '_ {
+        self.encoder_candidates().iter().copied().filter(|codec| codec.is_picture_candidate())
     }
 
     pub(crate) fn encoder_target(&self, accepts: impl Fn(&RtpCodec) -> bool) -> Option<crate::capture::VideoCodec> {
@@ -556,6 +570,8 @@ mod tests {
             sdp_fmtp_line: format!("profile-id=1;tier-flag={tier};level-id={level};tx-mode=SRST"),
             ..Default::default()
         };
+        assert!(picture_compatible(&format(93, 0), &format(180, 0)));
+        assert!(!picture_compatible(&format(180, 0), &format(93, 0)));
         assert!(compatible(&format(93, 0), &format(180, 0)));
         assert!(!compatible(&format(120, 1), &format(180, 0)));
         assert!(!compatible(&format(120, 0), &format(93, 0)));

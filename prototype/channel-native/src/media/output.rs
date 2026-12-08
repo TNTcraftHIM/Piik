@@ -136,7 +136,7 @@ async fn write(
                 .await?
             {
                 (sent, None) => {
-                    if sent && has_media { writer.delivered.store(!codec.mime_type.eq_ignore_ascii_case("video/AV1"),std::sync::atomic::Ordering::Relaxed); }
+                    if sent && has_media { writer.delivered.store(!codec.is_picture_family(),std::sync::atomic::Ordering::Relaxed); }
                     break;
                 }
                 (_, Some(au)) => pending = au,
@@ -465,10 +465,34 @@ impl Output {
         }
         input.resume_ordinary(Some(&feed));
     }
+    pub fn same_picture_candidates(&self, source: &Source) -> bool {
+        self.encoder_formats.iter().copied().filter(|codec| codec.is_picture_candidate())
+            .eq(source.picture_candidates())
+    }
+
+    #[cfg(feature = "capture")]
+    pub fn refresh_picture_candidates(&mut self, source: &Source) {
+        if self.same_picture_candidates(source) { return; }
+        self.encoder_formats = source.encoder_candidates().to_vec();
+        self.trial_attempt = None;
+        if let Some(input) = self.video_input().and_then(|i| i.upgrade()) {
+            if let Some(feed) = input.presented_feed() {
+                if feed.codec().is_some_and(|codec| !self.permits_picture_family(codec)) {
+                    input.resume_ordinary(Some(&feed));
+                }
+            }
+        }
+    }
+
+    fn permits_picture_family(&self, codec: &RtpCodec) -> bool {
+        self.encoder_formats.iter().any(|family| family.is_picture_candidate()
+            && family.matching_format().mime_type.eq_ignore_ascii_case(&codec.mime_type))
+    }
+
     pub fn has_trial_codec(&self) -> bool {
         self.codecs()
             .iter()
-            .any(|p| super::picture_compatible(&p.rtp_codec, &p.rtp_codec))
+            .any(|p| self.permits_picture_family(&p.rtp_codec) && super::picture_compatible(&p.rtp_codec, &p.rtp_codec))
     }
     #[cfg(all(windows, feature = "capture"))]
     pub(crate) fn consider_software_return(&self, floor: &video::Video, control: &crate::media::local::Control,
@@ -476,7 +500,9 @@ impl Output {
         let Some(input) = self.video_input().and_then(|i| i.upgrade()) else { return };
         if self.trial_attempt.as_ref().is_some_and(|old| old.same(floor))
             && floor.codec().is_some_and(|c| c.mime_type.eq_ignore_ascii_case("video/H264"))
-            && self.has_floor(floor) {
+            && self.has_floor(floor)
+            && input.presented_feed().is_some_and(|feed| feed.codec()
+                .is_some_and(|codec| codec.mime_type.eq_ignore_ascii_case("video/AV1"))) {
             if let Some(current) = control.software_h264_settings() {
                 input.observe_cpu_return(floor, move || current() && connected());
                 return;
@@ -492,14 +518,18 @@ impl Output {
                 .any(|p| super::compatible(codec, &p.rtp_codec))
         })
     }
-    pub fn wants_av1(&self) -> bool {
+    pub fn wants_picture(&self) -> bool {
         self.video_input()
             .and_then(|i| i.upgrade())
-            .is_some_and(|i| i.wants_av1())
+            .is_some_and(|i| i.wants_picture())
     }
 
     pub fn can_forward(&self, codec: &RtpCodec) -> bool {
-        if self.wants_av1() && !codec.mime_type.eq_ignore_ascii_case("video/AV1"){return false}
+        if self.wants_picture() {
+            if !self.permits_picture_family(codec) { return false; }
+        } else if codec.is_picture_family() && self.encoder_formats.iter().any(|c| c.is_picture_candidate()) {
+            return false;
+        }
         self.negotiated.borrow().as_ref().map_or_else(
             || super::compatible(codec, &self.source_codec),
             |formats| {
@@ -510,11 +540,16 @@ impl Output {
         )
     }
     #[cfg(feature = "capture")]
-    pub fn av1_receive_points(&self) -> Vec<(u8, u8, u8)> {
+    pub fn picture_receive_points(&self) -> Vec<(&'static str, u8, u8, u8)> {
         let mut points: Vec<_> = self.negotiated.borrow().as_deref().unwrap_or_default().iter()
-            .filter(|p| p.rtp_codec.mime_type.eq_ignore_ascii_case("video/AV1"))
-            .filter_map(|p| super::av1::OperatingPoint::receive(&p.rtp_codec))
-            .map(|p| (p.profile, p.level, p.tier)).collect();
+            .filter_map(|p| {
+                let codec = &p.rtp_codec;
+                if codec.mime_type.eq_ignore_ascii_case("video/AV1") {
+                    super::av1::OperatingPoint::receive(codec).map(|p| ("AV1", p.profile, p.level, p.tier))
+                } else if codec.mime_type.eq_ignore_ascii_case("video/H265") {
+                    super::hevc::main_tier_level(codec).map(|level| ("H265", 1, level, 0))
+                } else { None }
+            }).collect();
         points.sort_unstable();
         points.dedup();
         points
@@ -535,7 +570,7 @@ impl Output {
             super::compatible(original, &p.rtp_codec)
                 || candidates
                     .iter()
-                    .any(|c| super::compatible(&c.matching_format(), &p.rtp_codec))
+                    .any(|c| !c.is_picture_candidate() && super::compatible(&c.matching_format(), &p.rtp_codec))
         });
         if !viable {
             log::warn!(target: "piik.rtc", "Native output negotiation rejected: output={} source={} negotiated={}",

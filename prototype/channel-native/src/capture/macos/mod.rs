@@ -9,7 +9,7 @@ mod tests;
 
 pub use audio::{audio_capabilities, microphones, AudioCapture, AudioControl};
 pub(crate) use decoder::Decoder;
-pub use encoding::{software_video_codecs, Encoding, EncodingControl};
+pub use encoding::{platform_video_codecs, Encoding, EncodingControl};
 pub(crate) use frames::ImageCopy;
 pub use frames::{Clock, Control, Frames, Image, RawFrame};
 pub use source::{targets, Capture};

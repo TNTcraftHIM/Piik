@@ -29,10 +29,15 @@ pub(super) fn surface_encoder(
         let app = unsafe { Cast::<JObject>::from_raw(env, &raw) }?;
         let class = application_class(env, &app, "tv.piik.android.VideoEncoders")?;
         let mime = JString::from_str(env, mime)?;
-        let software = execution == crate::capture::EncodingExecution::Software;
+        use crate::capture::EncodingExecution;
+        let execution = JString::from_str(env, match execution {
+            EncodingExecution::Auto => "auto",
+            EncodingExecution::Hardware => "hardware",
+            EncodingExecution::Software => "software",
+        })?;
         let name = env.call_static_method(class, jni_str!("surfaceEncoder"),
-            jni_sig!((java.lang.String, int, int, int, int, boolean) -> java.lang.String),
-            &[(&mime).into(), width.into(), height.into(), fps.into(), bitrate.into(), software.into()],
+            jni_sig!((java.lang.String, int, int, int, int, java.lang.String) -> java.lang.String),
+            &[(&mime).into(), width.into(), height.into(), fps.into(), bitrate.into(), (&execution).into()],
         )?.l()?;
         if name.is_null() { return Ok(None); }
         Ok(Some(JString::cast_local(env, name)?.mutf8_chars(env)?.to_string()))

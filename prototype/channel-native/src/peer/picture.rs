@@ -31,9 +31,7 @@ impl Picture {
             source
                 .video()
                 .is_some_and(|current| current.same(&self.source_feed))
-                && source
-                    .encoder_candidates()
-                    .contains(&crate::capture::VideoCodec::Av1)
+                && self.output.same_picture_candidates(source)
         }
         #[cfg(not(feature = "capture"))]
         {
@@ -80,7 +78,7 @@ pub(super) fn picture_slot(
     pair.plan.outgoing.iter().find_map(|flow| {
         let old = pair.outputs.get(&(flow.id, MediaKind::Video))?;
         if publications.get(&flow.publication_id)?.paused
-            || old.wants_av1()
+            || old.wants_picture()
             || !old.delivered.load(Ordering::Relaxed)
             || !pair.stable_outputs.as_ref()?.contains(&old.id)
         {
@@ -94,10 +92,8 @@ pub(super) fn picture_slot(
         {
             return None;
         }
-        source
-            .encoder_candidates()
-            .contains(&crate::capture::VideoCodec::Av1)
-            .then_some((flow.id, old.id))
+        let available = source.picture_candidates().next().is_some();
+        available.then_some((flow.id, old.id))
     })
 }
 
@@ -184,7 +180,7 @@ impl Driver {
                     "publicationPaused":self.publications.get(&flow.publication_id).map(|info|info.paused),
                     "stableOutput":pair.stable_outputs.as_ref().map(|stable|stable.contains(&output.id)),
                     "deliveredFloor":output.delivered.load(Ordering::Relaxed),
-                    "wantsAv1":output.wants_av1(), "liveCaptureSource":live_capture, "attemptedForCurrentFeed":attempted,
+                    "wantsPicture":output.wants_picture(), "liveCaptureSource":live_capture, "attemptedForCurrentFeed":attempted,
                     "selectedPictureSlot":slot == Some((flow.id, output.id)),
                     "trialAllocationState":if trial.is_some() {"created"} else {"not_created"},
                     "negotiatedFormats":formats(output), "publishedGrants":grants(output), "trial":trial_state,
@@ -314,8 +310,7 @@ impl Driver {
                             .get(&flow.publication_id)
                             .is_some_and(|p| !p.paused)
                         || !live_capture(&self.local_producers, output.source).is_some_and(|s| {
-                            s.encoder_candidates()
-                                .contains(&crate::capture::VideoCodec::Av1)
+                            s.picture_candidates().next().is_some()
                         }))
                 {
                     output.trial_attempt = None;
@@ -336,9 +331,6 @@ impl Driver {
                         && self.sources.get(&trial.output.source).is_some_and(|src| {
                             src.matches(f, MediaKind::Video)
                                 && trial.source_is_current(src)
-                                && src
-                                    .encoder_candidates()
-                                    .contains(&crate::capture::VideoCodec::Av1)
                         })
                 });
                 let withdrawn = !serving
@@ -572,7 +564,7 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         }).await?;
         let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
         let selected = &pair.outputs[&key];
-        assert!(!selected.wants_av1());
+        assert!(!selected.wants_picture());
         selected.delivered.store(true, Ordering::Relaxed);
         pair.stable_outputs.as_mut().unwrap().insert(output);
         let plans = drive(&fixture.driver);
