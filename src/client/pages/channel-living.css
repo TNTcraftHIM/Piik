@@ -25,9 +25,9 @@
 .c3-site-name :is(.lr-btn, .c3-site-name-readonly) { align-items: center; gap: 6px; min-width: 0; }
 .c3-site-name :is(.lr-btn .lr-cap, strong) { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
 .c3-site-name :is(.lr-btn .lr-cap, strong) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-site-name .lr-btn { display: grid; width: 100%; grid-template-columns: 22px minmax(0, 1fr) 12px; justify-content: start; padding-inline: 0; color: var(--ink); }
+.c3-site-name .lr-btn { display: grid; width: 100%; grid-template-columns: 22px minmax(0, 1fr) var(--button-icon-size); justify-content: start; padding-inline: 0; color: var(--ink); }
 .c3-site-name .lr-btn .lr-cap { grid-column: 2; grid-row: 1; margin: 0; min-width: 0; text-align: start; }
-.c3-site-name .lr-btn > svg { grid-column: 3; grid-row: 1; width: 12px; height: 12px; }
+.c3-site-name .lr-btn > svg { grid-column: 3; grid-row: 1; }
 .c3-site-name .lr-btn > .c3-identity-mark { grid-column: 1; grid-row: 1; }
 /* Keep the icon and name at the same inset as the settings button's border. */
 .c3-site-name-readonly { display: flex; padding-inline: var(--control-border-width); }
