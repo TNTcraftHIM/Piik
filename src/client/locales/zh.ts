@@ -40,6 +40,7 @@ export const zh = {
   "watch.chooseVideoTrack": "选择画面",
   "watch.chooseAudioTrack": "选择声音",
   "watch.forward.trackOptions": "轨道选项",
+  "watch.forward.trackDetails": "轨道详情",
   "watch.forward.resume": "继续转发当前视频",
   "watch.forward.mainHelp": "在 Piik 中播放和调整进度，视频从你这里转发。Piik 会隐藏原网页窗口。关闭该窗口将结束所有人的同步观看。",
   "watch.forward.tracksHelp": "分别选择一段画面和可选的声音。确认后开始使用本机上传带宽。",

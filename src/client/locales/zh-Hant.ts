@@ -1440,6 +1440,7 @@ export const zhHant = {
   "watch.chooseVideoTrack": "選擇畫面",
   "watch.chooseAudioTrack": "選擇聲音",
   "watch.forward.trackOptions": "軌道選項",
+  "watch.forward.trackDetails": "軌道詳情",
   "watch.forward.resume": "繼續轉發此影片",
   "connection.files": "檔案傳輸",
   "connection.voicePresent": "已加入語音的人數：{count}",

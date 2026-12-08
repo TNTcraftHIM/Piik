@@ -42,6 +42,7 @@ export const en: Record<CopyKey, string> = {
   "watch.chooseVideoTrack": "Choose video",
   "watch.chooseAudioTrack": "Choose audio",
   "watch.forward.trackOptions": "Track options",
+  "watch.forward.trackDetails": "Track details",
   "watch.forward.resume": "Resume forwarding this video",
   "watch.forward.mainHelp": "Play and seek in Piik while the video is forwarded from you. Piik hides the source window. Closing that window ends the watch for everyone.",
   "watch.forward.tracksHelp": "Choose a video track and optional audio separately. Confirmation starts using this device’s upload bandwidth.",

@@ -1454,6 +1454,7 @@ export const ko = {
   "watch.chooseVideoTrack": "영상 선택",
   "watch.chooseAudioTrack": "음성 선택",
   "watch.forward.trackOptions": "트랙 옵션",
+  "watch.forward.trackDetails": "트랙 세부 정보",
   "watch.forward.resume": "이 동영상 전달 재개",
   "connection.files": "파일 전송",
   "connection.voicePresent": "음성 참여 인원: {count}명",

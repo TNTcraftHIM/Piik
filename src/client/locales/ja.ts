@@ -1440,6 +1440,7 @@ export const ja = {
   "watch.chooseVideoTrack": "映像を選択",
   "watch.chooseAudioTrack": "音声を選択",
   "watch.forward.trackOptions": "トラックのオプション",
+  "watch.forward.trackDetails": "トラックの詳細",
   "watch.forward.resume": "この動画の転送を再開",
   "connection.files": "ファイル転送",
   "connection.voicePresent": "通話の参加者：{count} 人",
