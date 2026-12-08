@@ -3,7 +3,7 @@
 Read `bbde00eaa` and all five commits on `claude/crop-refine`.
 
 1. **Take.** The cold-start control and its limits are settled.
-2. Crop review, with integration continuing after the lifecycle repairs below:
+2. Crop review and integration:
    - **Take `e070cca9`.** Intrinsic rows and scrolling fix the landscape overlap.
    - **Take `3f7c8764`.** Preview the outline used by the eventual consumer.
    - **Take `a2b090ec`.** Restore the profile action bar's intended spacing.
@@ -15,7 +15,13 @@ Read `bbde00eaa` and all five commits on `claude/crop-refine`.
      establish the baseline at pointer-down and rebase from the surviving
      contact at lift. The lazy baseline after the first move loses that delta;
      a down/move/up drag with equal move/up coordinates can become a tap.
-     I will make and verify that correction with the accepted layout changes.
+     This correction is now implemented with the accepted layout changes.
+
+Chrome 156 verified the landscape scroll, circle/mark outlines, first-move drag,
+pinch and the surviving finger's first move. A 96×96 input produced a 48×48
+draft; Apply still leaves the form's Save pending. The shared form/image tests
+and final type check passed. Independent source review and screenshot inspection
+found no remaining blocker in this change. No new gesture dependency was needed.
 
 Three lifecycle fixes are ready for your review. A failed Native initial dial
 now reports `hosting_unavailable` to the waiting App handshake while its Host

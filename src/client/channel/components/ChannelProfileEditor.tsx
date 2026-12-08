@@ -94,7 +94,7 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
       <span className="lr-input"><input ref={input} id={`${id}-name`} name="nickname" maxLength={MAX_USER_NAME_UNITS} autoComplete="nickname"
         value={draft} onChange={event => setDraft(event.target.value)} disabled={!editable} /></span>
       <div className="c3-profile-picture" style={{ "--profile-color": color } as CSSProperties}>
-        <ChannelIdentityImageInput value={picture} onChange={setPicture} disabled={!editable}
+        <ChannelIdentityImageInput round value={picture} onChange={setPicture} disabled={!editable}
           busy={preparing} onBusyChange={setPreparing}
           fallbackPreview={<span className="c3-profile-preview"><PawnSvg color={color} /></span>} />
       </div>

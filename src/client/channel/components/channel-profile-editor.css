@@ -28,7 +28,8 @@
 .c3-profile-form > label { color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-profile-form .lr-input { min-width: 0; }
 .c3-profile-form .lr-input input { width: 100%; }
-.c3-profile-form > .c3-form-actions { margin-top: 6px; }
+/* The picture fills the row above, so the action bar's scroll fade starts below it. */
+.c3-settings-panels.c3-profile-form > .c3-form-actions { margin-block-start: 6px; }
 .c3-profile-status { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-profile-picture > .c3-identity-upload { gap: 8px; margin: 0; }
 .c3-profile-picture .c3-identity-upload-actions { display: grid; justify-items: start; }
