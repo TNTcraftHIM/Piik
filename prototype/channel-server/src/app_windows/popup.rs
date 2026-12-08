@@ -13,7 +13,6 @@ pub(super) fn builder(
     controls: &WindowControls,
 ) -> WindowBuilder {
     let mut builder = builder
-        .with_title("Piik")
         .with_inner_size(caption::window_size(size.unwrap_or_else(|| LogicalSize::new(720.0, 760.0)), controls));
     if let Some(position) = position {
         builder = builder.with_position(position);

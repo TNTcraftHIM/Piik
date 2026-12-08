@@ -74,6 +74,9 @@ thread_local! {
     static APP_ICON: RefCell<Option<Icon>> = const { RefCell::new(None) };
 }
 
+/// The standalone application's display name, on every window, dialog and the tray.
+const APP_NAME: &str = "Piik App";
+
 pub(super) fn window_builder() -> Result<WindowBuilder> {
     APP_ICON.with(|cached| {
         let mut cached = cached.borrow_mut();
@@ -82,6 +85,7 @@ pub(super) fn window_builder() -> Result<WindowBuilder> {
         }
         let icon = cached.as_ref().expect("App icon loaded").clone();
         Ok(WindowBuilder::new()
+            .with_title(APP_NAME)
             .with_window_icon(Some(icon.clone()))
             .with_taskbar_icon(Some(icon)))
     })
@@ -763,7 +767,7 @@ impl PopupWindow {
         })), None)?;
         activity::install(&window, events.clone(), false)?;
         let caption = caption::Caption::new(&window, &webview, events.clone(), controls, true)?;
-        caption.title("Piik");
+        caption.title(APP_NAME);
         caption.layout(&window, &webview, controls);
         permissions(&webview, id, document, pending, events.clone())?;
         let closed = events.clone();
@@ -910,7 +914,6 @@ impl MainWindow {
     ) -> Result<Self> {
         let window = Rc::new(
             window_builder()?
-                .with_title("Piik")
                 .with_decorations(false)
                 .with_undecorated_shadow(true)
                 .with_inner_size(LogicalSize::new(1120.0, 760.0))
@@ -1139,7 +1142,7 @@ fn set_minimum_client_size(window: &Window) {
 
 fn message_box(owner: isize, text: &str, flags: u32) -> i32 {
     let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-    let caption: Vec<u16> = "Piik".encode_utf16().chain(Some(0)).collect();
+    let caption: Vec<u16> = APP_NAME.encode_utf16().chain(Some(0)).collect();
     // SAFETY: Both terminated strings remain live for the synchronous native dialog.
     unsafe { MessageBoxW(owner, text.as_ptr(), caption.as_ptr(), flags) }
 }
