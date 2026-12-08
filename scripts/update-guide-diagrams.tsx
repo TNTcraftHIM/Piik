@@ -10,7 +10,8 @@ const palette = readFileSync(new URL("../src/client/ui/palette.css", import.meta
 const style = `${palette}
   text { fill: var(--ink); font: 600 26px system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif; text-anchor: middle; }
   .node { fill: var(--paper); stroke: var(--control-edge); stroke-width: 2; }
-  .input { fill: var(--control-selected); }
+  /* A diagram has no surface behind it, so the selected tint is laid over paper. */
+  .input { fill: color-mix(in srgb, var(--ink) 10%, var(--paper)); }
   .glyph { color: var(--ink); }
   .source .glyph { color: var(--control-selected-ink); }
   .source text { fill: var(--control-selected-ink); }
