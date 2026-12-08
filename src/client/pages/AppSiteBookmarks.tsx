@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
 import { SiteManagement, type SiteManagementProps } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
@@ -42,6 +42,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const [pending, setPending] = useState(() => entry.open ? siteEntryURL(entry.open)?.href : undefined);
   const [openError, setOpenError] = useState<string>();
   const [opening, setOpening] = useState(false);
+  const promptId = useId();
   const [certificatePrompt, setCertificatePrompt] = useState<{ details: SiteCertificateRequired; decide(trust: boolean): void }>();
   const [management, setManagement] = useState<{ origin?: string }>();
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
@@ -170,27 +171,27 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         </div>
       </section>}
     {render && management && <ChannelSettingsDialog title={t("client.sites.title")} closeDisabled={busy} onClose={() => setManagement(undefined)}>{editor}</ChannelSettingsDialog>}
-    {pending && !certificatePrompt && <ChannelSettingsDialog compact closeDisabled={opening} title={t(windowNavigation ? "client.bookmarks.switchTitle" : "client.connect.openSite")} onClose={cancelNavigation}>
-      <div className="c3-settings-panels lr-site-bookmark-form"><strong className="lr-site-bookmark-target" dir="ltr">{new URL(pending).origin}</strong>
+    {pending && !certificatePrompt && <ChannelSettingsDialog compact alert describedBy={promptId} closeDisabled={opening} title={t(windowNavigation ? "client.bookmarks.switchTitle" : "client.connect.openSite")} onClose={cancelNavigation}>
+      <div className="c3-settings-panels lr-site-bookmark-form"><strong id={promptId} className="lr-site-bookmark-target" dir="ltr">{new URL(pending).origin}</strong>
         {opening ? <p role="status">{t("channel.siteEntry.checkingSite")}</p> : windowNavigation && <p>{t("client.bookmarks.switchHint")}</p>}
         {openError && <p role="alert">{openError}</p>}
         <div className="lr-site-bookmark-form-actions"><div>
-          <Btn icon="x" size="compact" title="common.cancel" cap="common.cancel" disabled={opening} onClick={cancelNavigation} />
+          <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" disabled={opening} onClick={cancelNavigation} />
           <Btn icon={openError ? "refresh" : "arrowRight"} size="compact" tone="primary" title={openAction}
             cap={openAction} busy={opening} disabled={busy || opening} onClick={() => void open()} />
         </div></div>
       </div>
     </ChannelSettingsDialog>}
-    {certificatePrompt && <ChannelSettingsDialog compact title={t("client.bookmarks.certificateTitle")} onClose={() => decideCertificate(false)}>
+    {certificatePrompt && <ChannelSettingsDialog compact alert describedBy={promptId} title={t("client.bookmarks.certificateTitle")} onClose={() => decideCertificate(false)}>
       <div className="c3-settings-panels lr-site-bookmark-form">
         <strong className="lr-site-bookmark-target" dir="ltr">{certificatePrompt.details.origin}</strong>
-        <p>{t("client.bookmarks.certificateHint")}</p>
+        <p id={promptId}>{t("client.bookmarks.certificateHint")}</p>
         <details>
           <summary>{t("client.bookmarks.certificateFingerprint")}</summary>
           <code className="lr-site-bookmark-target" dir="ltr">{certificatePrompt.details.fingerprint}</code>
         </details>
         <div className="lr-site-bookmark-form-actions lr-site-bookmark-certificate-actions"><div>
-          <Btn icon="x" size="compact" title="common.cancel" cap="common.cancel" onClick={() => decideCertificate(false)} />
+          <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" onClick={() => decideCertificate(false)} />
           <Btn icon="check" size="compact" tone="primary" title="client.bookmarks.certificateTrust"
             cap="client.bookmarks.certificateTrust" onClick={() => decideCertificate(true)} />
         </div></div>
