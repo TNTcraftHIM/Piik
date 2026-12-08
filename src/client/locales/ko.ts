@@ -1439,6 +1439,8 @@ export const ko = {
   "host.advanced.codec.vp8Hint": "호환성 우선",
   "host.advanced.execution": "인코딩 방식",
   "host.advanced.execution.auto": "자동",
+  "host.advanced.execution.hardware": "하드웨어",
+  "host.advanced.execution.hardwareHint": "하드웨어로 인코딩하고, 사용할 수 없으면 소프트웨어를 사용합니다.",
   "host.advanced.execution.software": "소프트웨어",
   "host.advanced.execution.autoHint": "하드웨어 인코딩을 우선 사용해요.",
   "host.advanced.execution.softwareHint": "이번 공유에 소프트웨어 인코딩을 사용해요.",

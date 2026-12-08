@@ -55,7 +55,7 @@ export function EncodingExecutionControl({ value, disabled, lockedReason, onChan
   return <div className="lr-door-group">
     <span className="lr-door-glyph"><Glyph name="sliders" size={19} />{t("host.advanced.execution")}</span>
     <div className="lr-row-group" role="group" aria-label={t("host.advanced.execution")}>
-      {(["auto", "software"] as const).map(mode => <Chip key={mode} name={`${id}-execution`} value={mode}
+      {(["auto", "hardware", "software"] as const).map(mode => <Chip key={mode} name={`${id}-execution`} value={mode}
         selected={mode === value} disabled={disabled || !!lockedReason} title={t(`host.advanced.execution.${mode}`)}
         hint="hint-codec" hintText={lockedReason ?? t(`host.advanced.execution.${mode}Hint`)} onClick={() => onChange(mode)}>
         {t(`host.advanced.execution.${mode}`)}

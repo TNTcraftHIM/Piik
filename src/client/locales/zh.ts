@@ -1450,6 +1450,8 @@ export const zh = {
   "host.advanced.codec.vp8Hint": "兼容优先",
   "host.advanced.execution": "编码方式",
   "host.advanced.execution.auto": "自动",
+  "host.advanced.execution.hardware": "硬件",
+  "host.advanced.execution.hardwareHint": "使用硬件编码，不可用时改用软件。",
   "host.advanced.execution.software": "软件",
   "host.advanced.execution.autoHint": "优先使用硬件编码。",
   "host.advanced.execution.softwareHint": "本次分享使用软件编码。",

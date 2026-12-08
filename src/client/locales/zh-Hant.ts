@@ -1426,6 +1426,8 @@ export const zhHant = {
   "host.advanced.codec.vp8Hint": "相容優先",
   "host.advanced.execution": "編碼方式",
   "host.advanced.execution.auto": "自動",
+  "host.advanced.execution.hardware": "硬體",
+  "host.advanced.execution.hardwareHint": "使用硬體編碼，無法使用時改用軟體。",
   "host.advanced.execution.software": "軟體",
   "host.advanced.execution.autoHint": "優先使用硬體編碼。",
   "host.advanced.execution.softwareHint": "本次分享使用軟體編碼。",

@@ -1426,6 +1426,8 @@ export const ja = {
   "host.advanced.codec.vp8Hint": "互換性を優先",
   "host.advanced.execution": "エンコード方式",
   "host.advanced.execution.auto": "自動",
+  "host.advanced.execution.hardware": "ハードウェア",
+  "host.advanced.execution.hardwareHint": "ハードウェアでエンコードし、使えない場合はソフトウェアを使います。",
   "host.advanced.execution.software": "ソフトウェア",
   "host.advanced.execution.autoHint": "ハードウェアエンコードを優先します。",
   "host.advanced.execution.softwareHint": "この共有でソフトウェアエンコードを使用します。",

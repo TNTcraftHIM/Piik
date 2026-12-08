@@ -1452,6 +1452,8 @@ export const en: Record<CopyKey, string> = {
   "host.advanced.codec.vp8Hint": "Compatibility first",
   "host.advanced.execution": "Encoding method",
   "host.advanced.execution.auto": "Automatic",
+  "host.advanced.execution.hardware": "Hardware",
+  "host.advanced.execution.hardwareHint": "Hardware encoding, or software where it is unavailable.",
   "host.advanced.execution.software": "Software",
   "host.advanced.execution.autoHint": "Prefer hardware encoding.",
   "host.advanced.execution.softwareHint": "Use software encoding for this share.",

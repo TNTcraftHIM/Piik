@@ -158,7 +158,7 @@ export const remoteStopShortcutSchema = z.object({ key: remoteShortcutKeySchema,
 
 export type RemoteStopShortcut = z.infer<typeof remoteStopShortcutSchema>;
 
-export type EncodingExecution = "auto" | "software";
+export type EncodingExecution = "auto" | "hardware" | "software";
 
 export const nativeVideoCodecSchema = z.enum(["h264", "vp8"]);
 
