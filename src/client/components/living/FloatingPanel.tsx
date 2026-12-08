@@ -5,14 +5,16 @@ import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { observePopover } from "../../ui/layer-history";
 import { surfaceViewport } from "../../ui/window-appearance";
-import { usePanelWindow, panelWindowAPI, SurfaceDocument, PANEL_SIZE } from "../../ui/panel-window";
+import { usePanelWindow, panelWindowAPI, SurfaceDocument } from "../../ui/panel-window";
 import { Btn } from "./primitives";
 import "./floating-panel.css";
 
+// Tool panels open at their content's height, bounded by the viewport; the room tool opens a square window.
 const COMPACT_SIZE = { width: 304, height: undefined };
+const PANEL_SIZE = { width: 420, height: undefined };
 const DIRECT_WINDOW_SIZE = { width: PANEL_SIZE.width, height: PANEL_SIZE.width };
-type PanelGesture = "move" | "nw" | "se";
-type PanelChange = { x: number; y: number } | { rect: DOMRect; corner: "nw" | "se"; dx: number; dy: number };
+type PanelGesture = "move" | "resize";
+type PanelChange = { x: number; y: number } | { rect: DOMRect; dx: number; dy: number };
 
 /** Native visibility owns the shell; content owns its session, draft and reading position. */
 export interface PanelWindowControl { close(): void }
@@ -159,17 +161,15 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
       const right = bounds.right - 12, bottom = bounds.bottom - 12;
       const maxWidth = Math.max(0, right - left), maxHeight = Math.max(0, bottom - top);
       let point = change && "x" in change ? change : undefined;
-      if (change && "corner" in change) {
-        const { rect, corner, dx, dy } = change;
-        const nw = corner === "nw";
-        // Hold the opposite corner steady; viewport changes only constrain the
-        // rendered size, while deliberate resizing writes the room UI preference.
-        const availableWidth = nw ? rect.right - left : left + maxWidth - rect.left;
-        const availableHeight = nw ? rect.bottom - top : top + maxHeight - rect.top;
-        const w = Math.min(availableWidth, Math.max(Math.min(compact ? 264 : 320, maxWidth), rect.width + (nw ? -dx : dx)));
-        const h = Math.min(availableHeight, Math.max(Math.min(compact ? 240 : 360, maxHeight), rect.height + (nw ? -dy : dy)));
+      if (change && "rect" in change) {
+        const { rect, dx, dy } = change;
+        // The bottom-right corner resizes and the top-left holds; viewport changes only constrain the
+        // rendered size, while deliberate resizing writes the room UI preference. A panel shorter or
+        // narrower than the minimum keeps its size on that side rather than jumping to it.
+        const w = Math.min(left + maxWidth - rect.left, Math.max(Math.min(compact ? 264 : 320, maxWidth, rect.width), rect.width + dx));
+        const h = Math.min(top + maxHeight - rect.top, Math.max(Math.min(compact ? 240 : 360, maxHeight, rect.height), rect.height + dy));
         preferredSize.current = { width: w, height: h };
-        point = { x: nw ? rect.right - w : rect.left, y: nw ? rect.bottom - h : rect.top };
+        point = { x: rect.left, y: rect.top };
       }
       panel.style.width = `${Math.min(preferredSize.current.width, maxWidth)}px`;
       panel.style.maxHeight = `${maxHeight}px`;
@@ -226,7 +226,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
         if (!suppressDragClick.current && Math.hypot(dx, dy) < DRAG_ACTIVATION_DISTANCE_PX) return;
         suppressDragClick.current = true;
         placePanel.current?.(drag.kind === "move" ? { x: drag.rect.left + dx, y: drag.rect.top + dy }
-          : { rect: drag.rect, corner: drag.kind, dx, dy });
+          : { rect: drag.rect, dx, dy });
       }}
       onLostPointerCapture={() => { gesture.current = null; }}
       onPointerCancel={() => { suppressDragClick.current = false; }}
@@ -282,15 +282,15 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
           : t("floating.detachFailed")}</p>}
         {children}
       </div>
-      {!detached && (["nw", "se"] as const).map(corner => <span key={corner} className={`lr-floating-resize is-${corner}`}
+      {!detached && <span className="lr-floating-resize"
         role="group" tabIndex={0} aria-label={t("floating.resize")} aria-describedby={`${id}-resize-hint`}
-        onPointerDown={event => startGesture(event, corner)} onKeyDown={event => {
+        onPointerDown={event => startGesture(event, "resize")} onKeyDown={event => {
           if (!event.key.startsWith("Arrow") || !panelRef.current) return;
           event.preventDefault();
-          placePanel.current?.({ rect: panelRef.current.getBoundingClientRect(), corner,
+          placePanel.current?.({ rect: panelRef.current.getBoundingClientRect(),
             dx: event.key === "ArrowLeft" ? -24 : event.key === "ArrowRight" ? 24 : 0,
             dy: event.key === "ArrowUp" ? -24 : event.key === "ArrowDown" ? 24 : 0 });
-        }}><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 12 12 3M8 12l4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></span>)}
+        }}><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 12 12 3M8 12l4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></span>}
       <span id={`${id}-resize-hint`} className="visually-hidden">{t("floating.resizeHint")}</span>
     </section></SurfaceDocument.Provider>;
   // The stable portal target moves between documents without remounting content.

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { openPanelWindow, panelWindowAPI, PANEL_SIZE } from "../src/client/ui/panel-window";
+import { openPanelWindow, panelWindowAPI } from "../src/client/ui/panel-window";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -37,8 +37,9 @@ test("an explicit tool size replaces workspace geometry and retirement closes th
   const { container, requestWindow, finish } = setup();
   const controller = new AbortController();
   const close = vi.fn();
-  const opening = openPanelWindow(container, controller.signal, vi.fn(), PANEL_SIZE);
-  expect(requestWindow).toHaveBeenCalledWith({ ...PANEL_SIZE, preferInitialWindowPlacement: true });
+  const size = { width: 420, height: 420 };
+  const opening = openPanelWindow(container, controller.signal, vi.fn(), size);
+  expect(requestWindow).toHaveBeenCalledWith({ ...size, preferInitialWindowPlacement: true });
   controller.abort(); finish({ close } as unknown as Window);
   await opening;
   expect(close).toHaveBeenCalledOnce();

@@ -98,7 +98,7 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
     {!pending.includes(props.browsingRoomId) && props.joinRoom && <section className="c3-voice-entry" aria-label={t("channel.previewPage.voiceInThisRoom")}>
       {props.joinRoom}
     </section>}
-    {joined.length > 0 && renderTools(<Btn id={settingsId} icon="chevron" title="voice.settings" textTooltip quiet={density === "rows"}
+    {joined.length > 0 && renderTools(<Btn id={settingsId} icon="sliders" title="voice.settings" textTooltip quiet={density === "rows"}
         size={density === "rows" ? "dense" : "compact"} className={density === "rows" ? undefined : "is-tonal c3-voice-options"}
         hasPopup="dialog" onClick={event => { if (event) props.onSettings(event.currentTarget); }} />)}
     {hasRooms && <div ref={controls} className="c3-voice-dock-rooms">

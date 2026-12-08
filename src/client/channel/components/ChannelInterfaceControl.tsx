@@ -61,27 +61,22 @@ export function ChannelInterfaceMenu({ value, onChange, narrow, fallbackFocus }:
   </>;
 }
 
-/** An optional first-use choice; creation and personal preference stay with the page. */
-export function ChannelInterfaceSuggestion({ value, onChange, onDismiss }: {
-  value: RoomLayout; onChange(value: RoomLayout): void; onDismiss(): void;
+/** An optional first-use choice: either card applies its layout, which retires the suggestion. */
+export function ChannelInterfaceSuggestion({ value, onChange }: {
+  value: RoomLayout; onChange(value: RoomLayout): void;
 }) {
   const { t } = useCopy();
   const headingId = useId();
-  const [draft, setDraft] = useState(value);
   return <section className="c3-interface-suggestion" aria-labelledby={headingId}>
     <h3 id={headingId}>{t("channel.interfaceControl.chooseYourView")}</h3>
     <div className="c3-interface-options" role="group" aria-labelledby={headingId}>
-      {interfaceOptions(t).map(option => <Chip key={option.value} selected={draft === option.value}
-        title={`${option.label}: ${option.description}`} onClick={() => setDraft(option.value)}>
+      {interfaceOptions(t).map(option => <Chip key={option.value} selected={value === option.value}
+        title={`${option.label}: ${option.description}`} onClick={() => onChange(option.value)}>
         <HintComic motion="still" kind={option.value === "full" ? "hint-room-list" : "hint-watch"} />
         <span className="c3-interface-option-label">{option.label}{option.value === "full" && <small>{t("channel.interfaceControl.default")}</small>}</span>
         <span className="c3-interface-option-description">{option.description}</span>
       </Chip>)}
     </div>
-    <footer><Btn icon="check" size="compact" title="channel.interfaceControl.useView" cap="channel.interfaceControl.useView" onClick={() => onChange(draft)} />
-      <Btn icon="arrowRight" size="dense" quiet title={{ text: t("channel.interfaceControl.skip") }}
-      cap={{ text: t("channel.interfaceControl.skip") }} onClick={onDismiss} />
-      <span>{t("channel.interfaceControl.changeLater")}</span>
-    </footer>
+    <p>{t("channel.interfaceControl.changeLater")}</p>
   </section>;
 }

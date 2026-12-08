@@ -44,7 +44,7 @@ export function ChannelRemovableRoom({ channel, room, compact = false, open, onO
         {!compact && <span className="c3-room-activity" aria-hidden="true"><Glyph name="lock" size={14} /></span>}
       </button>
     </Tooltip>
-    {open && <ChannelSettingsDialog connection={channel.connection} title={label} caption={t("room.settings.title")} onClose={onClose}>
+    {open && <ChannelSettingsDialog connection={channel.connection} title={label} caption={t("room.settings.title")} compact onClose={onClose}>
       <div className="c3-settings-body"><div className="c3-settings-panels"><section>
         <p className="c3-settings-offline">{t(room.name ? "room.settings.notInRoom" : "room.settings.identifierOnly")}</p>
         <section className="c3-room-removal">
