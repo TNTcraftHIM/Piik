@@ -284,13 +284,11 @@ impl Driver {
     ) {
         let now = Instant::now();
         for (id, p) in &mut self.pairs {
-            #[cfg(windows)]
             let connected = p.connected() && p.pending_offer.is_none();
             for flow in &p.plan.outgoing {
                 let Some(output) = p.outputs.get_mut(&(flow.id, MediaKind::Video)) else {
                     continue;
                 };
-                #[cfg(windows)]
                 if output.trial_attempt.is_some() {
                     let source = live_capture(&self.local_producers, output.source);
                     let owner = self.local_producers.get(&output.source).and_then(|p| p.producer.capture());

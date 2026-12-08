@@ -244,6 +244,12 @@ jobs:
           cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml
           --features capture --lib capture::macos::tests::
           -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/synthetic-h264.log"
+      - name: Verify output-specific automatic codec return
+        if: runner.os == 'macOS'
+        run: >-
+          cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml
+          --features capture --lib media::video::tests::sustained_cpu_returns_only_the_presented_reader_at_a_current_h264_keyframe
+          -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/cpu-return.log"
       - name: Save macOS build and codec logs
         if: always() && runner.os == 'macOS'
         uses: actions/upload-artifact@v7

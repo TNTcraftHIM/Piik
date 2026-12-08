@@ -44,22 +44,16 @@ features and reports awaiting field reproduction remain in Now or Next.
   limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
-  execution changes for the first public release. The paired worker reply
-  correction reduced the measured dispatch wait while preserving raw supply
-  and output backpressure. Evaluate the existing output-specific CPU return
+  execution changes for the first public release. Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.
-  Account for estimator warm-up and worker replacement. The
-  [loaded presentation control](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
-  joins the return to its actual encoder, allocation and rendered output.
-  Its paired return/stay follow-up delivered larger frames with worse cadence;
-  evaluate CPU-return benefit separately from the measured cold-start cost of a
-  required H264 handoff. Neither control establishes an incorrect handoff.
-  Extend Browser CPU-return acceptance to
-  additional real workloads and constrained links.
-  Field-test the corrected encoded-frame queue under sender backpressure;
-  the OBS control and independent slow-reader checks cover recovery frames
-  and continued playback on other outputs.
+  Account for estimator warm-up and worker replacement, and separate return
+  benefit from the cold-start cost of a required H264 handoff.
+  Verify the macOS libaom return through its actual worker and a directly
+  connected Browser, including the compatible output and independent subscriber.
+  Extend Browser CPU-return acceptance to real workloads and constrained links.
+  [Existing load controls](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
+  Field-test the corrected encoded-frame queue under sender backpressure.
   Correlate Browser RTP headers with its buffer-clear event before changing
   large-H264 admission. The pinned Native payloader's measured frame spans
   exceed Chrome's default generic buffer; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
@@ -72,11 +66,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
-  Complete Android trial withdrawal under falling feedback. An isolated
-  allocation change delivered AV1 to an independent subscribed receiver;
-  the constrained run did not establish the sender's grant at promotion.
-  Keep that experiment separate until its effect on the compatible picture is
-  established. [Android evidence](./verification-status.md#windows-and-android)
+  Complete Android trial withdrawal under falling feedback, measuring the
+  sender's grant at promotion and its effect on the compatible picture before
+  accepting the isolated experiment. [Android evidence](./verification-status.md#windows-and-android)
   Measure the compatible picture's quality during Browser codec changes on
   constrained uplinks, separating concurrent transmission from the player's
   handoff. Presentation of previously buffered frames does not establish the

@@ -251,7 +251,7 @@ struct Encoding {
     rate: Mutex<Rate<5>>,
     #[cfg(feature = "capture")]
     limitation: Mutex<Option<Box<dyn Fn() -> Option<crate::capture::LimitationReading> + Send + Sync>>>,
-    #[cfg(all(feature = "capture", target_os = "windows"))]
+    #[cfg(feature = "capture")]
     implementation: Mutex<Option<Box<dyn Fn() -> Option<crate::capture::EncoderImplementation> + Send + Sync>>>,
 }
 
@@ -266,7 +266,7 @@ impl Video {
             rate: Mutex::new(Rate::default()),
             #[cfg(feature = "capture")]
             limitation: Mutex::new(None),
-            #[cfg(all(feature = "capture", target_os = "windows"))]
+            #[cfg(feature = "capture")]
             implementation: Mutex::new(None),
         }))
     }
@@ -280,14 +280,14 @@ impl Video {
         self.0.limitation.lock().ok()?.as_ref()?()
     }
 
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     fn software_limitation(&self) -> Option<crate::capture::LimitationReading> {
         let reading = self.limitation()?;
         (self.implementation()?.execution == crate::capture::ActualEncoderExecution::Software)
             .then_some(reading)
     }
 
-    #[cfg(all(feature = "capture", target_os = "windows"))]
+    #[cfg(feature = "capture")]
     pub fn attach_implementation_reader(
         &self,
         reader: impl Fn() -> Option<crate::capture::EncoderImplementation> + Send + Sync + 'static,
@@ -296,11 +296,11 @@ impl Video {
     }
 
     pub fn implementation(&self) -> Option<crate::capture::EncoderImplementation> {
-        #[cfg(all(feature = "capture", target_os = "windows"))]
+        #[cfg(feature = "capture")]
         {
             self.0.implementation.lock().ok()?.as_ref()?()
         }
-        #[cfg(not(all(feature = "capture", target_os = "windows")))]
+        #[cfg(not(feature = "capture"))]
         {
             None
         }
@@ -424,7 +424,7 @@ impl Input {
         Arc::new(Self {
             state: Mutex::new(State {
                 trial: None,
-                #[cfg(all(windows, feature = "capture"))]
+                #[cfg(feature = "capture")]
                 cpu_return: None,
                 rejected_format: None,
                 current: None,
@@ -455,7 +455,7 @@ enum PictureTrial {
     Presented(Video, RtpCodec),
 }
 
-#[cfg(all(windows, feature = "capture"))]
+#[cfg(feature = "capture")]
 struct CpuReturn {
     floor: Video,
     av1: Video,
@@ -464,7 +464,7 @@ struct CpuReturn {
     settings_current: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
-#[cfg(all(windows, feature = "capture"))]
+#[cfg(feature = "capture")]
 impl CpuReturn {
     fn continues(&self, reading: crate::capture::LimitationReading) -> bool {
         (self.settings_current)() && self.last.encoder == reading.encoder
@@ -475,7 +475,7 @@ impl CpuReturn {
 }
 
 struct State {
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     cpu_return: Option<CpuReturn>,
     trial: Option<PictureTrial>,
     rejected_format: Option<((crate::capture::VideoCodec, std::num::NonZeroU32), RtpCodec)>,
@@ -505,18 +505,18 @@ impl State {
         Some(frame)
     }
 
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     fn returning(&self) -> bool {
         self.cpu_return.as_ref().zip(self.pending.as_ref())
             .is_some_and(|(run, pending)| pending.video.same(&run.floor))
     }
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     fn cancel_cpu_return(&mut self) {
         if self.returning() { self.pending = None; }
         self.cpu_return = None;
     }
     fn clear_presentation(&mut self) {
-        #[cfg(all(windows, feature = "capture"))]
+        #[cfg(feature = "capture")]
         self.cancel_cpu_return();
         self.trial = None;
         self.pending = None;
@@ -535,7 +535,7 @@ impl State {
             .or(self.current.as_ref())
     }
     fn close(&mut self) {
-        #[cfg(all(windows, feature = "capture"))]
+        #[cfg(feature = "capture")]
         self.cancel_cpu_return();
         self.closed = true;
         self.clear_queue();
@@ -593,12 +593,12 @@ impl Input {
             _ => None,
         }
     }
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     pub(crate) fn cancel_cpu_return(&self) {
         self.state.lock().unwrap().cancel_cpu_return();
     }
 
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     pub(crate) fn observe_cpu_return(self: &Arc<Self>, floor: &Video, settings_current: impl Fn() -> bool + Send + Sync + 'static) {
         // Same interval as Browser watchLoad. Only the selected encoder's recorded CPU reduction counts.
         const CPU_RETURN_MS: u64 = 40_000;
@@ -920,7 +920,7 @@ impl Input {
             .is_some_and(|current| current.same(video))
         {
             state.temporal.target = temporal;
-            #[cfg(all(windows, feature = "capture"))]
+            #[cfg(feature = "capture")]
             if state.returning() { return Ok(()); }
             let cancelled = state.pending.take().is_some();
             let request = state.active && state.waiting_keyframe;
@@ -971,7 +971,7 @@ impl Input {
         if state.closed || state.active == active {
             return;
         }
-        #[cfg(all(windows, feature = "capture"))]
+        #[cfg(feature = "capture")]
         if !active { state.cancel_cpu_return(); }
         state.active = active;
         state.clear_queue();
@@ -1009,7 +1009,7 @@ impl Input {
             .as_ref()
             .is_some_and(|pending| pending.video.same(video));
         if pending {
-            #[cfg(all(windows, feature = "capture"))]
+            #[cfg(feature = "capture")]
             if state.returning() {
                 let run = state.cpu_return.as_ref().unwrap();
                 if !matches!(&state.trial, Some(PictureTrial::Presented(feed, _)) if feed.same(&run.av1))
@@ -1119,7 +1119,7 @@ impl Input {
         }
         state.temporal = temporal;
         if pending {
-            #[cfg(all(windows, feature = "capture"))]
+            #[cfg(feature = "capture")]
             if state.returning() {
                 state.trial = None;
                 state.cpu_return = None;
@@ -1231,7 +1231,7 @@ impl Input {
             return false;
         }
         if pending {
-            #[cfg(all(windows, feature = "capture"))]
+            #[cfg(feature = "capture")]
             if state.returning() { state.cancel_cpu_return(); }
             state.pending = None;
         }
@@ -1364,7 +1364,7 @@ mod tests {
         assert_eq!(reader.recv().await.unwrap().bytes[0], 21);
     }
 
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     #[tokio::test]
     async fn sustained_cpu_returns_only_the_presented_reader_at_a_current_h264_keyframe() -> Result<()> {
         use crate::capture::{ActualEncoderExecution, EncoderImplementation, LimitationDurations, LimitationReading, VideoCodec};
