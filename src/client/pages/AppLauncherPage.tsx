@@ -10,7 +10,7 @@ import { AppHeader, DiagnosticsButton } from "../components/living/Header";
 import { LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls } from "../components/living/LauncherForm";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
-import { Btn, Pill } from "../components/living/primitives";
+import { Btn, DisclosureSummary, Pill } from "../components/living/primitives";
 import { hasCopyPreference, isCopyKey, useCopy, type CopyKey } from "../ui/copy";
 import { chineseOrEnglish } from "../locales";
 import { Glyph } from "../ui/icons";
@@ -391,7 +391,7 @@ export function AppLauncherPage() {
     {isCopyKey(errorKey) && <p className="lr-client-launch-status">{t(errorKey)}</p>}
     <p className="lr-client-launch-status">{t("client.launch.retryHint")}</p>
     {error.detail && <details className="lr-client-launch-technical">
-      <summary>{t("client.launch.errorDetails")}</summary>
+      <DisclosureSummary>{t("client.launch.errorDetails")}</DisclosureSummary>
       <p className="lr-client-launch-detail">{error.detail}</p>
     </details>}
   </> : undefined;
