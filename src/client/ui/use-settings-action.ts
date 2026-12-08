@@ -82,7 +82,12 @@ export type ClosedFormSuccess = "common.saved" | "room.cache.cleared" | "room.cr
 export type ClosedFormOutcome = (target: string, error: unknown, success?: ClosedFormSuccess) => void;
 export function useSubmittedForm(open: boolean, onClose: () => void, report?: ClosedFormOutcome) {
   const view = useRef({ dismissed: false });
-  useLayoutEffect(() => { if (open) view.current = { dismissed: false }; }, [open]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const current = { dismissed: false };
+    view.current = current;
+    return () => { current.dismissed = true; };
+  }, [open]);
   return {
     close() { view.current.dismissed = true; onClose(); },
     async submit<T>(target: string, work: () => Promise<T>, closedResult?: (value: T) => ClosedFormSuccess | undefined): Promise<T> {

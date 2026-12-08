@@ -1,6 +1,6 @@
 # ADR-0015: Browser Session Lifetime Owners
 
-- Status: accepted; [TODO](../todo.md) tracks the owners not yet separated
+- Status: accepted
 - Date: 2026-11-24
 
 ## Context
