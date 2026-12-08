@@ -212,20 +212,17 @@ export function CaptureSourcePicker({
     >
       <div className="lr-source-picker-panel">
         <header className="lr-source-picker-head">
-          <span className="lr-source-picker-mark" aria-hidden="true">
-            <Glyph name="window" size={22} draw="capture-source" />
-          </span>
-            <span className="lr-source-picker-copy">
-              <strong id={`${pickerId}-title`}>{t("host.sourcePicker.title")}</strong>
-              {roomName && <small id={`${pickerId}-room`}>{roomName}</small>}
-            </span>
-          {activeTab === "camera" || nativeTab || retryNativeTab ? <Btn
-            icon="refresh" size="dense" className="lr-source-picker-refresh" title={{ text: refreshLabel }}
-            disabled={refreshing} busy={refreshing} onClick={activeTab === "camera" ? cameraSources.refresh : onRefresh}
-            hint="hint-refresh-sources" hintTone={refreshing ? "busy" : undefined}
-            hintMotion={refreshing ? "progress" : undefined} hintPlace="below" hintAlign="end" /> : null}
-          <Btn icon="x" size="dense" quiet className="lr-source-picker-close" title="common.cancel"
-            onClick={onCancel} autoFocus hint="hint-close" hintPlace="below" hintAlign="end" />
+          {roomName && <small id={`${pickerId}-room`}>{roomName}</small>}
+          <div className="lr-anchored-dialog-heading">
+            <strong id={`${pickerId}-title`}>{t("host.sourcePicker.title")}</strong>
+            {activeTab === "camera" || nativeTab || retryNativeTab ? <Btn
+              icon="refresh" size="dense" className="lr-source-picker-refresh" title={{ text: refreshLabel }}
+              disabled={refreshing} busy={refreshing} onClick={activeTab === "camera" ? cameraSources.refresh : onRefresh}
+              hint="hint-refresh-sources" hintTone={refreshing ? "busy" : undefined}
+              hintMotion={refreshing ? "progress" : undefined} hintPlace="below" hintAlign="end" /> : null}
+            <Btn icon="x" size="compact" quiet className="lr-source-picker-close" title="common.cancel"
+              onClick={onCancel} autoFocus hint="hint-close" hintPlace="below" hintAlign="end" />
+          </div>
         </header>
 
         {tabs.length > 0 && <WrappingSegmentedControl
