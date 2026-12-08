@@ -280,6 +280,13 @@ impl Video {
         self.0.limitation.lock().ok()?.as_ref()?()
     }
 
+    #[cfg(all(windows, feature = "capture"))]
+    fn software_limitation(&self) -> Option<crate::capture::LimitationReading> {
+        let reading = self.limitation()?;
+        (self.implementation()?.execution == crate::capture::ActualEncoderExecution::Software)
+            .then_some(reading)
+    }
+
     #[cfg(all(feature = "capture", target_os = "windows"))]
     pub fn attach_implementation_reader(
         &self,
@@ -581,7 +588,7 @@ impl Input {
             (Some(PictureTrial::Presented(proved, _)), Some(current))
                 if state.active && !state.closed && proved.same(current)
                     && (state.pending.is_none() || state.returning()) =>
-                current.limitation().map(|reading| (current.clone(), reading)),
+                current.software_limitation().map(|reading| (current.clone(), reading)),
             _ => None,
         };
         let Some((av1, reading)) = reading else { state.cancel_cpu_return(); return };
@@ -986,7 +993,8 @@ impl Input {
             if state.returning() {
                 let run = state.cpu_return.as_ref().unwrap();
                 if !matches!(&state.trial, Some(PictureTrial::Presented(feed, _)) if feed.same(&run.av1))
-                    || !run.av1.limitation().is_some_and(|now| run.continues(now)) {
+                    || !state.current.as_ref().is_some_and(|current| current.same(&run.av1))
+                    || !run.av1.software_limitation().is_some_and(|now| run.continues(now)) {
                     state.cancel_cpu_return();
                     return;
                 }
@@ -1292,7 +1300,7 @@ mod tests {
     #[cfg(all(windows, feature = "capture"))]
     #[tokio::test]
     async fn sustained_cpu_returns_only_the_presented_reader_at_a_current_h264_keyframe() -> Result<()> {
-        use crate::capture::{LimitationDurations, LimitationReading, VideoCodec};
+        use crate::capture::{ActualEncoderExecution, EncoderImplementation, LimitationDurations, LimitationReading, VideoCodec};
         let epoch = Instant::now();
         let time = SourceTime::local(epoch, SystemInstant::now(epoch));
         let floor = Video::new(time.clone(), Arc::new(Notify::new()));
@@ -1303,6 +1311,11 @@ mod tests {
         let record = Arc::new(Mutex::new(LimitationReading { encoder: 1, durations: LimitationDurations::default() }));
         let observed = record.clone();
         av1.attach_limitation_reader(move || Some(*observed.lock().unwrap()));
+        let execution = Arc::new(Mutex::new(None));
+        let observed = execution.clone();
+        av1.attach_implementation_reader(move || {
+            observed.lock().unwrap().map(|execution| EncoderImplementation { provider: None, execution })
+        });
         let input = av1.subscribe();
         let sibling = av1.subscribe();
         input.mark_trial();
@@ -1311,11 +1324,21 @@ mod tests {
         input.sent_trial_packet(&av1, format);
         assert!(input.promote_trial());
         input.observe_cpu_return(&floor, || true);
-        record.lock().unwrap().durations.cpu = 39_999;
+        record.lock().unwrap().durations.cpu = 40_000;
+        input.observe_cpu_return(&floor, || true);
+        assert!(!floor.needed());
+        *execution.lock().unwrap() = Some(ActualEncoderExecution::Hardware);
+        input.observe_cpu_return(&floor, || true);
+        record.lock().unwrap().durations.cpu += 40_000;
+        input.observe_cpu_return(&floor, || true);
+        assert!(!floor.needed());
+        *execution.lock().unwrap() = Some(ActualEncoderExecution::Software);
+        input.observe_cpu_return(&floor, || true);
+        record.lock().unwrap().durations.cpu += 39_999;
         input.observe_cpu_return(&floor, || true);
         input.observe_cpu_return(&floor, || true);
         assert!(!floor.needed());
-        record.lock().unwrap().durations.cpu = 40_000;
+        record.lock().unwrap().durations.cpu += 1;
         input.observe_cpu_return(&floor, || true);
         assert!(floor.needed());
         // A child restart after the request invalidates the pending return before its IDR.
@@ -1323,6 +1346,15 @@ mod tests {
         floor.write(temporal_frame(epoch, 2, None, true, true, 8));
         assert!(!floor.needed());
         assert!(input.wants_picture());
+        input.observe_cpu_return(&floor, || true);
+        record.lock().unwrap().durations.cpu += 40_000;
+        input.observe_cpu_return(&floor, || true);
+        assert!(floor.needed());
+        *execution.lock().unwrap() = Some(ActualEncoderExecution::Hardware);
+        floor.write(temporal_frame(epoch, 2, None, true, true, 8));
+        assert!(!floor.needed());
+        assert!(input.wants_picture());
+        *execution.lock().unwrap() = Some(ActualEncoderExecution::Software);
         input.observe_cpu_return(&floor, || true);
         record.lock().unwrap().durations.cpu += 40_000;
         input.observe_cpu_return(&floor, || true);

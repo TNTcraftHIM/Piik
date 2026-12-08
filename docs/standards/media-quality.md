@@ -367,12 +367,14 @@ use the MID's retained negotiated formats; a new representation cannot borrow
 an old candidate's proof. Software execution and manual H264/VP8 keep their
 chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 
-On Windows, Auto format with Software execution can return a presented AV1
-output to its negotiated H264 floor after sustained encoder-reported CPU
-limitation, using the Browser policy's observation interval. The selected
-reader switches on a fresh independent frame; other outputs and audio keep
-their own delivery. Source, settings, encoder or connection changes invalidate
-the old observation. This does not change the default hardware policy.
+On Windows, Auto format can return a presented AV1 output whose actual encoder
+is software to its negotiated H264 floor after sustained encoder-reported CPU
+limitation, using the Browser policy's observation interval. This includes Auto
+or Hardware execution that fell back to software. The execution preference stays
+unchanged. The selected reader switches on a fresh independent frame; other
+outputs and audio keep their own delivery. Source, settings, encoder or connection
+changes invalidate the old observation. Hardware or unknown AV1 implementations
+do not accumulate a software CPU-return decision.
 
 Native capture can nominate platform-provided HEVC for a compatible ordinary peer.
 The negotiated Main-tier level limits what that peer can receive. Capture and

@@ -16,7 +16,7 @@ it("offers the site check and the matching 3.0 guide after a failed first connec
   setCopy({ lang: "en" });
   vi.stubGlobal("location", new URL("https://site.invalid"));
   const html = renderToStaticMarkup(createElement(ChannelSiteEntry, {
-    channel: { connection: "reconnecting", error: null, reconnect: vi.fn(), joinAsNewIdentity: vi.fn() },
+    channel: { connection: "reconnecting", error: null, reconnect: vi.fn() },
     failure: { message: "Connection failed", connectionHelp: true },
   }));
   expect(html).toContain("<details");
@@ -28,7 +28,7 @@ it.each(["connecting", "reconnecting"] as const)("shows the previous session tim
   vi.stubGlobal("location", new URL("https://site.invalid"));
   const error = "session_expired";
   const html = renderToStaticMarkup(createElement(ChannelSiteEntry, {
-    channel: { connection, error, reconnect: vi.fn(), joinAsNewIdentity: vi.fn() },
+    channel: { connection, error, reconnect: vi.fn() },
     failure: channelErrorPresentation(error, (key, vars) => t("en", key, vars)),
   }));
   expect(html).toContain(`role="alert">${t("en", "channel.error.sessionExpired")}</p>`);
@@ -42,7 +42,7 @@ it("says a first connection is taking long and offers the site check, with no fa
   setCopy({ lang: "en" });
   vi.stubGlobal("location", new URL("https://site.invalid"));
   const render = (connection: "connecting" | "closed") => renderToStaticMarkup(createElement(ChannelSiteEntry, {
-    channel: { connection, error: null, reconnect: vi.fn(), joinAsNewIdentity: vi.fn() }, failure: { message: "", connectionHelp: false },
+    channel: { connection, error: null, reconnect: vi.fn() }, failure: { message: "", connectionHelp: false },
   }));
   const slow = t("en", "common.waitingLong");
   const waiting = render("connecting");
@@ -64,7 +64,7 @@ it.each([
   setCopy({ lang: "zh" });
   vi.stubGlobal("location", new URL("https://site.invalid"));
   const html = renderToStaticMarkup(createElement(ChannelSiteEntry, {
-    channel: { connection: "closed", error, reconnect: vi.fn(), joinAsNewIdentity: vi.fn() },
+    channel: { connection: "closed", error, reconnect: vi.fn() },
     failure: channelErrorPresentation(error, (key, vars) => t("zh", key, vars)),
   }));
   expect(html).toContain(`role="alert">${t("zh", message)}</p>`);
@@ -75,11 +75,12 @@ it.each([
 it.each([
   ["page_update_required", "channel.error.pageUpdateRequired", "common.refresh"],
   ["domain_update_required", "channel.error.domainUpdateRequired", "channel.siteEntry.reconnect"],
+  ["invalid_credential", "channel.error.invalidCredential", "channel.siteEntry.reconnect"],
 ] as const)("shows the required recovery action for %s", (error, message, action) => {
   setCopy({ lang: "en" });
   vi.stubGlobal("location", new URL("https://site.invalid"));
   const html = renderToStaticMarkup(createElement(ChannelSiteEntry, {
-    channel: { connection: "closed", error, reconnect: vi.fn(), joinAsNewIdentity: vi.fn() },
+    channel: { connection: "closed", error, reconnect: vi.fn() },
     failure: channelErrorPresentation(error, (key, vars) => t("en", key, vars)),
   }));
   expect(html).toContain('role="alert">' + t("en", message) + "</p>");

@@ -249,6 +249,6 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     setMicrophoneMode: session.setMicrophoneMode, setActivationThreshold: session.setActivationThreshold,
     talk: session.talk, microphoneLevel: session.microphoneLevel,
     setVoiceVolume: session.setVoiceVolume, setVoiceMuted: session.setVoiceMuted,
-    setDeafened: session.setDeafened, clearError: session.clearError, reconnect, joinAsNewIdentity: session.joinAsNewIdentity,
+    setDeafened: session.setDeafened, clearError: session.clearError, reconnect,
   };
 }

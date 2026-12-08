@@ -100,10 +100,10 @@ struct VideoSettingsRequest {
 
 impl Control {
     #[cfg(windows)]
-    pub(super) fn software_h264_settings(&self) -> Option<impl Fn() -> bool + Send + Sync + 'static> {
+    pub(super) fn auto_h264_settings(&self) -> Option<impl Fn() -> bool + Send + Sync + 'static> {
         let encoding = self.encoding.subscribe();
         let edits = self.video_edits.subscribe();
-        if *encoding.borrow() != Some((VideoCodec::H264, VideoCodecMode::Auto, EncodingExecution::Software))
+        if !matches!(*encoding.borrow(), Some((VideoCodec::H264, VideoCodecMode::Auto, _)))
             || *edits.borrow() != 0 {
             return None;
         }
@@ -562,8 +562,13 @@ pub(crate) mod tests {
             let control = Control { video: frames.control(), encoding: watch::channel(None).0,
                 video_settings, video_requests, video_edits: watch::channel(0).0 };
 
-            control.encoding.send_replace(Some((VideoCodec::H264, VideoCodecMode::Auto, EncodingExecution::Software)));
-            let old_settings = control.software_h264_settings().unwrap();
+            control.encoding.send_replace(Some((VideoCodec::H264, VideoCodecMode::Av1, EncodingExecution::Software)));
+            assert!(control.auto_h264_settings().is_none());
+            for execution in [EncodingExecution::Hardware, EncodingExecution::Software, EncodingExecution::Auto] {
+                control.encoding.send_replace(Some((VideoCodec::H264, VideoCodecMode::Auto, execution)));
+                assert!(control.auto_h264_settings().unwrap()());
+            }
+            let old_settings = control.auto_h264_settings().unwrap();
             assert!(old_settings());
             // A codec edit and a quality edit can arrive before the actor takes the first.
             let codec = control.configure_encoding(VideoCodecMode::Auto, EncodingExecution::Auto);
@@ -581,7 +586,7 @@ pub(crate) mod tests {
             assert!(futures_util::poll!(&mut update).is_pending());
             let encoding = requests.recv().await.unwrap();
             assert!(!old_settings());
-            assert!(control.software_h264_settings().is_none());
+            assert!(control.auto_h264_settings().is_none());
             assert!(matches!(encoding.change, VideoChange::Encoding(..)));
             encoding.result.send(Ok(VideoCodec::Vp8)).unwrap();
             assert_eq!(codec.await?, VideoCodec::Vp8);

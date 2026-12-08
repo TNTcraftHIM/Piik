@@ -563,7 +563,7 @@ export class ChannelSession {
     if (event.sender.peerId === self || recipient === self) this.feedbackAudio.play("throw");
   }
 
-  private connect(acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined, newIdentity = false): void {
+  private connect(acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined): void {
     if (this.closed) {
       this.closed = false;
       this.releasePreferenceListener = subscribeRoomPreferences(() => this.applyFeedbackSound(readRoomPreferences("feedbackSound")));
@@ -632,7 +632,7 @@ export class ChannelSession {
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url);
     const decoder = new ChannelEventDecoder();
-    const credential = newIdentity ? undefined : this.credential;
+    const credential = this.credential;
     let sentBootstrap: OwnerBootstrap | undefined;
     this.socket = socket;
     this.patch({ connection: this.view.sessionId ? "reconnecting" : "connecting" });
@@ -640,7 +640,7 @@ export class ChannelSession {
       try {
         await this.conversation.initialize();
         if (this.socket !== socket || this.closed) return;
-        sentBootstrap = newIdentity ? undefined : this.ownerBootstrap;
+        sentBootstrap = this.ownerBootstrap;
         this.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: typeof RTCPeerConnection === "function", name: stored(nameKey) ?? "", credential, ownerKey: sentBootstrap?.key, sessionId: this.view.sessionId ?? undefined });
       } catch (error) {
         if (this.socket === socket && !this.closed) {
@@ -658,6 +658,14 @@ export class ChannelSession {
         checkDomainVersion(raw, PRODUCT_VERSION);
         const event = decoder.decode(raw, wireBytes);
         if (!event) return;
+        if (event.type === "error" && event.code === "invalid_credential" && credential !== undefined
+          && this.view.connection !== "connected" && !acceptWelcome) {
+          this.close();
+          this.credential = undefined;
+          this.ownerBootstrap = undefined;
+          this.connect();
+          return;
+        }
         if (event.type === "welcome") {
           const restored = sentBootstrap?.restoredOwner;
           if (restored && (event.state.channel.id !== restored.domainId || event.state.channel.ownerId !== restored.userId
@@ -4246,11 +4254,6 @@ export class ChannelSession {
     this.rejectRequests("disconnected");
     this.beginRecovery();
     this.connect();
-  };
-
-  joinAsNewIdentity = (): void => {
-    this.close();
-    this.connect(undefined, true);
   };
 
   private rejectRequests(message: string): void {
