@@ -106,11 +106,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   attributing the failure to a NAT mapping class or changing the probe budget.
 - [ ] **Native window typography.** Verify the shared type scale in the Windows
   App's caption and permission windows.
-- [ ] **Browser session ownership.** Continue accepted
-  [ADR-0015](./adr/0015-browser-session-lifetime-owners.md) with remaining
-  history and operation-feedback ownership. Follow started room requests
-  through confirmation or uncertain outcome, independently of the visible
-  room and Stage-owned players.
 - [ ] **Webpage source selection and watching continuity.** Complete
   matching-package GUI checks for popup selection, consecutive source
   replacements and a viewer choosing another video within the same webpage.

@@ -248,7 +248,7 @@ test("a displayed restore result follows the selected language", async () => {
   } finally { await act(() => root.unmount()); setCopy({ lang: "en" }); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
-test.each(["open", "dismissed"] as const)("local cache completion goes to its current settings surface (%s)", async result => {
+test.each(["open", "dismissed", "room removed"] as const)("local cache completion goes to its current settings surface (%s)", async result => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
   const onClosedOutcome = vi.fn();
@@ -270,8 +270,9 @@ test.each(["open", "dismissed"] as const)("local cache completion goes to its cu
     expect(clearLocalRoomCache).toHaveBeenCalledExactlyOnceWith("garden");
     expect(container.textContent).not.toContain(say("room.cache.cleared"));
     if (result === "dismissed") await click("Dismiss settings fixture");
+    if (result === "room removed") await act(() => root.render(null));
     await act(async () => complete());
-    if (result === "dismissed") {
+    if (result !== "open") {
       expect(onClosedOutcome).toHaveBeenCalledExactlyOnceWith("Garden", undefined, "room.cache.cleared");
       expect(container.textContent).not.toContain(say("room.cache.cleared"));
     } else {
