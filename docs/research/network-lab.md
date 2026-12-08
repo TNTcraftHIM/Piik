@@ -404,24 +404,44 @@ more evidence.
 
 ### Playable Route Improvement
 
-An independently supplied parent can improve playback. Under a 1.467 Mbps
-A-to-Viewer limit at `64e6281e`, an explicit Switch to already connected B
-committed after 7.45 s and raised playback from 160 × 90 at 13.66 fps to
-640 × 360 at 29.70 fps. The old picture lease retired while base duties, room
-voice and the second room's connection stayed live. An automatic comparison
-isolated a 2.223 Mbps egress limit at Native relay A that could carry one copy
-and fell short of two. The source fed A and B independently, and B already
-held the publication and a confirmed path to the second viewer. Real sender
-reports opened the candidate and receiver proof committed B after 20.45 s,
-with a 133.4 ms handoff gap. The moved viewer presented at 640 pixels wide and
-23.6 fps without a new freeze, against 320–640 pixels at 16.1 fps and one
-0.932-second freeze in the matched baseline segment. The first viewer kept
-playing and the source retained both copies. In the `0babfe65` trigger
-experiment, a continuing local limit gave a playback gain. Under a shared
-Viewer downlink, no switch qualified and the incumbent froze once during
-overlap. Removing the limit
-at trigger time let the baseline reach 640 pixels at its first 2.26 s sample,
-ahead of the trial arm at 14.53 s.
+An independently supplied parent can improve playback. On 2026-12-08 two
+ordinary beta.123 Apps (`19bf1b5d6`) received independent supplies from S
+through linked Browser demand. A served V1 and V2; B held confirmed standby
+pairs. A's two external outputs shared a 916-kbit/s queue, sufficient for one
+measured copy but not both. Actual limitation reports opened B's candidate;
+receiver proof selected it at +25.32 s, then A's old V2 copy retired. The
+selected video elements had a 14.3 ms handoff gap.
+
+In the matched post-selection interval, V2 presented all 331 frames at
+640×360, versus 38 of 330 when staying on A. V1 presented 269 of 327 full-size
+frames, versus none of 330. Both retained about 24 fps. The comparison stops
+at +39 s, before the stay arm opened its own competing candidate. During
+overlap, V2's old route accrued another 199 ms of RTC freeze; that arm had
+already suffered freezes and greater queue backlog before comparison, so
+the extra freeze cannot be attributed to the candidate. No matched-content
+fidelity or end-to-end latency was measured. The Apps forwarded VP8 rather
+than encoding it: their output metrics and real limitation transitions do
+not verify worker CPU attribution or expose numeric encoder grants.
+
+Replaying the current receiver proof against the historical `0babfe65`
+controls approved the continuing edge-limit case and rejected all ten
+observations under a common Viewer downlink limit. It also approved the
+natural-recovery case: staying recovered full-size pictures at the first
+2.26 s sample, ahead of the trial at 14.53 s. Those controls used an
+experimental single-copy trigger, not the current two-copy limitation rule,
+and lack the second flow's clearance time. They do not establish a current
+production miscommit. Requiring strictly greater candidate dimensions would
+also approve the slower recovery, so it does not resolve that question.
+
+A second ordinary-App pair removed the same egress restriction as soon as
+the room writer received the second real limited report. B's candidate decoded
+after 120 ms, but V2 regained full-size pictures on A at +2.38 s. A reported
+clear at +4.002 s; the room withdrew B in the next millisecond, before readiness
+or selection. Both original flows stayed selected through the 28-second
+recovery interval without new RTC freezes, as did the stay arm. The arms
+reached the trigger after different shaped durations, so their recovery times
+do not measure a benefit from opening the candidate. This verifies the existing
+withdrawal in that condition without adding a receiver gate.
 
 With a shared source uplink, both Browser and Native alternates have presented
 without obtaining continuous non-regression proof. Changing the share's direct
