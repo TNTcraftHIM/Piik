@@ -1,5 +1,6 @@
 .c3-settings-dialog { width: min(760px, calc(100vw - 24px)); max-height: min(90dvh, calc(var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px))) - 24px)); inset-block: var(--surface-inset-top, 0px) 0; margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 22px; background: var(--paper); color: var(--ink); box-shadow: var(--panel-shadow); }
-.c3-settings-dialog:has(.c3-settings-navigation) { --tabbed-dialog-gutter: max(12px, calc(var(--dialog-available-height, 100dvh) * .05)); margin-block: var(--tabbed-dialog-gutter) auto; max-height: calc(var(--dialog-available-height, 100dvh) - 2 * var(--tabbed-dialog-gutter)); }
+/* A task dialog keeps its top edge while its content grows or its tab changes; a confirmation and an image stay centred. */
+.c3-settings-dialog:not([role="alertdialog"], [data-modal-material="image"]) { --dialog-gutter: max(12px, calc(var(--dialog-available-height, 100dvh) * .05)); margin-block: var(--dialog-gutter) auto; max-height: calc(var(--dialog-available-height, 100dvh) - 2 * var(--dialog-gutter)); }
 .c3-settings-dialog[data-compact] { width: min(520px, calc(100vw - 24px)); }
 .c3-settings-dialog[open] { display: flex; flex-direction: column; }
 /* The close control shares the title's line; a caption takes the line above. */
