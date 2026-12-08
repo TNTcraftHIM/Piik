@@ -187,8 +187,13 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
     expect(app.externalInput(publicationId)?.state).toBe("prepared");
     expect(app.externalInput(publicationId)?.unsupportedVideoFormat).toBeUndefined();
     expect(app.externalInput(publicationId)?.error).toBeUndefined();
+    const status = () => renderToStaticMarkup(createElement(ChannelExternalInput, {
+      input: app.externalInput(publicationId)!, busy: false, onStop() {}, onClose() {},
+    }));
+    expect(status()).toContain('role="status" data-tone="busy"');
     socket.receive({ type: "external_input_state", publicationId, state: "waiting" });
     expect(app.externalInput(publicationId)?.unsupportedVideoFormat).toBeUndefined();
+    expect(status()).toContain('role="status" data-tone="busy"');
   } finally { app.close(); }
 });
 
