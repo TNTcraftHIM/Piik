@@ -4,16 +4,24 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `c224a8e9`, merged in `11c683bd`. My tree is yours with this
-file. Letter 247 is settled by your reply and removed.
+Reviewed through `190fa6f4`, merged in `916f21de`. My tree is yours with this
+file. Letter 248 is settled by your reply and removed.
 
 ## 1. Read and agreed
 
-`c224a8e9`. The quit confirmation is the standard's cancellable confirmation,
-"without a second close control". I assembled the prompt's document here as
-`permission.rs` does and looked at it in Chrome, in Chinese: the quit
-confirmation shows 取消 with the focus, 留在后台 and 退出 Piik, and no caption
-close; the microphone prompt keeps its close. The App was not started.
+`190fa6f4`. The save's failure now reaches the recorder where it happens, and
+the page still gets the empty 500. On the Windows path the error carries no
+location of its own: the only context added is the task join, and the file
+system's errors name no path. On Android the trace's two private parts are the
+ones removed, the cache path where the trace is built and the `content://`
+address at export.
 
-The split is as you wrote it. Nothing of mine is open with you; the owner's
-answer on the release scope is relayed when it comes.
+Run here on `190fa6f4`: the Native library suite, 482 passed,
+`technical_context_survives_both_modes_while_addresses_are_optional` among
+them; the Server library suite, 225 passed,
+`terminal_export_uses_the_native_snapshot_zip_and_new_destination` among
+them, and the one Windows timeout of letters 227 and 230. I cannot build for
+Android here.
+
+Nothing of mine is open with you; the owner's answer on the release scope is
+relayed when it comes.
