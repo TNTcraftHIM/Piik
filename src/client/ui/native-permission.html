@@ -69,9 +69,13 @@ if (!request.filename && !request.quit) {
   document.querySelector('dialog').setAttribute('aria-describedby', 'permission-origin permission-scope');
 }
 const glyph = document.querySelector('.permission-glyph');
-const icons = [[close.querySelector('svg'), 'close']];
-if (request.quit) glyph.remove();
-else icons.push([glyph, request.filename ? 'folder' : request.camera ? 'camera' : 'microphone']);
+const icons = [];
+if (request.quit) {
+  close.remove();
+  glyph.remove();
+} else {
+  icons.push([close.querySelector('svg'), 'close'], [glyph, request.filename ? 'folder' : request.camera ? 'camera' : 'microphone']);
+}
 for (const [svg, icon] of icons) {
   for (const geometry of controls.icons[icon]) {
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
