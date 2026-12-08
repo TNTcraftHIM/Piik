@@ -195,6 +195,7 @@ export const zh = {
   "room.settings.confirmClearLocalCache": "清除此身份在本机为「{name}」缓存的附件？房间记录和已保存的下载会保留。仅在本机有副本的文件，请先保存。",
   "room.backup.title": "房间备份",
   "invite.room.title": "邀请进入 {name}",
+  "invite.room.heading": "邀请朋友",
   "invite.room.confirmReset": "确认重置邀请",
   "invite.room.generate": "生成免密邀请",
   "invite.room.publicNote": "能使用本站点的人都可打开此链接进入房间。",

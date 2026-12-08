@@ -197,6 +197,7 @@ export const en: Record<CopyKey, string> = {
   "room.settings.confirmClearLocalCache": "Clear your cached attachments for {name} on this device? Room records and saved downloads are kept. If this device has the only copy of a file, save it first.",
   "room.backup.title": "Room backup",
   "invite.room.title": "Invite to {name}",
+  "invite.room.heading": "Invite friends",
   "invite.room.confirmReset": "Confirm invitation reset",
   "invite.room.generate": "Generate password-free invitation",
   "invite.room.publicNote": "Anyone who can use this site can open this link to enter.",

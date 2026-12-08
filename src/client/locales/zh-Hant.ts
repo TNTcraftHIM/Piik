@@ -191,6 +191,7 @@ export const zhHant = {
   "room.settings.confirmRemove": "要從本站房間目錄中移除「{name}」嗎？移除後將無法從本站進入，房間資料仍保留在託管端。",
   "room.backup.title": "房間備份",
   "invite.room.title": "邀請進入 {name}",
+  "invite.room.heading": "邀請朋友",
   "invite.room.confirmReset": "確認重設邀請",
   "invite.room.generate": "產生免密碼邀請",
   "invite.room.publicNote": "能使用本站點的人都可開啟此連結進入房間。",
