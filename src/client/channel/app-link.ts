@@ -421,7 +421,8 @@ export class ChannelApp {
   private captures = new Map<string, { id: string; kind: "capture" | "external" }>();
   private externalInputs = new Map<string, NativeExternalInput>();
   private audioStates = new Map<string, z.infer<typeof audioStateSchema>>();
-  private prepared = new Map<string, { kind: "capture"; requestId: string } | { kind: "external" }>();
+  private prepared = new Map<string, { kind: "capture"; requestId: string } | { kind: "external"; requestId?: string }>();
+  private cancelling = new Map<string, Promise<void>>();
   private activationURL?: string;
   private renderEndpoints?: { id: string }[];
   private processAudioExclusion = false;
@@ -820,9 +821,16 @@ export class ChannelApp {
     return preview;
   }
 
+  private cancelPreparationOnAbort(publicationId: string, requestId: string, signal?: AbortSignal): () => void {
+    const cancel = () => { void this.cancelCapture(publicationId, requestId).catch(() => {}); };
+    signal?.addEventListener("abort", cancel, { once: true });
+    return () => signal?.removeEventListener("abort", cancel);
+  }
+
   async prepareCapture(publicationId: string, roomId: string, {
     target, audio, showCaptureBorder, showCursor, excludeAudio, renderEndpointId, profile, codecMode, encodingExecution, gain = 1,
-  }: NativeCaptureSelection & { profile: QualityProfile; codecMode: BrowserVideoCodecMode; encodingExecution: EncodingExecution; gain?: number }): Promise<PreparedNativeCapture> {
+  }: NativeCaptureSelection & { profile: QualityProfile; codecMode: BrowserVideoCodecMode; encodingExecution: EncodingExecution; gain?: number }, signal?: AbortSignal): Promise<PreparedNativeCapture> {
+    signal?.throwIfAborted();
     const settings = { width: profile.resolution.width, height: profile.resolution.height,
       fps: profile.maxFramerate, bitrate: profile.maxBitrate, degradationPreference: profile.degradationPreference };
     if (!this.connected) throw new Error("app_disconnected");
@@ -830,6 +838,7 @@ export class ChannelApp {
     if (excludeAudio && (!audio || target.kind !== "display" || excludeAudio.kind !== "window" || !this.processAudioExclusion)) throw new Error("audio exclusion unavailable");
     const preparation = { kind: "capture", requestId: crypto.randomUUID() } as const;
     this.prepared.set(publicationId, preparation);
+    const unlisten = this.cancelPreparationOnAbort(publicationId, preparation.requestId, signal);
     let reply: unknown;
     try {
       reply = await this.request({ type: "prepare_capture", publicationId, roomId, target, audio, settings, codecMode, encodingExecution, showCaptureBorder,
@@ -839,7 +848,7 @@ export class ChannelApp {
       // A rejected prepare owns no lease. Another source may still be preparing.
       if (this.prepared.get(publicationId) === preparation) this.prepared.delete(publicationId);
       throw error;
-    }
+    } finally { unlisten(); }
     if (this.prepared.get(publicationId) !== preparation) throw new DOMException("Capture cancelled", "AbortError");
     const capture = preparedCaptureSchema.safeParse(reply);
     if (capture.success) return capture.data;
@@ -847,16 +856,18 @@ export class ChannelApp {
     throw capture.error;
   }
 
-  async prepareExternalInput(publicationId: string, roomId: string): Promise<void> {
-    const preparation = { kind: "external" } as const;
+  async prepareExternalInput(publicationId: string, roomId: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    const preparation = { kind: "external", requestId: crypto.randomUUID() } as const;
     this.prepared.set(publicationId, preparation);
+    const unlisten = this.cancelPreparationOnAbort(publicationId, preparation.requestId, signal);
     let reply: unknown;
     try {
-      reply = await this.request({ type: "prepare_external_input", publicationId, roomId });
+      reply = await this.request({ type: "prepare_external_input", publicationId, roomId }, preparation.requestId);
     } catch (error) {
       if (this.prepared.get(publicationId) === preparation) this.prepared.delete(publicationId);
       throw error;
-    }
+    } finally { unlisten(); }
     if (this.prepared.get(publicationId) !== preparation) throw new DOMException("Input cancelled", "AbortError");
     const input = externalInputSchema.safeParse(reply);
     if (!input.success) {
@@ -974,22 +985,28 @@ export class ChannelApp {
     else this.externalInputs.delete(publicationId);
   }
 
-  async cancelCapture(publicationId: string): Promise<void> {
+  async cancelCapture(publicationId: string, preparationId?: string): Promise<void> {
     const prepared = this.prepared.get(publicationId);
+    if (preparationId !== undefined && prepared?.requestId !== preparationId) return;
     this.prepared.delete(publicationId);
     const external = prepared?.kind === "external";
-    const pending = [...this.requests].filter(([, { command }]) => command.publicationId === publicationId
-      && (external ? command.type === "prepare_external_input"
+    const pending = [...this.requests].filter(([id, { command }]) => preparationId ? id === preparationId
+      : command.publicationId === publicationId && (external ? command.type === "prepare_external_input"
         : command.type === "prepare_capture" || command.type === "capture_microphone"));
-    if (!prepared && !pending.length) return;
+    if (!prepared && !pending.length) return this.cancelling.get(publicationId);
     const cancelling = this.connected
-      ? this.request({ type: external ? "cancel_external_input" : "cancel_capture", publicationId })
+      ? this.request<void>({ type: external ? "cancel_external_input" : "cancel_capture", publicationId })
       : undefined;
+    // Stop and picker Cancel can join the wire cancellation after local rejection.
+    if (cancelling) this.cancelling.set(publicationId, cancelling);
     for (const [id, request] of pending) {
       this.requests.delete(id);
       request.reject(new DOMException("Capture cancelled", "AbortError"));
     }
-    await cancelling;
+    try { await cancelling; }
+    finally {
+      if (this.cancelling.get(publicationId) === cancelling) this.cancelling.delete(publicationId);
+    }
   }
 
   async stopCapture(publicationId: string, successorWatchId?: string): Promise<string | void> {
@@ -1007,16 +1024,20 @@ export class ChannelApp {
     const capture = this.captures.get(publicationId);
     const external = this.externalInputs.get(publicationId);
     const prepared = this.prepared.get(publicationId);
-    if (!this.connected || (!capture && !prepared && !external)) return;
+    const cancelling = this.cancelling.get(publicationId);
+    if (!this.connected || (!capture && !prepared && !external)) {
+      await cancelling;
+      return;
+    }
 
     let stopped = publicationId;
     if (capture?.kind === "capture") {
-      await this.request({ type: "stop_selected_capture", captureId: capture.id });
+      await Promise.all([this.request({ type: "stop_selected_capture", captureId: capture.id }), cancelling?.catch(() => {})]);
       const current = [...this.captures].find(([, value]) => value === capture)?.[0];
       if (!current) return;
       stopped = current;
     } else {
-      await this.request({ type: "stop_capture", publicationId });
+      await Promise.all([this.request({ type: "stop_capture", publicationId }), cancelling?.catch(() => {})]);
       if (this.captures.get(publicationId) !== capture) return;
     }
 

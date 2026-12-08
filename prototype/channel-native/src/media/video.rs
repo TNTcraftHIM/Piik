@@ -259,6 +259,11 @@ impl Video {
         *self.0.limitation.lock().unwrap() = Some(Box::new(reader));
     }
 
+    #[cfg(feature = "capture")]
+    fn limitation(&self) -> Option<crate::capture::LimitationReading> {
+        self.0.limitation.lock().ok()?.as_ref()?()
+    }
+
     pub fn codec(&self) -> Option<&RtpCodec> {
         self.0.codec.get()
     }
@@ -318,6 +323,13 @@ impl Video {
             self.request_keyframe();
         }
     }
+    fn attach(&self, input: &Arc<Input>) {
+        let mut outputs = self.0.outputs.lock().unwrap();
+        outputs.retain(|reader| reader.strong_count() > 0);
+        if !outputs.iter().any(|reader| reader.ptr_eq(&Arc::downgrade(input))) {
+            outputs.push(Arc::downgrade(input));
+        }
+    }
     fn inputs(&self) -> Vec<Arc<Input>> {
         // Never hold a feed lock while entering an Output's selection/queue lock.
         let mut outputs = self.0.outputs.lock().unwrap();
@@ -364,6 +376,8 @@ impl Input {
         Arc::new(Self {
             state: Mutex::new(State {
                 trial: None,
+                #[cfg(all(windows, feature = "capture"))]
+                cpu_return: None,
                 rejected_format: None,
                 current: None,
                 temporal: Temporal::default(),
@@ -392,7 +406,28 @@ enum Av1Trial {
     Presented(Video, RtpCodec),
 }
 
+#[cfg(all(windows, feature = "capture"))]
+struct CpuReturn {
+    floor: Video,
+    av1: Video,
+    last: crate::capture::LimitationReading,
+    cpu_ms: u64,
+    settings_current: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+#[cfg(all(windows, feature = "capture"))]
+impl CpuReturn {
+    fn continues(&self, reading: crate::capture::LimitationReading) -> bool {
+        (self.settings_current)() && self.last.encoder == reading.encoder
+            && self.last.durations.none == reading.durations.none
+            && self.last.durations.bandwidth == reading.durations.bandwidth
+            && self.last.durations.cpu <= reading.durations.cpu
+    }
+}
+
 struct State {
+    #[cfg(all(windows, feature = "capture"))]
+    cpu_return: Option<CpuReturn>,
     trial: Option<Av1Trial>,
     rejected_format: Option<((crate::capture::VideoCodec, std::num::NonZeroU32), RtpCodec)>,
     current: Option<Video>,
@@ -405,7 +440,19 @@ struct State {
     closed: bool,
 }
 impl State {
+    #[cfg(all(windows, feature = "capture"))]
+    fn returning(&self) -> bool {
+        self.cpu_return.as_ref().zip(self.pending.as_ref())
+            .is_some_and(|(run, pending)| pending.video.same(&run.floor))
+    }
+    #[cfg(all(windows, feature = "capture"))]
+    fn cancel_cpu_return(&mut self) {
+        if self.returning() { self.pending = None; }
+        self.cpu_return = None;
+    }
     fn clear_presentation(&mut self) {
+        #[cfg(all(windows, feature = "capture"))]
+        self.cancel_cpu_return();
         self.trial = None;
         self.pending = None;
         self.clear_current();
@@ -423,6 +470,8 @@ impl State {
             .or(self.current.as_ref())
     }
     fn close(&mut self) {
+        #[cfg(all(windows, feature = "capture"))]
+        self.cancel_cpu_return();
         self.closed = true;
         self.queue.clear();
         self.pending = None;
@@ -479,6 +528,42 @@ impl Input {
             _ => None,
         }
     }
+    #[cfg(all(windows, feature = "capture"))]
+    pub(crate) fn cancel_cpu_return(&self) {
+        self.state.lock().unwrap().cancel_cpu_return();
+    }
+
+    #[cfg(all(windows, feature = "capture"))]
+    pub(crate) fn observe_cpu_return(self: &Arc<Self>, floor: &Video, settings_current: impl Fn() -> bool + Send + Sync + 'static) {
+        // Same interval as Browser watchLoad. Only the selected encoder's recorded CPU reduction counts.
+        const CPU_RETURN_MS: u64 = 40_000;
+        let mut state = self.state.lock().unwrap();
+        let reading = match (&state.trial, &state.current) {
+            (Some(Av1Trial::Presented(proved, _)), Some(current))
+                if state.active && !state.closed && proved.same(current)
+                    && (state.pending.is_none() || state.returning()) =>
+                current.limitation().map(|reading| (current.clone(), reading)),
+            _ => None,
+        };
+        let Some((av1, reading)) = reading else { state.cancel_cpu_return(); return };
+        if !settings_current() { state.cancel_cpu_return(); return; }
+        let same = state.cpu_return.as_ref().is_some_and(|run|
+            run.av1.same(&av1) && run.floor.same(floor) && run.continues(reading));
+        if !same {
+            state.cancel_cpu_return();
+            state.cpu_return = Some(CpuReturn { floor: floor.clone(), av1, last: reading, cpu_ms: 0, settings_current: Box::new(settings_current) });
+            return;
+        }
+        let run = state.cpu_return.as_mut().unwrap();
+        run.cpu_ms += reading.durations.cpu - run.last.durations.cpu;
+        run.last = reading;
+        if run.cpu_ms < CPU_RETURN_MS || state.pending.is_some() { return; }
+        state.pending = Some(Pending { video: floor.clone(), required: false, temporal: None, formats: None });
+        drop(state);
+        floor.attach(self);
+        floor.request_keyframe();
+    }
+
     pub(crate) fn wants_av1(&self) -> bool {
         self.state.lock().unwrap().trial.is_some()
     }
@@ -761,6 +846,8 @@ impl Input {
             .is_some_and(|current| current.same(video))
         {
             state.temporal.target = temporal;
+            #[cfg(all(windows, feature = "capture"))]
+            if state.returning() { return Ok(()); }
             let cancelled = state.pending.take().is_some();
             let request = state.active && state.waiting_keyframe;
             drop(state);
@@ -797,15 +884,7 @@ impl Input {
         });
         let active = state.active;
         drop(state);
-        let mut outputs = video.0.outputs.lock().unwrap();
-        outputs.retain(|output| output.strong_count() > 0);
-        if !outputs
-            .iter()
-            .any(|output| output.ptr_eq(&Arc::downgrade(self)))
-        {
-            outputs.push(Arc::downgrade(self));
-        }
-        drop(outputs);
+        video.attach(self);
         self.changed.notify_one();
         if active {
             video.request_keyframe();
@@ -817,6 +896,8 @@ impl Input {
         if state.closed || state.active == active {
             return;
         }
+        #[cfg(all(windows, feature = "capture"))]
+        if !active { state.cancel_cpu_return(); }
         state.active = active;
         state.queue.clear();
         state.waiting_keyframe = true;
@@ -853,6 +934,20 @@ impl Input {
             .as_ref()
             .is_some_and(|pending| pending.video.same(video));
         if pending {
+            #[cfg(all(windows, feature = "capture"))]
+            if state.returning() {
+                let run = state.cpu_return.as_ref().unwrap();
+                if !matches!(&state.trial, Some(Av1Trial::Presented(feed, _)) if feed.same(&run.av1))
+                    || !run.av1.limitation().is_some_and(|now| run.continues(now)) {
+                    state.cancel_cpu_return();
+                    return;
+                }
+                if frame.keyframe && state.last.as_ref().is_some_and(|(_, last)| frame.presentation_time <= *last) {
+                    drop(state);
+                    video.request_keyframe();
+                    return;
+                }
+            }
             let candidate = state.pending.as_ref().unwrap();
             if let Some((formats, request)) = &candidate.formats {
                 if let Some(Av1Trial::Presented(proved, receiver)) = &state.trial {
@@ -948,6 +1043,11 @@ impl Input {
         }
         state.temporal = temporal;
         if pending {
+            #[cfg(all(windows, feature = "capture"))]
+            if state.returning() {
+                state.trial = None;
+                state.cpu_return = None;
+            }
             if let Some(Av1Trial::Presented(proved, _)) = &mut state.trial {
                 *proved = video.clone();
             }
@@ -975,8 +1075,8 @@ impl Input {
     /// What has held down the picture of the encoding this output sends now, where its encoder says.
     pub fn current_limitation(&self) -> Option<(Video, crate::capture::LimitationReading)> {
         let video = { let state = self.state.lock().ok()?; if !state.active || state.closed { return None; } state.current.clone()? };
-        let reader = video.0.limitation.lock().ok()?;
-        Some((video.clone(), reader.as_ref()?()?))
+        let reading = video.limitation()?;
+        Some((video, reading))
     }
 
     pub fn request_keyframe(&self) {
@@ -1048,6 +1148,8 @@ impl Input {
             return false;
         }
         if pending {
+            #[cfg(all(windows, feature = "capture"))]
+            if state.returning() { state.cancel_cpu_return(); }
             state.pending = None;
         }
         let current = state.current.as_ref().is_some_and(|v| v.same(video));
@@ -1137,6 +1239,52 @@ mod tests {
                 ..Default::default()
             }),
         }
+    }
+
+    #[cfg(all(windows, feature = "capture"))]
+    #[tokio::test]
+    async fn sustained_cpu_returns_only_the_presented_reader_at_a_current_h264_keyframe() -> Result<()> {
+        use crate::capture::{LimitationDurations, LimitationReading, VideoCodec};
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let floor = Video::new(time.clone(), Arc::new(Notify::new()));
+        floor.set_codec(RtpCodec::h264([0x42, 0xe0, 0x1f]))?;
+        let av1 = Video::new(time, floor.changed());
+        let format = VideoCodec::Av1.matching_format();
+        av1.set_codec(format.clone())?;
+        let record = Arc::new(Mutex::new(LimitationReading { encoder: 1, durations: LimitationDurations::default() }));
+        let observed = record.clone();
+        av1.attach_limitation_reader(move || Some(*observed.lock().unwrap()));
+        let input = av1.subscribe();
+        let sibling = av1.subscribe();
+        input.mark_trial();
+        av1.write(temporal_frame(epoch, 1, None, true, true, 8));
+        input.recv().await.unwrap();
+        input.sent_trial_packet(&av1, format);
+        assert!(input.promote_trial());
+        input.observe_cpu_return(&floor, || true);
+        record.lock().unwrap().durations.cpu = 39_999;
+        input.observe_cpu_return(&floor, || true);
+        input.observe_cpu_return(&floor, || true);
+        assert!(!floor.needed());
+        record.lock().unwrap().durations.cpu = 40_000;
+        input.observe_cpu_return(&floor, || true);
+        assert!(floor.needed());
+        // A child restart after the request invalidates the pending return before its IDR.
+        record.lock().unwrap().encoder = 2;
+        floor.write(temporal_frame(epoch, 2, None, true, true, 8));
+        assert!(!floor.needed());
+        assert!(input.wants_av1());
+        input.observe_cpu_return(&floor, || true);
+        record.lock().unwrap().durations.cpu += 40_000;
+        input.observe_cpu_return(&floor, || true);
+        floor.write(temporal_frame(epoch, 2, None, false, false, 8));
+        assert!(input.wants_av1());
+        floor.write(temporal_frame(epoch, 3, None, true, true, 8));
+        assert!(!input.wants_av1());
+        assert!(input.recv_with_source().await.unwrap().0.same(&floor));
+        assert!(sibling.recv_with_source().await.unwrap().0.same(&av1));
+        Ok(())
     }
 
     #[cfg(feature = "capture")]

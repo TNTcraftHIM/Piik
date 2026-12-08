@@ -42,8 +42,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   reshaping its owner; remove superseded state and work in the same change.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
   behavior beyond the implemented nearer-parent and sustained-limitation
-  comparisons. Establish source-uplink relief and the effect of overlap where
-  the alternate inherits the same constrained supply. Validate worker-owned
+  comparisons. Establish automatic source-uplink relief and the effect of overlap
+  where the alternate inherits the same constrained supply. The stable-tree WAN
+  comparison supports a relay end state, not the migration policy. Validate worker-owned
   Native encoder limitation attribution under real network pressure and on the
   reported Android and Apple hardware. Define the
   sustained opportunity and proof of benefit, accounting for harm
@@ -87,6 +88,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
   [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
+- [ ] **Transparent encoding choices.** Extend explicit format choices to AV1
+  and HEVC alongside the separate execution preference. Show the actual encoder
+  and any software fallback without interrupting a working share. Resolve the
+  meaning of a hardware preference and receiver compatibility before changing
+  manual selection semantics. Automatic selection must account for receiver
+  decoding cost as well as successful presentation.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
   from measured process resources and validate the five-second active deadlines.
   Extend the completed three-request, two-direction kernel control to constrained
@@ -111,6 +118,9 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Field reports and platform acceptance
 
+- [ ] **2.x invitation and viewing failure (#583).** The public-address
+  allocator returned HTTP 429. Correlate the separate viewing failure with
+  its time and whether room entry completed before choosing a media remedy.
 - [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
   Edge attempt across browser handoff, App request admission, system consent
   and capture-service startup using the correlated permission stages in the

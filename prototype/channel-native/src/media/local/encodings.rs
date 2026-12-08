@@ -571,6 +571,7 @@ mod tests {
             let (result, _reply) = oneshot::channel();
             let prepared = prepare(Ok(Encoding::with_test_frame(frame)), &candidate, &frames.control(),
                 VideoCodec::Vp8, &mut VideoSettingsRequest {
+                    _editing: VideoEdit::begin(&watch::channel(0).0),
                     change: VideoChange::Encoding(VideoCodecMode::Vp8, EncodingExecution::Software), result,
                 }).await;
             if independent {
@@ -628,7 +629,7 @@ mod tests {
                 &video,
                 &control,
                 VideoCodec::H264,
-                &mut VideoSettingsRequest { change: VideoChange::Quality(settings), result },
+                &mut VideoSettingsRequest { _editing: VideoEdit::begin(&watch::channel(0).0), change: VideoChange::Quality(settings), result },
             )
             .await;
             assert_eq!(prepared.is_ok(), compatible, "candidate {profile:x?}");

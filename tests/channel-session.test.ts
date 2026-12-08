@@ -6529,6 +6529,67 @@ test("cancelling OBS authorization lets a new request arm the same source", asyn
   } finally { session.close(); }
 });
 
+test.each(["Native", "OBS"] as const)("room retirement cancels a pending %s preparation before its reply", async source => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session, socket } = await setup();
+  const app = await startFixtureApp(session);
+  const native = source === "Native";
+  const prepareType = native ? "prepare_capture" : "prepare_external_input";
+  const start = () => (native
+    ? session.startNativeScreen("first", fixtureAdd, {
+      target: { kind: "display", sourceId: "1", title: "Test display" }, audio: false, showCaptureBorder: false,
+    })
+    : session.startExternalScreen("first", fixtureAdd)).catch(error => error);
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    const live = structuredClone(session.getSnapshot().state!);
+    const preparing = nextSocketCommand(app, prepareType);
+    const starting = start();
+    const prepare = await preparing;
+    const observed = vi.fn();
+    void starting.then(observed);
+    const unavailable = { ...live, channel: { ...live.channel, rooms: live.channel.rooms.map(room =>
+      room.id === "first" ? { ...room, available: false, delivery: undefined } : room) } };
+    socket.receive({ type: "state", state: unavailable });
+    await vi.waitFor(() => expect(observed).toHaveBeenCalledWith(expect.objectContaining({ name: "AbortError" })));
+    const cancel = app.sent.at(-1)!;
+    expect(cancel).toMatchObject({ type: native ? "cancel_capture" : "cancel_external_input", publicationId: prepare.publicationId });
+    app.receive({ id: cancel.id, result: null });
+
+    socket.receive({ type: "state", state: live });
+    const nextPreparing = nextSocketCommand(app, prepareType);
+    const successor = start();
+    const next = await nextPreparing;
+    expect(next.publicationId).toBe(prepare.publicationId);
+    app.receive({ id: prepare.id, result: native
+      ? { captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "h264" }
+      : { endpoint: "http://127.0.0.1:8793/whip/old", token: "old" } });
+    expect(session.externalInput("first", fixtureAdd)).toBeUndefined();
+    expect(app.sent.at(-1)?.id).toBe(next.id);
+    if (native) {
+      const captureId = crypto.randomUUID();
+      app.receive({ id: next.id, result: { captureId, sessionId: crypto.randomUUID(), codec: "h264" } });
+      await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: "commit_prepared_capture", captureId }));
+      app.receive({ id: app.sent.at(-1)!.id, result: null });
+      await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("subscribe"));
+      socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    } else {
+      app.receive({ id: next.id, result: { endpoint: "http://127.0.0.1:8793/whip/new", token: "new" } });
+    }
+    expect(await successor).toBeUndefined();
+    if (!native) {
+      const permit = session.externalInput("first", fixtureAdd);
+      expect(permit).toMatchObject({ token: "new", state: "waiting" });
+      const sent = app.sent.length;
+      await session.startExternalScreen("first", { kind: "screen", id: next.publicationId as string });
+      expect(app.sent).toHaveLength(sent);
+      expect(session.externalInput("first", fixtureAdd)).toEqual(permit);
+    }
+  } finally { session.close(); }
+});
+
 test("pending Native capture stays page-owned through same-page stop and close", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
@@ -6567,11 +6628,15 @@ test("pending Native capture stays page-owned through same-page stop and close",
     app.receive({ id: app.sent.at(-1)!.id, result: sources });
     await listing;
     const stopping = session.stopScreen(publicationId);
-    expect(app.sent.at(-1)).toMatchObject({ type: "stop_capture", publicationId });
-    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    const stopped = vi.fn();
+    void stopping.then(stopped);
+    const cancel = app.sent.at(-1)!;
+    expect(cancel).toMatchObject({ type: "cancel_capture", publicationId });
+    expect(await starting).toMatchObject({ name: "AbortError" });
+    expect(stopped).not.toHaveBeenCalled();
+    app.receive({ id: cancel.id, result: null });
     app.receive({ id: request.id, error: "capture_cancelled" });
     await stopping;
-    expect(await starting).toMatchObject({ name: "AbortError" });
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
     expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
     expect(session.getSnapshot().error).toBeNull();

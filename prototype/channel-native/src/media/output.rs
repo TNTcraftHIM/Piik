@@ -470,6 +470,21 @@ impl Output {
             .iter()
             .any(|p| super::picture_compatible(&p.rtp_codec, &p.rtp_codec))
     }
+    #[cfg(all(windows, feature = "capture"))]
+    pub(crate) fn consider_software_return(&self, floor: &video::Video, control: &crate::media::local::Control,
+        connected: impl Fn() -> bool + Send + Sync + 'static) {
+        let Some(input) = self.video_input().and_then(|i| i.upgrade()) else { return };
+        if self.trial_attempt.as_ref().is_some_and(|old| old.same(floor))
+            && floor.codec().is_some_and(|c| c.mime_type.eq_ignore_ascii_case("video/H264"))
+            && self.has_floor(floor) {
+            if let Some(current) = control.software_h264_settings() {
+                input.observe_cpu_return(floor, move || current() && connected());
+                return;
+            }
+        }
+        input.cancel_cpu_return();
+    }
+
     pub fn has_floor(&self, source: &video::Video) -> bool {
         source.codec().is_some_and(|codec| {
             self.codecs()
@@ -509,6 +524,8 @@ impl Output {
         codecs: Option<Vec<RtpCodecParameters>>,
         capture: Option<&Source>,
     ) -> bool {
+        #[cfg(all(windows, feature = "capture"))]
+        if let Some(input) = self.video_input().and_then(|i| i.upgrade()) { input.cancel_cpu_return(); }
         let original = capture.map(Source::codec).unwrap_or(&self.source_codec);
         let candidates = capture
             .map(Source::encoder_candidates)
