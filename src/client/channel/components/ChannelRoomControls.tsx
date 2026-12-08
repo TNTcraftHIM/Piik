@@ -119,13 +119,16 @@ function RoomIdentityAndAccess({ room, value, onChange: change, inviteOnly, disa
 }) {
   const { t } = useCopy();
   const { name, icon, access, hidden, password, removePassword } = value;
+  const id = useId();
   return <>
     <ChannelIdentityFields name={name} icon={icon} label={t("room.settings.name")}
       roomPicture={{ value: value.picture === undefined ? room?.picture ?? null : value.picture, onChange: picture => change({ picture }) }}
       disabled={disabled} onName={name => change({ name })} onIcon={icon => change({ icon })} imageBusy={imageBusy} onImageBusyChange={onImageBusyChange} />
     {inviteOnly ? <p>{t(roomAccessNoteKey("invite_only"))}</p> : <>
-      <fieldset className="lr-toggle c3-room-access" disabled={disabled}>
-        <legend className="visually-hidden">{t("room.settings.admission")}</legend>
+      <div className="c3-setting-row">
+        <div><span id={`${id}-access`} className="c3-setting-name">{t("room.settings.admission")}</span>
+          <p id={`${id}-access-note`}>{t(roomAccessNoteKey(access))}</p></div>
+      <fieldset className="lr-toggle" disabled={disabled} aria-labelledby={`${id}-access`} aria-describedby={`${id}-access-note`}>
         {(["public", "private"] as const).map(value => <label key={value}>
           <input type="radio" name="access" value={value} checked={access === value}
             onChange={() => change({ access: value, password: "", removePassword: false })} />
@@ -133,7 +136,7 @@ function RoomIdentityAndAccess({ room, value, onChange: change, inviteOnly, disa
             {value === "public" ? t("room.settings.public") : t("room.settings.private")}</span>
         </label>)}
       </fieldset>
-      <p>{t(roomAccessNoteKey(access))}</p>
+      </div>
       {access === "private" && <div className="c3-private-options">
         <label><span>{t("room.settings.optionalPassword")}</span><input className="c3-input" type="password"
           maxLength={MAX_ROOM_PASSWORD_UNITS} autoComplete="new-password" value={password} disabled={disabled || removePassword}

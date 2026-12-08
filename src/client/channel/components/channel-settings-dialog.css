@@ -42,6 +42,16 @@
 
 .c3-confirm-dialog { display: grid; gap: 16px; }
 .c3-settings-panels p { margin: 0; color: var(--muted); }
+/* An option is a named row with its selector at the row's end; the full-width track is for tabs. */
+.c3-setting-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 12px 24px; padding-block: 12px; }
+.c3-setting-row + .c3-setting-row { border-block-start: 1px solid var(--line); }
+.c3-setting-row :is(h3, .c3-setting-name) { display: block; color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-setting-row p { margin-block-start: 4px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-setting-row > .lr-toggle { inline-size: 220px; margin: 0; --selection-item-size: var(--control-dense-size); }
+@media (max-width: 520px) {
+  .c3-setting-row { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .c3-setting-row > .lr-toggle { inline-size: 100%; min-inline-size: 0; --selection-item-size: var(--control-compact-size); }
+}
 .c3-settings-panels > .c3-settings-offline { margin-bottom: 16px; }
 .c3-settings-error, p.c3-settings-error, .c3-settings-error > p { color: var(--danger-ink); }
 .c3-settings-error > p { margin: 0 0 10px; }
