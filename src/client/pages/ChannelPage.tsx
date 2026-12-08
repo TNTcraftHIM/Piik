@@ -941,7 +941,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           {retainedShares.map(share => <div key={share.id} className="c3-other-activity">
             <Glyph name="cast" size={17} />
             <div className="c3-activity-description"><strong>{share.title}</strong><span className="c3-activity-room">{share.roomName}</span></div>
-            <Btn icon="stop" quiet size="dense" tone="danger" title={{ text: t("channel.previewPage.stopSharingSource", { title: share.title }) }} cap="host.stop"
+            <Btn icon="stop" size="dense" tone="danger" title={{ text: t("channel.previewPage.stopSharingSource", { title: share.title }) }} cap="host.stop"
               busy={busy("stop", share.id)} disabled={busy("stop", share.id)} onClick={() => stopScreen(share.roomId, share.id)} />
           </div>)}
           {otherScreens.map(source => {
@@ -958,7 +958,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 {failure && <ChannelSettingsError error={failure} />}</div>
               <Btn icon="arrowLeft" quiet size="dense" title={{ text: t("channel.previewPage.returnToRoom", { value: nameOfRoom(source.roomId) }) }}
                 cap={{ text: t("channel.previewPage.return") }} onClick={() => showSource(source.roomId, source.id)} />
-              <Btn icon={owned ? "stop" : "x"} quiet size="dense" tone={owned ? "danger" : undefined}
+              <Btn icon={owned ? "stop" : "x"} quiet={!owned} size="dense" tone={owned ? "danger" : undefined}
                 title={{ text: owned ? t("screen.stopSharing", { title }) : t("screen.stopWatching", { title }) }}
                 busy={busy(owned ? "stop" : "watch", source.id)} disabled={busy(owned ? "stop" : "watch", source.id)}
                 onClick={() => ended ? closeWaiting(source.id) : watch

@@ -426,6 +426,12 @@ Settings arrange a named option and its selector in one row, with supporting
 copy below the name. Narrow surfaces stack the selector below its label; tabs
 remain distinct from the options inside their panels.
 
+Deleting or removing a stored object and stopping a share use the shared
+outlined danger treatment. Page-level removal belongs in its own group at the
+page's end. In a vertical sharing dock, keep Start sharing a group apart from
+the running shares and their Stop actions. Cancel stays quiet beside a filled
+action; it does not compete with the action it declines.
+
 Stacked split buttons retain the target size of each action. A navigation
 row fits its contents and makes the area around its embedded actions
 selectable. The room mark and name select the row, while the chevron opens
@@ -471,6 +477,7 @@ that every popup should acquire.
 | Adjust a few contextual settings | Attached native popover with `useAnchoredPopover`; dismiss after use, no dragging or detaching |
 | Work through related settings | Inline disclosure or tabs, as in `SharingSettings`; expand into page flow rather than cover the picture |
 | Complete a task that blocks the page | Existing native modal dialog, such as share-failure help; contain focus and return it on close |
+| Confirm an action with an important consequence | Named native alert dialog with a description of its target and consequence; a cancellable confirmation offers Cancel and Escape, without a second close control |
 | Choose a source inside the television | TV-local nonmodal dialog; keep its own Tab loop, inner guidance before Escape cancellation, and return focus to the current share action on close. Surrounding room controls remain available to the pointer |
 | Keep a room tool available while watching or working | `FloatingPanel`, as used for interactions and Host remote permissions; retain its position without reflowing the room |
 | Configure or monitor an OBS input while continuing room activity | The same modeless `FloatingPanel`; closing hides its details, and the share's original entry reopens them. Cancel input and Stop sharing remain explicit actions |
@@ -484,6 +491,9 @@ stays reachable, and focus returns to the invoking
 object or its surviving neighbour. The actual operation owns pending feedback:
 saving and removing do not animate each other's buttons. Cancelling presentation
 does not undo a committed operation or retire an unrelated room activity.
+Confirmations follow the [WAI alert-dialog pattern](https://www.w3.org/WAI/ARIA/apg/patterns/alertdialog/)
+through the existing modal shell; their description identifies the decision,
+while ongoing work and errors keep their own live feedback.
 
 Visual groups retain matching accessible names and meaningful keyboard order,
 following [WCAG relationships](https://www.w3.org/WAI/WCAG22/Understanding/info-and-relationships.html)
@@ -878,6 +888,8 @@ warning triangle.
 | --- | --- | --- |
 | Participants and room / 人与房间 | `users`, `couch`, `door` | People, shared room, room entry. Use the shared pawn for a person and `HostMark` for Host authority. |
 | Create / 创建 | `plus` | Create the named object. |
+| Delete and remove / 删除与移除 | `trash` | Delete or remove a stored object, local copy or granted access. The label and confirmation name the affected object and scope. |
+| Close and cancel / 关闭与取消 | `x` | Close, cancel or dismiss a surface or local viewing. Ending a share for others uses Stop. |
 | Shared screen / 共享画面 | `tv`, `MiniTv`, 📺 | Media or its sharing source. The TV beside a name identifies the source; the crown on a person identifies the role. |
 | Multiple-picture layout / 多画面布局 | `screenGrid`, `screenFocus` | Equal-weight tiles or one large picture with a thumbnail strip. These change the layout of existing players; fullscreen and subscriptions keep their own controls. |
 | Workspace navigation / 界面导航 | `sidebar` | Show or fold the surrounding workspace navigation. This does not start sharing or enter fullscreen. |

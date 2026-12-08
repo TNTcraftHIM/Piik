@@ -43,6 +43,9 @@
   &:not(:has(> .lr-cap)) { inline-size: var(--button-size); padding-inline: 0; }
 }
 .c3-share-dock[data-density="rows"] { padding-inline: 4px; }
+/* In a column, starting another share keeps a group's distance from the running shares and their Stop. */
+.c3-share-dock:not([data-density="bar"]) > :is(.c3-share-list-trigger, .c3-share-list-inline:has(> [data-share-row]))
+  ~ .c3-share-feedback:not([data-share-row]) { margin-block-start: 10px; }
 .c3-share-dock[data-density="bar"] {
   display: flex;
   align-items: end;

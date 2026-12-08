@@ -48,7 +48,7 @@ export function ChannelRemovableRoom({ channel, room, compact = false, open, onO
       <div className="c3-settings-body"><div className="c3-settings-panels"><section>
         <p className="c3-settings-offline">{t(room.name ? "room.settings.notInRoom" : "room.settings.identifierOnly")}</p>
         <section className="c3-room-removal">
-          <ChannelInlineConfirm key={String(deleteData)} size="dense" label={t(deleteData ? "room.action.delete" : "room.action.remove")}
+          <ChannelInlineConfirm key={String(deleteData)} label={t(deleteData ? "room.action.delete" : "room.action.remove")}
             question={t(deleteData ? "room.settings.confirmHostedDelete" : "room.settings.confirmRemove", { name: label })}
             busy={removing} disabled={channel.connection !== "connected" || deleting}
             onConfirm={() => { void onDelete(label, deleteData); }} />
