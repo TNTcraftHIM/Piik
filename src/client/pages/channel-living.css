@@ -63,6 +63,19 @@
 :is(.c3-voice-entry, .c3-room-tool-entry) > .c3-settings-error { flex-basis: 100%; margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-room-tool-entry > .c3-settings-error { text-align: center; }
 .c3-main { display: contents; }
+.c3-connection-notice {
+  position: absolute;
+  grid-area: stage;
+  inset-block-start: 8px;
+  inset-inline: var(--room-inset);
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.c3-connection-notice > .lr-notice { pointer-events: auto; }
+[data-main-chat] .c3-connection-notice { grid-area: chat; }
+.c3-main[inert] > .c3-connection-notice { visibility: hidden; }
 /* Heading items share one control height and align at the top, so a status line under one control leaves the others in place. */
 .c3-room-heading { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 16px; min-width: 0; min-height: var(--c3-heading-height); padding: 11px 20px; }
 .c3-room-name { min-width: 0; min-height: var(--control-compact-size); display: flex; align-items: center; gap: 10px; flex: 1 1 16ch; }
@@ -296,9 +309,6 @@
 }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity {
   padding-inline-end: 0;
-}
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity:has(> [role="status"]) {
-  padding-inline-start: 0;
 }
 [data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) .c3-room-sidebar > :is(.c3-sidebar, .c3-personal) {
   overflow-x: clip;

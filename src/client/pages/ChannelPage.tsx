@@ -871,7 +871,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             <BrandMark size={30} motion="once" />
           </button>
           <div className="c3-site-name"><ChannelSiteSettings channel={channel} onClosedOutcome={reportClosedOutcome} /></div>
-          {!connected && <LedStrip state={connectionTone}
+          {/* The room's edge, or the entry page before any room, states the connection; only the phone's open room list covers both. */}
+          {!connected && phone && roomListOpen && <LedStrip state={connectionTone}
             label={connectionLabel} comic={connection === "closed" ? "signal-failed"
               : connection === "reconnecting" ? "signal-recovering" : "signal-connecting"} />}
         </div>
@@ -937,12 +938,12 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       {personal}
       </div>
       <section className="c3-main" aria-label={room?.name ?? t("channel.previewPage.room")} inert={(phone && roomListOpen) || peopleCoverRoom || undefined}>
-        <div className="c3-main-body">
-        {state && !connected && <Notice bar tone={connectionTone} icon="signal">
+        {state && !connected && <div className="c3-connection-notice"><Notice bar tone={connectionTone} icon="signal">
           {slowReconnect ? <div className="lr-notice-message"><strong>{connectionLabel}</strong><p>{t("common.waitingLong")}</p></div>
             : <span className="lr-notice-message">{connectionLabel}</span>}
           {slowReconnect && <SiteConnectionHelp checkSite />}
-        </Notice>}
+        </Notice></div>}
+        <div className="c3-main-body">
         {requiredKinds && room?.serviceRelay && (!room.serviceRelay.enabled || !room.serviceRelay.available) && <Notice bar tone="warn" icon="signal"><span className="lr-notice-message">{t(room.serviceRelay.enabled ? "room.transit.offline" : "room.transit.declined", { kinds: requiredKinds })}</span></Notice>}
         {room && !room.available && pending.has(`reopen:${room.id}`) ? <Notice bar tone="busy" icon="loader">
           <span className="lr-notice-message">{t("room.entry.opening")}</span></Notice>
