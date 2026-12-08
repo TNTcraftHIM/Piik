@@ -349,8 +349,9 @@ explicit software choice uses a software-only Surface provider that accepts
 the requested format; it does not silently select hardware instead.
 Windows output details report the provider and hardware/software implementation
 of the encoder that actually supplied that output. A replacement updates the
-result only after its independent frame is accepted. Pure forwarding and
-adapters without implementation evidence leave that result unknown.
+result only after its independent frame is accepted. macOS libaom outputs
+report software execution; VideoToolbox's execution type remains unknown.
+Pure forwarding and adapters without implementation evidence leave that result unknown.
 Native Auto and manual advanced-format preferences open the real compatible
 capture encoder and admit its first independent frame, with a parseable initial
 SPS for H.264. Where VP8 is supported, they allow four seconds for H.264 output
@@ -367,7 +368,7 @@ use the MID's retained negotiated formats; a new representation cannot borrow
 an old candidate's proof. Software execution and manual H264/VP8 keep their
 chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 
-On Windows, Auto format can return a presented AV1 output whose actual encoder
+On Windows and macOS, Auto format can return a presented AV1 output whose actual encoder
 is software to its negotiated H264 floor after sustained encoder-reported CPU
 limitation, using the Browser policy's observation interval. This includes Auto
 or Hardware execution that fell back to software. The execution preference stays

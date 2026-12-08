@@ -256,7 +256,7 @@ impl Encodings {
     ) -> Entry {
         let control = encoding.control();
         video.attach_limitation_reader(control.limitation_reader());
-        #[cfg(target_os = "windows")]
+        #[cfg(any(windows, target_os = "macos"))]
         video.attach_implementation_reader(control.implementation_reader());
         self.pumps.push(pump(
             encoding,

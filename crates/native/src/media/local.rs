@@ -64,7 +64,6 @@ pub(crate) struct Control {
     pub(crate) encoding: watch::Sender<Option<(VideoCodec, VideoCodecMode, EncodingExecution)>>,
     video_settings: watch::Sender<Settings>,
     video_requests: mpsc::Sender<VideoSettingsRequest>,
-    #[cfg(windows)]
     video_edits: watch::Sender<usize>,
 }
 #[derive(Clone, Copy)]
@@ -72,10 +71,8 @@ enum VideoChange {
     Quality(Settings),
     Encoding(VideoCodecMode, EncodingExecution),
 }
-#[cfg(windows)]
 struct VideoEdit(watch::Sender<usize>);
 
-#[cfg(windows)]
 impl VideoEdit {
     fn begin(edits: &watch::Sender<usize>) -> Self {
         edits.send_modify(|count| *count += 1);
@@ -83,7 +80,6 @@ impl VideoEdit {
     }
 }
 
-#[cfg(windows)]
 impl Drop for VideoEdit {
     fn drop(&mut self) {
         self.0.send_modify(|count| *count -= 1);
@@ -92,14 +88,12 @@ impl Drop for VideoEdit {
 
 struct VideoSettingsRequest {
     // Keep the edit live while queued and while the actor prepares its first frame.
-    #[cfg(windows)]
     _editing: VideoEdit,
     change: VideoChange,
     result: oneshot::Sender<Result<VideoCodec>>,
 }
 
 impl Control {
-    #[cfg(windows)]
     pub(super) fn auto_h264_settings(&self) -> Option<impl Fn() -> bool + Send + Sync + 'static> {
         let encoding = self.encoding.subscribe();
         let edits = self.video_edits.subscribe();
@@ -129,7 +123,6 @@ impl Control {
         let (result, applied) = oneshot::channel();
         self.video_requests
             .send(VideoSettingsRequest {
-                #[cfg(windows)]
                 _editing: VideoEdit::begin(&self.video_edits),
                 change, result,
             })
@@ -329,7 +322,6 @@ impl Producer {
             encoding: watch::channel(None).0,
             video_settings,
             video_requests,
-            #[cfg(windows)]
             video_edits: watch::channel(0).0,
         };
         let (ready, started) = oneshot::channel();

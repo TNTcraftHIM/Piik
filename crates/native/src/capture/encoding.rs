@@ -1,5 +1,7 @@
 //! One encoding: its worker thread, its control and its two complete access units.
 //! A platform gives the thread its name and the loop that encodes.
+#[cfg(target_os = "macos")]
+use super::EncoderImplementation;
 use crate::EncodedFrame;
 use anyhow::{anyhow, ensure, Result};
 use std::{
@@ -19,6 +21,8 @@ struct State {
     stop: bool,
     done: bool,
     limitation: Option<crate::capture::adaptation::LimitationDurations>,
+    #[cfg(target_os = "macos")]
+    implementation: Option<EncoderImplementation>,
     error: Option<String>,
     force: bool,
     bitrate: Option<u32>,
@@ -40,6 +44,10 @@ pub(super) enum Work<Frame> {
 impl Shared {
     pub(super) fn publish_limitation(&self, policy: &crate::capture::adaptation::QualityPolicy) {
         self.state.lock().unwrap().limitation = Some(policy.limitation());
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) fn publish_implementation(&self, implementation: EncoderImplementation) {
+        self.state.lock().unwrap().implementation = Some(implementation);
     }
     fn new(name: &'static str) -> Self {
         Self {
@@ -147,6 +155,20 @@ impl EncodingControl {
             let state = worker.state.lock().ok()?;
             if state.stop { return None; }
             Some(crate::capture::adaptation::LimitationReading { encoder: worker.encoder, durations: state.limitation? })
+        }
+    }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn implementation_reader(
+        &self,
+    ) -> impl Fn() -> Option<EncoderImplementation> + Send + Sync {
+        let worker = Arc::downgrade(&self.0);
+        move || {
+            let worker = worker.upgrade()?;
+            let state = worker.state.lock().ok()?;
+            if state.stop {
+                return None;
+            }
+            state.implementation.clone()
         }
     }
     pub fn stop(&self) {

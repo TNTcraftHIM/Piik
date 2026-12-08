@@ -559,7 +559,7 @@ impl Output {
             .iter()
             .any(|p| self.permits_picture_family(&p.rtp_codec) && super::picture_compatible(&p.rtp_codec, &p.rtp_codec))
     }
-    #[cfg(all(windows, feature = "capture"))]
+    #[cfg(feature = "capture")]
     pub(crate) fn consider_software_return(&self, floor: &video::Video, control: &crate::media::local::Control,
         connected: impl Fn() -> bool + Send + Sync + 'static) {
         let Some(input) = self.video_input().and_then(|i| i.upgrade()) else { return };
@@ -620,7 +620,7 @@ impl Output {
         codecs: Option<Vec<RtpCodecParameters>>,
         capture: Option<&Source>,
     ) -> bool {
-        #[cfg(all(windows, feature = "capture"))]
+        #[cfg(feature = "capture")]
         if let Some(input) = self.video_input().and_then(|i| i.upgrade()) { input.cancel_cpu_return(); }
         let original = capture.map(Source::codec).unwrap_or(&self.source_codec);
         let candidates = capture

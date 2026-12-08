@@ -325,11 +325,21 @@ fn decode_first_rgb(frame: &EncodedFrame) -> Result<Vec<u8>> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn software_av1_converts_color_and_rebuilds_after_resize() -> Result<()> {
+    use crate::capture::{ActualEncoderExecution, EncoderImplementation};
+
     let frames = Frames::new(FrameTiming::Capture)?;
     let mut encoding = super::Encoding::start(frames.clone(), Settings {
         degradation_preference: DegradationPreference::Balanced,
         width: 320, height: 180, fps: 10, bitrate: 1_000_000,
     }, VideoCodec::Av1, crate::capture::EncodingExecution::Software)?;
+    let control = encoding.control();
+    let implementation = control.implementation_reader();
+    assert_eq!(implementation(), None);
+    let expected = EncoderImplementation {
+        provider: Some("libaom".into()),
+        execution: ActualEncoderExecution::Software,
+    };
+
     let start = Instant::now();
     for (n, index, width, height) in [(0, 0, 320, 180), (1, 1, 320, 180), (2, 20, 160, 90)] {
         tokio::time::sleep_until(tokio::time::Instant::from_std(start + Duration::from_millis(n * 200))).await;
@@ -350,6 +360,7 @@ async fn software_av1_converts_color_and_rebuilds_after_resize() -> Result<()> {
             ensure!(refresh.presentation_time > time); refresh
         } else { frame };
         ensure!(frame.keyframe);
+        assert_eq!(implementation().as_ref(), Some(&expected));
         crate::media::encodings::first_codec(VideoCodec::Av1, &frame)?;
         let rgb = decode_first_rgb(&frame)?;
         ensure!(rgb.len() == width * height * 3);
@@ -359,6 +370,8 @@ async fn software_av1_converts_color_and_rebuilds_after_resize() -> Result<()> {
     }
     frames.finish(None);
     tokio::task::spawn_blocking(move || encoding.stop()).await??;
+    assert_eq!(implementation(), None);
+    assert!(control.is_stopped());
     Ok(())
 }
 

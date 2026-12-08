@@ -6,7 +6,7 @@ use crate::capture::{
     cadence::{AdmissionRate, Cadence},
     encoding::{Shared, Work},
     frame_dropper::FrameDropper,
-    qp, EncodingExecution, FrameTiming, Settings, VideoCodec,
+    qp, ActualEncoderExecution, EncoderImplementation, EncodingExecution, FrameTiming, Settings, VideoCodec,
 };
 use crate::{media::clock::VIDEO_RTP_TICK_NS, EncodedFrame};
 use anyhow::{anyhow, ensure, Result};
@@ -381,7 +381,17 @@ fn run(
                 // Each encode returns only after its one callback; no old AU is
                 // in flight when this session is invalidated on a size change.
                 drop(codec.take());
-                codec = Some(match format { VideoCodec::Av1 => WorkerCodec::Av1(SoftwareAv1::new(fitted)?), _ => WorkerCodec::VideoToolbox(Codec::new(fitted, format, execution)?) });
+                codec = Some(match format {
+                    VideoCodec::Av1 => {
+                        let encoder = SoftwareAv1::new(fitted)?;
+                        shared.publish_implementation(EncoderImplementation {
+                            provider: Some("libaom".into()),
+                            execution: ActualEncoderExecution::Software,
+                        });
+                        WorkerCodec::Av1(encoder)
+                    }
+                    _ => WorkerCodec::VideoToolbox(Codec::new(fitted, format, execution)?),
+                });
                 size = (fitted.width, fitted.height);
                 force = true;
             }
