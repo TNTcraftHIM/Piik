@@ -258,6 +258,19 @@ processing estimators completed warm-up; neither reported CPU limitation.
 This workload supports keeping the already-presented AV1 picture. It does not
 establish a switching policy under sustained CPU saturation.
 
+A matched software control with six continuous background video exports did
+saturate the same machine. In the final 45 seconds, AV1 presented 7.38 fps at
+990×556, while H264 presented 20.19 fps at 1280×720. Encoding p95 was 77.08
+versus 16.91 ms; output waiting remained below 0.02 ms. H264 had more recorded
+freezes despite its better cadence. The AV1 worker reported sustained CPU
+limitation, but its pixel reduction restarted estimator warm-up. This supports
+considering the cheaper compatible codec under software contention, not a
+switching threshold or a claim that all freezes improve. The runs used separate
+outputs, without a live codec change. Native Auto with explicitly selected
+Software can offer AV1; default Windows execution instead nominates an
+adapter-bound hardware AV1 encoder. This software comparison does not establish
+a policy for that hardware path.
+
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture
 time, as the [media-quality standard](../standards/media-quality.md#framework-owned-adaptation)
