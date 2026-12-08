@@ -49,9 +49,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   reshaping its owner; remove superseded state and work in the same change.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
   behavior beyond the implemented nearer-parent and sustained-limitation
-  comparisons. Quantify presentation harm during rejected overlap when the
-  alternate inherits the same constrained source supply. Validate worker-owned
-  Native encoder limitation attribution under real network pressure and on the
+  comparisons. Validate worker-owned Native encoder limitation attribution
+  under real network pressure and on the
   reported Android and Apple hardware. Define the
   sustained opportunity and proof of benefit, accounting for receiver-side
   limits and delayed natural recovery.

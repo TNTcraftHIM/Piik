@@ -81,8 +81,19 @@ Raw source delivery remained faster than either output. Per-frame residual
 waiting outside conversion, encode and queued output reached 304 ms at p95.
 The encoder research owner records the scope. We are instrumenting the existing
 frame-credit/GPU/IPC path before selecting a fix; no new codec threshold follows
-from these observations. A same-build rejected-route-overlap comparison is
-running separately; its older arms differed before the attempted move.
+from these observations.
+
+The same-build rejected-overlap comparison is complete. With `56d1d4e6d`
+Native/Server and the same frozen Browser/WASM inputs, the first candidate
+presented for 14.574 seconds before the source limitation cleared and it
+withdrew. V kept its incumbent, presenting 138 frames at 9.47 fps in each
+arm without a freeze. R's cadence, maximum gap and freezes varied in opposing
+directions; its pre-trial measurements already differed. Three completed
+withdrawals followed natural limitation clears, and later trials followed new
+limited episodes. Keep current receiver proof: this pair supports neither early
+release nor a new threshold. The network-lab owner records the result and
+preserves the independent-supply benefit and shared-source limitation. The
+experiment VM is stopped. This is not matched-package or field acceptance.
 
 The shared connection/attachment audits found no ownership defect. The only
 code reduction was `1df229697`: check spare-path PairKeys directly instead of

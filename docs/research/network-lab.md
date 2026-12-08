@@ -404,104 +404,82 @@ more evidence.
 
 ### Playable Route Improvement
 
-With `64e6281e` routing under a 1.467 Mbps A-to-Viewer limit, the old route
-stayed at 160 × 90 and 13.66 fps. An explicit research request used the
-existing Switch and quality proof to select B, which already held a connection
-to that Viewer; commit followed after 7.45 s and the picture reached 640 × 360
-at 29.70 fps. The old picture lease retired while base duties, room voice and
-the second room's connection remained.
+An independently supplied parent can improve playback. Under a 1.467 Mbps
+A-to-Viewer limit at `64e6281e`, an explicit Switch to already connected B
+committed after 7.45 s and raised playback from 160 × 90 at 13.66 fps to
+640 × 360 at 29.70 fps. The old picture lease retired while base duties, room
+voice and the second room's connection stayed live. An automatic comparison
+isolated a 2.223 Mbps egress limit at Native relay A that could carry one copy
+and fell short of two. The source fed A and B independently, and B already
+held the publication and a confirmed path to the second viewer. Real sender
+reports opened the candidate and receiver proof committed B after 20.45 s,
+with a 133.4 ms handoff gap. The moved viewer presented at 640 pixels wide and
+23.6 fps without a new freeze, against 320–640 pixels at 16.1 fps and one
+0.932-second freeze in the matched baseline segment. The first viewer kept
+playing and the source retained both copies. In the `0babfe65` trigger
+experiment, a continuing local limit gave a playback gain. Under a shared
+Viewer downlink, no switch qualified and the incumbent froze once during
+overlap. Removing the limit
+at trigger time let the baseline reach 640 pixels at its first 2.26 s sample,
+ahead of the trial arm at 14.53 s.
 
-At `0babfe65`, an experimental trigger requested one leaf Switch after three
-restricted two-second windows, with the existing 20-second operation and
-five-second proof freshness. A continuing local limit gave a real gain. A common
-Viewer downlink limit gave no strict gain and no switch, yet the incumbent
-froze once: keeping a lease does not make overlap free. With the limit removed
-at the trigger, the switch still committed and reached 640 pixels after
-14.53 s, while a matched arm without a Switch did so at its first 2.26 s
-sample. These controls establish one explicit switch, not an automatic trigger,
-and do not support enabling automatic quality trials on their own.
+With a shared source uplink, both Browser and Native alternates have presented
+without obtaining continuous non-regression proof. Changing the share's direct
+limit manually released a copy and repaired playback through Native in about
+half a second. In a separate `02fa7b4c` pair, releasing about two seconds after
+first candidate presentation instead of ten raised the relay's input rate
+while viewer playback fell from 9.75 to 7.50 fps. Alignment by bottleneck onset
+gave the same direction. Both original candidates remained unproved, and the
+manual limit change recovered through a different flow. Encoder scheduling has
+since changed.
 
-A later automatic comparison isolated congestion at an intermediate Native
-relay. The source fed A and B independently; A initially served both viewers,
-and B already held the publication and a confirmed path to the second viewer.
-Both arms met the measured one-copy-fits/two-copies-do-not condition at A's
-2.223 Mbps egress. Real sender reports opened the candidate and the Browser's
-unchanged quality proof committed B after about 20.45 seconds. The observed
-handoff gap was 133.4 ms. In the matched final segment, the moved viewer showed
-640-wide video at 23.6 fps without a new freeze; the baseline showed 320–640
-width at 16.1 fps with one 0.932-second freeze. The first viewer kept playing,
-and the source retained its two copies. This single controlled result supports
-improvement when the alternate has independent supply, not a general network
-success rate.
+The Linux kernel control isolates the source WAN at 2.1 Mbit/s with 720p24
+moving content and a 1.25 Mbit/s encoding target. Local encoder packets stay
+on loopback. The earlier Windows Chromium throttle also queued local encoder
+traffic. At `3fad9a921`, the stable Native tree presented 23.12/23.00 fps at
+640 × 360 over shaped seconds 5–30, versus 8.80/8.96 fps and occasional smaller
+frames over direct paths. Unshaped baselines already differed at 15.65/15.65
+and 23.88/9.98 fps respectively. The stable tree comparison measures an end
+state and leaves the effect of copy removal and the timing of retirement open.
 
-Shared source-uplink controls have a different boundary. Browser and Native
-alternates carried actual candidate media, but neither obtained the required
-continuous non-regression proof. A separate ordinary user action reducing the
-share's direct limit released the old copy and recovered the viewer through
-Native in about half a second, with a modest subsequent cadence/size gain.
-That action measures release and repair; it does not prove a silent automatic
-handoff.
+The original automatic Linux handoff selected the proved relay at +13.27 s
+with a 151 ms gap. Both viewers later froze for 1.109 s while Native input
+continued and both outputs stalled. High-layer RTP advanced to a new timestamp
+with consecutive sequence numbers and without an end marker. Native assembly
+used to wait for its one-second expiry. It now retires the unrepairable prefix
+immediately and uses existing
+independent-frame recovery. A sequence hole still allows a late marker. The
+captured boundary and reordering control verified the correction.
 
-A subsequent pair on `02fa7b4c` released that copy about two or ten seconds
-after the candidate's first presented frame, under the same calibrated source
-queue. Earlier release increased the Native relay's input bitrate, but the
-viewer presented 7.50 fps against 9.75 fps while the other arm retained its
-direct path. Aligning by time since the bottleneck began gave the same direction:
-8.25 against 9.375 fps. Both original candidates remained unproved; the manual
-limit change recovered through a different flow. This pair establishes no
-playback benefit from early release, and separates the relay's received rate
-from the viewer's result. Current encoder output scheduling differs from that
-historical build, so these figures are not current-binary acceptance. Source
-uplink relief was unresolved by those controls.
+With Native rebuilt at `d9a5c8b77` and frozen beta.120 Browser/WASM inputs, the
+60-second WAN fixture admitted comparison at +6.864 s and selected the proved
+relay at +15.347 s with a 217 ms gap. Both viewers presented about 10 fps over
+the remaining 44.65 s, each with a maximum gap of 200 ms. The earlier shared
+stall did not recur. In the final steady interval, Native served V at
+1,300 kbit/s and source→V dropped to residual traffic. Source→Native adapted
+from 824 kbit/s before comparison to 1,640 kbit/s, and the bandwidth-limited high
+layer was supplied at about 10 fps. Both viewers presented 480 × 270. The
+result demonstrates a proved handoff and retirement of one source copy in
+that fixture. It establishes neither a fixed bandwidth saving nor delivery at
+the requested 24 fps.
 
-A Windows stable-tree comparison used a Chromium page-wide UDP throttle that
-also queued the Browser encoding pool's local RTC traffic. It did not isolate
-source WAN contention. A subsequent Linux kernel control on `3fad9a921` shaped
-only the source WAN to 2.1 Mbit/s, with 720p24 moving content and a 1.25 Mbit/s
-encoding target. Local encoder packets stayed on loopback, outside that queue.
-Over seconds 5–30, direct viewers presented 8.80/8.96 fps; the stable Native
-relay tree presented 23.12/23.00 fps. Both relay viewers received 640×360,
-whereas direct viewers also fell to smaller dimensions. The unshaped playback
-baselines differed: direct 23.88/9.98 fps, relay 15.65/15.65 fps. This pair supports
-the relay end state for that workload, but does not isolate the benefit caused
-by removing one WAN copy or establish when to retire a live incumbent. The
-automatic handoff and its receiver proof remain unchanged.
+On 2026-12-08 the 90-second Linux pair used `56d1d4e6d` Native/Server and
+identical frozen Browser/WASM inputs, with congestion relief disabled in the
+control. The first candidate presented at +8.348 s. The source's limited
+state cleared, the candidate withdrew at +22.922 s, and V kept its incumbent.
+Later trials followed new limited episodes. Selected playback during the
+matched first-trial window was:
 
-A follow-up on the same build kept both parents reachable and let the existing
-planner act. Its unchanged proof approved the Native relay after 13.27 seconds
-of WAN shaping; the source retired the old direct copy and the receiver selected
-that same proved flow. The handoff gap was 151 ms. Both viewers subsequently
-froze for 1.109 seconds while Native's input bytes continued and both outgoing
-streams stalled. Later playback improved, but this run does not establish a
-non-disruptive transition. The recorded high-layer RTP crossed into the next
-timestamp with consecutive sequence numbers and no preceding end marker.
-Native assembly still waited for its one-second expiry even though no vacant
-sequence could repair that prefix. It now retires that prefix immediately and
-uses the existing independent-frame recovery; an actual sequence hole still
-allows a late marker. The captured boundary fails before the fix and passes
-afterwards, alongside the reordering control.
-
-With Native rebuilt from `d9a5c8b77`, the same 60-second WAN control observed the
-automatic handoff through completion. This research fixture retained its frozen
-beta.120 Browser/WASM inputs; it was not a packaged-candidate acceptance run.
-The receiver admitted the comparison at +6.864 s and selected
-the proved Native parent at +15.347 s. Its last incumbent frame to first selected
-relay frame took 217 ms. Over the next 44.65 s, both viewers continued presenting
-at about 10 fps, with a maximum frame gap of 200 ms each. The earlier shared
-one-second stall did not recur in this run.
-
-| Shaped phase | Source track / high-layer send fps toward Native | R / V presented fps | Source→Native / source→V WAN kbit/s |
+| Viewer | Presented fps, trial / control | Max frame gap (ms), trial / control | RTC freezes (count / total duration), trial / control |
 |---|---:|---:|---:|
-| Direct, first 6.864 s | 20.11 / 12.51 | 10.20 / 9.03 | 824 / 941 |
-| Comparison, next 8.483 s | 14.12 / 9.83 | 9.78 / 8.49 | 849 / 669 |
-| Steady relay, final 39.653 s | 9.99 / 9.97 | 9.96 / 9.99 | 1640 / 1 |
+| V | 9.47 / 9.47 | 284.5 / 216 | 0 / 0 |
+| R | 7.89 / 7.41 | 1,519.7 / 1,189 | 1 in 1.531 s / 2 in 1.687 s |
 
-The fixture requested 720p24. In the steady interval the source track itself
-supplied about 10 fps, the high layer reported bandwidth limitation, and both
-viewers presented 480×270 at that cadence. Native sent 1300 kbit/s to V while
-source→V carried only residual traffic. The move removed a source media copy;
-the retained copy used more bandwidth as it adapted. These changing rate
-windows do not establish a fixed saving or delivery at the requested 24 fps.
+V presented 138 frames at 480 × 270 per arm. R's measures moved in different
+directions and the arms already differed before the trial. The result supports
+keeping current receiver proof. This single pair provides no basis for early
+release, threshold changes, or a general claim of harmless overlap. Both Linux
+reruns used frozen Browser/WASM inputs outside packaged-candidate acceptance.
 
 ### Direct shortcut with a cross-room relay
 
