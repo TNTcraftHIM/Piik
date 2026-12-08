@@ -271,6 +271,15 @@ Software can offer AV1; default Windows execution instead nominates an
 adapter-bound hardware AV1 encoder. This software comparison does not establish
 a policy for that hardware path.
 
+A real Windows/Chrome receiver control then returned a presented software AV1
+output to its negotiated H264 floor on the same MID and SSRC, with the other
+H264 output and Opus continuing. It supplied the encoder's limitation counters
+at the existing Browser policy's 40-second boundary; encoding, RTP delivery,
+decoding and presentation were real. The selected reader switches at a fresh
+H264 independent frame and retires its observation on source, settings, encoder
+or connection changes. This verifies that transition, not a new optimal
+threshold, hardware switching or downstream decoding cost.
+
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture
 time, as the [media-quality standard](../standards/media-quality.md#framework-owned-adaptation)

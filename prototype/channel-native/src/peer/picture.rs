@@ -288,10 +288,25 @@ impl Driver {
     ) {
         let now = Instant::now();
         for (id, p) in &mut self.pairs {
+            #[cfg(windows)]
+            let connected = p.connected() && p.pending_offer.is_none();
             for flow in &p.plan.outgoing {
                 let Some(output) = p.outputs.get_mut(&(flow.id, MediaKind::Video)) else {
                     continue;
                 };
+                #[cfg(windows)]
+                if output.trial_attempt.is_some() {
+                    let source = live_capture(&self.local_producers, output.source);
+                    let owner = self.local_producers.get(&output.source).and_then(|p| p.producer.capture());
+                    let eligible = connected && flow.selected && self.publications.get(&flow.publication_id).is_some_and(|p| !p.paused);
+                    if let Some((floor, owner)) = source.as_ref().and_then(Source::video).zip(owner).filter(|_| eligible) {
+                        let state = p.state.clone();
+                        output.consider_software_return(floor, &owner.producer.control,
+                            move || state.load(Ordering::Acquire) == PeerState::Connected as u8);
+                    } else if let Some(input) = output.video_input().and_then(|i| i.upgrade()) {
+                        input.cancel_cpu_return();
+                    }
+                }
                 if output.trial_attempt.is_some()
                     && (!flow.selected
                         || !self
