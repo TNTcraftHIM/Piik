@@ -13,7 +13,7 @@ import { DisclosureSummary, Btn, SwitchItem } from "../../components/living/prim
 import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { LiveAudioExclusion } from "../../components/living/AudioExclusionSelect";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
-import { useCopy } from "../../ui/copy";
+import { joinCompleteSentences, useCopy } from "../../ui/copy";
 import { SharingSettings } from "../../components/living/SharingSettings";
 import { AudioBitrateControl, QualityPresets, PicturePreferenceControl, PictureSettingsSummary, ResolutionControl, VideoRateControls, VideoCodecControl, EncodingExecutionControl } from "../../components/living/QualityPresets";
 import { ShareMicrophoneSettings } from "../../components/living/ShareMicrophoneSettings";
@@ -122,7 +122,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   screenTitleFor?(id: string): string | undefined;
   startAction: ShareStartAction;
 }) {
-  const { t } = useCopy();
+  const { t, lang } = useCopy();
   const settingsLabel = t("screen.shareSettings");
   const id = useId();
   const trigger = useRef<HTMLSpanElement>(null);
@@ -396,7 +396,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       label={externalInputFailed ? t("screen.obsFailed") : externalInput.state === "live" ? "OBS" : t("screen.obsWaiting")}
       quiet hasPopup="dialog" onClick={() => onExternal(target)} />}
     </span>
-    {committing ? <span className={split ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">{t(commitLabel)} {t("screen.commitSubmitted")}</span>
+    {committing ? <span className={split ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">{joinCompleteSentences(lang, [t(commitLabel), t("screen.commitSubmitted")])}</span>
       : !preparation && actionTarget && <ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(actionTarget)} />}</span>
     <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card lr-anchored-dialog c3-quality-picker"
       onToggle={event => { if (event.target === event.currentTarget) setSettingsOpen(event.newState === "open"); }}>
@@ -705,7 +705,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
   operationOwner?: object;
   onOtherSources?(): void; onAddInterrupted?(error: WatchAddInterrupted): void; onClose(): void;
 }) {
-  const { t } = useCopy();
+  const { t, lang } = useCopy();
   const [url, setURL] = useState(initialURL);
   const { error, run: runSettings, clearError } = useSettingsAction(true, operationOwner);
   const activityId = typeof target === "string" ? target : undefined;
@@ -856,7 +856,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
     onClose();
   };
   return <ChannelSettingsDialog compact className="c3-watch-source-dialog" title={t(replacing ? "watch.switchVideo" : "watch.start")} caption={currentName ? t("watch.currentlySharing", { name: currentName }) : channel.state?.channel.rooms.find(room => room.id === roomId && can(room, "read"))?.name} error={failure} onClose={close} closeDisabled={committing}>
-    {committing && <p className="c3-share-commit-status" role="status">{t(replacing ? "screen.switchingSource" : "screen.startingShare")} {t("screen.commitSubmitted")}</p>}
+    {committing && <p className="c3-share-commit-status" role="status">{joinCompleteSentences(lang, [t(replacing ? "screen.switchingSource" : "screen.startingShare"), t("screen.commitSubmitted")])}</p>}
     {sourceTarget && preview?.presentation?.kind === "embed" ? <WatchEmbedPreview media={preview} busy={busy}
       confirmLabel={confirmLabel} onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, sourceTarget, preview), onClose); }} onCancel={close}
       onOriginalPage={appPageAvailable ? () => { void run(async () => {
