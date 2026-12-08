@@ -525,11 +525,7 @@ impl Output {
     }
 
     pub fn can_forward(&self, codec: &RtpCodec) -> bool {
-        if self.wants_picture() {
-            if !self.permits_picture_family(codec) { return false; }
-        } else if codec.is_picture_family() && self.encoder_formats.iter().any(|c| c.is_picture_candidate()) {
-            return false;
-        }
+        if self.wants_picture() && !self.permits_picture_family(codec) { return false; }
         self.negotiated.borrow().as_ref().map_or_else(
             || super::compatible(codec, &self.source_codec),
             |formats| {

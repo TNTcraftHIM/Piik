@@ -3,7 +3,7 @@ import type { AppPage, ChannelApp } from "./app-link";
 import type { NativeCaptureTarget, EncodingExecution } from "../native/wire";
 import { HostAudio, type CommentaryInput } from "../media/host-audio";
 import { captureBrowserSource, setMediaPaused, screenVideoSettings, screenContentHint, type BrowserCaptureSource, screenAudioBitrate, supportsCaptureProfile, type QualityProfile } from "../media/quality";
-import { switchableCodecPreferences, automaticVideoCodecPreference, manualVideoCodecPreference, type BrowserVideoCodec, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { switchableCodecPreferences, automaticVideoCodecPreference, isBetterVideoCodec, manualVideoCodecPreference, pagePicksFloor, sendableBetterVideoCodecs, type BrowserVideoCodec, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import { audioApplicationKey, type NativeCaptureSelection } from "../native/capture-selection";
 import { sourceActionKey, type SourceTarget, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
 import type { WatchMedia } from "./watch-media";
@@ -256,7 +256,7 @@ export class Stage {
     if (this.screens.get(id) !== share || share.browser || share.native !== capture || this.capture.app() !== app) {
       throw new DOMException("Capture replaced", "AbortError");
     }
-    share.codec = mode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
+    share.codec = pagePicksFloor(mode) ? automaticVideoCodecPreference(codec, mode) : manualVideoCodecPreference(codec);
     share.codecMode = mode;
     share.encodingExecution = execution;
     this.changed();
@@ -274,9 +274,9 @@ export class Stage {
         throw new DOMException("Capture replaced", "AbortError");
     };
     try {
-      const codec = mode === "auto"
+      const codec = pagePicksFloor(mode)
         ? automaticVideoCodecPreference(await preferredVideoCodecForTrack(track, signal,
-          screenContentHint(share.profile.degradationPreference, source.source?.kind === "screen")))
+          screenContentHint(share.profile.degradationPreference, source.source?.kind === "screen")), mode)
         : manualVideoCodecPreference(mode);
       checkSource();
       if (!switchableCodecPreferences(codec.primary)) throw new Error("video_codec_unsupported");
@@ -741,7 +741,7 @@ export class Stage {
     share.native = native;
     this.applyScreenSelection(share, selection);
     share.paused = undefined;
-    share.codec = share.codecMode === "auto" ? automaticVideoCodecPreference(codec) : manualVideoCodecPreference(codec);
+    share.codec = pagePicksFloor(share.codecMode) ? automaticVideoCodecPreference(codec, share.codecMode) : manualVideoCodecPreference(codec);
     if (share.browser) this.detachBrowser(share.id, share.browser);
   }
 
@@ -789,12 +789,15 @@ export class Stage {
       const available = () => video.readyState === "live" && (source !== "browser" || !video.muted);
       let codec = share.codec;
       if (!codec) {
-        const complete = debugOperation("capture", "codec-selection", { mode: share.codecMode });
+        // A better format this Browser cannot send is not offered for its share, which starts on Auto.
+        if (isBetterVideoCodec(share.codecMode) && !sendableBetterVideoCodecs().includes(share.codecMode)) share.codecMode = "auto";
+        const mode = share.codecMode;
+        const complete = debugOperation("capture", "codec-selection", { mode });
         try {
-          codec = share.codecMode === "auto"
+          codec = pagePicksFloor(mode)
             ? automaticVideoCodecPreference(await preferredVideoCodecForTrack(video, selection.controller.signal,
-              screenContentHint(share.profile.degradationPreference, metadata.kind === "screen")))
-            : manualVideoCodecPreference(share.codecMode);
+              screenContentHint(share.profile.degradationPreference, metadata.kind === "screen")), mode)
+            : manualVideoCodecPreference(mode);
           complete("selected", { codec });
         } catch (error) {
           complete(selection.controller.signal.aborted ? "cancelled" : "failed", {}, error);

@@ -8,13 +8,12 @@ fn source(f: &Fixture, flow: Uuid) -> Option<&crate::media::Source> {
         && matches!(source.origin, crate::media::SourceOrigin::Incoming { flow_id, .. } if flow_id == flow))
 }
 
-async fn set_codec(f: &Fixture, codec: RtpCodec, rid: &'static str) -> Result<u32> {
+async fn sender_ssrc(f: &Fixture, rid: &'static str) -> Result<u32> {
     let parent = &f.parents[0];
     let video = parent.video;
     f.remote[&parent.pair]
         .call(move |engine| {
-            let output = engine.outputs.get_mut(&video).context("sending video")?;
-            output.codec = codec;
+            let output = engine.outputs.get(&video).context("sending video")?;
             let mid = output.mid.context("sending MID")?;
             Ok(*engine
                 .rtc
@@ -90,7 +89,7 @@ async fn empty_rtp_before_h264_cannot_choose_the_source_codec() -> Result<()> {
             "empty RTP established a video track"
         );
         ensure!(source(&f, input).is_none());
-        ensure!(set_codec(&f, h264(), "").await? == ssrc);
+        ensure!(sender_ssrc(&f, "").await? == ssrc);
         f.parents[0].video_codec = h264();
         f.parents[0].video_enabled = true;
         f.until(|f| source(f, input).is_some_and(|s| s.codec().mime_type == "video/H264"))
@@ -148,7 +147,7 @@ async fn actual_vp8_then_h264_on_the_same_ssrc_replaces_only_video_format() -> R
         let previous = source(&f, input).unwrap().clone();
         let reader = f.driver.pairs[&pair].latest[&(input, MediaKind::Video)];
         let reader_task = f.driver.pairs[&pair].tasks[&reader].task.id();
-        let q_ssrc = set_codec(&f, vp8(), "q").await?;
+        let q_ssrc = sender_ssrc(&f, "q").await?;
         let old_sample = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let stats = incoming_pc.connection_metrics().await?;
@@ -164,8 +163,12 @@ async fn actual_vp8_then_h264_on_the_same_ssrc_replaces_only_video_format() -> R
         .await??;
         f.parents[0].video_enabled = false;
         // The q representation switches while h still supplies the old format.
-        ensure!(set_codec(&f, h264(), "q").await? == q_ssrc);
         frame(&f, "q", h264()).await?;
+        ensure!(sender_ssrc(&f, "q").await? == q_ssrc);
+        let sender = &f.remote[&pair];
+        let output = f.parents[0].video;
+        ensure!(sender.output_codec(output, "q".into()).await? == h264());
+        ensure!(sender.output_codec(output, "h".into()).await? == vp8());
         f.until(|f| source(f, input).is_some_and(|s| s.codec().mime_type == "video/H264"))
             .await
             .context("H264 payload owns the new source format")?;
@@ -245,7 +248,7 @@ async fn actual_vp8_then_h264_on_the_same_ssrc_replaces_only_video_format() -> R
             .unwrap()
             .1
             .is_none());
-        ensure!(set_codec(&f, h264(), "q").await? == q_ssrc);
+        ensure!(sender_ssrc(&f, "q").await? == q_ssrc);
         f.parents[0].video_codec = h264();
         f.parents[0].video_enabled = true;
         f.until(|f| {
@@ -311,7 +314,6 @@ async fn actual_vp8_then_h264_on_the_same_ssrc_replaces_only_video_format() -> R
 }
 
 async fn frame(f: &Fixture, rid: &'static str, codec: RtpCodec) -> Result<()> {
-    set_codec(f, codec.clone(), rid).await?;
     let parent = &f.parents[0];
     let payloads = video_payloads(&codec, f.frame, true)?;
     let last = payloads.len() - 1;
@@ -332,6 +334,7 @@ async fn frame(f: &Fixture, rid: &'static str, codec: RtpCodec) -> Result<()> {
         &f.remote[&parent.pair],
         parent.video,
         rid.into(),
+        &codec,
         packets,
         f.epoch + Duration::from_millis(u64::from(f.frame.saturating_sub(1)) * 20),
         &f.writable[&parent.video],
@@ -408,8 +411,11 @@ async fn relay_hevc_resize_keeps_video_mid_audio_and_feedback() -> Result<()> {
                     header:rtp::header::Header{version:2,marker:i+1==parts.len(),timestamp:f.parents[0].base.wrapping_add(frame*1800),..Default::default()},
                     payload:bytes.clone(),
                 }).collect();
-                send_rid(&f.remote[&parent],f.parents[0].video,"".into(),packets,
-                    f.epoch+Duration::from_millis(u64::from(frame.saturating_sub(1))*20),&f.writable[&f.parents[0].video]).await?;
+                send_rid(
+                    &f.remote[&parent], f.parents[0].video, String::new(), &codec, packets,
+                    f.epoch + Duration::from_millis(u64::from(frame.saturating_sub(1)) * 20),
+                    &f.writable[&f.parents[0].video],
+                ).await?;
                 f.until(|f|f.frame>=frame+10).await?;
                 let has=source(&f,input).is_some_and(|s|s.codec().sdp_fmtp_line.contains(&format!("level-id={level};")));
                 if has && f.driver.pairs[&f.sink].outputs.get(&(flow,MediaKind::Video)).is_some_and(|o|f.observed(&o.stream,MediaKind::Video).is_some_and(|v|Some(v.2)!=prior_timestamp)) {seen=true;break;}

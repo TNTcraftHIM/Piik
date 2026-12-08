@@ -6381,7 +6381,7 @@ test("Native encoding edits report the exact App capture result and disregard a 
     reply((await command("prepare_capture")).id, { captureId, sessionId: crypto.randomUUID(), codec: "h264" });
     reply((await command("commit_prepared_capture")).id);
     await starting;
-    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", editable: false });
+    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", formats: [], editable: false });
     await expect(session.setScreenCodec(id, "vp8")).rejects.toThrow("capture_unavailable");
 
     const discovering = session.nativeSources();
@@ -6392,11 +6392,11 @@ test("Native encoding edits report the exact App capture result and disregard a 
     const changing = session.setScreenCodec(id, "vp8");
     const change = await command("capture_encoding");
     expect(change).toMatchObject({ publicationId: id, captureId, codecMode: "vp8", encodingExecution: "auto" });
-    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", editable: true });
+    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", formats: [], editable: true });
     await expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow("operation_pending");
     reply(change.id, { codec: "vp8" });
     await changing;
-    expect(session.screenCodec(id)).toEqual({ mode: "vp8", primary: "vp8", editable: true });
+    expect(session.screenCodec(id)).toEqual({ mode: "vp8", primary: "vp8", formats: [], editable: true });
 
     const refusing = expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow("capture_unavailable");
     const refused = await command("capture_encoding");
@@ -10880,7 +10880,7 @@ test("a Browser codec edit reports a refused output without undoing a sibling's 
     media.setLocal("screen", remoteStream("source", [remoteTrack("video")]));
     media.update("a", state);
     await expect(media.configureLocalCodec("screen", codec)).rejects.toThrow("capture_codec_not_negotiated");
-    expect(apply.mock.calls).toEqual([["first-flow", "vp8", false], ["other-flow", "vp8", false]]);
+    expect(apply.mock.calls).toEqual([["first-flow", "vp8", []], ["other-flow", "vp8", []]]);
     expect(RoomPeerConnection.instances.every(pc => !pc.close.mock.calls.length)).toBe(true);
     expect(sent.some(command => command.type === "flow_state" && command.state === "failed")).toBe(false);
     apply.mockResolvedValue(["applied"]);
@@ -18373,7 +18373,7 @@ test("App preparation ignores empty scoped updates and publishes running, select
   } finally { session.close(); }
 });
 
-test("review capability downgrade retains active Native source and resets a different App catalog", async () => {
+test("capability changes retain Native execution intent and replace a different App catalog", async () => {
   const health = vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "strong", pagePlayer: true, externalScreenInputAvailable: true });
   const { session } = await setup(); const app = await startFixtureApp(session);
   vi.spyOn(session, "watch").mockResolvedValue();
@@ -18405,7 +18405,7 @@ test("review capability downgrade retains active Native source and resets a diff
     const selection=session.nativeCaptureSelection("first", fixtureAdd); expect(selection?.current).toBe(true);
     await expect(list(app,{...weak,sources:[],codecs:[]})).resolves.toEqual({...weak,sources:[],codecs:[]});
     expect(session.nativeCaptureSelection("first", fixtureAdd)).toEqual(selection); expect(app.sent.some(c=>c.type==="stop_capture")).toBe(false);
-    expect(session.getSnapshot().encodingExecution).toBe("auto");
+    expect(session.getSnapshot().encodingExecution).toBe("software");
     expect(session.screenEncodingExecution(publicationId as string)).toBe("software");
     expect(session.getSnapshot().appConnected).toBe(true); expect(session.getSnapshot().error).toBeNull();
     app.close(); expect(session.getSnapshot().appConnected).toBe(false); expect(session.getSnapshot().pagePlayer).toBe(false);
@@ -18415,6 +18415,8 @@ test("review capability downgrade retains active Native source and resets a diff
     await next.onopen?.(); next.receive({id:next.sent.at(-1)!.id,result:null}); await connecting;
     expect(session.getSnapshot().pagePlayer).toBe(false); expect(session.getSnapshot().externalScreenInputAvailable).toBe(false);
     await expect(list(next,weak)).resolves.toEqual(weak);
+    expect(session.getSnapshot().encodingExecution).toBe("software");
+    session.setEncodingExecution("auto");
     const selecting=session.startNativeScreen("first", secondShare, { target: weak.sources[0]!, audio: false, showCaptureBorder: false }).catch(e=>e);
     await vi.waitFor(()=>expect(next.sent.at(-1)?.type).toBe("prepare_capture"));
     expect(next.sent.at(-1)?.encodingExecution).toBe("auto");

@@ -103,6 +103,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       { id: "sample-share-2", roomId: "friday", source: { kind: "window", name: longShareTitle } },
     ] : nativePauseRejected ? [{ id: "sample-screen-2", roomId: "friday", source: { kind: "screen", name: "A little place to stay" } }] : []);
   const nativeEncodingSample = query.has("native-encoding");
+  const nativeEncodingFormats = ["h265"] as const;
+  const browserOnly = query.has("browser-only");
   const [screenExecutions, setScreenExecutions] = useState<Record<string, typeof sample.channel.encodingExecution>>({});
   const [screenCodecs, setScreenCodecs] = useState<Record<string, typeof sample.channel.videoCodecMode>>({});
   const [watchMode, setWatchMode] = useState(query.get("watch") ?? "off");
@@ -444,6 +446,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   });
   const channel = { ...sample.channel, state, self: profiles.get(users[0].id)!, profiles, streams: omitSamplePicture ? new Map([...[...streams].filter(([id]) => id !== samplePictureId),
       ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : previewStreams, siteURL: addressSample && addressSample !== "published" ? null : "https://friends.example/",
+    appConnected: !browserOnly && sample.channel.appConnected,
+    nativeSources: nativeEncodingSample ? async signal => {
+      const sources = await sample.channel.nativeSources(signal);
+      return { ...sources, codecs: [...sources.codecs, ...nativeEncodingFormats] };
+    } : sample.channel.nativeSources,
     ...(addressSample && addressSample !== "none" ? { canManageSiteAddress: true, appPort: 8787 } : {}),
     pending,
     shareTargets: roomId => [
@@ -618,7 +625,12 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         : query.get("udp-preparing") === "unsuccessful" ? "unsuccessful" : "running",
     }] : [],
     roomTopology: async (roomId, publicationId) => sampleRoomTopology(state, roomId, publicationId),
-    screenQuality: () => ({ requested: sample.channel.quality, applied: sample.channel.quality }), screenCodec: id => ({ mode: screenCodecs[id] ?? sample.channel.videoCodecMode, editable: ownedScreens.has(id) && !nativePauseRejected }),
+    screenQuality: () => ({ requested: sample.channel.quality, applied: sample.channel.quality }),
+    screenCodec: id => ({
+      mode: screenCodecs[id] ?? sample.channel.videoCodecMode,
+      editable: ownedScreens.has(id) && !nativePauseRejected,
+      ...(nativeEncodingSample && ownedScreens.has(id) ? { primary: "h264" as const, formats: nativeEncodingFormats } : {}),
+    }),
     screenEncodingExecution: id => screenExecutions[id] ?? sample.channel.encodingExecution,
     screenEncodingExecutionEditable: id => nativeEncodingSample && ownedScreens.has(id),
     nativeCaptureSelection: (roomId, target) => nativeEncodingSample && target.kind === "screen" && ownedScreens.has(target.id)

@@ -924,7 +924,7 @@ warning triangle.
 | Settings / 设置 | `sliders`, `mountain`, `balance`, `frames` | Settings, preserve image detail, balanced preference, preserve frame rate. The frame-rate preference uses the same frames as the measured value. |
 | More / 更多 | `more` | Disclose additional actions; does not imply a separate settings surface. |
 | Progress and result / 进度与结果 | `loader`, `alert`, `check`, `x` | In progress, a problem, confirmation/positive result, cancellation/negative result. The status owner supplies severity; the shape alone cannot set it. |
-| Theme / 主题 | `sun`, `moon` | Light/dark appearance in theme controls. A moon in an idle-room scene means rest, with the idle scene providing that context. |
+| Theme / 主题 | `sun`, `moon`, `display` | Light, dark, or following the device's appearance in theme controls. A moon in an idle-room scene means rest, with the idle scene providing that context. |
 | Room themes / 房间主题 | `gamepad`, `popcorn`, `clapperboard`, `heart` | Games, snacks, film and affection can identify room themes. |
 
 Metric icons and hints use [METRIC_PRESENTATION](../../src/client/components/living/metric-presentation.ts)

@@ -91,9 +91,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
   [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
-- [ ] **Transparent encoding choices.** Integrate the Browser selectors and
-  App wire mapping with Native's independent format and execution preferences.
-  Verify real hardware-startup fallback and the remaining platform paths;
+- [ ] **Transparent encoding choices.** Verify real hardware-startup fallback
+  and the remaining platform paths for the shared format and execution controls;
   Windows checks cover manual advanced-format trials, compatible siblings and
   actual CPU output. Keep the labels short and actual results separate from
   preference. Automatic selection must account for receiver decoding cost as

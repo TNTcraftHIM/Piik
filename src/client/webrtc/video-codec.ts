@@ -1,6 +1,7 @@
 
 export type BrowserVideoCodec = "h264" | "vp8";
-export type BrowserVideoCodecMode = "vp8" | "auto" | "h264";
+/** The sharer's format: Auto, a floor family, or a better picture tried for each viewer that can show it. */
+export type BrowserVideoCodecMode = "auto" | BrowserVideoCodec | BetterVideoCodec;
 
 /**
  * The better pictures a floor's viewer may be offered, in the order they are tried. A Browser lists H265 for sending
@@ -16,26 +17,46 @@ export type SenderVideoCodec = BrowserVideoCodec | BetterVideoCodec;
 export interface BrowserVideoCodecPreference {
   primary: BrowserVideoCodec;
   vp8Fallback: boolean;
-  /** The family is the page's choice and not the sharer's, so a viewer that shows it may be offered a better picture. */
+  /** Auto: the family is the page's choice and not the sharer's, and a better picture returns to it under load. */
   automatic: boolean;
+  /** The better pictures a viewer that shows the floor may be offered, in the order they are tried. */
+  better: readonly BetterVideoCodec[];
 }
 
 export const VP8_ONLY_VIDEO_CODEC: BrowserVideoCodecPreference = {
   primary: "vp8",
   vp8Fallback: false,
   automatic: false,
+  better: [],
 };
 
+/** The floor the page picked, with the better pictures the mode tries: Auto every family, a chosen format only itself. */
 export function automaticVideoCodecPreference(
   codec: BrowserVideoCodec,
+  mode: "auto" | BetterVideoCodec = "auto",
 ): BrowserVideoCodecPreference {
-  return { primary: codec, vp8Fallback: codec === "h264", automatic: true };
+  return { primary: codec, vp8Fallback: codec === "h264", automatic: mode === "auto", better: mode === "auto" ? BETTER_VIDEO_CODECS : [mode] };
 }
 
 export function manualVideoCodecPreference(
   codec: BrowserVideoCodec,
 ): BrowserVideoCodecPreference {
-  return { primary: codec, vp8Fallback: false, automatic: false };
+  return { primary: codec, vp8Fallback: false, automatic: false, better: [] };
+}
+
+export function isBetterVideoCodec(mode: string): mode is BetterVideoCodec {
+  return (BETTER_VIDEO_CODECS as readonly string[]).includes(mode);
+}
+
+/** H264 and VP8 name the floor; Auto and a better format leave the floor to the page. */
+export function pagePicksFloor(mode: BrowserVideoCodecMode): mode is "auto" | BetterVideoCodec {
+  return mode === "auto" || isBetterVideoCodec(mode);
+}
+
+/** The better formats this Browser can send, in the order they are tried. */
+export function sendableBetterVideoCodecs(): BetterVideoCodec[] {
+  const all = videoCapabilities();
+  return BETTER_VIDEO_CODECS.filter(family => all.some(codec => matchesVideoCodec(codec, family)));
 }
 
 const REPAIR_CODEC_MIME_TYPES = new Set([
@@ -74,8 +95,9 @@ export function betterVideoFormats<Format extends RTCRtpCodec>(codecs: readonly 
   return codecs.filter(codec => BETTER_VIDEO_CODECS.some(family => matchesVideoCodec(codec, family)));
 }
 
+// The settings render where WebRTC is unavailable too, and list nothing to send there.
 function videoCapabilities(): RTCRtpCodec[] {
-  return RTCRtpSender.getCapabilities?.("video")?.codecs ?? [];
+  return typeof RTCRtpSender === "undefined" ? [] : RTCRtpSender.getCapabilities?.("video")?.codecs ?? [];
 }
 
 function vp8Codecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
