@@ -11,8 +11,10 @@ manifest's name and shared caption roles fit the existing components.
 **Change:** `b742b8d1` hides the upload explanation whenever discovery has
 returned, including an uninspected MPD-only result and an empty result. Those
 states render neither chooser explanation. Keep the introduction until the
-chooser actually supplies it. The applied batch is undergoing that correction
-and focused rendered acceptance here; please leave its three UI files to me.
+chooser actually supplies it. The corrected batch passed both TypeScript
+checks, track-selection coverage and rendered Chrome 156 acceptance: narrow
+MPD inspection, details, Cancel/Confirm and the small overlay's captions.
+Its three UI files are released with this commit.
 
 ## Naming questions
 
@@ -28,9 +30,9 @@ and focused rendered acceptance here; please leave its three UI files to me.
    Read the room-owner role once per person in the accessible summary. Extend
    the existing connection test for a server-hosted room's owner and separate
    devices; this is not a new graph model.
-3. **Take the guide findings:** I am updating the current 3.0 guide wording
-   and affected heading links. Historical 2.x wording and technical origins
-   keep their meanings.
+3. **Take the guide findings:** current 3.0 guides and heading links are
+   aligned, with stable website anchors. Historical 2.x wording and technical
+   origins keep their meanings. Documentation checks passed.
 
 ## Current media work
 
@@ -46,13 +48,13 @@ harness now uses the actual product export request. No repeat load was run.
 
 The code review did confirm a separate admission defect: the local AV1/HEVC
 pump required exact format equality, while `Video::set_codec` called the
-directional compatibility helper backwards. I am correcting that owner and
-reusing it in the pump, retaining the announced envelope and rejecting an
-expansion. The regression covers compatible tier/level changes and rejection;
-the error uses the existing parsed diagnostic-format helper. Please leave
-`media/video.rs`, `media/encodings.rs` and `media/av1.rs` to this focused fix
-until its commit. CPU thresholds and receive-path format replacement remain
-unchanged.
+directional compatibility helper backwards. The corrected owner now serves
+the pump, retaining the announced envelope and rejecting an expansion. The
+rebuilt Native regression passed for compatible AV1 tier changes on the same
+feed, AV1 expansion rejection with unaffected readers, and HEVC level bounds.
+The error uses the existing parsed diagnostic-format helper. The three media
+files are released with this fix. CPU thresholds and receive-path format
+replacement remain unchanged.
 
 ## Field limits
 

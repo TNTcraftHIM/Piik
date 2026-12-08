@@ -490,9 +490,13 @@ pub(crate) fn first_codec(codec: VideoCodec, frame: &crate::EncodedFrame) -> Res
     );
     match codec {
         #[cfg(feature = "capture")]
-        VideoCodec::Hevc { .. } => {
+        VideoCodec::Hevc { main_tier_ceiling } => {
             let actual = super::hevc::independent_format(&frame.bytes)?;
-            anyhow::ensure!(codec.accepts_actual(&actual), "actual HEVC format exceeds negotiated receiver limits");
+            anyhow::ensure!(
+                codec.accepts_actual(&actual),
+                "actual HEVC format exceeds negotiated receiver limits (expected Main profile and tier up to level-id={main_tier_ceiling}, actual {})",
+                super::diagnostic_format(&actual)
+            );
             Ok(actual)
         }
         #[cfg(feature = "capture")]
@@ -527,9 +531,9 @@ fn pump(
                                 anyhow::ensure!(codec.accepts_actual(&actual),
                                     "encoder produced a different format than requested");
                                 video.set_codec(actual)?;
-                            } else if frame.keyframe && video.codec().is_some_and(|c| c.mime_type.eq_ignore_ascii_case("video/AV1") || c.mime_type.eq_ignore_ascii_case("video/H265")) {
+                            } else if frame.keyframe && video.codec().is_some_and(RtpCodec::is_picture_family) {
                                 let actual = first_codec(codec, &frame)?;
-                                anyhow::ensure!(video.codec() == Some(&actual), "encoder format changed on the existing representation");
+                                video.set_codec(actual)?;
                             } else if codec == VideoCodec::H264 {
                                 sps.access_unit(&frame.bytes)?;
                                 if let Some(actual) = sps.codec() { video.set_codec(actual)?; }
