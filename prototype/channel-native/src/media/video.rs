@@ -963,6 +963,7 @@ impl Input {
         }
         Ok(())
     }
+    pub fn is_active(&self) -> bool { self.state.lock().unwrap().active }
     pub fn set_active(&self, active: bool) {
         let mut state = self.state.lock().unwrap();
         if state.closed || state.active == active {

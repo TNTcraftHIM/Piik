@@ -530,29 +530,27 @@ general continuous route optimizer.
 
 ### Native source replacement
 
-A Windows comparison on `609c0695d` replaced one publication's external H264
-input with a distinct generated source, keeping the endpoint, directed flow,
-640×360/24 format and executable identical between arms. Retaining the sender
-and packetizer presented red then blue 34.3 ms apart. MID, SSRC and track
-stayed unchanged, no SDP transition occurred, and the receiver's two bracketing
-RTP timestamps matched actual Native sends. Both local-preview and independent
-viewer outputs retained contiguous packet sequences and increasing RTP time.
+Native retains a compatible external-video sender and its RTP clock when the
+same publication changes source. Readiness follows driver staging; commit
+installs the prepared audio/video batch before reconciling outputs. Each new
+input owns its readers, feedback and failure identity. Incompatible formats
+follow ordinary sender retirement and negotiation.
 
-The retirement control received the successor's independent input but emitted
-no further video in the 20-second observation. It did not export capture-commit
-acknowledgment or output termination, so that record cannot identify the exact
-stall or a finite recovery gap. This is a same-endpoint source comparison, not
-a relay-parent switch or a field-network result.
+In the production Windows control, Chrome 156.0.8078.80 presented generated
+640×360/24 H264 red then blue 48.4 ms apart. The directed flow, PeerConnection,
+MID, SSRC and track stayed unchanged, without a Viewer SDP exchange. The 135
+admitted Viewer access units kept contiguous RTP sequence numbers and increasing
+timestamps; the first new timestamp matched the first displayed blue frame.
+Both source generations were staged before their commit acknowledgments.
+Pause held the displayed-frame count and resume advanced it. The browser run
+exercised successor keyframe requests but emitted no Viewer PLI; the focused
+receiver control covers RTCP delivery to the successor, incompatible rebuild,
+and stale versus current output failures.
 
-The result supports retaining a compatible output while a new input generation
-gets its own readers, feedback and immutable failure attribution. The experiment's
-mutable source attribution is not suitable for production. Incompatible formats
-still need normal negotiation; implementation and lifecycle acceptance remain
-open. Review also found readiness signaled before the driver stages the queued
-video, and intermediate output reconciliation while commit replaces its sources.
-Either can retire an output before the proposed retention path; readiness and
-batch installation need to follow that driver owner. These reachable orderings
-do not establish which one affected the recorded control. Browser's existing
+This establishes same-endpoint source replacement, not a relay-parent move or
+difficult-network continuity. The earlier retirement comparison stopped
+delivering after receiving the successor, but lacked commit and termination
+records, so it does not establish the cause of that stall. Browser's existing
 sender replacement follows the same negotiated-envelope boundary.
 [WebRTC replaceTrack](https://www.w3.org/TR/webrtc/#dom-rtcrtpsender-replacetrack)
 

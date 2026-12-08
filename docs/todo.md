@@ -55,11 +55,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   sustained opportunity and proof of benefit, accounting for receiver-side
   limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
-  Integrate compatible Native source replacement without retiring its sender,
-  preserving input-generation failure ownership and installing the prepared
-  source batch before reconciling outputs. The controlled H264 replacement
-  retained RTP identity and presented the successor; verify the production
-  handoff and incompatible-format rebuild before accepting the experiment.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. The paired worker reply
   correction reduced the measured dispatch wait while preserving raw supply
@@ -144,6 +139,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   HTTP failure on the reporting device. Keep the separate Windows report's
   public-name resolution failures and Browser STUN lookup errors separate from
   this phone case; its Native capture did produce a local picture.
+  Preserve an available Native session snapshot and completed room reports
+  when one room writer outlasts the existing export deadline. Current room
+  aggregation withholds them together and reports only a host timeout;
+  collection should retain partial results without another timeout policy.
 - [ ] **Native remote control interruption.** Retest the abrupt beta.120 control
   endings with the corrected transport. The source export records input-binding
   loss before consent ends, but does not identify the initiating endpoint.

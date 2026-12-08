@@ -229,7 +229,7 @@ pub(super) async fn run(
         tokio::select! {
             _ = control.video.stopped() => return Ok(()),
             _ = cancelled.changed() => return Ok(()),
-            sent = ready_sources.send(SourceReady { source, media: InitialMedia::Video(frame) }) => sent?,
+            sent = ready_sources.send(SourceReady { source, media: InitialMedia::Video(frame, None) }) => sent?,
         }
         drop(ready_sources);
         drop(cancelled);

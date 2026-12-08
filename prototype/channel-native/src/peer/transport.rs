@@ -1730,6 +1730,23 @@ impl Transport {
         })
         .await
     }
+    /// Redirect feedback for a retained outgoing video after its previous task joined.
+    pub async fn replace_output_feedback(&self, id: Uuid, source_codec: RtpCodec) -> Result<(mpsc::Receiver<String>, Arc<Notify>, String)> {
+        self.call(move |engine| {
+            let (rtc, outputs) = (&engine.rtc, &mut engine.outputs);
+            let out = outputs.get_mut(&id).context("missing retained output")?;
+            ensure!(!out.retired && out.mid.is_some() && out.picture.is_none(), "inactive retained output");
+            ensure!(out.video_outputs.get("").and_then(|s| s.codec.as_ref()) == Some(&source_codec),
+                "external video encoding changed");
+            let media = out.mid.and_then(|mid| rtc.media(mid)).context("missing retained MID")?;
+            ensure!(!media.disabled() && media.direction().is_sending()
+                && media.send_payload_params().map(codec).any(|p| crate::media::compatible(&source_codec, &p.rtp_codec)),
+                "retained MID no longer sends this encoding");
+            let (sender, receiver) = mpsc::channel(8);
+            out.feedback = sender;
+            Ok((receiver, out.writable.clone(), out.stream.clone()))
+        }).await
+    }
     pub async fn picture_output(
         &self,
         id: Uuid,

@@ -330,7 +330,7 @@ async fn queued_raw_source_ready_uses_the_current_capture_feed() -> Result<()> {
         let id = old.id;
         driver.source_ready(SourceReady { source: old, media: InitialMedia::Video(crate::EncodedFrame {
             bytes: vec![1], vp8: None, presentation_time: std::time::Instant::now(), keyframe: true,
-        }) }).await;
+        }, None) }).await;
         assert!(driver.sources[&id].video().unwrap().same(&live));
         assert!(futures_util::poll!(Box::pin(reader.recv())).is_pending(), "old AU crossed into new feed");
         Ok(())
