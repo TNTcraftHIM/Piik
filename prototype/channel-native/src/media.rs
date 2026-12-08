@@ -370,6 +370,12 @@ pub(crate) struct Source {
     pub layers: Option<video::Layers>,
 }
 impl Source {
+    pub fn is_external_video(&self) -> bool {
+        #[cfg(any(feature = "capture", test))]
+        { matches!(self.origin, SourceOrigin::Local) && self.layers.is_none() && self.video().is_some() }
+        #[cfg(not(any(feature = "capture", test)))]
+        { false }
+    }
     pub(crate) fn encoder_candidates(&self) -> &[crate::capture::VideoCodec] {
         #[cfg(any(feature = "capture", test))]
         if let SourceOrigin::Capture(formats) = &self.origin { return formats; }

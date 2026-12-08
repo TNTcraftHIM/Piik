@@ -752,10 +752,16 @@ pub(crate) struct SourceReady {
     pub source: Source,
     pub media: InitialMedia,
 }
+struct InstalledSource {
+    ready: SourceReady,
+    replaced: bool,
+    forwardable: Option<(Uuid, Uuid)>,
+}
 pub(crate) enum InitialMedia {
     AttachedVideo,
     Rtp(Vec<rtp::Packet>),
-    Video(crate::EncodedFrame),
+    // WHIP preparation completes only after the driver stages this generation.
+    Video(crate::EncodedFrame, Option<oneshot::Sender<Result<()>>>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -2337,9 +2343,7 @@ impl Driver {
                     .await?;
                 details.producer.replace_system_audio(input);
                 let prepared = std::mem::take(&mut capture.prepared);
-                for source in prepared {
-                    self.source_ready(source).await;
-                }
+                self.commit_prepared_sources(prepared).await;
                 return Ok(CaptureInput {
                     source: None,
                     remote: None,
@@ -2347,6 +2351,11 @@ impl Driver {
                 });
             }
             let capture = &self.local_producers[&id];
+            if matches!(capture.producer, LocalProducer::External(_)) {
+                anyhow::ensure!(capture.prepared.iter().any(|ready| ready.source.id == id
+                    && matches!(&ready.media, InitialMedia::Video(frame, None) if frame.keyframe)),
+                    "capture_unavailable");
+            }
             let publication = capture.scope.publication_id;
             anyhow::ensure!(
                 self.publications
@@ -2401,11 +2410,9 @@ impl Driver {
             let prepared = std::mem::take(&mut capture.prepared);
             // The new source is selected before waiting for the predecessor's cleanup.
             if external && self.capture_audio.contains_key(&publication) {
-                self.retire_capture_audio(publication).await;
+                self.remove_capture_audio(publication).await;
             }
-            for source in prepared {
-                self.source_ready(source).await;
-            }
+            self.commit_prepared_sources(prepared).await;
             Ok(match input {
                 Some((remote, state)) => CaptureInput {
                     source: Some(source),
@@ -2499,6 +2506,12 @@ impl Driver {
 
     #[cfg(feature = "capture")]
     async fn retire_capture_audio(&mut self, publication: Uuid) {
+        self.remove_capture_audio(publication).await;
+        self.refresh_outputs().await;
+    }
+
+    #[cfg(feature = "capture")]
+    async fn remove_capture_audio(&mut self, publication: Uuid) {
         let (_, audio) = self.capture_audio.get_mut(&publication).unwrap();
         let state = audio.control.source.clone();
         let source = *state.borrow();
@@ -2509,7 +2522,6 @@ impl Driver {
             self.sources.remove(&source);
             self.relay.remove(source);
         }
-        self.refresh_outputs().await
     }
 
     #[cfg(feature = "capture")]
@@ -3934,7 +3946,7 @@ impl Driver {
                                             if ready_sources
                                                 .send(SourceReady {
                                                     source: source.clone(),
-                                                    media: InitialMedia::Video(frame),
+                                                    media: InitialMedia::Video(frame, None),
                                                 })
                                                 .await
                                                 .is_err()
@@ -4046,6 +4058,26 @@ impl Driver {
     }
 
     async fn source_ready(&mut self, ready: SourceReady) {
+        if let Some(installed) = self.install_source(ready).await {
+            self.refresh_outputs().await;
+            self.deliver_initial(installed).await;
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    async fn commit_prepared_sources(&mut self, prepared: Vec<SourceReady>) {
+        let mut installed = Vec::with_capacity(prepared.len());
+        for ready in prepared {
+            if let Some(source) = self.install_source(ready).await {
+                installed.push(source);
+            }
+        }
+        // Reconcile removals even when the prepared batch has no new audio.
+        self.refresh_outputs().await;
+        for source in installed { self.deliver_initial(source).await; }
+    }
+
+    async fn install_source(&mut self, ready: SourceReady) -> Option<InstalledSource> {
         #[cfg(feature = "capture")]
         let mut ready = ready;
         #[cfg(feature = "capture")]
@@ -4064,7 +4096,7 @@ impl Driver {
                         && capture.producer.capture().is_some_and(|raw| raw.stage_system_audio)
                 }) {
                     capture.prepared.push(ready);
-                    return;
+                    return None;
                 }
             }
             if !captured_audio {
@@ -4072,14 +4104,14 @@ impl Driver {
                     capture.scope.publication_id == ready.source.publication_id
                         && capture.producer.owns(ready.source.id, ready.source.kind)
                 }) else {
-                    return;
+                    return None;
                 };
                 if capture.producer.is_stopped() {
-                    return;
+                    return None;
                 }
                 if let Some(raw) = capture.producer.capture() {
                     let current = raw.producer.source.borrow();
-                    let Some(current) = current.as_ref() else { return };
+                    let Some(current) = current.as_ref() else { return None };
                     if !ready.source.video().zip(current.video()).is_some_and(|(old, live)| old.same(live)) {
                         ready.media = InitialMedia::AttachedVideo;
                     }
@@ -4087,15 +4119,20 @@ impl Driver {
                     ready.source.publication_id = capture.scope.publication_id;
                 }
                 if !capture.selected {
+                    let staged = match &mut ready.media {
+                        InitialMedia::Video(_, ack) => ack.take(),
+                        _ => None,
+                    };
                     capture.prepared.push(ready);
-                    return;
+                    if let Some(ack) = staged { let _ = ack.send(Ok(())); }
+                    return None;
                 }
             }
         }
         let SourceReady { source, media } = ready;
         let publication = source.publication_id;
         let Some(publication_kind) = self.publications.get(&publication).map(|p| p.kind) else {
-            return;
+            return None;
         };
         let incoming = match &source.origin {
             SourceOrigin::Incoming {
@@ -4105,7 +4142,7 @@ impl Driver {
                 ..
             } => {
                 if self.incoming_source_flow(&source).is_none() {
-                    return;
+                    return None;
                 }
                 // A received successor replaces only its flow's encoded format.
                 let old = self.sources.values().find_map(|old| match &old.origin {
@@ -4151,7 +4188,7 @@ impl Driver {
                 #[cfg(not(feature = "capture"))]
                 let active = false;
                 if !active || self.publications[&publication].session_id != self.session {
-                    return;
+                    return None;
                 }
                 None
             }
@@ -4194,7 +4231,15 @@ impl Driver {
                 }
             }
         }
-        self.refresh_outputs().await;
+        let establishes = establishes_flow(publication_kind, source.kind);
+        Some(InstalledSource {
+            ready: SourceReady { source, media }, replaced,
+            forwardable: incoming.filter(|_| establishes),
+        })
+    }
+
+    async fn deliver_initial(&mut self, installed: InstalledSource) {
+        let InstalledSource { ready: SourceReady { source, media }, replaced, forwardable } = installed;
         match media {
             InitialMedia::AttachedVideo => {
                 if let Some(video) = source.video() { video.request_keyframe(); }
@@ -4204,14 +4249,14 @@ impl Driver {
                     self.relay.write(source.id, packet);
                 }
             }
-            InitialMedia::Video(frame) => {
+            InitialMedia::Video(frame, _) => {
                 if replaced { self.reconcile_encodings().await; }
                 if let SourceFeed::Video(video) = &source.feed {
                     video.write(frame);
                 }
             }
         }
-        if let Some((pair_id, flow_id)) = incoming.filter(|_| establishes_flow(publication_kind, source.kind)) {
+        if let Some((pair_id, flow_id)) = forwardable {
             self.send(Command::FlowState {
                 flow_id,
                 pair_id,
@@ -4248,11 +4293,21 @@ impl Driver {
                                 .values()
                                 .find(|source| source.matches(flow, key.1))
                         });
-                    (!source.is_some_and(|source| source.id == output.source)).then_some(*key)
+                    (!source.is_some_and(|source| source.id == output.source))
+                        .then_some((*key, source.map(|source| source.id)))
                 })
                 .collect();
-            for key in retired {
-                pair.outputs.remove(&key).unwrap().close(&pair.pc).await;
+            for (key, successor) in retired {
+                let previous = pair.outputs.remove(&key).unwrap();
+                let source = successor.and_then(|id| self.sources.get(&id));
+                if let Some(source) = source.filter(|s| pair.picture.is_none() && previous.accepts_external_replacement(s)) {
+                    match previous.replace_external(&pair.pc, source, pair.plan.id, key, self.events.clone()).await {
+                        Ok(next) => { pair.outputs.insert(key, next); }
+                        Err(e) => log::warn!("Native external sender replacement failed: {e}"),
+                    }
+                } else {
+                    previous.close(&pair.pc).await;
+                }
             }
         }
         let budgets = self.bandwidth_plans(Instant::now());

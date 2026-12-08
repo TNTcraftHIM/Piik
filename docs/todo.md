@@ -55,11 +55,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   sustained opportunity and proof of benefit, accounting for receiver-side
   limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
-  Integrate compatible Native source replacement without retiring its sender,
-  preserving input-generation failure ownership and installing the prepared
-  source batch before reconciling outputs. The controlled H264 replacement
-  retained RTP identity and presented the successor; verify the production
-  handoff and incompatible-format rebuild before accepting the experiment.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. The paired worker reply
   correction reduced the measured dispatch wait while preserving raw supply

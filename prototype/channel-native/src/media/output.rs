@@ -29,9 +29,29 @@ struct Encoding {
     input: Input,
 }
 
+struct VideoPackets {
+    packets: Option<Packetizer>,
+    return_to: Option<tokio::sync::oneshot::Sender<Packetizer>>,
+}
+impl Drop for VideoPackets {
+    fn drop(&mut self) {
+        if let (Some(tx), Some(packets)) = (self.return_to.take(), self.packets.take()) {
+            let _ = tx.send(packets);
+        }
+    }
+}
+
+struct RetainedVideo {
+    output: Uuid,
+    packets: Packetizer,
+    report: super::SourceReport,
+    formats: Vec<RtpCodecParameters>,
+    active: bool,
+}
+
 enum Reader {
     Rtp(RtpCodec, mpsc::Receiver<rtp::Packet>),
-    Video(Arc<video::Input>, Packetizer),
+    Video(Arc<video::Input>, VideoPackets),
 }
 impl Reader {
     async fn recv(&mut self) -> Option<Result<(Option<video::Video>, RtpCodec, Vec<rtp::Packet>, Option<(u32, u32)>)>> {
@@ -51,6 +71,7 @@ impl Reader {
                             anyhow::anyhow!("video representation has no encoded format")
                         })?
                         .clone();
+                    let packetizer = packetizer.packets.as_mut().unwrap();
                     let packets = packetizer.packetize_source(&video, &frame)?;
                     Ok((Some(video), codec, packets, packetizer.dimensions))
                 })())
@@ -161,6 +182,7 @@ pub(crate) struct Output {
     /// Whether the latest video batch actually sent was a compatible floor for another AV1 trial.
     pub delivered: Arc<std::sync::atomic::AtomicBool>,
     pub stream: String,
+    external_packetizer: Option<tokio::sync::oneshot::Receiver<Packetizer>>,
 
     source_codec: RtpCodec,
     encoder_formats: Vec<crate::capture::VideoCodec>,
@@ -183,13 +205,21 @@ impl Output {
         preserve_layers: bool,
         paused: bool,
     ) -> Result<Self> {
+        Self::attach(pc, source, stream, pair, key, events, reports, preserve_layers, paused, None).await
+    }
+
+    async fn attach(
+        pc: &Transport, source: &Source, stream: String, pair: Uuid, key: TrackKey,
+        events: mpsc::Sender<crate::peer::Event>, reports: OutputStreams,
+        preserve_layers: bool, paused: bool, retained: Option<RetainedVideo>,
+    ) -> Result<Self> {
         let adaptive = source.video().is_some()
             && match &source.origin {
                 #[cfg(any(feature = "capture", test))]
                 SourceOrigin::Local | SourceOrigin::Capture(_) => true,
                 SourceOrigin::Incoming { .. } => super::derived_codec(source.codec()).is_some(),
             };
-        let id = Uuid::new_v4();
+        let id = retained.as_ref().map_or_else(Uuid::new_v4, |old| old.output);
         let ssrc = u32::from_be_bytes(id.as_bytes()[..4].try_into().unwrap());
         let supplied = source.layers.as_ref().filter(|_| preserve_layers);
         #[cfg(any(feature = "capture", test))]
@@ -207,15 +237,16 @@ impl Output {
             .as_ref()
             .map(|layers| layers.iter().map(|(rid, _)| rid.clone()).collect())
             .unwrap_or_else(|| vec![String::new()]);
-        let (mut feedback_rx, writable, stream) = pc
-            .add_output(
-                id,
-                source.codec().clone(),
-                source.kind,
-                stream.clone(),
-                rids.clone(),
-            )
-            .await?;
+        let (mut feedback_rx, writable, stream) = if retained.is_some() {
+            pc.replace_output_feedback(id, source.codec().clone()).await?
+        } else {
+            pc.add_output(id, source.codec().clone(), source.kind, stream, rids.clone()).await?
+        };
+        let (mut saved_packets, formats, active) = match retained {
+            Some(old) => (Some((old.report, old.packets)), Some(old.formats), old.active),
+            None => (None, None, !adaptive),
+        };
+        let mut external_packetizer = None;
         let mut encodings = Vec::new();
         let mut readers = Vec::new();
         for (index, rid) in rids.into_iter().enumerate() {
@@ -230,14 +261,19 @@ impl Output {
                     )
                 }
                 SourceFeed::Video(video) => {
-                    let report: super::SourceReport = Default::default();
-                    let packetizer = Packetizer::new(
-                        source.codec(),
-                        0, // The writer applies this sender's negotiated payload type.
-                        ssrc,
-                        video.time(),
-                        report.clone(),
-                    )?;
+                    let (report, packets) = if let Some(saved) = saved_packets.take() {
+                        saved
+                    } else {
+                        let report: super::SourceReport = Default::default();
+                        let packets = Packetizer::new(source.codec(), 0, ssrc, video.time(), report.clone())?;
+                        (report, packets)
+                    };
+                    let return_to = source.is_external_video().then(|| {
+                        let (send, receive) = tokio::sync::oneshot::channel();
+                        external_packetizer = Some(receive);
+                        send
+                    });
+                    let packets = VideoPackets { packets: Some(packets), return_to };
                     let input = match &supply {
                         Some(layers) => layers
                             .iter()
@@ -251,10 +287,10 @@ impl Output {
                     };
                     // Adaptive sources wait for confirmed transport demand. A relay
                     // without a decoder can directly consume its original AU feed.
-                    input.set_active(!adaptive && !paused);
+                    input.set_active(active && !paused);
                     (
                         Input::Video(input.clone()),
-                        Reader::Video(input, packetizer),
+                        Reader::Video(input, packets),
                         report,
                     )
                 }
@@ -276,7 +312,7 @@ impl Output {
             });
             readers.push((ssrc, rid, reader));
         }
-        let (negotiated, mut format) = watch::channel(None::<Vec<RtpCodecParameters>>);
+        let (negotiated, mut format) = watch::channel(formats);
         let source_id = source.id;
         let upstream = source.clone();
         let feedback_inputs = encodings.clone();
@@ -344,6 +380,7 @@ impl Output {
             delivered,
             source: source.id,
             stream,
+            external_packetizer,
             source_codec: source.codec().clone(),
             encoder_formats: source.encoder_candidates().to_vec(),
             negotiated,
@@ -354,6 +391,34 @@ impl Output {
             reports,
         })
     }
+    pub fn accepts_external_replacement(&self, source: &Source) -> bool {
+        self.external_packetizer.is_some()
+            && source.is_external_video()
+            && self.source_codec == *source.codec()
+            && self.video_input().is_some()
+            && self.codecs().iter().any(|p| super::compatible(source.codec(), &p.rtp_codec))
+    }
+
+    pub async fn replace_external(mut self, pc: &Transport, source: &Source, pair: Uuid,
+        key: TrackKey, events: mpsc::Sender<crate::peer::Event>,
+    ) -> Result<Self> {
+        // Preserve the most recent demand before stop closes this generation's readers.
+        let active = self.video_input().and_then(|old| old.upgrade()).is_some_and(|i| i.is_active());
+        let paused = *self.paused.borrow();
+        self.stop_tasks().await;
+        let next = async {
+            let packets = self.external_packetizer.take().context("missing external video reader")?
+                .await.context("external reader did not return its RTP clock")?;
+            let ssrc = self.encodings[0].ssrc;
+            let report = self.reports.0.lock().unwrap().get(&ssrc).context("missing retained SSRC")?.report.clone();
+            let retained = RetainedVideo { output: self.id, packets, report, formats: self.codecs(), active };
+            Self::attach(pc, source, self.stream.clone(), pair, key, events,
+                self.reports.clone(), false, paused, Some(retained)).await
+        }.await;
+        if next.is_err() { self.retire(pc).await; }
+        next
+    }
+
     pub fn rtp_sink(&self) -> Option<mpsc::Sender<rtp::Packet>> {
         if self.negotiated.borrow().is_none() || *self.paused.borrow() {
             return None;
@@ -607,7 +672,7 @@ impl Output {
             }
         }
     }
-    pub async fn close(self, pc: &Transport) {
+    async fn stop_tasks(&mut self) {
         for encoding in &self.encodings {
             if let Input::Video(input) = &encoding.input {
                 input.close();
@@ -615,8 +680,14 @@ impl Output {
         }
         self.task.abort();
         self.feedback.abort();
-        let _ = self.task.await;
-        let _ = self.feedback.await;
+        let _ = (&mut self.task).await;
+        let _ = (&mut self.feedback).await;
+    }
+    pub async fn close(mut self, pc: &Transport) {
+        self.stop_tasks().await;
+        self.retire(pc).await;
+    }
+    async fn retire(self, pc: &Transport) {
         let _ = pc.retire_output(self.id).await;
         let mut reports = self.reports.0.lock().unwrap();
         for encoding in &self.encodings {

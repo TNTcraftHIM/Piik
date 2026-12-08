@@ -11,6 +11,7 @@ pub(super) struct Delivery {
 pub(super) type Finish = Box<dyn FnOnce(&mut Session, Delivery) -> Result<Writes> + Send>;
 type Execute = Box<dyn FnOnce(&mut Option<HostedRoom>) -> Result<Finish> + Send>;
 pub(super) type Admission = Option<Arc<OwnedSemaphorePermit>>;
+pub(super) type DiagnosticRead = (String, Result<oneshot::Receiver<Option<serde_json::Value>>, String>);
 
 pub(super) struct Slot {
     send: mpsc::UnboundedSender<Request>,
@@ -114,13 +115,8 @@ impl Rooms {
 
     /// Storage stays on its serialized writer. Return to the session loop so
     /// preceding room completions can settle while these reads are queued.
-    pub(super) fn collect_diagnostics(
-        &mut self,
-        mut snapshot: serde_json::Value,
-        mut result: oneshot::Sender<Result<serde_json::Value, String>>,
-    ) {
-        let mut reads = Vec::new();
-        for room_id in self.slots.keys().cloned().collect::<Vec<_>>() {
+    pub(super) fn diagnostic_reads(&mut self) -> Vec<DiagnosticRead> {
+        self.slots.keys().cloned().collect::<Vec<_>>().into_iter().map(|room_id| {
             let (send, receive) = oneshot::channel();
             let posted = self.post(&room_id, true, false, move |host| {
                 if !send.is_closed() {
@@ -128,28 +124,8 @@ impl Rooms {
                 }
                 Ok(Box::new(|_, _| Ok(Vec::new())))
             });
-            reads.push(async move {
-                match posted {
-                    Err(error) => serde_json::json!({"roomId":room_id,"collectorError":error.to_string()}),
-                    Ok(()) => match receive.await {
-                        Ok(Some(value)) => value,
-                        Ok(None) => serde_json::json!({"roomId":room_id,"state":"not-open"}),
-                        Err(_) => serde_json::json!({"roomId":room_id,"collectorError":"room_owner_stopped"}),
-                    },
-                }
-            });
-        }
-        self.tasks.spawn(async move {
-            tokio::select! {
-                _ = result.closed() => {},
-                rooms = futures_util::future::join_all(reads) => {
-                    let failed = rooms.iter().any(|room| room.get("collectorError").is_some());
-                    snapshot["partial"] = serde_json::json!(snapshot["partial"].as_bool().unwrap_or(false) || failed);
-                    snapshot["storage"]["rooms"] = serde_json::json!(rooms);
-                    let _ = result.send(Ok(snapshot));
-                }
-            }
-        });
+            (room_id, posted.map(|()| receive).map_err(|error| error.to_string()))
+        }).collect()
     }
 
     pub fn insert(&mut self, id: String, host: HostedRoom) {
@@ -345,11 +321,14 @@ mod shutdown_tests {
             host.as_mut().unwrap().bind(binding)?;
             Ok(Box::new(|_, _| Ok(Vec::new())))
         })?;
-        let (send, receive) = oneshot::channel();
-        rooms.collect_diagnostics(serde_json::json!({"storage":{}}), send);
+        let snapshot = LocalDiagnostics {
+            snapshot: serde_json::json!({"storage":{}}),
+            reads: Some(rooms.diagnostic_reads()),
+            metrics: None,
+        };
         let first = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
         drop(first);
-        let report = time::timeout(Duration::from_secs(5), receive).await??.map_err(anyhow::Error::msg)?;
+        let report = snapshot.finish(Instant::now() + Duration::from_secs(5)).await;
         assert_eq!(report["storage"]["rooms"][0]["installation"], installation.to_string());
         assert_eq!(report["storage"]["rooms"][0]["bindingId"], binding.to_string());
         assert_eq!(report["storage"]["rooms"][0]["schemaVersion"], piik_channel_core::storage::Storage::SCHEMA_VERSION);
@@ -359,6 +338,61 @@ mod shutdown_tests {
         drop(second);
         rooms.remove(room_id);
         assert_eq!(rooms.diagnostic_state()["retiring"][0]["roomId"], room_id);
+        rooms.stop();
+        let mut error = None;
+        rooms.join(&mut error).await;
+        assert!(error.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn diagnostics_deadline_keeps_base_and_available_room_when_a_writer_is_busy() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let creator = Uuid::new_v4();
+        let policy = RoomState::new("available".into(), "Available".into(), Default::default(),
+            creator, RoomAccess::Public, false, None).unwrap();
+        let host = HostedRoom::create(&folder.path().join("available.sqlite"), policy)?;
+        let installation = host.installation();
+        let mut rooms = Rooms::from(BTreeMap::from([("available".into(), host)]));
+        rooms.reserve("busy", creator);
+        rooms.post("busy", true, false, |_| Ok(Box::new(|_, _| Ok(Vec::new()))))?;
+        let busy_turn = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
+        assert_eq!(busy_turn.id, "busy");
+
+        // Keep the prior busy turn outstanding so its writer cannot run the diagnostic read.
+        for peer_ready in [false, true] {
+            let (send, receive) = oneshot::channel();
+            let snapshot = LocalDiagnostics {
+                snapshot: serde_json::json!({"admitted":true,"storage":{"savedRooms":["available"]}}),
+                reads: Some(rooms.diagnostic_reads()),
+                metrics: Some(receive),
+            };
+            let mut pending_peer = Some(send);
+            if peer_ready {
+                pending_peer.take().unwrap().send(Ok(serde_json::json!({"connections":[]}))).unwrap();
+            }
+            let completed = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
+            assert_eq!(completed.id, "available");
+            drop(completed);
+            let report = snapshot.finish(Instant::now()).await;
+            assert_eq!(report["admitted"], true);
+            assert_eq!(report["storage"]["savedRooms"], serde_json::json!(["available"]));
+            assert_eq!(report["storage"]["rooms"][0]["installation"], installation.to_string());
+            assert!(report["storage"]["rooms"][0].get("collectorError").is_none());
+            assert_eq!(report["storage"]["rooms"][1], serde_json::json!({"roomId":"busy","collectorError":"timeout"}));
+            assert_eq!(report["partial"], true);
+            if let Some(pending_peer) = pending_peer {
+                assert!(pending_peer.is_closed());
+                assert_eq!(report["collectorError"], "peer_metrics_timeout");
+            } else {
+                assert!(report.get("collectorError").is_none());
+                assert_eq!(report["connections"], serde_json::json!([]));
+            }
+        }
+
+        drop(busy_turn);
+        drop(time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap());
+        drop(time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap());
         rooms.stop();
         let mut error = None;
         rooms.join(&mut error).await;

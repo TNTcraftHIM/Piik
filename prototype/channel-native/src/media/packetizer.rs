@@ -223,7 +223,7 @@ impl Packetizer {
         *self.report.lock().unwrap() = Some((
             SourceClockReport {
                 ssrc: self.ssrc,
-                ntp_time: self.time.ntp(presentation_time).unwrap_or(0),
+                ntp_time: self.source.as_ref().map(Video::time).as_ref().unwrap_or(&self.time).ntp(presentation_time).unwrap_or(0),
                 rtp_time: timestamp,
             },
             presentation_time,

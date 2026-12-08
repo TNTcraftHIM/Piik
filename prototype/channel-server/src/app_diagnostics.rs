@@ -46,12 +46,12 @@ async fn app_snapshot(app: &App, scope: Option<&str>) -> diagnostics::Snapshot {
     drop(registry);
     let writers = futures_util::future::join_all(hosts.into_iter().map(|(mut state, commands)| async move {
         if let Some(commands) = commands {
+            let deadline = tokio::time::Instant::now() + super::IO_TIMEOUT;
             let collect = async {
                 session::request(commands.reserve().await, session::HostCommand::LocalDiagnostics).await
             };
-            match tokio::time::timeout(super::IO_TIMEOUT, collect).await {
-                Ok(Ok(Ok(value))) => state["session"] = value,
-                Ok(Ok(Err(error))) => state["collectorError"] = json!(error),
+            match tokio::time::timeout_at(deadline, collect).await {
+                Ok(Ok(snapshot)) => state["session"] = snapshot.finish(deadline).await,
                 Ok(Err(error)) => state["collectorError"] = json!(error.to_string()),
                 Err(_) => state["collectorError"] = json!("timeout"),
             }

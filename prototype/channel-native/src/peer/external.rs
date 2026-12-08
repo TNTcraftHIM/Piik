@@ -297,12 +297,9 @@ async fn receive_track(
                             sources
                                 .send(SourceReady {
                                     source: source.clone(),
-                                    media: InitialMedia::Video(frame),
+                                    media: InitialMedia::Video(frame, ready.take()),
                                 })
                                 .await?;
-                            if let Some(ready) = ready.take() {
-                                let _ = ready.send(Ok(()));
-                            }
                         } else {
                             input.video().write(frame);
                         }
@@ -348,7 +345,132 @@ async fn receive_track(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::peer::tests::support::{endpoint, h264, send, video_payloads};
+    use crate::peer::tests::support::{endpoint, h264, send, sps, video_payloads, Fixture};
+    use anyhow::ensure;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn external_sender_handoff_keeps_output_and_rejects_stale_failure() -> Result<()> {
+        for compatible in [true, false] {
+            let mut f = Fixture::new(h264()).await?;
+            let result = async {
+                let publication = f.publication.id;
+                let pair = f.sink;
+                f.publication.session_id = f.driver.session;
+                f.plans.retain(|plan| plan.id == pair);
+                f.parents.clear();
+                let flow = &mut f.plans[0].outgoing;
+                flow.truncate(1);
+                flow[0].input_flow_id = None;
+                let key = (flow[0].id, MediaKind::Video);
+                f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![]).await;
+                let scope = CaptureScope {
+                    publication_id: publication,
+                    room_id: f.publication.room_id.clone(),
+                    binding_id: Uuid::new_v4(),
+                };
+                let frame = || crate::EncodedFrame {
+                    bytes: [vec![0, 0, 0, 1], sps(),
+                        vec![0, 0, 0, 1, 0x68, 0xce, 0x33, 0, 0, 0, 1, 0x65, 0xb8],
+                        vec![0x55; 700]].concat(),
+                    presentation_time: Instant::now(),
+                    keyframe: true,
+                    vp8: None,
+                };
+                let mut incumbent = None;
+                for generation in 0..2 {
+                    let id = Uuid::new_v4();
+                    f.driver.local_producers.insert(id, PreparedSource {
+                        scope: scope.clone(), selected: false, prepared: vec![],
+                        ended: oneshot::channel().0,
+                        producer: LocalProducer::External(Producer::fixture(id)),
+                    });
+                    let now = Instant::now();
+                    let video = crate::media::video::Video::new(
+                        SourceTime::local(now, rtc_shared::time::SystemInstant::now(now)),
+                        Arc::new(Notify::new()),
+                    );
+                    video.set_codec(if generation == 0 || compatible {
+                        h264()
+                    } else {
+                        RtpCodec::h264([0x64, 0, 0x1f])
+                    })?;
+                    f.driver.source_ready(SourceReady {
+                        source: Source { id, publication_id: publication, origin: SourceOrigin::Local,
+                            kind: MediaKind::Video, feed: SourceFeed::Video(video.clone()), layers: None },
+                        media: InitialMedia::Video(frame(), None),
+                    }).await;
+                    if compatible {
+                        if let Some((source, output)) = incumbent {
+                            f.driver.events.send(Event::OutputFailed { pair, key, source, output }).await?;
+                        }
+                    }
+                    f.driver.commit_capture(id, CaptureLifetime::NetworkSession).await?;
+                    if let Some((old_source, old_output)) = incumbent {
+                        let output = f.driver.pairs[&pair].outputs[&key].id;
+                        ensure!((old_output == output) == compatible, "incorrect sender reuse");
+                        ensure!(f.driver.pairs[&pair].outputs[&key].source == id);
+                        if compatible {
+                            let failure = tokio::time::timeout(Duration::from_secs(3), async {
+                                loop {
+                                    let event = f.events.recv().await.context("driver events closed")?;
+                                    if matches!(event, Event::OutputFailed { source, output, .. }
+                                        if source == old_source && output == old_output) {
+                                        break Ok::<_, anyhow::Error>(event);
+                                    }
+                                }
+                            }).await??;
+                            f.driver.event(failure).await?;
+                            ensure!(f.driver.pairs[&pair].outputs[&key].source == id);
+                            tokio::time::timeout(Duration::from_secs(12), async {
+                                while !f.driver.pairs[&pair].outputs[&key].delivered.load(Ordering::Relaxed) {
+                                    video.write(frame());
+                                    f.step().await?;
+                                }
+                                Ok::<_, anyhow::Error>(())
+                            }).await??;
+                            let (_, stream) = f.output(key.0, key.1);
+                            let (track, ssrc, _) = f.observed(&stream, MediaKind::Video)
+                                .context("retained viewer track")?;
+                            let mut requests = video.requests();
+                            f.tracks[&track].request_keyframe(ssrc).await?;
+                            // No Driver turns run while waiting. This request must
+                            // reach this source through the retained carrier's RTCP.
+                            tokio::time::timeout(Duration::from_secs(3), requests.changed()).await??;
+                            // The retained carrier now fails a real successor write.
+                            f.driver.pairs[&pair].pc.retire_output(output).await?;
+                            video.write(frame());
+                            let failure = tokio::time::timeout(Duration::from_secs(3), async {
+                                loop {
+                                    let event = f.events.recv().await.context("driver events closed")?;
+                                    if matches!(event, Event::OutputFailed { output: failed, .. } if failed == output) {
+                                        break Ok::<_, anyhow::Error>(event);
+                                    }
+                                }
+                            }).await??;
+                            ensure!(matches!(failure, Event::OutputFailed { source, .. } if source == id));
+                            f.driver.event(failure).await?;
+                            ensure!(!f.driver.pairs[&pair].outputs.contains_key(&key));
+                            ensure!(f.driver.pairs[&pair].rejected_outputs.get(&key) == Some(&id));
+                        }
+                    } else {
+                        let (output, stream) = f.output(key.0, key.1);
+                        incumbent = Some((id, output));
+                        tokio::time::timeout(Duration::from_secs(12), async {
+                            while f.observed(&stream, MediaKind::Video).is_none() {
+                                video.write(frame());
+                                f.step().await?;
+                            }
+                            Ok::<_, anyhow::Error>(())
+                        }).await??;
+                    }
+                }
+                Ok(())
+            }.await;
+            f.close().await;
+            result?;
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn stopping_external_input_releases_backpressured_audio_end() {
@@ -434,7 +556,7 @@ mod tests {
                 source: Source { id: video_id, publication_id: publication, origin: SourceOrigin::Local,
                     kind: MediaKind::Video, feed: SourceFeed::Video(video.clone()), layers: None },
                 media: InitialMedia::Video(crate::EncodedFrame { bytes: vec![1], presentation_time: now,
-                    keyframe: true, vp8: None }),
+                    keyframe: true, vp8: None }, None),
             }).await;
             // A predecessor's audio event cannot withdraw this generation's source.
             driver.event(Event::CaptureAudioEnded { publication_id: publication, source: Uuid::new_v4() }).await?;
@@ -735,7 +857,7 @@ mod tests {
             }
             prepared.lease.ready().await?;
             assert!(driver.sources.is_empty(), "uncommitted input cannot reach ordinary outputs");
-            assert!(driver.local_producers[&prepared.lease.id].prepared.iter().any(|ready| matches!(&ready.media, InitialMedia::Video(frame) if frame.keyframe)));
+            assert!(driver.local_producers[&prepared.lease.id].prepared.iter().any(|ready| matches!(&ready.media, InitialMedia::Video(frame, None) if frame.keyframe)));
             driver.publications.insert(scope.publication_id, PublicationInfo {
                 id: scope.publication_id, room_id: scope.room_id.clone(), session_id: driver.session,
                 user_id: Uuid::new_v4(), kind: piik_channel_core::wire::Kind::Screen,
@@ -819,7 +941,7 @@ mod tests {
     }
     #[tokio::test]
     async fn source_stop_before_and_after_selection() -> Result<()> {
-        for early in [true, false] {
+        for (early, stop_during_cleanup) in [(true, false), (false, true), (false, false)] {
             let (mut driver, _events, mut commands, _stop) = crate::peer::tests::driver();
             let publication = Uuid::new_v4();
             let old = Uuid::new_v4();
@@ -894,9 +1016,25 @@ mod tests {
             let (finished, completed) = oneshot::channel();
             let audio =
                 crate::media::local::tests::controlled_audio_retirement(started, blocked, finished);
+            let old_audio_id = Uuid::new_v4();
+            let (old_audio_state, old_audio_source) = watch::channel(Some(old_audio_id));
+            let mut audio = audio;
+            audio.control.source = old_audio_source;
             driver.capture_audio.insert(publication, (scope, audio));
+            let make_audio = |id| {
+                let (keyframes, _) = watch::channel(0);
+                SourceReady {
+                    source: Source { id, publication_id: publication, origin: SourceOrigin::Local,
+                        kind: MediaKind::Audio, layers: None, feed: SourceFeed::Rtp {
+                            codec: codec(), keyframes, report: Default::default(),
+                        } },
+                    media: InitialMedia::Rtp(vec![]),
+                }
+            };
+            // The controlled audio owner already stopped accepting commands,
+            // but its previously admitted source still needs removal on join.
+            driver.sources.insert(old_audio_id, make_audio(old_audio_id).source);
             if early {
-                candidate_control.stop();
                 assert_eq!(
                     driver
                         .commit_capture(candidate, CaptureLifetime::NetworkSession)
@@ -909,8 +1047,35 @@ mod tests {
                 assert!(driver.local_producers[&old].selected);
                 old_source.set_mode(crate::input::Mode::Ask)?;
                 assert!(driver.capture_audio.contains_key(&publication));
+                assert!(driver.sources.contains_key(&old_audio_id));
+                candidate_control.stop();
                 release.send(())?;
             } else {
+                let audio_id = Uuid::new_v4();
+                let LocalProducer::External(producer) =
+                    &mut driver.local_producers.get_mut(&candidate).unwrap().producer
+                else { unreachable!() };
+                producer.audio = Some(audio_id);
+                driver.source_ready(make_audio(audio_id)).await;
+                let (ack, mut staged) = oneshot::channel();
+                let now = Instant::now();
+                let video = crate::media::video::Video::new(
+                    SourceTime::local(now, rtc_shared::time::SystemInstant::now(now)),
+                    Arc::new(Notify::new()),
+                );
+                video.set_codec(h264())?;
+                let initial = video.subscribe();
+                assert!(matches!(staged.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+                driver.source_ready(SourceReady {
+                    source: Source { id: candidate, publication_id: publication,
+                        origin: SourceOrigin::Local, kind: MediaKind::Video,
+                        feed: SourceFeed::Video(video), layers: None },
+                    media: InitialMedia::Video(crate::EncodedFrame {
+                        bytes: vec![1], presentation_time: now, keyframe: true, vp8: None,
+                    }, Some(ack)),
+                }).await;
+                staged.await??;
+                assert_eq!(driver.local_producers[&candidate].prepared[0].source.id, audio_id);
                 {
                     let commit = driver.commit_capture(candidate, CaptureLifetime::NetworkSession);
                     tokio::pin!(commit);
@@ -918,19 +1083,31 @@ mod tests {
                         ready = waiting => ready?,
                         _ = &mut commit => anyhow::bail!("commit did not await the audio owner"),
                     }
-                    candidate_control.stop();
+                    if stop_during_cleanup {
+                        candidate_control.stop();
+                    }
                     release.send(())?;
                     commit.await?;
                 };
                 assert!(driver.local_producers[&candidate].selected);
                 assert!(!driver.local_producers[&old].selected);
+                assert!(!driver.sources.contains_key(&old_audio_id));
+                assert_eq!(driver.sources.contains_key(&audio_id), !stop_during_cleanup);
+                assert_eq!(driver.sources.contains_key(&candidate), !stop_during_cleanup);
+                if !stop_during_cleanup {
+                    let frame = tokio::time::timeout(Duration::from_secs(1), initial.recv()).await?
+                        .context("initial committed video was not delivered")?;
+                    assert_eq!(frame.bytes, [1]);
+                }
                 assert!(old_source.set_mode(crate::input::Mode::Ask).is_err());
+                candidate_control.stop();
                 driver.capture_ended(publication, candidate).await;
                 assert!(
                     matches!(commands.try_recv(), Ok(NativeEvent::CaptureEnded { publication_id, .. }) if publication_id == publication)
                 );
             }
             driver.close().await?;
+            drop(old_audio_state);
             completed.await?;
         }
         Ok(())
