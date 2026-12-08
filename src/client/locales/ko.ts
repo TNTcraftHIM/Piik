@@ -36,6 +36,7 @@ export const ko = {
   "watch.forward.title": "원본 동영상 전달",
   "watch.forward.upload": "이 기기의 업로드 대역폭을 사용해 방 연결로 원본 동영상을 보내요.",
   "watch.forward.active": "전달 중이에요. 중지해도 웹페이지는 유지돼요.",
+  "watch.forward.recovering": "지금은 전달할 수 없어요. 연결이 복구되면 다시 시작해요.",
   "watch.forward.stop": "전달 중지",
   "watch.forward.prepare": "전달할 동영상 선택",
   "watch.forward.choose": "원본 동영상 리소스를 선택하세요. 확인하면 업로드 대역폭을 사용해요.",

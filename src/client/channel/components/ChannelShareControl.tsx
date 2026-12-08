@@ -644,7 +644,7 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
   return <div className="c3-watch-forward-settings c3-external-input">
     {/* The chooser's own lines say what confirming uses. */}
     {(forwarding || retained || !hasChooserHelp) && <p>{t("watch.forward.upload")}</p>}
-    {forwarding ? <>{activity?.byteSource && <p role="status">{t("watch.forward.active")}</p>}
+    {forwarding ? <><p role="status">{t(activity?.byteSource ? "watch.forward.active" : "watch.forward.recovering")}</p>
       <Btn icon="stop" title="watch.forward.stop" cap="watch.forward.stop" disabled={disabled || busy} busy={busy}
         onClick={() => { void run(() => channel.setWatchByteSource(activityId, null), cancel); }} /></>
       : retained ? <Btn icon="share" title="watch.forward.resume" cap="watch.forward.resume" disabled={disabled || busy} busy={busy}
