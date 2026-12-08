@@ -783,6 +783,7 @@ mod tests {
         use std::collections::BTreeMap;
         use tokio::sync::Mutex;
     Arc::new(App {
+        quit_settings: false,
             trust: Default::default(),
             config: Config {
                 data_root: data.into(),

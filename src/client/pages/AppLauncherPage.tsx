@@ -18,6 +18,7 @@ import { nativeBookmarkWindow } from "../ui/native-window";
 import { composeDocumentTitle, usePageTitle } from "../ui/document-title";
 import { clientLaunchURL, isStartupSite, type AppMode, type ClientLaunchPresentation } from "../lib/app-launch";
 import { useReleaseUpdate } from "../lib/use-release-update";
+import { AppQuitSettings, quitChoiceSchema } from "./AppQuitSettings";
 import { AppSiteBookmarks } from "./AppSiteBookmarks";
 import { openLauncherSite, publicSiteOrigin } from "../lib/site-address";
 import { diagnosisGuide } from "../ui/diagnosis";
@@ -57,6 +58,7 @@ const launcherStateSchema = z.object({
   siteAddress: z.string().url(),
   windowNavigation: z.boolean().default(false),
   websitePermissionReset: z.boolean().default(false),
+  quitPreference: quitChoiceSchema.optional(),
   lan: z.object({
     addresses: z.array(z.object({ address: z.string(), name: z.string() })),
     selected: z.string(),
@@ -100,7 +102,7 @@ export function AppLauncherPage() {
   const { update } = useReleaseUpdate(bookmarksOnly ? undefined : build);
   const [siteBusy, setSiteBusy] = useState(false);
   const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean }>();
-  const [panel, setPanel] = useState<"launch">();
+  const [panel, setPanel] = useState<"launch" | "settings">();
   const startTrigger = useRef<HTMLButtonElement | null>(null);
   // Background reads cannot replace a newer command's result or optimistic state.
   const stateRead = useRef<AbortController | null>(null);
@@ -376,6 +378,8 @@ export function AppLauncherPage() {
       <p className="lr-client-launch-detail">{error.detail}</p>
     </details>}
   </> : undefined;
+  const appSettings = serverState?.quitPreference && <Btn icon="sliders" size="compact" quiet title="client.appSettings" cap="client.appSettings" hasPopup="dialog"
+    onClick={event => { event?.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover(); setPanel("settings"); }} />;
   const footer = <>
     <a className="lr-btn is-dense is-quiet" href="https://github.com/TNTcraftHIM/Piik" target="_blank" rel="noopener noreferrer">GitHub<span aria-hidden="true"> ↗</span></a>
     {version && <p className="lr-client-version">
@@ -384,7 +388,7 @@ export function AppLauncherPage() {
   </>;
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
-      {!nativeBookmarkWindow && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client"
+      {!nativeBookmarkWindow && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client" personalControls={appSettings}
         // The report is offered whether or not the launcher could read its state: that is when it is wanted.
         diagnosticControl={<DiagnosticsButton launcher size="compact" quiet />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>
@@ -408,7 +412,7 @@ export function AppLauncherPage() {
             />
           </div>
         ) : bookmarksOnly ? (
-          <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen
+          <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen appSettings={nativeBookmarkWindow && appSettings}
             {...siteManagement} />
         ) : requestedSite ? (
           <section className="lr-client-approval" aria-labelledby="site-approval-title">
@@ -480,6 +484,7 @@ export function AppLauncherPage() {
         </LauncherWorkspace>} />}
       </main>
       {!homeReady && !nativeBookmarkWindow && <footer className="lr-client-footer">{footer}</footer>}
+      {panel === "settings" && <AppQuitSettings onClose={() => setPanel(undefined)} />}
       {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
         onClose={() => {
           setPanel(undefined);

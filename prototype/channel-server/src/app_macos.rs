@@ -1,5 +1,5 @@
 //! LaunchServices owns the native Quit event; the App core owns ordered shutdown.
-use crate::app::{QuitCheck, QuitImpact};
+use crate::app::{QuitCheck, QuitImpact, QuitPreference};
 use anyhow::{Context, Result};
 use block2::RcBlock;
 use objc2::{
@@ -19,7 +19,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-fn confirm_quit(impact: QuitImpact, mtm: MainThreadMarker) -> bool {
+fn confirm_quit(impact: QuitImpact, check: &QuitCheck, mtm: MainThreadMarker) -> bool {
     if !impact.rooms && !impact.sharing { return true; }
     let alert = NSAlert::new(mtm);
     let labels: serde_json::Value = serde_json::from_str(include_str!("../../../src/client/ui/window-controls.json")).expect("window controls");
@@ -31,7 +31,14 @@ fn confirm_quit(impact: QuitImpact, mtm: MainThreadMarker) -> bool {
     alert.setInformativeText(&title(if impact.rooms && impact.sharing { "quitBoth" } else if impact.rooms { "quitRooms" } else { "quitSharing" }));
     alert.addButtonWithTitle(&title("keepRunning"));
     alert.addButtonWithTitle(&title("quit"));
-    alert.runModal() == NSAlertSecondButtonReturn
+    alert.setShowsSuppressionButton(true);
+    let suppression = alert.suppressionButton();
+    if let Some(button) = &suppression { button.setTitle(&title("rememberQuit")); }
+    let quit = alert.runModal() == NSAlertSecondButtonReturn;
+    if quit && suppression.is_some_and(|button| button.state() == objc2_app_kit::NSControlStateValueOn) {
+        if let Err(error) = check.remember(QuitPreference::Quit) { log::warn!(target: "piik.app", "Save quit preference: {error:#}"); }
+    }
+    quit
 }
 
 struct Entry {
@@ -59,7 +66,7 @@ define_class!(
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _app: &NSApplication) -> NSApplicationTerminateReply {
             if !self.ivars().awaiting_reply.replace(true) {
-                self.ivars().check.ask(|impact| {
+                self.ivars().check.ask(false, |impact, choice| {
                     let decide = RcBlock::new(move || {
                         let mtm = MainThreadMarker::new().expect("main queue");
                         let app = NSApplication::sharedApplication(mtm);
@@ -68,7 +75,7 @@ define_class!(
                         let delegate = object.downcast_ref::<Delegate>().expect("Piik delegate");
                         let entry = delegate.ivars();
                         if entry.stop.borrow().is_none() { return; }
-                        let quit = confirm_quit(impact, mtm);
+                        let quit = choice == QuitPreference::Quit || confirm_quit(impact, &entry.check, mtm);
                         if !entry.awaiting_reply.get() { return; }
                         if quit {
                             if let Some(stop) = entry.stop.borrow_mut().take() { let _ = stop.send(()); }
@@ -150,7 +157,7 @@ impl Drop for Completed {
 }
 
 pub fn run(
-    core: fn(Option<oneshot::Receiver<()>>, Option<oneshot::Sender<String>>, QuitCheck) -> Result<()>,
+    core: fn(Option<oneshot::Receiver<()>>, Option<oneshot::Sender<String>>, Option<QuitCheck>) -> Result<()>,
 ) -> Result<()> {
     autoreleasepool(|_| {
         // Query before creating NSApplication: direct CLI/pipes retain signal-only
@@ -159,7 +166,7 @@ pub fn run(
             .launchDate()
             .is_none()
         {
-            return core(None, None, QuitCheck::default());
+            return core(None, None, None);
         }
         let mtm = MainThreadMarker::new().context("AppKit requires the App main thread")?;
         let app = NSApplication::sharedApplication(mtm);
@@ -190,7 +197,7 @@ pub fn run(
             .name("piik-app".into())
             .spawn(move || {
                 let _completed = Completed;
-                core(Some(stopped), Some(ready), quit)
+                core(Some(stopped), Some(ready), Some(quit))
             })?;
         app.run();
         match worker.join() {

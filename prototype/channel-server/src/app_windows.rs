@@ -241,8 +241,8 @@ fn whole_webview_process_exits_retire_the_view() {
 enum ServiceEvent {
     #[cfg(test)]
     TestBrowserExited,
-    AskQuit,
-    QuitImpact(app::QuitImpact),
+    AskQuit(QuitIntent),
+    QuitImpact(app::QuitImpact, app::QuitPreference),
     PageSharing(bool, String, u64),
     WindowLoopProbe(Instant, Arc<AtomicBool>),
     ResetWebsitePermissions(
@@ -274,7 +274,7 @@ enum ServiceEvent {
     Download(WindowId, String, download::Status),
     Permission,
     PermissionReady(WindowId),
-    PermissionDecision(WindowId, permission::Decision),
+    PermissionDecision(WindowId, permission::Decision, bool),
     Fullscreen(bool),
     Caption(WindowId, WindowAction),
     CaptionReady(WindowId),
@@ -296,33 +296,36 @@ impl WindowControls {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuitIntent { CloseWindow, Exit }
+
 #[derive(Default, PartialEq, Eq)]
 enum QuitRequest {
     #[default]
     Idle,
-    Pending,
-    Checking,
+    Pending(QuitIntent),
+    Checking(QuitIntent),
 }
 
 impl QuitRequest {
-    fn request(&mut self, showing_quit: bool) {
+    fn request(&mut self, showing_quit: bool, intent: QuitIntent) {
         if !showing_quit && *self == Self::Idle {
-            *self = Self::Pending;
+            *self = Self::Pending(intent);
         }
     }
 
-    fn begin_check(&mut self, showing_prompt: bool) -> bool {
-        if showing_prompt || *self != Self::Pending {
-            return false;
-        }
-        *self = Self::Checking;
-        true
+    fn begin_check(&mut self, showing_prompt: bool) -> Option<QuitIntent> {
+        let Self::Pending(intent) = *self else { return None };
+        if showing_prompt { return None; }
+        *self = Self::Checking(intent);
+        Some(intent)
     }
 
     fn accept_impact(&mut self, showing_prompt: bool) -> bool {
+        let Self::Checking(intent) = *self else { return false };
         if showing_prompt {
             // The active prompt can outlive this activity snapshot.
-            *self = Self::Pending;
+            *self = Self::Pending(intent);
             return false;
         }
         *self = Self::Idle;
@@ -333,24 +336,24 @@ impl QuitRequest {
 #[test]
 fn quit_waits_for_current_prompt_and_rechecks_if_another_prompt_opens() {
     let mut quit = QuitRequest::default();
-    quit.request(false);
-    quit.request(false);
-    assert!(!quit.begin_check(true));
-    assert!(quit.begin_check(false));
-    quit.request(false);
-    assert!(!quit.begin_check(false));
+    quit.request(false, QuitIntent::Exit);
+    quit.request(false, QuitIntent::Exit);
+    assert_eq!(quit.begin_check(true), None);
+    assert_eq!(quit.begin_check(false), Some(QuitIntent::Exit));
+    quit.request(false, QuitIntent::Exit);
+    assert_eq!(quit.begin_check(false), None);
     assert!(!quit.accept_impact(true));
-    assert!(!quit.begin_check(true));
-    assert!(quit.begin_check(false));
+    assert_eq!(quit.begin_check(true), None);
+    assert_eq!(quit.begin_check(false), Some(QuitIntent::Exit));
     assert!(quit.accept_impact(false));
-    assert!(!quit.begin_check(false));
+    assert_eq!(quit.begin_check(false), None);
 }
 
 #[test]
 fn reopening_quit_confirmation_does_not_queue_another_check() {
     let mut quit = QuitRequest::default();
-    quit.request(true);
-    assert!(!quit.begin_check(false));
+    quit.request(true, QuitIntent::Exit);
+    assert_eq!(quit.begin_check(false), None);
 }
 
 struct Core {
@@ -479,7 +482,7 @@ impl Core {
                     let (ready, entry) = oneshot::channel();
                     let service = app::serve_owned(listener, config, async {
                         tokio::select! { _ = stopped => {}, _ = signal => {} }
-                    }, Some(ready), worker_quit);
+                    }, Some(ready), has_window.then_some(worker_quit));
                     let service = async {
                         tokio::pin!(service);
                         tokio::select! {
@@ -890,6 +893,11 @@ struct MainWindow {
     window: Rc<Window>,
 }
 impl MainWindow {
+    fn background(&self, tray: Option<&tray::Tray>) {
+        if tray.is_some_and(tray::Tray::can_hide) { self.window.set_visible(false); }
+        else { self.window.set_visible(true); self.window.set_minimized(true); }
+    }
+
     fn new(
         target: &EventLoopWindowTarget<ServiceEvent>,
         events: EventLoopProxy<ServiceEvent>,
@@ -1258,11 +1266,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
         let present_permission = matches!(&event, Event::UserEvent(ServiceEvent::Permission));
         let had_prompt = prompt.is_some();
         match event {
-            Event::UserEvent(ServiceEvent::AskQuit) => {
+            Event::UserEvent(ServiceEvent::AskQuit(intent)) => {
                 if let Some(dialog) = &prompt {
                     dialog.show();
                 }
-                quit.request(prompt.as_ref().is_some_and(Prompt::is_quit));
+                quit.request(prompt.as_ref().is_some_and(Prompt::is_quit), intent);
             }
             Event::UserEvent(ServiceEvent::PageSharing(active, source, generation)) => {
                 if let Some(main) = &window {
@@ -1273,11 +1281,13 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::QuitImpact(mut impact)) => {
+            Event::UserEvent(ServiceEvent::QuitImpact(mut impact, choice)) => {
                 let current = quit.accept_impact(prompt.is_some());
                 if let Some(main) = window.as_ref().filter(|_| current) {
                     impact.sharing |= sharing_document == Some(main.document.get()) || pages.sharing();
-                    if !impact.rooms && !impact.sharing { core.stop(); }
+                    if choice == app::QuitPreference::Background {
+                        main.background(tray.as_ref());
+                    } else if choice == app::QuitPreference::Quit || (!impact.rooms && !impact.sharing) { core.stop(); }
                     else {
                         match Prompt::new(target, permission_events.clone(), &mut context, permission::Action::Quit(impact),
                             main.window.clone(), &theme, language) {
@@ -1422,7 +1432,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         (tray::Event::Open, Some(_)) => main.present(),
                         (tray::Event::Menu, Some(shell)) => match shell.menu(language) {
                             Ok(Some(tray::Choice::Open)) => main.present(),
-                            Ok(Some(tray::Choice::Exit)) => { let _ = permission_events.send_event(ServiceEvent::AskQuit); }
+                            Ok(Some(tray::Choice::Exit)) => { let _ = permission_events.send_event(ServiceEvent::AskQuit(QuitIntent::Exit)); }
                             Ok(None) => {}
                             Err(error) => log::warn!(target: "piik.app", "Open Piik tray menu: {error:#}"),
                         },
@@ -1460,7 +1470,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             }
             Event::UserEvent(ServiceEvent::Caption(id, action)) => {
                 if matches!(action, WindowAction::Close) {
-                    if window.as_ref().is_some_and(|main| main.window.id() == id) { let _ = permission_events.send_event(ServiceEvent::AskQuit); }
+                    if window.as_ref().is_some_and(|main| main.window.id() == id) { let _ = permission_events.send_event(ServiceEvent::AskQuit(QuitIntent::CloseWindow)); }
                     else { let _ = permission_events.send_event(ServiceEvent::PopupClosed(id)); }
                 } else if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
                     caption::apply(&main.window, &action);
@@ -1544,19 +1554,22 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     prompt.show();
                 }
             }
-            Event::UserEvent(ServiceEvent::PermissionDecision(id, decision)) => {
+            Event::UserEvent(ServiceEvent::PermissionDecision(id, decision, remember)) => {
                 if prompt.as_ref().is_some_and(|prompt| prompt.id() == id
                     && (decision != permission::Decision::Background || prompt.is_quit())) {
                     let current = prompt.take().unwrap();
                     let owner = current.owner();
                     let quitting = current.is_quit();
                     let allowed = decision == permission::Decision::Allow;
+                    if quitting && remember && decision != permission::Decision::Deny {
+                        let choice = if allowed { app::QuitPreference::Quit } else { app::QuitPreference::Background };
+                        if let Err(error) = core.quit.remember(choice) { log::warn!(target: "piik.app", "Save quit preference: {error:#}"); }
+                    }
                     current.answer(allowed, window.as_ref(), &pending);
                     if quitting {
                         if allowed { core.stop(); }
                         else if let Some(main) = window.as_ref().filter(|_| decision == permission::Decision::Background) {
-                            if tray.as_ref().is_some_and(tray::Tray::can_hide) { main.window.set_visible(false); }
-                            else { main.window.set_visible(true); main.window.set_minimized(true); }
+                            main.background(tray.as_ref());
                         }
                     } else if let Some(main) = window.as_ref().filter(|main| main.window.id() == owner) {
                         let _ = main.content.focus();
@@ -1709,12 +1722,12 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     .is_some_and(|prompt| prompt.id() == window_id)
                 {
                     let _ = permission_events
-                        .send_event(ServiceEvent::PermissionDecision(window_id, permission::Decision::Deny));
+                        .send_event(ServiceEvent::PermissionDecision(window_id, permission::Decision::Deny, false));
                 } else if window
                     .as_ref()
                     .is_some_and(|main| main.window.id() == window_id)
                 {
-                    let _ = permission_events.send_event(ServiceEvent::AskQuit);
+                    let _ = permission_events.send_event(ServiceEvent::AskQuit(QuitIntent::CloseWindow));
                 } else {
                     if prompt
                         .as_ref()
@@ -1739,9 +1752,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             prompt.take();
             pending.borrow_mut().clear();
         } else {
-            if quit.begin_check(prompt.is_some()) {
+            if let Some(intent) = quit.begin_check(prompt.is_some()) {
                 let events = permission_events.clone();
-                core.quit.ask(move |impact| { let _ = events.send_event(ServiceEvent::QuitImpact(impact)); });
+                core.quit.ask(intent == QuitIntent::CloseWindow, move |impact, choice| { let _ = events.send_event(ServiceEvent::QuitImpact(impact, choice)); });
             }
             // Building a WebView during the previous decision can stall its controller creation.
             if had_prompt && prompt.is_none() && !pending.borrow().is_empty() {

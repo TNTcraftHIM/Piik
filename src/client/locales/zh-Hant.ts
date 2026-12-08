@@ -1,6 +1,9 @@
 import type { CopyKey, PlayfulCatalog } from "./zh";
 
 export const zhHant = {
+  "client.appSettings": "App 設定",
+  "client.quit.action": "關閉 Piik 時",
+  "client.quit.ask": "詢問",
   "personal.settings": "個人設定",
   "personal.interface": "介面",
   "personal.audio": "聲音與語音",

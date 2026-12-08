@@ -64,7 +64,7 @@ fn app_main() -> Result<()> {
 async fn run(
     #[cfg(target_os = "macos")] quit: Option<tokio::sync::oneshot::Receiver<()>>,
     #[cfg(target_os = "macos")] ready: Option<tokio::sync::oneshot::Sender<String>>,
-    #[cfg(target_os = "macos")] quit_check: piik_channel_prototype::app::QuitCheck,
+    #[cfg(target_os = "macos")] quit_check: Option<piik_channel_prototype::app::QuitCheck>,
 ) -> Result<()> {
     let stop = piik_channel_native::shutdown_signal()?;
     #[cfg(target_os = "macos")]

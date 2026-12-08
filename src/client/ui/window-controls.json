@@ -20,6 +20,7 @@
   },
   "labels": {
     "en": {
+      "rememberQuit": "Don’t ask again",
       "quitQuestion": "Quit Piik?",
       "quitRooms": "A room is online.",
       "quitSharing": "Sharing is active.",
@@ -45,6 +46,7 @@
       "permissionClose": "Cancel"
     },
     "zh": {
+      "rememberQuit": "不再询问",
       "quitQuestion": "退出 Piik？",
       "quitRooms": "仍有房间在线。",
       "quitSharing": "仍在分享。",
@@ -70,6 +72,7 @@
       "permissionClose": "取消"
     },
     "zh-Hant": {
+      "rememberQuit": "不再詢問",
       "quitQuestion": "退出 Piik？",
       "quitRooms": "仍有房間在線。",
       "quitSharing": "仍在分享。",
@@ -95,6 +98,7 @@
       "permissionClose": "取消"
     },
     "ja": {
+      "rememberQuit": "次回から確認しない",
       "quitQuestion": "Piik を終了しますか？",
       "quitRooms": "オンラインの部屋があります。",
       "quitSharing": "共有中です。",
@@ -120,6 +124,7 @@
       "permissionClose": "キャンセル"
     },
     "ko": {
+      "rememberQuit": "다시 묻지 않기",
       "quitQuestion": "Piik을 종료할까요?",
       "quitRooms": "온라인인 방이 있습니다.",
       "quitSharing": "공유 중입니다.",

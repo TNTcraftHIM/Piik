@@ -1,6 +1,9 @@
 import type { CopyKey, PlayfulCatalog } from "./zh";
 
 export const ja = {
+  "client.appSettings": "App 設定",
+  "client.quit.action": "Piik を閉じるとき",
+  "client.quit.ask": "確認する",
   "personal.settings": "個人設定",
   "personal.interface": "表示",
   "personal.audio": "音声と通話",

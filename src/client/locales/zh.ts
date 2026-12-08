@@ -1,5 +1,8 @@
 // Canonical keys; English stays complete and other languages may be partial.
 export const zh = {
+  "client.appSettings": "App 设置",
+  "client.quit.action": "关闭 Piik 时",
+  "client.quit.ask": "询问",
   "personal.settings": "个人设置",
   "personal.interface": "界面",
   "personal.audio": "声音与语音",

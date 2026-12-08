@@ -2,6 +2,9 @@ import type { CopyKey, PlayfulCatalog } from "./zh";
 
 // English stays complete against the canonical Chinese key set.
 export const en: Record<CopyKey, string> = {
+  "client.appSettings": "App settings",
+  "client.quit.action": "When closing Piik",
+  "client.quit.ask": "Ask",
   "personal.settings": "Personal settings",
   "personal.interface": "Appearance",
   "personal.audio": "Audio & voice",
