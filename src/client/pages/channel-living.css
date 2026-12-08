@@ -495,12 +495,17 @@
 }
 /* The overview keeps the voice row where the room puts it. */
 [data-layout="living"][data-sidebars="phone"][data-overview]:not([data-room-list-open]) .c3-living-actions { align-self: stretch; align-items: start; }
-/* A phone's bar is as wide as the phone. With more than one voice room, the others stand on the line that names
-   the room, above the controls, so the controls keep the one line they have with a single room. The name's line
-   takes the controls' width and no more, whatever the room is called. */
-[data-layout="living"][data-sidebars="phone"] .c3-voice-room-row[data-direct]:has(> .c3-voice-room-disclosure) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
-[data-layout="living"][data-sidebars="phone"] .c3-voice-room-row[data-direct]:has(> .c3-voice-room-disclosure) > .c3-voice-room-info { contain: inline-size; }
-[data-layout="living"][data-sidebars="phone"] .c3-voice-room-row[data-direct]:has(> .c3-voice-room-disclosure) > .c3-voice-room-actions { grid-column: 1 / -1; }
+[data-sidebars="phone"] .c3-voice-room-row[data-direct] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  & > .c3-voice-room-info { min-width: 0; }
+  & > .c3-voice-room-actions { flex: none; }
+  & > .c3-voice-room-disclosure { order: 1; }
+  & .c3-voice-room-actions .lr-cap, & .c3-voice-room-disclosure > span svg { display: none; }
+  &[data-current] > .c3-voice-room-info,
+  & > .c3-voice-room-status:has(> [data-status="joined"]) { display: none; }
+}
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor { --stage-padding: 0px; padding: 0; }
 /* A phone's picture runs edge to edge. What is offered beside it is content and keeps the room's inset. */
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor > .c3-monitor-directory { padding: 8px var(--room-inset) 4px; }
