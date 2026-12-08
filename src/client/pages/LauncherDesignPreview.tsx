@@ -47,7 +47,7 @@ export function LauncherDesignPreview() {
     unavailable: { state: "unavailable", reason: "tunnel-exited", status: 1 },
   };
   const sampleAddress = addressSamples[query.get("address") ?? ""];
-  const [dialog, setDialog] = useState<"bookmarks" | "add" | "host" | "about">();
+  const [dialog, setDialog] = useState<"bookmarks" | "add" | "host">();
   const [managedOrigin, setManagedOrigin] = useState<string>();
   const [approved, setApproved] = useState(["https://weekend.example"]);
   const [startupSite, setStartupSite] = useState("");
@@ -63,7 +63,7 @@ export function LauncherDesignPreview() {
     setNotice(t("client.launcher.preview.siteOpened"));
   }
   return <div className="lr-app lr-launcher-page">
-    <AppHeader homeHref="/client" appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} appControl={app} diagnosticControl={null}
+    <AppHeader appVersion="3.0" homeHref="/client" appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} appControl={app} diagnosticControl={null}
       />
     <main><LauncherWorkspace
       bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite}
@@ -81,7 +81,6 @@ export function LauncherDesignPreview() {
         <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => setDialog("host")} />
         <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setSiteState("ready")} />
       </span> : <Btn icon="arrowRight" tone="primary" title="client.connect.continue" cap="client.connect.continue" onClick={() => openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" })} />}
-      footer={<><span>Piik App <small>3.0</small></span><Btn icon="help" quiet size="dense" title={{ text: t("client.launcher.preview.versionHelp") }} cap={{ text: t("client.launcher.preview.versionHelp") }} onClick={() => setDialog("about")} /></>}
     >{sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onCheck={async () => {}} onReplace={async () => {}} onCancel={async () => {}} />}
     </LauncherWorkspace>{notice && <output aria-live="polite">{notice}</output>}</main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setSiteState(state === "loaded" ? "configured" : state); setNotice(""); }} />)}</div></details>
@@ -103,6 +102,5 @@ export function LauncherDesignPreview() {
           lan={{ addresses: sampleLAN, selected: lanAddress, onChange: setLanAddress }} />
       </form>
     </ChannelSettingsDialog>}
-    {dialog === "about" && <ChannelSettingsDialog compact title={t("client.launcher.preview.versionHelp")} onClose={() => setDialog(undefined)}><div className="c3-settings-panels"><BrandLockup size={40} /><p>{t("client.launcher.preview.title")}</p><p>{t("client.launcher.preview.description")}</p></div></ChannelSettingsDialog>}
   </div>;
 }

@@ -141,11 +141,11 @@ export function WebVersion() {
     aria-label={`Piik Web ${webVersion}`}>{webVersion}</a> : <span>{webVersion}</span>;
 }
 
-function BrowserHelpContent({ active, diagnosticControl }: { active: boolean; diagnosticControl?: React.ReactNode }) {
+function BrowserHelpContent({ active, diagnosticControl, identity }: { active: boolean; identity?: ReactNode; diagnosticControl?: React.ReactNode }) {
   const { lang, t } = useCopy();
   const guide = diagnosisGuide("troubleshooting", lang);
   return <div className="lr-help-content">
-    <header><strong>Piik Web</strong><WebVersion /></header>
+    <header>{identity ?? <><strong>Piik Web</strong><WebVersion /></>}</header>
     <nav aria-label={t("help.title")}>
       {active && <>
         <Tooltip kind="hint-help" text={t("shareHelp.guide")} place="below" align="end">
@@ -159,7 +159,8 @@ function BrowserHelpContent({ active, diagnosticControl }: { active: boolean; di
   </div>;
 }
 
-export function HeaderControls({ diagnosticControl, appControl, personalControls }: {
+export function HeaderControls({ diagnosticControl, appControl, personalControls, helpIdentity }: {
+  helpIdentity?: ReactNode;
   diagnosticControl?: ReactNode; appControl?: ReactNode; personalControls?: ReactNode;
 } = {}) {
   const { t } = useCopy();
@@ -187,7 +188,7 @@ export function HeaderControls({ diagnosticControl, appControl, personalControls
             onClick={() => applyTheme(dark ? "light" : "dark")} />
         </div>
         {personalControls}
-        <BrowserHelpContent active={open} diagnosticControl={diagnosticControl} />
+        <BrowserHelpContent active={open} identity={helpIdentity} diagnosticControl={diagnosticControl} />
       </div>
     </div>
   );
@@ -196,6 +197,7 @@ export function HeaderControls({ diagnosticControl, appControl, personalControls
 export function AppHeader({
   led,
   appIdentity,
+  appVersion,
   leadingControl,
   personalControls,
   homeHref = "/",
@@ -206,6 +208,7 @@ export function AppHeader({
 }: {
   led?: React.ReactNode;
   appIdentity?: React.ReactNode;
+  appVersion?: string;
   leadingControl?: React.ReactNode;
   personalControls?: React.ReactNode;
   homeHref?: string;
@@ -230,7 +233,8 @@ export function AppHeader({
       </a>}
       <div className="lr-top-right">
         {led}
-        <HeaderControls personalControls={personalControls} diagnosticControl={diagnosticControl}
+        <HeaderControls helpIdentity={homeHref === "/client" ? <><strong>Piik App</strong><span>{appVersion}</span></> : undefined}
+          personalControls={personalControls} diagnosticControl={diagnosticControl}
           appControl={appControl === undefined
             ? homeHref !== "/client" ? <AppConnectionButton onConnected={onAppConnected} /> : undefined
             : appControl} />

@@ -54,8 +54,6 @@
 .lr-launcher-address-actions > p { flex-basis: 100%; }
 .lr-launcher-address-confirm { display: grid; justify-items: start; gap: 8px; }
 .lr-launcher-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin-top: auto; padding-top: 12px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.lr-launcher-footer .lr-client-version { margin: 0; }
-.lr-launcher-footer small { margin-left: 6px; }
 .lr-launcher-empty { margin: 0; padding: 12px 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-launcher-empty p { margin: 0 0 8px; }
 @media (max-width: 850px) {

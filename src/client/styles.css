@@ -1050,7 +1050,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-client-approval-actions > .lr-comic-tip-wrap { min-width: 0; }
 .lr-client-approval-actions .lr-btn { width: 100%; min-width: 0; padding: 0 12px; justify-content: center; }
 .lr-client-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px clamp(16px, 4vw, 44px) 16px; color: var(--muted); font-size: 11.5px; }
-.lr-client-version { overflow-wrap: anywhere; text-align: right; }
 .lr-client-launch-status { color: var(--ink); font-size: 14px; font-weight: 650; }
 .lr-client-launch-technical { width: 100%; min-width: 0; color: var(--muted); font-size: 13px; text-align: start; }
 .lr-client-launch-technical > summary { width: fit-content; cursor: pointer; }
