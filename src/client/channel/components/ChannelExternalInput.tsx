@@ -32,7 +32,9 @@ export function ChannelExternalInput({ input, busy, onStop, onClose }: {
     if (!owner?.defaultView) return;
     const panel = owner.getElementById(panelId);
     trigger.current = owner.activeElement instanceof owner.defaultView.HTMLElement ? owner.activeElement : null;
-    panel?.showPopover();
+    // OBS is opened programmatically. Give its sheet the same invoker as
+    // the declarative tool buttons so native dismissal can return focus.
+    panel?.showPopover(trigger.current ? { source: trigger.current } : undefined);
   }, [owner, panelId]);
   const state = input.state === "live" ? t("screen.obsLive")
     : input.state === "prepared" ? t("screen.obsConnecting")
