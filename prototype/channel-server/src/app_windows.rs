@@ -263,7 +263,7 @@ enum ServiceEvent {
         entry: String,
         launcher: url::Url,
     },
-    Navigate(String, bool),
+    Navigate(Arc<std::sync::Mutex<Option<(String, bool, app::NavigationReply)>>>),
     OverlayAvailable(String, u64),
     VoiceOverlay(popup::Overlay, String, u64),
     Activity(WindowId),
@@ -1224,8 +1224,10 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     });
     let navigation = events.create_proxy();
     config.window_navigation = window.as_ref().map(|_| {
-        let mut owner = app::WindowNavigation::new(move |url, local| {
-            navigation.send_event(ServiceEvent::Navigate(url, local)).is_ok()
+        let mut owner = app::WindowNavigation::new(move |url, local, reply| {
+            navigation.send_event(ServiceEvent::Navigate(Arc::new(std::sync::Mutex::new(
+                Some((url, local, reply)),
+            )))).is_ok()
         });
         owner.trust = site_trust;
         owner
@@ -1619,28 +1621,27 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::Navigate(url, local)) => {
-                if let Some(main) = &window {
-                    let current = main.content.url().ok();
-                    let room = current.as_ref().and_then(|current| {
-                        main.origins.borrow().room_navigation(current, &url)
-                    });
-                    let result = if let Some(room) = &room {
-                        if current.as_deref() == Some(room.as_str()) { Ok(()) }
-                        else { main.content.load_url(room.as_str()) }
-                    } else {
-                        let origin = url::Url::parse(&url).ok().map(|u| u.origin());
-                        main.origins.borrow_mut().opening = origin.map(|origin| (origin, local));
-                        main.content.load_url(&url)
-                    };
-                    match result {
-                        Ok(()) => main.present(),
-                        Err(error) => {
-                            if room.is_none() { main.origins.borrow_mut().opening.take(); }
-                            log::warn!(target: "piik.app", "Open link in Piik App: {error:#}");
-                        }
-                    }
-                }
+            Event::UserEvent(ServiceEvent::Navigate(command)) => {
+                let Some((url, local, reply)) = command.lock().unwrap().take() else { return };
+                let Some(main) = &window else { return };
+                let current = main.content.url().ok();
+                let room = current.as_ref().and_then(|current| {
+                    main.origins.borrow().room_navigation(current, &url)
+                });
+                let result = if let Some(room) = &room {
+                    if current.as_deref() == Some(room.as_str()) { Ok(()) }
+                    else { main.content.load_url(room.as_str()) }
+                } else {
+                    let origin = url::Url::parse(&url).ok().map(|u| u.origin());
+                    main.origins.borrow_mut().opening = origin.map(|origin| (origin, local));
+                    main.content.load_url(&url)
+                };
+                let accepted = result.map_err(|error| {
+                    if room.is_none() { main.origins.borrow_mut().opening.take(); }
+                    log::warn!(target: "piik.app", "Open link in Piik App: {error:#}");
+                });
+                if accepted.is_ok() { main.present(); }
+                let _ = reply.send(accepted);
             }
             Event::UserEvent(ServiceEvent::OverlayAvailable(address, generation)) => {
                 if let Some(main) = &window {

@@ -373,16 +373,22 @@ checks cover grant/header order, complete payload bytes under a slow reader,
 standalone grant flushing, encoder completion and failure, and a broken pipe.
 CPU-return policy still needs actual receiver evidence.
 
-A later product Chrome 156 Viewer supplied real presentation proof under six
-background exports. The generated source delivered 29.81 fps; the promoted
-software AV1 picture presented 8.60 fps, followed by H264 at 9.74 fps on the
-same MID and SSRC. All 186 worker observations recorded zero CPU-limited time,
-so this did not exercise CPU return. A Native format-change failure preceded
-the first H264 receiver sample by 523 ms, consistent with ordinary recovery.
-The recorded warning does not identify the failing encoder or changed format;
-sender grant history and H264 implementation were also unavailable. This
-control neither establishes hardware return nor justifies changing the CPU
-threshold from picture cadence alone.
+Product Chrome 156 controls supplied real presentation proof under six
+background exports. In the first, software AV1 presented 8.60 fps, followed by
+H264 at 9.74 fps on the same MID and SSRC. A Native format-change failure
+preceded that H264 sample by 523 ms; all worker observations recorded zero
+CPU limitation. That transition is consistent with failure recovery, not a
+CPU-policy result.
+
+After the format-admission correction, a matched follow-up retained AV1
+through resolution changes on one track, without a format rejection. It
+presented 7.59 fps; the active App export identified libaom software encoding
+and a 1.94 Mbps grant for that Viewer. Native separately recorded sustained
+CPU limitation and admitted an NVIDIA hardware H264 independent frame 220 ms
+after its return request. The return marker did not identify the output;
+the independent Viewer still reported AV1 during the remaining observation.
+These controls establish neither that Viewer's hardware return nor a reason
+to change the CPU threshold from presentation cadence alone.
 
 A Linux x264 control found that a static refresh advanced ordinary frame
 admission and skipped the next due capture; admission now uses raw capture
