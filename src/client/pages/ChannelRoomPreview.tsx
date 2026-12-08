@@ -734,7 +734,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
             {hasSamplePeer && <label>{zh ? "直接相连的端点" : "Immediate peer"} <select className="lr-select" value={picturePeer} onChange={event => setPicturePeer(event.target.value)}>
               <option value="sharer">{zh ? "分享者" : "Sharer"}</option>
               <option value="friend">{zh ? "转发的朋友" : "Forwarding friend"}</option>
-              <option value="site">{zh ? "站点" : "Site"}</option>
+              <option value="site">{zh ? "服务器" : "Server"}</option>
             </select></label>}
           </div></fieldset>
           <fieldset><legend>{zh ? "同步观看" : "Watch together"}</legend><div className="c3-room-preview-tools">

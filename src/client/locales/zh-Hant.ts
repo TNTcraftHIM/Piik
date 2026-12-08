@@ -1406,7 +1406,7 @@ export const zhHant = {
   "host.advanced.audio.veryHigh": "保真",
   "host.advanced.route": "路由策略",
   "host.advanced.route.sfuOnly": "伺服器轉發",
-  "host.advanced.route.sfuOnlyHint": "此站點的共享畫面與聲音統一由媒體伺服器轉發",
+  "host.advanced.route.sfuOnlyHint": "這個頻道要求透過伺服器轉發分享的畫面和聲音。",
   "host.advanced.route.topo": "自動優化拓撲",
   "host.advanced.route.topoHint": "觀看時逐步選擇較穩定的連線",
   "host.advanced.route.peerOnly": "隱私模式",

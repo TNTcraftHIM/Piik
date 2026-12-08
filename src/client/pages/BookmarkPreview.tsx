@@ -22,9 +22,9 @@ export function BookmarkPreview() {
     if (fail) throw new Error("preview_failure");
   }
   return <section id="bookmark-preview" className="cp-section">
-    <header className="cp-section-head"><div><h2>{en ? "Site management" : "站点管理"}</h2>
-      <p>{en ? "Sample sites with independent bookmarks, device access and startup choices." : "示例站点：收藏、设备授权和启动设置各自独立。"}</p></div></header>
-    <div className="cp-bookmark-tools"><label><input type="checkbox" checked={busy} onChange={event => setBusy(event.target.checked)} />{en ? "Busy" : "处理中"}</label><label><input type="checkbox" checked={fail} onChange={event => setFail(event.target.checked)} />{en ? "Fail operations" : "操作失败"}</label><Btn icon="star" size="compact" quiet title={{ text: en ? "8 sites" : "8 个站点" }} cap={{ text: en ? "8 sites" : "8 个站点" }} onClick={() => setBookmarks(Array.from({ length: 8 }, (_, index) => ({ id: String(index), name: index === 3 ? "朋友们的放映室 · A very long Friday night together" : `Living room ${index + 1}`, origin: `https://living-room-${index + 1}.example` })))} /></div>
+    <header className="cp-section-head"><div><h2>{en ? "My channels" : "我的频道"}</h2>
+      <p>{en ? "Sample channels with independent bookmarks, device access and startup choices." : "示例频道：收藏、设备授权和启动设置各自独立。"}</p></div></header>
+    <div className="cp-bookmark-tools"><label><input type="checkbox" checked={busy} onChange={event => setBusy(event.target.checked)} />{en ? "Busy" : "处理中"}</label><label><input type="checkbox" checked={fail} onChange={event => setFail(event.target.checked)} />{en ? "Fail operations" : "操作失败"}</label><Btn icon="star" size="compact" quiet title={{ text: en ? "8 channels" : "8 个频道" }} cap={{ text: en ? "8 channels" : "8 个频道" }} onClick={() => setBookmarks(Array.from({ length: 8 }, (_, index) => ({ id: String(index), name: index === 3 ? "朋友们的放映室 · A very long Friday night together" : `Living room ${index + 1}`, origin: `https://living-room-${index + 1}.example` })))} /></div>
     <SiteManagement bookmarks={bookmarks} sites={approved} startupSite={startupSite} ownedSites={[]} busy={busy} accessError={accessError} currentOrigin="https://current.example" onOpen={setOpened}
       onApprove={async origin => { checkAccess(origin); setApproved(current => [...current, origin]); }}
       onRevoke={async origin => { checkAccess(origin); setApproved(current => current.filter(site => site !== origin)); if (startupSite === origin) setStartupSite(""); }}
