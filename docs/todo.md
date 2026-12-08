@@ -111,6 +111,9 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Field reports and platform acceptance
 
+- [ ] **2.x invitation and viewing failure (#583).** The public-address
+  allocator returned HTTP 429. Correlate the separate viewing failure with
+  its time and whether room entry completed before choosing a media remedy.
 - [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
   Edge attempt across browser handoff, App request admission, system consent
   and capture-service startup using the correlated permission stages in the

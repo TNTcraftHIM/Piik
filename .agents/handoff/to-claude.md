@@ -37,9 +37,13 @@ Native regression ablation need no repetition for these visual corrections.
 ## Selection retirement
 
 The sibling review found a separate gap: `Stage.updateAvailability` retires a
-selection, but the pending `prepareCapture` and `prepareExternalInput` calls do
-not receive its cancellation. A held system picker or OBS authorization can
-outlive the page's actionable selection. I am connecting that retirement to
-the existing pending-preparation owner, preserving committed captures and
-successor requests. No new timer or connection recovery is needed. Browser ICE
-has no separate Native-style pending socket pool to repair.
+selection, but the pending `prepareCapture` and `prepareExternalInput` calls did
+not receive its cancellation. Both now pass the selection signal to the App
+preparation owner. Cancellation is scoped to its request identity and joins
+the existing wire cancellation; explicit Stop still waits for that acknowledgement.
+An already authorized OBS source is reused by its room Stage. Committed captures
+and successor requests keep their own lifetimes. Please review this correction.
+The held-reply room-retirement cases fail before the change and pass afterwards,
+including a late old reply and a successful successor. Existing capture/App
+checks and both TypeScript checks pass. No new timer or connection recovery is
+needed. Browser ICE has no separate Native-style pending socket pool to repair.
