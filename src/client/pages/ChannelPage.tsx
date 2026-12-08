@@ -71,6 +71,11 @@ import "./channel-living.css";
 type Companion = "chat" | "people" | "none";
 type AfterRoomCreation = "invite" | "share";
 
+// A picture keeps 640 px, inside the stage's 16 px inset on each side, before a column beside it gives way.
+const PICTURE_STAGE_MIN = 640 + 2 * 16;
+// The columns as channel-living.css sizes them.
+const ROOM_LIST = 232, ROOM_RAIL = 72, COMPANION = 320;
+
 function workspaceLayout(width: number) {
   const phone = width <= 600;
   return {
@@ -78,8 +83,9 @@ function workspaceLayout(width: number) {
     // The narrowest phone wraps the room heading and has room for the chat toggle there.
     chatInBar: phone && width > 370,
     roomListFits: width >= 900,
-    picturesFitWithChat: width >= 1080,
-    picturesFitWithRoomList: width >= 1560,
+    // The room list folds to its rail first; the companion pane closes after it.
+    picturesFitWithChat: width >= ROOM_RAIL + COMPANION + PICTURE_STAGE_MIN,
+    picturesFitWithRoomList: width >= ROOM_LIST + COMPANION + PICTURE_STAGE_MIN,
   };
 }
 
