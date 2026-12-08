@@ -930,6 +930,7 @@ export const ko = {
   "playback.pipUnavailable": "이 브라우저에서는 화면 속 화면을 사용할 수 없어요",
   "playback.pipFailed": "화면 속 화면을 전환하지 못했어요. 다시 시도하세요",
   "playback.pipWaiting": "영상이 준비되면 화면 속 화면을 사용할 수 있어요",
+  "debug.exportAction": "진단 보고서 내보내기",
   "debug.export": "진단 보고서",
   "debug.exportHint": "현재 상태와 최근 활동 다운로드",
   "debug.options": "보고서 옵션",

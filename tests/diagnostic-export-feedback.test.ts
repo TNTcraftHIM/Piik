@@ -85,6 +85,24 @@ test("an App response cannot turn a cancelled export into a saved result", async
   expect(coverage).not.toHaveBeenCalled();expect(outcome).not.toHaveBeenCalledWith("app-saved");expect(download).not.toHaveBeenCalled();
 });
 
+test("the report dialog presents address consent before its explicit export action", async () => {
+  const { root, container } = mountReactDOM();
+  const download = downloader();
+  try {
+    await act(() => root.render(createElement<NonNullable<ComponentProps<typeof DiagnosticsButton>>>(DiagnosticsButton, {
+      renderDialog: contents => createElement("dialog", { open: true }, contents),
+    })));
+    expect(container.getElementsByTagName("dialog").length).toBe(1);
+    expect(controls.option.mock.lastCall?.[0].checked).toBe(false);
+    expect(controls.button.mock.calls.some(([props]) => props.popoverTarget)).toBe(false);
+    expect(controls.collect).not.toHaveBeenCalled();
+    await act(() => controls.option.mock.lastCall![0].onChange(true));
+    await act(() => { control("debug.exportAction").onClick?.({} as never); });
+    expect(controls.collect).toHaveBeenCalledWith({ includeNetworkAddresses: true });
+    expect(download).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); }
+});
+
 test("slow App keeps the main action stable and offers page-only separately, without accepting the retired response", async () => {
   const { root, container } = mountReactDOM(), download = downloader();let reply!: (response: Response) => void;
   const fetch = vi.fn((_url: string, _request: RequestInit) => new Promise<Response>(resolve => { reply = resolve; }));vi.stubGlobal("fetch", fetch);

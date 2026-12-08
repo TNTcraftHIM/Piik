@@ -941,6 +941,7 @@ export const zh = {
   "playback.pipUnavailable": "当前浏览器暂不支持悬浮小窗",
   "playback.pipFailed": "小窗切换失败，请重试",
   "playback.pipWaiting": "画面就绪后可开启悬浮小窗",
+  "debug.exportAction": "导出诊断报告",
   "debug.export": "诊断报告",
   "debug.exportHint": "下载当前状态和最近运行记录",
   "debug.options": "报告选项",

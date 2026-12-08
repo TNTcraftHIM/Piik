@@ -930,6 +930,7 @@ export const ja = {
   "playback.pipUnavailable": "このブラウザーではピクチャーインピクチャーを利用できません",
   "playback.pipFailed": "ピクチャーインピクチャーを切り替えられませんでした。再試行してください",
   "playback.pipWaiting": "映像の準備ができるとピクチャーインピクチャーを利用できます",
+  "debug.exportAction": "診断レポートをエクスポート",
   "debug.export": "診断レポート",
   "debug.exportHint": "現在の状態と最近の操作記録をダウンロード",
   "debug.options": "レポートのオプション",

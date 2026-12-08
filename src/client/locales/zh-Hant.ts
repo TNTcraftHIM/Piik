@@ -930,6 +930,7 @@ export const zhHant = {
   "playback.pipUnavailable": "目前瀏覽器暫不支援浮動小視窗",
   "playback.pipFailed": "小視窗切換失敗，請重試",
   "playback.pipWaiting": "畫面就緒後可開啟浮動小視窗",
+  "debug.exportAction": "匯出診斷報告",
   "debug.export": "診斷報告",
   "debug.exportHint": "下載目前狀態與近期活動",
   "debug.options": "報告選項",

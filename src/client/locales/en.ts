@@ -943,6 +943,7 @@ export const en: Record<CopyKey, string> = {
   "playback.pipUnavailable": "Picture in picture is unavailable in this browser",
   "playback.pipFailed": "Could not switch picture in picture; try again",
   "playback.pipWaiting": "Picture in picture is available once the video is ready",
+  "debug.exportAction": "Export diagnostic report",
   "debug.export": "Diagnostic report",
   "debug.exportHint": "Download the current state and recent activity",
   "debug.options": "Report options",

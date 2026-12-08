@@ -2,7 +2,7 @@ import { memberName } from "../channel/member-name";
 import { canWatchInBrowser, originalWatchURL } from "../channel/watch-embed-source";
 import { roomAvailabilityGroups, useRoomOrder } from "../channel/room-order";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { DiagnosticsButton, HeaderControls, LedStrip } from "../components/living/Header";
+import { LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
 import { BrandMark } from "../components/living/BrandMark";
@@ -43,7 +43,7 @@ import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, re
 import { ChannelRoomEntry, ChannelUnlistedRoomEntry } from "../channel/components/ChannelRoomEntry";
 import { ChannelRoomItem } from "../channel/components/ChannelRoomItem";
 import { ChannelSiteSettings } from "../channel/components/ChannelSiteSettings";
-import { ChannelHostMediaCleanup } from "../channel/components/ChannelHostMediaCleanup";
+import { ChannelRoomMore } from "../channel/components/ChannelRoomMore";
 import { ChannelRoomListItem } from "../channel/components/ChannelRoomListItem";
 import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitation";
 import { useLongWait } from "../ui/long-wait";
@@ -681,9 +681,6 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const connectionLabel = connected ? t("channel.previewPage.connected") : connection === "connecting"
     ? t("channel.previewPage.connecting") : connection === "reconnecting" ? t("channel.previewPage.reconnecting") : t("channel.previewPage.disconnected");
 
-  const personalControls = <>
-    {previewOptions}
-  </>;
   const chatToggle = state && !overview && !roomToolOpen && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" title="conversation.chat" size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
         textTooltip pressed={!conversationHidden} controls="c3-chat" onClick={() => toggleCompanion("chat")} />;
   const connections = can(room, "read") && <ChannelConnections key={`connections:${roomId}`} channel={channel} roomId={roomId} />;
@@ -861,10 +858,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         </div>
         {roomHeading}
         <div className="lr-top c3-global-tools">
-          <HeaderControls appControl={appControl} personalControls={personalControls}
-            onPersonalSettings={trigger => openPersonalSettings({ section: "interface", trigger })}
-            diagnosticControl={<DiagnosticsButton appPort={channel.appPort ?? lastAppPort} size="compact" quiet />}
-            maintenanceControls={(open, restoreFocus) => <ChannelHostMediaCleanup channel={channel} moreOpen={open} restoreFocus={restoreFocus} />} />
+          <div className="lr-top-right lr-header-controls">
+            {appControl}{previewOptions}
+            <ChannelRoomMore channel={channel} appPort={channel.appPort ?? lastAppPort}
+              onPersonalSettings={trigger => openPersonalSettings({ section: "interface", trigger })} />
+          </div>
         </div>
       </header>
       <div className="c3-room-sidebar">

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { Btn } from "../../components/living/primitives";
+import { RoomMenuAction } from "./RoomMenuAction";
 import { useCopy } from "../../ui/copy";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import type { ChannelController, HostMediaTarget } from "../types";
@@ -9,9 +9,10 @@ import "./channel-room-controls.css";
 
 type CleanupResult = Awaited<ReturnType<ChannelController["clearHostMedia"]>>;
 
-export function ChannelHostMediaCleanup({ channel, moreOpen, restoreFocus }: {
+export function ChannelHostMediaCleanup({ channel, moreOpen, dismissMenu, restoreFocus }: {
   channel: ChannelController;
   moreOpen: boolean;
+  dismissMenu(): void;
   restoreFocus(): void;
 }) {
   const { t } = useCopy();
@@ -34,10 +35,8 @@ export function ChannelHostMediaCleanup({ channel, moreOpen, restoreFocus }: {
   }, [moreOpen, hostMediaTargets, connection, sessionId, site?.id, site?.hostingMode, owner, appConnected, appPort]);
 
   return <>
-    {targets.length > 0 && <div className="lr-header-maintenance">
-      <Btn icon="folder" size="compact" quiet title={{ text: title }} cap={{ text: t("channel.hostMedia.entry") }}
-        onClick={() => setDialogTargets(targets)} />
-    </div>}
+    {targets.length > 0 && <RoomMenuAction label={t("channel.hostMedia.entry")} name={title} icon="folder"
+      onClick={() => { dismissMenu(); setDialogTargets(targets); }} />}
     {dialogTargets && <ChannelSettingsDialog title={title} compact
       onClose={() => { setDialogTargets(null); restoreFocus(); }}>
       <div className="c3-settings-panels c3-host-media">
