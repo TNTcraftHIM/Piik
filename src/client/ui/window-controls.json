@@ -12,11 +12,11 @@
     "microphone": ["M12 2a3 3 0 0 1 3 3v7a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"]
   },
   "permissionScope": {
-    "en": "If you allow, Piik remembers this site's permission. To ask again, open My sites and choose Reset website permissions in the site’s details.",
-    "zh": "允许后，Piik 会为此站点记住这项权限。要再次询问，请打开「我的站点」，在站点详情中选择「重置网页权限」。",
-    "zh-Hant": "允許後，Piik 會為此站點記住這項權限。若要再次詢問，請開啟「我的站點」，在站點詳細資訊中選擇「重設網頁權限」。",
-    "ja": "許可すると、Piik はこのサイトの権限を記憶します。再び確認を表示するには、「マイサイト」を開き、サイトの詳細で「ウェブページの権限をリセット」を選んでください。",
-    "ko": "허용하면 Piik이 이 사이트에 대한 권한을 기억해요. 다시 묻게 하려면 ‘내 사이트 목록’을 열고 사이트 세부 정보에서 ‘웹페이지 권한 재설정’을 선택하세요."
+    "en": "If you allow access, Piik remembers your choice for this web address. To have Piik ask again, open “My channels” and choose “Reset website permissions” in “channel details”.",
+    "zh": "允许后，Piik 会记住此网址的权限。要让 Piik 再次询问，请打开「我的频道」，在「频道详情」中选择「重置网页权限」。",
+    "zh-Hant": "允許後，Piik 會記住這個網址的權限。若要讓 Piik 再次詢問，請開啟「我的頻道」，在「頻道詳細資訊」中選擇「重設網頁權限」。",
+    "ja": "許可すると、Piik はこのウェブアドレスへの許可を記憶します。次回また確認するには、「マイチャンネル」を開き、「チャンネルの詳細」で「ウェブページの権限をリセット」を選んでください。",
+    "ko": "허용하면 Piik이 이 웹 주소에 대한 권한을 기억해요. 다시 묻게 하려면 ‘내 채널 목록’을 열고 ‘채널 세부 정보’에서 ‘웹페이지 권한 재설정’을 선택하세요."
   },
   "labels": {
     "en": {
@@ -31,7 +31,7 @@
       "quitPiik": "Quit Piik",
       "quit": "Quit",
       "share": "Share…",
-      "bookmarks": "My sites",
+      "bookmarks": "My channels",
       "revealQuestion": "Show the downloaded file in File Explorer?",
       "reveal": "Show file",
       "minimize": "Minimize",
@@ -57,7 +57,7 @@
       "quitPiik": "退出 Piik",
       "quit": "退出",
       "share": "分享…",
-      "bookmarks": "我的站点",
+      "bookmarks": "我的频道",
       "revealQuestion": "在文件资源管理器中显示下载的文件？",
       "reveal": "显示文件",
       "minimize": "最小化",
@@ -83,7 +83,7 @@
       "quitPiik": "退出 Piik",
       "quit": "退出",
       "share": "分享…",
-      "bookmarks": "我的站點",
+      "bookmarks": "我的頻道",
       "revealQuestion": "在檔案總管中顯示下載的檔案？",
       "reveal": "顯示檔案",
       "minimize": "最小化",
@@ -109,7 +109,7 @@
       "quitPiik": "Piik を終了",
       "quit": "終了",
       "share": "共有…",
-      "bookmarks": "マイサイト",
+      "bookmarks": "マイチャンネル",
       "revealQuestion": "ダウンロードしたファイルをエクスプローラーに表示しますか？",
       "reveal": "ファイルを表示",
       "minimize": "最小化",
@@ -135,7 +135,7 @@
       "quitPiik": "Piik 종료",
       "quit": "종료",
       "share": "공유…",
-      "bookmarks": "내 사이트 목록",
+      "bookmarks": "내 채널 목록",
       "revealQuestion": "다운로드한 파일을 파일 탐색기에 표시할까요?",
       "reveal": "파일 표시",
       "minimize": "최소화",
