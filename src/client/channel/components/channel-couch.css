@@ -16,9 +16,9 @@
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  max-inline-size: calc(100% - 4px);
+  max-inline-size: calc(100% - 2px);
   margin-block-start: 7px;
-  padding-inline: 5px;
+  padding-inline: 3px;
   border-radius: 7px;
   background: var(--paper);
   color: var(--ink);

@@ -39,6 +39,7 @@ export const EMPTY_METRICS = {
   audioCodec: null as string | null,
   scalabilityMode: null as string | null,
   encoderImplementation: null as string | null,
+  encoderExecution: null as "hardware" | "software" | null,
   powerEfficientEncoder: null as boolean | null,
   intervalFramesEncoded: null as number | null,
   intervalFramesSent: null as number | null,

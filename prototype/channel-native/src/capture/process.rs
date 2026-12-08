@@ -3,7 +3,7 @@ use super::{
     frames::RawFrame,
     gpu,
     worker::{self, Command, Reply},
-    CaptureClock, EncodingExecution, FrameTiming, Settings, VideoCodec,
+    CaptureClock, EncoderImplementation, EncodingExecution, FrameTiming, Settings, VideoCodec,
 };
 use crate::EncodedFrame;
 use anyhow::{anyhow, ensure, Context, Result};
@@ -35,6 +35,7 @@ struct State {
     /// The current child's identity and record as of its last reply.
     child: u64,
     limitation: Option<super::adaptation::LimitationDurations>,
+    implementation: Option<EncoderImplementation>,
 }
 impl State {
     fn terminal_work(&self, stopped: bool) -> Option<Work> {
@@ -52,6 +53,7 @@ impl State {
         self.independent = false;
         self.child = super::adaptation::next_encoder_id();
         self.limitation = None;
+        self.implementation = None;
         self.keyframe = true;
         self.restart = None;
     }
@@ -109,7 +111,12 @@ impl Shared {
     pub(super) fn stopped(&self) -> bool {
         self.stop.borrow().is_some()
     }
-    fn output(&self, qpc: i64, frame: EncodedFrame) {
+    fn output(
+        &self,
+        qpc: i64,
+        frame: EncodedFrame,
+        implementation: &mut Option<EncoderImplementation>,
+    ) {
         let mut s = self.state.lock().unwrap();
         if self.stopped() || s.restart.is_some() {
             return;
@@ -125,6 +132,9 @@ impl Shared {
         }
         s.independent = true;
         s.last_qpc = Some(qpc);
+        if let Some(implementation) = implementation.take() {
+            s.implementation = Some(implementation);
+        }
         s.frame = Some(frame);
         drop(s);
         self.available.notify_one();
@@ -133,6 +143,20 @@ impl Shared {
 #[derive(Clone)]
 pub struct EncodingControl(Arc<Shared>);
 impl EncodingControl {
+    pub(crate) fn implementation_reader(
+        &self,
+    ) -> impl Fn() -> Option<EncoderImplementation> + Send + Sync {
+        let worker = Arc::downgrade(&self.0);
+        move || {
+            let worker = worker.upgrade()?;
+            let state = worker.state.lock().ok()?;
+            if worker.stopped() || state.restart.is_some() {
+                return None;
+            }
+            state.implementation.clone()
+        }
+    }
+
     /// Reads what has held this encoding's picture down and which child counted it, while the
     /// encoding lives.
     pub(crate) fn limitation_reader(&self) -> impl Fn() -> Option<super::adaptation::LimitationReading> + Send + Sync {
@@ -489,6 +513,7 @@ async fn child(
     let reader_shared = shared.clone();
     let mut reader = tokio::spawn(async move {
         let result = async {
+            let mut pending_implementation = None;
             loop {
                 match worker::read_json(&mut output).await? {
                     Reply::NeedFrame { after, limitation } => {
@@ -503,6 +528,7 @@ async fn child(
                         keyframe,
                         non_reference,
                         length,
+                        implementation,
                     } => {
                         ensure!(length <= crate::media::MAX_AU, "encoding IPC AU too large");
                         let mut bytes = vec![0; length];
@@ -515,6 +541,9 @@ async fn child(
                             && !reader_shared.state.lock().unwrap().independent
                         {
                             crate::media::H264Sps::initial_codec(&bytes)?;
+                        }
+                        if implementation.is_some() {
+                            pending_implementation = implementation;
                         }
                         reader_shared.output(
                             qpc,
@@ -529,6 +558,7 @@ async fn child(
                                 presentation_time: clock.instant(qpc),
                                 keyframe,
                             },
+                            &mut pending_implementation,
                         );
                     }
                     Reply::EncodingEnded {
@@ -629,7 +659,7 @@ mod tests {
     }
     impl EncodingControl {
         pub(crate) fn test_output(&self, qpc: i64, frame: EncodedFrame) {
-            self.0.output(qpc, frame);
+            self.0.output(qpc, frame, &mut None);
         }
     }
     impl Encoding {
@@ -732,10 +762,20 @@ mod tests {
     }
     #[tokio::test]
     async fn child_replacement_retains_demand_clock_and_requires_a_fresh_independent_au() {
+        use super::super::ActualEncoderExecution;
         let mut encoding = proxy();
         let clock = CaptureClock::new().unwrap();
         encoding.control().set_bitrate(600_000).unwrap();
-        let deliver = |qpc, keyframe| {
+        let read = encoding.control().implementation_reader();
+        let hardware = EncoderImplementation {
+            provider: Some("Test hardware MFT".into()),
+            execution: ActualEncoderExecution::Hardware,
+        };
+        let software = EncoderImplementation {
+            provider: Some("Test software MFT".into()),
+            execution: ActualEncoderExecution::Software,
+        };
+        let deliver = |qpc, keyframe, implementation: &mut Option<EncoderImplementation>| {
             encoding.shared.state.lock().unwrap().read_sent = true;
             encoding.shared.output(
                 qpc,
@@ -745,10 +785,13 @@ mod tests {
                     presentation_time: clock.instant(qpc),
                     keyframe,
                 },
+                implementation,
             );
         };
         encoding.shared.state.lock().unwrap().read = true;
-        deliver(clock.qpc, true);
+        assert_eq!(read(), None);
+        deliver(clock.qpc, true, &mut Some(hardware.clone()));
+        assert_eq!(read(), Some(hardware));
         let first = encoding.shared.state.lock().unwrap().frame.take().unwrap();
         assert_eq!(first.presentation_time, clock.instant(clock.qpc));
 
@@ -759,20 +802,23 @@ mod tests {
             Some(Work::Restart(reason)) if reason == removed
         ));
         // A final AU may already be buffered when the writer exits.
-        deliver(clock.qpc + 2, false);
+        deliver(clock.qpc + 2, false, &mut None);
         {
             let state = encoding.shared.state.lock().unwrap();
             assert!(state.frame.is_none());
             assert_eq!(state.last_qpc, Some(clock.qpc));
         }
         encoding.shared.state.lock().unwrap().begin_child();
+        let mut implementation = Some(software.clone());
         for (qpc, keyframe) in [(clock.qpc, true), (clock.qpc + 1, false)] {
-            deliver(qpc, keyframe);
+            deliver(qpc, keyframe, &mut implementation);
+            assert_eq!(read(), None);
             let state = encoding.shared.state.lock().unwrap();
             assert!(state.frame.is_none());
             assert!(state.read && !state.read_sent && state.keyframe);
         }
-        deliver(clock.qpc + 2, true);
+        deliver(clock.qpc + 2, true, &mut implementation);
+        assert_eq!(read(), Some(software));
         let frame = encoding.recv().await.unwrap().unwrap();
         assert!(frame.keyframe);
         assert_eq!(frame.presentation_time, clock.instant(clock.qpc + 2));

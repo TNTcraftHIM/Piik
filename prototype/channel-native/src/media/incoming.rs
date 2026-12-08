@@ -119,6 +119,7 @@ impl<D: AuCodec> AccessUnit<D> {
             let mut expected = start;
             let mut head = None;
             let mut end = None;
+            let mut contiguous_timestamp_change = false;
             for (&sequence, fragment) in self.packets.range(start..) {
                 if sequence != expected || sequence.saturating_sub(start) >= PACKET_WINDOW {
                     break;
@@ -129,6 +130,8 @@ impl<D: AuCodec> AccessUnit<D> {
                 }
                 if let Some((_, time)) = head {
                     if fragment.time != time {
+                        // With no sequence hole before this timestamp, the old marker cannot arrive later.
+                        contiguous_timestamp_change = true;
                         break;
                     }
                 } else {
@@ -185,7 +188,7 @@ impl<D: AuCodec> AccessUnit<D> {
                 }));
             }
             let time = head.map_or(age, |(_, time)| time);
-            if !self.expired(start, time) {
+            if !contiguous_timestamp_change && !self.expired(start, time) {
                 return Ok(None);
             }
             // Retire only the blocked AU/prefix. A later complete AU remains in this same drain.
@@ -929,6 +932,43 @@ mod window_tests {
             assert_eq!(ready.data, [0, 2, 2]);
             assert!(ready.discontinuity);
         }
+        Ok(())
+    }
+    #[test]
+    fn contiguous_h264_timestamp_change_retires_the_unmarked_au() -> Result<()> {
+        let mut window = AccessUnit::<H264Packet>::new();
+        let time = 2_639_689_175;
+        for seq in 28_021..=28_027 {
+            let fu = if seq == 28_021 { 0x81 } else { 0x01 };
+            window.push(seq, time, packet(seq, time as u32, false, &[0x7c, fu, 1]));
+        }
+        assert!(window.pop()?.is_none());
+        let next = time + 7_380;
+        window.push(28_028, next, packet(28_028, next as u32, true, &[0x65, 2, 4]));
+        let ready = window
+            .pop()?
+            .expect("independent successor is ready immediately");
+        assert_eq!(ready.timestamp, next as u32);
+        assert_eq!(ready.data, [0, 0, 0, 1, 0x65, 2, 4]);
+        assert!(ready.discontinuity);
+        Ok(())
+    }
+    #[test]
+    fn a_missing_h264_marker_can_still_arrive_before_the_next_timestamp() -> Result<()> {
+        let mut window = AccessUnit::<H264Packet>::new();
+        window.push(1, 0, packet(1, 0, false, &[0x7c, 0x81, 1]));
+        window.push(3, 3_000, packet(3, 3_000, true, &[0x65, 3, 4]));
+        assert!(window.pop()?.is_none());
+        window.push(2, 0, packet(2, 0, true, &[0x7c, 0x41, 2]));
+        let first = window.pop()?.expect("late marker repairs the original AU");
+        assert_eq!(first.data, [0, 0, 0, 1, 0x61, 1, 2]);
+        assert!(!first.discontinuity);
+        assert!(
+            !window
+                .pop()?
+                .expect("following AU remains intact")
+                .discontinuity
+        );
         Ok(())
     }
     #[test]

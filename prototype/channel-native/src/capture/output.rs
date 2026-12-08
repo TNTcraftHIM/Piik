@@ -1,7 +1,7 @@
 //! One encoder worker and its ordered access units, independent of other outputs.
 use super::{
-    cadence::Cadence, frames::RawFrame, mf, software, CaptureClock, EncodingExecution, FrameTiming,
-    Settings, VideoCodec,
+    cadence::Cadence, frames::RawFrame, mf, software, CaptureClock, EncoderImplementation,
+    EncodingExecution, FrameTiming, Settings, VideoCodec,
 };
 use crate::{media::clock::VIDEO_RTP_TICK_NS, EncodedFrame};
 use anyhow::{anyhow, Result};
@@ -35,7 +35,8 @@ pub(super) struct State {
     pub limitation: super::adaptation::LimitationDurations,
     pub bitrate: Option<u32>,
     raw_requested: bool,
-    output: VecDeque<EncodedFrame>,
+    implementation: Option<EncoderImplementation>,
+    output: VecDeque<(EncodedFrame, Option<EncoderImplementation>)>,
 }
 impl State {
     pub fn admit_frame(
@@ -126,7 +127,7 @@ impl Shared {
         self.wake();
         self.available.notify_one();
     }
-    pub fn output(&self, frame: EncodedFrame) -> bool {
+    pub fn output(&self, frame: EncodedFrame, implementation: &EncoderImplementation) -> bool {
         let mut state = self.state.lock().unwrap();
         // Only the raw slot is replaceable. Preserve the encoded dependency chain.
         while state.output.len() == 2 && !state.stop {
@@ -135,7 +136,13 @@ impl Shared {
         if state.stop {
             return false;
         }
-        state.output.push_back(frame);
+        // Only a changed provider accompanies its first independent output.
+        let changed = (frame.keyframe && state.implementation.as_ref() != Some(implementation))
+            .then(|| implementation.clone());
+        if let Some(implementation) = &changed {
+            state.implementation = Some(implementation.clone());
+        }
+        state.output.push_back((frame, changed));
         drop(state);
         self.available.notify_one();
         true
@@ -258,7 +265,7 @@ impl Encoding {
     pub fn control(&self) -> EncodingControl {
         EncodingControl(self.shared.clone())
     }
-    pub async fn recv(&mut self) -> Option<Result<EncodedFrame>> {
+    pub async fn recv(&mut self) -> Option<Result<(EncodedFrame, Option<EncoderImplementation>)>> {
         loop {
             let notified = self.shared.available.notified();
             {

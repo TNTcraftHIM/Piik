@@ -330,8 +330,11 @@ Chinese. Hardware may fall back to software for the selected format; Software
 selects only software. Actual format and implementation are runtime results,
 shown separately from the preference without interrupting a working share.
 Auto starts with a compatible picture and may adapt each output to its sender
-and receiver capabilities. Successful presentation alone does not establish
-low decoding cost. The remaining control and platform work is in [TODO](../todo.md#now).
+and receiver capabilities. A manual AV1 or HEVC preference limits which advanced
+family is tried; each output keeps its compatible picture until that receiver
+proves the candidate. It does not force every viewer to decode that family.
+Successful presentation alone does not establish low decoding cost. The
+remaining control and platform work is in [TODO](../todo.md#now).
 
 Current Native capture exposes VP8/Auto/H264. Windows H264 supports
 automatic or explicit software execution; VP8 uses the bundled libvpx encoder
@@ -340,6 +343,10 @@ uses the installed AOM `av1enc` plugin. These codec paths do not establish
 hardware acceleration or successful startup on a particular device. Android's
 explicit software choice uses a software-only Surface provider that accepts
 the requested format; it does not silently select hardware instead.
+Windows output details report the provider and hardware/software implementation
+of the encoder that actually supplied that output. A replacement updates the
+result only after its independent frame is accepted. Pure forwarding and
+adapters without implementation evidence leave that result unknown.
 Native Auto opens the real
 capture encoder and admits its first independent frame, with a parseable initial
 SPS for H.264. Where VP8 is supported, Auto allows four seconds for H.264 output

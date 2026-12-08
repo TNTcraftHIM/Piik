@@ -1498,6 +1498,8 @@ export const zhHant = {
   "stats.jitter": "網路抖動",
   "stats.dropped": "本次遺失影格",
   "stats.encoder": "編碼器",
+  "stats.encoder.hardware": "硬體",
+  "stats.encoder.software": "軟體",
   "stats.audio": "音訊位元率",
   "stats.unknown": "未知",
   "stats.outgoing": "上傳頻寬估計",

@@ -25,9 +25,8 @@ export interface ChannelCouchPerson extends Partial<ParticipantActivity> {
   voice?: PawnState["voice"];
 }
 
-// Give each name a readable place before deciding how many guests fit.
-const SEAT_WIDTH = 120;
-const MIN_SEAT_WIDTH = 96;
+const SEAT_WIDTH = 64;
+const MIN_SEAT_WIDTH = 56;
 const SEAT_GUTTER = 24;
 const noSubscription = () => () => {};
 const noSnapshot = () => null;

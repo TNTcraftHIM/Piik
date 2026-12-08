@@ -525,7 +525,7 @@ pub(in crate::peer) async fn send_rid(
     at: Instant,
     writable: &Notify,
 ) -> Result<()> {
-    let actual_codec = transport.output_codec(id).await?;
+    let actual_codec = transport.output_codec(id, rid.clone()).await?;
     loop {
         let ready = writable.notified();
         tokio::pin!(ready);
