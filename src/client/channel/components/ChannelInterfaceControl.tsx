@@ -7,7 +7,7 @@ import { useCopy, type Copy } from "../../ui/copy";
 import type { RoomLayout } from "../../lib/room-preferences";
 import "./channel-interface-control.css";
 
-const interfaceIcon = "window";
+const interfaceIcon = "layout";
 
 const interfaceOptions = (t: Copy["t"]) => [
   { value: "full", label: t("channel.interfaceControl.full"),
