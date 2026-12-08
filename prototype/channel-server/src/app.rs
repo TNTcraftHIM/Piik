@@ -93,14 +93,16 @@ const PACKAGE_TARGET: &str = match option_env!("PIIK_BUILD_TARGET") {
 pub type WebsitePermissionReset =
     Arc<dyn Fn(String, oneshot::Sender<std::result::Result<(), String>>) -> bool + Send + Sync>;
 
+pub type NavigationReply = oneshot::Sender<std::result::Result<(), ()>>;
+
 pub struct WindowNavigation {
     pub(crate) trust: app_tls::Trust,
     latest: std::sync::Mutex<u64>,
-    dispatch: Box<dyn Fn(String, bool) -> bool + Send + Sync>,
+    dispatch: Box<dyn Fn(String, bool, NavigationReply) -> bool + Send + Sync>,
 }
 
 impl WindowNavigation {
-    pub fn new(dispatch: impl Fn(String, bool) -> bool + Send + Sync + 'static) -> Self {
+    pub fn new(dispatch: impl Fn(String, bool, NavigationReply) -> bool + Send + Sync + 'static) -> Self {
         Self { trust: Default::default(), latest: std::sync::Mutex::new(0), dispatch: Box::new(dispatch) }
     }
 }
@@ -1397,22 +1399,34 @@ async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow
         *latest
     };
     verify_launcher_site(&app, &origin, request.certificate.as_deref()).await?;
-    let mut registry = app.registry.lock().await;
-    let local = registry.local.as_ref().is_some_and(|site| {
-        site.origin == origin || (site.invitation().as_deref() == Some(origin.as_str()) && matches!(site.mode, hosted::Mode::Local))
-    });
-    let latest = navigation.latest.lock().unwrap();
-    if *latest != intent {
-        return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
-    }
-    // Opening a verified site in the App is the user's approval of that exact origin.
-    registry.grant(&origin).map_err(operation_failure(SAVE_SETTINGS))?;
-    if !(navigation.dispatch)(request.url, local) {
-        return Err((
+    let unavailable = || {
+        (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"detail":"Window unavailable"})),
-        ));
+        )
+    };
+    let (reply, completed) = oneshot::channel();
+    {
+        let mut registry = app.registry.lock().await;
+        let local = registry.local.as_ref().is_some_and(|site| {
+            site.origin == origin || (site.invitation().as_deref() == Some(origin.as_str()) && matches!(site.mode, hosted::Mode::Local))
+        });
+        let latest = navigation.latest.lock().unwrap();
+        if *latest != intent {
+            return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
+        }
+        // Opening a verified site in the App is the user's approval of that exact origin.
+        registry.grant(&origin).map_err(operation_failure(SAVE_SETTINGS))?;
+        if !(navigation.dispatch)(request.url, local, reply) {
+            return Err(unavailable());
+        }
     }
+    completed.await.map_err(|_| unavailable())?.map_err(|()| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"detail":"Channel could not be opened"})),
+        )
+    })?;
     Ok(Json(json!({"opened":true})))
 }
 async fn reset_website_permissions(
@@ -3792,15 +3806,21 @@ mod lifecycle_tests {
         let sites = sites::Sites::open(directory.path()).unwrap();
         let navigations = Arc::new(StdMutex::new(Vec::new()));
         let available = Arc::new(AtomicBool::new(true));
+        let pending = Arc::new(StdMutex::new(None::<mpsc::UnboundedSender<NavigationReply>>));
         let mut app = fixture_app(directory.path(), address.port(), sites);
         app.config.window_navigation = Some(WindowNavigation::new({
             let navigations = navigations.clone();
             let available = available.clone();
-            move |url, _| {
+            let pending = pending.clone();
+            move |url, _, reply| {
                 if !available.load(Ordering::Relaxed) {
                     return false;
                 }
+                if let Some(pending) = pending.lock().unwrap().as_ref() {
+                    return pending.send(reply).is_ok();
+                }
                 navigations.lock().unwrap().push(url);
+                let _ = reply.send(Ok(()));
                 true
             }
         }));
@@ -3994,6 +4014,28 @@ mod lifecycle_tests {
         }
         marker.abort();
         let _ = marker.await;
+        let (sent, mut requests) = mpsc::unbounded_channel();
+        *pending.lock().unwrap() = Some(sent);
+        for (completion, status, body) in [
+            (Some(Ok(())), StatusCode::OK, json!({"opened":true})),
+            (Some(Err(())), StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"detail":"Channel could not be opened"})),
+            (None, StatusCode::SERVICE_UNAVAILABLE, json!({"detail":"Window unavailable"})),
+        ] {
+            let response = tokio::spawn(select(&invitation).send());
+            let reply = timeout(IO_TIMEOUT, requests.recv()).await.unwrap().unwrap();
+            assert!(app.registry.try_lock().is_ok());
+            assert!(app.config.window_navigation.as_ref().unwrap().latest.try_lock().is_ok());
+            if let Some(completion) = completion {
+                reply.send(completion).unwrap();
+            } else {
+                drop(reply);
+            }
+            let response = timeout(IO_TIMEOUT, response).await.unwrap().unwrap().unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(serde_json::from_str::<Value>(&response.text().await.unwrap()).unwrap(), body);
+        }
+        *pending.lock().unwrap() = None;
         for url in [
             "javascript:alert(1)",
             "file:///private",
