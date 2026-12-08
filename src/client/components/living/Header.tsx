@@ -52,7 +52,7 @@ export function LedStrip({
  * The shared diagnostic control: it downloads a report of the present state and the recent history,
  * which the page always keeps. Nothing needs switching on beforehand.
  */
-export function DiagnosticsButton({ quiet, size, appPort, launcher, renderDialog }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> & { appPort?: number; launcher?: boolean; renderDialog?: (contents: ReactNode) => ReactNode } = {}) {
+export function DiagnosticsButton({ quiet, size, appPort, launcher, renderDialog }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> & { appPort?: number; launcher?: boolean; renderDialog?: (report: { body: ReactNode; action: ReactNode }) => ReactNode } = {}) {
   const { t } = useCopy();
   const [debugExport, setDebugExport] = useState<"idle" | "busy" | DiagnosticExportOutcome>("idle");
   const request = useRef<AbortController | null>(null);
@@ -99,16 +99,13 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderDialog
     tone={failed ? "bad" : busy ? "busy" : "off"}
     motion={failed ? "still" : busy ? "progress" : "demo"}
     text={t(exportTitle)} place="below" align="end">
-    <Btn size={size} quiet={quiet} title={exportTitle} disabled={busy} busy={busy}
+    <Btn size={size} quiet={quiet} tone={renderDialog ? "primary" : undefined} title={exportTitle} disabled={busy} busy={busy}
       icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : renderDialog ? "debug.exportAction" : "debug.export"}
       onClick={() => beginExport(false)} />
   </Tooltip>;
   const contents = (
     <div className="lr-diagnostic-export">
-      {renderDialog ? <>
-        <div className="lr-report-fields" role="group" aria-label={t("debug.options")}>{reportOptions}</div>
-        {exportAction}
-      </> : <>
+      {renderDialog ? <div className="lr-report-fields" role="group" aria-label={t("debug.options")}>{reportOptions}</div> : <>
         <div className="lr-diagnostic-actions lr-embedded-actions">
           {exportAction}
           <span ref={optionsTrigger}><Btn size={size} quiet={quiet} icon="chevron" title="debug.options" textTooltip
@@ -133,7 +130,7 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderDialog
       </p>}
     </div>
   );
-  return renderDialog ? renderDialog(contents) : contents;
+  return renderDialog ? renderDialog({ body: contents, action: exportAction }) : contents;
 }
 
 const webVersion = import.meta.env.VITE_PIIK_VERSION ?? "development";

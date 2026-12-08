@@ -90,7 +90,7 @@ test("the report dialog presents address consent before its explicit export acti
   const download = downloader();
   try {
     await act(() => root.render(createElement<NonNullable<ComponentProps<typeof DiagnosticsButton>>>(DiagnosticsButton, {
-      renderDialog: contents => createElement("dialog", { open: true }, contents),
+      renderDialog: ({ body, action }) => createElement("dialog", { open: true }, body, action),
     })));
     expect(container.getElementsByTagName("dialog").length).toBe(1);
     expect(controls.option.mock.lastCall?.[0].checked).toBe(false);

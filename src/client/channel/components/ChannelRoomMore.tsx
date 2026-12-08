@@ -8,6 +8,7 @@ import { Glyph } from "../../ui/icons";
 import { navigateMenu } from "../../ui/menu-navigation";
 import type { ChannelController } from "../types";
 import { ChannelHostMediaCleanup } from "./ChannelHostMediaCleanup";
+import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
 import { RoomMenuAction } from "./RoomMenuAction";
 
@@ -24,6 +25,7 @@ export function ChannelRoomMore({ channel, appPort, onPersonalSettings }: {
   const attach = useAnchoredPopover(trigger, panel, { returnFocus });
   const restoreFocus = () => returnFocus()?.focus();
   const dismiss = () => { panel.current?.hidePopover(); restoreFocus(); };
+  const closeReport = () => { setReportOpen(false); restoreFocus(); };
   return <>
     <span ref={trigger} className="lr-header-more" onKeyDown={event => {
       if (event.key === "ArrowDown") { event.preventDefault(); returnFocus()?.click(); }
@@ -62,10 +64,14 @@ export function ChannelRoomMore({ channel, appPort, onPersonalSettings }: {
       </div>
       <small className="c3-room-menu-version">Piik Web <WebVersion /></small>
     </div>
-    <DiagnosticsButton appPort={appPort} renderDialog={contents => reportOpen && <ChannelSettingsDialog title={t("debug.exportAction")} compact onClose={() => {
-      setReportOpen(false); restoreFocus();
-    }}>
-      {contents}
+    <DiagnosticsButton appPort={appPort} size="compact" renderDialog={({ body, action }) => reportOpen && <ChannelSettingsDialog title={t("debug.exportAction")} compact onClose={closeReport}>
+      <div className="c3-settings-panels c3-report-dialog">
+        {body}
+        <div className="c3-form-actions">
+          <ChannelAction icon="x" quiet label={t("common.close")} onClick={closeReport} />
+          {action}
+        </div>
+      </div>
     </ChannelSettingsDialog>} />
   </>;
 }
