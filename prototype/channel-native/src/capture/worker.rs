@@ -1,5 +1,8 @@
 //! One same-build child owns one encoding worker. No WGC or output map.
-use super::{gpu, output, CaptureClock, EncodingExecution, FrameTiming, Settings, VideoCodec};
+use super::{
+    gpu, output, CaptureClock, EncoderImplementation, EncodingExecution, FrameTiming, Settings,
+    VideoCodec,
+};
 use anyhow::{anyhow, bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -41,6 +44,8 @@ pub(super) enum Reply {
         keyframe: bool,
         non_reference: bool,
         length: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        implementation: Option<EncoderImplementation>,
     },
     EncodingEnded {
         error: Option<String>,
@@ -183,7 +188,7 @@ async fn serve(
                     stdout.flush().await?;
                 },
                 frame = encoding.recv(), if read => match frame {
-                    Some(Ok(frame)) => {
+                    Some(Ok((frame, implementation))) => {
                         write_json(
                             stdout,
                             &Reply::Au {
@@ -191,6 +196,7 @@ async fn serve(
                                 keyframe: frame.keyframe,
                                 non_reference: frame.vp8.is_some_and(|metadata| metadata.non_reference),
                                 length: frame.bytes.len(),
+                                implementation,
                             },
                         ).await?;
                         stdout.write_all(&frame.bytes).await?;
@@ -225,6 +231,59 @@ fn joined_result(result: Result<()>, joined: Result<()>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn implementation_crosses_worker_ipc_only_when_independent_output_changes_it() -> Result<()> {
+        let (requests, frames) = mpsc::channel(1);
+        let clock = CaptureClock::new()?;
+        let at = clock.now()?;
+        let provider = |name: &str| EncoderImplementation {
+            provider: Some(name.into()),
+            execution: super::super::ActualEncoderExecution::Software,
+        };
+        let (first, next) = (provider("First MFT"), provider("Replacement MFT"));
+        let implementations = [first.clone(), first.clone(), next.clone(), next.clone()];
+        let (encoding, ended) = output::Encoding::spawn(requests, move |worker| {
+            for (index, implementation) in implementations.iter().enumerate() {
+                if !worker.output(
+                    crate::EncodedFrame {
+                        bytes: vec![index as u8],
+                        presentation_time: clock.instant(at + index as i64),
+                        keyframe: index != 2,
+                        vp8: None,
+                    },
+                    implementation,
+                ) {
+                    break;
+                }
+            }
+            let mut state = worker.state.lock().unwrap();
+            while !state.stop {
+                state = worker.changed.wait(state).unwrap();
+            }
+            Ok(())
+        })?;
+        let (commands, mut receiver) = mpsc::channel(1);
+        let (mut wire, mut writer) = tokio::io::duplex(4096);
+        let run = serve(&mut receiver, &mut writer, frames, encoding, ended, clock);
+        let read = async {
+            for (index, expected) in [Some(first), None, None, Some(next)].into_iter().enumerate() {
+                commands.send(Command::Read).await?;
+                let Reply::Au { implementation, length, .. } = read_json(&mut wire).await? else {
+                    bail!("expected access unit");
+                };
+                assert_eq!(implementation, expected);
+                assert_eq!(length, 1);
+                assert_eq!(wire.read_u8().await?, index as u8);
+            }
+            commands.send(Command::Stop).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            tokio::try_join!(run, read)
+        }).await??;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn limitation_record_crosses_worker_ipc_without_access_unit() -> Result<()> {

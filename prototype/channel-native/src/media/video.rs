@@ -230,6 +230,18 @@ impl Supply {
 
 #[derive(Clone)]
 pub(crate) struct Video(Arc<Encoding>);
+
+pub(crate) struct WeakVideo(Weak<Encoding>);
+impl WeakVideo {
+    pub fn upgrade(&self) -> Option<Video> {
+        self.0.upgrade().map(Video)
+    }
+
+    pub fn points_to(&self, video: &Video) -> bool {
+        self.0.as_ptr() == Arc::as_ptr(&video.0)
+    }
+}
+
 struct Encoding {
     time: SourceTime,
     codec: OnceLock<RtpCodec>,
@@ -239,6 +251,8 @@ struct Encoding {
     rate: Mutex<Rate<5>>,
     #[cfg(feature = "capture")]
     limitation: Mutex<Option<Box<dyn Fn() -> Option<crate::capture::LimitationReading> + Send + Sync>>>,
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    implementation: Mutex<Option<Box<dyn Fn() -> Option<crate::capture::EncoderImplementation> + Send + Sync>>>,
 }
 
 impl Video {
@@ -252,6 +266,8 @@ impl Video {
             rate: Mutex::new(Rate::default()),
             #[cfg(feature = "capture")]
             limitation: Mutex::new(None),
+            #[cfg(all(feature = "capture", target_os = "windows"))]
+            implementation: Mutex::new(None),
         }))
     }
     #[cfg(feature = "capture")]
@@ -262,6 +278,29 @@ impl Video {
     #[cfg(feature = "capture")]
     fn limitation(&self) -> Option<crate::capture::LimitationReading> {
         self.0.limitation.lock().ok()?.as_ref()?()
+    }
+
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    pub fn attach_implementation_reader(
+        &self,
+        reader: impl Fn() -> Option<crate::capture::EncoderImplementation> + Send + Sync + 'static,
+    ) {
+        *self.0.implementation.lock().unwrap() = Some(Box::new(reader));
+    }
+
+    pub fn implementation(&self) -> Option<crate::capture::EncoderImplementation> {
+        #[cfg(all(feature = "capture", target_os = "windows"))]
+        {
+            self.0.implementation.lock().ok()?.as_ref()?()
+        }
+        #[cfg(not(all(feature = "capture", target_os = "windows")))]
+        {
+            None
+        }
+    }
+
+    pub fn downgrade(&self) -> WeakVideo {
+        WeakVideo(Arc::downgrade(&self.0))
     }
 
     pub fn codec(&self) -> Option<&RtpCodec> {

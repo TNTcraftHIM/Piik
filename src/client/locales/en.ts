@@ -1515,6 +1515,8 @@ export const en: Record<CopyKey, string> = {
   "stats.jitter": "Jitter",
   "stats.dropped": "Dropped frames",
   "stats.encoder": "Encoder",
+  "stats.encoder.hardware": "Hardware",
+  "stats.encoder.software": "Software",
   "stats.audio": "Audio bitrate",
   "stats.unknown": "Unknown",
   "stats.outgoing": "Uplink estimate",

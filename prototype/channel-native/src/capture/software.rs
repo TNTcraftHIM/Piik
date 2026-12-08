@@ -8,7 +8,8 @@ use super::{
     frames::RawFrame,
     mf_software,
     output::{fitted, Presentation, Shared},
-    qp, vp8, CaptureClock, FrameTiming, Settings, VideoCodec,
+    qp, vp8, ActualEncoderExecution, CaptureClock, EncoderImplementation, FrameTiming, Settings,
+    VideoCodec,
 };
 use anyhow::Result;
 use std::{slice, sync::Arc, time::Instant};
@@ -41,6 +42,16 @@ impl Encoder {
             Self::Av1(encoder) => encoder.set_bitrate(bitrate),
             Self::Vp8(encoder) => encoder.set_bitrate(bitrate),
             Self::H264(encoder, _) => encoder.set_bitrate(bitrate),
+        }
+    }
+    fn implementation(&self) -> EncoderImplementation {
+        EncoderImplementation {
+            provider: match self {
+                Self::Av1(_) => Some("libaom".into()),
+                Self::Vp8(_) => Some("libvpx".into()),
+                Self::H264(encoder, _) => encoder.name(),
+            },
+            execution: ActualEncoderExecution::Software,
         }
     }
     fn encode(
@@ -102,6 +113,7 @@ pub(super) fn run(
     let context = unsafe { device.GetImmediateContext()? };
     let (mut current, initial_limit) = codec.encoding_settings(fitted_initial, requested_max);
     let mut encoder = Encoder::new(codec, current)?;
+    let mut implementation = encoder.implementation();
     let mut converter = Converter::new(&device, current)?;
     let mut staging = None;
     let mut last_capture = None;
@@ -196,6 +208,7 @@ pub(super) fn run(
         if (next.width, next.height, next.fps) != (current.width, current.height, current.fps) {
             current = next;
             encoder = Encoder::new(codec, current)?;
+            implementation = encoder.implementation();
             converter = Converter::new(&device, current)?;
             staging = None;
             force = true;
@@ -251,12 +264,15 @@ pub(super) fn run(
         if let Some(unit) = unit {
             policy.report_encoded(unit.qp, started.elapsed().as_micros() as u64);
             dropper.fill(unit.bytes.len(), !unit.keyframe);
-            if !shared.output(crate::EncodedFrame {
-                bytes: unit.bytes,
-                presentation_time: clock.instant(qpc),
-                keyframe: unit.keyframe,
-                vp8: unit.vp8,
-            }) {
+            if !shared.output(
+                crate::EncodedFrame {
+                    bytes: unit.bytes,
+                    presentation_time: clock.instant(qpc),
+                    keyframe: unit.keyframe,
+                    vp8: unit.vp8,
+                },
+                &implementation,
+            ) {
                 break;
             }
         } else {
@@ -486,12 +502,16 @@ mod tests {
                     index == 2,
                 )?;
                 assert_eq!(pending.recv().await, Some(Some(qpc)));
-                let mut frame = encoding
+                let (mut frame, implementation) = encoding
                     .recv()
                     .now_or_never()
                     .flatten()
                     .transpose()?
                     .expect("worker output");
+                assert_eq!(implementation, (index == 0).then(|| EncoderImplementation {
+                    provider: Some("libaom".into()),
+                    execution: ActualEncoderExecution::Software,
+                }));
                 assert_eq!(clock.presentation_qpc(frame.presentation_time), qpc);
                 encoded.extend_from_slice(&frame.bytes);
                 if index != 1 {
@@ -560,7 +580,8 @@ mod tests {
                     )?;
                     // The synchronous worker publishes output before requesting more input.
                     assert_eq!(pending.recv().await, Some(Some(qpc)));
-                    let output = encoding.recv().now_or_never().flatten().transpose()?;
+                    let output = encoding.recv().now_or_never().flatten().transpose()?
+                        .map(|(frame, _)| frame);
                     match index {
                         60 => assert!(output.expect("FPS change restarts the encoder").keyframe),
                         61 => assert_eq!(

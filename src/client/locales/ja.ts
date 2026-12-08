@@ -1498,6 +1498,8 @@ export const ja = {
   "stats.jitter": "ジッター",
   "stats.dropped": "欠落フレーム",
   "stats.encoder": "エンコーダー",
+  "stats.encoder.hardware": "ハードウェア",
+  "stats.encoder.software": "ソフトウェア",
   "stats.audio": "音声ビットレート",
   "stats.unknown": "不明",
   "stats.outgoing": "上り帯域の推定値",
