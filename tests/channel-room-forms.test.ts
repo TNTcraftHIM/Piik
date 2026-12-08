@@ -328,8 +328,9 @@ test.each(["person", "site"])("the room creation draft and unsubmitted archives 
 test("site settings saves both tabs from the backup tab and closes", async () => {
   const { root, container, dispatch } = mountReactDOM();
   const updateDomain = vi.fn(), setRoomCreationPolicy = vi.fn();
-  let finishImage!: (image: string) => void;
-  vi.spyOn(identityImages, "prepareIdentityImage").mockReturnValue(new Promise(resolve => { finishImage = resolve; }));
+  let finishImage!: (image: HTMLImageElement) => void;
+  vi.spyOn(identityImages, "openIdentityImage").mockReturnValue(new Promise(resolve => { finishImage = resolve; }));
+  vi.spyOn(identityImages, "encodeIdentityImage").mockReturnValue("data:image/png;base64,aWNvbg==");
   const channel = { connection: "connected", pending: new Set(), updateDomain, setRoomCreationPolicy,
     state: { channel: { name: "Garden", icon: "couch", can: ["manage_site"], roomCreationPolicy: "ordinary" } } } as unknown as ChannelController;
   const buttons = () => Array.from(container.getElementsByTagName("button"));
@@ -339,13 +340,16 @@ test("site settings saves both tabs from the backup tab and closes", async () =>
     await act(() => dispatch("click", buttons()[0]));
     const imageInput = Array.from(container.getElementsByTagName("input")).find(node => node.getAttribute("accept") === "image/*")!;
     await act(() => dispatch("change", Object.assign(imageInput, { type: "file", files: [new File(["image"], "site.png", { type: "image/png" })] })));
+    await act(() => finishImage({ src: "blob:site", naturalWidth: 128, naturalHeight: 128 } as HTMLImageElement));
+    expect(updateDomain).not.toHaveBeenCalled();
+    await act(() => dispatch("click", buttons().find(node => node.textContent === say("channel.identity.cropApply"))!));
+    expect(updateDomain).not.toHaveBeenCalled();
     const name = Array.from(container.getElementsByTagName("input")).find(node => node.hasAttribute("required"))!;
     await act(() => dispatch("change", Object.assign(name, { type: "text", value: "Terrace" })));
     await act(() => dispatch("click", tab(say("channel.siteSettings.rooms"))));
     Object.assign(document, { querySelectorAll: () => [] });
     const policy = Array.from(container.getElementsByTagName("input")).find(node => node.parentNode?.textContent === say("channel.siteSettings.creation.invite_only"))!;
     await act(() => dispatch("click", Object.assign(policy, { type: "radio", checked: true })));
-    await act(() => finishImage("data:image/png;base64,aWNvbg=="));
     await act(() => dispatch("click", tab(say("channel.siteSettings.backup"))));
     const save = buttons().find(node => node.textContent === say("channel.siteSettings.save"));
     expect(save).toBeDefined();

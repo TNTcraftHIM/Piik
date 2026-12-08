@@ -8,7 +8,7 @@ import type { ConversationReply, ConversationPacket } from "../../../src/client/
 import { identityIconSchema } from "../../../src/client/channel/protocol";
 import { IDENTITY_IMAGE_URL_BYTES } from "../../../src/shared/core-limits";
 import { imageBytes, prepareInlineImage } from "../../../src/client/channel/image-preview";
-import { prepareIdentityImage } from "../../../src/client/channel/identity-image";
+import { encodeIdentityImage, openIdentityImage } from "../../../src/client/channel/identity-image";
 import type { BackupHistoryRow, PeerDelivery } from "../src/hosting-contract";
 import { QUALITY_PROFILES, screenVideoSettings } from "../../../src/client/media/quality";
 
@@ -459,15 +459,18 @@ window.runBrowserRoomCheck = async () => {
     }
     context.putImageData(pixels, 0, 0);
     const originalImage = await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!), "image/png"));
-    const icon = await prepareIdentityImage(originalImage);
+    const sourceRequest = new AbortController();
+    const imageSource = await openIdentityImage(originalImage, sourceRequest.signal);
+    const crop = { x: 0, y: 0, side: 128 };
+    const icon = encodeIdentityImage(imageSource, crop);
     check(icon.length <= IDENTITY_IMAGE_URL_BYTES && identityIconSchema.safeParse(icon).success, "noisy image becomes bounded raster metadata");
     const decoded = new Image(); decoded.src = icon; await decoded.decode();
     check(decoded.naturalWidth <= 128 && decoded.naturalWidth === decoded.naturalHeight, "identity is a decodable square thumbnail");
     const originalEncode = HTMLCanvasElement.prototype.toDataURL;
     let png: string;
     HTMLCanvasElement.prototype.toDataURL = function () { return originalEncode.call(this, "image/png"); };
-    try { png = await prepareIdentityImage(originalImage); }
-    finally { HTMLCanvasElement.prototype.toDataURL = originalEncode; }
+    try { png = encodeIdentityImage(imageSource, crop); }
+    finally { HTMLCanvasElement.prototype.toDataURL = originalEncode; sourceRequest.abort(); }
     check(png.startsWith("data:image/png;") && png.length <= IDENTITY_IMAGE_URL_BYTES, "native PNG fallback also fits the identity budget");
     const imageChange = { type: "update_room", roomId: host.roomId, name: "Browser-owned room", icon: "future-room_7", picture: icon, access: "public", hidden: false };
     const imageSaved = await dispatch(imageChange);
@@ -517,7 +520,7 @@ window.runBrowserRoomCheck = async () => {
     await host.close(); host = await BrowserRoomHost.open(database, policy); await bindHost();
     check((await host.summary()).name === committedName, "reopening preserves the policy committed before completion failed");
     await dispatch({ ...imageChange, picture: null });
-    try { await prepareIdentityImage(new Blob(["not an image"])); throw new Error("invalid image accepted"); }
+    try { await openIdentityImage(new Blob(["not an image"]), new AbortController().signal); throw new Error("invalid image accepted"); }
     catch (error) { check(String(error) !== "Error: invalid image accepted", "native decoder rejects unsupported image contents"); }
     const initial = await dispatch({ type: "browse", active: true, roomId: host.roomId });
     check(initial.reply?.result.type === "done", "browse confirms activity without reading history");

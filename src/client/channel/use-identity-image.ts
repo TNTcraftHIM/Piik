@@ -1,36 +1,37 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
-import { prepareIdentityImage } from "./identity-image";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { openIdentityImage } from "./identity-image";
 
-/** A superseded file selection leaves the editor busy with its replacement. */
-export function useIdentityImage() {
-  const request = useRef<{ controller: AbortController; complete(): void } | null>(null);
-  const cancel = useCallback(() => {
-    const current = request.current;
-    current?.controller.abort();
-    current?.complete();
-  }, []);
-  useLayoutEffect(() => cancel, [cancel]);
+type ImageEdit = { status: "loading" | "failed" } | { status: "ready"; image: HTMLImageElement };
 
-  async function prepare(file: File, onImage: (image: string) => void, onError: () => void, onComplete?: () => void) {
-    request.current?.controller.abort();
-    const controller = new AbortController();
-    const current = {
-      controller,
-      complete() {
-        if (request.current !== current) return;
-        request.current = null;
-        onComplete?.();
-      },
-    };
-    request.current = current;
+/** One selection owns the decoded source until it is applied, replaced or dismissed. */
+export function useIdentityImage(onBusyChange: (busy: boolean) => void) {
+  const request = useRef<AbortController | null>(null);
+  const [edit, setEdit] = useState<ImageEdit | null>(null);
+  const retire = useCallback(() => {
+    if (!request.current) return;
+    request.current.abort();
+    request.current = null;
+    onBusyChange(false);
+  }, [onBusyChange]);
+  useLayoutEffect(() => retire, [retire]);
+
+  function cancel() {
+    retire();
+    setEdit(null);
+  }
+
+  async function open(file: File) {
+    request.current?.abort();
+    const controller = request.current = new AbortController();
+    onBusyChange(true);
+    setEdit({ status: "loading" });
     try {
-      const image = await prepareIdentityImage(file, controller.signal);
-      if (!controller.signal.aborted) onImage(image);
+      const image = await openIdentityImage(file, controller.signal);
+      if (!controller.signal.aborted) setEdit({ status: "ready", image });
     } catch {
-      if (!controller.signal.aborted) onError();
-    } finally {
-      current.complete();
+      if (!controller.signal.aborted) setEdit({ status: "failed" });
     }
   }
-  return { prepare, cancel };
+
+  return { edit, open, cancel };
 }

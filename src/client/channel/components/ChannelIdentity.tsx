@@ -6,6 +6,8 @@ import { useCopy, type CopyKey } from "../../ui/copy";
 import { isIdentityImage } from "../identity-image";
 import { useIdentityImage } from "../use-identity-image";
 import { ChannelAction } from "./ChannelAction";
+import { ChannelIdentityCrop } from "./ChannelIdentityCrop";
+import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
 import "./channel-identity.css";
 
 export const CHANNEL_ICON_PRESETS: { icon: GlyphName; name: CopyKey }[] = [
@@ -49,34 +51,45 @@ export function ChannelIdentityImageInput({ value, onChange, disabled = false, b
 }) {
   const { t } = useCopy();
   const chooser = useRef<HTMLInputElement>(null);
-  const { prepare, cancel } = useIdentityImage();
-  const [failed, setFailed] = useState(false);
+  const { edit, open, cancel } = useIdentityImage(onBusyChange);
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const select = (icon: string | null) => {
-    cancel(); setFailed(false); onChange(icon);
+    cancel(); onChange(icon);
   };
   const image = value && isIdentityImage(value) ? value : null;
+  const fileInput = <input ref={chooser} hidden type="file" accept="image/*" disabled={disabled} onChange={event => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (file && !disabled) void open(file);
+  }} />;
+  const cropActions = <>
+    <ChannelAction icon="arrowUp" quiet disabled={disabled} label={t("channel.identity.changeImage")}
+      onClick={() => chooser.current?.click()} />
+    <ChannelAction icon="x" quiet label={t("common.cancel")} onClick={cancel} />
+  </>;
   return <>
     {presets && <ChannelIconChoices value={value ?? "couch"} onChange={select} disabled={disabled} />}
     <div className="c3-identity-upload">
       {image && image !== failedImage ? <img className="c3-identity-image-preview" src={image} alt=""
         onError={() => setFailedImage(image)} /> : fallbackPreview}
       <div className="c3-identity-upload-actions">
-        <ChannelAction icon="arrowUp" quiet busy={busy} disabled={disabled}
-          label={busy ? t("channel.identity.openingImage")
-            : image ? t("channel.identity.changeImage") : t("channel.identity.chooseImage")}
+        <ChannelAction icon="arrowUp" quiet busy={busy && !edit} disabled={disabled} hasPopup="dialog"
+          label={t(image ? "channel.identity.changeImage" : "channel.identity.chooseImage")}
           onClick={() => chooser.current?.click()} />
-        <input ref={chooser} hidden type="file" accept="image/*" disabled={disabled} onChange={event => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          if (!file || disabled) return;
-          setFailed(false); onBusyChange(true);
-          void prepare(file, onChange, () => setFailed(true), () => onBusyChange(false));
-        }} />
+        {!edit && fileInput}
         {image && <ChannelAction icon="x" quiet disabled={disabled} label={t("channel.identity.remove")} onClick={() => select(presets ? "couch" : null)} />}
       </div>
     </div>
-    {(failed || (value && value === failedImage)) && <p className="c3-identity-error" role="alert">{t("channel.identity.imageOpenFailed")}</p>}
+    {image && image === failedImage && <p className="c3-identity-error" role="alert">{t("channel.identity.imageOpenFailed")}</p>}
+    {edit && <ChannelSettingsDialog compact title={t("channel.identity.cropTitle")} onClose={cancel}>
+      <div className="c3-settings-panels c3-identity-crop">
+        {fileInput}
+        <ChannelIdentityCrop image={edit.status === "ready" ? edit.image : undefined} disabled={disabled}
+          message={edit.status === "loading" ? <p role="status">{t("channel.identity.openingImage")}</p>
+            : <p className="c3-identity-error" role="alert">{t("channel.identity.imageOpenFailed")}</p>}
+          actions={cropActions} onApply={select} />
+      </div>
+    </ChannelSettingsDialog>}
   </>;
 }
 

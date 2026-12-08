@@ -2,7 +2,7 @@ import { useState } from "react";
 import { PawnSvg, type PawnState } from "../components/living/Pawn";
 import { participantColor } from "../components/living/participant-color";
 import { SwitchItem } from "../components/living/primitives";
-import { useIdentityImage } from "../channel/use-identity-image";
+import { ChannelIdentityImageInput } from "../channel/components/ChannelIdentity";
 import { useCopy } from "../ui/copy";
 import "./pawn-appearance-preview.css";
 
@@ -31,24 +31,15 @@ export function PawnAppearancePreview({ guides, onGuides }: {
   const [collaboration, setCollaboration] = useState(true);
   const [host, setHost] = useState(false);
   const [avatar, setAvatar] = useState<string | undefined>("/favicon.svg");
-  const [imageError, setImageError] = useState(false);
-  const { prepare, cancel } = useIdentityImage();
+  const [imageBusy, setImageBusy] = useState(false);
   return <div id="pawn-appearance-preview" className="cp-pawn-preview" data-guides={guides || undefined}>
     <div className="cp-tools">
       <h3>{en ? "Custom avatar and default Pawn" : "自定义头像与默认小人"}</h3>
-      <SwitchItem checked={!!avatar} onChange={value => { cancel(); setImageError(false); setAvatar(value ? "/favicon.svg" : undefined); }}
+      <SwitchItem checked={!!avatar} onChange={value => setAvatar(value ? "/favicon.svg" : undefined)}
         label={en ? "Custom avatar" : "自定义头像"} />
-      <label className="cp-pawn-avatar-file">{en ? "Try a local picture" : "试试本地图片"}
-        <input type="file" accept="image/*" onChange={event => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          if (!file) return;
-          setImageError(false);
-          void prepare(file, setAvatar, () => setImageError(true));
-        }} />
-      </label>
+      <ChannelIdentityImageInput value={avatar ?? null} busy={imageBusy} onBusyChange={setImageBusy}
+        onChange={picture => setAvatar(picture ?? undefined)} />
     </div>
-    {imageError && <p className="cp-input-error" role="alert">{en ? "Couldn't open this image. Try another." : "这张图片无法打开，请换一张。"}</p>}
     <p>{en ? "Headphones follow the avatar’s frame. Pictures selected here stay in this preview."
       : "耳机沿头像外框佩戴。所选图片仅用于当前预览。"}</p>
     <div className="cp-pawn-avatar-surfaces">
