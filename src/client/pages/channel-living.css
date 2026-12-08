@@ -503,8 +503,7 @@
   gap: 4px;
   & > .c3-voice-room-info { min-width: 0; }
   & > .c3-voice-room-actions { flex: none; }
-  & > .c3-voice-room-disclosure { order: 1; }
-  & .c3-voice-room-actions .lr-cap, & .c3-voice-room-disclosure > span svg { display: none; }
+  & .c3-voice-room-disclosure > span svg { display: none; }
   &[data-current] > .c3-voice-room-info,
   & > .c3-voice-room-status:has(> [data-status="joined"]) { display: none; }
 }

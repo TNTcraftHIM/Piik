@@ -68,7 +68,7 @@ export function ChannelVoiceRooms({ channel, state, joined, pending = [], browsi
     count={listed.length} layoutAnchor={density === "rail" ? layout : undefined}>{rows}</ChannelVoiceRoomDisclosure>;
   return <div ref={layout} data-density={density} className="c3-voice-room-layout" data-tooltip-controls role="region" aria-label={label}>
     {density === "rows" && <div className="c3-voice-rooms-head"><h3 className="c3-voice-rooms-heading">{label}</h3><span ref={toolsHome} className="c3-voice-tools-home" /></div>}
-    {/* In a bar the other rooms stand between the room's name and its controls; in the rail they end the column. */}
+    {/* The other rooms follow the room's controls: in a bar they end its row, in the rail its column. */}
     {direct && row(direct, true, true, undefined, density === "bar" ? others : undefined)}
     {density === "rows" ? rows(true) : density === "rail" && others}
   </div>;
@@ -113,7 +113,6 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
       {(direct || status !== "joined") && <small role="status" data-status={status}>{statusLabel}</small>}
       {preparationLabel && <small>{preparationLabel}</small>}
     </div>}
-    {others}
     <div className="c3-voice-room-actions">
       {(activity || toolsHome) && <div className="c3-voice-audio-controls lr-embedded-actions">
         {activity && <VoiceRoomAudioControls run={run} channel={channel} activity={activity} visible={visible} labelled={labelled} shortcuts={shortcuts} />}
@@ -122,6 +121,7 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
       <Btn icon="door" cap={labelled ? "voice.leave.short" : undefined} title="voice.leave" hint="hint-voice-leave" size="compact" quiet
         onClick={() => { void channel.leaveVoice(roomId).catch(() => {}); }} />
     </div>
+    {others}
     <ChannelSettingsError error={error} />
   </div>;
 }
