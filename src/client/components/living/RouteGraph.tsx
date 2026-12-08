@@ -37,10 +37,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
     owner.set(node.id, members[0].id);
   }
   const people = [...groups.values()];
-  const representatives = people.map(([first, ...others]) => ({
-    ...first, host: first.host || others.some(node => node.host),
-    you: first.you || others.some(node => node.you),
-  }));
+  const representatives = people.map(([first, ...others]) => ({ ...first, you: first.you || others.some(node => node.you) }));
   const drawable = edges.filter(edge => edge.from !== edge.to && owner.has(edge.from) && owner.has(edge.to));
   const visible = mergeRouteEdges(drawable, undirected, id => owner.get(id));
   const { width, height, cards, lines } = routeGraphDrawing(representatives,
@@ -65,7 +62,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
           <div className="c3-route-person" data-you={person.you || undefined}
             data-service={person.kind === "sfu" || undefined}>
             {person.kind === "person" && <PawnSvg centered color={participantColor(person.identity ?? person.id)} identity={person.identity}
-              host={person.host} avatar={person.avatar} />}
+              host={person.owner} avatar={person.avatar} />}
             {person.kind === "sfu" && <Glyph name="server" size={20} />}
             {person.kind === "endpoint" && <Glyph name="link" size={17} />}
             <span title={person.label}>{person.label}</span>
@@ -76,9 +73,10 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
     <details><DisclosureSummary>{t("host.details")}</DisclosureSummary><ul>
       {people.map(members => {
         const [person] = members;
-        const describe = (node: RouteGraphNode) => <>
-          {node.endpointLabel ?? node.label}
-          {node.host ? ` · ${t("common.host")}` : ""}{node.you ? ` · ${t("channel.user.you")}` : ""}
+        // Ownership is the person's: read once, beside the name, however many connections follow.
+        const role = person.owner ? ` · ${t("channel.user.roomOwner")}` : "";
+        const describe = (node: RouteGraphNode, named: boolean) => <>
+          {node.endpointLabel ?? node.label}{named ? role : ""}{node.you ? ` · ${t("channel.user.you")}` : ""}
           {drawable.filter(edge => edge.to === node.id || (undirected && edge.from === node.id)).map((edge, index) => <span key={index}>
             {index ? ", " : " "}{undirected ? "↔" : "←"} {fullLabel(byId.get(edge.to === node.id ? edge.from : edge.to)!)}
             {undirected ? (edge.ready ? ` · ${t("state.peer.connected")}` : "")
@@ -87,8 +85,8 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
           </span>)}
         </>;
         return <li key={person.id}>{members.length > 1 || person.endpointLabel
-          ? <>{person.label}<ul>{members.map(node => <li key={node.id}>{describe(node)}</li>)}</ul></>
-          : describe(person)}</li>;
+          ? <>{person.label}{role}<ul>{members.map(node => <li key={node.id}>{describe(node, false)}</li>)}</ul></>
+          : describe(person, true)}</li>;
       })}
     </ul></details>
   </div>;

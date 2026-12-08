@@ -980,7 +980,6 @@ export const en: Record<CopyKey, string> = {
   "host.advanced.hide": "Hide sharing settings",
   "host.sourcePicker.audioOn": "Share sound",
   "host.sourcePicker.audioOff": "Stop sharing sound",
-  "common.host": "Host",
 
   "client.launch.title": "Open Piik",
   "client.launch.local": "Local network",
