@@ -129,6 +129,11 @@ export function say(key: CopyKey, vars?: Record<string, string>): string {
 export function joinSentences(lang: Lang, parts: string[]): string {
   return parts.join(lang === "zh" || lang === "zh-Hant" ? "；" : "; ");
 }
+// Whole sentences follow one another with a space, except in Chinese and Japanese, where a full stop's square cell
+// already parts them (W3C clreq 1.2: Hanzi and punctuation "are seamlessly arranged with one another").
+export function joinCompleteSentences(lang: Lang, parts: readonly (string | false | null | undefined)[]): string {
+  return parts.filter(Boolean).join(lang === "zh" || lang === "zh-Hant" || lang === "ja" ? "" : " ");
+}
 export function joinItems(lang: Lang, parts: string[]): string {
   return parts.join(lang === "zh" || lang === "zh-Hant" || lang === "ja" ? "、" : ", ");
 }

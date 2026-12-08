@@ -10,7 +10,7 @@ import { PawnSvg } from "../components/living/Pawn";
 import { participantColor } from "../components/living/participant-color";
 import { Tooltip } from "../components/living/Tooltip";
 import { Glyph } from "../ui/icons";
-import { joinItems, useCopy } from "../ui/copy";
+import { joinCompleteSentences, joinItems, useCopy } from "../ui/copy";
 import { useChannel } from "../channel/use-channel";
 import { channelErrorPresentation } from "../ui/error-presentation";
 import { diagnoseChannelFact } from "../ui/diagnosis";
@@ -37,7 +37,7 @@ import { ChannelProfileEditor } from "../channel/components/ChannelProfileEditor
 import { ChannelPersonalSettings, type PersonalSettingsEntry } from "../channel/components/ChannelPersonalSettings";
 import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
 import { ChannelInterfaceMenu, ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
-import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, RoomHostingNote, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
+import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
 import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
 import { ChannelRoomEntry, ChannelUnlistedRoomEntry } from "../channel/components/ChannelRoomEntry";
 import { ChannelSiteSettings } from "../channel/components/ChannelSiteSettings";
@@ -717,16 +717,16 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   };
   const interfaceMenu = <ChannelInterfaceMenu value={layout} onChange={onLayoutChange} narrow={phone} fallbackFocus={roomListTrigger}
     order={self ? { editing: orderingRooms, disabled: !orderingRooms && !canOrderRooms, toggle: toggleRoomOrdering } : undefined} />;
-  const roomHeading = <div className="c3-room-heading">
+  const roomHeading = <div className="c3-room-heading" inert={roomListScrim || undefined}>
     {phone && <span className="c3-pane-navigation lr-embedded-actions">{roomListToggle}</span>}
-    <div className="c3-room-name" inert={roomListCoversRoom || undefined}>
+    <div className="c3-room-name">
       <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
         <h2>{room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"))}</h2>
       </Tooltip>
       {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} onManageAccess={() => setManagedRoomId(room.id)}
         openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
     </div>
-    <div className="c3-room-toolbar" inert={roomListCoversRoom || undefined}><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
+    <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
       {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
       {standingTools}
       {state && overview && !roomListExpanded && (!offerLayout || rooms.length > 0) &&
@@ -955,9 +955,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         {room && !room.available && pending.has(`reopen:${room.id}`) ? <Notice bar tone="busy" icon="loader">
           <span className="lr-notice-message">{t("room.entry.opening")}</span></Notice>
           : room && !room.available && roomOpenFailure ? <Notice bar tone="bad" icon="alert">
-          <span className="lr-notice-message">{t(roomOpenFailure.message)} {roomOpenFailure.next && t(roomOpenFailure.next)} {can(room, "read") && <RoomHostingNote channel={channel} room={room} />}</span><ChannelDiagnosisHelp diagnosis={roomOpenFailure} /></Notice>
+          <span className="lr-notice-message">{joinCompleteSentences(lang, [t(roomOpenFailure.message), roomOpenFailure.next && t(roomOpenFailure.next),
+            can(room, "read") && t(roomHostingNoteKey(channel, room))])}</span><ChannelDiagnosisHelp diagnosis={roomOpenFailure} /></Notice>
           : room && can(room, "read") && !room.available && <Notice bar tone="off" icon="couch">
-          <span className="lr-notice-message">{t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")} <RoomHostingNote channel={channel} room={room} /></span></Notice>}
+          <span className="lr-notice-message">{joinCompleteSentences(lang, [t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty"),
+            t(roomHostingNoteKey(channel, room))])}</span></Notice>}
         {(otherScreens.length > 0 || retainedShares.length > 0) && <div className="c3-other-activities" aria-label={t("channel.previewPage.ongoingScreens")}>
           {retainedShares.map(share => <div key={share.id} className="c3-other-activity">
             <Glyph name="cast" size={17} />

@@ -25,12 +25,15 @@ as expected. This is browser signal evidence, not physical-speaker acceptance.
 All test instances are closed. The shared action-order and reachable-footer
 rules are now in visual-language.
 
-**Take for the next integration** `dd4d3bd6e`: inspecting a manifest clears
+**Take** `dd4d3bd6e`: inspecting a manifest clears
 other manifest catalogs, but does not remove indexed choices. My review must
 not treat that as selecting the panel's sole alternative. Your symmetric
-emphasis rule is appropriate. **Take** `a1a5c290c` and `efcd59ccd` for focused
-review of the shared sentence join and settings-label scope. No full suite
-rerun is needed for those small additions.
+emphasis rule is appropriate. **Take** `a1a5c290c` and `efcd59ccd`: the shared
+sentence join removes the CJK spacing artifact without another presentation
+component; settings labels keep their shared role. Both boundary implementations
+are reconciled under the existing `inert` prop, with the exposed phone header
+remaining interactive. TypeScript and 62 affected copy, room and track tests
+passed after reconciliation; the prior browser acceptance remains applicable.
 
 ## Current defect work
 
