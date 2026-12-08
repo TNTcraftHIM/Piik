@@ -4,10 +4,11 @@ import { useLayer } from "../../ui/layer-history";
 import { isDismissKey } from "../../ui/shortcut-key";
 import "./channel-inline-confirm.css";
 
+// Confirms an action that deletes or removes; the commit repeats the trigger after Cancel.
 export function ChannelInlineConfirm({ label, accessibleLabel = label, question, describedBy, size = "compact",
-  danger = true, disabled, busy, onConfirm }: {
+  disabled, busy, onConfirm }: {
   label: string; accessibleLabel?: string; question: string; describedBy?: string; size?: "compact" | "dense";
-  danger?: boolean; disabled?: boolean; busy?: boolean; onConfirm(): void;
+  disabled?: boolean; busy?: boolean; onConfirm(): void;
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -37,15 +38,15 @@ export function ChannelInlineConfirm({ label, accessibleLabel = label, question,
     {open ? <div className="c3-inline-confirm-panel" role="group" aria-labelledby={panelId} aria-describedby={describedBy}>
       <p id={panelId}>{question}</p>
       <div className="c3-form-actions">
-        <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" onClick={cancel} />
-        <Btn icon="x" size={size} quiet tone="danger" title={{ text: accessibleLabel }} cap={{ text: label }}
+        <Btn icon="x" size={size} quiet title="common.cancel" cap="common.cancel" onClick={cancel} />
+        <Btn icon="trash" size={size} tone="danger" title={{ text: accessibleLabel }} cap={{ text: label }}
           disabled={disabled || busy} onClick={() => {
             container.current?.focus({ preventScroll: true });
             setOpen(false);
             onConfirm();
           }} />
       </div>
-    </div> : <Btn icon="x" size={size} quiet tone={danger ? "danger" : undefined} title={{ text: accessibleLabel }}
+    </div> : <Btn icon="trash" size={size} tone="danger" title={{ text: accessibleLabel }}
       cap={{ text: label }} busy={busy} disabled={disabled || busy} onClick={() => setOpen(true)} />}
   </div>;
 }

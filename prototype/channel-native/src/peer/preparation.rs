@@ -135,7 +135,7 @@ impl Pending {
         Self::for_transport(pc, pair, input, task)
     }
 
-    fn for_transport(pc: &super::Transport, pair: Uuid, input: mpsc::Sender<UdpSignal>, task: JoinHandle<Result<Prepared>>) -> Self {
+    pub(super) fn for_transport(pc: &super::Transport, pair: Uuid, input: mpsc::Sender<UdpSignal>, task: JoinHandle<Result<Prepared>>) -> Self {
         Self {
             candidate_source: pc.candidate_source(),
             pair,
@@ -1023,7 +1023,7 @@ async fn bindings(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use anyhow::Context;
     use std::collections::HashSet;
@@ -1374,6 +1374,24 @@ mod tests {
 
     fn silent(socket: &UdpSocket) -> bool {
         matches!(socket.try_recv_from(&mut [0; 1024]), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    }
+
+    #[cfg(feature = "capture")]
+    pub(crate) async fn pool_retirement(peers: &super::super::NativePeers, pair: Uuid, ready: tokio::sync::oneshot::Sender<()>)
+        -> impl std::future::Future<Output = Result<()>> + use<> {
+        let budgets = BUDGETS.lock().await;
+        let driver = peers.input.clone();
+        async move {
+            let _budgets = budgets;
+            let (task, input, _target) = ready_pool(pair).await?;
+            let (installed, done) = tokio::sync::oneshot::channel();
+            driver.send(super::super::Input::InstallReadyPool(pair, input, task, installed)).await?;
+            done.await?;
+            ready.send(()).map_err(|_| anyhow::anyhow!("site ended before pool installation"))?;
+            let _capacity = tokio::time::timeout(Duration::from_secs(5), POOL_SOCKETS.acquire_many(2 * RANDOM_PORTS as u32))
+                .await.context("offline preparation kept its socket allowance")??;
+            Ok(())
+        }
     }
 
     #[tokio::test]

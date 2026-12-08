@@ -652,6 +652,8 @@ enum Input {
     #[cfg(test)]
     BlockOutput(Command, oneshot::Sender<()>),
     #[cfg(all(test, feature = "capture"))]
+    InstallReadyPool(Uuid, mpsc::Sender<UdpSignal>, JoinHandle<Result<preparation::Prepared>>, oneshot::Sender<()>),
+    #[cfg(all(test, feature = "capture"))]
     InstallCaptureFixture(CaptureScope, bool, oneshot::Sender<()>),
     #[cfg(all(test, feature = "capture", target_os = "windows"))]
     InstallSelected(CaptureScope, CaptureLifetime, oneshot::Sender<Result<SelectedFixture>>),
@@ -1114,7 +1116,7 @@ impl NativePeers {
             }
             let result = loop {
                 let turn = tokio::select! {
-                    Ok(()) = d.snapshot.changed(), if d.preparation_updates.is_some() => Turn::Authority,
+                    Ok(()) = d.snapshot.changed(), if d.preparation_updates.is_some() || !d.preparings.is_empty() => Turn::Authority,
                     _=cancelled.changed()=>break Ok(()),
                     // A clean exit stops the runtime only in close(), after this loop.
                     _=d.transport.stopped()=>break Err(anyhow!("native transport runtime stopped")),
@@ -1149,7 +1151,14 @@ impl NativePeers {
                         Turn::InputPresence(publication) => {
                             if let Some(command) = d.inputs.presence(publication) { d.send(command).await; }
                         }
-                        Turn::Authority => {},
+                        Turn::Authority => {
+                            // Without the signaling carrier these tasks cannot exchange their terminal messages.
+                            if d.snapshot.borrow().is_none() {
+                                for id in d.preparings.keys().copied().collect::<Vec<_>>() {
+                                    d.close_preparation(id, PreparationOutcome::Superseded).await;
+                                }
+                            }
+                        }
                         Turn::Input(Input::ObservePreparation(updates)) => d.preparation_updates = Some(updates),
                         Turn::Input(Input::Registrations(registrations)) => {
                             for outgoing in d.inputs.registrations(registrations) {
@@ -1196,6 +1205,12 @@ impl NativePeers {
                                 }
                             }
                             let _ = done.send(());
+                        }
+                        #[cfg(all(test, feature = "capture"))]
+                        Turn::Input(Input::InstallReadyPool(id, input, task, installed)) => {
+                            let pending = preparation::Pending::for_transport(&d.pairs[&id].pc, id, input, task);
+                            d.preparings.insert(id, pending);
+                            let _ = installed.send(());
                         }
                         #[cfg(test)]
                         Turn::Input(Input::BlockOutput(command, blocked)) => {
@@ -4409,6 +4424,8 @@ mod input;
 pub(crate) use input::tests::{presence_fixture, share_pause_projection};
 mod mapping;
 mod preparation;
+#[cfg(all(test, feature = "capture"))]
+pub(crate) use preparation::tests::pool_retirement;
 #[cfg(all(test, feature = "capture"))]
 pub(crate) fn hold_udp_for_test(udp: &server_udp::ServerUdp) -> impl Drop + '_ {
     udp.lease().expect("fixed sockets are available")

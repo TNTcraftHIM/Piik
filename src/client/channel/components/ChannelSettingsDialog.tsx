@@ -17,7 +17,9 @@ import { reloadFromRoomLayer } from "../use-room-pane";
 import "./channel-settings-dialog.css";
 
 /** Task contents keep their own state; the native modal owns focus and dismissal. */
-export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, onClose, children }: {
+export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onClose, children }: {
+  /** A decision between Cancel and one verb: Cancel and Escape dismiss it, and no close control competes with Cancel. */
+  alert?: boolean; describedBy?: string;
   connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
 }) {
   const ownerDocument = useSurfaceDocument();
@@ -55,7 +57,8 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
   return ownerDocument && createPortal(<dialog ref={dialog} className={`c3-settings-dialog ${className}`} data-compact={compact || undefined} data-modal-material={material}
     closedby={closeDisabled ? "none" : dismissOnBackdrop ? "any" : "closerequest"}
     onCancel={event => { if (closeDisabled) event.preventDefault(); }}
-    aria-labelledby={titleId} onClose={event => { if (!event.currentTarget.open) onClose(); }}
+    role={alert ? "alertdialog" : undefined} aria-labelledby={titleId} aria-describedby={describedBy}
+    onClose={event => { if (!event.currentTarget.open) onClose(); }}
     onPointerDown={event => { backdropPointer.current = dismissOnBackdrop && !("closedBy" in event.currentTarget) && outside(event) ? event.pointerId : null; }}
     onPointerUp={event => {
       if (!closeDisabled && backdropPointer.current === event.pointerId && outside(event)) event.currentTarget.close();
@@ -65,8 +68,8 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
       {/* Start at the heading so automatic focus does not open an action's tooltip. */}
       <div>{caption && <p>{caption}</p>}<h2 id={titleId} tabIndex={-1}
         ref={element => { element?.setAttribute("autofocus", ""); }}>{title}</h2></div>
-      <ChannelAction icon="x" iconOnly quiet textTooltip disabled={closeDisabled} label={t("common.close")}
-        onClick={() => dialog.current?.close()} />
+      {!alert && <ChannelAction icon="x" iconOnly quiet textTooltip disabled={closeDisabled} label={t("common.close")}
+        onClick={() => dialog.current?.close()} />}
     </header>
     <div className="c3-settings-content">{children}</div>
     {connection && connection !== "connected" && <p className="c3-settings-status" role="status">
@@ -83,9 +86,10 @@ export function ChannelConfirmDialog({ title, question, label, icon, danger, dis
   const { t } = useCopy();
   const { error, run } = useSettingsAction();
   const [busy, setBusy] = useState(false);
-  return <ChannelSettingsDialog title={title} compact error={error} closeDisabled={busy} onClose={onClose}>
+  const questionId = useId();
+  return <ChannelSettingsDialog title={title} compact alert describedBy={questionId} error={error} closeDisabled={busy} onClose={onClose}>
     <div className="c3-settings-panels c3-confirm-dialog">
-      <p>{question}</p>
+      <p id={questionId}>{question}</p>
       <div className="c3-form-actions">
         <ChannelAction icon="x" quiet label={t("common.cancel")} disabled={busy} onClick={onClose} />
         <ChannelAction icon={icon} danger={danger} primary={!danger} label={label} disabled={disabled} busy={busy}
