@@ -105,20 +105,35 @@ impl WindowNavigation {
 }
 
 pub use session::QuitImpact;
+pub use sites::QuitPreference;
 
 /// The native shell asks the running App only when its user requests Quit.
 #[derive(Clone, Default)]
 pub struct QuitCheck(Arc<std::sync::OnceLock<(Weak<App>, tokio::runtime::Handle)>>);
 
 impl QuitCheck {
-    pub fn ask(&self, reply: impl FnOnce(QuitImpact) + Send + 'static) {
+    // Native dialogs commit the preference on the UI thread before stopping the App.
+    pub fn remember(&self, choice: QuitPreference) -> Result<()> {
+        let app = self.0.get().and_then(|(app, _)| app.upgrade())
+            .ok_or_else(|| anyhow::anyhow!("App settings are unavailable"))?;
+        let registry = app.registry.blocking_lock();
+        registry.sites.set_quit_preference(choice)
+    }
+
+    pub fn ask(&self, allow_background: bool, reply: impl FnOnce(QuitImpact, QuitPreference) + Send + 'static) {
         if let Some((app, runtime)) = self.0.get() {
             let app = app.upgrade();
             runtime.spawn(async move {
-                reply(match app { Some(app) => app.quit_impact().await, None => QuitImpact::default() });
+                let Some(app) = app else { return reply(QuitImpact::default(), QuitPreference::Ask); };
+                let choice = match app.quit_preference().await {
+                    QuitPreference::Background if !allow_background => QuitPreference::Ask,
+                    choice => choice,
+                };
+                let impact = if choice == QuitPreference::Ask { app.quit_impact().await } else { QuitImpact::default() };
+                reply(impact, choice);
             });
         } else {
-            reply(QuitImpact::default());
+            reply(QuitImpact::default(), QuitPreference::Ask);
         }
     }
 }
@@ -242,6 +257,7 @@ struct CaptureTargetReader {
 
 struct App {
     config: Config,
+    quit_settings: bool,
     trust: app_tls::Trust,
     port: u16,
     token: String,
@@ -352,7 +368,7 @@ async fn catalog_reply(pending: &mut Option<(String, CaptureTargets)>) -> Value 
 }
 
 impl App {
-    fn new(config: Config, port: u16, sites: sites::Sites) -> Result<Self> {
+    fn new(config: Config, port: u16, sites: sites::Sites, quit_settings: bool) -> Result<Self> {
         let approvals = sites
             .approved()?
             .into_iter()
@@ -366,6 +382,7 @@ impl App {
             voice_shortcuts: voice_shortcuts::Owner::default(),
             trust: config.window_navigation.as_ref().map(|navigation| navigation.trust.clone()).unwrap_or_default(),
             config,
+            quit_settings,
             port,
             token: Uuid::new_v4().to_string(),
             host_creation: Default::default(),
@@ -514,6 +531,24 @@ impl App {
         }
     }
 
+    fn supports_quit_background(&self) -> bool {
+        cfg!(windows) && self.config.window_navigation.is_some()
+    }
+
+    fn effective_quit_preference(&self, sites: &sites::Sites) -> Result<QuitPreference> {
+        match sites.quit_preference()? {
+            QuitPreference::Background if !self.supports_quit_background() => Ok(QuitPreference::Ask),
+            choice => Ok(choice),
+        }
+    }
+
+    async fn quit_preference(&self) -> QuitPreference {
+        self.effective_quit_preference(&self.registry.lock().await.sites).unwrap_or_else(|error| {
+            log::warn!(target: "piik.app", "Read quit preference: {error:#}");
+            QuitPreference::Ask
+        })
+    }
+
     async fn quit_impact(&self) -> QuitImpact {
         let registry = self.registry.lock().await;
         let mut result = QuitImpact {
@@ -617,7 +652,7 @@ pub async fn serve(
     stop: impl Future<Output = ()> + Send + 'static,
     ready: Option<oneshot::Sender<String>>,
 ) -> Result<()> {
-    serve_with_quit_check(listener, config, stop, ready, QuitCheck::default()).await
+    serve_with_quit_check(listener, config, stop, ready, None).await
 }
 
 pub async fn serve_with_quit_check(
@@ -625,7 +660,7 @@ pub async fn serve_with_quit_check(
     config: Config,
     stop: impl Future<Output = ()> + Send + 'static,
     ready: Option<oneshot::Sender<String>>,
-    quit: QuitCheck,
+    quit: Option<QuitCheck>,
 ) -> Result<()> {
     let _owner = lock_directory(&config.data_root)?;
     #[cfg(not(target_os = "android"))]
@@ -648,7 +683,7 @@ pub(crate) async fn serve_owned(
     config: Config,
     stop: impl Future<Output = ()> + Send + 'static,
     ready: Option<oneshot::Sender<String>>,
-    quit: QuitCheck,
+    quit: Option<QuitCheck>,
 ) -> Result<()> {
     // The App keeps its history from the start of its service, on every platform: the
     // desktop binary and the Android runtime both enter here. A later start in the same
@@ -674,8 +709,9 @@ pub(crate) async fn serve_owned(
     let bundles = web::bundle_routes(&config.assets)?;
     let assets =
         web::static_files(ServeDir::new(&config.assets).fallback(web::document(index.clone())));
-    let app = Arc::new(App::new(config, address.port(), sites)?);
-    let _ = quit.0.set((Arc::downgrade(&app), tokio::runtime::Handle::current()));
+    let mut terminal = terminal::Terminal::start(terminal_enabled, address.port(), terminal_notice.as_deref());
+    let app = Arc::new(App::new(config, address.port(), sites, quit.is_some() || terminal.is_some())?);
+    if let Some(quit) = quit { let _ = quit.0.set((Arc::downgrade(&app), tokio::runtime::Handle::current())); }
     // A site that has never started has no record, and so nothing to start with the App.
     if matches!(startup_intent, sites::StartupIntent::Owned) {
         hosted::begin_published(&app)
@@ -717,13 +753,12 @@ pub(crate) async fn serve_owned(
         )
         .merge(hosted::routes())
         .route("/api/client-launcher/site", post(approve))
+        .route("/api/client-launcher/quit-preference", post(set_quit_preference))
         .route("/api/client-launcher/startup-site", post(startup))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(middleware::from_fn_with_state(app.clone(), access))
         .with_state(app.clone());
     let console = console::Console::new(None);
-    let mut terminal =
-        terminal::Terminal::start(terminal_enabled, address.port(), terminal_notice.as_deref());
     if terminal.is_none() {
         console.startup(BUILD_VERSION, BUILD_REVISION, address.port());
         if let Some(notice) = &terminal_notice {
@@ -777,6 +812,7 @@ pub(crate) async fn serve_owned(
                 }} => match action {
                     terminal::Command::Quit => {
                         if confirming_quit { continue; }
+                        if app.quit_preference().await == QuitPreference::Quit { break; }
                         let impact = tokio::select! {
                             _ = &mut stop => break,
                             _ = closing.changed() => break,
@@ -786,8 +822,15 @@ pub(crate) async fn serve_owned(
                         confirming_quit = true;
                         terminal.as_ref().unwrap().ask_quit(impact);
                     }
-                    terminal::Command::ConfirmQuit if confirming_quit => break,
-                    terminal::Command::ConfirmQuit | terminal::Command::Continue => { confirming_quit = false; }
+                    terminal::Command::ConfirmQuit { remember } if confirming_quit => {
+                        if remember {
+                            if let Err(error) = app.registry.lock().await.sites.set_quit_preference(QuitPreference::Quit) {
+                                terminal.as_ref().unwrap().message(&format!("Save quit preference: {error:#}"));
+                            }
+                        }
+                        break;
+                    }
+                    terminal::Command::ConfirmQuit { .. } | terminal::Command::Continue => { confirming_quit = false; }
                     terminal::Command::Diagnostics => {
                         if report.is_some() { continue; }
                         report = Some(diagnostics::export_runtime(app.clone()).boxed());
@@ -1088,12 +1131,23 @@ const SAVE_SETTINGS: &str = "App settings could not be saved";
 async fn launcher_view(app: &App) -> anyhow::Result<Value> {
     let mut state = {
         let registry = app.registry.lock().await;
-        launcher_state(&registry, app.port)?
+        let mut state = launcher_state(&registry, app.port)?;
+        if app.quit_settings { state["quitPreference"] = json!(app.effective_quit_preference(&registry.sites)?); }
+        state
     };
     state["windowNavigation"] = json!(app.config.window_navigation.is_some());
+    state["quitBackgroundSupported"] = json!(app.supports_quit_background());
     state["websitePermissionReset"] = json!(app.config.website_permission_reset.is_some());
     hosted::describe(app, &mut state).await?;
     Ok(state)
+}
+async fn set_quit_preference(State(app): State<Arc<App>>, Json(choice): Json<QuitPreference>) -> ApiResult {
+    if !app.quit_settings { return Err(invalid_request("Quit preference unavailable")); }
+    if choice == QuitPreference::Background && !app.supports_quit_background() {
+        return Err(invalid_request("Background operation unavailable"));
+    }
+    app.registry.lock().await.sites.set_quit_preference(choice).map_err(operation_failure(SAVE_SETTINGS))?;
+    Ok(Json(json!(choice)))
 }
 async fn launcher(State(app): State<Arc<App>>) -> ApiResult {
     launcher_view(&app).await.map(Json).map_err(operation_failure(READ_LAUNCHER))
@@ -2620,7 +2674,7 @@ mod lifecycle_tests {
             window_navigation: None,
             cloudflared: PathBuf::new(),
             ice_servers: vec![],
-        }, port, sites).unwrap()
+        }, port, sites, true).unwrap()
     }
 
     #[cfg(feature = "capture")]
@@ -4204,6 +4258,7 @@ mod lifecycle_tests {
             .route("/api/client-launcher", get(launcher))
             .merge(hosted::routes())
             .route("/api/client-launcher/site", post(approve))
+            .route("/api/client-launcher/quit-preference", post(set_quit_preference))
             .route("/api/client-launcher/startup-site", post(startup))
             .route("/health", get(health))
             .layer(middleware::from_fn_with_state(app.clone(), access))
@@ -4251,6 +4306,13 @@ mod lifecycle_tests {
             serde_json::from_slice(&reply.bytes().await.unwrap()).unwrap()
         };
         let checks = std::panic::AssertUnwindSafe(async {
+            assert_eq!(state().await["quitPreference"], "ask");
+            assert_eq!(post("quit-preference", json!("quit")).await.status(), StatusCode::OK);
+            assert_eq!(sites::Sites::open(directory.path()).unwrap().quit_preference().unwrap(), QuitPreference::Quit);
+            assert_eq!(post("quit-preference", json!("background")).await.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(state().await["quitPreference"], "quit");
+            assert_eq!(post("quit-preference", json!("ask")).await.status(), StatusCode::OK);
+            assert_eq!(state().await["quitPreference"], "ask");
             // Nothing has started here, so there is no record to start from.
             assert_eq!(post("reopen", json!({})).await.status(), StatusCode::SERVICE_UNAVAILABLE);
             let first = TcpListener::bind("127.0.0.1:0").await.unwrap();

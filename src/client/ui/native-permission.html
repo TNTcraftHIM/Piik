@@ -45,6 +45,7 @@ button:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
         <p id="permission-scope" class="permission-scope" hidden></p>
       </div>
     </div>
+    <label id="remember-choice" hidden><input id="remember" type="checkbox"> <span></span></label>
     <footer class="permission-actions">
       <button id="deny" class="lr-btn is-compact" type="button"></button>
       <button id="background" class="lr-btn is-compact" type="button" hidden></button>
@@ -88,6 +89,9 @@ window.updateAppearance = (theme, language) => {
     document.getElementById('permission-title').textContent = copy.quitQuestion;
     document.getElementById('permission-origin').textContent = rooms && sharing ? copy.quitBoth : rooms ? copy.quitRooms : copy.quitSharing;
     deny.textContent = copy.quitCancel;
+    const rememberChoice = document.getElementById('remember-choice');
+    rememberChoice.hidden = false;
+    rememberChoice.querySelector('span').textContent = copy.rememberQuit;
     background.hidden = false;
     background.textContent = copy.quitBackground;
     allow.textContent = copy.quitPiik;
@@ -95,8 +99,9 @@ window.updateAppearance = (theme, language) => {
 };
 const answer = allowed => window.ipc.postMessage(allowed ? 'allow' : 'deny');
 close.onclick = deny.onclick = () => answer(false);
-allow.onclick = () => answer(true);
-background.onclick = () => { if (request.quit) window.ipc.postMessage("background"); };
+const remember = document.getElementById('remember');
+allow.onclick = () => request.quit && remember.checked ? window.ipc.postMessage('remember-quit') : answer(true);
+background.onclick = () => { if (request.quit) window.ipc.postMessage(remember.checked ? "remember-background" : "background"); };
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') { event.preventDefault(); answer(false); }
 });

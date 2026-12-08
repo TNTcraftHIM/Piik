@@ -352,9 +352,11 @@ impl Prompt {
             .with_ipc_handler(move |message| {
                 let event = match message.body().as_str() {
                     "ready" => ServiceEvent::PermissionReady(id),
-                    "allow" => ServiceEvent::PermissionDecision(id, Decision::Allow),
-                    "deny" => ServiceEvent::PermissionDecision(id, Decision::Deny),
-                    "background" if quitting => ServiceEvent::PermissionDecision(id, Decision::Background),
+                    "allow" => ServiceEvent::PermissionDecision(id, Decision::Allow, false),
+                    "remember-quit" if quitting => ServiceEvent::PermissionDecision(id, Decision::Allow, true),
+                    "remember-background" if quitting => ServiceEvent::PermissionDecision(id, Decision::Background, true),
+                    "deny" => ServiceEvent::PermissionDecision(id, Decision::Deny, false),
+                    "background" if quitting => ServiceEvent::PermissionDecision(id, Decision::Background, false),
                     "systemmenu" => ServiceEvent::Caption(id, super::WindowAction::SystemMenu),
                     "drag" => ServiceEvent::Caption(id, super::WindowAction::Drag),
                     other => match serde_json::from_str(other) {
@@ -366,7 +368,7 @@ impl Prompt {
             })
             .build(&window)?;
         super::on_process_exit(&webview, "permission", move || {
-            let _ = failures.send_event(ServiceEvent::PermissionDecision(id, Decision::Deny));
+            let _ = failures.send_event(ServiceEvent::PermissionDecision(id, Decision::Deny, false));
         })?;
         super::disable_drag_regions(&webview);
         webview.load_html(

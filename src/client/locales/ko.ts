@@ -2,6 +2,9 @@ import type { CopyKey, PlayfulCatalog } from "./zh";
 
 // Existing translations may be partial; keys are checked against zh.
 export const ko = {
+  "client.appSettings": "앱 설정",
+  "client.quit.action": "Piik을 닫을 때",
+  "client.quit.ask": "묻기",
   "personal.settings": "개인 설정",
   "personal.interface": "화면 구성",
   "personal.audio": "소리 및 음성",

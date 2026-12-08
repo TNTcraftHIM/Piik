@@ -73,6 +73,7 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
     let mut sites = sites::Sites::open(directory.path())?;
     let permission = Arc::new(Permission::new(sites.approve(&site, true, false)?));
     let app = Arc::new(App {
+        quit_settings: false,
         trust: Default::default(),
         capture_targets: Default::default(),
         capture_microphones: Default::default(),

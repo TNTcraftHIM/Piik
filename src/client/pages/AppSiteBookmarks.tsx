@@ -24,8 +24,8 @@ type BookmarkView = {
 };
 
 /** Only the local launcher owns this directory and explicit main-window requests. */
-export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = false, render, ...access }: {
-  windowNavigation: boolean; entryURL(target: string): string; closeOnOpen?: boolean; render?: (view: BookmarkView) => ReactNode;
+export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = false, appSettings, render, ...access }: {
+  windowNavigation: boolean; entryURL(target: string): string; closeOnOpen?: boolean; appSettings?: ReactNode; render?: (view: BookmarkView) => ReactNode;
 } & Omit<SiteManagementProps, "bookmarks" | "currentOrigin" | "onSave" | "onRemove" | "onOpen">) {
   const { t } = useCopy();
   const addressOrigin = useSyncExternalStore(watchEntry, readAddressEntry, () => null);
@@ -166,7 +166,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     {render ? render({ bookmarks, loadError, retry: refreshBookmarks,
       open: site => choose(site.origin, true), manage: origin => setManagement({ origin }), invitationForm })
       : <section className="c3-settings-dialog lr-site-bookmark-manager" data-app-shell aria-labelledby="site-bookmarks-title">
-        <header className="c3-settings-dialog-heading"><h2 id="site-bookmarks-title">{t("client.sites.title")}</h2></header>
+        <header className="c3-settings-dialog-heading"><h2 id="site-bookmarks-title">{t("client.sites.title")}</h2>{appSettings}</header>
         <div className="lr-site-bookmark-body">
           {editor}{!addressOrigin && <div className="c3-settings-panels lr-site-bookmark-entry">{invitationForm}</div>}
         </div>

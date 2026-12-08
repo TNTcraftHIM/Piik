@@ -14,6 +14,7 @@ fn fixture() -> (
 ) {
     let directory = tempfile::tempdir().unwrap();
     let app = Arc::new(App {
+        quit_settings: false,
         trust: Default::default(),
         config: Config {
             data_root: directory.path().into(),

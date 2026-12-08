@@ -72,8 +72,8 @@ function PawnAdornment({ voice, collaboration, activity, additionalActivity, hos
   </g>;
 }
 
-export function PawnSvg({ color, host, identity, voice, collaboration, activity, additionalActivity, avatar, centered }: PawnState & {
-  color: string; identity?: string; avatar?: string; centered?: boolean;
+export function PawnSvg({ color, host, identity, voice, collaboration, activity, additionalActivity, avatar, centered, portrait }: PawnState & {
+  color: string; identity?: string; avatar?: string; centered?: boolean; portrait?: boolean;
 }) {
   const avatarClip = useId();
   const [failedAvatar, setFailedAvatar] = useState<string>();
@@ -86,7 +86,8 @@ export function PawnSvg({ color, host, identity, voice, collaboration, activity,
   }, [identity, surfaceDocument]);
   // The standing figure and the round picture share a footline, with different centres.
   const frameTop = centered && picture ? 5 : 0;
-  return <svg ref={root} className="lr-person" viewBox={`0 ${frameTop} 48 56`} width="40" height="48"
+  const viewBox = portrait ? (picture ? "6 15 36 36" : "0 4 48 48") : `0 ${frameTop} 48 56`;
+  return <svg ref={root} className="lr-person" viewBox={viewBox} width="40" height="48"
     aria-hidden="true" data-avatar={picture ? "" : undefined} data-motion={identity ? "" : undefined} style={motion ? {
       "--person-duration": `${motion.duration}ms`,
       "--person-lean": `${motion.lean}deg`,

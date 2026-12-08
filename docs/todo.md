@@ -216,7 +216,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   Windows setup. Reuse the completed local popup, consecutive-replacement and
   same-page player-selection [controls](./verification-status.md#current-evidence).
 - [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
-  Dock entry after continuing, and system termination in the packaged App.
+  Dock entry after continuing, remembered Quit and restoring Ask, and system
+  termination in the packaged App.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
   playback and produces audible sound on physical hardware. Reuse the
   [Driver and SDK controls](./research/network-lab.md#native-desired-capacity).
@@ -392,7 +393,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   Preserve button motion and focus at the
   Sites window's scrolling edge. Give public-address actions priority over
   low-frequency site details when opened from an invitation. Finish the
-  diagnostic report's immediate-action/options grouping. Source-picker defaults
+  diagnostic report's immediate-action/options grouping. Integrate the reviewed
+  choice and room menus, preserving host-scoped cleanup and the report's actual
+  dismissal behavior. Remove avoidable blank message spacing when the inline
+  action group wraps on narrow screens, without moving targets on hover.
+  Source-picker defaults
   should remember only explicit changes and preserve an existing share's own
   choices during replacement. Review these shared owners together after the
   current functional candidate is ready.

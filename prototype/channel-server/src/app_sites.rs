@@ -8,6 +8,15 @@ use uuid::Uuid;
 
 pub(super) struct Sites(Connection);
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuitPreference {
+    #[default]
+    Ask,
+    Background,
+    Quit,
+}
+
 #[derive(PartialEq, Serialize)]
 pub(super) struct Bookmark {
     pub id: Uuid,
@@ -36,6 +45,19 @@ struct LocalNamespace {
 }
 
 impl Sites {
+    pub fn quit_preference(&self) -> Result<QuitPreference> {
+        let saved: Option<String> = self.0.query_row(
+            "SELECT value FROM app_setting WHERE key='quit_preference'", [], |row| row.get(0),
+        ).optional()?;
+        Ok(saved.map(|value| serde_json::from_str(&value)).transpose()?.unwrap_or_default())
+    }
+    pub fn set_quit_preference(&self, choice: QuitPreference) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES('quit_preference',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(&choice)?],
+        )?;
+        Ok(())
+    }
     pub fn schema_version(&self) -> Result<u32> {
         Ok(self.0.query_row("PRAGMA user_version", [], |row| row.get(0))?)
     }

@@ -64,7 +64,7 @@ pub(super) enum Command {
     Refresh,
     Diagnostics,
     Quit,
-    ConfirmQuit,
+    ConfirmQuit { remember: bool },
     Continue,
 }
 
@@ -75,7 +75,7 @@ fn command(input: &str) -> Option<Command> {
         "r" => Some(Command::Refresh),
         "d" => Some(Command::Diagnostics),
         "q" | "quit" => Some(Command::Quit),
-        "y" => Some(Command::ConfirmQuit),
+        "y" | "y!" => Some(Command::ConfirmQuit { remember: input.trim().ends_with('!') }),
         "" | "n" => Some(Command::Continue),
         _ => None,
     }
@@ -200,7 +200,7 @@ impl Terminal {
             (true, false) => "Rooms are online / 房间在线",
             _ => "Sharing is active / 正在分享",
         };
-        self.message(&format!("{activity}. Quit? Y + Enter: quit / 退出; Enter: keep running / 继续运行"));
+        self.message(&format!("{activity}. Quit? Y: quit / 退出 · Y!: quit and do not ask again / 退出且不再询问 · Enter: keep running / 继续运行"));
     }
     pub fn message(&self, message: &str) {
         eprintln!("\n{}", clean(message));

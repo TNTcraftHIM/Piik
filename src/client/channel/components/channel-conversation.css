@@ -6,7 +6,7 @@
 .c3-chat-heading > span { color: var(--muted); margin-inline-start: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* History yields space; the composer and a readable message remain part of the minimum. */
 .c3-message-log { flex: 1; min-height: 2lh; container: message-log / size; overflow-y: auto; overflow-wrap: anywhere; padding: 2px 3px; scrollbar-width: thin; }
-.c3-message-content { --chat-avatar-width: 29px; --chat-author-gap: 11px; display: flow-root; min-height: 100%; }
+.c3-message-content { --chat-avatar-width: 38px; --chat-author-gap: 10px; display: flow-root; min-height: 100%; }
 .c3-message-content:has(> .c3-room-start.is-entry) { display: flex; flex-direction: column; }
 .c3-conversation-loading { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-room-start { display: flex; align-items: center; gap: 15px; margin: 16px 0 24px; }
@@ -41,13 +41,12 @@
 }
 .c3-message { display: flex; align-items: flex-start; gap: var(--chat-author-gap); margin: 16px 0 0; width: fit-content; max-width: 100%; }
 .c3-message:first-child { margin-top: 8px; }
-.c3-message > svg { width: var(--chat-avatar-width); height: 36px; flex: none; }
-.c3-message-content-body { display: flow-root; font-size: var(--type-body-size); line-height: var(--type-body-line); margin-top: 3px; }
-.c3-message.is-continuation .c3-message-content-body { margin-top: 0; }
+.c3-message > .lr-person { width: var(--chat-avatar-width); height: var(--chat-avatar-width); flex: none; }
+.c3-message-content-body { display: flow-root; font-size: var(--type-body-size); line-height: var(--type-body-line); }
 .c3-message-body { flex: 0 1 auto; width: fit-content; max-width: 100%; min-width: 0; }
 .c3-message-content-body { --message-action-size: 24px; max-width: 80ch; }
 .c3-message-content-body > .c3-message-reactions { display: inline; position: static; margin: 0; }
-.c3-message-content-body .c3-content-actions { margin-inline-start: 6px; vertical-align: middle; visibility: hidden; }
+.c3-message-content-body .c3-content-actions { margin-inline-start: 6px; vertical-align: top; visibility: hidden; }
 .c3-message:is(:hover, :focus-within, :has([aria-expanded="true"])) .c3-content-actions { visibility: visible; }
 .c3-message .c3-content-actions .lr-btn { --button-size: var(--message-action-size); --button-icon-size: 16px; min-width: var(--message-action-size); height: var(--message-action-size); padding: 0 2px; line-height: 1; }
 .c3-message-content-body .c3-message-reaction-counts:not(:empty) { display: inline-flex; flex-wrap: wrap; gap: 5px; margin-inline-start: 6px; vertical-align: middle; }
@@ -63,11 +62,11 @@
 @media (pointer: coarse) {
   .c3-message-content-body { --message-action-size: 32px; }
 }
-.c3-message-meta { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; }
-.c3-message-meta strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-message-meta { display: flex; align-items: baseline; gap: 0 8px; flex-wrap: wrap; }
+.c3-message-meta strong { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
 .c3-message-meta time { font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); font-variant-numeric: tabular-nums; }
 .c3-message p { white-space: pre-wrap; font-size: inherit; line-height: inherit; margin: 0; }
-.c3-message.is-continuation { margin-top: 4px; padding-inline-start: calc(var(--chat-avatar-width) + var(--chat-author-gap)); }
+.c3-message.is-continuation { margin-top: 2px; padding-inline-start: calc(var(--chat-avatar-width) + var(--chat-author-gap)); }
 .c3-message-date { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 24px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-message-date::before, .c3-message-date::after,
 .c3-unread-divider::before, .c3-unread-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
