@@ -6369,7 +6369,7 @@ test("a rejected Native retirement rolls back the newly announced forwarding wat
   const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://fixture.test/new.mp4", name: "New", format: "file" as const };
   const dispose = vi.fn();
   const page = new appLink.AppPage(pageId, "https://fixture.test/page", async command => {
-    if (command.type === "page_media_sources") return { choices: [choice], indexedCandidates: [], mpdCandidates: [], byteSource: null };
+    if (command.type === "page_media_sources") return { choices: [choice], indexedCandidates: [], mpdCandidates: [], reader: null, byteSource: null };
     return { position: 0, paused: true, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [[0, 60]] };
   }, dispose, () => {});
   try {
@@ -16383,7 +16383,7 @@ test.each(['original-page', 'choose-source'] as const)('selecting a child webpag
   let confirm!: (state: unknown) => void;
   const ready = { position: 12, paused: false, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [[0, 60]] };
   const dispose = vi.fn();
-  const discover = vi.fn(async () => ({ choices: [], indexedCandidates: [], mpdCandidates: [], byteSource: null }));
+  const discover = vi.fn(async () => ({ choices: [], indexedCandidates: [], mpdCandidates: [], reader: null, byteSource: null }));
   const page = new appLink.AppPage(pageId, 'https://video.test/', command => {
     if (command.type === 'page_select') return new Promise(resolve => { confirm = resolve; });
     if (command.type === 'page_media_sources') return discover();
@@ -16427,7 +16427,10 @@ async function websiteSourceSelection(discover: () => Promise<unknown>) {
   const { session } = setupResult;
   const pageId = crypto.randomUUID(), candidateId = crypto.randomUUID();
   const request = vi.fn(async (command: { type: string }): Promise<unknown> => {
-    if (command.type === 'page_media_sources') return { mpdCandidates: [], ...(await discover() as object) };
+    if (command.type === 'page_media_sources') {
+      const sources = await discover() as { byteSource?: WatchByteSource | null };
+      return { mpdCandidates: [], reader: sources.byteSource ?? null, ...sources };
+    }
     if (command.type === 'page_share_usage' || command.type === 'page_patch_candidate' || command.type === 'page_media_stop' || command.type === 'page_hide' || command.type === 'page_focus') return null;
     if (command.type === 'page_read' || command.type === "page_read_element" || command.type === 'page_select') return { position: 0, paused: true, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [[0, 60]] };
     throw new Error('Unexpected page command: ' + command.type);
@@ -16537,16 +16540,20 @@ function mpdSelectionFixture() {
   return { candidate, catalog, selected };
 }
 
-test('MPD whole-track selection stays private until explicit confirmation and uses one atomic publication', async () => {
+test.each(['App first', 'room first'])('MPD whole-track publication keeps its reader when the %s announces the replacement provider', async order => {
   const diagnostic = vi.spyOn(browserDiagnostics, 'debugEvent');
   localProviderVideo();
   const { candidate, catalog, selected } = mpdSelectionFixture();
-  const { session, page, socket, candidateId, commit, dispose } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], mpdCandidates: [candidate], byteSource: null }));
+  let registered: WatchByteSource | null = null;
+  let pendingRegistration: Promise<WatchByteSource | null> | undefined;
+  const { session, page, socket, candidateId, commit, dispose, request } = await websiteSourceSelection(async () => ({
+    choices: [], indexedCandidates: [], mpdCandidates: [candidate], byteSource: pendingRegistration ? await pendingRegistration : registered,
+  }));
   commit.mockRestore();
   const usage = vi.spyOn(page, 'setShareUsage');
   const inspect = vi.spyOn(page, 'inspectMpd').mockResolvedValue(catalog);
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'dash' as const };
-  const prepare = vi.spyOn(page, 'prepareMedia').mockResolvedValue(source);
+  const prepare = vi.spyOn(page, 'prepareMedia').mockImplementation(async () => registered = source);
   try {
     await session.selectWatchPage('first', fixtureAdd, candidateId);
     expect(session.watchPage('first', fixtureAdd)?.watchSources?.mpd).toEqual([{ candidate }]);
@@ -16583,6 +16590,8 @@ test('MPD whole-track selection stays private until explicit confirmation and us
     const viewer = { ...native, id: crypto.randomUUID(), userId: 'remote-viewer' };
     state.sessions.push(viewer);
     const ownerPlayer = session.getSnapshot().watchPlayers.get(activity.id);
+    const localVideo = ownerPlayer?.video;
+    expect(localVideo).toBeTruthy();
     for (const audience of [[], [viewer.id], []]) {
       activity.viewers = audience.map(sessionId => ({ sessionId, state: "joined" }));
       socket.receive({ type: 'state', state: structuredClone(state) });
@@ -16592,17 +16601,72 @@ test('MPD whole-track selection stays private until explicit confirmation and us
       expect(dispose).not.toHaveBeenCalled();
       expect(socket.sent.some(command => command.type === 'stop_watch')).toBe(false);
     }
-    native.online = false;
-    socket.receive({ type: 'state', state: structuredClone(state) });
-    expect(session.getSnapshot().watchPlayers.has(String(start.id))).toBe(true);
-    native.id = crypto.randomUUID();
-    socket.receive({ type: 'state', state: structuredClone(state) });
+    const push = () => socket.receive({ type: 'state', state: structuredClone(state) });
+    const announce = () => page.receive({ type: 'page_media_changed', pageId: page.id });
+    const forwards = () => socket.sent.filter(command => command.type === 'set_watch_byte_source');
+    const reply = (command: Record<string, unknown>) => socket.receive({ type: 'reply', roomId: 'first', requestId: command.requestId, result: { type: 'done' } });
+    const nextProvider = { ...source, sessionId: crypto.randomUUID() };
+    registered = order === 'App first' ? nextProvider : null;
+    state.sessions = state.sessions.filter(endpoint => endpoint.id !== native.id);
+    delete activity.byteSource;
+    activity.viewers = [{ sessionId: viewer.id, state: 'joined' }];
+    push();
+    announce();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(forwards()).toHaveLength(0);
+    expect(session.getSnapshot().watchPlayers.get(activity.id)).toBe(ownerPlayer);
+    expect(session.getSnapshot().state?.watchActivities[0]?.viewers).toEqual(activity.viewers);
+    expect(ownerPlayer?.signal.aborted).toBe(false);
+    expect(ownerPlayer?.video).toBe(localVideo);
+    state.sessions.push({ ...native, id: nextProvider.sessionId });
+    push();
+    if (order === 'room first') {
+      registered = { ...nextProvider, resourceId: crypto.randomUUID() };
+      announce();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(forwards()).toHaveLength(0);
+      registered = nextProvider;
+      announce();
+    }
+    await vi.waitFor(() => expect(forwards()).toHaveLength(1));
+    expect(forwards()[0].byteSource).toEqual(nextProvider);
+    expect(ownerPlayer?.media.retainedByteSource).toEqual(nextProvider);
+    activity.byteSource = nextProvider;
+    push();
+    reply(forwards()[0]);
+
+    // Explicit Stop wins against a registration read already in flight.
+    const lastProvider = { ...source, sessionId: crypto.randomUUID() };
+    registered = null;
+    let finishRegistration!: (source: WatchByteSource) => void;
+    pendingRegistration = new Promise(resolve => { finishRegistration = resolve; });
+    state.sessions = state.sessions.filter(endpoint => endpoint.id !== nextProvider.sessionId);
+    state.sessions.push({ ...native, id: lastProvider.sessionId });
+    delete activity.byteSource;
+    const readCount = () => request.mock.calls.filter(([command]) => command.type === 'page_media_sources').length;
+    const beforeRead = readCount();
+    push();
+    await vi.waitFor(() => expect(readCount()).toBeGreaterThan(beforeRead));
+    const off = session.setWatchByteSource(activity.id, null);
+    expect(forwards()[1].byteSource).toBeNull();
+    registered = lastProvider;
+    announce();
+    finishRegistration(lastProvider);
+    pendingRegistration = undefined;
+    reply(forwards()[1]);
+    await off;
+    await vi.waitFor(() => expect(ownerPlayer?.media.retainedByteSource).toEqual(lastProvider));
+    expect(forwards()).toHaveLength(2);
+    expect(dispose).not.toHaveBeenCalled();
+
+    page.receive({ type: 'page_closed', pageId: page.id });
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'stop_watch')).toBe(true));
     expect(session.getSnapshot().watchPlayers.has(String(start.id))).toBe(false);
     const stop = socket.sent.findLast(command => command.type === 'stop_watch')!;
     expect(stop.id).toBe(start.id);
     expect(usage.mock.calls).toEqual([[true], [false]]);
     expect(diagnostic.mock.calls.filter(([, event]) => event === 'watch-owner-retired')).toEqual([
-      ['channel', 'watch-owner-retired', { activityId: start.id, reason: 'provider-session-ended', pageId: page.id }],
+      ['channel', 'watch-owner-retired', { activityId: start.id, reason: 'media-closed', pageId: page.id }],
     ]);
     socket.receive({ type: 'reply', roomId: 'first', requestId: stop.requestId, result: { type: 'done' } });
   } finally { session.close(); }
@@ -16621,7 +16685,7 @@ async function openMpdPage(session: ChannelSession, app: ChannelSocket, candidat
   for (const type of ['page_select', 'page_read', 'page_media_sources']) {
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe(type));
     app.receive({ id: app.sent.at(-1)!.id, result: type === 'page_media_sources'
-      ? { choices: [], indexedCandidates: [], mpdCandidates: [candidate], byteSource: null } : state });
+      ? { choices: [], indexedCandidates: [], mpdCandidates: [candidate], reader: null, byteSource: null } : state });
   }
   await selected;
   return open.pageId;
@@ -17331,9 +17395,11 @@ test('closing forwarding settings during direct preparation releases the reader 
   } finally { session.close(); }
 });
 
-test.each(["before activation", "before publication", "after publication"])("a native page source change %s withdraws the retired grant", async timing => {
-  let active: unknown = null;
-  const { session, page, socket, candidateId } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: active }));
+test.each(["before activation", "before publication", "after publication", "after provider loss"])("a native page source change %s retires optional forwarding", async timing => {
+  let active: WatchByteSource | null = null, reader: WatchByteSource | null = null;
+  const { session, page, socket, candidateId, request } = await websiteSourceSelection(async () => ({
+    choices: [], indexedCandidates: [], reader, byteSource: active,
+  }));
   await page.select(candidateId, true);
   const media = new AppPageMedia(page);
   await media.opening;
@@ -17344,19 +17410,38 @@ test.each(["before activation", "before publication", "after publication"])("a n
   const activity = {
     id: "owned", roomId: "first", viewers: [], sessionId: "endpoint", userId: "self",
     source: { kind: "website", url: page.url }, playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 },
-    byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" },
+    byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" as const },
   };
+  const provider = { ...state.sessions[0], id: activity.byteSource.sessionId };
+  player.forwarding.desired = activity.byteSource;
   try {
-    const publish = () => socket.receive({ type: "state", state: { ...state, watchActivities: [activity] } });
-    const revoke = () => { active = null; page.receive({ type: "page_media_changed", pageId: page.id }); };
-    active = activity.byteSource;
+    const publish = () => socket.receive({ type: "state", state: { ...state, sessions: [...state.sessions, provider], watchActivities: [activity] } });
+    const announce = () => page.receive({ type: "page_media_changed", pageId: page.id });
+    const revoke = () => { active = reader = null; announce(); };
+    active = reader = activity.byteSource;
     if (timing !== "before publication") publish();
     if (timing === "before activation") revoke();
     owner.activateWatchOwner("owned", player);
+    if (timing === "after provider loss") {
+      const { byteSource: _source, ...unregistered } = activity;
+      const reads = request.mock.calls.length;
+      active = null;
+      socket.receive({ type: "state", state: { ...state, watchActivities: [unregistered] } });
+      announce();
+      await vi.waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(reads));
+      expect(player.forwarding.desired).toEqual(reader);
+      revoke();
+      await vi.waitFor(() => expect(player.forwarding.desired).toBeUndefined());
+      expect(page.selectedCandidateId).toBe(candidateId);
+      expect(socket.sent.some(command => command.type === "set_watch_byte_source" || command.type === "stop_watch")).toBe(false);
+      return;
+    }
     if (timing !== "before activation") revoke();
     if (timing === "before publication") publish();
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "set_watch_byte_source", id: "owned", byteSource: null }));
     socket.receive({ type: "reply", roomId: "first", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    expect(page.selectedCandidateId).toBe(candidateId);
+    expect(player.forwarding.desired).toBeUndefined();
     expect(session.getSnapshot().watchPlayers.get("owned")).toBe(player);
   } finally { session.close(); }
 });
@@ -17466,22 +17551,41 @@ test.each(["source", "candidate", "ready", "cancel", "retired", "update"] as con
   expect(dispose).toHaveBeenCalledOnce();
 });
 
-test('turning off remote forwarding preserves the Host local provider and reuses its admitted root on return', async () => {
-  const {session,page,socket,dispose}=await websiteSourceSelection(async()=>({choices:[],indexedCandidates:[],byteSource:null}));
-  localProviderVideo();const source={sessionId:crypto.randomUUID(),resourceId:crypto.randomUUID(),format:'hls' as const};
+test('turning off remote forwarding preserves the reader and a player retry retains an in-flight enable', async () => {
+  const source={sessionId:crypto.randomUUID(),resourceId:crypto.randomUUID(),format:'hls' as const};
+  const {session,page,socket,dispose}=await websiteSourceSelection(async()=>({choices:[],indexedCandidates:[],byteSource:source}));
+  localProviderVideo();
   const media = new PageSuppliedMedia(page, source);
   page.close();
   const player=new WatchPlayer('first',true,media,()=>{}),stop=vi.spyOn(page,'stopMedia');
   installWatchPlayer(session, 'owned',player);
+  const state = session.getSnapshot().state!;
+  socket.receive({ type: 'state', state: { ...state, sessions: [...state.sessions, { ...state.sessions[0], id: source.sessionId }],
+    watchActivities: [{ id: 'owned', roomId: 'first', sessionId: 'endpoint', userId: 'self', viewers: [],
+      source: { kind: 'website', url: page.url }, playback: { timeline: 'media', position: 0, rate: 1, paused: true, anchorTime: 1000 } }] } });
   try{
     expect(player.media.retainedByteSource).toEqual(source);
     await expect(session.watchMediaChoices('owned',new AbortController().signal)).rejects.toThrow('watch_page_unavailable');
     for(const selected of [null,source.resourceId]){
       const changing=session.setWatchByteSource('owned',selected);
+      const expected = selected === null ? 1 : 2;
+      await vi.waitFor(() => expect(socket.sent.filter(x => x.type === 'set_watch_byte_source')).toHaveLength(expected));
       const request=socket.sent.findLast(x=>x.type==='set_watch_byte_source')!;
       expect(request.byteSource).toEqual(selected===null?null:source);
+      if (selected !== null) {
+        player.calibrate(1000, performance.now());
+        player.error = 'watch_media_failed';
+        vi.stubGlobal('document', { createElement: () => new WatchTestVideo() });
+        await session.resumeWatch('owned');
+        expect(session.getSnapshot().watchPlayers.get('owned')).not.toBe(player);
+        const current = session.getSnapshot().state!;
+        socket.receive({ type: 'state', state: { ...current, watchActivities: [{ ...current.watchActivities[0], byteSource: source }] } });
+      }
       socket.receive({type:'reply',roomId:'first',requestId:request.requestId,result:{type:'done'}});await changing;
     }
+    await new Promise(resolve => setImmediate(resolve));
+    expect(session.getSnapshot().watchPlayers.get('owned')?.forwarding.desired).toEqual(source);
+    expect(socket.sent.filter(x=>x.type==='set_watch_byte_source')).toHaveLength(2);
     expect(stop).not.toHaveBeenCalled();expect(dispose).not.toHaveBeenCalled();
     expect(socket.sent.some(x=>x.type==='join_watch')).toBe(false);
     socket.receive({ type: "error", code: "room_host_offline" });

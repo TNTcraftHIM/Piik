@@ -23,6 +23,7 @@ test("the page keeps every player and source in its observed catalogs", async ()
     choices: entries.map(e => ({ ...e, displayURL: url, format: "hls" })),
     indexedCandidates: entries.map(e => ({ ...e, hostname: "source.test", mimeType: "video/mp4", totalSize: 100 })),
     mpdCandidates: entries.map(e => ({ ...e, hostname: "source.test" })),
+    reader: null,
     byteSource: null,
   };
   const page = new AppPage(crypto.randomUUID(), url, async () => catalog, vi.fn(), vi.fn());
@@ -75,7 +76,7 @@ test.each(['unsubscribe', 'caller', 'page'] as const)('page-source %s retirement
   const dispose = vi.fn(), publish = vi.fn(), lifetime = new AbortController();
   let complete!: (value: unknown) => void, reading!: AbortSignal;
   const request = vi.fn(async (command: { type: string; action?: unknown }, signal: AbortSignal): Promise<unknown> => {
-    if (command.type === 'page_media_sources') return { choices: [], indexedCandidates: [candidate], mpdCandidates: [], byteSource: null };
+    if (command.type === 'page_media_sources') return { choices: [], indexedCandidates: [candidate], mpdCandidates: [], reader: null, byteSource: null };
     if (command.action === 'read_metadata') { reading = signal; return new Promise(resolve => { complete = resolve; }); }
     return null;
   });
@@ -120,7 +121,7 @@ test('failed source checks retry on request while automatic discovery keeps thei
   const failed = { ...working, id: crypto.randomUUID(), name: 'Failed track' };
   const publish = vi.fn();
   const page = new AppPage(crypto.randomUUID(), 'https://source.test/player', async () => ({
-    choices: [], indexedCandidates: [working, failed], mpdCandidates: [], byteSource: null,
+    choices: [], indexedCandidates: [working, failed], mpdCandidates: [], reader: null, byteSource: null,
   }), vi.fn(), vi.fn());
   let failedReads = 0, pending: AbortSignal | undefined;
   const read = vi.spyOn(page, 'readMediaMetadata').mockImplementation(async (id, offset, length, signal) => {

@@ -163,12 +163,18 @@ Delivery readiness and published 2.x verification have separate records.
   output from the encoding pool. The old video retired only after that proof;
   the original audio continued across promotion and pause/resume. A real
   answer excluding AV1 retained the compatible picture and audio. These local
-  controls do not establish upgrade cost on a constrained network. A calibrated
-  1.2 Mbps UDP path also admitted and presented the product AV1 candidate,
-  while the original audio continued. The incumbent's bitrate target and
-  presentation cadence fell during preparation. Early retirement prevented a
-  matched ordinary-keyframe comparison, and the sampled RTP reports did not
-  resolve overlap onset, so this does not isolate contention from handoff cost.
+  controls do not establish upgrade cost on a constrained network. On a
+  calibrated 1.2 Mbps UDP path, both arms first recovered an H264 keyframe;
+  only the trial then opened AV1 eligibility. Primary H264 and AV1 packets
+  overlapped at the bridge entrance for 148 ms. The H264 target fell from
+  about 1.06 Mbps to 0.66–0.69 Mbps, with AV1 targeting 0.207 Mbps. Selected
+  H264 callbacks continued during overlap, but their frames had been sent
+  earlier; none matched the H264 timestamps sent during overlap. The last
+  selected H264 callback preceded the first selected AV1 callback by 201 ms.
+  This confirms concurrent traffic and rate redistribution, not the quality
+  of the concurrently sent H264 frames or behavior with unknown feedback.
+  The generated input, independent peers in one Chrome page and synthetic
+  link do not establish physical display blackout or field-network behavior.
   A separate real Chrome pair sent and presented H265 Main through an
   ordinary sender, outside the encoding pool. The trial completed in 428 ms;
   a user quality edit reached 1.8 Mbps and 24 fps while retaining source audio.

@@ -986,6 +986,7 @@ export class Stage {
     if (player) {
       this.watchReadmissions.get(player)?.lifetime.abort();
       this.watchReadmissions.delete(player);
+      delete player.forwarding.desired;
     }
     if (player?.owner && reason) {
       const pageId = player.media.page?.id;
@@ -996,7 +997,7 @@ export class Stage {
   }
 
   reconcileWatches(state: ChannelSnapshot, previous: ChannelSnapshot | undefined,
-    restoring: boolean, stopOwner: (id: string) => void): void {
+    restoring: boolean): void {
     const room = state.channel.rooms.find(room => room.id === this.roomId);
     const available = !!room && can(room, "read") && room.available;
     for (const [id] of this.preparations) {
@@ -1011,11 +1012,6 @@ export class Stage {
       } else if (!player.owner && (!restoring || player.signal.aborted) && !state.watchSubscriptions.some(value => value.id === id)
         && previous?.watchSubscriptions.some(value => value.id === id)) this.retireWatch(id);
       else if (activity) {
-        const retained = player.media.retainedByteSource;
-        if (player.owner && retained && activity.byteSource && !state.sessions.some(session => session.id === activity.byteSource?.sessionId)) {
-          stopOwner(id);
-          continue;
-        }
         const previousSource = previousActivity?.byteSource;
         const nextSource = activity.byteSource;
         if (player.mode === "peer" && previousSource && !sameWatchByteSource(previousSource, nextSource)) {

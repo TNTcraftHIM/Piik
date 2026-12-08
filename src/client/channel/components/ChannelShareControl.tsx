@@ -626,7 +626,9 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
   const { error, run } = useSettingsAction();
   const activity = channel.state?.watchActivities.find(value => value.id === activityId);
   const busy = channel.pending.has(`watch-source:${activityId}`);
-  const retained = channel.watchPlayers.get(activityId)?.media.retainedByteSource;
+  const player = channel.watchPlayers.get(activityId);
+  const retained = player?.media.retainedByteSource;
+  const forwarding = activity?.byteSource || player?.forwarding.desired;
   const failure = error ?? sources?.error;
   const forward = (choice: AppPageMediaSelection) => {
     discovery.current?.abort();
@@ -641,8 +643,8 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
   const cancelAction = <Btn icon="x" quiet title="common.cancel" cap="common.cancel" disabled={busy} onClick={cancel} />;
   return <div className="c3-watch-forward-settings c3-external-input">
     {/* The chooser's own lines say what confirming uses. */}
-    {(activity?.byteSource || retained || !hasChooserHelp) && <p>{t("watch.forward.upload")}</p>}
-    {activity?.byteSource ? <><p role="status">{t("watch.forward.active")}</p>
+    {(forwarding || retained || !hasChooserHelp) && <p>{t("watch.forward.upload")}</p>}
+    {forwarding ? <>{activity?.byteSource && <p role="status">{t("watch.forward.active")}</p>}
       <Btn icon="stop" title="watch.forward.stop" cap="watch.forward.stop" disabled={disabled || busy} busy={busy}
         onClick={() => { void run(() => channel.setWatchByteSource(activityId, null), cancel); }} /></>
       : retained ? <Btn icon="share" title="watch.forward.resume" cap="watch.forward.resume" disabled={disabled || busy} busy={busy}

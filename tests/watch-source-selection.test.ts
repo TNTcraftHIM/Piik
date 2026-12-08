@@ -42,7 +42,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
   const prepare = vi.fn(async (_id: unknown) => { throw new Error("watch_media_access_denied"); });
   const catalog = vi.fn(async () => {
     if (delayDiscovery) await late;
-    return { choices, indexedCandidates: [], mpdCandidates: [], byteSource: null };
+    return { choices, indexedCandidates: [], mpdCandidates: [], reader: null, byteSource: null };
   });
   const dispose = vi.fn();
   const request = vi.fn(async (_command: unknown, reply: (event: unknown) => void) => {
@@ -125,7 +125,7 @@ function pageSession(pageURL: string | null, respond?: (command: { type: string;
   const page = new AppPage(crypto.randomUUID(), "https://source.test/watch", async command => {
     const response = respond?.(command);
     if (response !== undefined) return response;
-    if (command.type === "page_media_sources") return { currentChoiceId: choice.id, choices: [choice], indexedCandidates: [], mpdCandidates: [], byteSource: null };
+    if (command.type === "page_media_sources") return { currentChoiceId: choice.id, choices: [choice], indexedCandidates: [], mpdCandidates: [], reader: null, byteSource: null };
     if (command.type === "page_media_prepare") return prepare(command.choiceId);
     if (command.type === "page_select" || command.type === "page_read" || command.type === "page_read_element")
       return { position: 0, rate: 1, readyState: 4, paused: false, duration: 20, ended: false, buffered: [] };
@@ -168,7 +168,7 @@ test("when no offer starts, the start fails with the last reason and the page's 
 
 test("a player address is previewed even before its response joins the frame catalog", async () => {
   const { page, session, target, open, candidateId, prepare, request } = pageSession("https://source.test/watch", command =>
-    command.type === "page_media_sources" ? { currentChoiceId: null, currentURL: "https://source.test/film.mp4", choices: [], indexedCandidates: [], mpdCandidates: [], byteSource: null } : undefined);
+    command.type === "page_media_sources" ? { currentChoiceId: null, currentURL: "https://source.test/film.mp4", choices: [], indexedCandidates: [], mpdCandidates: [], reader: null, byteSource: null } : undefined);
   const url = "https://source.test/film.mp4";
   const portable = vi.spyOn(pagePlayback, "preparePortableWatchMedia").mockRejectedValue(new Error("fixture_playback"));
   try {
@@ -190,7 +190,7 @@ test("a blob player with an early frame advertisement keeps the private source p
   const film = { ...ad, id: crypto.randomUUID(), order: 1, displayURL: "https://source.test/film.m3u8", name: "Film" };
   const choices = [ad];
   const { session, target, page, open, candidateId, prepare, request } = pageSession("https://source.test/watch", command =>
-    command.type === "page_media_sources" ? { currentChoiceId: null, choices, indexedCandidates: [], mpdCandidates: [], byteSource: null } : undefined);
+    command.type === "page_media_sources" ? { currentChoiceId: null, choices, indexedCandidates: [], mpdCandidates: [], reader: null, byteSource: null } : undefined);
   try {
     await open();
     await session.startPageWatch("room", target, candidateId);
@@ -233,7 +233,7 @@ test.each(["dash", "hls"] as const)("a mixed catalog commits the selected player
       currentChoiceId: current === "dash" ? dash : hls,
       choices: [{ id: hls, name: "HLS", order: current === "hls" ? 0 : 1, displayURL: "https://source.test/video.m3u8", format: "hls" }],
       mpdCandidates: [{ id: dash, name: "DASH", hostname: "source.test", order: current === "dash" ? 0 : 1 }],
-      indexedCandidates: [], byteSource: null,
+      indexedCandidates: [], reader: null, byteSource: null,
     };
     if (command.type === "page_media_resource" && command.action === "inspect_mpd" && command.choiceId === dash)
       return { sourceId, tracks: [{ id: videoId, kind: "video", label: "", mimeType: "video/mp4", codec: "avc1",

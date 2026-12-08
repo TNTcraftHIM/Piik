@@ -327,6 +327,20 @@ struct Registration {
     cancel: watch::Sender<bool>,
     provider_retired: watch::Receiver<bool>,
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ReaderDescription {
+    resource_id: Uuid,
+    format: Format,
+}
+
+#[derive(Default)]
+pub(super) struct MediaSources {
+    pub(super) reader: Option<ReaderDescription>,
+    pub(super) byte_source: Option<piik_core::wire::WatchByteSource>,
+}
+
 impl Drop for Registration {
     fn drop(&mut self) {
         self.cancel.send_replace(true);
@@ -424,14 +438,23 @@ impl Connection {
     }
 
     pub fn cancel_candidate(&self, page: Uuid, candidate: Uuid) { self.media.lock().unwrap().remove(&(page, Some(candidate))); }
-    pub fn scoped_source(&self, page: Uuid, candidate: Option<Uuid>) -> Option<piik_core::wire::WatchByteSource> {
-        self.media
-            .lock()
-            .unwrap()
+    pub(super) fn media_sources(&self, page: Uuid, candidate: Option<Uuid>) -> MediaSources {
+        let media = self.media.lock().unwrap();
+        let Some(active) = media
             .get(&(page, candidate))
             .and_then(|slot| slot.active.as_ref())
-            .filter(|active| !*active.cancel.borrow() && !*active.retired.borrow() && !*active.provider_retired.borrow())
-            .map(|active| active.source.clone())
+            .filter(|active| !*active.cancel.borrow() && !*active.retired.borrow())
+        else {
+            return MediaSources::default();
+        };
+        let byte_source = (!*active.provider_retired.borrow()).then(|| active.source.clone());
+        MediaSources {
+            reader: Some(ReaderDescription {
+                resource_id: active.source.resource_id,
+                format: active.source.format,
+            }),
+            byte_source,
+        }
     }
     fn retire_media(&self, page: Uuid, root: Uuid) {
         let removed = {
@@ -777,7 +800,7 @@ impl Connection {
         }
         let commit = match &operation {
             Operation::PageSelect { page_id, candidate_id, resource_id: Some(root), .. } => {
-                ensure!(self.scoped_source(*page_id, Some(*candidate_id)).is_some_and(|s| s.resource_id == *root), "watch_source_retired");
+                ensure!(self.media_sources(*page_id, Some(*candidate_id)).byte_source.is_some_and(|s| s.resource_id == *root), "watch_source_retired");
                 Some((*page_id, *candidate_id, *root))
             }
             _ => None,
@@ -943,7 +966,7 @@ mod tests {
         server.abort(); let _ = server.await;
         let Some(HostCommand::RevokeWatchReader { resource_id: root }) = revoked.expect("accepted queued reply leaked its reader") else { panic!("accepted queued reply leaked its reader: no revocation") };
         assert_eq!(root, resource_id);
-        assert!(connection.scoped_source(page, None).is_none());
+        assert!(connection.media_sources(page, None).byte_source.is_none());
         assert_eq!(reader.read(resource_id, 0, Some(1)).await.unwrap_err().to_string(), "watch_source_retired");
     }
 
@@ -996,11 +1019,11 @@ mod tests {
         };
         let (prepared, ()) = tokio::join!(prepare, register);
         let old: piik_core::wire::WatchByteSource = serde_json::from_value(prepared.unwrap()).unwrap();
-        assert_eq!(connection.scoped_source(page, None).unwrap().session_id, old_session);
+        assert_eq!(connection.media_sources(page, None).byte_source.unwrap().session_id, old_session);
 
         // Resynchronizing the same NativePeers is the short-resume path, not retirement.
         peers.resync(Vec::new()).await.unwrap();
-        assert_eq!(connection.scoped_source(page, None).unwrap().resource_id, old.resource_id);
+        assert_eq!(connection.media_sources(page, None).byte_source.unwrap().resource_id, old.resource_id);
         let result = connection.read_resource(page, old.resource_id, old.resource_id, Uuid::new_v4(), 0, 1).unwrap().await.unwrap();
         assert_eq!(result["bytesBase64"], "Kg==");
         assert!(connection.take_media_changes().is_empty());
@@ -1010,7 +1033,10 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), requests.recv()).await.unwrap().unwrap();
         ready.send_replace(None);
         peers.close().await.unwrap();
-        assert!(connection.scoped_source(page, None).is_none());
+        let sources = connection.media_sources(page, None);
+        assert!(sources.byte_source.is_none());
+        let reader = sources.reader.unwrap();
+        assert_eq!((reader.resource_id, reader.format), (old.resource_id, old.format));
         let changed = tokio::time::timeout(Duration::from_secs(2), connection.media_changes()).await.unwrap();
         assert_eq!(changed, BTreeSet::from([page]));
         assert!(!waiting.is_finished());
@@ -1028,10 +1054,12 @@ mod tests {
         result.send(Ok(WatchReaderRegistration { session_id: new_session, retired })).unwrap();
         let changed = tokio::time::timeout(Duration::from_secs(2), connection.media_changes()).await.unwrap();
         assert_eq!(changed, BTreeSet::from([page]));
-        let fresh = connection.scoped_source(page, None).unwrap();
+        let fresh = connection.media_sources(page, None).byte_source.unwrap();
         assert_eq!(fresh.session_id, new_session);
         assert_eq!(fresh.resource_id, old.resource_id);
         connection.stop_media(page);
+        let sources = connection.media_sources(page, None);
+        assert!(sources.reader.is_none() && sources.byte_source.is_none());
         assert_eq!(waiting.await.unwrap().unwrap_err().to_string(), "watch_source_retired");
         let Some(HostCommand::RevokeWatchReader { resource_id }) = commands.recv().await else { panic!("revoke expected") };
         assert_eq!(resource_id, old.resource_id);
@@ -1081,12 +1109,12 @@ mod tests {
         connection.media.lock().unwrap().insert((page, None), staged_reader(Uuid::new_v4()));
         connection.media.lock().unwrap().insert((page, Some(candidate)), staged_reader(root));
         connection.stop_media(page);
-        assert!(connection.scoped_source(page, None).is_none());
-        assert_eq!(connection.scoped_source(page, Some(candidate)).unwrap().resource_id, root);
+        assert!(connection.media_sources(page, None).byte_source.is_none());
+        assert_eq!(connection.media_sources(page, Some(candidate)).byte_source.unwrap().resource_id, root);
         connection.media.lock().unwrap().insert((page, None), staged_reader(Uuid::new_v4()));
         connection.close_page(page);
-        assert!(connection.scoped_source(page, None).is_none());
-        assert!(connection.scoped_source(page, Some(candidate)).is_none());
+        assert!(connection.media_sources(page, None).byte_source.is_none());
+        assert!(connection.media_sources(page, Some(candidate)).byte_source.is_none());
     }
 
     #[tokio::test]
@@ -1104,8 +1132,8 @@ mod tests {
         connection.media.lock().unwrap().insert((page, Some(candidate)), staged_reader(next));
         reply.send(Ok(Value::Null)).unwrap();
         assert_eq!(selecting.await.unwrap().unwrap_err().to_string(), "watch_source_retired");
-        assert!(connection.scoped_source(page, None).is_none());
-        assert_eq!(connection.scoped_source(page, Some(candidate)).unwrap().resource_id, next);
+        assert!(connection.media_sources(page, None).byte_source.is_none());
+        assert_eq!(connection.media_sources(page, Some(candidate)).byte_source.unwrap().resource_id, next);
     }
 
     #[tokio::test]
