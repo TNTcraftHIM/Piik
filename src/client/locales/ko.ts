@@ -1159,7 +1159,7 @@ export const ko = {
   "host.start": "공유 시작",
   "host.sourcePicker.title": "공유할 항목 선택",
   "host.sourcePicker.browser": "화면 공유하기",
-  "host.sourcePicker.browserHint": "브라우저에서 공유할 대상을 선택하세요. 오디오 공유 옵션이 있으면 켤 수 있어요.",
+  "host.sourcePicker.browserHint": "화면, 앱 창, 브라우저 탭 중에서 공유할 대상을 선택하세요. 오디오 공유 옵션이 있으면 켤 수 있어요.",
   "host.sourcePicker.cameraHint": "카메라는 영상만 공유해요. 공유 설정 → 소리에서 마이크나 가상 오디오 입력을 선택하세요.",
   "host.sourcePicker.camera": "카메라 공유: {title}",
   "host.camera.denied": "카메라 접근이 허용되지 않았어요. 접근을 허용한 뒤 다시 시도하세요.",

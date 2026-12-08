@@ -1173,7 +1173,7 @@ export const en: Record<CopyKey, string> = {
   "host.start": "Start sharing",
   "host.sourcePicker.title": "Choose what to share",
   "host.sourcePicker.browser": "Share a screen",
-  "host.sourcePicker.browserHint": "Choose a source in your browser. Turn on audio if offered.",
+  "host.sourcePicker.browserHint": "Choose a screen, application window or browser tab. Turn on audio if offered.",
   "host.sourcePicker.cameraHint": "Camera shares video only. Choose a microphone or virtual audio input in Share settings → Sound.",
   "host.sourcePicker.camera": "Share camera: {title}",
   "host.camera.denied": "Camera access was not allowed. Allow access, then try again.",

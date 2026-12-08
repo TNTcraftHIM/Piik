@@ -1154,7 +1154,7 @@ export const ja = {
   "host.start": "共有を開始",
   "host.sourcePicker.title": "共有するものを選択",
   "host.sourcePicker.browser": "画面を共有",
-  "host.sourcePicker.browserHint": "ブラウザーで共有元を選びます。音声共有の選択肢があればオンにできます。",
+  "host.sourcePicker.browserHint": "画面、アプリのウィンドウ、ブラウザーのタブから共有するものを選びます。音声共有の選択肢があればオンにできます。",
   "host.sourcePicker.cameraHint": "カメラは映像だけを共有します。音声は「共有設定」→「音声」でマイクや仮想音声入力を選択してください。",
   "host.sourcePicker.camera": "カメラを共有：{title}",
   "host.camera.denied": "カメラへのアクセスが許可されませんでした。許可してから再試行してください。",

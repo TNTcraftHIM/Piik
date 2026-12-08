@@ -1171,7 +1171,7 @@ export const zh = {
   "host.start": "开始分享",
   "host.sourcePicker.title": "选择分享来源",
   "host.sourcePicker.browser": "共享画面",
-  "host.sourcePicker.browserHint": "在浏览器中选择来源。如果有分享音频选项，可开启它。",
+  "host.sourcePicker.browserHint": "选择屏幕、应用窗口或浏览器标签页。如果有分享音频选项，可开启它。",
   "host.sourcePicker.cameraHint": "摄像头只分享画面。声音可在“分享设置 → 声音”中选择麦克风或虚拟音频输入。",
   "host.sourcePicker.camera": "分享摄像头：{title}",
   "host.camera.denied": "未获得摄像头权限，请允许访问后重试。",

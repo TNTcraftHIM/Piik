@@ -1154,7 +1154,7 @@ export const zhHant = {
   "host.start": "開始分享",
   "host.sourcePicker.title": "選擇分享來源",
   "host.sourcePicker.browser": "共享畫面",
-  "host.sourcePicker.browserHint": "在瀏覽器中選擇來源。如果有分享音訊選項，可開啟它。",
+  "host.sourcePicker.browserHint": "選擇螢幕、應用程式視窗或瀏覽器分頁。如果有分享音訊選項，可開啟它。",
   "host.sourcePicker.cameraHint": "攝影機只分享畫面。聲音可在「分享設定 → 聲音」中選擇麥克風或虛擬音訊輸入。",
   "host.sourcePicker.camera": "分享攝影機：{title}",
   "host.camera.denied": "未獲得攝影機權限，請允許存取後重試。",
