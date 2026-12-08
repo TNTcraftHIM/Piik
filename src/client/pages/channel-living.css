@@ -114,7 +114,7 @@
 .c3-people-body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 14px; overscroll-behavior: contain; scrollbar-width: thin; }
 .c3-people-body .c3-section-label { padding-inline: 8px; }
 .c3-people-group + .c3-people-group { margin-top: 18px; }
-.c3-people-group h3 { display: flex; align-items: baseline; gap: 8px; margin-block: 4px 8px; }
+.c3-people-group h3 { margin-block: 4px 8px; }
 .c3-people-group h3 > span { font-weight: var(--type-weight-regular); }
 .c3-users { display: grid; gap: 4px; }
 .c3-user { min-width: 0; padding: 9px 6px; }
