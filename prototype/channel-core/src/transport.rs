@@ -54,6 +54,14 @@ struct Pair {
     was_confirmed: bool,
 }
 
+impl Pair {
+    fn confirmed_for(&self, key: PairKey, identity: &crate::identity::Identity) -> bool {
+        DiscoveryEdge::current(key, identity).is_some_and(|edge| {
+            self.confirmed_by == [Some(edge.sockets.0), Some(edge.sockets.1)]
+        })
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct DiscoveryEdge {
     pub endpoints: (Uuid, Uuid),
@@ -130,9 +138,8 @@ impl TransportBook {
         let mut free = online.clone();
         for (&(a, b), pair) in &self.pairs {
             if !online.contains(&a) || !online.contains(&b) { continue; }
-            let established = DiscoveryEdge::current((a,b), identity).is_some_and(|edge|
-                pair.confirmed_by == [Some(edge.sockets.0), Some(edge.sockets.1)]
-                    && pair.disconnected_by == [None, None]);
+            let established = pair.confirmed_for((a, b), identity)
+                && pair.disconnected_by == [None, None];
             if pair.interest != Interest::Idle && !established {
                 free.remove(&a);
                 free.remove(&b);
@@ -538,16 +545,18 @@ impl TransportBook {
                 })
         })
     }
+    pub(crate) fn is_confirmed(&self, key: PairKey, identity: &crate::identity::Identity) -> bool {
+        self.pairs
+            .get(&key)
+            .is_some_and(|pair| pair.confirmed_for(key, identity))
+    }
+
     pub(crate) fn confirmed_pairs<'a>(
         &'a self,
         identity: &'a crate::identity::Identity,
     ) -> impl Iterator<Item = (Uuid, Uuid)> + 'a {
-        self.pairs.iter().filter_map(|(&(a, b), pair)| {
-            let sockets = [
-                identity.sessions.get(&a)?.connection?,
-                identity.sessions.get(&b)?.connection?,
-            ];
-            (pair.confirmed_by == sockets.map(Some)).then_some((a, b))
+        self.pairs.iter().filter_map(|(&key, pair)| {
+            pair.confirmed_for(key, identity).then_some(key)
         })
     }
 
@@ -668,12 +677,15 @@ mod tests {
         let id = confirm(&mut book, &e);
         let (a, b) = e.endpoints;
         let (sa, sb) = e.sockets;
-        let identity = identity_for(&e);
+        let mut identity = identity_for(&e);
         assert!(book.observe_disconnected(a, sa, id, true));
+        assert!(book.is_confirmed(e.endpoints, &identity));
         assert_eq!(
             book.confirmed_pairs(&identity).collect::<Vec<_>>(),
             vec![(a, b)]
         );
+        identity.sessions.get_mut(&a).unwrap().connection = Some(Uuid::new_v4());
+        assert!(!book.is_confirmed(e.endpoints, &identity));
         assert!(!book.observe_disconnected(b, sb, id, false));
         assert!(!book.observe_disconnected(a, sa, id, true));
         assert_eq!(book.pairs[&e.endpoints].disconnected_by, [Some(sa), None]);
