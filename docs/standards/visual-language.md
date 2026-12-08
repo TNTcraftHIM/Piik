@@ -889,7 +889,8 @@ warning triangle.
 | Participants and room / 人与房间 | `users`, `couch`, `door` | People, shared room, room entry. Use the shared pawn for a person and `HostMark` for Host authority. |
 | Create / 创建 | `plus` | Create the named object. |
 | Delete and remove / 删除与移除 | `trash` | Delete or remove a stored object, local copy or granted access. The label and confirmation name the affected object and scope. |
-| Close and cancel / 关闭与取消 | `x` | Close, cancel or dismiss a surface or local viewing. Ending a share for others uses Stop. |
+| Close and cancel / 关闭与取消 | `x` | Close, cancel or dismiss a surface, a pending request or a notice. Stopping one's own viewing uses the crossed eye; ending a share for others uses Stop. |
+| Viewing / 观看 | `eye`, `eyeOff` | Watching a share and its viewers. The crossed eye stops one's own viewing and marks a person who is not watching. |
 | Shared screen / 共享画面 | `tv`, `MiniTv`, 📺 | Media or its sharing source. The TV beside a name identifies the source; the crown on a person identifies the role. |
 | Multiple-picture layout / 多画面布局 | `screenGrid`, `screenFocus` | Equal-weight tiles or one large picture with a thumbnail strip. These change the layout of existing players; fullscreen and subscriptions keep their own controls. |
 | Workspace navigation / 界面导航 | `sidebar` | Show or fold the surrounding workspace navigation. This does not start sharing or enter fullscreen. |

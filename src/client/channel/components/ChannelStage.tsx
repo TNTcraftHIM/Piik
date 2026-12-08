@@ -466,7 +466,9 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           const remainder = active.length % (columns ?? 1);
           const centeredStart = !source.hidden && !focused && remainder && index === active.length - remainder ? (columns ?? 1) - remainder + 1 : undefined;
           const size = fitGrid ? tileSizes?.[index] : undefined;
-          const compactCaption = !!size && size.width <= 480;
+          // A caption narrower than 480 px keeps glyphs; Focus measures only its grid, which the focused picture spans.
+          const captionWidth = fitGrid ? size?.width : isFocused ? focusedWidth : undefined;
+          const compactCaption = thumbnail || captionWidth !== undefined && captionWidth <= 480;
           const tileStyle = {
             gridColumn: centeredStart ? `${centeredStart} / span 2` : undefined,
             "--stage-picture-width": size && `${size.width}px`,
@@ -559,9 +561,13 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                       title={{ text: t("screen.stopSharing", { title }) }}
                       hint="hint-share-stop" busy={source.pending} disabled={source.pending} onClick={() => onStop(source.id)} /></span>
                   </div>}
-                  {(waiting || !source.owned) && <span className="c3-monitor-close"><Btn icon="eyeOff" quiet size="dense"
-                    title={{ text: t("screen.stopWatching", { title }) }} cap={compactCaption ? undefined : "screen.stopWatching.short"}
-                    hint="hint-close" busy={unwatchBusy} disabled={unwatchBusy} onClick={waiting ? source.onClose : () => onUnwatch(source.id)} /></span>}
+                  {(waiting || !source.owned) && <span className="c3-monitor-close">{(waiting ? source.recovering : source.subscribed)
+                    ? <Btn icon="eyeOff" quiet size="dense" title={{ text: t("screen.stopWatching", { title }) }} textTooltip
+                      cap={compactCaption ? undefined : "screen.stopWatching.short"}
+                      busy={unwatchBusy} disabled={unwatchBusy} onClick={waiting ? source.onClose : () => onUnwatch(source.id)} />
+                    : <Btn icon="x" quiet size="dense" title={waiting ? "notice.dismiss" : "common.cancel"} hint="hint-close"
+                      cap={waiting || compactCaption ? undefined : "common.cancel"}
+                      busy={unwatchBusy} disabled={unwatchBusy} onClick={waiting ? source.onClose : () => onUnwatch(source.id)} />}</span>}
                 </div>
               </div>
               {microphone && <ChannelSettingsError error={microphone.error ?? null} />}
@@ -653,7 +659,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
         <span className="c3-monitor-close"><Btn icon={source.subscribed ? "eyeOff" : "x"} quiet size="dense"
           title={source.subscribed ? { text: t("screen.stopWatching", { title: source.title }) } : "common.cancel"}
           cap={compactCaption ? undefined : source.subscribed ? "screen.stopWatching.short" : "common.cancel"}
-          hint="hint-close" busy={source.leaving} disabled={source.leaving}
+          hint={source.subscribed ? undefined : "hint-close"} textTooltip={source.subscribed} busy={source.leaving} disabled={source.leaving}
           onClick={source.onLeave} /></span>}
       </div>
     </div></footer>
