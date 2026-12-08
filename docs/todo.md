@@ -211,7 +211,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   format, playback mode, reads and seek events. Check element-volume
   restrictions against audible output.
 - [ ] **App path-preparation field acceptance.** On independent networks, verify
-  preparation feedback through App-assisted viewing and Native voice relay paths.
+  preparation feedback through App-assisted viewing, Native voice relays and
+  file-only App pairs.
   Correlate the displayed result with the selected path and actual playback.
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
@@ -422,7 +423,10 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 - [ ] **Shared interface refinement.** Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
-  physical phones. Keep these refinements separate from the functional candidate.
+  physical phones. Let resting phone voice and share actions share a row when
+  they fit, without reserving a column for an absent Chat control; preserve
+  wrapping for the active call. Keep these refinements separate from the
+  functional candidate.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the
