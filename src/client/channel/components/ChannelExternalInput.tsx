@@ -32,8 +32,9 @@ export function ChannelExternalInput({ input, busy, onStop, onClose }: {
     if (!owner?.defaultView) return;
     const panel = owner.getElementById(panelId);
     trigger.current = owner.activeElement instanceof owner.defaultView.HTMLElement ? owner.activeElement : null;
-    // OBS is opened programmatically. Give its sheet the same invoker as
-    // the declarative tool buttons so native dismissal can return focus.
+    // OBS is opened programmatically. Name its opener as the source, as the
+    // declarative tool buttons do, so the panel follows it in keyboard order;
+    // FloatingPanel returns focus to the same trigger when it closes.
     panel?.showPopover(trigger.current ? { source: trigger.current } : undefined);
   }, [owner, panelId]);
   const state = input.state === "live" ? t("screen.obsLive")
