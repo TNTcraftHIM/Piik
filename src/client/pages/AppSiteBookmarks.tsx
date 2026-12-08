@@ -43,6 +43,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const [openError, setOpenError] = useState<string>();
   const [opening, setOpening] = useState(false);
   const promptId = useId();
+  const originId = useId();
   const [certificatePrompt, setCertificatePrompt] = useState<{ details: SiteCertificateRequired; decide(trust: boolean): void }>();
   const [management, setManagement] = useState<{ origin?: string }>();
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
@@ -171,9 +172,9 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         </div>
       </section>}
     {render && management && <ChannelSettingsDialog title={t("client.sites.title")} closeDisabled={busy} onClose={() => setManagement(undefined)}>{editor}</ChannelSettingsDialog>}
-    {pending && !certificatePrompt && <ChannelSettingsDialog compact alert describedBy={promptId} closeDisabled={opening} title={t(windowNavigation ? "client.bookmarks.switchTitle" : "client.connect.openSite")} onClose={cancelNavigation}>
-      <div className="c3-settings-panels lr-site-bookmark-form"><strong id={promptId} className="lr-site-bookmark-target" dir="ltr">{new URL(pending).origin}</strong>
-        {opening ? <p role="status">{t("channel.siteEntry.checkingSite")}</p> : windowNavigation && <p>{t("client.bookmarks.switchHint")}</p>}
+    {pending && !certificatePrompt && <ChannelSettingsDialog compact alert describedBy={!opening && windowNavigation ? `${originId} ${promptId}` : originId} closeDisabled={opening} title={t(windowNavigation ? "client.bookmarks.switchTitle" : "client.connect.openSite")} onClose={cancelNavigation}>
+      <div className="c3-settings-panels lr-site-bookmark-form"><strong id={originId} className="lr-site-bookmark-target" dir="ltr">{new URL(pending).origin}</strong>
+        {opening ? <p role="status">{t("channel.siteEntry.checkingSite")}</p> : windowNavigation && <p id={promptId}>{t("client.bookmarks.switchHint")}</p>}
         {openError && <p role="alert">{openError}</p>}
         <div className="lr-site-bookmark-form-actions"><div>
           <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" disabled={opening} onClick={cancelNavigation} />
@@ -182,9 +183,9 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         </div></div>
       </div>
     </ChannelSettingsDialog>}
-    {certificatePrompt && <ChannelSettingsDialog compact alert describedBy={promptId} title={t("client.bookmarks.certificateTitle")} onClose={() => decideCertificate(false)}>
+    {certificatePrompt && <ChannelSettingsDialog compact alert describedBy={`${originId} ${promptId}`} title={t("client.bookmarks.certificateTitle")} onClose={() => decideCertificate(false)}>
       <div className="c3-settings-panels lr-site-bookmark-form">
-        <strong className="lr-site-bookmark-target" dir="ltr">{certificatePrompt.details.origin}</strong>
+        <strong id={originId} className="lr-site-bookmark-target" dir="ltr">{certificatePrompt.details.origin}</strong>
         <p id={promptId}>{t("client.bookmarks.certificateHint")}</p>
         <details>
           <summary>{t("client.bookmarks.certificateFingerprint")}</summary>
