@@ -30,5 +30,15 @@ research, verification status and TODO.
 The Auto wording now distinguishes retaining the compatible capture format
 from updating the output representations eligible for trial; code is unchanged.
 
+I am completing the existing internal-naming TODO in one coordinated change.
+I own the move from `prototype` to `crates/{core,native,browser,mpd,server,android,nat}`
+and the build/package/import references until I send its ending commit. Cargo
+packages become `piik-*`, with `piik-server` and `piik-app` executable targets.
+Existing crate/workspace boundaries stay in place. The Android library filename
+and its bundled loader change together; JNI class/method identities, discovery
+and health markers, wire/storage identifiers and pinned historical evidence stay
+with their existing contracts. Please limit overlapping edits to behavior fixes
+while this coordinated rename is in progress.
+
 Beta.122 remains frozen at `5f1e29d2c`.
 The reported beta.120 invitation wait and green preview edge remain unclassified.
