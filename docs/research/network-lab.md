@@ -454,6 +454,13 @@ from the viewer's result. Current encoder output scheduling differs from that
 historical build, so these figures are not current-binary acceptance. Source
 uplink relief remains open; these controls do not justify weakening the proof.
 
+A Windows stable-tree comparison used a Chromium page-wide UDP throttle and
+verified Native forwarding into two presenting viewers. The direct topology also
+put the Browser encoding pool's local RTC traffic in that queue. It therefore
+did not isolate source WAN contention, and its playback difference cannot decide
+the benefit of retiring a WAN copy. That comparison needs an actual egress queue
+that excludes the local encoding path; the current receiver proof stays unchanged.
+
 ### Direct shortcut with a cross-room relay
 
 A four-Browser control on the `dc57b4867` routing implementation kept A's own
