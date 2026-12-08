@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "../../components/living/primitives";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../ui/copy";
 import { U32_MAX } from "../../../shared/core-limits";
@@ -52,7 +53,7 @@ export function ChannelForwardingSettingsForm({ channel }: { channel: ChannelCon
 function ForwardingDetails({ summary, children }: { summary: string; children: ReactNode }) {
   const { t } = useCopy();
   return <details className="c3-forwarding-settings c3-settings-details">
-    <summary><span>{t("channel.forwarding.title")}</span><span className="c3-settings-value">{summary}</span></summary>
+    <DisclosureSummary><span>{t("channel.forwarding.title")}</span><span className="c3-settings-value">{summary}</span></DisclosureSummary>
     <div className="c3-forwarding-form"><p>{t("channel.forwarding.note")}</p>{children}</div>
   </details>;
 }

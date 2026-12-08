@@ -91,7 +91,7 @@ function ActivationThreshold({ channel, disabled, captured }: {
   const dbfs = level === undefined ? undefined : dbfsFromLevel(level);
   const position = (value: number) => `${Math.min(100, Math.max(0, (value - min) / (max - min) * 100))}%`;
   const valueText = `${threshold} dB`;
-  return <div className="lr-door-group lr-audio-settings c3-voice-activation">
+  return <div className="lr-door-group lr-audio-settings c3-voice-activation c3-setting-row c3-setting-wide">
     <label htmlFor={id}><span>{t("voice.mode.sensitivity")}</span><span className="lr-volume-value" aria-hidden="true">{valueText}</span></label>
     <input id={id} type="range" min={min} max={max} step={1} value={threshold} disabled={disabled} aria-valuetext={valueText}
       onChange={event => channel.setActivationThreshold(Number(event.target.value))} />

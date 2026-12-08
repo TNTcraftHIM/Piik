@@ -837,21 +837,30 @@ fn topology_waits_for_pending_read_policy_and_resumes_after_the_writer_reply() {
     let id = room(&mut network, owner, "private", false);
     let key = invite(&mut network, owner, &id);
     command(&mut network, reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
-    let query = || json!({"type":"room_topology","roomId":id,"requestId":"inspect-policy"});
+    let screen = Uuid::new_v4();
+    command(&mut network, owner, json!({"type":"publish","publication":{
+        "id":screen,"roomId":id,"kind":"screen","source":{"kind":"screen","name":null},
+        "videoSettings":{"ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":30,"maxBitrate":2500000},"degradationPreference":"balanced"}
+    }}));
+    let query = |publication: Option<Uuid>| json!({"type":"room_topology","roomId":id,"publicationId":publication,"requestId":"inspect-policy"});
     let has_topology = |effects: &Effects| effects.events.iter().any(|(recipient, event)|
         *recipient == reader && matches!(event, Event::Reply { request_id, result: ReplyResult::Topology { .. }, .. }
             if request_id == "inspect-policy"));
     let has_error = |effects: &Effects, code: &str| effects.events.iter().any(|(recipient, event)|
         *recipient == reader && matches!(event, Event::Reply { request_id, result: ReplyResult::Error { code: actual }, .. }
             if request_id == "inspect-policy" && actual == code));
-    assert!(has_topology(&command(&mut network, reader, query())));
+    for publication in [None, Some(screen)] {
+        assert!(has_topology(&command(&mut network, reader, query(publication))));
+    }
 
     // A pending name edit leaves the previously applied read policy valid.
     let pending = network.authority.handle(owner, Request::parse(&json!({
         "type":"update_room","roomId":id,"name":"Renamed","requestId":"rename"
     }).to_string()).unwrap(), 100);
     assert!(pending.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
-    assert!(has_topology(&command(&mut network, reader, query())));
+    for publication in [None, Some(screen)] {
+        assert!(has_topology(&command(&mut network, reader, query(publication))));
+    }
     network.deliver(pending);
 
     // The room writer refuses removing its owner, so reads resume unchanged.
@@ -859,19 +868,27 @@ fn topology_waits_for_pending_read_policy_and_resumes_after_the_writer_reply() {
         "type":"revoke_room_access","roomId":id,"userId":owner_user,"requestId":"refused-revoke"
     }).to_string()).unwrap(), 100);
     assert!(refused.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
-    assert!(has_error(&command(&mut network, reader, query()), "room_unavailable"));
+    for publication in [None, Some(screen)] {
+        assert!(has_error(&command(&mut network, reader, query(publication)), "room_unavailable"));
+    }
     let reply = network.deliver(refused);
     assert!(reply.events.iter().any(|(recipient, event)| *recipient == owner && matches!(event,
         Event::Reply { request_id, result: ReplyResult::Error { .. }, .. } if request_id == "refused-revoke")));
-    assert!(has_topology(&command(&mut network, reader, query())));
+    for publication in [None, Some(screen)] {
+        assert!(has_topology(&command(&mut network, reader, query(publication))));
+    }
 
     let revoked = network.authority.handle(owner, Request::parse(&json!({
         "type":"revoke_room_access","roomId":id,"userId":reader_user,"requestId":"revoke"
     }).to_string()).unwrap(), 100);
     assert!(revoked.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
-    assert!(has_error(&command(&mut network, reader, query()), "room_unavailable"));
+    for publication in [None, Some(screen)] {
+        assert!(has_error(&command(&mut network, reader, query(publication)), "room_unavailable"));
+    }
     network.deliver(revoked);
-    assert!(has_error(&command(&mut network, reader, query()), "room_access_required"));
+    for publication in [None, Some(screen)] {
+        assert!(has_error(&command(&mut network, reader, query(publication)), "room_access_required"));
+    }
 }
 
 #[test]

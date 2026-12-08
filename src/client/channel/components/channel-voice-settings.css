@@ -15,10 +15,10 @@
 .c3-voice-mode { display: grid; gap: 8px; }
 /* Three longer names take the row's width; a wider surface gives them its controls' column. */
 .c3-voice-mode > .c3-setting-row { grid-template-columns: minmax(0, 1fr); padding-block: 0; }
-.c3-voice-mode .lr-toggle { inline-size: 100%; --selection-item-min-width: 100%; }
+.c3-voice-mode .c3-setting-row > .lr-toggle { inline-size: 100%; --selection-item-min-width: 100%; }
 .c3-voice-mode .lr-toggle > label > span { justify-content: flex-start; }
 @media (min-width: 460px) {
-  .c3-voice-mode .lr-toggle { --selection-item-min-width: 30%; }
+  .c3-voice-mode .c3-setting-row > .lr-toggle { --selection-item-min-width: 30%; }
   .c3-voice-mode .lr-toggle > label > span { justify-content: center; text-align: center; }
 }
 /* The meter shares the slider's scale; the inset keeps it under the thumb's travel. */

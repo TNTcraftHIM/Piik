@@ -1,49 +1,54 @@
-import { useEffect, useId, useState } from "react";
-import type { CaptureDevice } from "../../media/capture-devices";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { refreshBrowserAudioDevices, type CaptureDevice } from "../../media/capture-devices";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { Tooltip } from "./Tooltip";
 import { Btn } from "./primitives";
 
 type DeviceList = { status: "loading" | "ready" | "failed"; devices: CaptureDevice[] };
-
-// Shared presentation only: the caller owns capture and device replacement.
+// The caller owns ongoing capture and device replacement.
 export function AudioDevicePicker({ value, load, onChange, label, disabled, revision, browser = true, output = false }: {
   value: string; load: (signal?: AbortSignal) => Promise<CaptureDevice[]>;
   onChange: (id: string) => void; label: CopyKey; disabled?: boolean; revision?: unknown; browser?: boolean; output?: boolean;
 }) {
   const [list, setList] = useState<DeviceList>({ status: "loading", devices: [] });
-  const [refresh, setRefresh] = useState(0);
+  const pending = useRef<{ controller: AbortController; requestAccess: boolean } | null>(null);
   const mediaDevices = browser ? navigator.mediaDevices : undefined;
   const unavailable = browser && (!mediaDevices?.enumerateDevices || !output && !mediaDevices.getUserMedia);
+  const canProbe = !!mediaDevices?.getUserMedia && (!output || !("selectAudioOutput" in mediaDevices));
+  const update = useCallback((requestAccess = false) => {
+    pending.current?.controller.abort();
+    const controller = new AbortController();
+    pending.current = { controller, requestAccess };
+    const { signal } = controller;
+    setList(previous => ({ ...previous, status: "loading" }));
+    const result = requestAccess ? refreshBrowserAudioDevices(load, signal) : load(signal);
+    void result.then(devices => {
+      if (!signal.aborted) setList({ status: "ready", devices });
+    }, () => {
+      if (!signal.aborted) setList(previous => ({ ...previous, status: "failed" }));
+    }).finally(() => {
+      if (pending.current?.controller === controller) pending.current = null;
+    });
+  }, [load]);
   useEffect(() => {
     if (unavailable) return;
-    let pending: AbortController;
-    const update = () => {
-      pending?.abort();
-      pending = new AbortController();
-      const { signal } = pending;
-      setList(previous => ({ ...previous, status: "loading" }));
-      void load(signal).then(devices => {
-        if (!signal.aborted) setList({ status: "ready", devices });
-      }, () => {
-        if (!signal.aborted) setList(previous => ({ ...previous, status: "failed" }));
-      });
-    };
+    // A permission refresh enumerates after the probe, including any changes while waiting.
+    const deviceChanged = () => { if (!pending.current?.requestAccess) update(); };
     update();
-    mediaDevices?.addEventListener("devicechange", update);
+    mediaDevices?.addEventListener("devicechange", deviceChanged);
     return () => {
-      pending.abort();
-      mediaDevices?.removeEventListener("devicechange", update);
+      pending.current?.controller.abort();
+      mediaDevices?.removeEventListener("devicechange", deviceChanged);
     };
-  }, [load, refresh, revision, mediaDevices, unavailable]);
+  }, [update, revision, mediaDevices, unavailable]);
 
   return <AudioDeviceSelect value={value} list={list} label={label} disabled={disabled} unavailable={unavailable}
-    onChange={onChange} onRefresh={() => setRefresh(value => value + 1)} output={output} browser={browser} />;
+    onChange={onChange} onRefresh={() => update(canProbe)} output={output} permissionHint={canProbe} />;
 }
 
-export function AudioDeviceSelect({ value, list, label, disabled, unavailable, onChange, onRefresh, output, browser }: {
+export function AudioDeviceSelect({ value, list, label, disabled, unavailable, onChange, onRefresh, output, permissionHint }: {
   value: string; list: DeviceList; label: CopyKey; disabled?: boolean; unavailable?: boolean;
-  onChange: (id: string) => void; onRefresh?: () => void; output?: boolean; browser?: boolean;
+  onChange: (id: string) => void; onRefresh?: () => void; output?: boolean; permissionHint?: boolean;
 }) {
   const { t } = useCopy();
   const id = useId(), messageId = id + "-message";
@@ -55,8 +60,8 @@ export function AudioDeviceSelect({ value, list, label, disabled, unavailable, o
     : selected?.label || t(busy ? "common.loading" : deviceLabel);
   const status = unavailable ? t("voice.error.microphoneUnavailable")
     : list.status === "failed" ? t("host.device.listFailed")
-    : browser && output && !busy && !devices.length && !("selectAudioOutput" in navigator.mediaDevices) ? t("voice.output.permissionHint")
-    : browser && !output && !busy && devices.every(device => !device.label) ? t("host.device.permission.microphone") : undefined;
+    : permissionHint && !busy && devices.every(device => !device.label)
+      ? t(output ? "voice.output.permissionHint" : "host.device.permission.microphone") : undefined;
 
   const select = <select id={id} value={value} disabled={disabled || unavailable} aria-busy={busy || undefined}
       aria-describedby={status ? messageId : undefined} onChange={event => onChange(event.target.value)}>

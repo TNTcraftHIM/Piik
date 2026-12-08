@@ -11,7 +11,7 @@ import { useLayer } from "../../ui/layer-history";
 import { isDismissKey } from "../../ui/shortcut-key";
 import { panelWindowAPI, SurfaceDocument, usePanelWindow } from "../../ui/panel-window";
 import { navigateTabs } from "../../ui/tab-navigation";
-import { Btn, Chip, FieldCap, SegmentedChoice, SwitchItem } from "./primitives";
+import { DisclosureSummary, Btn, Chip, FieldCap, SegmentedChoice, SwitchItem } from "./primitives";
 import { Tooltip } from "./Tooltip";
 import { RemoteShortcutSelect } from "./RemoteShortcutSelect";
 import "./floating-panel.css";
@@ -221,10 +221,9 @@ export function RemoteKeyboard({ input, close, mouseControl, inputSurface, touch
     </>}
     </div>
     <details className="lr-settings-disclosure lr-remote-keyboard-settings" onFocusCapture={reset}>
-      <summary aria-label={t("remote.localSettings")}>
-        <span><Glyph name="sliders" size={17} />{t("remote.localSettings")}</span>
-        <Glyph name="chevron" size={16} className="lr-sharing-chevron" />
-      </summary>
+      <DisclosureSummary aria-label={t("remote.localSettings")}>
+        {t("remote.localSettings")}
+      </DisclosureSummary>
       <div className="lr-remote-settings-fields">
         <RemoteShortcutSelect value={releaseKey} onChange={onReleaseKeyChange} mac={navigator.platform.startsWith("Mac")} />
         {virtualSticks && <SwitchItem label={t("remote.virtualSticks")}

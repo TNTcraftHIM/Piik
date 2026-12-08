@@ -16,9 +16,11 @@ export function MicrophoneSettings({ enabled, disabled, volume, onVolume, device
       <AudioDevicePicker value={deviceId} load={loadDevices}
         label={sharing ? "host.commentary.device" : "voice.input.device"}
         onChange={onDevice} disabled={disabled} revision={enabled} browser={browser} />
-      <AudioVolumeControl volume={volume} onVolume={onVolume} disabled={disabled}
-        label={sharing ? "host.commentary.volume" : "voice.input.volume"}
-        hint={host ? "hint-microphone-volume" : "hint-voice-microphone-volume"} />
+      <div className="lr-microphone-volume lr-audio-settings">
+        <AudioVolumeControl volume={volume} onVolume={onVolume} disabled={disabled}
+          label={sharing ? "host.commentary.volume" : "voice.input.volume"}
+          hint={host ? "hint-microphone-volume" : "hint-voice-microphone-volume"} />
+      </div>
         {voiceProcessing !== undefined && onVoiceProcessing ? <div className="lr-row-group">
           <SwitchItem checked={voiceProcessing} onChange={onVoiceProcessing} disabled={disabled}
             label={t("host.microphone.voiceProcessing")} note={t("host.microphone.voiceProcessingHint")}

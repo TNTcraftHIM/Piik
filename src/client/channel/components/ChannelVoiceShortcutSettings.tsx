@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
-import { Btn, SwitchItem } from "../../components/living/primitives";
+import { DisclosureSummary, Btn, SwitchItem } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy } from "../../ui/copy";
 import { useSurfaceDocument } from "../../ui/panel-window";
@@ -53,7 +53,7 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
 
   return <details className="c3-voice-shortcuts c3-settings-details" open={pushToTalk || undefined}
     onToggle={event => { if (event.target === event.currentTarget && !event.currentTarget.open) finish(); }}>
-    <summary id={id}>{t("voice.shortcuts.title")}</summary>
+    <DisclosureSummary id={id}>{t("voice.shortcuts.title")}</DisclosureSummary>
     <div className="c3-voice-shortcuts-body">
     {background.available && <SwitchItem checked={background.enabled} onChange={background.enable} label={t("voice.shortcuts.background")} />}
     <header>

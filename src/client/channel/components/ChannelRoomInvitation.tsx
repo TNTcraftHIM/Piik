@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { Btn } from "../../components/living/primitives";
+import { DisclosureSummary, Btn } from "../../components/living/primitives";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -137,7 +137,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
       copyLabel={passwordLink || room.access === "public" ? t("invite.room.copyLink") : t("invite.room.copyInvitation")} />}
     {manageAddress}
     {room.access === "private" && !passwordLink && can(room, "manage") && available && invitation.state === "available" &&
-      <details className="c3-settings-details"><summary>{t("invite.room.reset")}</summary>
+      <details className="c3-settings-details"><DisclosureSummary>{t("invite.room.reset")}</DisclosureSummary>
         <p>{t("invite.room.resetNote")}</p>{generate(true)}
       </details>}
     {can(room, "manage") && onManageAccess && <ChannelAction icon="lock" quiet

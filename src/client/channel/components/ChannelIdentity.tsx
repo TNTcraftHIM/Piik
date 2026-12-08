@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { MAX_NAME_UNITS } from "../../../shared/core-limits";
-import { Chip } from "../../components/living/primitives";
+import { DisclosureSummary, Chip } from "../../components/living/primitives";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { isIdentityImage } from "../identity-image";
@@ -106,7 +106,7 @@ export function ChannelIdentityFields({ name, icon, label, disabled, onName, onI
         disabled={disabled} onChange={event => onName(event.target.value)} />
     </label>
     <details className="c3-identity-appearance">
-      <summary><ChannelIdentityMark icon={icon} picture={roomPicture?.value} size={24} /><span>{t(roomPicture ? "room.settings.appearance" : "channel.identity.changeIconOrImage")}</span></summary>
+      <DisclosureSummary><ChannelIdentityMark icon={icon} picture={roomPicture?.value} size={24} /><span>{t(roomPicture ? "room.settings.appearance" : "channel.identity.changeIconOrImage")}</span></DisclosureSummary>
       {roomPicture ? <fieldset className="c3-identity-picker" disabled={disabled}>
         <legend>{t("room.settings.publicIcon")}</legend>
         <ChannelIconChoices value={icon} onChange={onIcon} disabled={disabled} />

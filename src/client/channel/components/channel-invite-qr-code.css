@@ -2,6 +2,4 @@
 .c3-invite-qr-content > p { margin: 12px 0 0; text-align: center; font-size: 13px; line-height: 1.5; }
 .c3-invite-qr-content > footer { display: flex; justify-content: center; margin-top: 12px; }
 .c3-invite-qr-details { min-width: 0; }
-.c3-invite-qr-details > summary { min-height: var(--control-size); padding-block: 12px; cursor: pointer; font-size: 12px; }
-.c3-invite-qr-details > summary > svg { vertical-align: middle; margin-inline-end: 8px; }
 .c3-invite-qr-content > svg { max-width: 256px; margin-inline: auto; }

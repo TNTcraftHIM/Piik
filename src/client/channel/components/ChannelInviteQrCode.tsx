@@ -3,7 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { useCopy } from "../../ui/copy";
 import { ChannelAction } from "./ChannelAction";
 import { downloadBlob } from "../../lib/download";
-import { Glyph } from "../../ui/icons";
+import { DisclosureSummary } from "../../components/living/primitives";
 import "./channel-invite-qr-code.css";
 
 class InvitationCode extends Component<{ value: string; label: string; failure: string; children: ReactNode }, { failed: boolean }> {
@@ -59,8 +59,8 @@ export function ChannelInviteQrCode({ url, disabled = false, label }: {
   </>;
   return <details className="c3-invite-qr-details" open={open}
     onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary aria-label={label} aria-disabled={!url || disabled || undefined}
-      onClick={event => { if (!url || disabled) event.preventDefault(); }}><Glyph name="qr" size={18} /><span>{label}</span></summary>
+    <DisclosureSummary aria-label={label} aria-disabled={!url || disabled || undefined}
+      onClick={event => { if (!url || disabled) event.preventDefault(); }}>{label}</DisclosureSummary>
     <div ref={panel} className="c3-invite-qr-content">{content}</div>
   </details>;
 }

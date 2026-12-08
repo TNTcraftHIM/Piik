@@ -59,7 +59,6 @@
   container: remote-keyboard-settings / inline-size;
   margin-top: 12px; padding-top: 6px; border-top: 1px solid var(--line); text-align: start;
 }
-.lr-remote-keyboard-settings > summary { min-height: var(--control-compact-size); color: var(--ink); font-size: 13px; font-weight: 650; }
 .lr-remote-settings-fields { display: grid; padding-inline: 8px; }
 .lr-remote-settings-fields > :is(.lr-remote-shortcut, .lr-switch-item) {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;

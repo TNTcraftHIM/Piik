@@ -1925,7 +1925,8 @@ impl Channel {
             return Err("room_unavailable");
         }
         let binding = room.binding().ok_or("room_unavailable")?;
-        if !(binding.routes_current() && binding.read_policy_current()) {
+        // Screen diagnostics can show the writer’s last applied graph during a route wake.
+        if !binding.read_policy_current() || (publication_id.is_none() && !binding.routes_current()) {
             return Err("room_unavailable");
         }
         let view = room

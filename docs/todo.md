@@ -225,7 +225,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   in macOS acceptance before changing the UDP dependency. Keep patch ownership
   in the [Native provenance](../prototype/channel-native/README.md#rtc-dependency).
 - [ ] **Audio device acceptance.** Verify physical output selection across shared
-  players. On unplug, check that the waiting player offers a device choice,
+  players. Retest beta.120's first-use device refresh on the reporting PC:
+  opening settings should not capture, while an explicit refresh can request
+  the missing permission and retire its temporary microphone immediately.
+  On unplug, check that the waiting player offers a device choice,
   retains the selection and recovers on replug. Check audible message alerts with the Windows
   App focused and in the background, including when it is visible but unfocused
   or behind another fullscreen window. Check alert suppression while its room's
@@ -335,8 +338,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   obtain a sender/receiver colour-bar or solid-colour comparison before changing
   bitrate, colour metadata or filters.
 - [ ] **3.0 iOS/iPadOS room voice feedback.** With noise processing disabled on
-  the phone/tablet, a computer listener reports mono sound. Check that device's
-  raw capture channels against its received sound; the shared microphone,
+  the phone/tablet, a computer listener reports mono sound. The beta.120 report
+  specifically hears sound only on the left. Compare actual PCM channel count
+  and per-channel level at capture, publication and PC decoding during the same
+  attempt, with processing off and on; configured Web Audio channel counts do
+  not establish the input's actual width. The shared microphone,
   two-hop relay and per-person volume paths retain stereo in controlled input.
   [Media fidelity](./research/media-fidelity.md#30-room-microphone) owns the evidence.
 - [ ] **Linux capture ends after selection (#499).** Follow
@@ -381,17 +387,21 @@ features and reports awaiting field reproduction remain in Now or Next.
 ## Next
 
 - [ ] **Shared interface refinement.** Reuse brand and sidebar feedback in the
-  launcher and room shell. Separate the site name from its settings action,
-  distinguish the layout selector from App status, and align audio sliders and
-  spacing with other settings rows. Preserve button motion and focus at the
+  launcher and room shell. Distinguish the layout selector from App status.
+  Align the self avatar, nickname and edit action without the redundant name
+  hint; assess shared cropping at the existing avatar/site/room image owner.
+  Preserve button motion and focus at the
   Sites window's scrolling edge. Give public-address actions priority over
-  low-frequency site details when opened from an invitation. Review these
-  shared owners together after the current functional candidate is ready.
-- [ ] **Topology inspection during route updates.** Separate the freshness
-  needed for an observed screen graph from the room-wide connection scope.
-  A pending route wake can currently reject an authorized screen query.
-  Preserve current read policy and room access while reviewing that boundary;
-  keep observation failures visible in the routing experiment.
+  low-frequency site details when opened from an invitation. Finish the
+  diagnostic report's immediate-action/options grouping. Source-picker defaults
+  should remember only explicit changes and preserve an existing share's own
+  choices during replacement. Review these shared owners together after the
+  current functional candidate is ready.
+- [ ] **Remember App exit choice.** Offer an optional remembered Background or
+  Quit action in the exit confirmation, never saving Cancel. Keep the choice
+  with this App's preferences and let App settings restore the prompt. Preserve
+  platform support for continuing in the background and the current no-impact
+  exit behavior.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the

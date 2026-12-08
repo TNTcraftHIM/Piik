@@ -9,7 +9,7 @@ import { defaultIndexedTracks, type WatchOffer } from "../watch-plan";
 import { indexedMediaSelection } from "../watch-indexed-source";
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CaptureSourcePicker, RenderEndpointSelect, type NativeSourceList } from "../../components/living/CaptureSourcePicker";
-import { Btn, SwitchItem } from "../../components/living/primitives";
+import { DisclosureSummary, Btn, SwitchItem } from "../../components/living/primitives";
 import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { LiveAudioExclusion } from "../../components/living/AudioExclusionSelect";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
@@ -79,7 +79,7 @@ function ShareTitleEditor({ sharing, channel, disabled }: {
     setOpen(event.currentTarget.open);
     if (event.currentTarget.open) setDraft(sharing.title ?? "");
   }}>
-    <summary ref={summary}>{t("screen.shareTitle")}</summary>
+    <DisclosureSummary ref={summary}>{t("screen.shareTitle")}</DisclosureSummary>
     {open && <form onSubmit={event => {
       event.preventDefault();
       void run(() => channel.setScreenTitle(sharing.id, draft.trim() || null), close);
@@ -412,7 +412,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       {settingsOpen && sharing?.kind === "screen" && <ShareTitleEditor key={sharing.id} sharing={sharing} channel={channel} disabled={disabled || busy} />}
       {externalInput?.state === "live" ? <div className="c3-settings-panels"><p>{t("screen.obsQualityHelp")}</p>
         {target && onExternal && <ChannelAction icon="cast" label={t("screen.obsSettings")} onClick={() => { close(); onExternal(target); }} />}
-        {directLimit && <details className="lr-sharing-connection"><summary>{t("host.settings.connection")}</summary>{directLimit}</details>}
+        {directLimit && <details className="lr-sharing-connection"><DisclosureSummary>{t("host.settings.connection")}</DisclosureSummary>{directLimit}</details>}
       </div>
         : <SharingSettings id={`${id}-quality`} open={settingsOpen} busy={qualityPending || microphonePending} connection={directLimit}
         presets={<QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
@@ -845,7 +845,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
     }); } : undefined} /> : sourceTarget && preview ? <PrivateWatchPreview media={preview} busy={busy} confirmLabel={confirmLabel}
       sourceName={(staged && source?.name) || sourceCandidate?.title}
       otherVideos={otherVideos && <details key={sourceCandidate?.id} className="c3-settings-details">
-        <summary>{t("watch.chooseOnCurrentPage")}</summary>{otherVideos}
+        <DisclosureSummary>{t("watch.chooseOnCurrentPage")}</DisclosureSummary>{otherVideos}
       </details>}
       onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, sourceTarget, preview), onClose); }}
       discardLabel={!page ? "watch.changeAddress" : pageSources ? "watch.browserSource.title" : "watch.chooseAnotherVideo"}
@@ -873,7 +873,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
           })}
         </div>}
         {selectedOption && <details className="c3-settings-details">
-          <summary>{t("watch.playbackMethod")}</summary>
+          <DisclosureSummary>{t("watch.playbackMethod")}</DisclosureSummary>
           <select className="lr-select" aria-label={t("watch.playbackMethod")} value={choice?.kind} disabled={busy}
             onChange={event => stageSource(event.target.value === selectedOption.preferred.kind ? selectedOption.preferred : selectedOption.alternate)}>
             {[selectedOption.preferred, selectedOption.alternate].map(option =>
@@ -884,7 +884,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
           action={t("watch.browserSource.skip")} icon="globe" selected={choice?.kind === "website"}
           disabled={busy} onSelect={() => stageSource(website)} />}
         {hasTrackChoices && <details className="c3-settings-details" open={source ? undefined : true}>
-          <summary>{t("watch.forward.trackOptions")}</summary>
+          <DisclosureSummary>{t("watch.forward.trackOptions")}</DisclosureSummary>
           <WatchIndexedTrackPicker choices={pageSources.indexed} onRetry={pageSources.retryIndexed} busy={busy} mainPlayback confirmLabel="watch.useTracks"
             onConfirm={(videoId, audioId) => stageSource({ kind: "indexed", videoId, audioId })} />
           {pageSources.mpd.length > 0 && <WatchMpdSourcePicker choices={pageSources.mpd} busy={busy} mainPlayback confirmLabel="watch.useTracks"
@@ -901,7 +901,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
             icon="play" disabled={busy} onSelect={() => chooseVideo(video.id)} />)}
         </div>}
         {!activityId && videos.length > 0 && <details className="c3-settings-details">
-          <summary>{t("watch.manual")}</summary>
+          <DisclosureSummary>{t("watch.manual")}</DisclosureSummary>
           <p>{t("watch.manualHelp")}</p>
           <div className="lr-source-picker-list c3-watch-source-list" data-text-list>
             {videos.map((video, index) => <CaptureSourceCard key={video.id} title={videoName(video, index)}
