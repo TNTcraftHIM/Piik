@@ -114,7 +114,7 @@
 .c3-screen-audience [data-viewing] > svg { flex: none; }
 .c3-screen-audience [data-viewing="failed"] { color: var(--danger-ink); }
 .c3-audience-count { margin-inline-start: 3px; }
-.c3-screen-audience-panel { width: 280px; padding: 12px; overflow-y: auto; }
+.c3-screen-audience-panel { width: 280px; overflow-y: auto; }
 .c3-screen-audience-panel > h3 { margin: 0 0 8px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-screen-audience-panel .c3-section-label { min-height: 0; margin: 0; padding-inline: 6px; }
 .c3-screen-audience-panel section + section { margin-top: 10px; }

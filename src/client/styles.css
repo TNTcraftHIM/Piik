@@ -41,12 +41,18 @@
   --tv-screen-radius: 8px;
   --tv-frame-background: linear-gradient(155deg, var(--frame-highlight), var(--frame) 75%);
   --tv-frame-shadow: inset 0 1px 0 rgb(255 255 255 / .16), 0 2px 0 var(--surface-shade), 0 12px 28px color-mix(in srgb, var(--surface-shade) 48%, transparent);
+  --surface-floating: var(--paper);
+  --floating-inset: 16px;
   --radius: 16px;
   --control-radius: 18px;
   --c3-shell-radius: 22px;
   --c3-surface-radius: var(--radius);
   --c3-inset-radius: 12px;
   --c3-media-radius: calc(var(--c3-surface-radius) - 1px);
+}
+
+:root:is([data-theme="dark"], .dark) {
+  --surface-floating: color-mix(in srgb, var(--paper) 94%, white);
 }
 
 html[data-theme="dark"] {
@@ -182,17 +188,21 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* Extra locales share one menu after the familiar shortcuts. */
 .lr-lang-more .lr-glyph:last-child { transition: transform var(--motion-control) var(--spring); }
 .lr-lang-more[aria-expanded="true"] .lr-glyph:last-child { transform: rotate(180deg); }
+/* Contextual surfaces share a frame; only movable windows use panel elevation. Cards inset 16 px, menus and tooltips keep their tighter insets. */
+:where(.lr-menu, .lr-anchored-card, .lr-floating-surface, .lr-comic-tip) {
+  padding: var(--floating-inset);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--c3-surface-radius);
+  background: var(--surface-floating);
+  color: var(--ink);
+  box-shadow: var(--control-shadow);
+}
 .lr-menu {
   position: fixed;
   inset: auto;
   margin: 0;
   width: min(252px, calc(100vw - 16px));
   padding: 8px;
-  border: 2.5px solid var(--ink);
-  border-radius: var(--control-radius);
-  color: var(--ink);
-  background: var(--paper);
-  box-shadow: var(--control-shadow), 0 8px 24px rgb(16 26 44 / .16);
   overflow: auto;
   overscroll-behavior: contain;
   font: 600 14px/1.4 var(--font);
@@ -614,17 +624,14 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-app-connect[aria-busy="true"] { opacity: 1; }
 .lr-app-connect.is-ready[data-update] > svg { color: var(--primary); }
 .lr-anchored-card {
-  position: fixed; inset: auto; margin: 0; padding: 16px;
+  position: fixed; inset: auto; margin: 0;
   width: min(300px, calc(100vw - 16px)); box-sizing: border-box;
-  color: var(--ink); background: var(--paper);
-  border: 1px solid var(--control-edge); border-radius: 20px;
-  box-shadow: var(--control-shadow), 0 12px 36px #101a2c33;
   overflow: auto; overscroll-behavior: contain;
 }
 .lr-anchored-card.lr-anchored-dialog { padding: 0; overflow: hidden; }
 .lr-anchored-dialog:popover-open { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 /* A titled card's header: its title on the line of its actions and close control, at the card's 16 px inset, with no rule below. */
-.lr-anchored-dialog > header { padding: 16px 16px 0; }
+.lr-anchored-dialog > header { padding: var(--floating-inset) var(--floating-inset) 0; }
 .lr-anchored-dialog-heading { display: flex; align-items: center; gap: 12px; }
 .lr-anchored-dialog-heading > :first-child {
   flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere;
@@ -1366,7 +1373,7 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-microphone-volume { display: grid; }
 .lr-audio-settings { min-width: 0; gap: 6px; }
 .lr-audio-volume-menu { display: inline-flex; flex: none; }
-.lr-audio-volume-popover { position: fixed; inset: auto; margin: 0; width: 224px; padding: 12px; border-radius: 16px; }
+.lr-audio-volume-popover { position: fixed; inset: auto; margin: 0; width: 224px; }
 .lr-audio-volume-popover:popover-open { display: grid; }
 .lr-audio-volume-popover > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .lr-audio-settings .lr-capture-device { padding: 0; }
@@ -1449,11 +1456,8 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
   width: max-content;
   max-width: min(320px, var(--tooltip-max-width, calc(100vw - 16px)));
   z-index: 30;
-  background: var(--paper);
   border: 2.5px solid var(--comic-tone, var(--ink));
-  border-radius: 14px;
   padding: 10px;
-  box-shadow: 0 6px 18px rgb(16 26 44 / .18);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--motion-feedback) ease, transform var(--motion-control) ease;
@@ -1462,7 +1466,6 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 .lr-comic-tip * { animation-play-state: inherit !important; }
 .lr-comic-tip.is-text {
   padding: 10px 14px;
-  color: var(--ink);
   font: 600 14px/1.6 var(--font);
   text-align: start;
   white-space: normal;
@@ -1504,7 +1507,7 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
   left: var(--tooltip-caret);
   width: 10px;
   height: 10px;
-  background: var(--paper);
+  background: var(--surface-floating);
   border: solid var(--comic-tone, var(--ink));
   border-width: 0 2.5px 2.5px 0;
   transform: translateX(-50%) rotate(45deg);

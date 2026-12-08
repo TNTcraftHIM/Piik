@@ -69,7 +69,6 @@
 .c3-share-list-trigger .lr-cap { font-variant-numeric: tabular-nums; }
 .c3-share-list {
   width: min(320px, calc(100vw - 16px));
-  padding: 8px;
   overflow: auto;
 }
 .c3-share-list:popover-open { display: grid; gap: 8px; }
@@ -111,7 +110,8 @@
   inset: auto;
   height: auto;
   min-height: 0;
-  padding: 16px;
+  padding: var(--floating-inset);
+  background: transparent;
   border-radius: inherit;
 }
 .c3-share-picker .lr-source-picker-panel { height: auto; }
