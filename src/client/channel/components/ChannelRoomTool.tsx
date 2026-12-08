@@ -22,9 +22,10 @@ function move(node: HTMLElement, parent: HTMLElement | null) {
 }
 
 /** Three page slots share one room tool without remounting their content. */
-export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home, triggerHome, surface, onSurfaceChange, couch, conversation, voice }: {
+export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home, returnHome, triggerHome, surface, onSurfaceChange, couch, conversation, voice }: {
   sessionId: string | null; title: string; voiceRoomName?: string; home: Slots; surface: RoomToolSurface; onSurfaceChange: (surface: RoomToolSurface) => void;
   caption?: string;
+  returnHome?: HTMLElement | null;
   triggerHome?: HTMLElement | null;
   couch: ReactNode; conversation: ReactNode; voice: ReactNode;
 }) {
@@ -81,6 +82,11 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
     </Tooltip>
   </div>;
   return <>
+    {panelOpen && returnHome && createPortal(<>
+      <strong>{title}</strong><p>{t("channel.roomTool.inWindow")}</p>
+      <Btn icon="pipExit" size="compact" cap="channel.roomTool.returnRoomToPage" title="channel.roomTool.returnRoomToPage"
+        onClick={() => detached ? panel.current?.close() : trigger.current?.click()} />
+    </>, returnHome)}
     {triggerHome ? createPortal(entry, triggerHome) : entry}
     <FloatingPanel key={sessionId} onDetachedTrigger={overlay || panelPinned ? () => presentation("panel") : undefined} onNativeReady={setReadyDocument} closeOnReturn={overlay}
       windowControl={panel} id={id} trigger={trigger} title={overlay ? voiceRoomName ?? title : title}

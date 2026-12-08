@@ -160,7 +160,7 @@ function errorDetails(error: unknown, operation = true, seen = new WeakSet<objec
   } catch { return { name: "unavailable" }; }
 }
 
-function record(scope: string, event: string, details: DebugDetails, history: boolean): void {
+function record(scope: string, event: string, details: DebugDetails, history: boolean): BrowserDebugEvent | undefined {
   try {
     const safe = sanitize(details);
     const record: BrowserDebugEvent = {
@@ -174,6 +174,7 @@ function record(scope: string, event: string, details: DebugDetails, history: bo
       if (safe.truncated) truncatedEvents++;
     }
     if (browserDebugProbes) console.info("[piik]", record);
+    return record;
   } catch { /* Diagnostics must not interrupt the operation being observed. */ }
 }
 
@@ -194,8 +195,8 @@ export function debugSample(scope: string, event: string, details: () => DebugDe
   catch { /* Diagnostics must not interrupt the operation being observed. */ }
 }
 
-export function debugError(scope: string, event: string, error: unknown, details: DebugDetails = {}): void {
-  debugEvent(scope, event, { ...details, error: errorDetails(error, scope !== "window") });
+export function debugError(scope: string, event: string, error: unknown, details: DebugDetails = {}): DebugValue | undefined {
+  return record(scope, event, { ...details, error: errorDetails(error, scope !== "window") }, true)?.details.error;
 }
 
 export function debugOperation(scope: string, event: string, details: DebugDetails = {}):
@@ -231,7 +232,11 @@ let exporting: ReturnType<typeof makeReport> | null = null;
 export async function exportBrowserDebug({ includeNetworkAddresses = false }: ExportOptions = {}): Promise<string> {
   const collection = exporting ??= makeReport().finally(() => { exporting = null; });
   const report = await collection;
-  return JSON.stringify({ ...report, includeNetworkAddresses }, function(key, value) {
+  return stringifyDebugValue({ ...report, includeNetworkAddresses }, includeNetworkAddresses);
+}
+
+export function stringifyDebugValue(value: unknown, includeNetworkAddresses: boolean): string {
+  return JSON.stringify(value, function(key, value) {
     if (includeNetworkAddresses) return value;
     if (key.toLowerCase() === "url" && typeof value === "string" && /^(?:stun|turn)s?:/i.test(value)) return endpointURL(value, false);
     if (key.toLowerCase() === "urls" && Array.isArray(value) && value.every(url => typeof url === "string"))

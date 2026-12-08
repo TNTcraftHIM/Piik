@@ -45,7 +45,7 @@ export function ChannelExternalInput({ input, busy, onStop, onClose }: {
       {message ? <>
         <p className="c3-settings-error" role="alert">{message}</p>
         <ChannelDiagnosisHelp diagnosis={{ topic: "obs" }} />
-      </> : <p role="status">{state}</p>}
+      </> : <strong className="c3-obs-status" role="status" data-tone={input.state === "live" ? "live" : "busy"}>{state}</strong>}
       <p>{t("screen.obsInstructions")}</p>
       <ConnectionField label="Server" value={input.endpoint} />
       <ConnectionField label="Bearer Token" value={input.token} />

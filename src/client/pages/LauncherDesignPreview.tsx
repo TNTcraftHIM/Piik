@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { AppHeader } from "../components/living/Header";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
-import { BrandLockup } from "../components/living/BrandMark";
 import { Btn } from "../components/living/primitives";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { LauncherTemporaryAddress, type TemporaryAddress, SiteStartControls } from "../components/living/LauncherForm";
@@ -47,7 +46,7 @@ export function LauncherDesignPreview() {
     unavailable: { state: "unavailable", reason: "tunnel-exited", status: 1 },
   };
   const sampleAddress = addressSamples[query.get("address") ?? ""];
-  const [dialog, setDialog] = useState<"bookmarks" | "host" | "about">();
+  const [dialog, setDialog] = useState<"bookmarks" | "add" | "host">();
   const [managedOrigin, setManagedOrigin] = useState<string>();
   const [approved, setApproved] = useState(["https://weekend.example"]);
   const [startupSite, setStartupSite] = useState("");
@@ -63,29 +62,29 @@ export function LauncherDesignPreview() {
     setNotice(t("client.launcher.preview.siteOpened"));
   }
   return <div className="lr-app lr-launcher-page">
-    <AppHeader homeHref="/client" appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} appControl={app} diagnosticControl={null}
+    <AppHeader appVersion="3.0" homeHref="/client" appControl={app} diagnosticControl={null}
       />
     <main><LauncherWorkspace
       bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite}
+      onAddBookmark={() => { setManagedOrigin(undefined); setDialog("add"); }}
       onManageBookmarks={origin => { setManagedOrigin(origin); setDialog("bookmarks"); }} ready={ready}
       invitationForm={<>
         <form onSubmit={event => { event.preventDefault(); const url = siteEntryURL(address); setInvalid(!url); if (url) openSite({ id: "invitation", name: url.hostname, origin: url.origin, invitation: url.href }); }}>
-          <label><span>{t("client.bookmarks.openInvitation")}</span><span className="lr-input"><Glyph name="link" size={21} /><input value={address} onChange={event => { setAddress(event.target.value); setInvalid(false); }} aria-label={t("client.bookmarks.invitationAddress")} placeholder={t("client.bookmarks.invitationAddress")} inputMode="url" autoCapitalize="none" spellCheck={false} aria-invalid={invalid} aria-describedby="ld-invite-hint" /></span></label>
+          <label><span>{t("client.bookmarks.openInvitation")}</span><span className="lr-input"><Glyph name="link" size={21} /><input value={address} onChange={event => { setAddress(event.target.value); setInvalid(false); }} aria-label={t("client.bookmarks.invitationAddress")} placeholder={t("client.bookmarks.invitationAddress")} inputMode="url" autoCapitalize="none" spellCheck={false} aria-invalid={invalid} aria-describedby={invalid ? "ld-invite-hint" : undefined} /></span></label>
           <Btn icon="arrowRight" type="submit" title="client.bookmarks.open" cap="client.bookmarks.open" />
         </form>
-        <p id="ld-invite-hint" role={invalid ? "alert" : undefined}>{t(invalid ? "client.bookmarks.invalidAddress" : "client.launcher.invitationHint")}</p>
+        {invalid && <p id="ld-invite-hint" role="alert">{t("client.bookmarks.invalidAddress")}</p>}
       </>}
       published={siteState === "configured" ? t("client.launcher.publishedExternal", { address: "piik.example" }) : undefined}
       localSiteAction={!ready ? <span className="lr-launcher-host-actions">
         <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => setDialog("host")} />
         <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setSiteState("ready")} />
       </span> : <Btn icon="arrowRight" tone="primary" title="client.connect.continue" cap="client.connect.continue" onClick={() => openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" })} />}
-      footer={<><span>Piik App <small>3.0</small></span><Btn icon="help" quiet size="dense" title={{ text: t("client.launcher.preview.versionHelp") }} cap={{ text: t("client.launcher.preview.versionHelp") }} onClick={() => setDialog("about")} /></>}
     >{sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onCheck={async () => {}} onReplace={async () => {}} onCancel={async () => {}} />}
-      {notice && <output aria-live="polite">{notice}</output>}</LauncherWorkspace></main>
+    </LauncherWorkspace>{notice && <output aria-live="polite">{notice}</output>}</main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setSiteState(state === "loaded" ? "configured" : state); setNotice(""); }} />)}</div></details>
-    {dialog === "bookmarks" && <ChannelSettingsDialog title={t("client.sites.title")} onClose={() => setDialog(undefined)}>
-      <SiteManagement bookmarks={sites} sites={approved} initialOrigin={managedOrigin} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} busy={false}
+    {(dialog === "bookmarks" || dialog === "add") && <ChannelSettingsDialog title={t("client.sites.title")} onClose={() => setDialog(undefined)}>
+      <SiteManagement bookmarks={sites} sites={approved} initialOrigin={managedOrigin} adding={dialog === "add"} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} busy={false}
         onApprove={async origin => setApproved(items => [...items, origin])}
         onRevoke={async origin => { setApproved(items => items.filter(item => item !== origin)); if (startupSite === origin) setStartupSite(""); }}
         onStartup={async (origin, enabled) => setStartupSite(enabled ? origin : "")}
@@ -102,6 +101,5 @@ export function LauncherDesignPreview() {
           lan={{ addresses: sampleLAN, selected: lanAddress, onChange: setLanAddress }} />
       </form>
     </ChannelSettingsDialog>}
-    {dialog === "about" && <ChannelSettingsDialog compact title={t("client.launcher.preview.versionHelp")} onClose={() => setDialog(undefined)}><div className="c3-settings-panels"><BrandLockup size={40} /><p>{t("client.launcher.preview.title")}</p><p>{t("client.launcher.preview.description")}</p></div></ChannelSettingsDialog>}
   </div>;
 }

@@ -142,6 +142,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const actionTarget = target ?? chooser.current;
   const captureRequest = actionTarget ? channel.nativeCaptureRequest(roomId, actionTarget) : undefined;
   const selectedNative = actionTarget ? channel.nativeCaptureSelection(roomId, actionTarget) : undefined;
+  const pickerOptions = selectedNative ?? channel.captureOptions;
   const externalInput = actionTarget ? channel.externalInput(roomId, actionTarget) : undefined;
   const externalInputFailed = externalInput?.state === "error" || !!externalInput?.error;
   const soundCarrier = (source: NativeCaptureSelection["target"], options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">) => {
@@ -279,6 +280,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const start = (operation: () => Promise<void>, onSuccess?: () => void, candidateTitle?: string) => {
     if (!actionTarget) return;
     close();
+    chooser.current = null;
     startAction.run(actionTarget, operation, onSuccess, candidateTitle);
   };
   const inlineActions = useRef<HTMLSpanElement>(null), panelActions = useRef<HTMLDivElement>(null);
@@ -322,23 +324,27 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const actionTone = switchSource || target || startOfferedElsewhere ? undefined : "primary";
   const tonal = split && !actionTone ? " is-tonal" : "";
   const commitLabel = actionTarget?.kind === "add" ? "screen.startingShare" : "screen.switchingSource";
-  const cancelLabel = preparation ? "host.capture.cancelPreparation" : "common.cancel";
   const sourceButtonTitle = disabledReason ? t(disabledReason, { action: sourceTitle }) : sourceTitle;
-  const sourcePickerButton = <Btn icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceButtonTitle }} cap={compact || liveRow ? undefined : { text: label }}
+  const sourcePickerButton = <Btn id={!target && split ? "c3-start-sharing" : undefined} icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceButtonTitle }} cap={compact || liveRow ? undefined : { text: label }}
       className={split ? "is-split-main" + tonal : undefined} size="compact" tone={actionTone} quiet={!split && compact}
       hint={switchSource ? "hint-switch-source" : "hint-share-start"}
       disabled={!canOpenSourcePicker} busy={sourcePending} expanded={directWatch ? undefined : open}
       hasPopup="dialog" controls={directWatch ? undefined : id} popoverTarget={directWatch ? undefined : id}
       onClick={directWatch ? openWatchSource : !target ? () => { openedFrom.current = null; chooser.current = { kind: "add", id: crypto.randomUUID() }; } : undefined} />;
+  const switchingPreparation = switchSource && preparation;
+  const cancelLabel = switchingPreparation ? "host.capture.cancelPreparation" : "common.cancel";
   const cancelButton = <Btn icon="x" title={cancelLabel}
       cap={compact || (split && captureRequest) ? undefined : cancelLabel} size="compact" quiet={!split}
       className={split ? (captureRequest ? "is-split-more" : "is-split-main") : undefined}
-      hint="hint-close" hintText={preparation === "picker" ? "host.capture.chooseInSystem" : preparation ? "host.capture.preparingPicture" : undefined}
+      hint="hint-close"
       onClick={event => {
         // The primary button can become the source picker during this click.
         event?.preventDefault();
         if (!actionTarget) return;
-        const restoreFocus = focusAfterShareAction(event?.currentTarget, sourceButton);
+        const restoreFocus = focusAfterShareAction(event?.currentTarget, () => {
+          const source = sourceButton();
+          return source?.checkVisibility() ? source : settingsTrigger.current?.querySelector("button");
+        });
         void channel.cancelScreenSelection(roomId, actionTarget).catch(() => {}).finally(restoreFocus);
       }} />;
   const stopButton = stopAction && <Btn icon="stop" size="compact" tone="danger"
@@ -354,14 +360,15 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     primaryButton = <Btn icon="window" title="native.confirmInApp" cap={compact ? undefined : "native.confirmInApp"}
       className={split ? "is-split-main" : undefined} size="compact" tone="primary" textTooltip
       onClick={() => activateNativePicker(captureRequest.activationURL)} />;
-  } else if (row && cancellable) {
+  } else if (row && cancellable && (!preparation || switchingPreparation)) {
     primaryButton = cancelButton;
   } else if (row && !switchSource && target) {
     primaryButton = committing ? <Tooltip text={t(commitLabel) + " " + t("screen.commitSubmitted")}><span role="img" tabIndex={0} aria-label={t(commitLabel)}><BrandLoader /></span></Tooltip> : null;
   }
   const sourceControl = <span ref={trigger} className="c3-share-control"
     data-watch-predecessor={watching?.predecessor?.kind === "watch" ? sourceActionKey(roomId, watching.predecessor) : undefined}>
-    {primaryButton}{!row && !split && cancellable && cancelButton}
+    {primaryButton}{!row && !split && cancellable && (!preparation || switchingPreparation) && cancelButton}
+    {switchingPreparation && <span className="c3-share-wait c3-share-phase" role="status">{t(switchingPreparation === "picker" ? "host.capture.chooseInSystem" : "host.capture.preparingPicture")}</span>}
   </span>;
   const panelHasActions = compactCaption && hasPublicationActions && !captureRequest && !cancellable;
   const settingsUnavailable = !!(disabled || busy || qualityPending);
@@ -390,9 +397,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       quiet hasPopup="dialog" onClick={() => onExternal(target)} />}
     </span>
     {committing ? <span className={split ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">{t(commitLabel)} {t("screen.commitSubmitted")}</span>
-      : preparation ? <span className={split ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">
-      <span>{t(preparation === "picker" ? "host.capture.chooseInSystem" : "host.capture.preparingPicture")} {t("host.capture.cancelPreparationHint")}</span>
-    </span> : actionTarget && <ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(actionTarget)} />}</span>
+      : !preparation && actionTarget && <ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(actionTarget)} />}</span>
     <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card lr-anchored-dialog c3-quality-picker"
       onToggle={event => { if (event.target === event.currentTarget) setSettingsOpen(event.newState === "open"); }}>
       <header>
@@ -474,7 +479,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       {open && actionTarget && <CaptureSourcePicker roomName={roomName} nativeSources={pickerSources} browserSupported={browserSupported} cameraSupported={cameraSupported}
         loadCameras={channel.cameraPreviews} initialCamera={currentCamera}
         initialTab="window" selectionDisabled={disabled || busy || qualityPending || microphonePending}
-        initialAudio={selectedNative?.audio} initialRenderEndpointId={selectedNative?.renderEndpointId} initialExcludeAudio={selectedNative?.excludeAudio} initialShowCaptureBorder={selectedNative?.showCaptureBorder} initialShowCursor={selectedNative?.showCursor}
+        initialAudio={pickerOptions.audio} initialRenderEndpointId={selectedNative?.renderEndpointId} initialExcludeAudio={selectedNative?.excludeAudio}
+        initialShowCaptureBorder={pickerOptions.showCaptureBorder} initialShowCursor={pickerOptions.showCursor}
+        onOptions={channel.setCaptureOptions}
         soundCarrier={soundCarrier}
         onBrowser={() => start(() => startScreen(roomId, actionTarget))}
         onWatch={openWatchSource}
@@ -490,7 +497,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   </>;
 }
 
-function focusAfterShareAction(button?: HTMLButtonElement, sourceButton?: () => HTMLButtonElement | null | undefined, watchKey?: string) {
+export function focusAfterShareAction(button?: HTMLButtonElement, sourceButton?: () => HTMLButtonElement | null | undefined, watchKey?: string) {
   const doc = button?.ownerDocument;
   const dock = button?.closest(".c3-share-dock");
   const list = button?.closest(".c3-share-list");

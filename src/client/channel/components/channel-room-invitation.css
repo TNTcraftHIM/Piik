@@ -1,6 +1,7 @@
 .c3-room-invitation-entry { display: inline-flex; flex: none; }
 .c3-room-invitation { width: 360px; }
-.c3-room-invitation-content { display: grid; gap: 12px; padding: 12px 16px 16px; }
+.c3-room-invitation-content { display: grid; --invite-row-gap: 12px; gap: var(--invite-row-gap); padding: var(--floating-inset); }
+.c3-room-invitation-content > :is(.lr-comic-tip-wrap, .lr-btn) { justify-self: start; }
 .c3-room-invitation-content > a.lr-btn { min-height: var(--button-size); height: auto; padding-block: 4px; }
 .c3-room-invitation-content > a.lr-btn .lr-cap { white-space: normal; }
 .c3-room-invitation-mode { width: 100%; }

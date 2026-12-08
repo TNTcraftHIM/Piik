@@ -87,6 +87,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
   const roomName = settings.name ?? (zh ? "周五小聚" : "Friday with friends");
   const [quality, setQuality] = useState<QualityProfile>(QUALITY_PROFILES["1080p30"]);
   const [encodingExecution, setEncodingExecution] = useState<ChannelController["encodingExecution"]>("auto");
+  const [captureOptions, setCaptureOptions] = useState<ChannelController["captureOptions"]>({});
   const [codec, setCodec] = useState<BrowserVideoCodecMode>("auto");
   const [feedbackSound, setFeedbackSound] = useState<ChannelController["feedbackSound"]>({ enabled: false, volume: 1 });
   const feedbackCurrent = useRef(feedbackSound), feedbackImport = useRef(0);
@@ -227,7 +228,8 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     queryProfiles: query => queryPreviewProfiles(users, query),
     sessionId: "sample-ada-session", connection: "connected", appConnected: true, pending, attachments, sendMessage: onSend,
     readByRoom: {}, roomOpenFailures: new Map(), markRead: () => {}, loadMessage: async () => {},
-    quality, setQuality, encodingExecution, setEncodingExecution, screenEncodingExecution: () => undefined, videoCodecMode: codec, setVideoCodecMode: setCodec, browserScreenActive: false, ownedScreens: new Set<string>(), localScreens: new Set<string>(), streams: new Map<string, MediaStream>(),
+    quality, setQuality, encodingExecution, setEncodingExecution, captureOptions,
+    setCaptureOptions: change => setCaptureOptions(current => ({ ...current, ...change })), screenEncodingExecution: () => undefined, videoCodecMode: codec, setVideoCodecMode: setCodec, browserScreenActive: false, ownedScreens: new Set<string>(), localScreens: new Set<string>(), streams: new Map<string, MediaStream>(),
     editMessage,
     messagesByRoom: { ...Object.fromEntries(Object.entries(messagesByRoom).map(([roomId, messages]) => [roomId, visibleMessages(roomId, messages)])),
       friday: sampleMessages.map(message => ({ ...message, ...sampleEdits[message.id], reactions: messageReactions[message.id] })) },

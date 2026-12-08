@@ -56,18 +56,18 @@ export interface SiteManagementProps {
 }
 
 /** One site identity, with independent bookmark, device-consent and startup effects. */
-export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin, startupSite, ownedStartup, ownedSites, localSite,
+export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin, adding, startupSite, ownedStartup, ownedSites, localSite,
   temporaryAddress, addressEntry, busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onStartup, onResetWebsitePermissions, onOpen
-}: SiteManagementProps & { initialOrigin?: string; addressEntry?: { origin: string; back(): void } }) {
+}: SiteManagementProps & { initialOrigin?: string; adding?: boolean; addressEntry?: { origin: string; back(): void } }) {
   const { t } = useCopy();
   const id = useId();
   const panel = useRef<HTMLElement>(null);
   const accessStatus = useRef<HTMLSpanElement>(null);
   const origins = [...new Set([...bookmarks.map(site => site.origin), ...sites, ...(localSite ? [localSite] : [])])];
   const focusReturn = useRef<{ origin?: string; index: number } | null>(initialOrigin
-    ? { origin: initialOrigin, index: origins.indexOf(initialOrigin) } : null);
+    ? { origin: initialOrigin, index: origins.indexOf(initialOrigin) } : adding ? { index: -1 } : null);
   const [detail, setDetail] = useState<{ origin?: string; draft: BookmarkDraft; fromAddress?: boolean } | undefined>(() =>
-    initialOrigin ? { origin: initialOrigin, draft: bookmarks.find(site => site.origin === initialOrigin) ?? { name: "", origin: initialOrigin } } : undefined);
+    initialOrigin ? { origin: initialOrigin, draft: bookmarks.find(site => site.origin === initialOrigin) ?? { name: "", origin: initialOrigin } } : adding ? { draft: { name: "", origin: currentOrigin ?? "" } } : undefined);
   const [pending, setPending] = useState<"save" | "remove">();
   const [bookmarkError, setBookmarkError] = useState<CopyKey>();
   const busy = ownerBusy || pending !== undefined;
@@ -89,7 +89,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
   useLayoutEffect(() => {
     if (detail || addressEntry) {
       if (addressEntry && !detail) focusReturn.current = { origin: selected, index: origins.indexOf(addressEntry.origin) };
-      panel.current?.querySelector<HTMLElement>(".lr-site-detail-heading")?.focus();
+      panel.current?.querySelector<HTMLElement>(addressEntry ? "[data-address-heading]" : ".lr-site-detail-heading")?.focus();
     } else if (focusReturn.current) {
       const previous = focusReturn.current;
       focusReturn.current = null;
@@ -148,7 +148,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
         <Glyph name="globe" size={22} /><div><h3>{selected ? selectedBookmark?.name || selected : t("client.bookmarks.add")}</h3>{selected && selectedBookmark?.name && <span dir="ltr">{selected}</span>}</div>
       </div>
       {(addressEntry || automatic && temporaryAddress) && <section className="lr-site-section">
-        <h4><Glyph name="link" size={18} /><span>{t("client.launch.publicAddress")}</span></h4>
+        <h4 data-address-heading tabIndex={addressEntry ? -1 : undefined}><Glyph name="link" size={18} /><span>{t("client.launch.publicAddress")}</span></h4>
         {automatic && temporaryAddress ? temporaryAddress : <p role="status">{t("client.launch.address.notHostedHere")}</p>}
       </section>}
       {siteDetails && selected && <section key={`access:${selected}`} className="lr-site-section">

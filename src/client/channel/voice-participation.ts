@@ -132,7 +132,7 @@ export class VoiceParticipation {
       this.release();
       if (left) throw new DOMException("Voice left", "AbortError");
       if (!(error instanceof BrowserUpdateRequired))
-        await this.session.request({ type: "voice", roomId, joined: false, muted: true, deafened: false }).catch(() => {});
+        void this.session.request({ type: "voice", roomId, joined: false, muted: true, deafened: false }).catch(() => {});
       throw error;
     }
   }, reportError);

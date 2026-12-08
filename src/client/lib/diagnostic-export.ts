@@ -1,5 +1,5 @@
 import { clientRuntimePort } from "./app-launch";
-import { debugError, exportBrowserDebug } from "./debug";
+import { debugError, exportBrowserDebug, stringifyDebugValue } from "./debug";
 import { downloadBlob, type DownloadOutcome } from "./download";
 import { launcherPost } from "./launcher-request";
 
@@ -22,12 +22,14 @@ export async function exportDiagnostics(
   const port = appPort ?? clientRuntimePort();
   const expectedApp = Boolean(launcher || port !== null || window.piikNativeWindow);
   const app: DiagnosticExportCoverage["app"] = expectedApp ? pageOnly ? "skipped" : "unavailable" : "not_connected";
-  let appFailure: { reason: "http_error"; httpStatus: number } | { reason: "request_failed" | "no_runtime_port" } | undefined
+  let appFailure: { reason: "http_error"; httpStatus: number } | { reason: "no_runtime_port" }
+    | { reason: "request_failed"; stage: "request" | "archive-body"; error?: ReturnType<typeof debugError> } | undefined
     = app === "unavailable" ? { reason: "no_runtime_port" } : undefined;
   if (!pageOnly && (launcher || port !== null)) {
     outcome("app-pending");
     let archive: Blob | undefined;
     let partial = page.partial === true;
+    let stage: "request" | "archive-body" = "request";
     try {
       const body = { page, options: selected };
       const response = launcher ? await launcherPost("debug/export", body, signal)
@@ -36,12 +38,13 @@ export async function exportDiagnostics(
           credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
           signal,
         });
+      signal.throwIfAborted();
       partial ||= response.headers.get("X-Piik-Diagnostic-Partial") === "true";
       if (launcher && response.ok) {
+        stage = "archive-body";
         archive = await response.blob();
         signal.throwIfAborted();
       } else if (response.status === 204) {
-        signal.throwIfAborted();
         coverage({ app: "included", partial });
         outcome("app-saved");
         return;
@@ -51,8 +54,9 @@ export async function exportDiagnostics(
       }
     } catch (error) {
       signal.throwIfAborted();
-      appFailure = { reason: "request_failed" };
-      debugError("export", "app-unavailable", error);
+      const recordedError = debugError("export", "app-unavailable", error, { stage });
+      appFailure = { reason: "request_failed", stage, error: recordedError === undefined
+        ? undefined : JSON.parse(stringifyDebugValue(recordedError, selected.includeNetworkAddresses)) };
     }
     if (archive) {
       coverage({ app: "included", partial });

@@ -9,7 +9,7 @@
 .c3-monitor-offer-identity { display: flex; flex: 1 1 min-content; align-items: center; gap: 8px; min-width: 0; }
 .c3-monitor-offer-identity > svg { flex: none; width: 26px; height: 33px; }
 .c3-monitor-offer-identity > div { min-width: 0; }
-.c3-monitor-offer-actions { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
+.c3-monitor-offer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
 .c3-monitor-offer strong, .c3-monitor-source strong { display: block; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; }
 .c3-monitor-offer strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; }
 .c3-monitor-offer small { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
@@ -26,6 +26,7 @@
 .c3-monitor-grid.is-focused:has(> .is-thumbnail) { grid-template-rows: minmax(min-content, 1fr) auto; }
 .c3-monitor-grid:has(.lr-remote-keyboard, .lr-remote-password) { grid-auto-rows: minmax(min-content, 1fr); }
 .c3-monitor-tile { position: relative; display: flex; flex-direction: column; grid-column: span 2; min-width: 0; min-height: 0; background: var(--wall); border: 1px solid var(--line); border-radius: var(--c3-surface-radius); container-type: inline-size; }
+.c3-monitor > .c3-preparation { flex: none; }
 .c3-monitor-tile > :is(.c3-video, .c3-monitor-wait) { flex: 1; min-height: var(--c3-stage-picture-min); aspect-ratio: auto; }
 .c3-monitor-tile.is-focused { grid-column: 1 / -1; grid-row: 1; order: -1; position: sticky; left: 0; width: var(--stage-focused-width, 100cqi); justify-self: start; border-color: var(--action); }
 .c3-monitor-tile.is-thumbnail { grid-column: auto; grid-row: 2; width: 100%; height: max-content; min-height: 0; }
@@ -96,7 +97,13 @@
 .c3-monitor-source-row { align-items: center; min-width: 0; }
 .c3-monitor-source-info > svg { width: 20px; height: 26px; flex: none; }
 .c3-monitor-source { min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 3px; }
-.c3-monitor-source > .lr-comic-tip-wrap { display: block; flex: none; min-width: 0; }
+.c3-monitor .c3-watch-paused { display: inline-flex; align-items: center; gap: 4px; margin: 0; color: var(--ink); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-watch-paused > .lr-glyph { color: var(--warn); }
+/* The sharer's name shows whole or not at all: where it does not fit beside the title it wraps onto a line the caption clips,
+   so it gives way before the title truncates. The block padding keeps the title's focus ring inside the clip. */
+.c3-picture-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 4px; min-width: 0; padding-block: 6px; margin-block: -6px; max-block-size: calc(var(--type-label-line) + 12px); overflow-y: clip; }
+.c3-picture-caption > .lr-comic-tip-wrap { display: block; flex: none; min-width: 0; max-width: 100%; }
+.c3-picture-caption small { white-space: nowrap; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-monitor-source strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-monitor-tile-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; min-width: 0; margin-inline-start: auto; }
 .c3-monitor-publishing { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; min-width: 0; }
@@ -107,7 +114,7 @@
 .c3-screen-audience [data-viewing] > svg { flex: none; }
 .c3-screen-audience [data-viewing="failed"] { color: var(--danger-ink); }
 .c3-audience-count { margin-inline-start: 3px; }
-.c3-screen-audience-panel { width: 280px; padding: 12px; overflow-y: auto; }
+.c3-screen-audience-panel { width: 280px; overflow-y: auto; }
 .c3-screen-audience-panel > h3 { margin: 0 0 8px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-screen-audience-panel .c3-section-label { min-height: 0; margin: 0; padding-inline: 6px; }
 .c3-screen-audience-panel section + section { margin-top: 10px; }
@@ -174,6 +181,3 @@
   .c3-monitor-grid { grid-auto-rows: minmax(min-content, 1fr); }
   .c3-monitor-heading:not(:has(.c3-monitor-layout)) { display: none; }
 }
-
-.c3-source-room { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
-.c3-source-room:hover { color: var(--ink); }

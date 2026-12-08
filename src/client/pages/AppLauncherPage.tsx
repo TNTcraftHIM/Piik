@@ -3,7 +3,8 @@ import { z } from "zod";
 
 import { BrandMark, BrandLockup } from "../components/living/BrandMark";
 import { HintComic } from "../components/living/hints";
-import { LoadingStatus } from "../components/living/WaitingStatus";
+import { PageStatus } from "../components/living/PageStatus";
+import { LoadingStatus, PageLoading } from "../components/living/WaitingStatus";
 import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import { AppHeader, DiagnosticsButton } from "../components/living/Header";
 import { LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls } from "../components/living/LauncherForm";
@@ -101,6 +102,7 @@ export function AppLauncherPage() {
   usePageTitle(composeDocumentTitle(bookmarksOnly ? t("client.sites.title") : null));
   const { update } = useReleaseUpdate(bookmarksOnly ? undefined : build);
   const [siteBusy, setSiteBusy] = useState(false);
+  const siteRequest = useRef<AbortController | null>(null);
   const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean }>();
   const [panel, setPanel] = useState<"launch" | "settings">();
   const startTrigger = useRef<HTMLButtonElement | null>(null);
@@ -116,14 +118,21 @@ export function AppLauncherPage() {
   })();
   const approvalCurrent = validSite && (localSite === requestedSite || sites.includes(requestedSite));
   const openSiteOnStart = Boolean(approvalCurrent && isStartupSite(requestedSite, startupSite, startupMode, ownedSites));
+  const approvalError = siteError?.site === requestedSite && (
+    approvalCurrent
+      ? (siteError.startupEnabled !== undefined && siteError.startupEnabled !== openSiteOnStart)
+      : siteError.key !== "client.connect.startupSaveFailed"
+  ) ? siteError : undefined;
+  const approvalExit = approvalCurrent && !siteBusy ? "client.connect.close" : "common.cancel";
 
   useEffect(() => {
     // The App's saved exact origin owns permission, including repeat connections.
     // The requesting page still verifies authorized health before using App.
     // The opener closes this page. Finish an explicitly selected startup
     // preference first, and leave a failed save visible for correction.
-    if (approvalCurrent && !siteBusy && !siteError) window.opener?.postMessage({ type: "piik-app-approved", site: requestedSite }, requestedSite);
-  }, [approvalCurrent, requestedSite, siteBusy, siteError]);
+    if (approvalCurrent && !loading && error?.kind !== "load" && !siteBusy && !approvalError)
+      window.opener?.postMessage({ type: "piik-app-approved", site: requestedSite }, requestedSite);
+  }, [approvalCurrent, requestedSite, loading, error?.kind, siteBusy, approvalError]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -310,12 +319,12 @@ export function AppLauncherPage() {
   }
 
   async function changeSite(nextSite: string, setting: "site" | "startup-site" | "website-permissions" = "site", starAfterApproval = false, enabled = true): Promise<boolean> {
-    if (siteBusy) return false;
+    if (siteRequest.current) return false;
     const errorSite = nextSite || null;
     const finish = beginStateChange();
     setSiteBusy(true);
     setSiteError(undefined);
-    const controller = new AbortController();
+    const controller = siteRequest.current = new AbortController();
     const cancel = () => controller.abort();
     window.addEventListener("pagehide", cancel, { once: true });
     let savingStartup = setting === "startup-site";
@@ -323,7 +332,8 @@ export function AppLauncherPage() {
       savingStartup = setting === "startup-site";
       const response = await launcherPost(setting,
         { site: setting === "startup-site" && !enabled ? "" : nextSite, ...(setting === "site" ? { allowed: enabled } : {}) }, controller.signal);
-      const result = launcherStateSchema.pick({ sites: true, startupSite: true, startupMode: true, ownedSites: true, localSite: true }).safeParse(await response.json().catch(() => null));
+      const result = launcherStateSchema.pick({ sites: true, startupSite: true, startupMode: true, ownedSites: true, localSite: true }).safeParse(await response.json());
+      controller.signal.throwIfAborted();
       if (result.success) {
         setServerState(previous => previous && { ...previous, ...result.data, startupMode: result.data.startupMode, localSite: result.data.localSite });
       }
@@ -337,11 +347,18 @@ export function AppLauncherPage() {
     try {
       return await save(setting) && (!starAfterApproval || await save("startup-site"));
     } catch {
-      setSiteError({ site: errorSite, key: savingStartup ? "client.connect.startupSaveFailed" : "client.connect.saveFailed",
-        ...(savingStartup ? { startupEnabled: enabled } : {}) });
+      if (!controller.signal.aborted || savingStartup || starAfterApproval)
+        setSiteError({ site: errorSite, key: savingStartup || controller.signal.aborted ? "client.connect.startupSaveFailed" : "client.connect.saveFailed",
+          ...(savingStartup || starAfterApproval ? { startupEnabled: enabled } : {}) });
+      if (requestedSite === nextSite && !bookmarksOnly) {
+        // Losing the reply does not tell us whether the App saved the change.
+        setLoading(true);
+        setReload(value => value + 1);
+      }
       return false;
     } finally {
       window.removeEventListener("pagehide", cancel);
+      siteRequest.current = null;
       finish();
       setSiteBusy(false);
     }
@@ -381,36 +398,22 @@ export function AppLauncherPage() {
   const appSettings = serverState?.quitPreference && <Btn icon="sliders" size="compact" quiet title="client.appSettings" cap="client.appSettings" hasPopup="dialog"
     onClick={event => { event?.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover(); setPanel("settings"); }} />;
   const footer = <>
+    {homeReady && update && <AppReleaseNotice update={update} />}
     <a className="lr-btn is-dense is-quiet" href="https://github.com/TNTcraftHIM/Piik" target="_blank" rel="noopener noreferrer">GitHub<span aria-hidden="true"> ↗</span></a>
-    {version && <p className="lr-client-version">
-      <span>{t("client.launch.version", { version })}</span>
-    </p>}
   </>;
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
-      {!nativeBookmarkWindow && <AppHeader appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client" personalControls={appSettings}
+      {!nativeBookmarkWindow && <AppHeader appVersion={version} appIdentity={!homeReady && <BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} homeHref="/client" personalControls={appSettings}
         // The report is offered whether or not the launcher could read its state: that is when it is wanted.
         diagnosticControl={<DiagnosticsButton launcher size="compact" quiet />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>
         {loading ? (
-          <LoadingStatus label={starting ? "client.launch.starting" : "common.loading"} waitingCaption={starting} />
+          <PageLoading label={starting ? "client.launch.starting" : "common.loading"} waitingCaption={starting} />
         ) : error?.kind === "load" ? (
-          <div className="lr-client-launch-panel">
-            <Pill
-              icon="alert"
-              tone="bad"
-              label={t("client.launch.loadFailed")}
-              alert
-              comic="signal-failed"
-            />
-            <Btn
-              icon="refresh"
-              title="common.refresh"
-              cap="common.refresh"
-              hint="page-refresh"
-              onClick={() => window.location.reload()}
-            />
-          </div>
+          <PageStatus title={t("startup.failed")}>
+            <p role="alert">{t("client.launch.loadFailed")}</p>
+            <Btn icon="refresh" tone="primary" title="common.refresh" cap="common.refresh" onClick={() => window.location.reload()} />
+          </PageStatus>
         ) : bookmarksOnly ? (
           <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen appSettings={nativeBookmarkWindow && appSettings}
             {...siteManagement} />
@@ -430,7 +433,7 @@ export function AppLauncherPage() {
                 : "client.sites.appHint")}</p>
             </div>
             {!validSite && <Pill icon="alert" tone="bad" label={t("client.connect.invalid")} comic="signal-failed" />}
-            {siteError?.site === requestedSite && <p role="alert">{t(siteError.key)}</p>}
+            {approvalError && <p role="alert">{t(approvalCurrent ? "client.connect.startupSaveFailed" : approvalError.key)}</p>}
             {validSite && <label className="lr-client-approval-startup">
               <input type="checkbox" disabled={siteBusy}
                 checked={approvalCurrent ? openSiteOnStart : openOnApproval}
@@ -441,21 +444,21 @@ export function AppLauncherPage() {
               <span>{t("client.connect.openOnStart")}</span>
             </label>}
             <div className="lr-client-approval-actions">
-              {approvalCurrent && siteError?.startupEnabled !== undefined && siteError.site === requestedSite && <>
+              {approvalCurrent && approvalError?.startupEnabled !== undefined && <>
                 <Btn icon="refresh" title="common.retry" cap="common.retry" busy={siteBusy} disabled={siteBusy}
-                  onClick={() => void changeSite(requestedSite, "startup-site", false, siteError.startupEnabled)} />
+                  onClick={() => void changeSite(requestedSite, "startup-site", false, approvalError.startupEnabled)} />
                 <Btn icon="arrowRight" title="client.connect.continue" cap="client.connect.continue" tone="primary" disabled={siteBusy}
                   onClick={() => setSiteError(undefined)} />
               </>}
-              <Btn icon="x" quiet title={approvalCurrent ? "client.connect.close" : "common.cancel"} cap={approvalCurrent ? "client.connect.close" : "common.cancel"}
-                disabled={siteBusy} onClick={() => window.close()} />
+              <Btn icon="x" quiet title={approvalExit} cap={approvalExit}
+                onClick={() => { if (siteRequest.current) siteRequest.current.abort(); else window.close(); }} />
               {!approvalCurrent && <Btn icon="check" title="client.connect.approve" cap="client.connect.approve" tone="primary"
                 busy={siteBusy} disabled={!validSite || siteBusy} onClick={() => void approveSite(requestedSite)} />}
             </div>
           </section>
         ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace
           bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} onRetryBookmarks={navigation.retry}
-          onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage}
+          onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage} onAddBookmark={navigation.add}
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
           localSiteAction={target ? <a className="lr-btn is-primary" href="/client?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
             <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>
@@ -480,7 +483,6 @@ export function AppLauncherPage() {
               <span>{t("client.launch.publicAddress")}</span>{" "}
               <a href={serverState.publicOrigin} target="_blank" rel="noopener noreferrer">{serverState.publicOrigin}</a>
             </p>}
-            {update && <AppReleaseNotice update={update} />}
         </LauncherWorkspace>} />}
       </main>
       {!homeReady && !nativeBookmarkWindow && <footer className="lr-client-footer">{footer}</footer>}

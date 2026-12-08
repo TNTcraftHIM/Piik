@@ -13,7 +13,7 @@ import { AppConnectionButton } from "./AppConnectionButton";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { useLongWait } from "../../ui/long-wait";
-import { Btn, Pill, SwitchItem } from "./primitives";
+import { Btn, Notice, Pill, SwitchItem } from "./primitives";
 import "./diagnostic-export.css";
 
 export type LedState = "live" | "busy" | "warn" | "bad" | "off";
@@ -27,7 +27,6 @@ export function LedStrip({
   label: string;
   comic: ComicKind;
 }) {
-  const tone = state === "busy" ? "warn" : state;
   const strip = (
     <button
       type="button"
@@ -40,11 +39,11 @@ export function LedStrip({
     </button>
   );
   return (
-    <span role="status">
-      <Tooltip toggleOnClick kind={comic} tone={tone} motion={state === "busy" || state === "warn" ? "progress" : "still"} text={label} place="below" align="start">
+    <Notice tone={state}>
+      <Tooltip toggleOnClick kind={comic} tone={state} motion={state === "busy" || state === "warn" ? "progress" : "still"} text={label} place="below" align="start">
         {strip}
       </Tooltip>
-    </span>
+    </Notice>
   );
 }
 
@@ -52,7 +51,7 @@ export function LedStrip({
  * The shared diagnostic control: it downloads a report of the present state and the recent history,
  * which the page always keeps. Nothing needs switching on beforehand.
  */
-export function DiagnosticsButton({ quiet, size, appPort, launcher }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> & { appPort?: number; launcher?: boolean } = {}) {
+export function DiagnosticsButton({ quiet, size, appPort, launcher, renderDialog }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> & { appPort?: number; launcher?: boolean; renderDialog?: (report: { body: ReactNode; action: ReactNode }) => ReactNode } = {}) {
   const { t } = useCopy();
   const [debugExport, setDebugExport] = useState<"idle" | "busy" | DiagnosticExportOutcome>("idle");
   const request = useRef<AbortController | null>(null);
@@ -90,33 +89,39 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher }: Pick<Compo
       setDebugExport("failed");
     });
   }
-  return (
+  const reportOptions = <>
+    <SwitchItem checked={includeNetworkAddresses} onChange={setIncludeNetworkAddresses} label={t("debug.includeNetworkAddresses")} disabled={busy} />
+    <p>{t("debug.networkAddressesHint")}</p>
+    <p>{t("debug.privateContentExcluded")}</p>
+  </>;
+  const exportAction = <Tooltip kind={failed ? "debug-export-failed" : "hint-debug-export"}
+    tone={failed ? "bad" : busy ? "busy" : "off"}
+    motion={failed ? "still" : busy ? "progress" : "demo"}
+    text={t(exportTitle)} place="below" align="end">
+    <Btn size={size} quiet={quiet} tone={renderDialog ? "primary" : undefined} title={exportTitle} disabled={busy} busy={busy}
+      icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : renderDialog ? "debug.exportAction" : "debug.export"}
+      onClick={() => beginExport(false)} />
+  </Tooltip>;
+  const contents = (
     <div className="lr-diagnostic-export">
-      <div className="lr-diagnostic-actions lr-embedded-actions">
-        <Tooltip kind={failed ? "debug-export-failed" : "hint-debug-export"}
-          tone={failed ? "bad" : busy ? "busy" : "off"}
-          motion={failed ? "still" : busy ? "progress" : "demo"}
-          text={t(exportTitle)} place="below" align="end">
-          <Btn size={size} quiet={quiet} title={exportTitle} disabled={busy} busy={busy}
-            icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : "debug.export"}
-            onClick={() => beginExport(false)} />
-        </Tooltip>
-        <span ref={optionsTrigger}><Btn size={size} quiet={quiet} icon="chevron" title="debug.options" textTooltip
-          popoverTarget={optionsId} controls={optionsId} expanded={optionsOpen} disabled={busy} /></span>
-      </div>
-      <div ref={attachOptions} id={optionsId} popover="auto" role="dialog" aria-label={t("debug.options")}
-        className="lr-anchored-card lr-diagnostic-options" onToggle={event => {
-          if (event.target === event.currentTarget) setOptionsOpen(event.newState === "open");
-        }}>
-        <SwitchItem checked={includeNetworkAddresses} onChange={setIncludeNetworkAddresses} label={t("debug.includeNetworkAddresses")} disabled={busy} />
-        <p>{t("debug.networkAddressesHint")}</p>
-        <p>{t("debug.privateContentExcluded")}</p>
-      </div>
-      {failed && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert label={t("debug.exportFailed")} />}
+      {renderDialog ? <div className="lr-report-fields" role="group" aria-label={t("debug.options")}>{reportOptions}</div> : <>
+        <div className="lr-diagnostic-actions lr-embedded-actions">
+          {exportAction}
+          <span ref={optionsTrigger}><Btn size={size} quiet={quiet} icon="chevron" title="debug.options" textTooltip
+            popoverTarget={optionsId} controls={optionsId} expanded={optionsOpen} disabled={busy} /></span>
+        </div>
+        <div ref={attachOptions} id={optionsId} popover="auto" role="dialog" aria-label={t("debug.options")}
+          className="lr-anchored-card lr-diagnostic-options" onToggle={event => {
+            if (event.target === event.currentTarget) setOptionsOpen(event.newState === "open");
+          }}>
+          {reportOptions}
+        </div>
+      </>}
+      {failed && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert onDismiss={() => setDebugExport("idle")} label={t("debug.exportFailed")} />}
       {offerPageOnly && <Btn size={size} quiet={quiet} icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly"
         onClick={() => beginExport(true)} />}
       {result && <Pill icon={debugExport === "app-saved" || debugExport === "saved" ? "check" : "arrowDown"}
-        tone={debugExport === "app-saved" || debugExport === "saved" ? "live" : "off"} comic="hint-debug-export" label={t(result)} />}
+        tone={debugExport === "app-saved" || debugExport === "saved" ? "live" : "off"} comic="hint-debug-export" onDismiss={() => setDebugExport("idle")} label={t(result)} />}
       {offerPageOnly && <p role="status" className="lr-diagnostic-result">{t("debug.appUnconfirmed")}</p>}
       {result && coverage && <p role="status" className="lr-diagnostic-result">
         {t(coverage.app === "unavailable" ? "debug.appUnavailable" : coverage.app === "skipped" ? "debug.appSkipped"
@@ -124,20 +129,23 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher }: Pick<Compo
       </p>}
     </div>
   );
+  return renderDialog ? renderDialog({ body: contents, action: exportAction }) : contents;
 }
 
 const webVersion = import.meta.env.VITE_PIIK_VERSION ?? "development";
 const webRelease = /^v\d+\.\d+\.\d+$/.test(webVersion)
   ? `https://github.com/TNTcraftHIM/Piik/releases/tag/${webVersion}` : null;
 
-function BrowserHelpContent({ active, diagnosticControl }: { active: boolean; diagnosticControl?: React.ReactNode }) {
+export function WebVersion() {
+  return webRelease ? <a href={webRelease} target="_blank" rel="noopener noreferrer"
+    aria-label={`Piik Web ${webVersion}`}>{webVersion}</a> : <span>{webVersion}</span>;
+}
+
+function BrowserHelpContent({ active, diagnosticControl, identity }: { active: boolean; identity?: ReactNode; diagnosticControl?: React.ReactNode }) {
   const { lang, t } = useCopy();
   const guide = diagnosisGuide("troubleshooting", lang);
   return <div className="lr-help-content">
-    <header><strong>Piik Web</strong>
-      {webRelease ? <a href={webRelease} target="_blank" rel="noopener noreferrer"
-        aria-label={`Piik Web ${webVersion}`}>{webVersion}</a> : <span>{webVersion}</span>}
-    </header>
+    <header>{identity ?? <><strong>Piik Web</strong><WebVersion /></>}</header>
     <nav aria-label={t("help.title")}>
       {active && <>
         <Tooltip kind="hint-help" text={t("shareHelp.guide")} place="below" align="end">
@@ -151,10 +159,9 @@ function BrowserHelpContent({ active, diagnosticControl }: { active: boolean; di
   </div>;
 }
 
-export function HeaderControls({ diagnosticControl, appControl, personalControls, maintenanceControls, onPersonalSettings }: {
+export function HeaderControls({ diagnosticControl, appControl, personalControls, helpIdentity }: {
+  helpIdentity?: ReactNode;
   diagnosticControl?: ReactNode; appControl?: ReactNode; personalControls?: ReactNode;
-  maintenanceControls?: (open: boolean, restoreFocus: () => void) => ReactNode;
-  onPersonalSettings?: (trigger: HTMLButtonElement) => void;
 } = {}) {
   const { t } = useCopy();
   const trigger = useRef<HTMLSpanElement>(null), options = useRef<HTMLDivElement>(null);
@@ -174,20 +181,14 @@ export function HeaderControls({ diagnosticControl, appControl, personalControls
         className="lr-header-options lr-anchored-card" onToggle={event => {
           if (event.target === event.currentTarget) setOpen(event.newState === "open");
         }}>
-        {onPersonalSettings ? <Btn icon="sliders" cap={{ text: t("personal.settings") }} title={{ text: t("personal.settings") }}
-          size="compact" quiet hasPopup="dialog" onClick={() => {
-            const button = trigger.current?.querySelector("button");
-            options.current?.hidePopover();
-            if (button) onPersonalSettings(button);
-          }} /> : <div className="lr-header-settings">
+        <div className="lr-header-settings">
           <LanguageControl />
           <Btn icon={dark ? "sun" : "moon"} title={dark ? "theme.light" : "theme.dark"} cap={dark ? "theme.light.short" : "theme.dark.short"}
             size="compact" draw="theme-toggle" hint={dark ? "hint-theme-light" : "hint-theme-dark"} hintPlace="below" hintAlign="end"
             onClick={() => applyTheme(dark ? "light" : "dark")} />
-        </div>}
+        </div>
         {personalControls}
-        {maintenanceControls?.(open, () => trigger.current?.querySelector("button")?.focus())}
-        <BrowserHelpContent active={open} diagnosticControl={diagnosticControl} />
+        <BrowserHelpContent active={open} identity={helpIdentity} diagnosticControl={diagnosticControl} />
       </div>
     </div>
   );
@@ -196,6 +197,7 @@ export function HeaderControls({ diagnosticControl, appControl, personalControls
 export function AppHeader({
   led,
   appIdentity,
+  appVersion,
   leadingControl,
   personalControls,
   homeHref = "/",
@@ -206,6 +208,7 @@ export function AppHeader({
 }: {
   led?: React.ReactNode;
   appIdentity?: React.ReactNode;
+  appVersion?: string;
   leadingControl?: React.ReactNode;
   personalControls?: React.ReactNode;
   homeHref?: string;
@@ -230,7 +233,8 @@ export function AppHeader({
       </a>}
       <div className="lr-top-right">
         {led}
-        <HeaderControls personalControls={personalControls} diagnosticControl={diagnosticControl}
+        <HeaderControls helpIdentity={homeHref === "/client" ? <><strong>Piik App</strong><span>{appVersion}</span></> : undefined}
+          personalControls={personalControls} diagnosticControl={diagnosticControl}
           appControl={appControl === undefined
             ? homeHref !== "/client" ? <AppConnectionButton onConnected={onAppConnected} /> : undefined
             : appControl} />

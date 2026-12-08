@@ -60,7 +60,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
     setSection(next);
   };
   const tasks = [
-    { value: "interface", label: t("personal.interface"), icon: "window" },
+    { value: "interface", label: t("personal.interface"), icon: "layout" },
     { value: "audio", label: t("personal.audio"), icon: "headphones" },
     { value: "playback", label: t("personal.playback"), icon: "branch" },
   ] as const;

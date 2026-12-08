@@ -204,6 +204,7 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     setFeedbackClip: session.setFeedbackClip,
     setQuality: session.setQuality,
     setVideoCodecMode: session.setVideoCodecMode,
+    setCaptureOptions: session.setCaptureOptions,
     setEncodingExecution: session.setEncodingExecution, screenEncodingExecution: session.screenEncodingExecution,
     screenEncodingExecutionEditable: session.screenEncodingExecutionEditable, setScreenEncodingExecution: session.setScreenEncodingExecution,
     screenQuality: session.screenQuality, setScreenQuality: session.setScreenQuality,

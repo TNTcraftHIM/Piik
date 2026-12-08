@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { locales } from "../../locales";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { useRotatingText } from "../../ui/use-text-rotation";
+import { PageStatus } from "./PageStatus";
 import { BrandLoader } from "./BrandMark";
 
 /** Decoration beside a literal status; it never describes operation progress. */
@@ -25,4 +26,9 @@ export function LoadingStatus({ label, still = false, waitingCaption = false, co
     <span>{t(label)}</span>
     {waitingCaption && <WaitingCaption still={still} />}
   </div>;
+}
+
+export function PageLoading({ label, waitingCaption, still }: { label: CopyKey; waitingCaption?: boolean; still?: boolean }) {
+  const { t } = useCopy();
+  return <div role="status" aria-label={t(label)}><PageStatus title={t(label)} waiting={<BrandLoader still={still} />}>{waitingCaption && <WaitingCaption still={still} />}</PageStatus></div>;
 }

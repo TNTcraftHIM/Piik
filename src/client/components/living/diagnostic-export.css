@@ -10,3 +10,5 @@
 .lr-header-options .lr-diagnostic-actions { margin-inline: -8px; justify-self: stretch; }
 .lr-header-controls > .lr-header-options[popover] .lr-help-content .lr-diagnostic-actions .lr-btn.is-compact { width: 100%; margin: 0; padding-inline: calc(8px - var(--control-border-width)); }
 .lr-header-controls > .lr-header-options[popover] .lr-help-content .lr-diagnostic-actions > span:last-child .lr-btn.is-compact { width: var(--control-compact-size); justify-content: center; }
+.lr-report-fields { display: grid; gap: 12px; margin-bottom: 10px; }
+.lr-report-fields p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
