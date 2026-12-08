@@ -557,7 +557,8 @@
   translate: 100% 0;
   pointer-events: none;
 }
-.c3-shell[data-layout="living"][data-sidebars="phone"] > .c3-people-panel { grid-area: 2 / 1 / -2 / -1; width: 100%; }
+/* On a phone People covers the room down to the dock without sizing its rows; a long list scrolls inside it. */
+.c3-shell[data-layout="living"][data-sidebars="phone"] > .c3-people-panel { position: absolute; inset: 0; grid-area: 2 / 1 / -2 / -1; }
 .c3-shell[data-layout="living"][data-sidebars="phone"]:not([data-main-chat], [data-companion="chat"]) > .c3-chat-panel {
   grid-area: 2 / 1 / -2 / -1;
   inset-block-start: auto;
