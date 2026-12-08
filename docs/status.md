@@ -37,8 +37,9 @@ requests and retains confirmed pairs for reuse. A playing branch can compare
 an admitted nearer parent and move after receiver proof. Sustained sender-side
 limitation can also open a comparison with another participant. Browser and
 Native encoder observations follow their actual encoding lifetimes. A controlled
-intermediate-relay bottleneck improved after such a move; source-uplink relief
-and difficult-network acceptance remain open.
+intermediate-relay bottleneck improved after such a move. A shared-uplink control
+retired the duplicate source copy while both viewers continued presenting;
+difficult-network acceptance remains open.
 [Topology decision](./adr/0018-quiet-topology-improvement.md)
 
 Browser rooms are stored in IndexedDB through WASM and Native rooms in SQLite.

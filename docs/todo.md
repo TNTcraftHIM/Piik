@@ -42,16 +42,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   reshaping its owner; remove superseded state and work in the same change.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
   behavior beyond the implemented nearer-parent and sustained-limitation
-  comparisons. Establish non-disruptive source-uplink relief and the effect of
-  overlap where the alternate inherits the same constrained supply. The calibrated
-  WAN control completed an automatic handoff without changing the proof, then
-  both viewers froze during a shared Native output stall. The recorded contiguous
-  timestamp change now retires its unmarked prefix without waiting for expiry;
-  measure playback in the corrected WAN control. Validate worker-owned
+  comparisons. Quantify presentation harm during rejected overlap when the
+  alternate inherits the same constrained source supply. Validate worker-owned
   Native encoder limitation attribution under real network pressure and on the
   reported Android and Apple hardware. Define the
-  sustained opportunity and proof of benefit, accounting for harm
-  during a rejected trial, receiver-side limits and delayed natural recovery.
+  sustained opportunity and proof of benefit, accounting for receiver-side
+  limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
   Separately compare stable downstream senders during input replacement, measuring
   SDP, keyframes and visible gaps.
@@ -162,11 +158,13 @@ features and reports awaiting field reproduction remain in Now or Next.
   desktop-share report separate.
 - [ ] **OBS WHIP frame stalls.** A beta.85 NVENC H.264 / NV12 report has
   sparse Native output access units despite OBS reporting 60 fps; most received
-  Browser bytes are RTX and the local pair stays connected. Retest the field
-  case after correcting SDK padding blocking the Native output queue. Compare
-  actual WHIP input, accepted output frames and decoded delivery before declaring
-  the field report fixed. The earlier unknown-demand probe fallback is already
-  removed in later candidates.
+  Browser bytes are RTX and the local pair stays connected. The reporter still
+  reproduces the stall in beta.120, which contains the SDK padding-queue fix.
+  The same beta.120 package reproduces with a high-detail moving OBS source:
+  Native admission and Browser decoding both stall, while a simpler source
+  plays at 60 fps with the same encoder settings. Correlate complete WHIP input,
+  reader recovery and output waits before changing queue ownership. The earlier
+  unknown-demand probe fallback is already removed.
 - [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
   activity with proxy process state, TCP failures and host/network resources.
   The reporter uses system proxy without TUN, and the trigger is not yet
