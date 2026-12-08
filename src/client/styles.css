@@ -183,7 +183,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 /* Extra locales share one menu after the familiar shortcuts. */
 .lr-lang-more .lr-glyph:last-child { transition: transform var(--motion-control) var(--spring); }
-.lr-header-controls:has(.lr-language-menu:popover-open) .lr-lang-more .lr-glyph:last-child { transform: rotate(180deg); }
+.lr-lang-more[aria-expanded="true"] .lr-glyph:last-child { transform: rotate(180deg); }
 .lr-language-menu {
   position: fixed;
   inset: auto;

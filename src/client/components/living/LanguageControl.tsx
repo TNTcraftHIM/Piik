@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { locales, primaryLanguages, extraLanguages } from "../../locales";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -13,6 +13,9 @@ export function LanguageControl() {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  // The native menu's toggle says when it is open; the opener it was opened from reads as on until it closes.
+  const [openedBy, setOpenedBy] = useState<"marker" | "more" | null>(null);
+  const open = openedBy !== null;
   const pinned = pinnedLanguage ? locales[pinnedLanguage] : null;
   const selected = lang === pinnedLanguage;
   const opensMenu = selected || !pinned;
@@ -36,9 +39,11 @@ export function LanguageControl() {
         >{locales[key].short}</button>
       ))}
       <span className="lr-lang-extra">
-        <button type="button" lang={pinned?.tag} className={`lr-lang-marker${selected ? " is-selected" : ""}`}
+        <button type="button" lang={pinned?.tag}
+          className={`lr-lang-marker${selected ? " is-selected" : ""}${openedBy === "marker" ? " is-on" : ""}`}
           aria-label={pinned?.name ?? t("mode.more")} aria-pressed={pinned ? selected : undefined}
-          aria-haspopup={opensMenu ? "menu" : undefined} popoverTarget={opensMenu ? menuId : undefined}
+          aria-haspopup={opensMenu ? "menu" : undefined} aria-expanded={opensMenu ? open : undefined}
+          popoverTarget={opensMenu ? menuId : undefined}
           onClick={event => {
             if (opensMenu) openerRef.current = event.currentTarget;
             else if (pinnedLanguage) { event.preventDefault(); setLang(pinnedLanguage); }
@@ -52,8 +57,8 @@ export function LanguageControl() {
           }}>
           {pinned ? pinned.short : <Glyph name="globe" size={14} />}
         </button>
-        <button ref={triggerRef} type="button" className="lr-lang-more" popoverTarget={menuId}
-          aria-haspopup="menu" aria-label={t("mode.more")}
+        <button ref={triggerRef} type="button" className={`lr-lang-more${openedBy === "more" ? " is-on" : ""}`}
+          popoverTarget={menuId} aria-haspopup="menu" aria-expanded={open} aria-label={t("mode.more")}
           onClick={event => { openerRef.current = event.currentTarget; }}
           onKeyDown={event => {
             if (event.key === "ArrowDown") { event.preventDefault(); event.currentTarget.click(); }
@@ -69,6 +74,8 @@ export function LanguageControl() {
           leading: <span className="lr-language-mark" aria-hidden="true">{locale.short}</span> };
       })}
       onChoose={key => { dismiss(); setLang(key); }}
+      onToggle={event => setOpenedBy(event.newState !== "open" ? null
+        : openerRef.current === triggerRef.current ? "more" : "marker")}
       onTab={dismiss}
       onBlur={event => {
         // Either part of the language shortcut can toggle the native menu.
