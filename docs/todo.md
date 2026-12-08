@@ -402,11 +402,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   with this App's preferences and let App settings restore the prompt. Preserve
   platform support for continuing in the background and the current no-impact
   exit behavior.
-- [ ] **Topology inspection during route updates.** Separate the freshness
-  needed for an observed screen graph from the room-wide connection scope.
-  A pending route wake can currently reject an authorized screen query.
-  Preserve current read policy and room access while reviewing that boundary;
-  keep observation failures visible in the routing experiment.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the

@@ -3297,6 +3297,8 @@ fn hosted_media_deadline_wakes_room_without_fencing_an_earlier_request() {
         json!({"type":"host_output","roomId":room,"output":starting}),
     );
     let before = network.state(b).clone();
+    let applied_screen = topology(&mut network, b, &room, Some(picture)).screen.unwrap();
+    assert!(!applied_screen.edges.is_empty());
     let deadline = earlier.projection.next_route_deadline.unwrap();
     assert_eq!(deadline, 20_100);
     let effects = network.authority.expire(deadline);
@@ -3323,6 +3325,13 @@ fn hosted_media_deadline_wakes_room_without_fencing_an_earlier_request() {
         .unwrap();
     assert!(matches!(wake.action, HostAction::RouteWake));
     assert_eq!(wake.now, deadline);
+    let pending = topology(&mut network, b, &room, Some(picture));
+    assert_eq!(serde_json::to_value(pending.screen.unwrap()).unwrap(), serde_json::to_value(applied_screen).unwrap());
+    assert!(pending.pairs.is_empty() && pending.session_ids.is_empty());
+    let whole_room = network.command(b, json!({"type":"room_topology","roomId":room,"requestId":"whole"}));
+    assert!(whole_room.events.iter().any(|(_, event)| matches!(event, Event::Reply {
+        request_id, result: ReplyResult::Error { code }, ..
+    } if request_id == "whole" && code == "room_unavailable")));
     assert_eq!(
         serde_json::to_value(&network.state(b).pairs).unwrap(),
         serde_json::to_value(&before.pairs).unwrap(),
