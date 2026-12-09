@@ -50,7 +50,7 @@ impl ProcessingFeedback {
         self.check_due(input, now_us, policy);
         self.detector.completed(id, now_us);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn admitted(&mut self, id: Option<i64>, input: Input, now_us: i64, policy: &mut QualityPolicy) {
         self.check_due(input, now_us, policy);
         self.detector.admitted(id, input.pixels, now_us);

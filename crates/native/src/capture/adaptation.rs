@@ -424,7 +424,7 @@ impl QualityPolicy {
         }
     }
 
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(target_os = "android", target_os = "macos", test))]
     pub fn clear_processing(&mut self, now_ms: u64) {
         self.processing = None;
         self.limitation.advance(now_ms, self.adaptation.reduced(), false);
