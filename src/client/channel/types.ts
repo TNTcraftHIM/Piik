@@ -24,7 +24,7 @@ import type { VoiceToggleAction } from "./voice-shortcut-binding";
 import type { BrowserCaptureSource } from "../media/quality";
 import type { loadCameraPreviews } from "../media/camera-previews";
 import type { CommentaryInput } from "../media/host-audio";
-import type { BetterVideoCodec, BrowserVideoCodec, BrowserVideoCodecMode } from "../webrtc/video-codec";
+import type { BrowserVideoCodec, BrowserVideoCodecMode, SenderVideoCodec } from "../webrtc/video-codec";
 import type { ScreenPlaybackError } from "../media/viewer-playback";
 import type { ConnectionMetrics } from "../types";
 
@@ -221,8 +221,8 @@ export interface ChannelActions {
   screenEncodingExecutionEditable(publicationId: string): boolean;
   setScreenEncodingExecution(publicationId: string, execution: EncodingExecution): Promise<void>;
   screenQuality(publicationId: string): { applied: QualityProfile; requested: QualityProfile } | undefined;
-  /** `formats`: the better formats this share's encoder can send. */
-  screenCodec(publicationId: string): { mode: BrowserVideoCodecMode; primary?: BrowserVideoCodec; formats?: readonly BetterVideoCodec[]; editable?: boolean } | undefined;
+  /** `formats`: the formats this share's encoder can send. */
+  screenCodec(publicationId: string): { mode: BrowserVideoCodecMode; primary?: BrowserVideoCodec; formats?: readonly SenderVideoCodec[]; editable?: boolean } | undefined;
   setScreenCodec(id: string, mode: BrowserVideoCodecMode): Promise<void>;
   setScreenQuality(publicationId: string, profile: QualityProfile): Promise<void>;
   setScreenPaused(publicationId: string, paused: boolean): Promise<void>;

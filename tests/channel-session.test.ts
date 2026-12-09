@@ -6467,11 +6467,11 @@ test("Native encoding edits report the exact App capture result and disregard a 
     const changing = session.setScreenCodec(id, "vp8");
     const change = await command("capture_encoding");
     expect(change).toMatchObject({ publicationId: id, captureId, codecMode: "vp8", encodingExecution: "auto" });
-    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", formats: [], editable: true });
+    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", formats: ["h264", "vp8"], editable: true });
     await expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow("operation_pending");
     reply(change.id, { codec: "vp8" });
     await changing;
-    expect(session.screenCodec(id)).toEqual({ mode: "vp8", primary: "vp8", formats: [], editable: true });
+    expect(session.screenCodec(id)).toEqual({ mode: "vp8", primary: "vp8", formats: ["h264", "vp8"], editable: true });
 
     const refusing = expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow("capture_unavailable");
     const refused = await command("capture_encoding");

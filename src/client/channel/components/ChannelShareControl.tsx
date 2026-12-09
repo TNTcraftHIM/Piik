@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { isBetterVideoCodec, sendableBetterVideoCodecs } from "../../webrtc/video-codec";
+import { floorVideoCodecs, sendableBetterVideoCodecs } from "../../webrtc/video-codec";
 import { PrivateWatchPreview } from "./PrivateWatchPreview";
 import { WatchEmbedPreview } from "./WatchEmbedPreview";
 import { canMoveWatchEmbed, watchEmbed } from "../watch-embed-source";
@@ -19,7 +19,7 @@ import { AudioBitrateControl, QualityPresets, PicturePreferenceControl, PictureS
 import { ShareMicrophoneSettings } from "../../components/living/ShareMicrophoneSettings";
 import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS, matchingQualityProfileId, screenAudioBitrate, type QualityProfile } from "../../media/quality";
 import { activateNativePicker } from "../../native/activation";
-import type { AppPageMediaSelection, NativeCaptureSources } from "../app-link";
+import { supportsSoftwareCaptureEncoding, type AppPageMediaSelection, type NativeCaptureSources } from "../app-link";
 import type { NativeCaptureSelection } from "../../native/capture-selection";
 import { sourceActionKey, WatchAddInterrupted, type ChannelController, type SourceTarget } from "../types";
 import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-media";
@@ -169,7 +169,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const encodingBusy = !!sharing && channel.pending.has(`codec:${sharing.id}`);
   const encoderLocked = sharing ? t("host.advanced.lockedWhileSharing") : undefined;
   const encodingExecution = (sharing ? channel.screenEncodingExecution(sharing.id) : undefined) ?? channel.encodingExecution;
-  const softwareAvailable = sources.kind === "ready" && (codecMode === "auto" ? sources.softwareEncodingCodecs.length > 0 : sources.softwareEncodingCodecs.includes(codecMode));
+  const softwareAvailable = sources.kind === "ready" && supportsSoftwareCaptureEncoding(sources.softwareEncodingCodecs, codecMode);
   const canChooseExecution = appConnected && sources.kind === "ready" && sources.codecs.length > 0
     && (sharing ? !!selectedNative?.current && !externalInput : sources.sources.length > 0 && !externalInput);
   const pickerSources: NativeSourceList = !appConnected && sources.kind === "ready" ? { kind: "unavailable" } : sources.kind === "ready" &&
@@ -430,7 +430,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
           <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
             onChange={next => setQuality({ ...quality, ...next })} />
           <VideoCodecControl value={codecMode} lockedReason={activeCodec?.editable ? undefined : encoderLocked}
-            formats={activeCodec?.formats ?? sendableBetterVideoCodecs().concat(sources.kind === "ready" ? sources.codecs.filter(isBetterVideoCodec) : [])}
+            formats={activeCodec?.formats ?? [...floorVideoCodecs("h264"), ...sendableBetterVideoCodecs(), ...(sources.kind === "ready" ? sources.codecs : [])]}
             disabled={disabled || busy || !!captureRequest || encodingBusy}
             onChange={mode => sharing ? void shareSettings.run(() => channel.setScreenCodec(sharing.id, mode)) : channel.setVideoCodecMode(mode)} />
           {canChooseExecution && <EncodingExecutionControl value={encodingExecution} lockedReason={sharing && channel.screenEncodingExecutionEditable(sharing.id) ? undefined : encoderLocked}

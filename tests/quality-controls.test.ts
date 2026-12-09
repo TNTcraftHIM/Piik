@@ -2,6 +2,7 @@ import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { QualityPresets, VideoCodecControl, VideoRateControls } from "../src/client/components/living/QualityPresets";
+import { supportsSoftwareCaptureEncoding } from "../src/client/channel/app-link";
 import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS } from "../src/client/media/quality";
 
 import { mountReactDOM } from "./fixtures/react-dom";
@@ -63,6 +64,26 @@ describe("Numeric quality editing group", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+});
+
+it("offers only the known encoder’s formats alongside Auto", () => {
+  const html = renderToStaticMarkup(createElement(VideoCodecControl, {
+    value: "auto", formats: ["h264", "av1"], onChange: vi.fn(),
+  }));
+  const formats = [...html.matchAll(/<button[^>]* value="([^"]+)"/g)].map(match => match[1]);
+  expect(formats).toEqual(["auto", "h264", "av1"]);
+});
+
+it("requires a software floor for Auto and advanced Native encoding", () => {
+  expect(supportsSoftwareCaptureEncoding(["av1", "h265"], "auto")).toBe(false);
+  expect(supportsSoftwareCaptureEncoding(["av1", "h265"], "av1")).toBe(false);
+  expect(supportsSoftwareCaptureEncoding(["av1", "h265"], "h265")).toBe(false);
+  expect(supportsSoftwareCaptureEncoding(["h264", "av1"], "auto")).toBe(true);
+  expect(supportsSoftwareCaptureEncoding(["h264", "av1"], "av1")).toBe(true);
+  expect(supportsSoftwareCaptureEncoding(["vp8", "h265"], "h265")).toBe(true);
+  expect(supportsSoftwareCaptureEncoding(["h264"], "h265")).toBe(false);
+  expect(supportsSoftwareCaptureEncoding(["h264"], "h264")).toBe(true);
+  expect(supportsSoftwareCaptureEncoding(["h264"], "vp8")).toBe(false);
 });
 
 describe("Encoder choices locked by a running share", () => {

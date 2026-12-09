@@ -269,8 +269,9 @@ defect and does not justify a new quality floor.
 
 ## Codec Decision
 
-The codec selector offers `Auto | H264 | VP8`, plus `AV1 | HEVC` where the
-selected runtime advertises a sender, and defaults to Auto. Before sharing
+The codec selector offers Auto and the formats the selected runtime can send,
+and defaults to Auto. Before choosing a source, it includes the available
+Browser and App formats. Before sharing
 it sets the next source's preference; during sharing it edits the selected
 source when that runtime supports the operation. This preference is local
 state, separate from each output's observed codec and from room quality.

@@ -62,7 +62,7 @@ import { loadCameraPreviews, type CameraPreview } from "../media/camera-previews
 import { prepareHostedRoomArchive, readBackup, writeBackup, type BackupMetadata, type RetainedBackupFile } from "./backup-archive";
 import { NativeDomainHosting, NativeRoomHosting, roomRestoreRecovery } from "./hosting-api";
 import type { RetainedFile } from "./file-store";
-import { isBetterVideoCodec, sendableBetterVideoCodecs, supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { floorVideoCodecs, isBetterVideoCodec, sendableBetterVideoCodecs, supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 
 const credentialKey = "piik.channel.prototype.credential";
 const nameKey = "piik.channel.prototype.name";
@@ -4099,7 +4099,9 @@ export class ChannelSession {
   screenCodec = (publicationId: string) => {
     const share = this.screenStage(publicationId)?.screens.get(publicationId);
     return share && { mode: share.codecMode, primary: share.codec?.primary,
-      formats: share.browser ? sendableBetterVideoCodecs() : share.native ? this.app?.betterCaptureCodecs() ?? [] : [], editable: this.screenEncodingExecutionEditable(publicationId)
+      formats: share.browser ? [...floorVideoCodecs("h264"), ...sendableBetterVideoCodecs()]
+        : share.native ? this.app?.captureFormats ?? [] : floorVideoCodecs("h264"),
+      editable: this.screenEncodingExecutionEditable(publicationId)
       || !!share.browser?.admitted && typeof RTCRtpSender !== "undefined" && typeof RTCRtpSender.getCapabilities === "function"
         && typeof RTCRtpSender.prototype?.setParameters === "function" };
   };

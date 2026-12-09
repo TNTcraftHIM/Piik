@@ -18,7 +18,7 @@ import type { QualityProfile } from "../media/quality";
 import { activateNativePicker, androidAppIntent, hasAndroidPickerHandoff } from "../native/activation";
 import { NativeRoomHosting } from "./hosting-api";
 import type { CaptureDevice } from "../media/capture-devices";
-import { BETTER_VIDEO_CODECS, type BetterVideoCodec, type BrowserVideoCodecMode } from "../webrtc/video-codec";
+import { pagePicksFloor, type BrowserVideoCodecMode, type SenderVideoCodec } from "../webrtc/video-codec";
 import { debugError, debugEvent, debugOperation } from "../lib/debug";
 import { nativeVoiceShortcutEventSchema, nativeVoiceShortcutsReportSchema, type NativeVoiceShortcutsReport } from "../native/wire";
 import type { VoiceToggleAction, VoiceToggleShortcuts } from "./voice-shortcut-binding";
@@ -100,6 +100,11 @@ const captureSourcesSchema = z.object({ sources: z.array(z.looseObject({ kind: z
   renderEndpoints: z.array(z.object({ id: z.string(), label: z.string() })).nullish(),
   processAudio: z.boolean(), processAudioExclusion: z.boolean(), systemAudio: z.boolean(), captureBorderControl: z.boolean(), captureCursorControl: z.boolean().optional(), activationURL: z.string().url().max(512).optional() });
 export type NativeCaptureSources = z.infer<typeof captureSourcesSchema>;
+
+/** Software Auto and advanced formats need a compatible software encoder for the first picture. */
+export function supportsSoftwareCaptureEncoding(codecs: readonly SenderVideoCodec[], mode: BrowserVideoCodecMode): boolean {
+  return (mode === "auto" || codecs.includes(mode)) && (!pagePicksFloor(mode) || codecs.includes("h264") || codecs.includes("vp8"));
+}
 export type NativeCaptureRequest = { publicationId: string; activationURL: string };
 const preparedCaptureSchema = z.object({ captureId: z.uuid(), sessionId: z.uuid(), codec: z.string().min(1) });
 export type PreparedNativeCapture = z.infer<typeof preparedCaptureSchema>;
@@ -458,7 +463,7 @@ export class ChannelApp {
   captureId(publicationId: string): string | undefined { return this.captures.get(publicationId)?.id; }
   externalInput(publicationId: string): NativeExternalInput | undefined { return this.externalInputs.get(publicationId); }
   supportsCaptureCodec(codec: NativeCaptureSources["codecs"][number]): boolean { return this.captureCodecs.includes(codec); }
-  betterCaptureCodecs(): BetterVideoCodec[] { return BETTER_VIDEO_CODECS.filter(family => this.captureCodecs.includes(family)); }
+  get captureFormats(): readonly SenderVideoCodec[] { return this.captureCodecs; }
   supportsLiveCaptureEncoding(publicationId: string): boolean {
     return this.connected && this.liveEncoding && this.captures.get(publicationId)?.kind === "capture";
   }
