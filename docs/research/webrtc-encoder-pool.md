@@ -123,16 +123,20 @@ admission, so removing that byte limit cannot repair this observed Browser
 failure. Production handling must work without requiring viewers to change
 their Browser's packet-buffer setting.
 
-An isolated Windows control reused `derived::Producer` and `Encodings` for one
-output while retaining original forwarding for another. Default Chrome 156
-presented the derived 4K H264 and a fresh viewer also decoded its independent
-frame. Their playable keyframes used 105 and 77 packets; the original viewer
-did not present a picture. Hardware encoding took 19.8 ms median and
-37.3 ms p95, and the rendered output visibly lost fine texture. The two short
-presentation windows lasted less than one second; they prove initial
-compatibility, not sustained cadence or acceptable steady quality. This
-supports using the existing representation owner for further work, not an
-unconditional conversion rule or a missing-frame-triggered fallback.
+Isolated Windows controls reuse `derived::Producer` and `Encodings` per output.
+A sustained replay through default Chrome 156 presented 170 and 113 derived
+4K frames over 44.9 and 43.3 seconds, including a fresh viewer. Maximum gaps
+were 3.23 and 4.02 seconds. The derived encoders themselves emitted 37
+keyframes exceeding 2048 packets, up to 3054 packets; none matched a presented
+frame. This establishes a compatibility problem in the derived output too,
+without identifying the receiver's exact rejection stage in that run. Actual
+encoding allocations reached 89 and 91 Mbps, so a permanent 300 kbps ceiling
+does not explain this control. Initial texture loss improved on later frames,
+but steady playback remains inadequate. The ordinary sibling sent original
+large frames and briefly used derived frames, so it was not a pure-forwarding
+control. Further work belongs at the existing representation and encoder
+owners; these results do not establish an automatic conversion trigger from
+PLI or a portable encoder setting that strictly bounds each access unit.
 
 ### Codec Interoperability Boundary
 

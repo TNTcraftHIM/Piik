@@ -391,26 +391,20 @@ and low presentation cadence cannot establish it. Sustained software-overload
 return remains open. Opus samples continued with zero measured energy, so this
 control does not verify audible source sound.
 
-An isolated allocation change split the selected video's existing grant for
-an AV1 trial rather than reserving its whole configured ceiling first. On the
-same API 35 emulator, an independent Chrome 124 guest decoded H264 and then
-presented AV1, while its Opus track continued. With the candidate's presentation
-receipt withheld, falling real SDK feedback withdrew it before its deadline.
-A 509 kbit/s control then kept that limit for 30 seconds after withdrawal:
-Native produced 70 new H264 frames over 28.3 seconds, and the receiver presented
-51 frames with positive Opus energy in the final 20 seconds. This establishes
-live delivery beyond buffered frames. The incumbent's grant briefly fell to
-zero, the longest observed presentation gap was 1.995 seconds, and a later trial
-was retried. A separate H264-only control also kept presenting and playing
-audible audio at that rate. These controls used the experimental allocator,
-outside beta.134. An earlier post-promotion control stalled AV1 under 240 kbit/s after
-H264 retired; recovery and physical-device performance remain unverified.
-
-The revised allocator passed Native Driver checks for trial acceptance against
-current allocation, compatible-picture quality recovery, and restoration on
-withdrawal while retaining separate Opus and unrelated grants. The Android
-controls above used the preceding experimental allocation; device acceptance of
-the integrated revision remains open.
+The revised trial allocator preserves the compatible picture's current
+allocation and restores it on withdrawal, independently of Opus and unrelated
+outputs. Native Driver checks cover those decisions. A matching Android build
+on the API 35 emulator also withdrew an accepted AV1 candidate whose presentation
+receipt was withheld: real SDK feedback fell under a 509 kbit/s path limit, and
+the candidate disappeared 2.79 seconds after acceptance, before its deadline.
+During the next 30 seconds under that limit, independent Chrome 124 presented
+79 newly decoded H264 frames and received 1,500 new Opus packets with positive
+sample energy, retaining both streams and the video element. This establishes
+continued live picture and audio beyond buffered data. The H264 allocation
+briefly reached zero and the longest presentation gap was 2.001 seconds; later
+trials remained possible. This revision is outside delivered beta.134. An
+earlier post-promotion control stalled AV1 under 240 kbit/s after H264 retired;
+that recovery and physical-device performance remain unverified.
 
 With matched beta.94 packages, Android Browser chat reached the Windows room,
 and the Android Browser displayed an image sent from Windows. It decoded

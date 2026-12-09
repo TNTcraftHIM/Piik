@@ -70,10 +70,6 @@ independent networks continue under [Next](#next).
   adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
-  Verify the revised trial allocation on Android after its Native Driver
-  regression established compatible-picture reservation and immediate
-  restoration. The earlier falling-feedback device control established continued
-  live picture and audio with the preceding experimental allocation.
   Preserve the distinction between trial withdrawal and an exhausted overall
   allocation; transient pauses and post-promotion recovery remain to be assessed.
   [Android evidence](./verification-status.md#windows-and-android)
