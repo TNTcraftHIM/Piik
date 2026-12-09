@@ -309,12 +309,14 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   const inApp = typeof window !== "undefined" && window.piikNativeWindow === "integrated";
   const approval = state === "approval";
   const controlLabel = approval ? t("client.connect.reviewAccess")
-    : inApp && state === "idle" ? t("client.connect.thisSite") : inApp && state === "unavailable" ? t("client.connect.runningUnavailable") : label;
+    : inApp && state === "idle" ? t("client.connect.thisSite") : label;
+  const message = state === "discovering" ? t("client.connect.permissionHint")
+    : state === "busy" ? undefined : approval && !inApp ? label : controlLabel;
   const action = t("client.connect.action");
   const showCard = ready || failed;
   const title = availableUpdate ? t("client.connect.update", { current: build!.version, version: update.version }) : controlLabel;
   return <><Tooltip kind={availableUpdate ? "update-available" : ready ? "hint-app-ready" : state === "unavailable" ? "signal-failed" : incompatible ? "warning" : "hint-client-site"}
-    text={state === "idle" ? t(inApp ? "client.connect.permissionHint" : "client.connect.hint") : title} disabled={helpOpen}
+    text={state === "idle" && !inApp ? t("client.connect.hint") : title} disabled={helpOpen}
     autoOpen={automaticHint} place="below" align="end">
     <button ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : " is-primary"}${helpOpen ? " is-on" : ""}`}
       aria-label={ready ? title : action} aria-description={!ready && title !== action ? title : undefined}
@@ -336,7 +338,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       target="_blank" rel="noopener noreferrer" aria-label={t("client.sites.title")}>
       <Glyph name="star" size={16} /><span className="lr-cap">{t("client.sites.title")}</span>
     </a>}
-    <div ref={helpRef} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={`${helpId}-message`}
+    <div ref={helpRef} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={message && `${helpId}-message`}
       className="lr-anchored-card lr-app-connect-help" onToggle={event => {
         if (event.target !== event.currentTarget) return;
         setHelpOpen(event.newState === "open");
@@ -353,7 +355,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
           <div className="lr-app-connect-scene" aria-hidden="true">{helpOpen && (ready ? <HintComic kind="hint-app-ready" /> : state === "approval" || state === "waking" || state === "ready" ? <HintComic kind="hint-client-site" /> :
             <Comic kind={state === "approving" ? "signal-connecting" : incompatible ? "warning" : "signal-failed"} theme="paper" />)}</div>}
       </div>
-      <p id={`${helpId}-message`}>{checking ? t("client.connect.permissionHint") : approval && !inApp ? label : controlLabel}</p>
+      {message && <p id={`${helpId}-message`}>{message}</p>}
       {state === "ready" && build && <p className="lr-app-connect-version">
         <span>{t("client.launch.version", { version: build.version })}</span>
 
