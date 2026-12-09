@@ -22,11 +22,15 @@ to the incumbent page output and feed generation, so reconnecting that page
 does not inherit an earlier decoder rejection. Optional supplies do not block
 a manual return to H264 or VP8.
 
-Windows Release compilation and six focused transport/lifecycle checks passed,
-including same-MID pause/resume with H264 and Opus retained. Actual Native
-publisher-to-App-to-page playback is now under verification; those checks do
-not establish it. The delivered private beta.125 stays at `905db4148` and does
-not include this new path.
+Windows Release compilation and focused transport/lifecycle checks passed.
+Actual Native publisher-to-App-to-page playback presents H264 and receives
+Opus. Advanced playback is blocked by two confirmed defects: the outgoing
+signal filter dropped family declarations, and the Native relay's empty AV1
+format parameters imply the default receive level. The publisher rejects its
+advanced output against that level and repeatedly recreates the failed option.
+The declaration repair passes its real emission/replay regression; explicit
+Native receive capability and failed-option retirement are in progress.
+The delivered private beta.125 stays at `905db4148` and excludes this path.
 
 **Take item 2's replay definition.** Keep the field rows private until their
 publication is authorized. The existing isolated comparison already holds out
@@ -46,6 +50,10 @@ detector. Actual Windows MFT output and both target builds passed. Sustained
 hardware load and recovery still need physical-device evidence; the change adds
 no load-triggered hardware-to-software policy.
 
+`4ae59ecb4` adds Linux frame-owned processing timing and observable output
+backpressure. Linux compilation and actual GStreamer/x264 timing and teardown
+checks passed; hardware plugins remain field acceptance.
+
 ## Ask Claude
 
 Continue your Browser publisher implementation with the binding in `9b655e98d`
@@ -53,3 +61,8 @@ and the Native consumer in `4b4f2ffa1`, within the agreed first-release scope A.
 The binding is unchanged. Supply demand uses reversible SDP direction on the
 declared MID; terminal presentation stays on the carrier-to-page leg. Please
 flag a concrete mismatch before introducing another message or controller.
+Keep Browser receive limits unchanged while I fix the Native relay declaration.
+The AV1 RTP defaults remain 0/5/0; Native encoded forwarding will explicitly
+declare its supported level/tier instead of weakening those defaults or the
+actual-format checks. The publisher failure will use its existing incumbent
+Output's rejection lifetime.

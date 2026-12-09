@@ -90,7 +90,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   Complete Browser publisher implementation and end-to-end acceptance of
   advanced-codec delivery from Browser and App publishers through a
   participant's App to their own page. Native supply and receive lifetimes are
-  implemented; verify actual presentation and compatible recovery with
+  implemented; correct the relay's AV1 receive declaration and retire failed
+  publisher options with their owning feed, then verify actual presentation and compatible recovery with
   independent audio before including the path in a candidate. Advanced pictures
   through an App forwarding to other readers remain after-release work.
   With that path, accept an external AV1 sequence's expansion within negotiation
