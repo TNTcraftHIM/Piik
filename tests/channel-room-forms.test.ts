@@ -60,6 +60,7 @@ test("room creation keeps its optional forwarding default and validates the crea
     const submit = Array.from(container.getElementsByTagName("button")).filter(button => button.getAttribute("type") === "submit");
     expect(submit).toHaveLength(1);
     expect(submit[0].hasAttribute("disabled")).toBe(true);
+    expect(submit[0].getAttribute("form")).toBe(container.getElementsByTagName("form")[0].getAttribute("id"));
 
     const name = Array.from(container.getElementsByTagName("input")).find(input => input.hasAttribute("required"))!;
     const enterName = (value: string) => act(() => dispatch("change", Object.assign(name, { type: "text", value })));
@@ -207,7 +208,7 @@ test("restoring into a dismissed form reports its archive result without selecti
     Object.assign(input, { type: "file", files: [file] });
     await act(() => dispatch("change", input));
     await act(() => dispatch("click", Array.from(section.getElementsByTagName("button")).find(x => x.textContent === say("channel.backupControls.restoreFullBackup"))));
-    await act(() => dispatch("click", Array.from(container.getElementsByTagName("form")[0]!.getElementsByTagName("button")).find(x => x.textContent === say("common.close"))));
+    await act(() => dispatch("click", Array.from(container.getElementsByTagName("button")).find(x => x.textContent === say("common.close"))));
     await act(async () => finish({ roomId: "garden", cached: false }));
     expect(onClosedOutcome).toHaveBeenCalledExactlyOnceWith("Garden.zip", undefined, "channel.backupControls.roomRestoredWithoutFiles");
     expect(onCreated).not.toHaveBeenCalled();
