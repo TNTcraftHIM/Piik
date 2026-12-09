@@ -19,6 +19,9 @@
   .c3-settings-nav button { flex-direction: column; gap: 3px; padding: 5px 2px; }
 }
 .c3-settings-panels { --c3-settings-panels-end: 24px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 24px var(--c3-settings-panels-end); scrollbar-width: thin; }
+/* The body scrolls as a whole, so tabs never take the space needed to reach its fields and actions. */
+.c3-settings-dialog[data-modal-material="surface"] > .c3-settings-content { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.c3-settings-dialog[data-modal-material="surface"] .c3-settings-panels { flex: none; overflow: visible; }
 .c3-settings-panels > [role="tabpanel"] { display: grid; gap: 16px; }
 .c3-settings-panels > [hidden] { display: none; }
 /* A panel's actions stay reachable while it scrolls; at rest the row sits where its content ends. */
@@ -69,13 +72,4 @@
   .c3-settings-navigation { padding-inline: 16px; }
   .c3-settings-panels { --c3-settings-panels-end: 18px; padding-inline: 16px; }
   .c3-settings-dialog > :is(.c3-settings-status, .c3-settings-error) { padding-inline: 16px; }
-}
-
-/* Keep the tabs in the same scroll area as their panels on short viewports. */
-@media (max-height: 360px) {
-  .c3-settings-dialog .c3-settings-content {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  .c3-settings-dialog .c3-settings-panels { flex: none; overflow: visible; }
 }
