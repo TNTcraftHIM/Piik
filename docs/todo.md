@@ -305,10 +305,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   replies, which remain a separate transport investigation.
   A separate beta.120 Windows report confirms both Native endpoints and twice
   stops enhanced preparation because one UDP socket observes different mapped
-  IPv4 addresses; ordinary ICE also has no consented nomination. This behavior
-  is unchanged in beta.124. Verify enhanced checks of the observed complete
-  endpoints on their original live sockets, including an unusable first
-  endpoint and a working later one. Ordinary ICE still owns final nomination;
+  IPv4 addresses; ordinary ICE also has no consented nomination. Retest that
+  network with the repaired preparation path, which retains all observed
+  endpoints on their original sockets and checks each target's response.
+  Beta.124 predates the repair. Ordinary ICE still owns final nomination;
   the field export lacks the failed pair's candidate checklist.
 - [ ] **Browser window selection stalls.** Reproduce manual selection
   of another Chrome window on the reporting machine, including window audio.
