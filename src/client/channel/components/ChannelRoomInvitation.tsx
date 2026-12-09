@@ -94,7 +94,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     url.hash = new URLSearchParams({ address: window.location.origin }).toString();
     const applying = channel.state?.invitationStatus === "preparing" || channel.state?.invitationStatus === "retrying";
     const addressLabel = !channel.canManageSiteAddress ? "client.connect.open" : roomURL ? "invite.room.manageSiteAddress" : applying ? "invite.room.viewAddressRequest" : "invite.room.openAddressRecovery";
-    manageAddress = <a className="lr-btn is-compact is-quiet" target="_blank" rel="noopener noreferrer"
+    manageAddress = <a className={`lr-btn is-compact ${channel.canManageSiteAddress && !roomURL && applying ? "is-tonal" : "is-quiet"}`} target="_blank" rel="noopener noreferrer"
       href={clientLaunchURL(url.href, { lang, theme: currentThemePreference() })}>
       <Glyph name="globe" size={16} /><span className="lr-cap">{t(addressLabel)}</span>
     </a>;
