@@ -5,6 +5,7 @@
 //! the side that can. The side that can then sends to ports of the pool's address until a packet
 //! reaches a pool mapping. Which ports it sends to, and in which order, is this module.
 use crate::mapping::LOWEST_PORT;
+use std::net::{Ipv4Addr, SocketAddrV4};
 
 /// `parts` ports, one drawn from `draw` inside each of `parts` equal parts of the range from
 /// [`LOWEST_PORT`] up. The parts are taken in the order of their number with its bits reversed,
@@ -41,12 +42,33 @@ pub fn order<E>(
     })
 }
 
+/// `parts` targets in all, dealt in turn over the addresses the pool's side was seen to leave
+/// through. Where its NAT picks the address by the destination, the pool is on one of them and
+/// neither side can be told which. Each address takes the beginning of an order of its own, never
+/// every n-th port of one order: the parts are taken by their number with its bits reversed, so
+/// every second port of a single order lies in one half of the range. The first draw of each
+/// address is its start, so one address gives exactly [`order`].
+pub fn dealt_targets<E>(
+    parts: u32,
+    addresses: &[Ipv4Addr],
+    mut draw: impl FnMut() -> Result<u16, E>,
+) -> Result<Vec<SocketAddrV4>, E> {
+    assert!(!addresses.is_empty());
+    let mut targets = vec![SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0); parts as usize];
+    for (index, &address) in addresses.iter().take(targets.len()).enumerate() {
+        let ports = order(parts, draw()?, &mut draw);
+        for (target, port) in targets[index..].iter_mut().step_by(addresses.len()).zip(ports) {
+            *target = SocketAddrV4::new(address, port?);
+        }
+    }
+    Ok(targets)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sim::{Nat, Ports, Scope};
     use std::collections::HashSet;
-    use std::net::{Ipv4Addr, SocketAddrV4};
 
     /// What the product sends: 1,024 packets.
     const PACKETS: u32 = 1024;
@@ -54,17 +76,20 @@ mod tests {
     const SPAN: usize = (u16::MAX - LOWEST_PORT) as usize + 1;
 
     /// The order for one seed: a start and a sequence of draws that depend on nothing else.
-    fn seeded(seed: u64) -> impl Iterator<Item = u16> {
+    fn draws(seed: u64) -> impl FnMut() -> Result<u16, std::convert::Infallible> {
         let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        let mut draw = move || {
+        move || {
             // xorshift64: enough for a draw inside a part.
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
-            state
-        };
-        let start = draw() as u16;
-        order(PACKETS, start, move || Ok::<_, std::convert::Infallible>(draw() as u16)).map(Result::unwrap)
+            Ok(state as u16)
+        }
+    }
+
+    fn seeded(seed: u64) -> impl Iterator<Item = u16> {
+        let mut draw = draws(seed);
+        order(PACKETS, draw().unwrap(), draw).map(Result::unwrap)
     }
 
     #[test]
@@ -129,6 +154,26 @@ mod tests {
     }
 
     const PEER: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 9), 40_123);
+
+    #[test]
+    fn one_address_gets_the_whole_order() {
+        let targets = dealt_targets(PACKETS, &[*PEER.ip()], draws(7)).unwrap();
+        assert!(targets.into_iter().eq(seeded(7).map(|port| SocketAddrV4::new(*PEER.ip(), port))));
+    }
+
+    #[test]
+    fn a_pool_on_one_of_three_busy_addresses_is_reached() {
+        let addresses = [1, 2, 3].map(|last| Ipv4Addr::new(198, 51, 100, last));
+        let reached = (0..400).filter(|&seed| {
+            let mut nats = addresses.map(|address| Nat::new(seed, address, Scope::AddressAndPort,
+                Scope::AddressAndPort, Ports::Counter { step: 1 }, 430.0));
+            let pool = &mut nats[seed as usize % addresses.len()];
+            for socket in 0..POOL { pool.send(socket, PEER, socket * 5); }
+            dealt_targets(PACKETS, &addresses, draws(seed)).unwrap().into_iter()
+                .any(|target| target.ip() == &pool.address && pool.receive(target.port(), PEER).is_some())
+        }).count();
+        assert!(reached >= 280, "{reached} of 400");
+    }
 
     /// How many packets the side with one endpoint sends before one reaches a pool mapping, where
     /// the pool's NAT lets a packet in only from the endpoint its socket sent to.
