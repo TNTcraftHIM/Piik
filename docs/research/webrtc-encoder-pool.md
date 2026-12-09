@@ -120,8 +120,19 @@ sequence numbers; the middle span now also has the live output measurement.
 Native's incoming path uses a 4096-sequence window before the SDK's FU-A and
 Piik's complete-frame bounds. The failed middle frame already passes Piik's
 admission, so removing that byte limit cannot repair this observed Browser
-failure. A compatible delivery path remains to be established without requiring
-viewers to change their Browser's packet-buffer setting.
+failure. Production handling must work without requiring viewers to change
+their Browser's packet-buffer setting.
+
+An isolated Windows control reused `derived::Producer` and `Encodings` for one
+output while retaining original forwarding for another. Default Chrome 156
+presented the derived 4K H264 and a fresh viewer also decoded its independent
+frame. Their playable keyframes used 105 and 77 packets; the original viewer
+did not present a picture. Hardware encoding took 19.8 ms median and
+37.3 ms p95, and the rendered output visibly lost fine texture. The two short
+presentation windows lasted less than one second; they prove initial
+compatibility, not sustained cadence or acceptable steady quality. This
+supports using the existing representation owner for further work, not an
+unconditional conversion rule or a missing-frame-triggered fallback.
 
 ### Codec Interoperability Boundary
 

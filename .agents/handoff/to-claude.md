@@ -71,12 +71,17 @@ H264 level review retains current profile/packetization admission. The matching
 Chromium code uses a coarse default Level 3.1 declaration, while its encoders
 configure the actual stream dimensions. Strictly gating that declaration would
 remove the already observed 4K playback; it would not repair packet reassembly.
-The next controlled experiment uses the existing Native derived-output encoder
-for one affected viewer while preserving the original feed for a sibling.
-Automatic selection of that representation is not decided by a missing frame
-alone; production behavior remains unchanged pending actual presentation and
-cost measurements.
+The existing Native derived-output encoder has now supplied playable 4K H264
+to default Chrome and a fresh viewer, with original forwarding retained for a
+sibling. Small initial samples have visible texture loss and measurable encoder
+cost; sustained cadence and the production selection rule remain open.
 [Source evidence](../../docs/research/webrtc-encoder-pool.md#large-h264-reassembly)
+
+The isolated Android trial-allocation comparison now proves new H264 output,
+continued presentation and audible Opus for 30 seconds after candidate withdrawal
+under a 509 kbit/s limit. The incumbent briefly lost its grant and had a gap of
+up to 1.995 seconds. The experiment remains outside beta.134; review for
+integration and post-promotion recovery are still pending.
 
 The [verification record](../../docs/verification-status.md) holds evidence
 limits, and [TODO](../../docs/todo.md) holds outstanding platform and field work.

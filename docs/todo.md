@@ -70,10 +70,11 @@ independent networks continue under [Next](#next).
   adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
-  Complete a matched Android trial comparison under falling feedback. Early
-  withdrawal is observed, but the incumbent's grant also reached zero; measure
-  sustained compatible playback beyond buffered frames before accepting the
-  isolated experiment. [Android evidence](./verification-status.md#windows-and-android)
+  Review the isolated Android trial allocation change for integration after
+  its falling-feedback control established continued live picture and audio.
+  Preserve the distinction between trial withdrawal and an exhausted overall
+  allocation; transient pauses and post-promotion recovery remain to be assessed.
+  [Android evidence](./verification-status.md#windows-and-android)
   Compare the switching viewer's selected picture, handoff gap and visible
   detail with compatible-only playback under constrained uplink contention.
   Check that a low or falling allocation which prevents candidate presentation
