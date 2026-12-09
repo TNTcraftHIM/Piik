@@ -724,7 +724,7 @@ fn room_review_session() -> Result<(
     CoreBurst,
     Session,
     tempfile::TempDir,
-    watch::Receiver<Option<Result<(), String>>>,
+    watch::Receiver<Option<Result<Uuid, String>>>,
     Event,
 )> {
     let mut core = CoreBurst::new()?;
@@ -1024,7 +1024,7 @@ async fn room_review_failing_reservation_releases_last_ready_waiter() -> Result<
     native.finish_room(failed, Some(&mut sink)).await?;
     ensure!(result.await?.is_err());
     ensure!(
-        matches!(&*ready.borrow(), Some(Ok(()))),
+        matches!(&*ready.borrow(), Some(Ok(_))),
         "last reservation disappeared without publishing ready"
     );
     native.release().await
@@ -1065,7 +1065,7 @@ async fn room_review_fresh_welcome_settles_saved_registration_when_open_fails() 
     ));
     receive_one_room(&mut native, &mut sink).await?;
     ensure!(matches!(pending.try_recv(),Ok(Err(code)) if code.reason()=="room_unavailable"));
-    ensure!(!native.opening.contains_key(&id) && matches!(&*ready.borrow(), Some(Ok(()))));
+    ensure!(!native.opening.contains_key(&id) && matches!(&*ready.borrow(), Some(Ok(_))));
     native.release().await
 }
 

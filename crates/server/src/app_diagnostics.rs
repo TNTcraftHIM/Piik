@@ -42,7 +42,7 @@ async fn app_snapshot(app: &App, scope: Option<&str>) -> diagnostics::Snapshot {
             let finished = host.finished();
             let state = json!({"origin":site,"channelId":channel,"userId":user,
                 "retiring":retiring,"finished":finished,
-                "admission":match ready.as_ref() { None => "pending", Some(Ok(())) => "ready", Some(Err(_)) => "failed" },
+                "admission":match ready.as_ref() { None => "pending", Some(Ok(_)) => "ready", Some(Err(_)) => "failed" },
                 "error":ready.as_ref().and_then(|r| r.as_ref().err())});
             (state, (!retiring && !finished).then(|| host.commands.clone()))
         }).collect();

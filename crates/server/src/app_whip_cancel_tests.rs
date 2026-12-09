@@ -62,7 +62,7 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
     let host = Host {
         credential: "owned".into(),
         commands,
-        ready: watch::channel(Some(Ok(()))).1,
+        ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
         preparation: watch::channel(Vec::new()).1,
         stop,
         task: host_task(tokio::spawn(async move {

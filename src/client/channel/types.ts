@@ -107,6 +107,7 @@ export interface ChannelView {
   voicePlaybackByUser: ReadonlyMap<string, { volume: number; muted: boolean }>;
   listeningVolume: number;
   appConnected: boolean;
+  appControlConnected?: boolean;
   nativePreparation?: readonly import("./app-link").NativePreparation[];
   appPort?: number;
   /** Verified App control endpoint, including while Native admission is pending. */

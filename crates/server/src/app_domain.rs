@@ -1142,7 +1142,7 @@ mod tests {
                 preparation: tokio::sync::watch::channel(Vec::new()).1,
                 credential: credential.clone(),
                 commands,
-                ready: watch::channel(Some(Ok(()))).1,
+                ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
                 stop,
                 task: host_task(tokio::spawn(async move {
                     stopped.changed().await.unwrap();

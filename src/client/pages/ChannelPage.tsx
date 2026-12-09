@@ -106,7 +106,7 @@ export function ChannelPage() {
     if (window.piikNativeWindow === "integrated") window.ipc?.postMessage(JSON.stringify({ kind: "sharing", active: sharing }));
   }, [sharing]);
   return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} layout={layout ?? "full"} offerLayout={layout === undefined} onLayoutChange={changeLayout}
-    appControl={<AppConnectionButton key={JSON.stringify([channel.state?.channel.id, channel.self?.id, channel.sessionId])} discovery={channelAppDiscovery} available={channel.connection === 'connected'} connected={channel.appConnected} connectedPort={channel.appPort}
+    appControl={<AppConnectionButton key={JSON.stringify([channel.state?.channel.id, channel.self?.id, channel.sessionId])} discovery={channelAppDiscovery} available={channel.connection === 'connected'} connected={channel.appConnected} controlConnected={channel.appControlConnected} connectedPort={channel.appPort}
       targetURL={targetURL}
       onConnected={(health, signal) => channel.activateApp(health, signal)} />} />;
 }

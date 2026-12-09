@@ -171,7 +171,7 @@ struct Host {
     preparation: PreparationView,
     credential: String,
     commands: mpsc::Sender<HostCommand>,
-    ready: watch::Receiver<Option<Result<(), String>>>,
+    ready: watch::Receiver<Option<Result<Uuid, String>>>,
     stop: watch::Sender<bool>,
     task: HostTask,
 }
@@ -409,15 +409,15 @@ impl App {
         user: Uuid,
         credential: String,
         name: String,
-    ) -> Result<(mpsc::Sender<HostCommand>, PreparationView, watch::Receiver<Option<Result<(), String>>>)> {
+    ) -> Result<(mpsc::Sender<HostCommand>, PreparationView, watch::Receiver<Option<Result<Uuid, String>>>, Uuid)> {
         let (commands, mut ready, preparation) = self
             .ensure_host(site, permission, channel, user, credential, name)
             .await?;
         loop {
             let current = ready.borrow_and_update().clone();
             if let Some(result) = current {
-                result.map_err(anyhow::Error::msg)?;
-                return Ok((commands, preparation, ready));
+                let endpoint = result.map_err(anyhow::Error::msg)?;
+                return Ok((commands, preparation, ready, endpoint));
             }
             ready
                 .changed()
@@ -436,7 +436,7 @@ impl App {
         name: String,
     ) -> Result<(
         mpsc::Sender<HostCommand>,
-        watch::Receiver<Option<Result<(), String>>>,
+        watch::Receiver<Option<Result<Uuid, String>>>,
         PreparationView,
     )> {
         let key = (site.to_owned(), channel, user);
@@ -1865,7 +1865,7 @@ async fn connection(
             site.to_owned(),
         ));
         let processing = async {
-            let ((host, mut preparation, ready), creator_id) = loop {
+            let ((host, mut preparation, mut ready), creator_id) = loop {
                 let Some(text) = queue.recv().await else {
                     return Ok("request_queue_closed");
                 };
@@ -1906,14 +1906,14 @@ async fn connection(
                     _ => Err(anyhow!("hello_required")),
                 };
                 match result {
-                    Ok(host) => {
-                        send_control(&mut writer, control_reply(request.id, Ok(Value::Null))).await?;
-                        break host;
+                    Ok(((host, preparation, ready, endpoint), creator_id)) => {
+                        send_control(&mut writer, control_reply(request.id, Ok(json!({"sessionId": endpoint})))).await?;
+                        break ((host, preparation, ready), creator_id);
                     }
                     Err(error) => send_control(&mut writer, control_reply(request.id, Err(error))).await?,
                 }
             };
-            pages.set_provider_ready(ready);
+            pages.set_provider_ready(ready.clone());
             let initial = ControlEvent::NativePreparation {
                 attempts: preparation.borrow_and_update().clone(),
             };
@@ -1929,6 +1929,11 @@ async fn connection(
             loop {
                 let message = tokio::select! {
                     _ = pages.overflowed() => return Ok::<_, anyhow::Error>("page_event_queue_full"),
+                    Ok(()) = ready.changed() => {
+                        let session_id = ready.borrow_and_update().as_ref().and_then(|status| status.as_ref().ok()).copied();
+                        send_control(&mut writer, ControlEvent::NativeEndpoint { session_id }.into_value()).await?;
+                        continue;
+                    }
                     Ok(()) = preparation.changed() => {
                         let event = ControlEvent::NativePreparation { attempts: preparation.borrow_and_update().clone() };
                         send_control(&mut writer, event.into_value()).await?;
@@ -2891,7 +2896,7 @@ mod lifecycle_tests {
             preparation: watch::channel(Vec::new()).1,
             credential: "owned".into(),
             commands: commands.clone(),
-            ready: watch::channel(Some(Ok(()))).1,
+            ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
             stop: stop.clone(),
             task: host_task(tokio::spawn(async move {
                 let _ = other_stopped.changed().await;
@@ -3064,11 +3069,12 @@ mod lifecycle_tests {
         let (reply, ()) = tokio::join!(failed_hello, fail_dial);
         assert_eq!(reply, json!({"id":"failed-hello","error":"hosting_unavailable"}));
         assert!(!*stop.borrow());
-        ready.send_replace(Some(Ok(())));
+        let endpoint = Uuid::new_v4();
+        ready.send_replace(Some(Ok(endpoint)));
         assert_eq!(exchange(&mut delayed_hello, json!({
             "id":"late-hello","type":"hello","channelId":key.1,
             "userId":key.2,"credential":"owned","name":"Test"
-        })).await, json!({"id":"late-hello","result":null}));
+        })).await, json!({"id":"late-hello","result":{"sessionId":endpoint}}));
         delayed_hello.close(None).await.unwrap();
         let connected = app
             .hello(
@@ -3083,7 +3089,7 @@ mod lifecycle_tests {
             .unwrap();
         assert!(connected.0.same_channel(&commands));
         for revoke in [false, true] {
-            ready.send_replace(Some(Ok(())));
+            ready.send_replace(Some(Ok(endpoint)));
             let (mut socket, _) = connect_async(request.clone()).await.unwrap();
             let hello = json!({"id":"hello","type":"hello","channelId":key.1,
                 "userId":key.2,"credential":"owned","name":"Test"});
@@ -3095,7 +3101,7 @@ mod lifecycle_tests {
             );
             assert_eq!(
                 exchange(&mut socket, hello.clone()).await,
-                json!({"id":"hello","result":null})
+                json!({"id":"hello","result":{"sessionId":endpoint}})
             );
             let initial: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
             assert_eq!(initial, json!({"type":"native_preparation","attempts":[]}));
@@ -3147,7 +3153,7 @@ mod lifecycle_tests {
                         "id":"hello","type":"hello","channelId":key.1,
                         "userId":key.2,"credential":"owned","name":"Other tab"
                     })).await,
-                    json!({"id":"hello","result":null})
+                    json!({"id":"hello","result":{"sessionId":endpoint}})
                 );
                 let initial: Value = serde_json::from_str(other.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
                 assert_eq!(initial, json!({"type":"native_preparation","attempts":[]}));
@@ -3163,6 +3169,9 @@ mod lifecycle_tests {
             // A previously approved control remains valid while its Native Host
             // loses admission. Identity reads do not reuse the readiness gate.
             ready.send_replace(None);
+            let unready = timeout(IO_TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap();
+            assert_eq!(serde_json::from_str::<Value>(unready.to_text().unwrap()).unwrap(),
+                json!({"type":"native_endpoint","sessionId":null}));
             socket.send(WsMessage::Text(json!({"id":"microphones","type":"microphones"}).to_string().into())).await.unwrap();
             timeout(IO_TIMEOUT, mic_reads.recv()).await.unwrap().unwrap();
             if !revoke {
@@ -3252,6 +3261,11 @@ mod lifecycle_tests {
                 let refreshed = timeout(IO_TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap();
                 assert_eq!(serde_json::from_str::<Value>(refreshed.to_text().unwrap()).unwrap(),
                     json!({"id":"new-targets","result":empty_capture_catalog()}));
+                let resumed = Uuid::new_v4();
+                ready.send_replace(Some(Ok(resumed)));
+                let readmitted = timeout(IO_TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap();
+                assert_eq!(serde_json::from_str::<Value>(readmitted.to_text().unwrap()).unwrap(),
+                    json!({"type":"native_endpoint","sessionId":resumed}));
             }
             socket
                 .send(WsMessage::Text(
@@ -3402,7 +3416,7 @@ mod lifecycle_tests {
             preparation,
             credential: "owned".into(),
             commands,
-            ready: watch::channel(Some(Ok(()))).1,
+            ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
             stop,
             task: host_task(task),
         };
@@ -3479,12 +3493,14 @@ mod lifecycle_tests {
         send!(
             json!({"id":"hello","type":"hello","channelId":channel,"userId":user,"credential":"owned","name":"Owned"})
         );
-        assert!(receive!()["error"].is_null());
+        let admitted = receive!();
+        assert_eq!(admitted["id"], "hello");
+        let endpoint = admitted["result"]["sessionId"].as_str().and_then(|id| Uuid::parse_str(id).ok()).unwrap();
         assert_eq!(receive!(), json!({"type":"native_preparation","attempts": &*updates.borrow()}));
         socket.close(None).await.unwrap();
         (socket, _) = connect_async(request.clone()).await.unwrap();
         send!(json!({"id":"resume","type":"hello","channelId":channel,"userId":user,"credential":"owned","name":"Owned"}));
-        assert_eq!(receive!(), json!({"id":"resume","result":null}));
+        assert_eq!(receive!(), json!({"id":"resume","result":{"sessionId":endpoint}}));
         assert_eq!(receive!(), json!({"type":"native_preparation","attempts": &*updates.borrow()}));
         updates.send_replace(vec![]);
         assert_eq!(receive!(), json!({"type":"native_preparation","attempts":[]}));
@@ -3623,7 +3639,9 @@ mod lifecycle_tests {
         for shutdown in [false, true] {
             (socket, _) = connect_async(request.clone()).await.unwrap();
             send!(json!({"id":"hello","type":"hello","channelId":channel,"userId":user,"credential":"owned","name":"Owned"}));
-            assert_eq!(receive!(), json!({"id":"hello","result":null}));
+            let admitted = receive!();
+            assert_eq!(admitted["id"], "hello");
+            assert!(admitted["result"]["sessionId"].as_str().and_then(|id| Uuid::parse_str(id).ok()).is_some());
             assert_eq!(receive!()["type"], "native_preparation");
             send!(json!({"id":"focus","type":"page_focus","pageId":page}));
             let mut held = timeout(IO_TIMEOUT, held_pages.recv()).await.unwrap().unwrap();
@@ -4520,7 +4538,7 @@ mod lifecycle_tests {
                         preparation: tokio::sync::watch::channel(Vec::new()).1,
                         credential: "test".into(),
                         commands,
-                        ready: watch::channel(Some(Ok(()))).1,
+                        ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
                         stop: stop.clone(),
                         task: host_task(tokio::spawn(async move {
                             let _ = stopped.changed().await;
@@ -4806,7 +4824,7 @@ mod lifecycle_tests {
             preparation: watch::channel(Vec::new()).1,
             credential: "credential".into(),
             commands: first_commands,
-            ready: watch::channel(Some(Ok(()))).1,
+            ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
             stop: first_stop,
             task: host_task(tokio::spawn(async move {
                 let _ = first_stopped.changed().await;
@@ -4817,7 +4835,7 @@ mod lifecycle_tests {
             preparation: watch::channel(Vec::new()).1,
             credential: "credential".into(),
             commands: second_commands,
-            ready: watch::channel(Some(Ok(()))).1,
+            ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
             stop: second_stop,
             task: host_task(tokio::spawn(async move {
                 let _ = second_stopped.changed().await;

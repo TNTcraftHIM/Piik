@@ -380,7 +380,7 @@ pub struct Connection {
     dispatch: Option<Dispatcher>,
     events: Events,
     overflow: watch::Receiver<bool>,
-    provider_ready: std::sync::OnceLock<watch::Receiver<Option<Result<(), String>>>>,
+    provider_ready: std::sync::OnceLock<watch::Receiver<Option<Result<Uuid, String>>>>,
     media: Mutex<BTreeMap<(Uuid, Option<Uuid>), MediaSlot>>,
     resource_reads: Mutex<BTreeMap<Uuid, (Uuid, AbortHandle)>>,
 }
@@ -429,7 +429,7 @@ impl Connection {
             resource_reads: Mutex::new(BTreeMap::new()),
         }
     }
-    pub(super) fn set_provider_ready(&self, ready: watch::Receiver<Option<Result<(), String>>>) {
+    pub(super) fn set_provider_ready(&self, ready: watch::Receiver<Option<Result<Uuid, String>>>) {
         self.provider_ready.set(ready).expect("one Native host per page connection");
     }
 
@@ -582,7 +582,7 @@ impl Connection {
                             drop(connection);
                             let Some(ready) = ready.as_mut() else { break; };
                             loop {
-                                if ready.wait_for(|state| matches!(state, Some(Ok(())))).await.is_err() {
+                                if ready.wait_for(|state| matches!(state, Some(Ok(_)))).await.is_err() {
                                     break 'registrations;
                                 }
                                 let response = session::request(commands.reserve().await, |result| HostCommand::RegisterWatchReader {
@@ -1004,7 +1004,7 @@ mod tests {
         });
         let (events, _queue) = mpsc::channel(8);
         let connection = Arc::new(Connection::new(Some(dispatch), events));
-        let (ready, next_ready) = watch::channel(Some(Ok(())));
+        let (ready, next_ready) = watch::channel(Some(Ok(Uuid::new_v4())));
         connection.set_provider_ready(next_ready);
         let page = Uuid::new_v4();
         let (host, mut commands) = mpsc::channel(8);
@@ -1047,7 +1047,7 @@ mod tests {
         let new_session = Uuid::new_v4();
         let (events, _queue) = mpsc::channel(8);
         let mut next = NativePeers::new(new_session, vec![], events);
-        ready.send_replace(Some(Ok(())));
+        ready.send_replace(Some(Ok(Uuid::new_v4())));
         let Some(HostCommand::RegisterWatchReader { resource_id, reader, result }) = commands.recv().await else { panic!("new register expected") };
         assert_eq!(resource_id, old.resource_id);
         let retired = next.register_watch_reader(resource_id, reader).await.unwrap();

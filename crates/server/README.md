@@ -307,6 +307,10 @@ identity, preferences and cached files remain associated with the old address.
 Build the App with its bundled Web files. The page checks local App
 compatibility at discovery, before approval. See [versioning](../../docs/standards/versioning.md#extending-interfaces).
 
+Native reports its current endpoint and readiness over the approved App
+connection. The page uses that endpoint for its routing helper and App indicator,
+and rebinds it after recovery while retaining the existing control connection.
+
 Build the frontend and start it:
 
 ```powershell

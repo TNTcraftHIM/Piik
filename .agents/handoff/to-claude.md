@@ -44,5 +44,14 @@ distribution. Unaffected handshake, Recents and download checks were reused.
 The affected phone's Open wait and room-command timeout remain unclassified;
 working local controls do not establish their cause.
 
+After the freeze, Native readiness now supplies the current endpoint over the
+existing approved App connection. Browser helper recovery and the App indicator
+use that owner, replacing a one-time identity read and same-user endpoint
+inference. Focused Native, Server and Browser recovery checks passed, including
+same-endpoint recovery while an older helper request is still pending.
+This correction is not in beta.129. A new matched beta.129 phone report confirms
+room allocation timeouts before Native registration; local Android creation and
+preserved-data restart controls passed. That field failure remains in TODO.
+
 Resolved history stays in Git and its evidence owner. This mailbox has no
 outstanding request that blocks implementation.

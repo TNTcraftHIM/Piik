@@ -271,8 +271,7 @@ export class ChannelSession {
     failures: roomOpenFailures => this.patch({ roomOpenFailures }),
   });
   private app: ChannelApp | undefined;
-  private helperRead = 0;
-  private appHelper: string | null | undefined = null;
+  private appHelper?: { socket: WebSocket | null; sessionId: string; helperSessionId: string | null };
   private localNativeEndpoints = new Set<string>();
   private watching = new Map<string, ScreenWatch>();
   private historyOwner: string | undefined;
@@ -497,7 +496,7 @@ export class ChannelSession {
       nativePreparation: "nativePreparation" in patch ? patch.nativePreparation : this.scopedNativePreparation(state),
       nativeShares: [...this.nativeShares].map(([id, { roomId, roomName, title }]) => ({ id, roomId, roomName, title })),
       recoveringViews: this.following.recoveringViews(),
-      hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: this.following.waitingIds(), watchPlayers: new Map(this.watchPlayers()), pendingOwnedWatches: this.pendingOwnedWatches(), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
+      hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: this.following.waitingIds(), watchPlayers: new Map(this.watchPlayers()), pendingOwnedWatches: this.pendingOwnedWatches(), pagePlayer: this.app?.pagePlayer ?? false, appConnected: !!this.app?.admittedEndpoint, appControlConnected: this.app?.connected ?? false,
       appPort: this.app?.connected ? this.app.port : undefined,
       diagnosticAppPort: this.app?.port,
       canManageSiteAddress: this.app?.connected === true && this.app.canManageSiteAddress,
@@ -760,7 +759,7 @@ export class ChannelSession {
         this.readmitOwnedWatches();
         this.voice.readmitParticipation((roomId, signal, attempt) => this.admitRetainedSource(roomId, signal, attempt), this.reportActionError);
       }
-      void this.syncAppHelper(true);
+      this.syncAppHelper();
       void this.resumeWatches();
       const socket = this.socket, current = () => this.socket === socket && this.view.sessionId === event.sessionId && !this.closed;
       void this.hosting.restore(event.sessionId, current, skipRestoreRoom);
@@ -856,13 +855,12 @@ export class ChannelSession {
       } else if (recovering && state.watchSubscriptions.some(value => value.id === activity.id))
         this.write({ type: "join_watch", roomId: room.id, id: activity.id, mode: null });
     }
-    const userId = state.sessions.find(session => session.id === sessionId)?.userId;
-    // Native can resume or replace its Domain endpoint while App control stays connected.
-    const refreshHelper = !restoring && this.app?.connected && state.sessions.some(endpoint =>
-      endpoint.id !== sessionId && endpoint.userId === userId && endpoint.online
-      && !previous?.sessions.some(prior => prior.id === endpoint.id && prior.online))
-      && (!this.appHelper || !previous?.sessions.some(endpoint => endpoint.id === this.appHelper && endpoint.online)
-        || !state.sessions.some(endpoint => endpoint.id === this.appHelper && endpoint.online));
+    const own = state.sessions.find(session => session.id === sessionId);
+    const userId = own?.userId;
+    const helper = this.app?.admittedEndpoint;
+    const refreshHelper = !restoring && (own?.helperSessionId !== previous?.sessions.find(endpoint => endpoint.id === sessionId)?.helperSessionId
+      || !!helper && state.sessions.some(endpoint => endpoint.id === helper && endpoint.online)
+        && !previous?.sessions.some(endpoint => endpoint.id === helper && endpoint.online));
     const readByRoom = this.readMarkers.project(state.channel.id, userId, state.channel.rooms);
     for (const stage of this.stages.values()) stage.reconcileBrowsers(state.publications);
     for (const [id, capture] of this.voiceCaptures) {
@@ -974,7 +972,7 @@ export class ChannelSession {
     }
     const historyProfiles = [...this.readers.values()].flatMap(reader => historyProfileIds(reader.history.messages ?? []));
     void this.loadProfiles([...state.users.map(user => user.id), ...historyProfiles]).catch(() => {});
-    if (refreshHelper) void this.syncAppHelper(true);
+    if (refreshHelper) this.syncAppHelper();
     this.hosting.update(state);
     if (this.view.connection === "connected") for (const room of state.channel.rooms) {
       if (!restoring && room.available && previousRooms?.some(previous => previous.id === room.id && !previous.available)) this.voice.resumed(state, room.id);
@@ -1427,7 +1425,7 @@ export class ChannelSession {
 
   private releaseApp(): void {
     this.nativeShares.clear();
-    this.appHelper = null;
+    this.appHelper = undefined;
     const app = this.app;
     this.app = undefined;
     app?.stopCaptures();
@@ -1457,7 +1455,13 @@ export class ChannelSession {
               for (const id of stage.screens.keys()) stage.forgetInactiveScreen(id);
             }
             this.patch({ remoteControls: new Map() });
-            void this.syncAppHelper();
+            this.syncAppHelper();
+          },
+          onEndpointChanged: () => {
+            if (this.app !== app || this.closed) return;
+            this.appHelper = undefined;
+            this.patch({});
+            this.syncAppHelper();
           },
           onCaptureState: (id, error) => {
             if (this.app !== app) return;
@@ -1501,7 +1505,7 @@ export class ChannelSession {
         void app.ready.then(() => {
           if (this.app !== app || this.closed) return;
           this.patch({});
-          void this.syncAppHelper();
+          this.syncAppHelper();
         }, () => {});
       }
     }
@@ -1538,27 +1542,24 @@ export class ChannelSession {
     this.media.refreshScreenBufferTarget();
   }
 
-  private async syncAppHelper(restoring = false): Promise<void> {
-    if (this.closed || this.view.connection !== "connected") return;
-    const socket = this.socket, sessionId = this.view.sessionId, read = ++this.helperRead;
-    const app = this.app?.connected ? this.app : undefined;
-    let helperSessionId: string | null = null;
-    if (app) {
-      try { helperSessionId = await app.localEndpoint(); }
-      catch { return; }
-    }
-    const current = () => read === this.helperRead && !this.closed && this.socket === socket && this.view.connection === "connected"
-      && this.view.sessionId === sessionId && (this.app?.connected ? this.app : undefined) === app;
-    if (!current()) return;
+  private syncAppHelper(): void {
+    const { sessionId, connection } = this.view;
+    if (this.closed || connection !== "connected" || !sessionId) return;
+    const app = this.app, socket = this.socket;
+    const helperSessionId = app?.admittedEndpoint ?? null;
+    const sessions = this.roomSnapshot?.sessions;
+    if (helperSessionId && !sessions?.some(endpoint => endpoint.id === helperSessionId && endpoint.online)) return;
     if (app && helperSessionId) this.rememberLocalEndpoint(app, helperSessionId);
-    const reported = this.roomSnapshot?.sessions.find(endpoint => endpoint.id === sessionId)?.helperSessionId ?? null;
-    if (this.appHelper === helperSessionId && (!restoring || reported === helperSessionId)) return;
-    this.appHelper = undefined;
-    // Routing assistance is independent of room admission and personal activity.
-    try {
-      await this.request({ type: "set_helper", helperSessionId });
-      if (current()) this.appHelper = helperSessionId;
-    } catch { /* A later connection or endpoint projection can retry. */ }
+    const reported = sessions?.find(endpoint => endpoint.id === sessionId)?.helperSessionId ?? null;
+    const pending = this.appHelper;
+    if (pending && pending.socket === socket && pending.sessionId === sessionId) {
+      if (pending.helperSessionId === helperSessionId) return;
+    } else if (reported === helperSessionId) return;
+    const operation = { socket, sessionId, helperSessionId };
+    this.appHelper = operation;
+    void this.request({ type: "set_helper", helperSessionId }).catch(() => {}).finally(() => {
+      if (this.appHelper === operation) this.appHelper = undefined;
+    });
   }
 
   inputPolicy = (publicationId: string, mode: RemoteControlMode, password?: string): Promise<void> =>

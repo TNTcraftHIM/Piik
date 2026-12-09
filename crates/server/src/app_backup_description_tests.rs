@@ -24,7 +24,7 @@ struct Fixture {
     address: SocketAddr,
     domain: Uuid,
     user: Uuid,
-    ready: watch::Sender<Option<Result<(), String>>>,
+    ready: watch::Sender<Option<Result<Uuid, String>>>,
     stopped: watch::Sender<bool>,
     permission: Arc<Permission>,
     commands: mpsc::Sender<HostCommand>,
@@ -185,7 +185,7 @@ async fn concurrent_descriptions_follow_current_admission_without_recreating_the
     let second = fixture.request().await;
     fixture.waiters(3).await;
     assert!(fixture.inputs.try_recv().is_err());
-    fixture.ready.send_replace(Some(Ok(())));
+    fixture.ready.send_replace(Some(Ok(Uuid::new_v4())));
     let old_first = fixture.describe_reply().await;
     let old_second = fixture.describe_reply().await;
     // One old success arrives late; the other query is consumed after admission
@@ -203,7 +203,7 @@ async fn concurrent_descriptions_follow_current_admission_without_recreating_the
         .await
         .is_err());
     let current = Uuid::new_v4();
-    fixture.ready.send_replace(Some(Ok(())));
+    fixture.ready.send_replace(Some(Ok(Uuid::new_v4())));
     for _ in 0..2 {
         assert!(fixture
             .describe_reply()

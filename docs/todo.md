@@ -120,12 +120,14 @@ features and reports awaiting field reproduction remain in Now or Next.
   attributing the failure to a NAT mapping class or changing the probe budget.
 ### Field reports and platform acceptance
 
-- [ ] **Android local room commands time out.** In the beta.120 report,
-  the export lists a connected channel and Native room writer, but does not
-  establish their recent progress; browsing and voice commands time out. The same-device RTC pair
-  also fails; those room commands use the channel WebSocket, not RTC.
-  Trace Native request handling and replies on fresh launch and network change
-  on the reporting handset.
+- [ ] **Android local room commands time out.** A matched beta.129 App and Web
+  report records repeated `create_room` timeouts before Native room registration,
+  while channel state and the App helper remain connected. Correlate the
+  Browser's send, Domain receipt and actual reply on the reporting handset.
+  Compare process restart with preserving data before attributing the reported
+  recovery after clearing App data to storage. Earlier beta.120 browsing and
+  voice commands also timed out; these commands use the channel WebSocket,
+  independently of the failing same-device RTC pair.
   The reporter tried Edge and the device browser. The web-only export omits
   native tunnel stages, so the separately reported public-address wait remains
   unclassified until App evidence is available.
@@ -315,8 +317,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   STUN observations and ordinary/enhanced ICE outcome. Two open Apps do not
   establish that their Native endpoints participated in the media route. The
   beta.120 phone snapshot has authenticated App control but no phone Native
-  endpoint; trace its retirement and automatic return. Retest helper association
-  over the authenticated App socket and after a rejected binding. The earlier
+  endpoint; retest its retirement and automatic return with Native readiness
+  notifications, including helper association after a rejected binding. The earlier
   Windows snapshot also contains actual Native-to-Native attempts without peer
   replies, which remain a separate transport investigation.
   A separate beta.120 Windows report confirms both Native endpoints and twice

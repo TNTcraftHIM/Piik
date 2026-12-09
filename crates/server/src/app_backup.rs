@@ -13,7 +13,7 @@ use uuid::Uuid;
 struct Owner {
     commands: mpsc::Sender<HostCommand>,
     credential: OwnCredential,
-    ready: watch::Receiver<Option<Result<(), String>>>,
+    ready: watch::Receiver<Option<Result<Uuid, String>>>,
     stopped: watch::Receiver<bool>,
     revoked: watch::Receiver<bool>,
 }
@@ -21,7 +21,7 @@ struct Owner {
 impl Owner {
     fn require_ready(&self) -> Result<(), backup::ApiError> {
         match &*self.ready.borrow() {
-            Some(Ok(())) => Ok(()),
+            Some(Ok(_)) => Ok(()),
             Some(Err(_)) | None => Err(backup::error(StatusCode::SERVICE_UNAVAILABLE, "hosting_unavailable")),
         }
     }
@@ -103,7 +103,7 @@ pub(super) async fn describe(
         loop {
             let status = ready.borrow_and_update().clone();
             match status {
-                Some(Ok(())) => {
+                Some(Ok(_)) => {
                     let result = backup::describe(commands.clone()).await;
                     // A read consumed across admission retirement is not current.
                     if ready.has_changed().map_err(|_| {

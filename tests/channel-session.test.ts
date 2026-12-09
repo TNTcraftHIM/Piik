@@ -206,6 +206,10 @@ class ChannelSocket {
   }
   close(): void { this.readyState = 3; this.onclose?.(); }
   receive(event: object): void {
+    const reply = event as { id?: string; result?: unknown };
+    if (reply.result === null && this.sent.some(command => command.type === "hello" && command.id === reply.id)) {
+      reply.result = { sessionId: crypto.randomUUID() };
+    }
     const frame = event as { type: string; state?: import("../src/client/channel/protocol").ChannelSnapshot; selfProfile?: import("../src/client/channel/protocol").ChannelUser; sessionId?: string };
     if ((frame.type === "welcome" || frame.type === "state") && frame.state) {
       for (const user of frame.state.users) this.profiles.set(user.id, { avatar: null, ...this.profiles.get(user.id), ...user });
@@ -2255,7 +2259,7 @@ test("App hosting uses its own participant while Browser rooms retain their page
     expect(session.getSnapshot()).toMatchObject({ appConnected: true, sessionId: identity, connection: "connected" });
     expect(socket.readyState).toBe(ChannelSocket.OPEN);
     expect(socket.sent).toHaveLength(domainCommands);
-    expect(resumedApp.sent.map(command => command.type)).toEqual(["hello", "local_endpoint"]);
+    expect(resumedApp.sent.map(command => command.type)).toEqual(["hello"]);
     expect(host.close).not.toHaveBeenCalled();
     expect(storedRoomIds).toHaveBeenCalledOnce();
     const healthChecks = discovery.mock.calls.length;
@@ -2264,7 +2268,7 @@ test("App hosting uses its own participant while Browser rooms retain their page
     expect(ChannelSocket.current).toBe(resumedApp);
     await vi.waitFor(() => expect(host.close).toHaveBeenCalledOnce());
     expect(socket.sent.filter(command => command.type === "host_stop" || command.type === "leave")).toEqual([{ type: "leave" }]);
-    expect(app.sent.map(command => command.type)).toEqual(["hello", "local_endpoint", "open", "connection_metrics", "connection_metrics", "connection_metrics"]);
+    expect(app.sent.map(command => command.type)).toEqual(["hello", "open", "connection_metrics", "connection_metrics", "connection_metrics"]);
   } finally { session.close(); }
 });
 
@@ -2353,12 +2357,9 @@ test("an authorized App can assist a background file receiver without a picture 
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.();
-    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } });
     await connecting;
     const bindings = () => socket.sent.filter(command => command.type === "set_helper").map(command => command.helperSessionId);
-    const identity = app.sent.at(-1)!;
-    expect(identity.type).toBe("local_endpoint");
-    app.receive({ id: identity.id, result: { sessionId: helperSessionId } });
     await vi.waitFor(() => expect(bindings()).toEqual([helperSessionId]));
     expect(fetcher).not.toHaveBeenCalled();
     state.sessions.find(endpoint => endpoint.id === "endpoint")!.helperSessionId = helperSessionId;
@@ -2378,11 +2379,11 @@ test("an authorized App can assist a background file receiver without a picture 
 test.each([false, true])("App viewing assistance withdraws without ending the watch (Domain recovery: %s)", async recovering => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
-  vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(helperSessionId);
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
     { audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false },
   ], subscriptions: ["screen"] };
+  state.sessions.push({ id: helperSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
   socket.receive({ type: "state", state });
   try {
     const watching = session.watch("screen");
@@ -2393,10 +2394,12 @@ test.each([false, true])("App viewing assistance withdraws without ending the wa
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.();
-    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } });
     await connecting;
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "set_helper", helperSessionId }));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    state.sessions.find(endpoint => endpoint.id === "endpoint")!.helperSessionId = helperSessionId;
+    socket.receive({ type: "state", state });
     if (recovering) socket.close();
     app.close();
     let current = socket;
@@ -2416,7 +2419,6 @@ test.each([false, true])("App viewing assistance withdraws without ending the wa
 test("an own App preview subscribes independently of the authenticated App binding", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
-  const description = vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(helperSessionId);
   const { session, socket } = await setup();
   const state = structuredClone(session.getSnapshot().state!);
   state.sessions.push({ id: helperSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
@@ -2427,7 +2429,7 @@ test("an own App preview subscribes independently of the authenticated App bindi
     const connecting = session.activateApp();
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } }); await connecting;
     const watching = session.watch("screen");
     expect(socket.sent).toContainEqual(expect.objectContaining({ type: "set_helper", helperSessionId }));
     const subscriptions = () => socket.sent.filter(command => command.type === "subscribe");
@@ -2436,7 +2438,6 @@ test("an own App preview subscribes independently of the authenticated App bindi
     ]));
     socket.receive({ type: "reply", requestId: subscriptions()[0].requestId, result: { type: "done" } });
     await watching;
-    await vi.waitFor(() => expect(description).toHaveBeenCalled());
     expect(subscriptions()).toHaveLength(1);
   } finally { session.close(); }
 });
@@ -2444,18 +2445,18 @@ test("an own App preview subscribes independently of the authenticated App bindi
 test.each(["friend", "self"])("remote App rewatch preserves its single App binding (source user: %s)", async userId => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
-  const description = vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValueOnce(helperSessionId);
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
     { audience: [], id: "screen", roomId: "first", sessionId: "source", userId, kind: "screen", source: { kind: "screen", name: null }, title: null,
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false },
   ] };
+  state.sessions.push({ id: helperSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
   socket.receive({ type: "state", state });
   try {
     const connecting = session.activateApp();
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } }); await connecting;
     for (let round = 0; round < 2; round++) {
       const watching = session.watch("screen");
       if (userId === "self") {
@@ -2465,7 +2466,6 @@ test.each(["friend", "self"])("remote App rewatch preserves its single App bindi
       await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "subscribe", publicationId: "screen", enabled: true }));
       expect(socket.sent.at(-1)).not.toHaveProperty("helperSessionId");
       socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await watching;
-      expect(description.mock.calls.filter(([signal]) => !signal)).toHaveLength(1);
       const stopping = session.unwatch("screen");
       socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await stopping;
     }
@@ -2491,7 +2491,8 @@ test.each(["friend", "self"])("Browser watching stays available while the connec
     const connecting = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: nativeSessionId } }); await connecting;
+    app.receive({ type: "native_endpoint", sessionId: null });
     const watching = session.watch("screen", "first");
     if (userId === "self") {
       expect(app.sent.at(-1)).toMatchObject({ type: "local_endpoint" });
@@ -2501,7 +2502,7 @@ test.each(["friend", "self"])("Browser watching stays available while the connec
     expect(socket.sent.at(-1)).not.toHaveProperty("helperSessionId");
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await watching;
     expect(fetcher).not.toHaveBeenCalled();
-    expect(session.getSnapshot().appConnected).toBe(true);
+    expect(session.getSnapshot()).toMatchObject({ appConnected: false, appControlConnected: true });
     expect(session.getSnapshot().pending.has("watch:screen")).toBe(false);
     expect(session.getSnapshot().localScreens.has("screen")).toBe(false);
     app.close();
@@ -2549,60 +2550,82 @@ test.each(["resume", "replacement", "cancel"] as const)("a verified App approval
   } finally { controller.abort(); session.close(); }
 });
 
-test.each(["replacement", "resume"])("a retained watch re-associates an App endpoint after its current admission becomes ready (%s)", async mode => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
-  const previous = crypto.randomUUID(), current = mode === "resume" ? previous : crypto.randomUUID();
-  const description = vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(previous);
+
+test.each(["replacement", "resume", "ready-first", "coalesced-resume"])("a retained watch re-associates on Native admission (%s)", async mode => {
+  const approval = { service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" };
+  const previous = crypto.randomUUID();
+  const current = mode === "resume" || mode === "coalesced-resume" ? previous : crypto.randomUUID();
   const { session, socket } = await setup();
   const state = structuredClone(session.getSnapshot().state!);
+  const own = () => state.sessions.find(endpoint => endpoint.id === "endpoint")!;
   state.sessions.push({ id: previous, userId: "self", online: true, ...PRODUCT_VERSION });
   state.publications.push({ audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen",
     source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false });
   state.subscriptions = ["screen"];
+  const helpers = () => socket.sent.filter(command => command.type === "set_helper");
+  const finish = (requestId: unknown) => socket.receive({ type: "reply", requestId, result: { type: "done" } });
   socket.receive({ type: "state", state });
   try {
-    const connecting = session.activateApp();
+    const connecting = session.activateApp(approval);
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: previous } });
+    await connecting;
     const watching = session.watch("screen");
     expect(socket.sent.at(-1)).toMatchObject({ type: "subscribe", enabled: true });
-    expect(socket.sent.at(-1)).not.toHaveProperty("helperSessionId");
-    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await watching;
-    const binding = socket.sent.find(command => command.type === "set_helper")!;
-    expect(binding.helperSessionId).toBe(previous);
-    // Admission can drop between the local description and the room command.
-    socket.receive({ type: "reply", requestId: binding.requestId,
-      result: mode === "resume" ? { type: "error", code: "helper_unavailable" } : { type: "done" } });
-    if (mode === "resume") {
-      state.sessions = state.sessions.map(endpoint => endpoint.id === previous ? { ...endpoint, online: false } : endpoint);
+    finish(socket.sent.at(-1)!.requestId);
+    await watching;
+    expect(helpers().map(command => command.helperSessionId)).toEqual([previous]);
+    if (mode === "coalesced-resume") {
+      const pending = helpers()[0];
+      const endpoint = state.sessions.find(endpoint => endpoint.id === previous)!;
+      endpoint.online = false;
+      socket.receive({ type: "state", state });
+      endpoint.online = true;
+      socket.receive({ type: "state", state });
+      app.receive({ type: "native_endpoint", sessionId: previous });
+      socket.receive({ type: "reply", requestId: pending.requestId, result: { type: "error", code: "helper_unavailable" } });
+      expect(helpers().map(command => command.helperSessionId)).toEqual([previous, previous]);
+      finish(helpers().at(-1)!.requestId);
+      expect(app.readyState).toBe(ChannelSocket.OPEN);
+      expect(socket.sent.filter(command => command.type === "subscribe")).toHaveLength(1);
+      return;
     }
-    else {
-      state.sessions = state.sessions.filter(endpoint => endpoint.id !== previous);
-    }
+    own().helperSessionId = previous;
+    finish(helpers()[0].requestId);
     socket.receive({ type: "state", state });
-    let ready!: (value: string) => void;
-    description.mockImplementationOnce(() => new Promise(resolve => { ready = resolve; }));
+
+    app.receive({ type: "native_endpoint", sessionId: null });
+    expect(session.getSnapshot()).toMatchObject({ appConnected: false, appControlConnected: true });
+    expect(helpers().at(-1)).toMatchObject({ helperSessionId: null });
+    finish(helpers().at(-1)!.requestId);
+    delete own().helperSessionId;
+    if (mode === "resume") state.sessions.find(endpoint => endpoint.id === previous)!.online = false;
+    else state.sessions = state.sessions.filter(endpoint => endpoint.id !== previous);
+    socket.receive({ type: "state", state });
+
+    if (mode === "ready-first") app.receive({ type: "native_endpoint", sessionId: current });
     state.sessions = state.sessions.filter(endpoint => endpoint.id !== current);
     state.sessions.push({ id: current, userId: "self", online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
-    await vi.waitFor(() => expect(description).toHaveBeenCalledTimes(2));
-    // Native's independent Welcome may follow this page's endpoint State.
+    if (mode !== "ready-first") {
+      expect(helpers().map(command => command.helperSessionId)).toEqual([previous, null]);
+      // The Browser has the new projection while the App has no admitted endpoint.
+      // The old Native source identity remains available but cannot authorize a helper.
+      expect(app.sent.map(command => command.type)).toEqual(["hello"]);
+      app.receive({ type: "native_endpoint", sessionId: current });
+    }
+    expect(helpers().map(command => command.helperSessionId)).toEqual([previous, null, current]);
+    expect(session.getSnapshot()).toMatchObject({ appConnected: true, appControlConnected: true });
+    finish(helpers().at(-1)!.requestId);
+    own().helperSessionId = current;
     socket.receive({ type: "state", state });
-    await new Promise(resolve => setImmediate(resolve));
-    expect(description).toHaveBeenCalledTimes(2);
-    expect(socket.sent.filter(command => command.type === "subscribe")).toHaveLength(1);
-    expect(session.getSnapshot().appConnected).toBe(true);
-    ready(current);
-    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "set_helper", helperSessionId: current }));
-    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
-    socket.receive({ type: "state", state });
-    await new Promise(resolve => setImmediate(resolve));
-    expect(description).toHaveBeenCalledTimes(2);
-    expect(socket.sent.filter(command => command.type === "set_helper").map(command => command.helperSessionId)).toEqual([previous, current]);
+    app.receive({ type: "native_endpoint", sessionId: current });
+    expect(helpers()).toHaveLength(3);
     expect(session.getSnapshot().state?.subscriptions).toEqual(["screen"]);
     expect(app.readyState).toBe(ChannelSocket.OPEN);
-    expect(session.getSnapshot().appConnected).toBe(true);
+    expect(socket.sent.filter(command => command.type === "subscribe")).toHaveLength(1);
   } finally { session.close(); }
 });
 
@@ -2735,11 +2758,11 @@ test.each(["session", "capture", "app", "unwatch", "retirement"])("pending local
 test("temporary helper unavailability cannot retire a retained watch on Domain recovery", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
-  const description = vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(helperSessionId);
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
     { audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false },
   ], subscriptions: ["screen"] };
+  state.sessions.push({ id: helperSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
   socket.receive({ type: "state", state });
   try {
     const watching = session.watch("screen");
@@ -2749,14 +2772,14 @@ test("temporary helper unavailability cannot retire a retained watch on Domain r
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.();
-    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } });
     await connecting;
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "set_helper", helperSessionId }));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
 
     socket.close();
     // App control can remain open while its separate Domain session is recovering.
-    description.mockRejectedValue(new Error("hosting_unavailable"));
+    app.receive({ type: "native_endpoint", sessionId: null });
     session.reconnect();
     const resumed = ChannelSocket.current;
     await resumed.onopen?.();
@@ -2766,18 +2789,16 @@ test("temporary helper unavailability cannot retire a retained watch on Domain r
     }
     await vi.waitFor(() => expect(session.getSnapshot().pending.has("watch:screen")).toBe(false));
     expect(app.readyState).toBe(ChannelSocket.OPEN);
-    expect(session.getSnapshot().appConnected).toBe(true);
+    expect(session.getSnapshot()).toMatchObject({ appConnected: false, appControlConnected: true });
     expect(session.getSnapshot().state?.subscriptions).toEqual(["screen"]);
     expect(session.getSnapshot().error).toBeNull();
     expect(resumed.sent.some(command => command.type === "subscribe" && command.enabled === false)).toBe(false);
   } finally { session.close(); }
 });
 
-test("an App description completing after unwatch cannot recreate a subscription", async () => {
+test("Native endpoint readmission after unwatch cannot recreate a subscription", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
-  let describe!: (value: string) => void;
-  const description = vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint")
-    .mockImplementation(() => new Promise(resolve => { describe = resolve; }));
+  const helperSessionId = crypto.randomUUID();
   const { session, socket } = await setup();
   socket.receive({ type: "state", state: { ...session.getSnapshot().state!, publications: [
     { audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false },
@@ -2791,13 +2812,16 @@ test("an App description completing after unwatch cannot recreate a subscription
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.();
-    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } });
     await connecting;
-    await vi.waitFor(() => expect(description).toHaveBeenCalledOnce());
+    app.receive({ type: "native_endpoint", sessionId: null });
     const stopping = session.unwatch("screen");
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await stopping;
-    describe(crypto.randomUUID());
+    const state = structuredClone(session.getSnapshot().state!);
+    state.sessions.push({ id: helperSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
+    socket.receive({ type: "state", state });
+    app.receive({ type: "native_endpoint", sessionId: helperSessionId });
     await Promise.resolve();
     await Promise.resolve();
     expect(socket.sent.filter(command => command.type === "subscribe").map(command => command.enabled)).toEqual([true, false]);
@@ -2856,7 +2880,7 @@ test("verified App approval connects while loopback permission stays prompt and 
     expect(session.getSnapshot()).toMatchObject({ appConnected: true, appPort: port, error: "history_unavailable" });
     expect(query).toHaveBeenCalledTimes(freshChecks);
     expect(fetcher).toHaveBeenCalledTimes(freshReads);
-    expect(next.sent.at(-1)?.type).toBe("local_endpoint");
+    expect(next.sent.at(-1)?.type).toBe("hello");
     expect(permission.state).toBe("prompt");
     expect(socket.readyState).toBe(ChannelSocket.OPEN);
   } finally { session.close(); }
@@ -4195,7 +4219,7 @@ test("cancelling one native source picker during App admission leaves the other 
       systemAudio: false, captureBorderControl: false };
     app.receive({ id: app.sent.at(-1)!.id, result: catalog });
     expect(await next).toEqual(catalog);
-    expect(app.sent.map(command => command.type)).toEqual(["hello", "local_endpoint", "targets"]);
+    expect(app.sent.map(command => command.type)).toEqual(["hello", "targets"]);
     expect(session.getSnapshot().appConnected).toBe(true);
   } finally {
     session.close();
@@ -5983,12 +6007,11 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
 test.each(["before-subscribe", "awaiting-ack", "helper-awaiting-ack"])("committed Native preview resumes its watch intent after Domain recovery (%s)", async interrupted => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const nativeSessionId = crypto.randomUUID();
-  vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(nativeSessionId);
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   try {
     await app.onopen?.();
-    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: nativeSessionId } });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     const starting = session.startNativeScreen("first", fixtureAdd, { target: { kind: "picker", sourceId: "", title: "System picker" }, audio: false, showCaptureBorder: false }).catch(error => error);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
@@ -5997,6 +6020,7 @@ test.each(["before-subscribe", "awaiting-ack", "helper-awaiting-ack"])("committe
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
     const committed = app.sent.at(-1)!;
     const state = structuredClone(session.getSnapshot().state!);
+    state.sessions.push({ id: nativeSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
     state.publications = [{ audience: [], id: publicationId, roomId: "first", sessionId: nativeSessionId, userId: "self", kind: "screen", source: { kind: "screen", name: null }, title: null,
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }];
     socket.receive({ type: "state", state });
@@ -18690,8 +18714,8 @@ test.each(["replacement", "retry", "new source", "new binding", "unwatch", "clos
 
 test("discovering the App clears a watched publication's remote playback error when its source is local", async () => {
   const { session, socket, state, streams } = await retryPictureFixture();
-  const localEndpoint = "z";
-  vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(localEndpoint);
+  const localEndpoint = crypto.randomUUID();
+  for (const publication of state.publications) if (publication.sessionId === "z") publication.sessionId = localEndpoint;
   try {
     state.sessions.push({ id: localEndpoint, userId: session.getSnapshot().self!.id, online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
@@ -18701,7 +18725,7 @@ test("discovering the App clears a watched publication's remote playback error w
     const activation = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await activation;
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: localEndpoint } }); await activation;
     await vi.waitFor(() => expect(session.getSnapshot().localScreens.has("one")).toBe(true));
     expect(session.screenPlaybackError("one")).toBeUndefined();
     session.screenPresentation("two-flow", streams[1], "failed", 4);
@@ -18712,14 +18736,13 @@ test("discovering the App clears a watched publication's remote playback error w
 test.each([false, true])("manual picture retry restores Browser viewing before App assistance (App exits: %s)", async exits => {
   const { session, socket, state } = await retryPictureFixture();
   const helper = crypto.randomUUID();
-  vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(helper);
   try {
     state.sessions.push({ id: helper, userId: session.getSnapshot().self!.id, online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
     const activation = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await activation;
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helper } }); await activation;
     const attachments = () => socket.sent.filter(command => command.type === "set_helper" && command.helperSessionId === helper);
     await vi.waitFor(() => expect(attachments()).toHaveLength(1));
     for (const command of attachments()) socket.receive({ type: "reply", requestId: command.requestId, result: { type: "done" } });

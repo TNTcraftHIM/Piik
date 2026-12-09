@@ -107,7 +107,7 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
                 .await?;
         }
         status
-            .wait_for(|value| matches!(value, Some(Ok(()))))
+            .wait_for(|value| matches!(value, Some(Ok(_))))
             .await?;
         let (answer, response) = oneshot::channel();
         commands
@@ -302,7 +302,7 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
             .await?;
         }
         status
-            .wait_for(|value| matches!(value, Some(Ok(()))))
+            .wait_for(|value| matches!(value, Some(Ok(_))))
             .await?;
         let (answer, response) = oneshot::channel();
         commands
