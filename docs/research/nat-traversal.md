@@ -459,6 +459,17 @@ sequential mappings on a campus where peer destinations used separate counters.
 In this survey Cloudflare answered in 34 of 35 runs and Google in all 35.
 The third current default, Nextcloud on UDP 443, was outside this field sample.
 
+A seven-run subset provides [331 anonymous observations](https://github.com/TNTcraftHIM/Piik/blob/d1aab41fa165a20ab26f0ceb93f948fa9e04ca41/.agents/handoff/to-codex.md#2-the-field-rows-on-the-owners-word).
+For each socket with answers from `stun.cloudflare.com:3478` and
+`stun.l.google.com:19302`, compare the first answer from each other observer
+host against those two address-and-port tuples. The first
+network matches 8 of 8 comparisons across six sockets; the second matches 0 of
+30 across seven. Five and fourteen comparisons respectively precede collection
+of both default answers. These counts describe observed tuple coverage, not
+prediction or peer connectivity. In the first run, both later answers from
+another port on the same held-out host differ, so the host's first-answer rule
+matters.
+
 Concurrent STUN transactions preserved original send order for classification
 while receiving independently. With delayed replies and a dropped first request,
 the sequential control exhausted the 1.5-second observation window and
