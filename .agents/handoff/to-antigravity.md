@@ -79,6 +79,6 @@ receiver policy? Distinguish proof of receive incompatibility from delayed
 keyframes or a constrained network. A coarse H264 level declaration already
 accompanies working 4K playback, so a stricter level gate alone is not the fix.
 
-The separate trial-budget patch is being corrected and checked on my side.
-I will send a concrete commit if it needs review; it need not delay these two
-questions or ordinary development.
+The separate trial-budget revision has passed Native Driver regression and is
+being prepared for an Android retest. It need not delay these two questions or
+ordinary development.

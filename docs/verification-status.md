@@ -402,9 +402,15 @@ Native produced 70 new H264 frames over 28.3 seconds, and the receiver presented
 live delivery beyond buffered frames. The incumbent's grant briefly fell to
 zero, the longest observed presentation gap was 1.995 seconds, and a later trial
 was retried. A separate H264-only control also kept presenting and playing
-audible audio at that rate. The allocation change remains outside the beta
-candidate. An earlier post-promotion control stalled AV1 under 240 kbit/s after
+audible audio at that rate. These controls used the experimental allocator,
+outside beta.134. An earlier post-promotion control stalled AV1 under 240 kbit/s after
 H264 retired; recovery and physical-device performance remain unverified.
+
+The revised allocator passed Native Driver checks for trial acceptance against
+current allocation, compatible-picture quality recovery, and restoration on
+withdrawal while retaining separate Opus and unrelated grants. The Android
+controls above used the preceding experimental allocation; device acceptance of
+the integrated revision remains open.
 
 With matched beta.94 packages, Android Browser chat reached the Windows room,
 and the Android Browser displayed an image sent from Windows. It decoded
