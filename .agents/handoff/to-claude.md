@@ -67,6 +67,12 @@ owner and requires fresh approval. The real Native peer and Browser adapter
 regressions reproduce the old failures; media peers remain. This does not
 establish the cause of beta.120's original remote-control interruption.
 
+H264 level review retains current profile/packetization admission. The matching
+Chromium code uses a coarse default Level 3.1 declaration, while its encoders
+configure the actual stream dimensions. Strictly gating that declaration would
+remove the already observed 4K playback; it would not repair packet reassembly.
+[Source evidence](../../docs/research/webrtc-encoder-pool.md#large-h264-reassembly)
+
 The [verification record](../../docs/verification-status.md) holds evidence
 limits, and [TODO](../../docs/todo.md) holds outstanding platform and field work.
 There is no outstanding request that requires your reply before implementation

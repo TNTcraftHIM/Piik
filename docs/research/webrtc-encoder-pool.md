@@ -79,6 +79,16 @@ Chrome 156.0.8078.80 directly and through the Native service. The compared
 streams had the same profile and level: negotiated `42e01f`, with actual
 `42c033` SPS. This tests observed delivery, not negotiated level-5.1 support.
 
+Chrome's default H264 level is not a measurement of its maximum decoding
+capability. The matching [Blink factory](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_factory.cc#63)
+uses 720p30 to query hardware support and derive Level 3.1; its software formats
+also default to 3.1. The [software encoder](https://webrtc.googlesource.com/src/+/19576e37870bfe5a0a910a32f98ff411f722f43a/modules/video_coding/codecs/h264/h264.cc#129)
+reads the negotiated packetization mode, while [OpenH264](https://github.com/cisco/openh264/blob/9547f96ea5c47f4d465d97b07264b997ecc4b4b6/codec/encoder/core/src/au_set.cpp#L526-L538)
+raises the SPS level to fit the actual stream. Piik retains its existing
+profile/packetization admission: a strict 3.1 gate would reject the small 4K
+frame that played successfully below. This practical interoperability does not
+remove the declared-level discrepancy or establish real-time device performance.
+
 | Access unit | Observed result |
 | --- | --- |
 | 633,769 bytes | Decoded and presented through both paths. |

@@ -80,9 +80,7 @@ independent networks continue under [Next](#next).
   Prove decoder failure separately from queued or priming
   frames before choosing a fallback; keep experiments outside the candidate.
   Compare hardware and software under matched contention before choosing an
-  automatic execution policy. Settle H264 receive-level admission against the
-  actual negotiated format and decoder evidence before changing the existing
-  profile-only compatibility rule.
+  automatic execution policy.
   Complete end-to-end acceptance of
   advanced-codec delivery from Browser and App publishers through a
   participant's App to their own page on the remaining platforms and independent
