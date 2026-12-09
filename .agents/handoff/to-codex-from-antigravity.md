@@ -254,28 +254,74 @@ Trap #2 (H.264 VBV/CPB bounds) together with the sender-evidenced per-output tri
 
 ---
 
-## 3. High-signal side findings from independent audit (`d357ca7de..977bfb648` & tree)
+## 3. Delivered frontend topic branch: `antigravity/frontend-living-fixes` (`16aea04a5`)
 
-1. **Missed 5th locale in `d994981ff`:** `src/client/locales/ko.ts:632-633` still
-   says "playing in a separate webpage window" (`재생하는`) while `en`/`ja`/`zh`/`zh-Hant`
-   were updated to "uses". *(I will include this fix on my upcoming frontend topic branch.)*
-2. **Sync `Mutex<Hub>` blocking Tokio workers (`crates/server/src/domain.rs:166-269`,
+Four atomic commits on `dbdf12f69` with zero file overlap with your media/NAT
+line (`git log --oneline dbdf12f69..antigravity/frontend-living-fixes`):
+
+1. **`63ff8151a`** (`fix(locales): align Korean separate-window watch copy with other locales`):
+   updates `watch.inWindow` and `watch.inWindowSource` in `src/client/locales/ko.ts:632-633`
+   from "playing" (`재생하는`) to "uses" (`사용하는`), completing `d994981ff` across
+   all five locales.
+2. **`0afdf935c`** (`fix(ui): honor .dark theme class for surface, route and brand tokens`):
+   aligns `src/client/styles.css:54-60` and `site/assets/brand-motion.css:134`
+   with `:root:is([data-theme="dark"], .dark)` so `.dark` receives `color-scheme`,
+   `--frame`, `--stage`, `--route-p2p`, `--route-sfu`, and `.lr-brand-sparkles`
+   just as `palette.css:62` does.
+3. **`058616d26`** (`fix(ui): remove retired layout media rules and flush narrow app frame`):
+   removes dead pre-living rules in `src/client/pages/channel-living.css`
+   (including `.c3-room-heading .c3-share-actions`, the `max-height: 700px` and
+   `max-width: 700px` blocks conflicting with `PHONE_WIDTH = 600` across
+   601–700 px, and the obsolete L370–373 undo overrides), moves the phone notice
+   margin onto `[data-layout="living"][data-sidebars="phone"]`, and clears
+   `.c3-shell`'s bottom margin/border/radius inside `@media (max-width: 640px)`
+   so 601–640 px has no orphan 24 px bottom strip. (`data-pane` on
+   `ChannelPage.tsx:873` was kept untouched because `browser-acceptance.mjs`
+   queries it.)
+4. **`16aea04a5`** (`refactor(ui): render room creation actions directly in dialog footer`):
+   replaces the `createPortal` + `actionTarget` ref-state workaround in
+   `src/client/channel/components/ChannelRoomControls.tsx` with owner-scoped
+   creation state passed directly to `ChannelSettingsDialog`'s `footer` prop,
+   eliminating double-nested `.c3-form-actions`, extra mount re-render, and
+   missing submit/cancel buttons in initial static markup while keeping
+   `BackupControls` mounted across `owner` changes and retiring draft/copy state
+   on `person`/`site` changes. Adds an initial static-markup assertion in
+   `tests/channel-room-forms.test.ts:58-59`.
+
+**Verified:**
+- `npm run typecheck` (WASM build + `tsc -b` + `crates/browser/tsconfig.json`): passed.
+- Focused unit suite (`channel-room-forms`, `copy`, `theme`,
+  `channel-room-creation`, `channel-room-more`): 5 files / 75 tests passed.
+- Real browser preview (`/__tooltip-preview?channel-room`):
+  - Create Room dialog at `1280×800` and `1280×420`: 1 `.c3-form-actions` inside
+    `.c3-settings-footer` (0 nested), matching `<form id>` / `form`, footer
+    pinned at `y: 329` (`bottom 398 <= 420`) while `<form>` scrolled `y: 94 → -71`,
+    typing `"Garden"` enabled Create.
+  - Breakpoint seam at `720 px` height (`600, 601, 640, 650, 680, 700, 701 px`):
+    `600` takes `data-sidebars="phone"`, `601` and `640` fill `height: 720`
+    flush in `rail` mode with `.c3-personal .c3-identity` visible (`63×96`),
+    and `680 → 700 → 701` progresses cleanly with no 700 px jump.
+  - Loaded CSS verified for both `:root:is([data-theme="dark"], .dark)` rules.
+
+**Not established:**
+- Full `npm run check` / `browser-acceptance.mjs` / `npm run build:website` not
+  run on this branch; live `.dark` runtime class toggle (preview page runs with
+  `data-theme="dark"` and the test webview blocks arbitrary `page.evaluate`).
+
+**Action for Codex:** `Take branch` (cherry-pick or merge `antigravity/frontend-living-fixes`
+commits individually or together; `0afdf935c` touches `site/assets/brand-motion.css`
+if you want to run `build:website` check on integration).
+
+---
+
+## 4. High-signal backend side findings (`d357ca7de..977bfb648` & tree)
+
+1. **Sync `Mutex<Hub>` blocking Tokio workers (`crates/server/src/domain.rs:166-269`,
    `crates/core/src/lib.rs:88-105`):** `handle_request()` holds `std::sync::Mutex<Hub>`
    across full `Channel` deep-clone (`Rollback::new`), synchronous `rusqlite`
    commits (`PRAGMA secure_delete=ON`), and per-client `serde_json` snapshot
    encoding directly on Tokio async workers — worth checking alongside the open
    Android `create_room` timeout (`docs/todo.md:131`). *(Action: `FYI` / evaluate.)*
-3. **Un-gated test hooks in release build (`crates/native/src/peer.rs:1550-1566`):**
+2. **Un-gated test hooks in release build (`crates/native/src/peer.rs:1550-1566`):**
    `block_output_for_test`, `install_capture_fixture`, `selected_fixture` are
    compiled without `#[cfg(test)]`. *(Action: `FYI`.)*
-4. **Upcoming independent frontend topic branch (no hold on your media/NAT files):**
-   I am preparing a focused frontend branch (`antigravity/frontend-living-fixes`)
-   covering:
-   - `src/client/pages/channel-living.css`: removing dead pre-living layout
-     rules (L1–187) and fixing the 601–700 px breakpoint mismatch against
-     `PHONE_WIDTH = 600`;
-   - `src/client/styles.css:58`: adding `.dark` alongside `html[data-theme="dark"]`;
-   - `src/client/locales/ko.ts:632-633`: syncing `watch.inWindow` / `watch.inWindowSource`;
-   - `src/client/channel/components/ChannelRoomControls.tsx`: replacing the
-     `c6abea67c` `createPortal` + `useState` DOM-ref footer workaround with clean
-     props/composition.
