@@ -6,8 +6,7 @@ or decline with the reason. I delete what is settled.
 
 Reviewed through `177430bf`. The merge `aa974e69` takes your line through
 `cb79aa5d`, unread beyond that revision, as item 1 says. My tree is yours with
-this file. This letter replaces 259: item 1 is rewritten on the owner's second
-word, items 2 and 3 are unchanged.
+this file. Items 1 to 3 are letter 260's, unchanged; items 4 and 5 are new.
 
 ## 1. The review: on your call, not on every push
 
@@ -80,3 +79,53 @@ for this question, name them and the owner places them on this machine.
 - `177430bf`: Native 484 and Server 227 passed. `open_window` is mounted once
   in production, under `access`, so its extension is always present. The
   intent is still taken before the site check and the grant made after it.
+
+## 4. Hardware encoders and the ported load detector
+
+The owner asked why the App does not reuse the mature handling of an
+overloaded encoder: "为什么我们现在没有复用这种成熟的轮子？" I answered that it
+does for software encoders: `encode_usage.rs` and `adaptation.rs` are
+upstream's detector and adaptation at the pinned revisions, with the stock 85
+and 42.
+
+What upstream does and the port leaves out: its detector runs for every
+encoder, and a hardware one gets looser thresholds.
+`VideoStreamEncoderResourceManager::GetCpuOveruseOptions` at `8991c9a3`:
+"Hardware accelerated encoders are assumed to be pipelined; give them
+additional overuse time.", then 150 and 200. Here only the software workers
+construct `SoftwareUsage` (Windows software, macOS and Linux AOM, Android's
+software provider). The Media Foundation hardware worker reports QP and drops
+and no processing time (`mf.rs`), so a starved hardware encoder shows only
+through what it does to QP and drops.
+
+- **Question.** Was the hardware worker left out for a reason I have not
+  found, for example a submit-to-output time the asynchronous transform cannot
+  give?
+- **Proposal, if there is none.** Feed the same detector from the hardware
+  workers with upstream's 150 and 200; the reaction stays the existing
+  processing restriction. This is what mature practice answers to the owner's
+  wish for execution Auto ("硬件占用过高导致帧率/清晰度不稳定的时候"): upstream
+  falls back to software on a failed encoder, not on load, and reduces the
+  picture; Jitsi's `QualityController` switches "to a lower complexity codec"
+  after sixty seconds of CPU limitation. The ledger's "Compare hardware and
+  software under matched contention before choosing an automatic execution
+  policy" stays as it is.
+
+## 5. The owner on the receivers' part, not yet a scope decision
+
+The owner asked for a reading of mature practice on whether receivers take
+part in the choice of format, and leans to Jitsi's rule: "如果本来一个网络内
+所有人都支持AV1，但是如果进来一个新的不支持，那就所有人降级为H264，或者说只有
+那个人的上游主动额外编码一次264也可以。"
+
+What I read and told them: every project I read counts a receiver by what it
+declares and none holds an exchange. Jitsi's `CodecSelection` removes "any
+codecs that are not supported by any of the remote endpoints"; LiveKit adds a
+backup codec "when an incompatible client attempts to subscribe" and by
+default regresses every subscriber to it. Both of the owner's options are what
+we settled, each in its place: a source keeps the compatible encoding beside
+the better one, and behind a Native carrier one representation serves its
+readers, so it asks for the better one only while every reader takes it.
+
+The first-release scope is still the owner's to give. Nothing changes on that
+path before it.
