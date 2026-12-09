@@ -426,8 +426,12 @@ encoder service from the ensuing downstream wait. In a direct Browser control,
 CPU contention increased actual AOM service time without output-queue waiting;
 the preview decoded AV1 and an independent receiver decoded H264 and generated Opus.
 Repeated resizing reset the processing history before its 120-sample warm-up
-completed, so no CPU restriction or return occurred. Sustained Linux CPU return
-remains open. [Processing observation](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
+completed, so no CPU restriction or return occurred in that control. An
+output-correlated 720p30 control subsequently exercised actual AOM overuse and
+AV1-to-H264 return on the same direct Chrome stream, with a separate H264/Opus
+reader continuing. It covers the handoff and short visible continuation;
+sustained post-return benefit and broader workloads remain open.
+[Processing observation](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
 Headless Native AV1
 controls additionally forwarded Main8 and Main10, restored a late reader's
 sequence header and retained the negotiated tier restriction.

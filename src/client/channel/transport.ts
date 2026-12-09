@@ -23,11 +23,9 @@ import { waitForConnectionOperation } from "../webrtc/connection-operation";
 // Bound observation work while the binding waits for its first encoded frames.
 const STARTUP_FRAME_SAMPLE_MS = 500;
 /**
- * How long a better picture stays held down for its encoder's load before it returns to its floor's family: a
- * candidate observation period, not an established point of failed recovery. It is the SDK's own patience. The SDK
- * reduces a picture its encoder cannot keep up with and restores it at a later check once the load has gone. When
- * it has to take a restoration back within 40 s it treats the load as lasting, and waits at least twice that from
- * the restoration before the next one (libwebrtc `kStandardRampUpDelayMs`, video/adaptation/overuse_frame_detector.cc).
+ * Piik's observation window before returning a CPU-limited better picture to its compatible codec.
+ * The interval borrows libwebrtc's resolution-recovery delay (`kStandardRampUpDelayMs` in
+ * video/adaptation/overuse_frame_detector.cc); it is not an SDK-defined codec-switch deadline.
  */
 const ENCODER_LOAD_RUN_MS = 40_000;
 const DATA_SEND_BUFFER_BYTES = 65536;

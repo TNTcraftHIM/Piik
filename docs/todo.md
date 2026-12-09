@@ -43,8 +43,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   sustained load.
   Account for estimator warm-up and worker replacement, and separate return
   benefit from the cold-start cost of a required H264 handoff.
-  Verify macOS and Linux libaom return through the actual worker and a directly
+  Verify macOS libaom return through the actual worker and a directly
   connected Browser, including the compatible output and independent subscriber.
+  Measure sustained Linux delivery and processing after the demonstrated H264 return.
   Verify sustained Android software overload and visible return, including
   receiver presentation after return.
   Extend Browser CPU-return acceptance to real workloads and constrained links.
@@ -120,6 +121,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   attributing the failure to a NAT mapping class or changing the probe budget.
 ### Field reports and platform acceptance
 
+- [ ] **Required-server H264 freezes.** Reproduce the beta.129 hosted-channel
+  report of periodic freezes with 1080p60 H264 through required server transit.
+  Correlate incoming pictures, forwarding waits, keyframe requests and receiver
+  presentation on the same video layer. The supplied timing aggregates do not
+  establish whether the SRTCP warning causes a freeze or accompanies recovery.
 - [ ] **Android local room commands time out.** A matched beta.129 App and Web
   report records repeated `create_room` timeouts before Native room registration,
   while channel state and the App helper remain connected. Correlate the

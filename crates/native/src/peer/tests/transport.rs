@@ -2976,19 +2976,22 @@ async fn peer_stats_confirm_feedback_without_replacing_the_twcc_rate() -> Result
         let twcc = |rate| RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
             estimate: Bitrate::bps(rate), can_probe: true,
         });
-        let stats = |loss| RtcEvent::PeerStats(PeerStats {
+        let stats = |rtt| RtcEvent::PeerStats(PeerStats {
             timestamp: Instant::now(), peer_bytes_rx: 0, peer_bytes_tx: 0, bytes_rx: 0, bytes_tx: 0,
-            bwe_tx: Some(Bitrate::bps(1_650_000)), egress_loss_fraction: loss,
-            ingress_loss_fraction: None, rtt: None, selected_candidate_pair: None,
+            bwe_tx: Some(Bitrate::bps(1_650_000)), egress_loss_fraction: None,
+            ingress_loss_fraction: None, rtt, selected_candidate_pair: None,
         });
+        assert_eq!(*bandwidth.borrow(), Estimate::Startup(300_000.0));
+        engine.event(twcc(300_000));
+        engine.event(stats(None));
         assert_eq!(*bandwidth.borrow(), Estimate::Startup(300_000.0));
         engine.event(twcc(1_700_000));
         engine.event(stats(None));
         assert_eq!(*bandwidth.borrow(), Estimate::Startup(1_700_000.0));
-        engine.event(stats(Some(0.0)));
+        engine.event(stats(Some(Duration::from_secs(2))));
         assert_eq!(*bandwidth.borrow(), Estimate::Feedback(1_700_000.0));
         engine.event(twcc(500_000));
-        engine.event(stats(Some(0.0)));
+        engine.event(stats(None));
         assert_eq!(*bandwidth.borrow(), Estimate::Feedback(500_000.0));
         assert_eq!(engine.peer_stats.as_ref().unwrap().bwe_tx, Some(Bitrate::bps(1_650_000)));
         Ok(())
@@ -3029,16 +3032,16 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
             writable: Arc::default(),
             waiting: HashSet::new(),
         });
-        let sample = |time, bytes, port, feedback| RtcEvent::PeerStats(PeerStats {
+        let sample = |time, bytes, port, feedback_rtt| RtcEvent::PeerStats(PeerStats {
             timestamp: now + Duration::from_millis(time),
             peer_bytes_rx: 0,
             peer_bytes_tx: bytes * 10,
             bytes_rx: 0,
             bytes_tx: bytes,
             bwe_tx: Some(Bitrate::bps(6_000_000)),
-            egress_loss_fraction: feedback,
+            egress_loss_fraction: None,
             ingress_loss_fraction: None,
-            rtt: None,
+            rtt: feedback_rtt,
             selected_candidate_pair: Some(CandidatePairStats {
                 protocol: Protocol::Udp,
                 local: CandidateStats { addr: ([127, 0, 0, 1], 30000).into() },
@@ -3074,7 +3077,7 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
         engine.event(RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
             estimate: Bitrate::bps(2_000_000), can_probe: true,
         }));
-        engine.event(sample(500, 1_100, 30001, Some(0.0)));
+        engine.event(sample(500, 1_100, 30001, Some(Duration::from_millis(50))));
         engine.event(layer("lo", 500, 200, 2));
         assert!(engine.sender_rates().outputs.is_empty());
         engine.event(layer("hi", 500, 300, 3));

@@ -492,8 +492,7 @@ A GStreamer 1.28.3 / libaom 3.14.1 paired control used identical 640×360 frames
 and ten 60 ms downstream holds. The following frame's median pre-encoder wait
 rose from 0.094 to 28.941 ms, while its encoder service median was 1.684 and
 1.714 ms. All 110 steady frames matched in both arms. This supports the selected
-boundary for that synchronous AOM pipeline. Sustained processing overload and
-visible CPU return through a Linux worker remain to be verified.
+boundary for that synchronous AOM pipeline.
 
 A separate Linux Native control delivered H264 and then software AV1 to two
 independent Chrome 156 viewers for 155 seconds. Both kept presenting AV1 without
@@ -501,6 +500,18 @@ recorded RTP loss. The main AOM worker's matched service median was 14.17 ms
 and P95 was 40.08 ms; no observed worker accumulated CPU limitation. The run
 therefore validates delivery and observations, but never reached the condition
 for an AV1-to-H264 return or a comparison of its benefit.
+
+An output-correlated control at beta.129's media revision exercised the return
+with generated 720p30 input, Auto format and execution, and a 2 Mbps video
+ceiling. Under CPU contention, the actual AOM worker's median service time rose
+from 9.283 to 25.817 ms and reported processing overuse, without bandwidth
+limitation or output-queue waits. The selected reader requested return after
+40.989 seconds of accumulated CPU limitation and accepted an independent H264
+frame. Direct Chrome playback retained its pair, flow, track, MID and SSRC,
+decoded H264 and presented 19 further frames over the next 597 ms. An independent
+H264 reader kept presenting and decoding generated Opus. This establishes the
+worker-to-player handoff and short continuation; sustained post-return benefit,
+broader workloads and physical capture remain to be measured.
 
 Android measures MediaCodec processing from Surface submission through
 the matching complete output. This follows WebRTC's

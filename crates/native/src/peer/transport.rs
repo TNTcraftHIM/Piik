@@ -2860,7 +2860,9 @@ impl Engine {
                 // Recheck continuing selected-path errors on the existing SDK observation.
                 // An address still assigned during a route outage can disappear later.
                 self.check_source();
-                if !self.reported && stats.egress_loss_fraction.is_some() {
+                // PeerStats.rtt is str0m's matched TWCC feedback, separate from ICE RTT.
+                // The egress loss sample excludes packets sent more than one second ago.
+                if !self.reported && stats.rtt.is_some() {
                     self.reported = true;
                     self.publish_estimate();
                 }
