@@ -248,9 +248,20 @@ fn transport_codecs(local_input: bool, can_derive_h264: bool) -> str0m::format::
         );
     }
     codecs.enable_vp8(!local_input);
-    codecs.enable_av1(!local_input);
-    // Normal peers can relay in-band HEVC; external local input remains H264.
-    codecs.enable_h265(!local_input);
+    if !local_input {
+        // This peer receives encoded Main-profile AUs. Its bounded relay parser
+        // accepts both tiers and does not allocate a decoder by the sequence level.
+        codecs.add_config(
+            45.into(),
+            Some(46.into()),
+            Codec::Av1,
+            Frequency::NINETY_KHZ,
+            None,
+            FormatParams { profile: Some(0), level_idx: Some(31), tier: Some(1), ..Default::default() },
+        );
+        // The encoded HEVC forwarder accepts Main-tier levels through 6.2.
+        codecs.add_h265(102.into(), Some(103.into()), 1, 0, 186);
+    }
     codecs.add_config(
         111.into(),
         None,

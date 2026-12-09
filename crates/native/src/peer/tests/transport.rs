@@ -1,5 +1,94 @@
 use super::*;
 
+
+#[tokio::test]
+async fn native_carrier_respects_each_receivers_operating_envelope() -> Result<()> {
+    use crate::media::{clock::SourceTime, incoming::Incoming, packetizer::Packetizer};
+    use crate::peer::tests::support::endpoint;
+    use rtc_shared::time::SystemInstant;
+
+    assert!(transport_codecs(true, true).find(|p| matches!(p.spec().codec, Codec::Av1 | Codec::H265)).is_none());
+    let mut low = transport_codecs(false, true);
+    let native_hevc = codec(low.find(|p| p.spec().codec == Codec::H265).unwrap()).rtp_codec;
+    assert!(native_hevc.sdp_fmtp_line.contains("level-id=186"));
+    low.enable_av1(true); // An opposite peer advertising the ordinary 0/5/0 defaults.
+    low.enable_h265(true); // The opposite peer only accepts the old Main-tier 180 ceiling.
+    let native_runtime = Runtime::ipv4_loopback();
+    let low_runtime = Runtime::ipv4_loopback().with_codecs(low);
+    let (native, _native_events) = endpoint(&native_runtime, Uuid::new_v4()).await?;
+    let (constrained, _constrained_events) = endpoint(&low_runtime, Uuid::new_v4()).await?;
+    let result = async {
+        let actual = RtpCodec { mime_type: "video/AV1".into(), clock_rate: 90_000,
+            sdp_fmtp_line: "profile=0;level-idx=9;tier=1".into(), ..Default::default() };
+        // Synthetic Main/9/1 independent AU from the AV1 admission tests.
+        let key = [0x0a, 0x0f, 0, 0, 0, 0x4e, 0xab, 0xbf, 0xc3, 0x7e, 0, 0x10, 0xcc, 0x81,
+            0, 0x83, 2, 0x32, 1, 0x10];
+        let now = Instant::now();
+        let mut packetizer = Packetizer::new(
+            &actual, 45, 17, SourceTime::local(now, SystemInstant::now(now)), Default::default(),
+        )?;
+        let packets = packetizer.packetize(key.to_vec(), now, None)?;
+        assert!(!packets.is_empty());
+        for (sender, receiver, supported, stream) in [
+            (&constrained, &native, true, "toward-native"),
+            (&native, &constrained, false, "toward-constrained"),
+        ] {
+            let output = Uuid::new_v4();
+            let _supply = sender.add_carrier_output(output, actual.clone(), stream.into()).await?;
+            let bindings = HashMap::from([(stream.to_string(), (Uuid::new_v4(), Some(CarrierFamily::Av1)))]);
+            let offer = sender.offer().await?.context("missing declaration")?;
+            let answer = receiver.accept_flows(offer.kind, offer.sdp.unwrap(), bindings.clone())
+                .await?.context("missing declaration answer")?;
+            sender.accept(answer.kind, answer.sdp.unwrap()).await?;
+            let supply = receiver.carrier_supplies().await?.into_iter().find(|s| s.stream_id == stream)
+                .context("missing received supply")?;
+            assert!(receiver.set_carrier_receiving(supply.clone(), true).await?);
+            let offer = receiver.offer().await?.context("missing receive demand")?;
+            let sdp = offer.sdp.unwrap();
+            if supported {
+                assert!(sdp.lines().any(|line| line.starts_with("a=fmtp:45 ")
+                    && ["profile=0", "level-idx=31", "tier=1"].iter().all(|value| line.contains(value))));
+                assert!(sdp.lines().any(|line| line.starts_with("a=fmtp:46 ") && line.contains("apt=45")));
+            }
+            let answer = sender.accept(offer.kind, sdp).await?.context("missing supply answer")?;
+            receiver.accept_flows(answer.kind, answer.sdp.unwrap(), bindings).await?;
+            let send_formats = sender.confirm(output).await?.flatten().context("missing negotiated media")?;
+            let send = send_formats.iter().find(|p| p.rtp_codec.mime_type == "video/AV1")
+                .context("missing AV1 send envelope")?;
+            let hevc = send_formats.iter().find(|p| p.rtp_codec.mime_type == "video/H265")
+                .context("missing HEVC send envelope")?;
+            assert!(hevc.rtp_codec.sdp_fmtp_line.contains("level-id=180"));
+            assert!(!crate::media::compatible(&native_hevc, &hevc.rtp_codec));
+            let mid = supply.mid;
+            let receive = receiver.call(move |e| {
+                e.rtc.media(mid).context("missing admitted media")?.receive_payload_params()
+                    .map(codec).find(|p| p.rtp_codec.mime_type == "video/AV1")
+                    .context("missing receive envelope")
+            }).await?;
+            assert_eq!(crate::media::compatible(&actual, &send.rtp_codec), supported);
+            assert_eq!(crate::media::compatible(&actual, &receive.rtp_codec), supported);
+            let mut input = Incoming::for_codec(&receive.rtp_codec,
+                SourceTime::incoming(now, 0, Default::default()), Default::default())?;
+            for (position, packet) in packets.iter().cloned().enumerate() {
+                input.push(position as u64 + 1, packet.header.timestamp.into(), packet);
+            }
+            if supported {
+                assert!(input.pop()?.is_some_and(|frame| frame.keyframe));
+                assert_eq!(input.video().codec(), Some(&actual));
+            } else {
+                assert!(input.pop().is_err());
+                assert!(input.video().codec().is_none());
+            }
+        }
+        Ok(())
+    }.await;
+    native.close().await?;
+    constrained.close().await?;
+    native_runtime.close().await;
+    low_runtime.close().await;
+    result
+}
+
 #[tokio::test]
 async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result<()> {
     use crate::peer::tests::support::endpoint;
@@ -2991,4 +3080,35 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
         assert_eq!(engine.connection_metrics().rtt_ms, Some(7.5));
         Ok(())
     }).await
+}
+
+
+impl Track {
+    pub(in crate::peer) fn fixture_av1_carrier(
+        transport: Transport,
+        flow: Uuid,
+        mid: Mid,
+        stream: String,
+        sender: SourceClockReport,
+        at: Instant,
+    ) -> (Self, mpsc::Sender<TrackEvent>) {
+        let (tx, rx) = mpsc::channel(8);
+        let codec = RtpCodecParameters {
+            rtp_codec: RtpCodec {
+                mime_type: "video/AV1".into(),
+                clock_rate: 90_000,
+                sdp_fmtp_line: "profile=0;level-idx=31;tier=1".into(),
+                ..Default::default()
+            },
+            payload_type: 45,
+        };
+        (Self {
+            transport, flow_id: Some(flow), carrier_family: Some(CarrierFamily::Av1),
+            mid, id: stream.clone(), stream, kind: MediaKind::Video, rids: vec![],
+            first_ssrc: sender.ssrc, first_codec: codec,
+            packets: Arc::new(tokio::sync::Mutex::new(rx)),
+            encodings: Default::default(),
+            reports: Arc::new(Mutex::new(HashMap::from([(sender.ssrc, (sender, at))]))),
+        }, tx)
+    }
 }
