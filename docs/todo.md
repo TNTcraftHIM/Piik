@@ -233,6 +233,8 @@ independent networks continue under [Next](#next).
   on the affected network.
   Field-test the allocation-specific retry backoff and establish the cause of
   frequent Quick Tunnel HTTP 429s on the reporting networks.
+  Accept the 2.x allocation-429 backport in the packaged launcher before its
+  next maintenance release.
   Both 2.x and 3.0 have recorded failed first allocations;
   existing failure-selected reports cannot compare their first-attempt success
   rates. Keep allocation failures separate from edge registration and manual
