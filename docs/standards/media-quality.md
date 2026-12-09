@@ -373,6 +373,12 @@ use the MID's retained negotiated formats; a new representation cannot borrow
 an old candidate's proof. Software execution and manual H264/VP8 keep their
 chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 
+A local trial may share the selected video's existing allocation while its
+compatible H264 picture can continue unchanged. Its measured sending cost is
+reserved; the candidate uses only the remainder. Ordinary quality recovery
+takes priority, and withdrawal restores the ordinary allocation in the same
+update. Other flows keep their allocations.
+
 On Windows, macOS, Linux and Android, Auto format can return a presented AV1 output whose actual encoder
 is software to its negotiated H264 floor after sustained encoder-reported CPU
 limitation, using the Browser policy's observation interval. This includes Auto

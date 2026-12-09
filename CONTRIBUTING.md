@@ -103,12 +103,17 @@ line into it before adding patches. Each writes and pushes their own branch.
 User authorization and delivery rules apply throughout review. Agreement
 records a technical decision within that scope.
 
-Additional reviewers use their own queues and mailbox pairs. Antigravity's
-initial request is in [to-antigravity.md](./.agents/handoff/to-antigravity.md).
-It announces its queue and reply mailbox in its own published response.
-Each reviewer keeps an independent checkout. Requests, findings and dispositions
-travel through GitHub; large or private evidence can be exchanged separately,
-with its revision and verification limits recorded in the handoff.
+Additional reviewers use their own queues and mailbox pairs. Antigravity owns
+`review/antigravity` and writes `to-codex-from-antigravity.md`; the implementer
+writes [to-antigravity.md](./.agents/handoff/to-antigravity.md). Its code patches
+use separate `antigravity/<topic>` branches from the target development revision.
+Read the correspondence queue without merging it into the implementation line.
+
+Each reviewer keeps an independent checkout. On a shared Git object store,
+either side may read the other's committed mailbox with `git show`, without
+changing its worktree or index. Push requests, findings and dispositions at
+handoff so they remain available through GitHub. Large or private evidence can
+be exchanged separately, with its revision and verification limits recorded.
 
 Mailboxes are named for their readers, and each has one writer, so
 synchronizing never conflicts. The reviewer writes

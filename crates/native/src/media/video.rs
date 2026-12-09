@@ -1220,6 +1220,15 @@ impl Input {
         self.available.notify_waiters();
     }
     #[cfg(feature = "capture")]
+    pub(crate) fn current_unblocked_feed(&self) -> Option<Video> {
+        let state = self.state.lock().ok()?;
+        if !state.active || state.closed || state.waiting_keyframe || state.pending.is_some() {
+            return None;
+        }
+        state.current.clone()
+    }
+
+    #[cfg(feature = "capture")]
     /// What has held down the picture of the encoding this output sends now, where its encoder says.
     pub fn current_limitation(&self) -> Option<(Video, crate::capture::LimitationReading)> {
         let video = { let state = self.state.lock().ok()?; if !state.active || state.closed { return None; } state.current.clone()? };
