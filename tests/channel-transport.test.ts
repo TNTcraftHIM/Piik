@@ -663,6 +663,26 @@ test("a better picture whose sender cannot take the picture is withdrawn, and th
   } finally { transport.close(); }
 });
 
+test("a confirmed trial tells the viewer it ended after an unrelated local offer fails", async () => {
+  const { answer, offered, picture, candidate, flow, transport, send, warning } = await offeredPicture();
+  const pc = transport.pc as unknown as { createOffer(): Promise<RTCSessionDescriptionInit> };
+  try {
+    answer(offered, { ...picture, state: "accepted" });
+    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    const sent = send.mock.calls.length;
+    const failure = new DOMException("local offer refused", "OperationError");
+    pc.createOffer = vi.fn(pc.createOffer).mockRejectedValueOnce(failure);
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", failure,
+      expect.objectContaining({ flows: [] })));
+    transport.signal({ picture: { ...picture, state: "failed" } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    expect(candidate.stop).toHaveBeenCalledOnce();
+    expect(send.mock.lastCall![0].tracks).toEqual([flow]);
+    expect(send.mock.lastCall![0].picture).toBeUndefined();
+  } finally { transport.close(); }
+});
+
 test("a better picture this side cannot offer is withdrawn and not tried again, and the screen stays as it was", async () => {
   const { add, outgoingFailed, transport, publish, offer, answer } = sharedScreen();
   const pc = transport.pc as unknown as { createOffer(): Promise<RTCSessionDescriptionInit> };
@@ -1055,9 +1075,10 @@ test("a supply the receiver's answer rejects is withdrawn alone and not declared
 });
 
 // A supply has no floor family to take in place: the page's load rule withdraws its declaration instead.
-test("a supply held down for its encoder's load through the whole run is withdrawn, and the other family stays declared", async () => {
+test("a loaded supply withdraws its declaration after an unrelated local offer fails", async () => {
   vi.useFakeTimers();
-  const { add, transport, publish, offer, answer, hevc, film, flow, supplies } = suppliedScreen();
+  const { add, send, warning, transport, offer, answer, hevc, film, flow, supplies } = suppliedScreen();
+  const pc = transport.pc as unknown as { createOffer(): Promise<RTCSessionDescriptionInit> };
   let read = Date.now();
   const spent = { none: 0, bandwidth: 0, cpu: 0, other: 0 };
   film.sender.getStats = async () => {
@@ -1071,12 +1092,18 @@ test("a supply held down for its encoder's load through the whole run is withdra
     hevc.currentDirection = "inactive";
     answer(await offer());
     await vi.waitFor(() => expect(film.sender.track).not.toBeNull());
+    const sent = send.mock.calls.length;
+    const failure = new DOMException("local offer refused", "OperationError");
+    pc.createOffer = vi.fn(pc.createOffer).mockRejectedValueOnce(failure);
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", failure,
+      expect.objectContaining({ flows: [] })));
     await vi.advanceTimersByTimeAsync(38_000);
     expect(film.stop).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(6_000);
     expect(film.stop).toHaveBeenCalledOnce();
-    publish("hold");
-    expect((await offer()).tracks).toEqual([flow, supplies[0]]);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    expect(send.mock.lastCall![0].tracks).toEqual([flow, supplies[0]]);
     expect(add).toHaveBeenCalledTimes(4);
     expect(hevc.stop).not.toHaveBeenCalled();
   } finally { transport.close(); }
@@ -1096,15 +1123,17 @@ test("supplies declared or withdrawn after a failed local offer are offered, and
     answer(await offer());
     publish("hold");
     expect(add).toHaveBeenCalledTimes(4);
-    refuse();
+    const firstRefusal = refuse();
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
     await vi.waitFor(() => expect(add.mock.results.slice(2).map(result => result.value.stop.mock.calls.length)).toEqual([1, 1]));
-    pc.createOffer = make;
     const sent = send.mock.calls.length;
 
     // The same source at the same settings is judged: nothing is declared and nothing offered.
     publish("hold");
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
     await settled();
+    expect(firstRefusal).toHaveBeenCalledOnce();
+    pc.createOffer = make;
     expect(add).toHaveBeenCalledTimes(4);
     expect(send).toHaveBeenCalledTimes(sent);
 

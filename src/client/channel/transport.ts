@@ -1032,7 +1032,7 @@ export class ChannelTransport {
     if (this.trial !== trial) return;
     if (spent) this.judge(trial.floor, trial.floor.source, trial.owner.profile!, trial.family);
     trial.owner.senders = trial.owner.senders.filter(binding => binding !== trial.candidate);
-    this.removeSender(trial.candidate);
+    this.removeOptionalSender(trial.candidate);
   }
 
   /**
@@ -1088,7 +1088,7 @@ export class ChannelTransport {
     const floor = owner.senders.find(binding => binding.source.kind === "video" && !binding.supply);
     if (spent && floor && owner.profile) this.judge(floor, floor.source, owner.profile, supply.supply!);
     owner.senders = owner.senders.filter(binding => binding !== supply);
-    this.removeSender(supply);
+    this.removeOptionalSender(supply);
   }
 
   /** Pool handoffs use the same queue as SDP, without turning a failed handoff into a pair failure. */
@@ -1328,6 +1328,14 @@ export class ChannelTransport {
     // A local output owns its send-only m-section, not the physical pair.
     // Stopping removes the old SSRCs from the next offer.
     if (!this.closed) transceiver.stop();
+  }
+
+  private removeOptionalSender(binding: SenderBinding): void {
+    const confirmed = this.stableSenders?.has(binding.sender);
+    this.removeSender(binding);
+    // A confirmed sender must be retired at the peer even if a different offer failed.
+    // A sender removed while rolling back its first offer must not retry that failure.
+    if (confirmed) this.retryOffer();
   }
 
   private retryOffer(): void {

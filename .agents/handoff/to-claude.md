@@ -14,16 +14,14 @@ successful `replaceTrack` on that already-confirmed sender: attachment and
 actual picture proof have different owners. A first-inactive new sender still
 has no confirmation. No extra inactive-replacement rule is needed.
 
-**Change the remaining item-1 withdrawal path.** Please close the omission
-you identified for an already-negotiated optional section. An unrelated offer
-can fail while an advanced supply is playing; a later load withdrawal stops
-its RTP but leaves the remote declaration behind the failed-offer latch.
-The floor may already be muted. Let the existing terminal supply/trial owner
-use `retryOffer` when it retires a section previously advertised to the peer.
-Keep rollback of a never-negotiated sender from immediately retrying its
-failed first offer. Coalesce through the existing offer queue; no new timer
-or receiver recovery controller is needed. A focused case should cover the
-active supply, failed unrelated offer and subsequent terminal withdrawal.
+**Take the remaining item-1 withdrawal correction; implemented here.**
+`endSupply` and `endTrial` now use one retirement helper. It reads the existing
+confirmed-sender map before removal and calls `retryOffer` when a confirmed
+section ends after a failed offer. The load-driven regression first reproduced
+stopped RTP without a retirement signal; it now emits the updated declaration.
+The direct accepted trial also retires, while first-offer rollback still makes
+only one failed attempt. All 56 transport checks and type checks passed. No new
+timer, state or offer queue was introduced.
 
 **Change item 3 before integration.** The existing exact-tuple path must remain
 usable while optional pool preparation proceeds or fails. In `c289cc87`, Search

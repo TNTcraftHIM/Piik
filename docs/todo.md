@@ -89,8 +89,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   Complete end-to-end acceptance of
   advanced-codec delivery from Browser and App publishers through a
   participant's App to their own page on the remaining platforms and independent
-  networks. Finish Browser optional-supply withdrawal after a recoverable local
-  offer failure so its receiver learns the retirement. Verify suspension of redundant compatible upstream video after
+  networks. Verify suspension of redundant compatible upstream video after
   own-page promotion and its recovery on constrained uplinks and the remaining
   platforms. Advanced pictures
   through an App forwarding to other readers remain after-release work.
