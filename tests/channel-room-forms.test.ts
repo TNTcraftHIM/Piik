@@ -27,8 +27,8 @@ const { mountReactDOM } = await import("./fixtures/react-dom").finally(() => {
 
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/channel/components/ChannelSettingsDialog")>();
-  return { ...actual, ChannelSettingsDialog: ({ children, onClose }: { children: ReactNode; onClose(): void }) =>
-    createElement("div", null, children, createElement("button", { type: "button", onClick: onClose }, "Dismiss settings fixture")) };
+  return { ...actual, ChannelSettingsDialog: ({ children, footer, onClose }: { children: ReactNode; footer?: ReactNode; onClose(): void }) =>
+    createElement("div", null, children, footer, createElement("button", { type: "button", onClick: onClose }, "Dismiss settings fixture")) };
 });
 
 const submitButton = (markup: string) => markup.match(/<button\b[^>]*\btype="submit"[^>]*>/g);
@@ -93,7 +93,8 @@ test("room settings group identity and network fields into their respective edit
     channel: { connection: "connected", pending, roomOpenFailures: new Map(), messagesByRoom: {}, profiles: new Map() } as unknown as ChannelController,
     room, onClose() {}, async onDelete() {},
   }));
-  const forms = render().match(/<form\b.*?<\/form>/g) ?? [];
+  const markup = render();
+  const forms = markup.match(/<form\b.*?<\/form>/g) ?? [];
   expect(forms).toHaveLength(2);
   const [identity, network] = forms;
   expect(identity).toContain('name="access"');
@@ -102,12 +103,12 @@ test("room settings group identity and network fields into their respective edit
   expect(network).toContain('name="audioBitrate"');
   expect(network).toContain('type="checkbox"');
   expect(network).not.toContain('name="access"');
-  for (const form of forms) {
-    expect(submitButton(form)).toHaveLength(1);
-    expect(submitButton(form)?.[0]).not.toContain("disabled");
-  }
+  const submit = submitButton(markup);
+  expect(submit).toHaveLength(1);
+  expect(submit?.[0]).not.toContain("disabled");
+  expect(submit?.[0]).toContain(`form="${identity.match(/\bid="([^"]+)"/)?.[1]}"`);
   const pending = submitButton(render(new Set(["room:garden"])));
-  expect(pending).toHaveLength(2);
+  expect(pending).toHaveLength(1);
   expect(pending?.every(button => button.includes("disabled"))).toBe(true);
 });
 
@@ -353,6 +354,7 @@ test("site settings saves both tabs from the backup tab and closes", async () =>
     await act(() => dispatch("click", tab(say("channel.siteSettings.backup"))));
     const save = buttons().find(node => node.textContent === say("channel.siteSettings.save"));
     expect(save).toBeDefined();
+    expect(save?.getAttribute("form")).toBe(container.getElementsByTagName("form")[0].getAttribute("id"));
     for (let parent = save?.parentNode; parent && "hasAttribute" in parent; parent = parent.parentNode) {
       expect((parent as typeof save)?.hasAttribute("hidden")).toBe(false);
     }

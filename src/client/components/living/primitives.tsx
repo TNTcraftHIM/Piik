@@ -63,6 +63,7 @@ export function Btn({
   popoverTarget,
   onClick,
   type = "button",
+  form,
   hint,
   textTooltip,
   hintText,
@@ -96,6 +97,7 @@ export function Btn({
   shortcutLabel?: string;
   onClick?: (event?: MouseEvent<HTMLButtonElement>) => void;
   type?: "button" | "submit";
+  form?: string;
   /** Shared hint comic with its localized caption. */
   hint?: ComicKind | HintKind;
   /** Use the existing title as a plain text hint, without an illustration. */
@@ -124,6 +126,7 @@ export function Btn({
       id={id}
       autoFocus={autoFocus}
       type={type}
+      form={form}
       className={`lr-btn${size ? ` is-${size}` : ""}${quiet ? " is-quiet" : ""}${activeTone ? ` is-${activeTone}` : ""}${className ? ` ${className}` : ""}`}
       aria-label={label}
       disabled={disabled && !softDisabled}

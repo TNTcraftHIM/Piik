@@ -17,10 +17,10 @@ import { reloadFromRoomLayer } from "../use-room-pane";
 import "./channel-settings-dialog.css";
 
 /** Task contents keep their own state; the native modal owns focus and dismissal. */
-export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onClose, children }: {
+export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onClose, children, footer }: {
   /** A decision between Cancel and one verb: Cancel and Escape dismiss it, and no close control competes with Cancel. */
   alert?: boolean; describedBy?: string;
-  connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
+  connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode; footer?: ReactNode;
 }) {
   const ownerDocument = useSurfaceDocument();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -72,6 +72,7 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
         onClick={() => dialog.current?.close()} />}
     </header>
     <div className="c3-settings-content">{children}</div>
+    {footer && <footer className="c3-settings-footer"><div className="c3-form-actions">{footer}</div></footer>}
     {connection && connection !== "connected" && <p className="c3-settings-status" role="status">
       {t(connection === "reconnecting" ? "channel.previewPage.reconnecting" : connection === "closed" ? "channel.previewPage.disconnected" : "channel.previewPage.connecting")}
     </p>}

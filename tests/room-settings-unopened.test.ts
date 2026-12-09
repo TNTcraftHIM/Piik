@@ -8,7 +8,7 @@ import { setCopy, t } from "../src/client/ui/copy";
 
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/channel/components/ChannelSettingsDialog")>();
-  return { ...actual, ChannelSettingsDialog: ({ children }: { children: ReactNode }) => createElement("div", null, children) };
+  return { ...actual, ChannelSettingsDialog: ({ children, footer }: { children: ReactNode; footer?: ReactNode }) => createElement("div", null, children, footer) };
 });
 
 test("room settings give the reason a room could not open here in place of offline", () => {

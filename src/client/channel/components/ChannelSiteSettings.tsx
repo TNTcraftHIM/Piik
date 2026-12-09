@@ -56,10 +56,14 @@ export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false 
     </Tooltip>
     {manages && !compact && <Btn icon="sliders" size="dense" quiet title={{ text: title }} textTooltip expanded={open}
       onClick={openSettings} />}
-    {open && (manages || restoring) && <ChannelSettingsDialog compact connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={error} onClose={formResult.close}>
+    {open && (manages || restoring) && <ChannelSettingsDialog compact connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={error} onClose={formResult.close}
+      footer={manages && (task !== "backup" || changed) && <>
+        <ChannelAction icon="x" quiet label={t(busy ? "common.close" : "common.cancel")} onClick={formResult.close} />
+        <ChannelAction icon="check" primary type="submit" form={id} label={t("channel.siteSettings.save")} busy={busy} disabled={!canSave} />
+      </>}>
       <div className="c3-settings-body">
         {manages && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}
-        <form className="c3-settings-panels" onKeyDown={event => {
+        <form id={id} className="c3-settings-panels" onKeyDown={event => {
           if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
         }} onSubmit={event => {
           event.preventDefault();
@@ -100,10 +104,6 @@ export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false 
               onExport={channel.exportDomainBackup} onRestore={async file => { setRestoring(true); await formResult.submit(current?.name ?? file.name, () => channel.restoreDomainBackup(file), () => "channel.backupControls.siteRestored"); }}
               onRestoreCommitted={resetDraft} />
           </section>
-          {manages && (task !== "backup" || changed) && <div className="c3-form-actions">
-            <ChannelAction icon="x" quiet label={t(busy ? "common.close" : "common.cancel")} onClick={formResult.close} />
-            <ChannelAction icon="check" primary type="submit" label={t("channel.siteSettings.save")} busy={busy} disabled={!canSave} />
-          </div>}
         </form>
       </div>
     </ChannelSettingsDialog>}

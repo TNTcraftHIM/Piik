@@ -81,8 +81,13 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
   const dismissLabel = prompt ? { text: t("channel.profileEditor.skipNickname") } : "common.cancel" as const;
   return <ChannelSettingsDialog connection={connection} compact error={error} onClose={onClose}
-    title={t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}>
-    <form className="c3-settings-panels c3-profile-form" onSubmit={event => {
+    title={t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}
+    footer={<>
+      <Btn icon="x" size="compact" quiet title={dismissLabel} cap={dismissLabel} onClick={onClose} />
+      <Btn icon="check" type="submit" form={id} size="compact" tone="primary" title={{ text: t("channel.profileEditor.saveProfile") }}
+        cap={{ text: t("channel.profileEditor.saveProfile") }} busy={busy} disabled={!editable || preparing} />
+    </>}>
+    <form id={id} className="c3-settings-panels c3-profile-form" onSubmit={event => {
       event.preventDefault();
       if (!editable || preparing) return;
       const trimmed = draft.trim();
@@ -99,11 +104,6 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
           fallbackPreview={<span className="c3-profile-preview"><PawnSvg color={color} /></span>} />
       </div>
       {waiting && <p className="c3-profile-status" role="status">{t("channel.profileEditor.waitingForProfile")}</p>}
-      <div className="c3-form-actions">
-        <Btn icon="x" size="compact" quiet title={dismissLabel} cap={dismissLabel} onClick={onClose} />
-        <Btn icon="check" type="submit" size="compact" tone="primary" title={{ text: t("channel.profileEditor.saveProfile") }}
-          cap={{ text: t("channel.profileEditor.saveProfile") }} busy={busy} disabled={!editable || preparing} />
-      </div>
     </form>
   </ChannelSettingsDialog>;
 }
