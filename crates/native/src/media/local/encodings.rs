@@ -45,11 +45,12 @@ struct Prepared {
     first: crate::EncodedFrame,
 }
 
-/// A paused receiver still constrains a manual change. Admission concerns
-/// the new available formats, independently of this output's current grant.
+/// A paused ordinary receiver still constrains a manual change. Supplementary
+/// supply follows the source's available formats.
 fn accepts_replacement(demands: &[VideoDemand], high: &Video, low: Option<&Video>, candidates: &[VideoCodec]) -> bool {
     demands.iter().all(|demand| {
-        demand.input.upgrade().is_some_and(|input|input.is_optional_trial()) ||         demand.codecs.is_empty()
+        demand.input.upgrade().is_some_and(|input| input.is_carrier_supply() || input.is_optional_trial())
+            || demand.codecs.is_empty()
             || high.codec().is_some_and(|format| demand.accepts(format))
             || (demand.rid != "h" && low.and_then(Video::codec).is_some_and(|format| demand.accepts(format)))
             || candidates.iter().any(|c| demand.accepts(&c.matching_format()))
@@ -490,6 +491,20 @@ mod tests {
             VideoAllocation { forwarding: EncodingDemand::Limited(300_000), encoder_bps: 300_000 }, &codecs[1..], sample);
         assert_eq!(vp8_only[0].encoding, EncodingRequest::Encode(VideoCodec::Vp8, std::num::NonZeroU32::new(300_000).unwrap()));
         assert_eq!(current_demands(&manual, &vp8_only, sample)[0].encoding, EncodingRequest::Paused);
+        let carrier_reader = incumbent.subscribe_with_supply(true);
+        let auto = Source { origin: SourceOrigin::Capture(vec![VideoCodec::H264, VideoCodec::Av1].into()), ..manual.clone() };
+        let av1 = [RtpCodecParameters { rtp_codec: VideoCodec::Av1.matching_format(), payload_type: 45 }];
+        let allocation = VideoAllocation { forwarding: EncodingDemand::Limited(300_000), encoder_bps: 300_000 };
+        let carrier = demands(&auto, Uuid::new_v4(), vec![(String::new(), Arc::downgrade(&carrier_reader))],
+            allocation, &av1, sample);
+        assert_eq!(carrier[0].encoding, EncodingRequest::Encode(VideoCodec::Av1, 300_000.try_into().unwrap()));
+        assert!(!carrier_reader.is_optional_trial());
+        assert!(!accepts_replacement(&resolve(EncodingDemand::Original, &av1), &vp8, None, &[VideoCodec::Vp8]));
+        let mut with_compatible_floor = resolve(EncodingDemand::Original, &codecs);
+        with_compatible_floor.extend(carrier.clone());
+        assert!(accepts_replacement(&with_compatible_floor, &vp8, None, &[VideoCodec::Vp8]));
+        assert!(accepts_replacement(&with_compatible_floor, &incumbent, None, &[VideoCodec::H264]));
+        assert_eq!(current_demands(&manual, &carrier, sample)[0].encoding, EncodingRequest::Paused);
         let affordable = Video::new(time.clone(), changed.clone());
         affordable.set_codec(first_codec(VideoCodec::Vp8, &first)?)?;
         affordable.write(frame(vec![1; 1_000], now));

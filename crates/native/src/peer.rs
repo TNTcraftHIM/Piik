@@ -792,10 +792,12 @@ fn preparation_result(outcome: PreparationOutcome) -> Option<PreparationState> {
     }
 }
 
+mod carrier;
 mod picture;
 use picture::Picture;
 struct Pair {
     picture: Option<Picture>,
+    carriers: carrier::PairCarriers,
     preparation_result: Option<PreparationState>,
     plan: PairInfo,
     pc: Transport,
@@ -904,7 +906,8 @@ impl Pair {
     }
 
     fn output_ids(&self) -> HashSet<Uuid> {
-        self.outputs.values().chain(self.picture.iter().map(|p| &p.output)).map(|output| output.id).collect()
+        self.outputs.values().chain(self.picture.iter().map(|p| &p.output))
+            .chain(self.carriers.outputs.iter().map(|supply| &supply.output)).map(|output| output.id).collect()
     }
 
     async fn confirm_outputs(&mut self, offered: HashSet<Uuid>, capture_source: impl Fn(Uuid) -> Option<Source>) -> Result<()> {
@@ -931,6 +934,11 @@ impl Pair {
             }
             if available {
                 stable.insert(output.id);
+            }
+        }
+        for supply in &mut self.carriers.outputs {
+            if let Some(codecs) = self.pc.confirm(supply.output.id).await? {
+                supply.output.confirm(codecs, None);
             }
         }
         self.stable_outputs = Some(stable);
@@ -1122,7 +1130,7 @@ impl NativePeers {
             }
             let result = loop {
                 let turn = tokio::select! {
-                    Ok(()) = d.snapshot.changed(), if d.preparation_updates.is_some() || !d.preparings.is_empty() => Turn::Authority,
+                    Ok(()) = d.snapshot.changed() => Turn::Authority,
                     _=cancelled.changed()=>break Ok(()),
                     // A clean exit stops the runtime only in close(), after this loop.
                     _=d.transport.stopped()=>break Err(anyhow!("native transport runtime stopped")),
@@ -2034,6 +2042,20 @@ impl Driver {
         let Some(p) = self.pairs.get_mut(&pair) else {
             return;
         };
+        if let Some(index) = p.carriers.outputs.iter().position(|supply|
+            supply.flow == key.0 && supply.output.source == source && supply.output.id == output)
+        {
+            p.carriers.outputs.swap_remove(index).output.close(&p.pc).await;
+            return;
+        }
+        if p.outputs.get(&key).is_some_and(|current|
+            current.source == source && current.id == output && current.carrier_picture.is_some())
+        {
+            let old = p.outputs.remove(&key).unwrap();
+            old.close(&p.pc).await;
+            self.refresh_outputs().await;
+            return;
+        }
         let is_picture = p.picture.as_ref().is_some_and(|trial| {
             trial.output.id == output && trial.flow == key.0 && trial.output.source == source
         });
@@ -2049,7 +2071,9 @@ impl Driver {
             "sourceId": source, "output": output, "trial": is_picture
         }));
         if is_picture {
-            p.picture.take().unwrap().output.close(&p.pc).await;
+            let trial = p.picture.take().unwrap();
+            p.reject_carrier_picture(&trial);
+            trial.output.close(&p.pc).await;
             return;
         }
         let binding = p
@@ -2728,6 +2752,7 @@ impl Driver {
                 latest: HashMap::new(),
                 outputs: HashMap::new(),
                 picture: None,
+                carriers: Default::default(),
                 rejected_outputs: HashMap::new(),
                 reports,
                 bandwidth,
@@ -2766,6 +2791,7 @@ impl Driver {
             .latest
             .values()
             .copied()
+            .chain(p.carriers.receiving.values().filter_map(|input| input.reader))
             .chain(self.sources.values().filter_map(|s| match s.origin {
                 SourceOrigin::Incoming { pair, reader, .. } if pair == id => Some(reader),
                 _ => None,
@@ -2923,6 +2949,11 @@ impl Driver {
                     .collect::<std::collections::BTreeSet<_>>()
                     .into_iter()
                     .map(|(flow_id, stream_id)| WireTrack { flow_id, stream_id, family: None })
+                    .chain(p.carriers.outputs.iter().map(|supply| WireTrack {
+                        flow_id: supply.flow,
+                        stream_id: supply.output.stream.clone(),
+                        family: Some(supply.family),
+                    }))
                     .collect(),
             ),
             resync: None,
@@ -3104,21 +3135,21 @@ impl Driver {
                 // outputs. Existing MID direction changes need a fresh offer too.
                 p.negotiate = true;
             }
-            p.remote = signal
-                .tracks
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|t| t.family.is_none() && p.plan.incoming.iter().any(|flow| flow.id == t.flow_id))
-                .map(|t| (t.stream_id, t.flow_id))
+            let admitted: HashMap<_, _> = signal.tracks.unwrap_or_default().into_iter()
+                .filter(|t| p.plan.incoming.iter().any(|flow| flow.id == t.flow_id))
+                .map(|t| (t.stream_id, (t.flow_id, t.family)))
                 .collect();
+            p.remote = admitted.iter().filter(|(_, (_, family))| family.is_none())
+                .map(|(stream, (flow, _))| (stream.clone(), *flow)).collect();
             let answer = p
                 .pc
                 .accept_flows(
                     description.kind,
                     description.sdp.unwrap_or_default(),
-                    p.remote.clone(),
+                    admitted,
                 )
                 .await?;
+            p.carriers.supplies = p.pc.carrier_supplies().await?;
             for c in p.candidates.drain(..) {
                 let _ = p.pc.add_candidate(c).await;
             }
@@ -3151,6 +3182,7 @@ impl Driver {
                     let has_trial_codec = trial.output.has_trial_codec();
                     if !picture_received || !has_floor || !has_trial_codec {
                         let trial = p.picture.take().unwrap();
+                        p.reject_carrier_picture(&trial);
                         log::info!(target: "piik.rtc",
                             "Picture answer retired pair={id} exchange={exchange} flow={} stream={} output={} picture_received={picture_received} has_floor={has_floor} has_trial_codec={has_trial_codec}",
                             trial.flow, trial.output.stream, trial.output.id);
@@ -3414,6 +3446,9 @@ impl Driver {
         Ok(())
     }
     async fn source_ended(&mut self, pair: Uuid, key: TrackKey, reader: Uuid) {
+        if self.finish_carrier_reader(pair, key.0, reader).await {
+            return;
+        }
         // An old active source may end while its replacement is awaiting a first
         // packet. Reader ownership exists before its queued SourceReady is consumed.
         let source = self
@@ -3719,7 +3754,9 @@ impl Driver {
             return Ok(());
         };
         let stream = track.stream.clone();
-        let Some(flow_id) = track.flow_id.filter(|id| p.remote.get(&stream) == Some(id)) else {
+        let carrier_family = track.carrier_family;
+        let Some(flow_id) = track.flow_id.filter(|flow| carrier_family.is_some() ||
+            p.remote.get(&stream) == Some(flow)) else {
             return Ok(());
         };
         let Some(binding) = p.plan.incoming.iter().find(|flow| flow.id == flow_id) else {
@@ -3733,11 +3770,16 @@ impl Driver {
         let kind = track.kind;
         let track_id = track.id.clone();
         let rids = track.rids.clone();
-        let layered = kind == MediaKind::Video && !rids.is_empty();
+        if carrier_family.is_some_and(|family| {
+            kind != MediaKind::Video || codec.carrier_family() != Some(family)
+        }) {
+            return Ok(());
+        }
+        let layered = carrier_family.is_none() && kind == MediaKind::Video && !rids.is_empty();
         if !crate::media::incoming::Incoming::supported_format(&codec, kind)
             || (kind == MediaKind::Video && !establishes_flow(publication.kind, kind))
         {
-            if Self::fails_flow(&self.publications, binding, kind) {
+            if carrier_family.is_none() && Self::fails_flow(&self.publications, binding, kind) {
                 self.send(Command::FlowState {
                     flow_id,
                     pair_id: id,
@@ -3768,7 +3810,18 @@ impl Driver {
             },
             layers: layered.then(|| crate::media::video::Layers::new(rids.clone())),
         };
-        if let Some(previous) = p.latest.insert(key, reader) {
+        let carrier = if let Some(family) = carrier_family {
+            let Some(input) = p.carriers.receiving.get_mut(&flow_id).filter(|input| {
+                input.supply.family == family && input.supply.stream_id == stream
+                    && input.supply.mid == track.mid && input.reader.is_none()
+            }) else { return Ok(()); };
+            input.pictures.begin(&stream, family, reader);
+            input.reader = Some(reader);
+            Some((input.pictures.clone(), stream.clone(), family))
+        } else {
+            None
+        };
+        if let Some(previous) = carrier.is_none().then(|| p.latest.insert(key, reader)).flatten() {
             if !self.sources.values().any(
                 |s| matches!(s.origin, SourceOrigin::Incoming { reader, .. } if reader == previous),
             ) {
@@ -3832,6 +3885,11 @@ impl Driver {
                 match event {
                     TrackEvent::Rtp(packet, sequence, media_time, codec) => {
                         if framed {
+                            if carrier.as_ref().is_some_and(|(_, _, family)| {
+                                !packet.payload.is_empty() && codec.carrier_family() != Some(*family)
+                            }) {
+                                break 'reading;
+                            }
                             let packet_ssrc = packet.header.ssrc;
                             if !layered && packet_ssrc != ssrc {
                                 continue;
@@ -3940,7 +3998,13 @@ impl Driver {
                                         }
                                         let replaced = !previous.same(input.video());
                                         if replaced { *requests = input.video().requests(); }
-                                        if first || replaced {
+                                        if let Some((pictures, stream, _)) = &carrier {
+                                            if (first || replaced) && !pictures.admit(stream, reader, input.video(), &frame) {
+                                                continue;
+                                            }
+                                            first = false;
+                                            input.video().write(frame);
+                                        } else if first || replaced {
                                             first = false;
                                             source.feed = SourceFeed::Video(input.video().clone());
                                             if ready_sources
@@ -4129,7 +4193,7 @@ impl Driver {
                 }
             }
         }
-        let SourceReady { source, media } = ready;
+        let SourceReady { mut source, media } = ready;
         let publication = source.publication_id;
         let Some(publication_kind) = self.publications.get(&publication).map(|p| p.kind) else {
             return None;
@@ -4205,7 +4269,7 @@ impl Driver {
         .then(|| crate::media::derived_codec(source.codec()))
         .flatten()
         {
-            if let SourceFeed::Video(video) = &source.feed {
+            if let Some(video) = source.video() {
                 self.derived.insert(
                     source.id,
                     crate::media::derived::Producer::start(
@@ -4220,6 +4284,15 @@ impl Driver {
                         self.events.clone(),
                     ),
                 );
+            }
+        }
+        if incoming.is_some() && source.kind == MediaKind::Video && !source.codec().is_picture_family() {
+            if let Some(floor) = source.video().cloned() {
+                let pictures = self.sources.get(&source.id)
+                    .filter(|old| old.video().is_some_and(|previous| previous.same(&floor)))
+                    .and_then(Source::carrier_pictures).cloned()
+                    .unwrap_or_else(|| crate::media::carrier::CarrierPictures::new(self.bandwidth_changed.clone()));
+                source.feed = SourceFeed::Carrier { floor, pictures };
             }
         }
         let replaced = self.sources.insert(source.id, source.clone()).is_some();
@@ -4251,7 +4324,7 @@ impl Driver {
             }
             InitialMedia::Video(frame, _) => {
                 if replaced { self.reconcile_encodings().await; }
-                if let SourceFeed::Video(video) = &source.feed {
+                if let Some(video) = source.video() {
                     video.write(frame);
                 }
             }
@@ -4471,6 +4544,10 @@ fn close_pair(mut pair: Pair, reason: RetirementReason) -> impl std::future::Fut
             let _ = task.await;
         }
         pair.data.close().await;
+        for input in pair.carriers.receiving.into_values() {
+            if let Some(reader) = input.reader { input.pictures.end(&input.supply.stream_id, reader); }
+        }
+        for supply in pair.carriers.outputs { supply.output.close(&pair.pc).await; }
         for (_, task) in pair.tasks {
             let _ = task.task.await;
         }

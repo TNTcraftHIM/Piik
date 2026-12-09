@@ -1,6 +1,121 @@
 use super::*;
 
 #[tokio::test]
+async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result<()> {
+    use crate::peer::tests::support::endpoint;
+
+    let runtime = Runtime::ipv4_loopback();
+    let (publisher, _publisher_events) = endpoint(&runtime, Uuid::new_v4()).await?;
+    let (carrier, _carrier_events) = endpoint(&runtime, Uuid::new_v4()).await?;
+    let result = async {
+        let floor = Uuid::new_v4();
+        let audio = Uuid::new_v4();
+        let output = Uuid::new_v4();
+        let flow = Uuid::new_v4();
+        let _floor = publisher.add_output(
+            floor, RtpCodec::h264([0x42, 0xe0, 0x1f]), MediaKind::Video, "floor".into(), vec![],
+        ).await?;
+        let _audio = publisher.add_output(
+            audio, crate::peer::codec(), MediaKind::Audio, "voice".into(), vec![],
+        ).await?;
+        let _supply = publisher.add_carrier_output(
+            output,
+            RtpCodec {
+                mime_type: "video/AV1".into(),
+                clock_rate: 90_000,
+                ..Default::default()
+            },
+            "supply".into(),
+        ).await?;
+        let bindings = HashMap::from([
+            ("floor".into(), (flow, None)),
+            ("voice".into(), (Uuid::new_v4(), None)),
+            ("supply".into(), (flow, Some(CarrierFamily::Av1))),
+        ]);
+        let offer = publisher.offer().await?.context("missing supply offer")?;
+        let answer = carrier.accept_flows(
+            offer.kind, offer.sdp.unwrap(), bindings.clone(),
+        ).await?.context("missing supply answer")?;
+        publisher.accept(answer.kind, answer.sdp.unwrap()).await?;
+        let supplies = carrier.carrier_supplies().await?;
+        let [supply] = supplies.as_slice() else { anyhow::bail!("expected one declared supply") };
+        ensure!(supply.stream_id == "supply" && supply.flow_id == flow && supply.family == CarrierFamily::Av1);
+        ensure!(matches!(publisher.confirm(output).await?, Some(None)));
+
+        for receiving in [true, false, true] {
+            ensure!(carrier.set_carrier_receiving(supply.clone(), receiving).await?);
+            let offer = carrier.offer().await?.context("missing direction offer")?;
+            let sdp = offer.sdp.unwrap();
+            let parsed = SdpOffer::from_sdp_string(&sdp)?;
+            let direction = if receiving { Direction::RecvOnly } else { Direction::Inactive };
+            ensure!(parsed.media_lines.iter().any(|line| line.mid() == supply.mid && line.direction() == direction));
+            let answer = publisher.accept(offer.kind, sdp).await?.context("missing direction answer")?;
+            let mut sdp = answer.sdp.unwrap();
+            if !receiving {
+                sdp = sdp.lines().filter(|line| !line.starts_with("a=msid:supply "))
+                    .collect::<Vec<_>>().join("\r\n") + "\r\n";
+            }
+            carrier.accept_flows(answer.kind, sdp, bindings.clone()).await?;
+            ensure!(carrier.carrier_supplies().await? == supplies);
+            let confirmed = publisher.confirm(output).await?;
+            if receiving {
+                ensure!(confirmed.flatten().is_some_and(|codecs|
+                    codecs.iter().any(|codec| codec.rtp_codec.mime_type.eq_ignore_ascii_case("video/AV1"))));
+            } else {
+                ensure!(matches!(confirmed, Some(None)));
+            }
+            ensure!(publisher.confirm(floor).await?.flatten().is_some());
+            ensure!(publisher.confirm(audio).await?.flatten().is_some());
+        }
+
+        // Replace the reader while pause/resume coalesce before another offer.
+        let mid = supply.mid;
+        let mut old_reader = carrier.call(move |e| {
+            let remote = &e.remote_media[&mid];
+            let (tx, rx) = mpsc::channel(2);
+            e.tracks.insert(mid, TrackState {
+                since: Instant::now(),
+                track: Track {
+                    transport: e.handle.clone(),
+                    flow_id: remote.flow_id,
+                    carrier_family: remote.family,
+                    mid,
+                    stream: remote.stream.clone(),
+                    id: remote.id.clone(),
+                    kind: MediaKind::Video,
+                    rids: vec![],
+                    first_ssrc: 1,
+                    first_codec: RtpCodecParameters { rtp_codec: RtpCodec::default(), payload_type: 96 },
+                    packets: Arc::new(tokio::sync::Mutex::new(mpsc::channel(1).1)),
+                    encodings: Default::default(),
+                    reports: Default::default(),
+                },
+                tx,
+            });
+            Ok(rx)
+        }).await?;
+        ensure!(carrier.set_carrier_receiving(supply.clone(), false).await?);
+        ensure!(carrier.set_carrier_receiving(supply.clone(), true).await?);
+        ensure!(matches!(old_reader.try_recv(), Ok(TrackEvent::End)));
+        ensure!(carrier.call(move |e| Ok(!e.tracks.contains_key(&mid))).await?);
+        ensure!(carrier.carrier_supplies().await? == supplies);
+
+        publisher.retire_output(output).await?;
+        let offer = publisher.offer().await?.context("missing supply retirement offer")?;
+        let mut remaining = bindings;
+        remaining.remove("supply");
+        carrier.accept_flows(offer.kind, offer.sdp.unwrap(), remaining).await?;
+        ensure!(carrier.carrier_supplies().await?.is_empty());
+        ensure!(!carrier.set_carrier_receiving(supply.clone(), true).await?);
+        Ok(())
+    }.await;
+    publisher.close().await?;
+    carrier.close().await?;
+    runtime.close().await;
+    result
+}
+
+#[tokio::test]
 async fn invalid_hevc_offer_keeps_baseline_video_and_opus() -> Result<()> {
     let runtime = Runtime::ipv4_loopback();
     let (left, _left_events) = crate::peer::tests::support::endpoint(&runtime, Uuid::new_v4()).await?;
@@ -373,6 +488,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
             latest: HashMap::new(),
             outputs: HashMap::new(),
             picture: None,
+            carriers: Default::default(),
             rejected_outputs: HashMap::new(),
             reports: Default::default(),
             bandwidth,
@@ -398,6 +514,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
                 } else {
                     flows[0].id
                 }),
+                carrier_family: None,
                 mid: "0".into(),
                 stream: stream.into(),
                 id: format!("{stream}-track"),
@@ -632,6 +749,7 @@ async fn install_retirement_pair(
             latest: HashMap::new(),
             outputs: HashMap::new(),
             picture: None,
+            carriers: Default::default(),
             rejected_outputs: HashMap::new(),
             reports: crate::media::OutputStreams::default(),
             bandwidth,
@@ -2770,6 +2888,7 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
         let mid = Mid::from("v");
         let (feedback, _) = mpsc::channel(1);
         engine.outputs.insert(output_id, Outgoing {
+            carrier_supply: false,
             picture: None,
             since: now,
             codec: RtpCodec::h264([0x42, 0xe0, 0x1f]),

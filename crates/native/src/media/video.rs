@@ -403,7 +403,11 @@ impl Video {
         }
     }
     pub fn subscribe(&self) -> Arc<Input> {
-        let input = Input::new(self.time(), self.0.changed.clone());
+        self.subscribe_with_supply(false)
+    }
+
+    pub(super) fn subscribe_with_supply(&self, carrier_supply: bool) -> Arc<Input> {
+        let input = Input::with_supply(self.time(), self.0.changed.clone(), carrier_supply);
         input.state.lock().unwrap().pending = Some(Pending {
             video: self.clone(),
             required: true,
@@ -421,7 +425,15 @@ impl Video {
 impl Input {
     /// An already-declared RID can await its first feed without borrowing another RID.
     pub fn new(time: SourceTime, changed: Arc<Notify>) -> Arc<Self> {
+        Self::with_supply(time, changed, false)
+    }
+
+    fn with_supply(time: SourceTime, changed: Arc<Notify>, carrier_supply: bool) -> Arc<Self> {
+        #[cfg(not(feature = "capture"))]
+        let _ = carrier_supply;
         Arc::new(Self {
+            #[cfg(feature = "capture")]
+            carrier_supply,
             state: Mutex::new(State {
                 trial: None,
                 #[cfg(feature = "capture")]
@@ -554,6 +566,8 @@ struct Pending {
     )>,
 }
 pub(crate) struct Input {
+    #[cfg(feature = "capture")]
+    carrier_supply: bool,
     state: Mutex<State>,
     available: Notify,
     time: SourceTime,
@@ -639,6 +653,11 @@ impl Input {
                 feed.codec().is_some_and(|actual| actual.mime_type.eq_ignore_ascii_case(&codec.mime_type)),
             None => false,
         }
+    }
+
+    #[cfg(feature = "capture")]
+    pub(super) fn is_carrier_supply(&self) -> bool {
+        self.carrier_supply
     }
 
     pub(super) fn is_optional_trial(&self) -> bool {

@@ -154,11 +154,17 @@ congestion control stays with the RTC SDK. Original-byte website playback does
 not imply Native RTP, decoding or encoding support for that codec. P010-to-NV12
 conversion alone is not HDR tone mapping.
 
-The current advanced-codec trial ends at a presenting Browser receiver. A viewer
-whose App carries its input, or another Native forwarder, still receives the
-compatible format from either kind of publisher. Extending that path requires
-received representations and their downstream demand to share the existing
-Source lifetime; a carrier must not manufacture a terminal presentation receipt.
+An App can request a declared upstream representation for its participant's
+own page. The first-release scope requires that page to be the source's only
+active or requested reader behind the App; forwarding advanced pictures to
+other participants remains later work. Native received representations share
+the existing Source lifetime. Their family is explicit in the Track binding,
+and reversible SDP direction carries demand. Only an independent access unit
+establishes the received format. Presentation proof stays on the App-to-page
+leg, with the compatible picture and independent audio retained during a trial.
+Native protocol and lifecycle checks cover this path; actual publisher-to-App-
+to-page playback and the Browser publisher implementation still need acceptance.
+
 A Chrome 156 control paused an AV1 media section through ordinary SDP direction
 changes while H264 and Opus continued. Resuming the same section produced an
 independent frame and fresh presentation on the same MID, SSRC and track. This

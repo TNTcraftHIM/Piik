@@ -226,7 +226,10 @@ impl Driver {
                             let producer = false;
                             let encodable = producer && source.encoder_target(accepts).is_some();
                             let mut requires_conversion = false;
-                            let (rate, floor) = if source.video().is_some() {
+                            let (rate, floor) = if let Some(picture) = output.and_then(|output| output.carrier_picture.as_ref()) {
+                                let rate = picture.bitrate(now);
+                                (rate, rate)
+                            } else if source.video().is_some() {
                                 let (supply, needs_encoding) = source.encoding_supply(accepts, encodable);
                                 requires_conversion = producer && needs_encoding;
                                 let (highest, aggregate) = supply.rates(now);
@@ -298,25 +301,31 @@ impl Driver {
                         }
                     })
                     .collect::<Vec<_>>();
+                // Preflight uses the incumbent Output ID. A pending trial or an active
+                // publisher declaration uses its own Output ID in the same allocator.
+                let carrier_slot = self.carrier_slot(pair);
+                let slot = carrier_slot;
                 #[cfg(feature = "capture")]
-                {
-                    // Price the unstarted picture using the existing optional-media allocator.
-                    // Use the incumbent Output ID for preflight only. No worker is acquired here.
-                    let picture = if let Some(trial) = &pair.picture {
-                        Some((trial.flow, trial.output.id, trial.accepted))
-                    } else {
-                        super::picture::picture_slot(pair,&self.local_producers,&self.publications)
-                            .map(|(flow,slot)|(flow,slot,false))
-                    };
-                    if let Some((flow,slot,started))=picture {
-                        if let Some(base)=requests.iter().find(|r|r.id==flow) {
-                            let ceiling=base.video.as_ref().and_then(|v|v.ceiling_bps);
-                            requests.push(Request { id:slot, selected:false, present:true,
-                                started, opaque_bps:0, measured:base.measured,
-                                video:Some(VideoRequest {full_bps:None,floor_bps:None,requires_conversion:true,
-                                    supplied:false,ceiling_bps:ceiling,stable:true}) });
-                        }
+                let slot = slot.or_else(|| super::picture::picture_slot(pair,&self.local_producers,&self.publications));
+                let picture = pair.picture.as_ref().map(|trial| {
+                    (trial.flow, trial.output.id, trial.accepted, trial.output.carrier_picture.as_ref(),
+                        trial.output.carrier_picture.is_some())
+                }).or_else(|| slot.map(|(flow, output)| (flow, output, false, None, carrier_slot == Some((flow, output)))));
+                let optional = picture.into_iter().chain(pair.carriers.outputs.iter()
+                    .filter(|supply| !supply.output.codecs().is_empty())
+                    .map(|supply| (supply.flow, supply.output.id, true, None, true)));
+                for (flow, output, started, picture, carrier) in optional {
+                    let Some(base) = requests.iter().find(|request| request.id == flow) else { continue; };
+                    let ceiling = base.video.as_ref().and_then(|video| video.ceiling_bps);
+                    let rate = picture.and_then(|picture| picture.bitrate(now))
+                        .map(|rate| rate.min(u64::from(u32::MAX)) as u32);
+                    if carrier {
+                        add_desired(rate.or(ceiling).map(u64::from));
                     }
+                    requests.push(Request { id:output, selected:false, present:true,
+                        started, opaque_bps:0, measured:base.measured,
+                        video:Some(VideoRequest {full_bps:rate,floor_bps:rate,requires_conversion:rate.is_none(),
+                            supplied:rate.is_some(),ceiling_bps:ceiling,stable:true}) });
                 }
                 // Sustain selected original supply with estimate-capped SDK padding.
                 // Preferred original supply and source intent remain independent of
@@ -461,12 +470,37 @@ impl Driver {
     }
 
     pub(super) async fn reconcile_encodings(&mut self) {
+        #[cfg(feature = "capture")]
+        self.update_carrier_outputs().await;
         let plans = self.bandwidth_plans(Instant::now());
+        self.update_carrier_inputs(&plans).await;
+        self.update_carrier_pictures(&plans).await;
         #[cfg(feature = "capture")]
         self.update_pictures(&plans).await;
         let mut failed = Vec::new();
         for (id, pair) in &self.pairs {
+            let pictures = pair.picture.iter().filter(|trial| trial.accepted && trial.output.carrier_picture.is_some());
+            for trial in pictures {
+                let output = &trial.output;
+                if let Some(input) = output.video_input().and_then(|input| input.upgrade()) {
+                    let grant = plans[id].video.get(&output.id).map_or(EncodingDemand::Paused, |grant| grant.forwarding);
+                    if let Err(error) = input.select_available(output.carrier_picture.iter(), grant, Instant::now()) {
+                        log::warn!("Native received picture selection failed: {error}");
+                        failed.push((*id, (trial.flow, MediaKind::Video), output.source, output.id));
+                    }
+                }
+            }
             for (key, output) in &pair.outputs {
+                if let Some(picture) = &output.carrier_picture {
+                    if let Some(input) = output.video_input().and_then(|input| input.upgrade()) {
+                        let grant = plans[id].video.get(&key.0).map_or(EncodingDemand::Paused, |grant| grant.forwarding);
+                        if let Err(error) = input.select_available(std::iter::once(picture), grant, Instant::now()) {
+                            log::warn!("Native promoted picture selection failed: {error}");
+                            failed.push((*id, *key, output.source, output.id));
+                        }
+                    }
+                    continue;
+                }
                 #[cfg(feature = "capture")]
                 if self.has_video_producer(output.source) {
                     continue;
@@ -522,7 +556,10 @@ impl Driver {
         use crate::media::encodings::{self, VideoDemand};
         let mut demands: HashMap<Uuid, Vec<VideoDemand>> = HashMap::new();
         for (id, pair) in &self.pairs {
-            let carriers=pair.outputs.iter().map(|(key,output)|(key.0,output)).chain(pair.picture.iter().filter(|t|t.accepted).map(|t|(t.output.id,&t.output)));
+            let carriers = pair.outputs.iter().map(|(key, output)| (key.0, output))
+                .chain(pair.picture.iter().filter(|trial| trial.accepted).map(|trial| (trial.output.id, &trial.output)))
+                .filter(|(_, output)| output.carrier_picture.is_none())
+                .chain(pair.carriers.outputs.iter().map(|supply| (supply.output.id, &supply.output)));
             for (request, output) in carriers {
                 let Some(encoding) = plans[id].video.get(&request) else {
                     continue;

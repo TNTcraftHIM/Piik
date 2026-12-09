@@ -1,5 +1,6 @@
 //! Received RTP keeps its upstream clock. Local video access units feed stable
 //! output clocks, independently of the encoding selected for each output.
+pub(crate) mod carrier;
 pub(crate) mod clock;
 #[cfg(all(
     feature = "capture",
@@ -38,8 +39,19 @@ pub(crate) struct RtpCodec {
     pub sdp_fmtp_line: String,
 }
 impl RtpCodec {
+    pub(crate) fn carrier_family(&self) -> Option<piik_core::wire::CarrierFamily> {
+        use piik_core::wire::CarrierFamily;
+        if self.mime_type.eq_ignore_ascii_case("video/AV1") {
+            Some(CarrierFamily::Av1)
+        } else if self.mime_type.eq_ignore_ascii_case("video/H265") {
+            Some(CarrierFamily::H265)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn is_picture_family(&self) -> bool {
-        self.mime_type.eq_ignore_ascii_case("video/AV1") || self.mime_type.eq_ignore_ascii_case("video/H265")
+        self.carrier_family().is_some()
     }
 
     pub fn h264(profile: [u8; 3]) -> Self {
@@ -359,6 +371,10 @@ pub(crate) enum SourceFeed {
         report: SourceReport,
     },
     Video(video::Video),
+    Carrier {
+        floor: video::Video,
+        pictures: carrier::CarrierPictures,
+    },
 }
 #[derive(Clone)]
 pub(crate) struct Source {
@@ -416,14 +432,20 @@ impl Source {
     pub fn codec(&self) -> &RtpCodec {
         match &self.feed {
             SourceFeed::Rtp { codec, .. } => codec,
-            SourceFeed::Video(video) => video
+            SourceFeed::Video(video) | SourceFeed::Carrier { floor: video, .. } => video
                 .codec()
                 .expect("source admitted without a video format"),
         }
     }
     pub fn video(&self) -> Option<&video::Video> {
         match &self.feed {
-            SourceFeed::Video(video) => Some(video),
+            SourceFeed::Video(video) | SourceFeed::Carrier { floor: video, .. } => Some(video),
+            _ => None,
+        }
+    }
+    pub fn carrier_pictures(&self) -> Option<&carrier::CarrierPictures> {
+        match &self.feed {
+            SourceFeed::Carrier { pictures, .. } => Some(pictures),
             _ => None,
         }
     }
@@ -442,7 +464,7 @@ impl Source {
                 SourceFeed::Rtp { keyframes, .. } => {
                     keyframes.send_modify(|n| *n = n.wrapping_add(1));
                 }
-                SourceFeed::Video(video) => video.request_keyframe(),
+                SourceFeed::Video(video) | SourceFeed::Carrier { floor: video, .. } => video.request_keyframe(),
             }
         }
     }

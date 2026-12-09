@@ -5,7 +5,7 @@ use crate::diagnostics::{rtc_pair, RtcPairEvent, TransportFailure};
 use crate::media::{MediaKind, RtpCodec, RtpCodecParameters, SourceClockReport};
 use crate::peer::{IceServer, PeerState};
 use anyhow::{anyhow, ensure, Context, Result};
-use piik_core::{forwarding::PathRate, wire::Description};
+use piik_core::{forwarding::PathRate, wire::{CarrierFamily, Description}};
 use rtc_rtp as rtp;
 use std::{
     collections::{HashMap, HashSet},
@@ -304,6 +304,7 @@ fn validate_local_offer(offer: &SdpOffer) -> Result<()> {
     Ok(())
 }
 struct Outgoing {
+    carrier_supply: bool,
     picture: Option<std::sync::Weak<crate::media::video::Input>>,
     since: Instant,
     codec: RtpCodec,
@@ -391,6 +392,7 @@ pub(crate) enum ChannelEvent {
 pub(crate) struct Track {
     transport: Transport,
     pub flow_id: Option<Uuid>,
+    pub carrier_family: Option<CarrierFamily>,
     pub mid: Mid,
     pub stream: String,
     pub id: String,
@@ -407,6 +409,35 @@ pub(crate) enum TrackEvent {
     Report(Vec<(SourceClockReport, Instant)>),
     End,
 }
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct CarrierSupply {
+    pub mid: Mid,
+    pub flow_id: Uuid,
+    pub stream_id: String,
+    pub family: CarrierFamily,
+}
+
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
+struct RemoteMedia {
+    stream: String,
+    id: String,
+    flow_id: Option<Uuid>,
+    family: Option<CarrierFamily>,
+    receive_requested: bool,
+}
+
+impl RemoteMedia {
+    fn supply(&self, mid: Mid) -> Option<CarrierSupply> {
+        Some(CarrierSupply {
+            mid,
+            flow_id: self.flow_id?,
+            stream_id: self.stream.clone(),
+            family: self.family?,
+        })
+    }
+}
+
 struct TrackState {
     since: Instant,
     track: Track,
@@ -497,7 +528,7 @@ pub(crate) struct Engine {
     outputs: HashMap<Uuid, Outgoing>,
     pending: Option<SdpPendingOffer>,
     remote: bool,
-    remote_media: HashMap<Mid, (String, String, Option<Uuid>)>,
+    remote_media: HashMap<Mid, RemoteMedia>,
     linear_enabled: bool,
     bandwidth: watch::Sender<Estimate>,
     demand: watch::Receiver<BandwidthDemand>,
@@ -1421,11 +1452,23 @@ impl Transport {
                 })
                 .collect();
             let mut changes = e.rtc.sdp_api();
+            for (mid, remote) in &e.remote_media {
+                if remote.family.is_some() {
+                    let direction = if remote.receive_requested { Direction::RecvOnly } else { Direction::Inactive };
+                    changes.set_direction(*mid, direction);
+                }
+            }
             for channel in e.channels.values_mut().filter(|c| c.id.is_none()) {
                 channel.id = Some(changes.add_channel_with_config(channel.config.clone()));
             }
             for output in e.outputs.values_mut() {
                 if let Some(mid) = output.mid {
+                    if output.carrier_supply {
+                        if output.retired {
+                            changes.stop_media(mid);
+                        }
+                        continue;
+                    }
                     let direction = match (output.retired, receiving.contains(&mid)) {
                         (true, true) => Direction::RecvOnly,
                         (true, false) => Direction::Inactive,
@@ -1442,7 +1485,7 @@ impl Transport {
                     }
                     output.mid = Some(changes.add_media(
                         output.kind,
-                        Direction::SendOnly,
+                        if output.carrier_supply { Direction::Inactive } else { Direction::SendOnly },
                         Some(output.stream.clone()),
                         None,
                         (!simulcast.send.is_empty()).then_some(simulcast),
@@ -1468,30 +1511,117 @@ impl Transport {
         &self,
         kind: String,
         sdp: String,
-        flows: HashMap<String, Uuid>,
+        bindings: HashMap<String, (Uuid, Option<CarrierFamily>)>,
     ) -> Result<Option<Description>> {
         self.call(move |e| {
             let parsed = SdpOffer::from_sdp_string(&sdp)?;
-            let remote_media = parsed
-                .media_lines
-                .iter()
-                .filter(|line| line.direction().is_sending())
-                .filter_map(|line| {
-                    if e.events.local() {
-                        return Some((
-                            line.mid(),
-                            ("local-input".into(), line.mid().to_string(), None),
-                        ));
+            let mut remote_media = HashMap::new();
+            let mut directions = HashMap::new();
+            let mut publisher_directions = Vec::new();
+            for line in &parsed.media_lines {
+                let mid = line.mid();
+                let direction = line.direction();
+                if !line.typ.is_media() {
+                    continue;
+                }
+                if e.events.local() {
+                    if direction.is_sending() {
+                        remote_media.insert(mid, RemoteMedia {
+                            stream: "local-input".into(),
+                            id: mid.to_string(),
+                            flow_id: None,
+                            family: None,
+                            receive_requested: false,
+                        });
                     }
-                    line.msid().map(|msid| {
-                        let flow = flows.get(&msid.stream_id).copied();
-                        (line.mid(), (msid.stream_id, msid.track_id, flow))
-                    })
-                })
-                .collect::<HashMap<_, _>>();
+                    continue;
+                }
+
+                if let Some(out) = e.outputs.values().find(|out| out.mid == Some(mid) && out.carrier_supply) {
+                    let sending = !out.retired && direction == Direction::RecvOnly;
+                    let local = if sending { Direction::SendOnly } else { Direction::Inactive };
+                    publisher_directions.push((mid, local));
+                    directions.insert(mid, local.invert());
+                    continue;
+                }
+
+                let previous = e.remote_media.get(&mid);
+                let msid = line.msid();
+                let binding = msid.as_ref()
+                    .and_then(|msid| bindings.get(&msid.stream_id).copied());
+                let has_local_output = e.outputs.values().any(|out| out.mid == Some(mid));
+                let mut declared = None;
+                if !has_local_output && line.typ.to_string() == "video" {
+                    if let (Some(msid), Some((flow_id, Some(family)))) = (&msid, binding) {
+                        let previous_supply = e.remote_media.values()
+                            .find(|remote| remote.family.is_some() && remote.stream == msid.stream_id);
+                        if previous_supply.is_none_or(|remote| remote.flow_id == Some(flow_id) && remote.family == Some(family)) {
+                            declared = Some(RemoteMedia {
+                                stream: msid.stream_id.clone(),
+                                id: msid.track_id.clone(),
+                                flow_id: Some(flow_id),
+                                family: Some(family),
+                                receive_requested: previous.is_some_and(|remote| remote.stream == msid.stream_id
+                                    && remote.flow_id == Some(flow_id) && remote.family == Some(family)
+                                    && remote.receive_requested),
+                            });
+                        }
+                    } else if !direction.is_sending() && binding.is_none() {
+                        // A recvonly or inactive SDP can omit the publisher's MSID.
+                        // Keep the known MID only while its signal declares the same supply.
+                        declared = previous.filter(|remote| remote.family.is_some()
+                            && bindings.get(&remote.stream).is_some_and(|(flow, family)|
+                                Some(*flow) == remote.flow_id && *family == remote.family))
+                            .cloned();
+                    }
+                }
+
+                if let Some(declared) = declared {
+                    let receiving = declared.receive_requested && direction.is_sending();
+                    directions.insert(mid, if receiving { Direction::SendOnly } else { Direction::Inactive });
+                    remote_media.insert(mid, declared);
+                } else {
+                    if previous.is_some_and(|remote| remote.family.is_some()) {
+                        directions.insert(mid, Direction::Inactive);
+                    }
+                    if direction.is_sending() && !binding.is_some_and(|(_, family)| family.is_some()) {
+                        if let Some(msid) = msid {
+                            remote_media.insert(mid, RemoteMedia {
+                                stream: msid.stream_id,
+                                id: msid.track_id,
+                                flow_id: binding.map(|(flow_id, _)| flow_id),
+                                family: None,
+                                receive_requested: false,
+                            });
+                        }
+                    }
+                }
+            }
             let answer = if kind == "offer" {
                 e.pending = None;
-                let answer = e.rtc.sdp_api().accept_offer(parsed)?;
+                // Narrow only the directional participation of explicit carrier sections.
+                let parsed = if parsed.media_lines.iter().any(|line| directions.get(&line.mid())
+                    .is_some_and(|direction| *direction != line.direction()))
+                {
+                    let mut narrowed = (*parsed).clone();
+                    for line in &mut narrowed.media_lines {
+                        if let Some(direction) = directions.get(&line.mid()) {
+                            if *direction != line.direction() {
+                                line.set_direction(*direction);
+                            }
+                        }
+                    }
+                    SdpOffer::from(narrowed)
+                } else {
+                    parsed
+                };
+                let mut changes = e.rtc.sdp_api();
+                // str0m normally ignores recvonly resuming a locally created inactive
+                // MID. Only a declared supply may grant that remote request.
+                for (mid, direction) in publisher_directions {
+                    changes.set_direction(mid, direction);
+                }
+                let answer = changes.accept_offer(parsed)?;
                 Some(Description {
                     kind: "answer".into(),
                     sdp: Some(answer.to_sdp_string()),
@@ -1514,26 +1644,26 @@ impl Transport {
                     }
                 }
             }
+            remote_media.retain(|mid, remote| remote.family.is_none()
+                || e.rtc.media(*mid).is_some_and(|media| !media.stopped()));
             let replaced = e
                 .tracks
                 .iter()
                 .filter(|(mid, t)| {
-                    remote_media.get(mid).is_none_or(|(stream, id, flow)| {
-                        *stream != t.track.stream || *id != t.track.id || *flow != t.track.flow_id
+                    remote_media.get(mid).is_none_or(|remote| {
+                        remote.stream != t.track.stream || remote.id != t.track.id
+                            || remote.flow_id != t.track.flow_id || remote.family != t.track.carrier_family
                     })
                 })
                 .map(|(mid, _)| *mid)
                 .collect::<Vec<_>>();
             for mid in replaced {
-                if let Some(track) = e.tracks.remove(&mid) {
-                    let _ = track.tx.try_send(TrackEvent::End);
-                }
-                e.sender_reports.retain(|_, (m, _, _)| *m != mid);
+                e.end_receive_track(mid);
             }
             e.clocks.retain(|stream, _| {
                 remote_media
                     .values()
-                    .any(|(current, _, _)| current == stream)
+                    .any(|remote| &remote.stream == stream)
             });
             e.remote_media = remote_media;
             e.prune_stats();
@@ -1547,7 +1677,7 @@ impl Transport {
             for out in e.outputs.values_mut().filter(|out| out.retired) {
                 // Direction changes mutate the SDK before the answer arrives.
                 // Reuse only after an exchange acknowledges our sender's withdrawal.
-                out.reusable = out.mid.is_some_and(|mid| {
+                out.reusable = !out.carrier_supply && out.mid.is_some_and(|mid| {
                     e.rtc
                         .media(mid)
                         .is_some_and(|media| !media.disabled() && !media.direction().is_sending())
@@ -1562,6 +1692,28 @@ impl Transport {
         })
         .await
     }
+    pub(super) async fn carrier_supplies(&self) -> Result<Vec<CarrierSupply>> {
+        self.call(|e| Ok(e.remote_media.iter().filter_map(|(mid, remote)| remote.supply(*mid)).collect())).await
+    }
+
+    pub(super) async fn set_carrier_receiving(&self, supply: CarrierSupply, receiving: bool) -> Result<bool> {
+        self.call(move |e| {
+            let Some(remote) = e.remote_media.get_mut(&supply.mid) else { return Ok(false) };
+            if remote.supply(supply.mid).as_ref() != Some(&supply) || remote.receive_requested == receiving {
+                return Ok(false);
+            }
+            remote.receive_requested = receiving;
+            if !receiving {
+                // The caller may replace its reader before a pause and resume
+                // coalesce into the same SDP exchange.
+                e.end_receive_track(supply.mid);
+                e.prune_stats();
+            }
+            e.emit(Event::Negotiate(e.handle.pair));
+            Ok(true)
+        }).await
+    }
+
     pub async fn rollback(&self) -> Result<()> {
         self.call(|e| {
             e.pending = None;
@@ -1679,6 +1831,28 @@ impl Transport {
         stream: String,
         rids: Vec<String>,
     ) -> Result<(mpsc::Receiver<String>, Arc<Notify>, String)> {
+        self.add_output_with_mode(id, codec, kind, stream, rids, false).await
+    }
+
+    pub(crate) async fn add_carrier_output(
+        &self,
+        id: Uuid,
+        codec: RtpCodec,
+        stream: String,
+    ) -> Result<(mpsc::Receiver<String>, Arc<Notify>, String)> {
+        ensure!(codec.is_picture_family(), "invalid carrier supply codec");
+        self.add_output_with_mode(id, codec, MediaKind::Video, stream, vec![String::new()], true).await
+    }
+
+    async fn add_output_with_mode(
+        &self,
+        id: Uuid,
+        codec: RtpCodec,
+        kind: MediaKind,
+        stream: String,
+        rids: Vec<String>,
+        carrier_supply: bool,
+    ) -> Result<(mpsc::Receiver<String>, Arc<Notify>, String)> {
         self.call(move |e| {
             let (tx, rx) = mpsc::channel(8);
             let writable = Arc::new(Notify::new());
@@ -1689,7 +1863,7 @@ impl Transport {
             // A new flow takes an idle group; its other kind joins the returned
             // stream. MID/MSID/RIDs stay with the negotiated carrier.
             let idle = e.outputs.iter().find_map(|(id, out)| {
-                (out.reusable
+                (!carrier_supply && out.reusable
                     && out.kind == kind
                     && out.rids == rids
                     && (out.stream == stream
@@ -1709,6 +1883,7 @@ impl Transport {
             e.outputs.insert(
                 id,
                 Outgoing {
+                    carrier_supply,
                     picture: None,
                     since: Instant::now(),
                     codec,
@@ -1879,6 +2054,9 @@ impl Transport {
             ensure!(!out.retired, "output retired");
             let mid = out.mid.context("output not negotiated")?;
             let media = e.rtc.media(mid).context("missing media")?;
+            if out.carrier_supply && !media.direction().is_sending() {
+                return Ok((false, None));
+            }
             let trial_input = out.picture.as_ref().and_then(|i| i.upgrade());
             let scope = trial_input.as_deref().zip(feed.as_ref());
             let trial = match scope {
@@ -2698,10 +2876,13 @@ impl Engine {
                 if info.sender_packet_count == 0 && !self.sender_reports.contains_key(&ssrc) {
                     return;
                 }
-                let Some((stream, _, _)) = self.remote_media.get(&feedback.mid) else {
+                let Some(remote) = self.remote_media.get(&feedback.mid) else {
                     return;
                 };
-                let stream = stream.clone();
+                if remote.family.is_some() && !remote.receive_requested {
+                    return;
+                }
+                let stream = remote.stream.clone();
                 let shared = self.clocks.entry(stream.clone()).or_default().clone();
                 let mut anchor = shared.lock().unwrap();
                 let (remote, local) = *anchor.get_or_insert((info.ntp_time, feedback.received_at));
@@ -2740,9 +2921,12 @@ impl Engine {
                 let Some(media) = self.rtc.media(mid) else {
                     return;
                 };
-                let Some((stream, track_id, flow_id)) = self.remote_media.get(&mid).cloned() else {
+                let Some(remote) = self.remote_media.get(&mid) else {
                     return;
                 };
+                if remote.family.is_some() && (!remote.receive_requested || !media.direction().is_receiving()) {
+                    return;
+                }
                 let kind = media.kind();
                 let rids = match media.rids_rx() {
                     Rids::Specific(rids) => rids.iter().map(ToString::to_string).collect(),
@@ -2765,13 +2949,14 @@ impl Engine {
                         return;
                     }
                     let (tx, rx) = mpsc::channel(4096);
-                    self.clocks.entry(stream.clone()).or_default();
+                    self.clocks.entry(remote.stream.clone()).or_default();
                     let track = Track {
                         transport: self.handle.clone(),
-                        flow_id,
+                        flow_id: remote.flow_id,
+                        carrier_family: remote.family,
                         mid,
-                        stream,
-                        id: track_id,
+                        stream: remote.stream.clone(),
+                        id: remote.id.clone(),
                         kind,
                         rids,
                         first_ssrc: ssrc,
@@ -2835,17 +3020,20 @@ impl Engine {
             }
             RtcEvent::MediaChanged(change) => {
                 if !change.direction.is_receiving() {
-                    if let Some(track) = self.tracks.remove(&change.mid) {
-                        let _ = track.tx.try_send(TrackEvent::End);
-                    }
-                    self.sender_reports
-                        .retain(|_, (mid, _, _)| *mid != change.mid);
+                    self.end_receive_track(change.mid);
                 }
                 self.prune_stats();
             }
             _ => {}
         }
     }
+    fn end_receive_track(&mut self, mid: Mid) {
+        if let Some(track) = self.tracks.remove(&mid) {
+            let _ = track.tx.try_send(TrackEvent::End);
+        }
+        self.sender_reports.retain(|_, (report_mid, _, _)| *report_mid != mid);
+    }
+
     fn active_ingress(&self, stats: &MediaIngressStats) -> bool {
         self.tracks.get(&stats.mid).is_some_and(|owner| {
             stats.timestamp >= owner.since

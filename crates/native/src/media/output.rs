@@ -7,6 +7,7 @@ use crate::media::{RtpCodec, RtpCodecParameters};
 use crate::peer::transport::Transport;
 use anyhow::{Context, Result};
 use futures_util::{stream::FuturesUnordered, StreamExt};
+use piik_core::wire::CarrierFamily;
 use rtc_rtp as rtp;
 use std::sync::Arc;
 use std::sync::Weak;
@@ -185,6 +186,9 @@ pub(crate) struct Output {
     external_packetizer: Option<tokio::sync::oneshot::Receiver<Packetizer>>,
 
     source_codec: RtpCodec,
+    carrier_supply: Option<RtpCodec>,
+    pub(crate) carrier_picture: Option<video::Video>,
+    rejected_carrier: Option<(video::Video, Vec<CarrierFamily>)>,
     encoder_formats: Vec<crate::capture::VideoCodec>,
     negotiated: watch::Sender<Option<Vec<RtpCodecParameters>>>,
     paused: watch::Sender<bool>,
@@ -205,13 +209,27 @@ impl Output {
         preserve_layers: bool,
         paused: bool,
     ) -> Result<Self> {
-        Self::attach(pc, source, stream, pair, key, events, reports, preserve_layers, paused, None).await
+        Self::attach(pc, source, stream, pair, key, events, reports, preserve_layers, paused, None, None).await
+    }
+
+    #[cfg(feature = "capture")]
+    pub(crate) async fn new_carrier_supply(
+        pc: &Transport,
+        source: &Source,
+        codec: RtpCodec,
+        pair: Uuid,
+        key: TrackKey,
+        events: mpsc::Sender<crate::peer::Event>,
+        reports: OutputStreams,
+    ) -> Result<Self> {
+        Self::attach(pc, source, Uuid::new_v4().to_string(), pair, key, events, reports,
+            false, true, None, Some(codec)).await
     }
 
     async fn attach(
         pc: &Transport, source: &Source, stream: String, pair: Uuid, key: TrackKey,
         events: mpsc::Sender<crate::peer::Event>, reports: OutputStreams,
-        preserve_layers: bool, paused: bool, retained: Option<RetainedVideo>,
+        preserve_layers: bool, paused: bool, retained: Option<RetainedVideo>, carrier_supply: Option<RtpCodec>,
     ) -> Result<Self> {
         let adaptive = source.video().is_some()
             && match &source.origin {
@@ -239,6 +257,8 @@ impl Output {
             .unwrap_or_else(|| vec![String::new()]);
         let (mut feedback_rx, writable, stream) = if retained.is_some() {
             pc.replace_output_feedback(id, source.codec().clone()).await?
+        } else if let Some(codec) = &carrier_supply {
+            pc.add_carrier_output(id, codec.clone(), stream).await?
         } else {
             pc.add_output(id, source.codec().clone(), source.kind, stream, rids.clone()).await?
         };
@@ -260,7 +280,7 @@ impl Output {
                         report.clone(),
                     )
                 }
-                SourceFeed::Video(video) => {
+                SourceFeed::Video(video) | SourceFeed::Carrier { floor: video, .. } => {
                     let (report, packets) = if let Some(saved) = saved_packets.take() {
                         saved
                     } else {
@@ -283,7 +303,7 @@ impl Output {
                                 || video::Input::new(video.time(), video.changed()),
                                 video::Video::subscribe,
                             ),
-                        None => video.subscribe(),
+                        None => video.subscribe_with_supply(carrier_supply.is_some()),
                     };
                     // Adaptive sources wait for confirmed transport demand. A relay
                     // without a decoder can directly consume its original AU feed.
@@ -299,10 +319,7 @@ impl Output {
                 ssrc,
                 OutputStream {
                     report,
-                    clock: match &source.feed {
-                        SourceFeed::Video(video) => Some(video.time()),
-                        SourceFeed::Rtp { .. } => None,
-                    },
+                    clock: source.video().map(video::Video::time),
                 },
             );
             encodings.push(Encoding {
@@ -338,6 +355,7 @@ impl Output {
             writable,
             paused: pause,
         });
+        let reversible = carrier_supply.is_some();
         let mut writes = readers
             .into_iter()
             .map(|reader| write(reader, writer.clone()))
@@ -348,7 +366,7 @@ impl Output {
                     tokio::select! {
                         changed = format.changed() => {
                             if changed.is_err() { break; }
-                            anyhow::ensure!(format.borrow().is_some(), "encoded codec no longer negotiated");
+                            anyhow::ensure!(reversible || format.borrow().is_some(), "encoded codec no longer negotiated");
                         }
                         next = writes.next(), if format.borrow().is_some() => {
                             let Some((reader,result))=next else {break};
@@ -382,6 +400,9 @@ impl Output {
             stream,
             external_packetizer,
             source_codec: source.codec().clone(),
+            carrier_supply,
+            carrier_picture: None,
+            rejected_carrier: None,
             encoder_formats: source.encoder_candidates().to_vec(),
             negotiated,
             paused,
@@ -413,7 +434,7 @@ impl Output {
             let report = self.reports.0.lock().unwrap().get(&ssrc).context("missing retained SSRC")?.report.clone();
             let retained = RetainedVideo { output: self.id, packets, report, formats: self.codecs(), active };
             Self::attach(pc, source, self.stream.clone(), pair, key, events,
-                self.reports.clone(), false, paused, Some(retained)).await
+                self.reports.clone(), false, paused, Some(retained), None).await
         }.await;
         if next.is_err() { self.retire(pc).await; }
         next
@@ -550,8 +571,27 @@ impl Output {
     }
 
     fn permits_picture_family(&self, codec: &RtpCodec) -> bool {
+        if let Some(picture) = &self.carrier_picture {
+            return picture.codec().is_some_and(|actual| super::picture_compatible(actual, codec));
+        }
         self.encoder_formats.iter().any(|family| family.is_picture_candidate()
             && family.matching_format().mime_type.eq_ignore_ascii_case(&codec.mime_type))
+    }
+
+    pub(crate) fn reject_carrier(&mut self, floor: &video::Video, family: CarrierFamily) {
+        let rejection = self.rejected_carrier.get_or_insert_with(|| (floor.clone(), Vec::new()));
+        if !rejection.0.same(floor) {
+            *rejection = (floor.clone(), Vec::new());
+        }
+        if !rejection.1.contains(&family) {
+            rejection.1.push(family);
+        }
+    }
+
+    pub(crate) fn rejected_carrier(&self, floor: &video::Video, family: CarrierFamily) -> bool {
+        self.rejected_carrier.as_ref().is_some_and(|(generation, families)| {
+            generation.same(floor) && families.contains(&family)
+        })
     }
 
     pub fn has_trial_codec(&self) -> bool {
@@ -622,6 +662,15 @@ impl Output {
     ) -> bool {
         #[cfg(feature = "capture")]
         if let Some(input) = self.video_input().and_then(|i| i.upgrade()) { input.cancel_cpu_return(); }
+        if let Some(candidate) = &self.carrier_supply {
+            let codecs: Vec<_> = codecs.unwrap_or_default().into_iter()
+                .filter(|format| super::compatible(candidate, &format.rtp_codec))
+                .collect();
+            let available = !codecs.is_empty();
+            self.set_paused(!available);
+            self.negotiated.send_replace(available.then_some(codecs));
+            return available;
+        }
         let original = capture.map(Source::codec).unwrap_or(&self.source_codec);
         let candidates = capture
             .map(Source::encoder_candidates)
@@ -644,6 +693,8 @@ impl Output {
                 .into_iter()
                 .filter(|format| {
                     super::compatible(original, &format.rtp_codec)
+                        || self.carrier_picture.as_ref().and_then(video::Video::codec)
+                            .is_some_and(|actual| super::picture_compatible(actual, &format.rtp_codec))
                         || candidates
                             .iter()
                             .any(|c| super::compatible(&c.matching_format(), &format.rtp_codec))

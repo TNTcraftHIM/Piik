@@ -87,11 +87,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   automatic execution policy. Settle H264 receive-level admission against the
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
-  Complete advanced-codec delivery from Browser and App publishers through a
-  participant's App to their own page for the first release. The current Browser
-  trial skips layered receivers; Native ingress does not accept a terminal
-  picture trial. Declare carrier supply by family, keep presentation proof at
-  the actual viewer and representation demand at the carrier. Advanced pictures
+  Complete Browser publisher implementation and end-to-end acceptance of
+  advanced-codec delivery from Browser and App publishers through a
+  participant's App to their own page. Native supply and receive lifetimes are
+  implemented; verify actual presentation and compatible recovery with
+  independent audio before including the path in a candidate. Advanced pictures
   through an App forwarding to other readers remain after-release work.
   With that path, accept an external AV1 sequence's expansion within negotiation
   by replacing the feed on an independent frame, retaining the old feed's
