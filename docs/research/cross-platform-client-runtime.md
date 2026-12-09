@@ -125,6 +125,12 @@ Before an address is published, the App retries a failed provider attempt with
 exponential backoff, until success or cancellation. Invitations and address
 management report that the App is retrying. A missing or inaccessible helper
 requires local repair.
+This remains the fallback for HTTP 429: one owned attempt waits 2, 4, 8, 16,
+then 32 seconds between failures. That is Piik's retry policy, not a provider
+cooldown. The [packaged helper](https://github.com/cloudflare/cloudflared/blob/2026.12.0/cmd/cloudflared/tunnel/quick_tunnel.go#L132-L153)
+does not surface response headers. [HTTP 429](https://www.rfc-editor.org/rfc/rfc6585#section-4)
+allows an optional `Retry-After`; without an observed provider interval or
+duplicate allocation, there is no basis for another timer or a helper fork.
 
 cloudflared owns reconnection: its
 [supervisor](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/supervisor.go)

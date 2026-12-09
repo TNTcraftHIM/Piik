@@ -231,11 +231,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   after explicit certificate confirmation, including the Native connection.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network.
-- [ ] **Quick Tunnel address throttling.** Review automatic retry after an
-  address-allocation HTTP 429. The helper reports the status without response
-  headers, and the App uses the edge-reconnect schedule for new allocations.
-  Establish an allocation-specific retry signal or policy; no duplicate
-  allocation was found in startup, page remount or replacement while acquiring.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Keep Native queue summaries separate from renderer
@@ -454,10 +449,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   speech is sent after key-up or focus loss.
 - [ ] **Desktop background presentation.** Verify packaged Windows tray use during
   active sharing and voice, including background playback.
-- [ ] **Diagnostic downloads from linked pages.** Reuse the platform download
-  flow used by the local launcher when a linked room page exports an App report.
-  Preserve scoped App collection, partial-report feedback, cancellation and
-  download outcomes; the remote page must not gain read access to the archive.
+- [ ] **Diagnostic downloads from linked pages.** Complete Windows WebView and
+  Android acceptance of the local launcher's shared download flow. Verify the
+  scoped App ZIP and page report, cancellation, partial-report feedback and
+  actual download outcomes; the remote page must not gain read access to the archive.
 - [ ] **Packaged App public invitation acceptance.** Use the packaged App and
   a real Quick Tunnel from an independent Viewer network. Verify that the new
   invitation admits a Viewer after explicit replacement and that the local room
