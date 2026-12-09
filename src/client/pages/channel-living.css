@@ -85,7 +85,6 @@
 .c3-room-toolbar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; flex: none; max-width: 100%; }
 .c3-room-tools .lr-cap:where(:not([popover] .lr-cap)) { display: none; }
 .c3-room-tools { gap: 4px; }
-.c3-room-heading .c3-share-actions > .c3-share-control:nth-child(2) .lr-cap { display: none; }
 .c3-voice-joined { display: inline-flex; align-items: center; gap: 7px; padding: 8px 4px; color: var(--live-ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); white-space: nowrap; }
 /* Stable content slots also move into the room tool without recreating players. */
 .c3-main-body { grid-column: 2 / 3; grid-row: 3; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: channel-room / size; }
@@ -164,26 +163,8 @@
     min-height: var(--control-compact-size);
   }
 }
-@media (min-width: 701px) and (max-height: 700px) {
-  .c3-shell { grid-template-rows: auto minmax(var(--c3-heading-height), auto) minmax(auto, 1fr) auto auto; }
-  .c3-sidebar { grid-row: 2 / 5; }
-}
-@media (max-height: 700px) {
-  .c3-personal .c3-voice-entry { flex: 0 1 min(240px, 25%); }
-}
 @media (max-width: 1100px) {
   .c3-app { --c3-content-width: calc(100% - 24px); }
-}
-@media (max-width: 700px) {
-  .c3-app { --c3-content-width: calc(100% - 16px); --c3-heading-height: 60px; padding-top: 8px; }
-  .c3-site-bar { padding-inline: 12px; column-gap: 4px; }
-  .c3-shell > .c3-room-presence { grid-row: 4; }
-  .c3-shell > .c3-personal { grid-row: 5; }
-  .c3-room-presence { padding: 4px 12px 8px; }
-  .c3-personal .c3-identity:not(:focus-within, :has(.c3-name-popover:popover-open)) { display: none; }
-  .c3-shell[data-pane="rooms"] .c3-personal .c3-identity { display: flex; }
-  .c3-room-heading .c3-share-control:nth-child(1) .lr-cap { display: inline; }
-  .c3-main-body > .lr-notice { margin: 8px 12px; }
 }
 /* The television's screen is dark in both themes, so a control on it takes the dark surface's colours. */
 .c3-quick-start { --paper: var(--piik-dark-paper); --ink: var(--piik-dark-ink); --control-edge: var(--piik-dark-control-edge); --control-hover: var(--piik-dark-hover); display: grid; place-items: center; padding: 24px; }
@@ -367,10 +348,6 @@
 }
 
 [data-layout="living"] .c3-identity { min-width: 0; gap: 8px; padding: 4px 0 0 4px; }
-/* The retired layouts hid my name in a narrow window and capped joining voice in a short one. Neither is this
-   layout's rule: a phone's bar decides for itself below. */
-[data-layout="living"]:not([data-sidebars="phone"]) .c3-personal .c3-identity { display: flex; }
-[data-layout="living"] .c3-personal .c3-voice-entry { flex: none; }
 [data-layout="living"] .c3-room-tool-entry > small,
 [data-layout="living"] :is(.c3-chat-panel, .c3-workspace) .c3-chat-heading { display: none; }
 .c3-living-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
@@ -448,6 +425,7 @@
 /* The width that chooses a sidebar stays independent of the sidebar it selects. */
 @media (max-width: 640px) {
   .c3-living-app-frame { --c3-content-width: 100%; padding: 0; }
+  .c3-living-app-frame > .c3-shell { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"] {
   --room-inset: 12px;
@@ -488,6 +466,7 @@
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] :is(.c3-room-name, .c3-room-toolbar) { display: none; }
 /* The row's own buttons give up their words on a phone. What opens from the row is not the row. */
 [data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect) .lr-cap { display: none; }
+[data-layout="living"][data-sidebars="phone"] .c3-main-body > .lr-notice { margin: 8px 12px; }
 [data-layout="living"][data-sidebars="phone"] > :is(.c3-chat-panel, .c3-people-panel) { border-inline-start: 0; }
 [data-layout="living"][data-sidebars="phone"] > .c3-people-panel { grid-area: 2 / 1 / -2 / -1; }
 [data-layout="living"][data-sidebars="phone"] > .c3-chat-panel { border-block-start: 1px solid var(--line); }
