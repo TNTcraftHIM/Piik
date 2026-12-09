@@ -47,6 +47,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   execution changes for the first public release. Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.
+  Accept Windows and Android hardware processing feedback through their actual
+  workers; complete the asynchronous Linux and VideoToolbox adapters.
   Account for estimator warm-up and worker replacement, and separate return
   benefit from the cold-start cost of a required H264 handoff.
   Verify macOS and Linux libaom return through the actual worker and a directly
@@ -85,12 +87,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   automatic execution policy. Settle H264 receive-level admission against the
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
-  Complete advanced-codec delivery to App-assisted viewers and through Native
-  carriers from both Browser and App publishers. The current Browser trial
-  skips layered receivers; Native ingress does not accept a terminal picture
-  trial. Keep presentation proof at the actual viewer and representation demand
-  at the carrier. The first-release scope is being reconciled with the owner
-  through Claude; preparatory interoperability work continues.
+  Complete advanced-codec delivery from Browser and App publishers through a
+  participant's App to their own page for the first release. The current Browser
+  trial skips layered receivers; Native ingress does not accept a terminal
+  picture trial. Declare carrier supply by family, keep presentation proof at
+  the actual viewer and representation demand at the carrier. Advanced pictures
+  through an App forwarding to other readers remain after-release work.
   With that path, accept an external AV1 sequence's expansion within negotiation
   by replacing the feed on an independent frame, retaining the old feed's
   declaration and the negotiated receive limit.
