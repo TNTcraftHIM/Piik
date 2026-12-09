@@ -220,6 +220,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   29 seconds; determine whether the request reaches the App and the remote probe.
   The report omits App data after full collection did not finish promptly;
   diagnostic download failure was not confirmed.
+  Returning Piik to the foreground did not restore it. Investigate the matching
+  [Android certificate-library issue](https://github.com/rustls/rustls-platform-verifier/issues/264):
+  synchronous public-CA revocation requests can block runtime workers and their
+  timers. Local HTTP, self-signed HTTPS and one ordinary public-CA HTTPS
+  control did not reproduce this; the affected phone's blocked operation
+  remains unlocated.
   Locate beta.120's reported minutes-long Open request before the temporary-address
   error. The source probe's five-second timeout does not cover the whole launcher
   operation; correlate the saved Open timing, Browser timing and the same

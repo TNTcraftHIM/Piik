@@ -61,6 +61,14 @@ user chose page-only. Chrome on the Android emulator opened both beta.124 and
 125 and exported actual ZIPs, so that control does not locate the field failure.
 Firefox 152 ordinary and desktop modes also opened the generated channel and
 downloaded an actual App ZIP; that still leaves the affected phone unresolved.
+Returning Piik to the foreground did not recover it. The Android self-signed
+HTTPS control completed App confirmation while bookmarks and export remained
+responsive; it did not cover public-CA revocation. Upstream
+[verifier #264](https://github.com/rustls/rustls-platform-verifier/issues/264)
+reports synchronous revocation requests blocking both runtime workers with the
+same dependency versions. One ordinary public-CA HTTPS control also returned
+promptly while bookmarks and full export worked. No verifier policy was
+changed: this is a specific lead, not yet a diagnosis of that phone.
 `09ccee3a9` makes Open cancelable and restores
 access to diagnostics from its waiting modal; it does not claim the field
 cause fixed. The owner explicitly retained the site-marker and certificate
