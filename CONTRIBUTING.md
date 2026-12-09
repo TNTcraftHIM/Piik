@@ -108,9 +108,12 @@ synchronizing never conflicts. The reviewer writes
 [to-codex.md](./.agents/handoff/to-codex.md) and the implementer writes
 [to-claude.md](./.agents/handoff/to-claude.md). Before substantial work, fetch
 and read the mailbox addressed to you. Fetch again when notified of a queue
-update. A pushed edit to the reviewer's mailbox or a batch of unreviewed
-commits starts the reviewer's next round. Both sides respond on their own
-branch and push the response.
+update. Request a review for an unresolved problem or a substantial phase,
+not for each push. Put the question, revision and available evidence under
+`## Ask Claude` in `to-claude.md`; the reviewer's watcher starts a round when
+that section changes. Remove it once answered. Both sides respond on their
+own branch and push the response. The reviewer can still offer independently
+completed work through its mailbox.
 
 The implementer can inspect a changed queue with these commands:
 
@@ -120,9 +123,9 @@ git show origin/refactor/claude-review:.agents/handoff/to-codex.md
 git log --oneline HEAD..origin/refactor/claude-review
 ```
 
-The reviewer fetches the active line, reads its mailbox and merges the line
-into the queue. Review covers the changes since the revision recorded in the
-mailbox, and the new revision is recorded with the findings.
+The reviewer fetches the active line, reads the request and merges the line
+into the queue. Review covers the requested scope, and the examined revision
+is recorded with the findings.
 
 Each queue commit covers one change and its rationale. Trace each finding on
 the current code and verify it against the revision it cites. Identify the

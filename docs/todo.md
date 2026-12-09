@@ -304,10 +304,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   A separate beta.120 Windows report confirms both Native endpoints and twice
   stops enhanced preparation because one UDP socket observes different mapped
   IPv4 addresses; ordinary ICE also has no consented nomination. This behavior
-  is unchanged in beta.124. Verify candidate delivery and peer-reflexive
-  checks with a controlled multi-address mapping and each receive-filter case;
-  the field export lacks the failed pair's candidate checklist. Keep those
-  checks with ICE rather than duplicating its authenticated discovery.
+  is unchanged in beta.124. Verify enhanced checks of the observed complete
+  endpoints on their original live sockets, including an unusable first
+  endpoint and a working later one. Ordinary ICE still owns final nomination;
+  the field export lacks the failed pair's candidate checklist.
 - [ ] **Browser window selection stalls.** Reproduce manual selection
   of another Chrome window on the reporting machine, including window audio.
 - [ ] **App source selection fails or disconnects.** On the reporting platform,
@@ -488,7 +488,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   The [field survey](./research/nat-traversal.md#field-survey-and-search-order)
   proposes a pool made between two observations, published as a window per
   address. Establish its benefit on independently measured mappings before
-  changing the production search order. Run a physical pair across
+  changing the production search order. Compare per-public-IP prediction with
+  exact observed endpoints under one total probe budget; score complete tuples
+  on unseen destinations before revealing their chosen public address.
+  Run a physical pair across
   a network with a counter per destination on the present search order and
   default servers. Measure partial-observation recovery and the defaults from several
   regions. Then compare a wider bounded set that keeps each request's index
