@@ -355,7 +355,7 @@ impl Inputs {
                     local: self.local,
                     binding: binding.clone(),
                 },
-                report_failure: true,
+                report_failure: Some(data::WriteFailure::Input),
             },
         })
     }

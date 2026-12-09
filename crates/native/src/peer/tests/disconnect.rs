@@ -222,7 +222,7 @@ async fn queued_input_is_discarded_at_the_serialized_disconnected_write_boundary
             .try_send(Message {
                 bytes: b"stale input".to_vec(),
                 scope: input_scope.clone(),
-                report_failure: true,
+                report_failure: Some(crate::data::WriteFailure::Input),
             })
             .map_err(|_| anyhow!("input queue full"))?;
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -256,7 +256,7 @@ async fn queued_input_is_discarded_at_the_serialized_disconnected_write_boundary
             .try_send(Message {
                 bytes: b"fresh input".to_vec(),
                 scope: input_scope,
-                report_failure: true,
+                report_failure: Some(crate::data::WriteFailure::Input),
             })
             .map_err(|_| anyhow!("input queue full"))?;
         let received = tokio::time::timeout(Duration::from_secs(2), remote.poll()).await?;

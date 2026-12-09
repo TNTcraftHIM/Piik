@@ -164,6 +164,10 @@ Delivery readiness and published 2.x verification have separate records.
   Separate real RTC controls closed only an established bulk channel. Browser
   recovered the same waiting byte read without another room projection; Native
   reopened that lane while retaining the control channel and video track/SSRC.
+  With a deliberately reduced negotiated SCTP message limit, a Native write
+  failure settled only the rejected byte request. An independent queued reply
+  completed on the same open channels. Normal defaults exceed that test limit;
+  this control does not establish the cause of a reported field stall.
   These are controlled local connections, not evidence of a regional NAT success rate.
 - **Voice without another activity.** Two Windows Apps with independent Chrome
   pages exchanged Opus with increasing decoded samples and nonzero audio energy,
@@ -394,6 +398,11 @@ stalled and the H264 track retired. No simultaneous sender feedback and grant
 sample shows whether withdrawal was due before promotion. This establishes
 actual Android AV1 delivery, not low-budget withdrawal or physical-device
 performance. The allocation change remains outside the beta candidate.
+
+A separate H264 baseline on that isolated build used a trusted touch on the
+production Watch control. The selected player remained playing, unmuted and
+at full volume while its time, visible frames and matching Opus energy advanced.
+The earlier zero-energy observations did not establish sustained playback.
 
 With matched beta.94 packages, Android Browser chat reached the Windows room,
 and the Android Browser displayed an image sent from Windows. It decoded

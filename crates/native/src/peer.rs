@@ -746,6 +746,7 @@ pub(crate) enum Event {
         pair: Uuid,
         lane: Lane,
         token: Uuid,
+        failure: data::WriteFailure,
     },
 }
 pub(crate) struct SourceReady {
@@ -3636,20 +3637,18 @@ impl Driver {
                     self.send_input(message).await;
                 }
             }
-            Event::DataWriteFailed { pair, lane, token } => {
-                if lane == Lane::Input {
+            Event::DataWriteFailed { pair, lane, token, failure } => match failure {
+                data::WriteFailure::Input => {
                     for message in self.close_input(pair, token, true).await {
                         self.send_input(message).await;
                     }
-                    return Ok(());
                 }
-                if let Some(p) = self.pairs.get(&pair) {
-                    self.bytes
-                        .receiver()
-                        .closed(p.plan.peer_id, lane, token)
-                        .await;
+                data::WriteFailure::Request { key, request_id } => {
+                    if let Some(p) = self.pairs.get(&pair) {
+                        self.bytes.receiver().write_failed(p.plan.peer_id, lane, token, key, request_id).await;
+                    }
                 }
-            }
+            },
             Event::SourceEnded { pair, key, reader } => self.source_ended(pair, key, reader).await,
             #[cfg(feature = "capture")]
             Event::CaptureEnded {

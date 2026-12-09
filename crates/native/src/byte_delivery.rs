@@ -2,7 +2,7 @@
 //! pairs' lanes, and reads of the media a page of this App supplies. The engine admits
 //! and bounds. Of a plan this actor keeps only which reader an origin read uses. It
 //! holds no file and has no sink.
-use crate::data::{Lane, Message, MessageScope, Senders};
+use crate::data::{Lane, Message, MessageScope, Senders, WriteFailure};
 use piik_core::{
     byte_delivery::{ByteControl, ByteDelivery, ByteEffect, ByteKey, BytePlan, ByteScope},
     conversation::{encode_control, ControlFrame},
@@ -50,6 +50,13 @@ enum Input {
     Lost(Uuid),
     Opened(Uuid),
     Closed(Uuid, Lane, Uuid),
+    WriteFailed {
+        peer: Uuid,
+        lane: Lane,
+        token: Uuid,
+        key: ByteKey,
+        request_id: Uuid,
+    },
     Control(Uuid, Uuid, ControlFrame),
     Chunk(Uuid, Uuid, Vec<u8>),
     Read(Uuid, Option<ReadResult>),
@@ -83,9 +90,12 @@ impl Receiver {
     pub async fn opened(&self, peer: Uuid) {
         let _ = self.input.send(Input::Opened(peer)).await;
     }
-    /// A control or bulk lane to the peer closed, or a write on it failed.
+    /// A control or bulk lane to the peer closed.
     pub async fn closed(&self, peer: Uuid, lane: Lane, token: Uuid) {
         let _ = self.input.send(Input::Closed(peer, lane, token)).await;
+    }
+    pub async fn write_failed(&self, peer: Uuid, lane: Lane, token: Uuid, key: ByteKey, request_id: Uuid) {
+        let _ = self.input.send(Input::WriteFailed { peer, lane, token, key, request_id }).await;
     }
 }
 pub(crate) struct Delivery {
@@ -179,7 +189,7 @@ impl Delivery {
                             .map(|(scope, _)| scope)
                         {
                             for link in links.values() {
-                                link.bulk.drop_frames(|queued, _| queued == scope);
+                                link.bulk.drop_frames(|queued, _| queued.scope() == *scope);
                             }
                         }
                         let mut effects = vec![];
@@ -205,6 +215,11 @@ impl Delivery {
                     Input::Closed(peer, lane, token) if current(peer, lane, token, false) => {
                         core.peer_lost(peer)
                     }
+                    Input::WriteFailed { peer, lane, token, key, request_id }
+                        if current(peer, lane, token, true) =>
+                    {
+                        core.send_failed(peer, &key, request_id, "source_failed")
+                    }
                     Input::Opened(peer) if links.get(&peer).is_some_and(Senders::open) => {
                         core.peer_ready(peer)
                     }
@@ -218,6 +233,7 @@ impl Delivery {
                         core.chunk(peer, &bytes).unwrap_or_default()
                     }
                     Input::Closed(..)
+                    | Input::WriteFailed { .. }
                     | Input::Opened(_)
                     | Input::Control(..)
                     | Input::Chunk(..) => {
@@ -245,7 +261,7 @@ impl Delivery {
                                     let message = Message {
                                         bytes,
                                         scope: MessageScope::Bytes(None),
-                                        report_failure: pull.is_some(),
+                                        report_failure: pull.clone().map(|(key, request_id)| WriteFailure::Request { key, request_id }),
                                     };
                                     link.control.try_send(message).is_ok()
                                 },
@@ -259,13 +275,13 @@ impl Delivery {
                             }
                         }
                         ByteEffect::SendReply { peer, key, request_id, frames } => {
-                            if standing(peer).is_none_or(|link| link.bulk.send(key.scope(), request_id, frames).is_err()) {
+                            if standing(peer).is_none_or(|link| link.bulk.send(key, request_id, frames).is_err()) {
                                 effects.extend(core.peer_lost(peer));
                             }
                         }
                         ByteEffect::DropScope { peer, scope } => {
                             if let Some(link) = links.get(&peer) {
-                                link.bulk.drop_frames(|queued, _| *queued == scope);
+                                link.bulk.drop_frames(|queued, _| queued.scope() == scope);
                             }
                         }
                         ByteEffect::DropRequest { peer, request_id } => {

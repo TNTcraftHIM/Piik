@@ -50,6 +50,8 @@ own randomized creation-retry windows in the existing Link owner. Other
 failures retain ordinary backoff; retries continue until success or cancellation.
 The existing countdown reports the actual chosen wait. The helper still does
 not expose `Retry-After`, and field rate-limit recovery remains open in TODO.
+The invitation window now highlights the existing App progress entry while an
+address is pending; it does not duplicate the App's retry state.
 WHIP records complete input AUs admitted after codec recovery filtering at the
 first frame, actual sender reports and retirement. Diagnostics now also export
 the same input transport's SDK audio/video ingress measurements keyed by source
@@ -66,6 +68,13 @@ idle controller learns that its grant ended. Reopening uses the existing DCEP
 owner and requires fresh approval. The real Native peer and Browser adapter
 regressions reproduce the old failures; media peers remain. This does not
 establish the cause of beta.120's original remote-control interruption.
+
+Native byte writes now report a failed request to the existing delivery owner
+instead of treating an open lane as lost and discarding independent replies.
+A real SCTP control with a reduced negotiated message limit reproduced the
+pending request before the fix; afterward the failure reached its requester and
+the queued small reply completed on the same channels. Ordinary lane retirement,
+reopening and input checks still pass. This is separate from the field stalls.
 
 H264 level review retains current profile/packetization admission. The matching
 Chromium code uses a coarse default Level 3.1 declaration, while its encoders
