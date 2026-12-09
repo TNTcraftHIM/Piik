@@ -38,7 +38,7 @@ export function ChannelRoomEntry({ channel, room }: { channel: ChannelController
   const { t } = useCopy();
   return <section className="c3-locked-room"><Glyph name="lock" size={46} />
     <h3>{t("room.entry.privateTitle")}</h3>
-    <p>{!room.available ? t("room.offline.access") : channel.refusedInvitation === room.id ? t("room.entry.invitationRejected") : room.hasPassword ? t("room.entry.passwordNote")
+    <p>{!room.available ? t("room.offline.empty") : channel.refusedInvitation === room.id ? t("room.entry.invitationRejected") : room.hasPassword ? t("room.entry.passwordNote")
       : t("room.entry.invitationNote")}</p>
     {room.hasPassword && <RoomPasswordForm channel={channel} roomId={room.id} available={channel.connection === "connected" && room.available}
       hidden={!room.available} />}

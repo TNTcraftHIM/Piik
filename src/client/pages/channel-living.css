@@ -479,7 +479,8 @@
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] > .c3-site-bar { grid-template-columns: minmax(0, 1fr) max-content max-content; background: var(--surface-frame); }
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-identity { display: grid; padding-inline-start: 0; border: 0; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-heading { gap: 0; padding-inline-start: 4px; }
-[data-layout="living"][data-sidebars="phone"] .c3-room-name { gap: 4px; }
+[data-layout="living"][data-sidebars="phone"] .c3-room-name { flex: 1 1 0; gap: 4px; }
+[data-layout="living"][data-sidebars="phone"] .c3-room-toolbar:not(:has(button)) { display: none; }
 [data-sidebars="phone"] .c3-site-name-action.lr-btn { justify-content: start; min-width: 0; max-width: 100%; padding-inline: 2px; }
 [data-sidebars="phone"] .c3-site-name-action svg { flex: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-pane-back { display: inline-flex; }
@@ -504,8 +505,8 @@
   justify-content: flex-end;
   gap: 4px;
   & > .c3-room-slot:not(:empty) { display: block; flex: 1 0 auto; min-width: 0; max-width: 100%; }
-  /* A resting Join action can sit beside Share. Voice activity and its feedback get a row. */
-  & > :is(.c3-room-slot:has(.c3-voice-dock-rooms, .c3-settings-error), .c3-popout-voice) { flex-basis: 100%; }
+  /* Keep the matched voice controls together and give feedback a line of its own. */
+  & > :is(.c3-room-slot:has(.c3-settings-error), .c3-popout-voice) { flex-basis: 100%; }
   /* Chat and sharing wrap as one group. */
   & > .c3-dock-end { display: flex; align-items: center; gap: 4px; max-width: 100%; }
   & .c3-share-dock { justify-content: flex-end; max-width: 100%; }
@@ -534,7 +535,16 @@
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence { padding-block: 24px 8px; }
 /* With the couch in the room's window the strip still holds the tool. With the couch its content sizes it. */
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence:not(:has(.c3-couch)) { min-block-size: calc(var(--control-compact-size) + 8px); }
-[data-layout="living"][data-sidebars="phone"] .c3-room-presence > .c3-room-tool-entry { position: absolute; z-index: 1; inset-block-start: 4px; inset-inline-end: 4px; }
+[data-layout="living"][data-sidebars="phone"] .c3-room-presence > :is(.c3-room-tool-entry, .c3-presence-tools) {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+}
+[data-layout="living"][data-sidebars="phone"] .c3-presence-tools {
+  display: flex;
+  align-items: center;
+}
 
 
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-main-chat] {
@@ -606,12 +616,17 @@
 [data-layout="living"] .c3-site-bar:not(:has(.c3-room-tools button)) .c3-global-tools::before { content: none; }
 [data-layout="living"] .c3-global-tools > .lr-top-right { flex: none; gap: 2px; margin: 0; }
 
-/* Wrap the phone header by the room and channel groups' content widths. */
+/* Keep room identity and site actions together until the name needs a line of its own. */
+[data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) > .c3-site-bar {
+  & .c3-room-heading { flex-wrap: nowrap; }
+}
 html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) > .c3-site-bar {
   display: flex;
-  & .c3-room-heading { flex: 1 1 max-content; container-type: normal; }
-  & .c3-global-tools.lr-top { margin-inline-start: auto; }
-  & .c3-global-tools::before { content: none; }
+  & .c3-room-heading {
+    flex: 1 0 calc(6ch + 2 * var(--control-compact-size) + 8px);
+    container-type: normal;
+  }
+  & .c3-global-tools.lr-top { padding-inline-start: 4px; }
 }
 
 /* With a narrow native caption, put the complete tool groups below the title line. */

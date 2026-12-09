@@ -430,10 +430,10 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
       <div className="c3-settings-panels">
         {!can(room, "read") && !can(room, "manage") ? <p className="c3-settings-offline">{t("room.settings.notInRoom")}</p>
         : !room.available && (diagnosis ? <div className="c3-settings-offline" role="status">
-          {joinCompleteSentences(lang, [t(diagnosis.message), diagnosis.next && t(diagnosis.next), t(roomHostingNoteKey(channel, room))])} <ChannelDiagnosisHelp diagnosis={diagnosis} />
-        </div> : <p className="c3-settings-offline">{joinCompleteSentences(lang, [can(room, "manage")
+          {joinCompleteSentences(lang, [t(diagnosis.message), diagnosis.next && t(diagnosis.next)])} <ChannelDiagnosisHelp diagnosis={diagnosis} />
+        </div> : <p className="c3-settings-offline">{can(room, "manage")
           ? t(serverHosted ? "room.settings.offlineHostedManager" : "room.settings.offlineManager")
-          : t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty"), t(roomHostingNoteKey(channel, room))])}</p>)}
+          : t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")}</p>)}
         {inspectNative && !serverHosted && channel.self?.id === room.creatorId && channel.appConnected &&
           <NativeRoomOpenNotice key={JSON.stringify(["app", site?.id, channel.self?.id, channel.sessionId, channel.appPort])}
             channel={channel} roomId={room.id} operator="app" />}
