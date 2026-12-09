@@ -21,7 +21,7 @@ use str0m::{
     change::{SdpAnswer, SdpOffer, SdpPendingOffer},
     channel::{ChannelConfig, ChannelId, Reliability},
     format::{Codec, FormatParams, PayloadParams},
-    media::{Direction, Frequency, Mid, Rid, Rids},
+    media::{Direction, Frequency, KeyframeRequestKind, Mid, Rid, Rids},
     net::{Protocol, Receive},
     rtp::{RtpWrite, SeqNo},
     stats::{MediaEgressStats, MediaIngressStats, PeerStats},
@@ -171,6 +171,8 @@ pub(crate) struct Runtime {
     test_binds: Option<&'static [&'static str]>,
     #[cfg(test)]
     test_codecs: Option<str0m::format::CodecConfig>,
+    #[cfg(test)]
+    test_received_pli: Option<mpsc::Sender<str0m::rtp::rtcp::Pli>>,
 }
 #[derive(Clone)]
 pub(crate) struct Transport {
@@ -505,6 +507,8 @@ pub(crate) struct Engine {
     test_drop_stun_responses: bool,
     #[cfg(test)]
     test_ice_states: Option<Arc<Mutex<Vec<str0m::IceConnectionState>>>>,
+    #[cfg(test)]
+    test_received_pli: Option<mpsc::Sender<str0m::rtp::rtcp::Pli>>,
     udp_send_failures: udp_diagnostics::UdpSendFailures,
     source_error: Option<SocketAddr>,
     stats_origin: Instant,
@@ -859,6 +863,8 @@ impl Runtime {
             test_binds: None,
             #[cfg(test)]
             test_codecs: None,
+            #[cfg(test)]
+            test_received_pli: None,
         }
     }
     #[cfg(test)]
@@ -1073,6 +1079,10 @@ impl Runtime {
             .set_rtcp_report_interval_audio(Duration::from_secs(1))
             .set_stats_interval(Some(Duration::from_millis(500)))
             .set_sctp_max_buffered_amount(2 * 1024 * 1024);
+        #[cfg(test)]
+        {
+            config = config.enable_raw_packets(self.test_received_pli.is_some());
+        }
         // Encoded frames do not carry RTP orientation metadata across peers.
         let mut extensions = str0m::rtp::ExtensionMap::empty();
         for (id, extension) in config.extension_map().iter() {
@@ -1175,6 +1185,8 @@ impl Runtime {
             test_drop_stun_responses: false,
             #[cfg(test)]
             test_ice_states: None,
+            #[cfg(test)]
+            test_received_pli: self.test_received_pli.clone(),
             shared_hosts,
             udp_send_failures: udp_diagnostics::UdpSendFailures::default(),
             source_error: None,
@@ -2282,8 +2294,10 @@ impl Track {
     }
     pub async fn request_keyframe(&self, ssrc: u32) -> Result<()> {
         self.transport
-            .call(move |e| {
-                e.rtc.direct_api().send_pli_feedback(0.into(), ssrc.into());
+            .call(move |engine| {
+                if let Some(stream) = engine.rtc.direct_api().stream_rx(&ssrc.into()) {
+                    stream.request_keyframe(KeyframeRequestKind::Pli);
+                }
                 Ok(())
             })
             .await
@@ -2704,6 +2718,13 @@ impl Engine {
     }
     fn event(&mut self, event: RtcEvent) {
         match event {
+            #[cfg(test)]
+            RtcEvent::RawPacket(packet) => {
+                use str0m::rtp::{rtcp::Rtcp, RawPacket};
+                if let (Some(observer), RawPacket::RtcpRx(Rtcp::Pli(pli))) = (&self.test_received_pli, *packet) {
+                    let _ = observer.try_send(pli);
+                }
+            }
             RtcEvent::IceConnectionStateChange(state) => {
                 self.ice_disconnected = state.is_disconnected();
                 #[cfg(test)]

@@ -60,9 +60,11 @@ Native feedback confirmation now uses the pinned SDK's existing matched TWCC
 RTT, so delayed feedback is not missed when its one-second loss window is empty.
 No SDK API or dependency change is needed. Linux CPU-return acceptance now covers
 the actual worker-to-player H264 handoff; sustained post-return benefit remains
-open. The new required-server H264 freeze report is being investigated separately
-from the confirmed zero-sender PLI call; warning counts across beta.71 and beta.129
-are not comparable because Server logging changed.
+open. Native keyframe requests now use the SDK receive stream's local sender
+identity, preserving the target layer and independent readers. The required-server
+H264 freeze report remains open; correcting the zero-sender PLI call does not
+establish its cause. Warning counts across beta.71 and beta.129 are not comparable
+because Server logging changed.
 
 Resolved history stays in Git and its evidence owner. This mailbox has no
 outstanding request that blocks implementation.

@@ -24,8 +24,10 @@ async fn receive(track: &Track, ssrc: u32) -> Result<rtc_rtp::Packet> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
-    let left = Runtime::new(None);
-    let right = Runtime::new(None);
+    let (observe_pli, mut received_pli) = mpsc::channel(8);
+    let mut left = Runtime::ipv4_loopback();
+    left.test_received_pli = Some(observe_pli);
+    let right = Runtime::ipv4_loopback();
     let pair = Uuid::new_v4();
     let (tx, _tx_events) = crate::peer::tests::support::endpoint(&left, pair).await?;
     let (rx, mut events) = crate::peer::tests::support::endpoint(&right, pair).await?;
@@ -113,6 +115,27 @@ async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
             Ok((q, h, ordinary))
         })
         .await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(event) = events.recv().await {
+            if matches!(event, Event::State(_, PeerState::Connected)) {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("receiver stopped before DTLS completed")
+    }).await??;
+    rx.call(move |engine| {
+        // The ordinary SSRC was declared by SDP, before a Piik Track can exist.
+        let mut api = engine.rtc.direct_api();
+        let stream = api.stream_rx(&ordinary_ssrc.into()).context("SDP receive stream missing")?;
+        ensure!(stream.last_time().is_none());
+        stream.request_keyframe(KeyframeRequestKind::Pli);
+        Ok(())
+    }).await?;
+    let early = tokio::time::timeout(Duration::from_secs(5), received_pli.recv())
+        .await?.context("pre-RTP PLI did not reach the publisher")?;
+    assert_ne!(*early.sender_ssrc, 0);
+    assert_eq!(*early.ssrc, ordinary_ssrc);
+
     let frame = || crate::EncodedFrame {
         bytes: vec![0; 64],
         presentation_time: Instant::now(),
@@ -154,6 +177,10 @@ async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
     let q_before = *q_requests.borrow_and_update();
     let h_before = *h_requests.borrow_and_update();
     layered_track.request_keyframe(q_ssrc).await?;
+    let targeted = tokio::time::timeout(Duration::from_secs(5), received_pli.recv())
+        .await?.context("Track PLI did not reach the publisher")?;
+    assert_eq!(targeted.sender_ssrc, early.sender_ssrc);
+    assert_eq!(*targeted.ssrc, q_ssrc);
     tokio::time::timeout(Duration::from_secs(5), q_requests.changed()).await??;
     h.write(frame());
     let (feed, _) = healthy

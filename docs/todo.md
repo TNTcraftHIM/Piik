@@ -134,19 +134,16 @@ features and reports awaiting field reproduction remain in Now or Next.
   recovery after clearing App data to storage. Earlier beta.120 browsing and
   voice commands also timed out; these commands use the channel WebSocket,
   independently of the failing same-device RTC pair.
-  The reporter tried Edge and the device browser. Full App export also remained
-  pending before the reporter chose the page-only fallback; locate that wait
-  without assuming it shares the room-command failure. The report omits native
-  tunnel stages, so the separately reported public-address wait remains
-  unclassified until App evidence is available.
-- [ ] **App approval and report delivery.** Retest the beta.120 Android case
-  where approval waits and App report export fails despite an authenticated
-  control socket. Cancellation now reloads saved approval state, and a fallback
-  report includes the export failure's stage and exception. The Native recorder
-  retains save-task failures and platform cause chains. Locate the original
-  HTTP failure on the reporting device. Keep the separate Windows report's
-  public-name resolution failures and Browser STUN lookup errors separate from
-  this phone case; its Native capture did produce a local picture.
+  The reporter tried Edge and the device browser. The separately reported
+  public-address wait still lacks App-side tunnel evidence.
+- [ ] **Android App approval and report delivery.** Retest beta.120's approval
+  wait with the saved approval state after cancellation, and locate the reported
+  export HTTP failure using the fallback report and Native save-task diagnostics.
+  On beta.129 the full export remained pending until the reporter chose the
+  page-only fallback. Use the popup-open and report-handoff events in a newer
+  build to locate that wait independently of the two room-creation timeouts.
+  The separate Windows report recorded public-name and Browser STUN lookup
+  failures, and local Native capture produced a picture.
 - [ ] **Native remote control interruption.** Retest the abrupt beta.120 control
   endings with the corrected transport. The source export records input-binding
   loss before consent ends, but does not identify the initiating endpoint.
