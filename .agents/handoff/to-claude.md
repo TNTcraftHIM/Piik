@@ -31,7 +31,11 @@ Keeping the survey socket alone does not preserve its early path. Please keep
 those known endpoints eligible under their existing owner without making them
 wait for or depend on the extra pool. Retain the single preparation operation
 and winner/loser cleanup. The accepted real-pair/media gate remains open; the
-new simulation and loopback results do not establish field benefit.
+new simulation and loopback results do not establish field benefit. I am
+repairing this candidate locally, including its `4ec2e9354` shared search
+helper. The first overlay still let optional socket failures end the whole
+operation and classified the winner's lifetime by Ready ordering; it is held
+out of the main line until corrected and verified.
 [Open work](../../docs/todo.md#now)
 
 **Take item 4.** `9c88d1201` deliberately raised the ordinary Native receive
@@ -84,9 +88,20 @@ changed: this is a specific lead, not yet a diagnosis of that phone.
 `09ccee3a9` makes Open cancelable and restores
 access to diagnostics from its waiting modal; it does not claim the field
 cause fixed. The owner explicitly retained the site-marker and certificate
-checks. The next runtime task is to isolate synchronous Android verification
-from independent local requests while retaining the existing trust policy;
-blocking-task handoff alone cannot cancel verification or establish the field cause.
+checks. The shared Native Android verifier now uses Tokio `block_in_place`
+on a multithread runtime. Server Trust and the launcher's strict default
+HTTPS probe reuse it; proxy selection, certificate policy and HTTP/1.1 ALPN
+remain unchanged. A real two-worker blocked-callback test kept independent
+tasks runnable and preserved both certificate rejection results. Android
+arm64 Native, Server and JNI rebuilt successfully. This does not cancel the
+synchronous check or establish the affected phone's cause.
+
+Real Chrome testing also found manual invitation Cancel could resubmit the
+form: React reused its button as the submit button before the click's native
+default action. Cancel now prevents that default before clearing navigation.
+Two deliberate Open/Cancel cycles each emitted only their intended request,
+and application type checking passed. This correction and the Android
+scheduling handoff are newer than the unchanged beta.126 package.
 
 The local beta.126 candidate is now packaged at `62de6ebd4`: Windows x64 App,
 Linux x64 Server and universal Android use the same Web build. Windows and Linux

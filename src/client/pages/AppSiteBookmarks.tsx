@@ -198,7 +198,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         <span className="lr-input"><Glyph name="link" size={18} /><input inputMode="url" required dir="ltr" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy || opening}
           aria-label={t("client.bookmarks.invitationAddress")} placeholder="https://friends.example" value={address} aria-invalid={!pending && invalidAddress} aria-describedby={!pending && openError ? promptId : undefined}
           onChange={event => { setAddress(event.target.value); setOpenError(undefined); }} /></span></label>
-      {cancelInvitation ? <Btn icon="x" size={render ? undefined : "compact"} title="common.cancel" cap="common.cancel" onClick={event => { event.preventDefault(); cancelNavigation(); }} />
+      {cancelInvitation ? <Btn icon="x" size={render ? undefined : "compact"} title="common.cancel" cap="common.cancel" onClick={event => { event?.preventDefault(); cancelNavigation(); }} />
         : <Btn icon={retryInvitation ? "refresh" : "arrowRight"} type="submit" size={render ? undefined : "compact"}
           title={retryInvitation ? "common.retry" : "client.connect.openSite"} cap={retryInvitation ? "common.retry" : "client.bookmarks.open"}
           disabled={busy || opening} />}

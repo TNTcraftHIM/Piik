@@ -1346,6 +1346,16 @@ async fn probe_site(
         .timeout(IO_TIMEOUT);
     if let Some(tls) = tls {
         client = client.tls_backend_preconfigured(tls).tls_info(true);
+    } else {
+        #[cfg(target_os = "android")]
+        {
+            let mut tls = piik_native::proxy::platform_tls()
+                .await
+                .map_err(|_| site_unavailable())?;
+            // A preconfigured backend skips reqwest's default HTTP/1.1 ALPN.
+            tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+            client = client.tls_backend_preconfigured(tls);
+        }
     }
     let client = client.build().map_err(probe_failure)?;
     log::info!(target: "piik.app", "{}", json!({"event":"site_probe_request_started"}));
