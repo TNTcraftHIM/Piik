@@ -20483,11 +20483,15 @@ test.each(["peer", "direct"] as const)("exports the %s watch and its first ready
       return new media.HTMLVideoMedia("https://fixture.test/video.mp4", "file");
     });
   }
-  const activity = { id: crypto.randomUUID(), roomId: "first", viewers: [], sessionId: "other", userId: "other", byteSource,
+  const publisher = crypto.randomUUID();
+  const viewers = [{ sessionId: crypto.randomUUID(), state: "preparing" }, { sessionId: crypto.randomUUID(), state: "failed" }];
+  const activity = { id: crypto.randomUUID(), roomId: "first", viewers, sessionId: publisher, userId: "other", ...(route === "peer" && { byteSource }),
     source: { kind: "website", url: "https://private-site.test/secret-page", mediaUrl: "https://private-site.test/private-movie.mp4?query=secret" },
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   try {
-    socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
+    const state = session.getSnapshot().state!;
+    const participants = [publisher, ...viewers.map(viewer => viewer.sessionId)].map(id => ({ id, userId: "other", online: true, ...PRODUCT_VERSION }));
+    socket.receive({ type: "state", state: { ...state, sessions: [...state.sessions, ...participants], watchActivities: [activity] } });
     const joined = session.joinWatch(activity.id, route);
     confirmWatchJoinOrLeave(socket);
     await joined;
@@ -20501,8 +20505,10 @@ test.each(["peer", "direct"] as const)("exports the %s watch and its first ready
     };
     const pending = await read();
     expect(pending.context).toMatchObject({ helperSessionId: null, subscriptions: [], watchActivities: [{ activityId: activity.id,
+      publisherSessionId: publisher, viewers, byteSource: route === "direct" ? null : byteSource,
       sourceKind: "website", directMediaAvailable: true, peerPlan: null,
       player: { route, phase: "preparing", startedAt: expect.any(String), readyAt: null, readyState: 0 } }] });
+    expect(pending.context.sessions.map((session: { id: string }) => session.id)).toEqual(expect.arrayContaining([publisher, ...viewers.map(viewer => viewer.sessionId)]));
     expect(pending.milestones).toEqual(["join-requested", "join-route-attempt", "player-created"]);
     if (reader) {
       const { signal } = new AbortController();

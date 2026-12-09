@@ -611,7 +611,9 @@ export class ChannelSession {
           const stage = this.stages.get(activity.roomId);
           const player = stage?.watch(activity.id), candidate = stage?.candidate(activity.id);
           const plan = state.watchBytes.find(value => value.activityId === activity.id);
-          return { roomId: activity.roomId, activityId: activity.id, byteSource: activity.byteSource ?? null, sourceKind: activity.source.kind, byteFormat: activity.byteSource?.format ?? null,
+          return { roomId: activity.roomId, activityId: activity.id, publisherSessionId: activity.sessionId,
+            viewers: activity.viewers.map(({ sessionId, state }) => ({ sessionId, state })),
+            byteSource: activity.byteSource ?? null, sourceKind: activity.source.kind, byteFormat: activity.byteSource?.format ?? null,
             directMediaAvailable: activity.source.kind === "media" || !!activity.source.mediaUrl,
             timeline: activity.playback.timeline, waitingForReplacement: !!this.following.waitingFor(activity.id),
             subscriptionMode: state.watchSubscriptions.find(value => value.id === activity.id)?.mode ?? null,
