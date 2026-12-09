@@ -349,8 +349,11 @@ explicit software choice uses a software-only Surface provider that accepts
 the requested format; it does not silently select hardware instead.
 Windows output details report the provider and hardware/software implementation
 of the encoder that actually supplied that output. A replacement updates the
-result only after its independent frame is accepted. macOS libaom outputs
-report software execution; VideoToolbox's execution type remains unknown.
+result only after its independent frame is accepted. macOS libaom and Linux
+AOM outputs report software execution; VideoToolbox's execution type remains unknown.
+Android reports the active MediaCodec provider's declared hardware or software
+execution after it produces a complete picture; provider replacement retires
+the previous result. Conflicting or absent implementation evidence remains unknown.
 Pure forwarding and adapters without implementation evidence leave that result unknown.
 Native Auto and manual advanced-format preferences open the real compatible
 capture encoder and admit its first independent frame, with a parseable initial
@@ -368,7 +371,7 @@ use the MID's retained negotiated formats; a new representation cannot borrow
 an old candidate's proof. Software execution and manual H264/VP8 keep their
 chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 
-On Windows and macOS, Auto format can return a presented AV1 output whose actual encoder
+On Windows, macOS, Linux and Android, Auto format can return a presented AV1 output whose actual encoder
 is software to its negotiated H264 floor after sustained encoder-reported CPU
 limitation, using the Browser policy's observation interval. This includes Auto
 or Hardware execution that fell back to software. The execution preference stays
@@ -376,6 +379,13 @@ unchanged. The selected reader switches on a fresh independent frame; other
 outputs and audio keep their own delivery. Source, settings, encoder or connection
 changes invalidate the old observation. Hardware or unknown AV1 implementations
 do not accumulate a software CPU-return decision.
+
+Android software encoders feed the existing processing-usage estimator with
+elapsed time from Surface submission to the matching complete encoded picture.
+Capture and downstream-capacity waiting precede that measurement. Replacing a
+software provider with hardware or an unknown implementation clears its
+processing restriction while preserving independent quality feedback and
+cumulative limitation history.
 
 Native capture can nominate platform-provided HEVC for a compatible ordinary peer.
 The negotiated Main-tier level limits what that peer can receive. Capture and

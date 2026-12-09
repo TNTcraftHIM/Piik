@@ -3,9 +3,11 @@ use super::{message_error, Clock, Frames, Pipeline, RawFrame};
 use crate::capture::{
     adaptation::{Input, QualityPolicy},
     cadence::{AdmissionRate, Cadence},
-    EncodingExecution,
     frame_dropper::FrameDropper,
-    qp, FrameTiming, Settings, VideoCodec, KEYFRAME_INTERVAL_FRAMES,
+    qp,
+    software_usage::SoftwareUsage,
+    ActualEncoderExecution, EncoderImplementation, EncodingExecution, FrameTiming, Settings,
+    VideoCodec, KEYFRAME_INTERVAL_FRAMES,
 };
 use crate::{media::clock::VIDEO_RTP_TICK_NS, EncodedFrame};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
@@ -23,6 +25,7 @@ struct State {
     stop: bool,
     done: bool,
     limitation: Option<crate::capture::adaptation::LimitationDurations>,
+    aom_output: bool,
     error: Option<String>,
     force: bool,
     bitrate: Option<u32>,
@@ -63,6 +66,20 @@ impl Shared {
 #[derive(Clone)]
 pub struct EncodingControl(Arc<Shared>);
 impl EncodingControl {
+    pub(crate) fn implementation_reader(
+        &self,
+    ) -> impl Fn() -> Option<EncoderImplementation> + Send + Sync {
+        let worker = Arc::downgrade(&self.0);
+        move || {
+            let worker = worker.upgrade()?;
+            let state = worker.state.lock().ok()?;
+            (!state.stop && state.aom_output).then(|| EncoderImplementation {
+                provider: Some("libaom".into()),
+                execution: ActualEncoderExecution::Software,
+            })
+        }
+    }
+
     pub(crate) fn limitation_reader(&self) -> impl Fn() -> Option<crate::capture::adaptation::LimitationReading> + Send + Sync {
         let worker = Arc::downgrade(&self.0);
         move || {
@@ -636,16 +653,108 @@ impl Codec {
     }
 }
 
+struct AomInput {
+    pts: Option<gst::ClockTime>,
+    started_us: i64,
+    thread: thread::ThreadId,
+    input: Input,
+    previous_pending: bool,
+}
+
+struct AomService {
+    usage: SoftwareUsage,
+    pending: Option<AomInput>,
+    pixels: u32,
+    fps: u32,
+}
+
+impl AomService {
+    fn entered(&mut self, pts: Option<gst::ClockTime>, started_us: i64) {
+        self.pending = Some(AomInput {
+            pts,
+            started_us,
+            thread: thread::current().id(),
+            input: Input {
+                pixels: self.pixels,
+                fps: self.fps,
+            },
+            previous_pending: self.pending.is_some(),
+        });
+    }
+
+    fn emitted(&mut self, pts: Option<gst::ClockTime>) -> Option<AomInput> {
+        let frame = self.pending.take()?;
+        (!frame.previous_pending
+            && pts.is_some()
+            && frame.pts == pts
+            && frame.input.pixels > 0
+            && frame.thread == thread::current().id())
+            .then_some(frame)
+    }
+}
+
 // The pipeline's streaming thread reports completed AUs before the bounded sink.
 // The encoding worker owns admission; neither side holds this lock during GStreamer calls.
 struct Feedback {
     policy: QualityPolicy,
     dropper: FrameDropper,
     qp: Option<qp::H264>,
+    aom: Option<AomService>,
+}
+
+fn install_aom_probes(
+    encoder: &gst::Element,
+    feedback: &Arc<Mutex<Feedback>>,
+    started: Instant,
+) -> Result<()> {
+    let probe_types = gst::PadProbeType::BUFFER
+        | gst::PadProbeType::EVENT_DOWNSTREAM
+        | gst::PadProbeType::EVENT_FLUSH;
+    for (pad, ingress) in [("sink", true), ("src", false)] {
+        let feedback = feedback.clone();
+        encoder
+            .static_pad(pad)
+            .with_context(|| format!("AOM {pad} pad missing"))?
+            .add_probe(probe_types, move |_, info| {
+                let now_us = started.elapsed().as_micros() as i64;
+                let mut feedback = feedback.lock().unwrap();
+                let Feedback { aom, policy, .. } = &mut *feedback;
+                let aom = aom.as_mut().unwrap();
+                if let Some(buffer) = info.buffer() {
+                    if ingress {
+                        aom.entered(buffer.pts(), started.elapsed().as_micros() as i64);
+                    } else if let Some(frame) = aom.emitted(buffer.pts()).filter(|_| buffer.size() > 0) {
+                        // Replay only matched pairs. The src probe runs
+                        // before pushing this output downstream.
+                        let id = aom.usage.started(frame.input, frame.started_us, policy);
+                        aom.usage.completed(id, frame.input, now_us, policy);
+                    }
+                } else if let Some(event) = info.event() {
+                    match event.view() {
+                        gst::EventView::Caps(caps) => {
+                            aom.pending = None;
+                            if ingress {
+                                aom.pixels = gst_video::VideoInfo::from_caps(caps.caps())
+                                    .ok()
+                                    .and_then(|info| info.width().checked_mul(info.height()))
+                                    .unwrap_or(0);
+                            }
+                        }
+                        gst::EventView::Segment(_)
+                        | gst::EventView::FlushStart(_)
+                        | gst::EventView::FlushStop(_) => aom.pending = None,
+                        _ => {}
+                    }
+                }
+                gst::PadProbeReturn::Ok
+            })
+            .with_context(|| format!("could not observe AOM {pad}"))?;
+    }
+    Ok(())
 }
 
 async fn run(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     frames: Frames,
     settings: Settings,
     family: VideoCodec,
@@ -661,6 +770,7 @@ async fn run(
         .static_pad("sink")
         .context("encoded sink pad missing")?;
     let (codec, messages) = Codec::new(&clock, settings, family, execution, sink, encoder)?;
+    let aom = aom_encoder(&codec.encoder);
     let started = Instant::now();
     let mut dropper = FrameDropper::new();
     dropper.set_rates(settings.bitrate as f32 / 1_000.0, 0.0);
@@ -668,7 +778,17 @@ async fn run(
         policy: QualityPolicy::new(family, settings.degradation_preference, 0),
         dropper,
         qp: (family == VideoCodec::H264).then(qp::H264::default),
+        aom: aom.then(|| AomService {
+            usage: SoftwareUsage::new(requested_max.unwrap_or(30), 0),
+            pending: None,
+            pixels: 0,
+            fps: 0,
+        }),
     }));
+    if aom {
+        install_aom_probes(&codec.encoder, &feedback, started)?;
+    }
+    let worker = Arc::downgrade(shared);
     let completed = feedback.clone();
     output_pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
         if let Some(buffer) = info.buffer() {
@@ -682,6 +802,11 @@ async fn run(
                 buffer.size(),
                 buffer.flags().contains(gst::BufferFlags::DELTA_UNIT),
             );
+            if aom {
+                if let Some(worker) = worker.upgrade() {
+                    worker.state.lock().unwrap().aom_output = true;
+                }
+            }
         }
         gst::PadProbeReturn::Ok
     });
@@ -789,6 +914,10 @@ async fn run(
                 cadence.accept(timestamp);
             }
             admission_rate = AdmissionRate::default();
+            if let Some(aom) = feedback.lock().unwrap().aom.as_mut() {
+                aom.fps = 0;
+                aom.usage.target_frame_rate(frame_limit.unwrap_or(30));
+            }
         }
         if !repeated {
             if let Some(fps) = admission_rate.observe(timestamp) {
@@ -801,6 +930,9 @@ async fn run(
                     }
                 }
                 let mut feedback = feedback.lock().unwrap();
+                if let Some(aom) = feedback.aom.as_mut() {
+                    aom.fps = fps.round() as u32;
+                }
                 if feedback.dropper.should_drop_at_rate(current.bitrate as f32 / 1_000.0, fps) && !force {
                     feedback.policy.report_drop();
                     continue;
@@ -902,27 +1034,72 @@ mod tests {
         )?;
         Ok(time)
     }
+
+    #[test]
+    fn aom_service_only_accepts_unambiguous_frame_pairs() {
+        let mut service = AomService {
+            usage: SoftwareUsage::new(30, 0),
+            pending: None,
+            pixels: 320 * 192,
+            fps: 24,
+        };
+        let pts = |index| Some(gst::ClockTime::from_mseconds(index));
+        service.entered(pts(1), 2_000);
+        let frame = service.emitted(pts(1)).unwrap();
+        assert_eq!(
+            (frame.started_us, frame.input.pixels, frame.input.fps),
+            (2_000, 320 * 192, 24)
+        );
+
+        service.entered(pts(2), 35_000);
+        service.entered(pts(3), 68_000);
+        assert!(service.emitted(pts(3)).is_none());
+        service.entered(pts(4), 101_000);
+        assert!(service.emitted(pts(2)).is_none());
+        assert!(service.emitted(pts(4)).is_none());
+        service.entered(None, 134_000);
+        assert!(service.emitted(None).is_none());
+        service.entered(pts(5), 167_000);
+        assert_eq!(service.emitted(pts(5)).unwrap().started_us, 167_000);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "requires the system GStreamer AOM encoder and AV1 parser"]
     async fn av1_software_worker_produces_main_keyframes() -> Result<()> {
         gst::init()?;
-        ensure!(super::super::software_video_codecs()?.contains(&VideoCodec::Av1));
+        ensure!(crate::capture::software_video_codecs()?.contains(&VideoCodec::Av1));
         let frames = Frames::new(FrameTiming::Capture)?;
         let settings = Settings {
             degradation_preference: piik_core::wire::DegradationPreference::Balanced,
             width: 320, height: 192, fps: 30, bitrate: 600_000,
         };
         let mut encoding = Encoding::start(frames.clone(), settings, VideoCodec::Av1, EncodingExecution::Software)?;
+        let control = encoding.control();
+        let implementation = control.implementation_reader();
+        assert_eq!(implementation(), None);
         publish(&frames, 320, 192, 0)?;
         let first = next(&mut encoding).await?;
         crate::media::encodings::first_codec(VideoCodec::Av1, &first)?;
-        encoding.control().set_bitrate(160_000)?;
-        encoding.control().force_keyframe()?;
+        let expected = EncoderImplementation {
+            provider: Some("libaom".into()),
+            execution: ActualEncoderExecution::Software,
+        };
+        assert_eq!(implementation(), Some(expected.clone()));
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let resized_time = publish(&frames, 240, 144, 1)?;
+        let resized = next(&mut encoding).await?;
+        crate::media::encodings::first_codec(VideoCodec::Av1, &resized)?;
+        ensure!(resized.presentation_time == resized_time && resized_time > first.presentation_time);
+        assert_eq!(implementation(), Some(expected));
+        control.set_bitrate(160_000)?;
+        control.force_keyframe()?;
         let forced = next(&mut encoding).await?;
         crate::media::encodings::first_codec(VideoCodec::Av1, &forced)?;
-        ensure!(forced.presentation_time > first.presentation_time);
+        ensure!(forced.presentation_time > resized.presentation_time);
         frames.finish(None);
-        stop(encoding).await
+        stop(encoding).await?;
+        assert_eq!(implementation(), None);
+        Ok(())
     }
 
     #[tokio::test]

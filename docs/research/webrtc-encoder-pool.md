@@ -441,6 +441,37 @@ time, as the [media-quality standard](../standards/media-quality.md#framework-ow
 states. A Windows D3D control confirmed that after access-unit backpressure
 cleared, a requested IDR carried the newest texture at its original timestamp.
 
+Linux AOM feeds the same software-usage estimator from matched input and output
+at the selected encoder's own pads. Its src DATA probe runs before the downstream
+push, following [GStreamer's probe order](https://gstreamer.freedesktop.org/documentation/additional/design/probes.html#push-dataflow).
+Only an unambiguous same-PTS, same-thread pair supplies a duration; reconfiguration
+discards a pending pair. This observes element service elapsed time, including
+scheduling, rather than CPU time or the subsequent parser and sink wait.
+
+A GStreamer 1.28.3 / libaom 3.14.1 paired control used identical 640×360 frames
+and ten 60 ms downstream holds. The following frame's median pre-encoder wait
+rose from 0.094 to 28.941 ms, while its encoder service median was 1.684 and
+1.714 ms. All 110 steady frames matched in both arms. This supports the selected
+boundary for that synchronous AOM pipeline. Sustained processing overload and
+visible CPU return through a Linux worker remain to be verified.
+
+A separate Linux Native control delivered H264 and then software AV1 to two
+independent Chrome 156 viewers for 155 seconds. Both kept presenting AV1 without
+recorded RTP loss. The main AOM worker's matched service median was 14.17 ms
+and P95 was 40.08 ms; no observed worker accumulated CPU limitation. The run
+therefore validates delivery and observations, but never reached the condition
+for an AV1-to-H264 return or a comparison of its benefit.
+
+Android measures software-provider processing from Surface submission through
+the matching complete output. This follows WebRTC's
+[submission-to-output observation](https://webrtc.googlesource.com/src/+/3710345e71ad3a7c1f4ed4efef152fd4fc24869a/video/video_stream_encoder.cc),
+including encoder queue and scheduling time rather than inferring CPU load
+from delivery cadence. Android's [Surface timestamp conversion](https://android.googlesource.com/platform/frameworks/av/+/a04f6995de2e469cfb3164d88cf8fe54701c9124/media/libstagefright/omx/GraphicBufferSource.cpp)
+provides the exact microsecond PTS match. The actual MediaCodec provider's
+software/hardware declarations determine eligibility; the requested execution
+preference does not. Sustained overload and visible return on physical Android
+devices remain to be verified.
+
 ## Pinned Baseline
 
 The initial review used Chrome 152.0.7977.82. Its [DEPS][chromium-deps] pins libwebrtc

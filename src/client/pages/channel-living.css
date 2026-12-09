@@ -453,7 +453,7 @@
 .c3-shell[data-layout="living"][data-sidebars="phone"] {
   --room-inset: 12px;
   --heading-end-inset: 4px;
-  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto max-content;
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "top" "stage" "couch" "self";
   margin: 0;
@@ -463,7 +463,7 @@
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-companion="chat"] {
   /* Keep the picture and composer usable. When their minima exceed the shell, scroll the room. */
-  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) minmax(min-content, 1fr) auto auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) minmax(min-content, 1fr) auto max-content;
   grid-template-areas: "top" "stage" "side" "couch" "self";
   overflow: hidden auto;
 }
@@ -532,11 +532,13 @@
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence .c3-couch { --c3-couch-zoom: 1; }
 /* Leave the room tool clear of the couch paging targets when both are shown. */
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence { padding-block: 24px 8px; }
+/* With the couch in the room's window the strip still holds the tool. With the couch its content sizes it. */
+[data-layout="living"][data-sidebars="phone"] .c3-room-presence:not(:has(.c3-couch)) { min-block-size: calc(var(--control-compact-size) + 8px); }
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence > .c3-room-tool-entry { position: absolute; z-index: 1; inset-block-start: 4px; inset-inline-end: 4px; }
 
 
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-main-chat] {
-  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) minmax(min-content, 1fr) minmax(min-content, auto) auto;
+  grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) minmax(min-content, 1fr) minmax(min-content, auto) max-content;
   grid-template-areas: "top" "stage" "chat" "couch" "self";
 }
 

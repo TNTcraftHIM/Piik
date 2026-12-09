@@ -41,7 +41,7 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
-    Json, Router,
+    Extension, Json, Router,
 };
 use captures::PageCaptures;
 use futures_util::{
@@ -53,6 +53,7 @@ use piik_core::host::NewRoom;
 use piik_core::PRODUCT_VERSION;
 use piik_native::{
     capture::{CaptureOptions, EncodingExecution, Settings, Target, VideoCodecMode},
+    diagnostics::LauncherOpenMilestones,
     input::{Desktop, Mode, SourceView},
     peer::{
         CaptureAudio, CaptureLease, ExternalLease, SourceAudioSettings, SourceAudioState,
@@ -911,18 +912,37 @@ fn local_origin(app: &App, value: &str) -> bool {
 }
 async fn access(
     State(app): State<Arc<App>>,
-    request: HttpRequest<axum::body::Body>,
+    mut request: HttpRequest<axum::body::Body>,
     next: Next,
 ) -> Response {
     if request.method() != axum::http::Method::POST || request.uri().path() != LAUNCHER_OPEN_PATH {
         return check_access(app, request, next).await;
     }
-    let started = Instant::now();
+    let observation = Arc::new(LauncherOpenObservation::new());
+    request.extensions_mut().insert(observation.clone());
     log::info!(target: "piik.app", "{}", json!({"event":"launcher_open_started"}));
     let response = check_access(app, request, next).await;
-    log::info!(target: "piik.app", "{}", json!({"event":"launcher_open_completed",
-        "status":response.status().as_u16(),"durationMs":started.elapsed().as_millis()}));
+    piik_native::diagnostics::launcher_open_completed(
+        response.status().as_u16(),
+        observation.started.elapsed().as_millis(),
+        &observation.milestones.lock().unwrap(),
+    );
     response
+}
+
+struct LauncherOpenObservation {
+    started: Instant,
+    milestones: std::sync::Mutex<LauncherOpenMilestones>,
+}
+
+impl LauncherOpenObservation {
+    fn new() -> Self {
+        Self { started: Instant::now(), milestones: Default::default() }
+    }
+
+    fn mark(&self, field: impl FnOnce(&mut LauncherOpenMilestones) -> &mut Option<u128>) {
+        *field(&mut self.milestones.lock().unwrap()) = Some(self.started.elapsed().as_millis());
+    }
 }
 
 async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, next: Next) -> Response {
@@ -1207,7 +1227,7 @@ async fn save_bookmark(
             return Err(invalid_request("temporary_bookmark"));
         }
         drop(registry);
-        verify_launcher_site(&app, &origin, request.certificate.as_deref()).await?;
+        verify_launcher_site(&app, &origin, request.certificate.as_deref(), None).await?;
         registry = app.registry.lock().await;
         if saved(&registry)? != previous {
             return Err((StatusCode::PRECONDITION_FAILED, Json(json!({"detail":"Bookmark changed"}))));
@@ -1243,7 +1263,12 @@ async fn delete_bookmark(State(app): State<Arc<App>>, Path(id): Path<Uuid>) -> A
     ))
 }
 // Check the public marker without sending invitation parameters or App credentials.
-async fn verify_launcher_site(app: &App, origin: &str, confirmation: Option<&str>) -> std::result::Result<(), (StatusCode, Json<Value>)> {
+async fn verify_launcher_site(
+    app: &App,
+    origin: &str,
+    confirmation: Option<&str>,
+    observation: Option<&LauncherOpenObservation>,
+) -> std::result::Result<(), SiteCheckError> {
     // An active LAN listener and the loopback listener serve the same App-owned domain.
     // Its ephemeral HTTPS certificate belongs to that listener only.
     let local = app
@@ -1256,14 +1281,14 @@ async fn verify_launcher_site(app: &App, origin: &str, confirmation: Option<&str
     let target = health_target(origin)?;
     let host = app_tls::tls_host(&target).filter(|_| !crate::outbound::https_proxy_shares_host(&target));
     let Some(host) = host else {
-        return verify_marker(probe_site(target, None).await?).await;
+        return verify_marker(probe_site(target, None, observation).await?).await;
     };
     let attempt = app_tls::Attempt {
         confirmation: confirmation.map(str::to_owned),
         ..Default::default()
     };
     let tls = app.trust.config(host, Some(attempt.clone())).map_err(|_| site_unavailable())?;
-    let response = probe_site(target.clone(), Some(tls)).await;
+    let response = probe_site(target.clone(), Some(tls), observation).await;
     let observed = attempt.observed.lock().unwrap().take();
     match (response, observed) {
         (Ok(response), certificate) => {
@@ -1314,6 +1339,7 @@ fn health_target(origin: &str) -> std::result::Result<url::Url, SiteCheckError> 
 async fn probe_site(
     target: url::Url,
     tls: Option<rustls::ClientConfig>,
+    observation: Option<&LauncherOpenObservation>,
 ) -> std::result::Result<reqwest::Response, SiteCheckError> {
     let mut client = crate::outbound::client(&target)
         .redirect(reqwest::redirect::Policy::none())
@@ -1323,7 +1349,14 @@ async fn probe_site(
     }
     let client = client.build().map_err(probe_failure)?;
     log::info!(target: "piik.app", "{}", json!({"event":"site_probe_request_started"}));
-    client.get(target).send().await.map_err(probe_failure)
+    if let Some(observation) = observation {
+        observation.mark(|milestones| &mut milestones.probe_send_ms);
+    }
+    let response = client.get(target).send().await.map_err(probe_failure)?;
+    if let Some(observation) = observation {
+        observation.mark(|milestones| &mut milestones.probe_headers_ms);
+    }
+    Ok(response)
 }
 
 fn probe_failure(error: reqwest::Error) -> SiteCheckError {
@@ -1347,7 +1380,7 @@ fn probe_failure(error: reqwest::Error) -> SiteCheckError {
 }
 
 async fn verify_site(origin: &str) -> std::result::Result<(), SiteCheckError> {
-    verify_marker(probe_site(health_target(origin)?, None).await?).await
+    verify_marker(probe_site(health_target(origin)?, None, None).await?).await
 }
 
 async fn verify_marker(mut response: reqwest::Response) -> std::result::Result<(), SiteCheckError> {
@@ -1377,7 +1410,12 @@ struct OpenWindow {
     url: String,
     certificate: Option<String>,
 }
-async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow>) -> ApiResult {
+async fn open_window(
+    State(app): State<Arc<App>>,
+    Extension(observation): Extension<Arc<LauncherOpenObservation>>,
+    Json(request): Json<OpenWindow>,
+) -> ApiResult {
+    observation.mark(|milestones| &mut milestones.handler_ms);
     let url = url::Url::parse(&request.url).map_err(|_| invalid_request("Invalid channel address"))?;
     if request.url.len() > 4096
         || !matches!(url.scheme(), "http" | "https")
@@ -1388,17 +1426,17 @@ async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow
         return Err(invalid_request("Invalid channel address"));
     }
     let origin = url.origin().ascii_serialization();
-    let Some(navigation) = &app.config.window_navigation else {
-        verify_launcher_site(&app, &origin, request.certificate.as_deref()).await?;
+    let navigation = app.config.window_navigation.as_ref().map(|navigation| {
+        let mut latest = navigation.latest.lock().unwrap();
+        *latest = latest.wrapping_add(1);
+        (navigation, *latest)
+    });
+    verify_launcher_site(&app, &origin, request.certificate.as_deref(), Some(&observation)).await?;
+    observation.mark(|milestones| &mut milestones.verified_ms);
+    let Some((navigation, intent)) = navigation else {
         app.registry.lock().await.grant(&origin).map_err(operation_failure(SAVE_SETTINGS))?;
         return Ok(Json(json!({"opened":false})));
     };
-    let intent = {
-        let mut latest = navigation.latest.lock().unwrap();
-        *latest = latest.wrapping_add(1);
-        *latest
-    };
-    verify_launcher_site(&app, &origin, request.certificate.as_deref()).await?;
     let unavailable = || {
         (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1420,6 +1458,7 @@ async fn open_window(State(app): State<Arc<App>>, Json(request): Json<OpenWindow
         if !(navigation.dispatch)(request.url, local, reply) {
             return Err(unavailable());
         }
+        observation.mark(|milestones| &mut milestones.dispatched_ms);
     }
     completed.await.map_err(|_| unavailable())?.map_err(|()| {
         (
@@ -3738,6 +3777,41 @@ mod lifecycle_tests {
     }
 
     #[tokio::test]
+    async fn launcher_open_probe_distinguishes_headers_from_a_completed_marker() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let site = tokio::spawn(async move {
+            let router = Router::new()
+                .route("/complete", get(|| async { crate::domain::HEALTH_MARKER }))
+                .route("/partial", get(|| async {
+                    let marker = crate::domain::HEALTH_MARKER.as_bytes();
+                    let partial = futures_util::stream::iter([Ok::<_, std::convert::Infallible>(
+                        axum::body::Bytes::from_static(&marker[..1]),
+                    )]).chain(futures_util::stream::pending());
+                    axum::body::Body::from_stream(partial)
+                }));
+            axum::serve(listener, router).await.unwrap();
+        });
+        for (path, expected_status) in [("complete", StatusCode::OK), ("partial", StatusCode::SERVICE_UNAVAILABLE)] {
+            let observation = LauncherOpenObservation::new();
+            let url = url::Url::parse(&format!("{origin}/{path}")).unwrap();
+            let response = probe_site(url, None, Some(&observation)).await.unwrap();
+            let status = verify_marker(response).await.map_or_else(|error| error.0, |_| StatusCode::OK);
+            let milestones = observation.milestones.lock().unwrap();
+            let headers_ms = milestones.probe_headers_ms.unwrap();
+            assert!(milestones.probe_send_ms.unwrap() <= headers_ms);
+            assert_eq!(status, expected_status);
+            if path == "partial" {
+                assert!(observation.started.elapsed().as_millis() > headers_ms,
+                    "the body wait occurs after receipt of the headers");
+            }
+        }
+        site.abort();
+        let _ = site.await;
+    }
+
+    #[tokio::test]
     async fn external_startup_checks_the_site_before_opening_it() {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let directory = tempfile::tempdir().unwrap();
@@ -4229,9 +4303,16 @@ mod lifecycle_tests {
         assert!(app.registry.lock().await.sites.approved().unwrap().get(remote).is_none());
         let browser_directory = tempfile::tempdir().unwrap();
         let browser = Arc::new(fixture_app(browser_directory.path(), address.port(), sites::Sites::open(browser_directory.path()).unwrap()));
-        assert_eq!(open_window(State(browser.clone()), Json(OpenWindow {
+        let observation = Arc::new(LauncherOpenObservation::new());
+        assert_eq!(open_window(State(browser.clone()), Extension(observation.clone()), Json(OpenWindow {
             url: invitation.clone(), certificate: None,
         })).await.unwrap().0, json!({"opened":false}));
+        {
+            let milestones = observation.milestones.lock().unwrap();
+            assert!(milestones.handler_ms.unwrap() <= milestones.probe_send_ms.unwrap());
+            assert!(milestones.probe_headers_ms.unwrap() <= milestones.verified_ms.unwrap());
+            assert!(milestones.dispatched_ms.is_none(), "the Browser open path has no native dispatch");
+        }
         assert!(browser.registry.lock().await.permission(remote).is_some(),
             "an explicit App launcher open also approves its Browser entry");
         assert_eq!(check(&open, json!({"url":invitation})).await.unwrap().status(), StatusCode::OK);

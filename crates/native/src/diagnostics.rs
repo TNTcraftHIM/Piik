@@ -298,6 +298,26 @@ pub fn webview_process_exited(role: &'static str, kind: &'static str) {
     }
 }
 
+/// Cumulative milliseconds from launcher Open ingress, present for stages reached.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LauncherOpenMilestones {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handler_ms: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe_send_ms: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe_headers_ms: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verified_ms: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dispatched_ms: Option<u128>,
+}
+
+pub fn launcher_open_completed(status: u16, duration_ms: u128, milestones: &LauncherOpenMilestones) {
+    RECORDER.launcher_open_completed(status, duration_ms, milestones);
+}
+
 /// Records the App tunnel exit without provider output or the public address.
 pub fn public_address_ended(reason: &'static str, status: Option<i32>, provider: Option<&serde_json::Value>) {
     if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
@@ -589,6 +609,18 @@ struct RecorderState {
 
 struct Recorder(Mutex<RecorderState>);
 impl Recorder {
+    fn launcher_open_completed(&self, status: u16, duration_ms: u128, milestones: &LauncherOpenMilestones) {
+        if let Some(buffer) = self.0.lock().unwrap().buffer.as_mut() {
+            let fact = serde_json::json!({
+                "event": "launcher_open_completed", "status": status,
+                "durationMs": duration_ms, "milestones": milestones,
+            });
+            buffer.note_session(fact.clone());
+            buffer.push(&Record::builder().level(log::Level::Info)
+                .args(format_args!("{fact}")).build(), "piik.app");
+        }
+    }
+
     fn snapshot(&self) -> Snapshot {
         let state = self.0.lock().unwrap();
         let buffer = state.buffer.as_ref();
@@ -806,6 +838,32 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn launcher_open_completion_survives_as_structured_previous_session_fact() -> Result<()> {
+        let recorder = Recorder::new();
+        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.launcher_open_completed(503, 5_017, &LauncherOpenMilestones {
+            handler_ms: Some(9), probe_send_ms: Some(17), probe_headers_ms: Some(53),
+            ..Default::default()
+        });
+        let history = {
+            let state = recorder.0.lock().unwrap();
+            let buffer = state.buffer.as_ref().unwrap();
+            assert_eq!(buffer.events.len(), 1);
+            serde_json::to_vec(&serde_json::json!({"events": &buffer.session}))?
+        };
+        let mut bytes = Vec::new();
+        Recorder::new().snapshot().with_previous_session(Some(history))
+            .write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions::default())?;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+        let previous: serde_json::Value = serde_json::from_reader(zip.by_name("previous-session.json")?)?;
+        assert_eq!(previous["events"][0]["detail"], serde_json::json!({
+            "event": "launcher_open_completed", "status": 503, "durationMs": 5_017,
+            "milestones": { "handlerMs": 9, "probeSendMs": 17, "probeHeadersMs": 53 },
+        }));
+        Ok(())
+    }
+
     #[test]
     fn preparation_failure_causes_reach_the_export_in_both_detail_modes() -> Result<()> {
         let recorder = Recorder::new();
