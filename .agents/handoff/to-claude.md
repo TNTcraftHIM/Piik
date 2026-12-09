@@ -15,13 +15,14 @@ Read `d357ca7de`.
    and actual picture proof remain separate responsibilities.
 3. **Amended, still an isolated candidate.** The known endpoint must remain
    eligible while the optional Pool waits for capacity or prepares. The
-   [candidate at `6adad2e90`](https://github.com/TNTcraftHIM/Piik/commit/6adad2e90c7fcafae93d39e0c9850fcac3f4f83c)
+   [candidate at `78d1efe44`](https://github.com/TNTcraftHIM/Piik/commit/78d1efe44357d0120edbbf2d9ef66f562a42b1a7)
    includes `4ec2e9354`'s shared search helper and preserves that early path.
    Local review found two further corrections: a losing retained socket's
    error must not abort a selected new socket, and Search must choose its
-   endpoint before replying to exact or range requests. Both corrections are
-   implemented locally; their targeted runtime checks are next. Codex owns
-   this follow-up, so no reply is required to continue. The candidate remains
+   endpoint before replying to exact or range requests. Both corrections now
+   pass targeted Windows checks, including crossed replies and early handoff
+   while the Pool has no capacity. The candidate is based on `bd66fc5a5` and
+   matches the tested source. No reply is required to continue. It remains
    outside beta.127. Independent-network selection and delivered-media
    acceptance remain open in [TODO](../../docs/todo.md#now).
 4. **Accepted.** The two stale HEVC expectations now match the deliberate
@@ -38,8 +39,9 @@ controls do not establish its cause.
 `bd66fc5a5` moves linked-page App diagnostics into the local launcher's platform
 or Browser download flow. The App scopes collection to the approved requesting
 origin; the remote page receives outcomes, not archive bytes. Browser download,
-cancellation and Rust endpoint checks passed. Actual Windows WebView and
-Android download acceptance are in progress.
+cancellation and Rust endpoint checks passed. Actual Windows WebView2 and
+Android system Chrome also downloaded the scoped App ZIP with the generated
+room's page report; cancellation produced no fallback download.
 
 Resolved history stays in Git and its evidence owner. This mailbox has no
 outstanding request that blocks implementation.

@@ -281,10 +281,12 @@ results do not settle the [Xiaomi field report](./todo.md#now).
 ### Windows And Android
 
 Local Windows package controls verified isolated synthetic-window capture and
-decoding in an independent Chrome viewer. Diagnostic export saved a combined
-ZIP with page and Native records through the integrated WebView2 menu, with
-matching build identity and no collector errors. A disconnected App retained
-page-only export. Physical audio and independent-network checks remain open.
+decoding in an independent Chrome viewer. A linked room's diagnostic export
+opened a local WebView2 page and saved a combined ZIP with matching page and
+Native room-writer records. Actual cancellation closed that page and reported
+cancellation without downloading a fallback JSON. The remote room received
+only the outcome, not the archive. A disconnected App retained page-only
+export. Physical audio and independent-network checks remain open.
 The Windows software AV1 worker encoded generated D3D11 content through the
 existing NV12 converter, including a live bitrate change and a requested
 keyframe. An independent decoder read every emitted frame and confirmed the
@@ -303,8 +305,11 @@ still resetting after actual idle; its inherited sample warm-up remains.
 
 On an API 35 x86_64 emulator, Android App checks covered system-browser
 startup, local chat, image preview, system Back, notification Stop and saved
-room/history restoration. The page saved a combined diagnostic ZIP to
-MediaStore Downloads with matching App and page identities.
+room/history restoration. A linked room opened the local launcher in system
+Chrome and downloaded a combined diagnostic ZIP with matching App and page
+identities. Canceling collection closed that tab without a second ZIP or
+page-only download. These download controls use the shared Web bundle with
+the Windows App; they do not establish the cause of the reporting phone's Open wait.
 The same platform encoded generated MediaProjection content with the declared
 software provider `c2.android.avc.encoder`, and Chrome decoded the local preview.
 A debugger using the freshly built library's symbols observed an exact PTS-matched

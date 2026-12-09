@@ -108,7 +108,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   including results queued for the original RTC. Identify proxies and
   tunnels in regional reachability measurements. Trace the reported sequential streamless Browser attempts
   against standby admission, activity demand and the App's own preparation.
-  Complete review and actual-pair acceptance of the
+  Complete actual-pair acceptance of the corrected
   [multi-address Pool/Search candidate](https://github.com/TNTcraftHIM/Piik/tree/codex/nat-retained-path), preserving early known
   endpoint checks when the additional pool is still preparing or cannot be
   allocated. Keep the accepted real-pair and selected-media evidence gate.
@@ -449,10 +449,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   speech is sent after key-up or focus loss.
 - [ ] **Desktop background presentation.** Verify packaged Windows tray use during
   active sharing and voice, including background playback.
-- [ ] **Diagnostic downloads from linked pages.** Complete Windows WebView and
-  Android acceptance of the local launcher's shared download flow. Verify the
-  scoped App ZIP and page report, cancellation, partial-report feedback and
-  actual download outcomes; the remote page must not gain read access to the archive.
 - [ ] **Packaged App public invitation acceptance.** Use the packaged App and
   a real Quick Tunnel from an independent Viewer network. Verify that the new
   invitation admits a Viewer after explicit replacement and that the local room
