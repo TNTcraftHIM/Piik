@@ -118,6 +118,35 @@ fn missing_qp_does_not_invent_samples_but_real_drops_still_count() {
     assert_eq!(detail.restrictions(), Restrictions::default());
 }
 
+#[cfg(feature = "capture")]
+#[test]
+fn codecs_without_qp_report_transient_drops_without_restricting_the_source() {
+    let input = Input {
+        pixels: 230_400,
+        fps: 30,
+    };
+    for codec in [Codec::Av1, Codec::Hevc { main_tier_ceiling: 120 }] {
+        let mut policy = QualityPolicy::new(codec, Mode::MaintainFramerate, 0);
+        // Drop one in three frames for six seconds, then encode every frame.
+        for frame in 0..360 {
+            let now_ms = frame * 1_000 / 30;
+            policy.tick(now_ms, input);
+            if frame < 180 && frame % 3 == 0 {
+                policy.report_drop();
+            } else {
+                policy.report_encoded(None, now_ms * 1_000);
+            }
+        }
+        policy.tick(12_000, input);
+        assert_eq!(policy.restrictions(), Restrictions::default(), "{codec:?}");
+        let durations = policy.limitation();
+        assert!(durations.bandwidth > 0);
+        assert_eq!(durations.cpu, 0);
+        policy.tick(13_000, input);
+        assert_eq!(policy.limitation().bandwidth, durations.bandwidth);
+    }
+}
+
 #[test]
 fn source_fps_hint_does_not_cap_an_explicit_higher_cadence() {
     let requested = settings();

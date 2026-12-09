@@ -418,13 +418,15 @@ fn run(
                         (WorkerCodec::VideoToolbox(encoder), identity)
                     }
                 };
-                if implementation.is_some() && implementation != identity {
-                    policy.clear_processing(started.elapsed().as_millis() as u64);
-                    shared.publish_limitation(&policy);
+                if implementation != identity {
+                    if implementation.is_some() {
+                        policy.clear_processing(started.elapsed().as_millis() as u64);
+                        shared.publish_limitation(&policy);
+                    }
+                    usage = identity.as_ref().map(|encoder| ProcessingFeedback::new(
+                        encoder.execution, frame_limit.unwrap_or(30), started.elapsed().as_micros() as i64,
+                    ));
                 }
-                usage = identity.as_ref().map(|encoder| ProcessingFeedback::new(
-                    encoder.execution, frame_limit.unwrap_or(30), started.elapsed().as_micros() as i64,
-                ));
                 pending_implementation = identity.clone();
                 implementation = identity;
                 codec = Some(next);

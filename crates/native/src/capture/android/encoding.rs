@@ -400,17 +400,19 @@ fn run(
             shared.retire_implementation();
             let previous = codec.take().and_then(|mut codec| codec.implementation.take());
             let next = Codec::new(&frames, fitted, video_codec, execution)?;
-            if previous.is_some() && previous != next.implementation {
-                policy.clear_processing(epoch.elapsed().as_millis() as u64);
-                shared.publish_limitation(&policy);
+            if previous != next.implementation {
+                if previous.is_some() {
+                    policy.clear_processing(epoch.elapsed().as_millis() as u64);
+                    shared.publish_limitation(&policy);
+                }
+                usage = next.implementation.as_ref().map(|implementation| {
+                    ProcessingFeedback::new(
+                        implementation.execution,
+                        fps,
+                        epoch.elapsed().as_micros() as i64,
+                    )
+                });
             }
-            usage = next.implementation.as_ref().map(|implementation| {
-                ProcessingFeedback::new(
-                    implementation.execution,
-                    fps,
-                    epoch.elapsed().as_micros() as i64,
-                )
-            });
             codec = Some(next);
             force = true;
         }
