@@ -959,7 +959,6 @@ export const zh = {
   "debug.partial": "报告缺少部分记录，详情已写入文件。",
   "debug.exportFailed": "诊断下载失败，请重试",
   "debug.saved": "诊断报告已保存",
-  "debug.appSaved": "诊断报告已保存到「下载」文件夹",
   "debug.pageOnly": "仅保存网页报告",
   "debug.appUnconfirmed": "仍在等待 App，也可以先保存网页记录。",
   "brand.home": "Piik 首页",

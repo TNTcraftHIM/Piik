@@ -961,7 +961,6 @@ export const en: Record<CopyKey, string> = {
   "debug.partial": "Some records are missing. The report includes the details.",
   "debug.exportFailed": "Could not download diagnostics; try again",
   "debug.saved": "Diagnostic report saved",
-  "debug.appSaved": "Diagnostic report saved to Downloads",
   "debug.pageOnly": "Save page report only",
   "debug.appUnconfirmed": "Still waiting for the App. You can save the webpage records first.",
   "brand.home": "Piik home",

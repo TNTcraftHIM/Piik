@@ -35,13 +35,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   invitation, actual picture and voice, continued use and attachment access.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
-- [ ] **3.0 playable-route improvement.** Complete the accepted first-release
-  behavior beyond the implemented nearer-parent and sustained-limitation
-  comparisons. Use the worker-owned limitation evidence from the automatic
-  encoding work below, including its remaining platform acceptance. Define the
-  sustained opportunity and proof of benefit, accounting for receiver-side
-  limits and delayed natural recovery.
-  [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
@@ -115,7 +108,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   including results queued for the original RTC. Identify proxies and
   tunnels in regional reachability measurements. Trace the reported sequential streamless Browser attempts
   against standby admission, activity demand and the App's own preparation.
-  Review the multi-address Pool/Search candidate while preserving early known
+  Complete review and actual-pair acceptance of the
+  [multi-address Pool/Search candidate](https://github.com/TNTcraftHIM/Piik/tree/codex/nat-retained-path), preserving early known
   endpoint checks when the additional pool is still preparing or cannot be
   allocated. Keep the accepted real-pair and selected-media evidence gate.
   Find why a same-egress Android run received STUN replies and no peer
@@ -439,8 +433,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   [network design](./research/channel-network-design.md#implementation-boundary)
   owns its cause and validation; Piik does not bundle a compositor fork.
 - [ ] **2.x: return Pion to an upstream pin.** Follow
-  [upstream #3668](https://github.com/pion/webrtc/pull/3668). Once upstream
-  includes equivalent H.264 profile matching, verify the receiver and forwarding
+  [upstream #3668](https://github.com/pion/webrtc/pull/3668), now merged into
+  `next` for v5. Wait for an equivalent v4 backport or release before replacing
+  the current v4 dependency. Then verify the receiver and forwarding
   controls and remove the temporary replacement. [Dependency provenance](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/internal/thirdparty/README.md#pion-h264-profile-matching)
   owns the patch and removal boundary.
 

@@ -751,10 +751,6 @@ pub(crate) async fn serve_owned(
             "/api/client-launcher/debug/export",
             post(diagnostics::export).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)),
         )
-        .route(
-            "/diagnostics/export",
-            post(diagnostics::save_page_report).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)),
-        )
         .merge(hosted::routes())
         .route("/api/client-launcher/site", post(approve))
         .route("/api/client-launcher/quit-preference", post(set_quit_preference))
@@ -961,7 +957,6 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
     let path = request.uri().path();
     let discovery = path == "/connect-discovery";
     let health = path == "/health";
-    let report = path == "/diagnostics/export";
     let backup = path.starts_with("/rooms/");
     let whip_methods = request
         .extensions()
@@ -996,12 +991,12 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
             return StatusCode::FORBIDDEN.into_response();
         }
     }
-    if ((health || report || backup) || (whip_methods.is_some() && origin.is_some())) && !allowed {
-        log::warn!(target: "piik.app", "{}", json!({"event":"site_access_denied","operation":if health {"health"} else if report {"export"} else if backup {"rooms"} else {"whip"},"status":403}));
+    if ((health || backup) || (whip_methods.is_some() && origin.is_some())) && !allowed {
+        log::warn!(target: "piik.app", "{}", json!({"event":"site_access_denied","operation":if health {"health"} else if backup {"rooms"} else {"whip"},"status":403}));
         return StatusCode::FORBIDDEN.into_response();
     }
     let cors =
-        origin.filter(|_| discovery || ((health || report || backup || whip_methods.is_some()) && allowed));
+        origin.filter(|_| discovery || ((health || backup || whip_methods.is_some()) && allowed));
     let private_network = headers
         .get("access-control-request-private-network")
         .is_some_and(|value| value == "true");
@@ -1015,7 +1010,7 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
                 .insert("accept-post", "application/sdp".parse().unwrap());
         }
         response
-    } else if request.method() == axum::http::Method::OPTIONS && (discovery || health || report || backup) {
+    } else if request.method() == axum::http::Method::OPTIONS && (discovery || health || backup) {
         StatusCode::NO_CONTENT.into_response()
     } else {
         next.run(request).await
@@ -1030,16 +1025,14 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
         response.headers_mut().insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
             whip_methods
-                .unwrap_or(if backup { "GET, PUT, POST, OPTIONS" } else if report { "POST, OPTIONS" } else { "GET" })
+                .unwrap_or(if backup { "GET, PUT, POST, OPTIONS" } else { "GET" })
                 .parse()
                 .unwrap(),
         );
-        if backup || report || whip_methods.is_some() {
+        if backup || whip_methods.is_some() {
             response.headers_mut().insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
-                if report {
-                    "Content-Type"
-                } else if backup {
+                if backup {
                     "Authorization, Content-Type, X-Piik-Credential"
                 } else {
                     "Authorization, Content-Type"
@@ -1047,9 +1040,6 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
                 .parse()
                 .unwrap(),
             );
-        }
-        if report {
-            response.headers_mut().insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, "X-Piik-Diagnostic-Partial".parse().unwrap());
         }
         if whip_methods.is_some() {
             response.headers_mut().insert(

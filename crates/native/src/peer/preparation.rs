@@ -118,6 +118,13 @@ fn check_not_retired(deadline: Option<Instant>, now: Instant) -> Result<()> {
     Ok(())
 }
 
+fn can_discard_optional_pool_error(socket: Option<usize>, winner: Option<usize>) -> bool {
+    match winner {
+        Some(index) => socket != Some(index),
+        None => socket != Some(0),
+    }
+}
+
 async fn survey_source(
     pair: Uuid,
     mut servers: impl Stream<Item = SocketAddrV4> + Unpin,
@@ -876,8 +883,7 @@ impl Survey {
                     ($result:expr, $socket:expr) => {
                         match $result {
                             Ok(value) => value,
-                            Err(_) if optional_pool && $socket != Some(0) &&
-                                ($socket.is_none() || $socket != winner) => {
+                            Err(_) if optional_pool && can_discard_optional_pool_error($socket, winner) => {
                                 if winner.is_none() {
                                     reads.clear();
                                     sockets.truncate(1);
@@ -1035,7 +1041,6 @@ impl Survey {
                         let SocketAddr::V4(peer) = peer else { continue; };
                         let exact_path = early && plan.observed_on_retained(index, peer);
                         if (exact_path && !exact_active) || (early && !optional_ready && !exact_path) { continue; }
-                        let directed_peer = directed || exact_path;
                         let off_plan = selected.map_or_else(|| !plan.targets.contains(&peer), |target| peer != target);
                         if off_plan && (!is_pool || winner.is_some() ||
                             !(Observation::Observed { address: *peer.ip(), port: peer.port() }).valid() ||
@@ -1057,7 +1062,7 @@ impl Survey {
                             outgoing.retain(|(_, target, _, _)| *target == peer);
                         }
                         let request = message.typ == BINDING_REQUEST && replies_left > 0;
-                        let reply = if request && selected.is_none() && !directed_peer {
+                        let reply = if request && selected.is_none() && !directed {
                             pending_replies.insert(peer, message.transaction_id);
                             None
                         } else if request {
@@ -3723,6 +3728,76 @@ pub(super) mod tests {
         drop(pool);
         assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn search_holds_exact_reply_until_it_chooses_a_pool_socket() -> Result<()> {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let exact = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let range = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(exact_addr) = exact.local_addr()? else { unreachable!() };
+        let SocketAddr::V4(range_addr) = range.local_addr()? else { unreachable!() };
+        let expires = Instant::now() + PHASE_BOUND;
+        let (task, mut events, input) = side(Uuid::new_v4(), Some(socket), ProbePlan {
+            targets: vec![exact_addr, range_addr],
+            early_targets: vec![exact_addr],
+            random: Some(RandomRole::Search),
+        }, expires)?;
+        let stop = task.abort_handle();
+
+        let result = timeout_at(expires.into(), async {
+            let key = "51".repeat(32);
+            let provider = rtc_crypto::default_provider()?;
+            let integrity = MessageIntegrity::new_short_term_integrity_with_provider(key.clone(), provider.crypto());
+            let make_packet = |kind, transaction| -> Result<Message> {
+                let mut packet = Message::new();
+                packet.build(&[Box::new(kind), Box::new(transaction)])?;
+                integrity.add_to(&mut packet)?;
+                Ok(packet)
+            };
+            input.send(UdpSignal::Ready {}).await?;
+            let (_, range_probe, search_addr) = receive(0, &range).await?;
+            let range_probe = authenticated_binding(range_probe, key.as_bytes(), provider.crypto()).unwrap();
+            receive(0, &exact).await?;
+
+            // Deliver the retained request first and let its trigger and next scheduled
+            // probe go out before permitting the range socket's return to win.
+            let exact_request = make_packet(BINDING_REQUEST, TransactionId::new())?;
+            exact.send_to(&exact_request.raw, search_addr).await?;
+            for _ in 0..2 {
+                let (_, bytes, _) = receive(0, &exact).await?;
+                let packet = authenticated_binding(bytes, key.as_bytes(), provider.crypto()).unwrap();
+                assert_eq!(packet.typ, BINDING_REQUEST, "search replied before choosing a pool socket");
+            }
+
+            let range_request = make_packet(BINDING_REQUEST, TransactionId::new())?;
+            range.send_to(&range_request.raw, search_addr).await?;
+            let (_, trigger, _) = receive(0, &range).await?;
+            let trigger = authenticated_binding(trigger, key.as_bytes(), provider.crypto()).unwrap();
+            assert_eq!(trigger.transaction_id, range_probe.transaction_id);
+            let response = make_packet(BINDING_SUCCESS, range_probe.transaction_id)?;
+            range.send_to(&response.raw, search_addr).await?;
+
+            let (_, bytes, _) = receive(0, &range).await?;
+            let reply = authenticated_binding(bytes, key.as_bytes(), provider.crypto()).unwrap();
+            assert_eq!(reply.typ, BINDING_SUCCESS);
+            assert_eq!(reply.transaction_id, range_request.transaction_id);
+            assert!(matches!(udp(events.recv().await), Some(UdpSignal::Complete)));
+            input.send(UdpSignal::Complete).await?;
+            assert_eq!(task.await??.remote, range_addr);
+            Ok::<_, anyhow::Error>(())
+        }).await;
+        stop.abort();
+        result?
+    }
+
+    #[test]
+    fn only_the_winning_socket_can_fail_an_optional_pool_after_selection() {
+        assert!(!can_discard_optional_pool_error(Some(0), None));
+        assert!(can_discard_optional_pool_error(Some(1), None));
+        assert!(can_discard_optional_pool_error(None, None));
+        assert!(can_discard_optional_pool_error(Some(0), Some(1)));
+        assert!(!can_discard_optional_pool_error(Some(1), Some(1)));
     }
 
     #[tokio::test]

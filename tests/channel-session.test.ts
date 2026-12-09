@@ -22,7 +22,6 @@ import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
 import { FeedbackAudio } from "../src/client/channel/feedback-audio";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { BrowserUpdateRequired } from "../src/client/lib/abort-signal";
-import { exportDiagnostics } from "../src/client/lib/diagnostic-export";
 import * as hosting from "../src/client/channel/hosting";
 import type { BackupHistoryRow } from "../crates/browser/src/hosting-contract";
 import { listeningVoicePublications, roomPeople, roomSessionViewing, screenAudience, screenDeliveryFailed, stagePeer } from "../src/client/channel/presentation";
@@ -18954,7 +18953,7 @@ test.each(["leave", "revoke"])("%s ends one pending room's join before its sibli
 });
 
 
-test("an approved App can export diagnostics while waiting for Native admission, and cancelling permits retry", async () => {
+test("an approved App keeps its diagnostic port while waiting for Native admission, and cancelling permits retry", async () => {
   const { session, socket } = await setup();
   const approved = { service: "piik-channel-app", ...PRODUCT_VERSION, token: "owned", port: 8793 };
   const attempt = new AbortController();
@@ -18970,14 +18969,6 @@ test("an approved App can export diagnostics while waiting for Native admission,
     const pending = session.getSnapshot();
     expect(pending).toMatchObject({ appConnected: false, appPort: undefined, diagnosticAppPort: 8793, error: null });
     expect(session.getSnapshot().pending.has("app")).toBe(true);
-    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
-    vi.stubGlobal("fetch", fetch);
-    const outcome = vi.fn(), coverage = vi.fn();
-    await exportDiagnostics(pending.diagnosticAppPort, false, new AbortController().signal, outcome, coverage);
-    expect(fetch).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:8793/diagnostics/export", expect.objectContaining({ method: "POST" }));
-    expect(coverage).toHaveBeenCalledWith(expect.objectContaining({ app: "included" }));
-    expect(outcome).toHaveBeenLastCalledWith("app-saved");
-    expect(session.getSnapshot().appConnected).toBe(false);
     attempt.abort();
     await cancelled;
     expect(first.readyState).toBe(3);

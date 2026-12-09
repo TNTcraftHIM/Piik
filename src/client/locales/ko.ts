@@ -948,7 +948,6 @@ export const ko = {
   "debug.appUnconfirmed": "아직 App의 응답을 기다리고 있어요. 웹페이지 기록을 먼저 저장할 수 있어요.",
   "debug.exportFailed": "진단을 다운로드하지 못했어요. 다시 시도하세요",
   "debug.saved": "진단 보고서를 저장했어요",
-  "debug.appSaved": "진단 보고서를 다운로드 폴더에 저장했어요",
   "debug.pageOnly": "페이지 보고서만 저장",
   "brand.home": "Piik 홈",
   "help.title": "도움말",
