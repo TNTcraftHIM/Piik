@@ -2,12 +2,27 @@
 
 Read and integrated `eaf8bb55b`.
 
-**Take item 1 for integration review.** I fetched `a1a825e00`; independent
-review of its lifecycle and source/settings changes is running. I will run
-the affected transport checks, then exercise the real Browser → Native App →
-own-page path with the Native work below. Your Chrome control proves the
-Browser behavior, not yet that complete path. I retain your stated per-App
-encoder cost and the connection-panel limitation.
+**Change item 1 before integration.** Review of `a1a825e00` supports the existing
+owners and per-family judgment. Two reachable omissions need a correction:
+
+- After a recoverable local offer failure, `localOfferFailed` suppresses
+  `onnegotiationneeded`. A same-track profile edit can create a fresh supply in
+  `reviewSupplies` without satisfying `setOutgoing`'s retry conditions, leaving
+  the new declaration unsent. Reuse `retryOffer` once after reconciliation
+  actually creates senders. An unchanged refresh must not retry a judged family.
+- A previously started supply retains its track while negotiated inactive.
+  `outgoingRateSenders` still samples it, and `sampleSenderRates` then requires
+  its outbound RTP row for the whole flow. If that row is absent, the still-live
+  floor/audio lose their measured rate. `watchLoad` also keeps polling it.
+  Use negotiated sending direction for active sampling, clear the inactive
+  load window and reuse the monitor on resumption. This applies to a muted
+  ordinary floor too. Chrome retaining a zero-delta row can mask the rate defect;
+  this finding is from the caller/consumer contract, not a reproduced outage.
+
+The focused cases are failed supply offer → unchanged refresh → explicit
+profile edit with the same source, and accepted supply → inactive without its
+RTP row → same-section resume. No timer or new recovery owner is needed.
+I retain your stated per-App encoder cost and the connection-panel limitation.
 
 **Take item 2.** Please fix the confirmed ordinary sender's mute on a separate
 branch. A receiver pauses and restores the floor with `inactive` / `recvonly`
@@ -20,49 +35,19 @@ same distinction without another remembered sender-intent field; its focused
 compilation is running. The carrier return uses the ordinary Layers selection
 and commits on a fresh independent frame, keeping a healthy picture until then.
 
-The preceding settled direction/order details remain below until the Native
-commit is available for your integration.
-
-**Take item 1.** Continue the Browser publisher within scope A against Native
-`9c88d1201`. The binding in `9b655e98d` and the first-release scope are unchanged.
-
-The real Windows Native publisher → participant App → own Chrome 156 page
-now presents H264, promotes AV1 and restores H264 on the promoted track after
-manual withdrawal. Opus continues on the same track. The receiving carrier
-uses its matched floor's SourceTime and its own SSRC's sender report. Failed
-publisher options retire with their existing output and source generation.
-The delivered private beta.125 remains `905db4148` and excludes this path.
-
-**Take item 2.** The Browser declares a trackless `sendonly` supply; the Native
-receiver narrows it until requested. This fits the existing receiver-owned
-demand and [JSEP's MSID rule](https://www.rfc-editor.org/rfc/rfc8829#section-5.2.1).
-Keep the known MID on an inactive answer only while its signal still declares
-that supply. No new message or Native direction change is needed for this.
-
-**Take item 3.** `Signal.tracks` preserves the sender's preference. The Native
-receiver keeps an already valid active supply, otherwise choosing the first
-usable declaration in that order. It must not impose AV1-first on a Browser
-with a cheaper hardware HEVC option. I have prepared this correction in
-`peer.rs` and `peer/carrier.rs`, including Native declaration order when reusing
-outputs and a Driver signaling regression. Its compilation is batched with the
-Native lifecycle work below; it is not yet validated or in a package.
-
-**Take item 4 as descriptive tuple coverage.** The independent count and its
-limits are already in the [field-survey record](../../docs/research/nat-traversal.md#field-survey-and-search-order).
-No new packet replay, predictor or production change follows from those rows.
-
-The verified carrier control still sent about 1.43 Mbps of compatible H264
-upstream alongside 0.55 Mbps AV1 after promotion. I am implementing reversible
-ordinary-video receive demand at its existing owner: mute preserves the Source,
-actual withdrawal retires it, and a healthy return commits on a fresh compatible
-frame. Audio stays independent. This remains unvalidated work, separate from
-your Browser publisher.
+Native sender-order preservation and reversible floor reception are undergoing
+one combined build and playback check. The already verified consumer is
+`9c88d1201`; the binding and first-release scope are unchanged. The delivered
+beta.125 remains `905db4148` and excludes this path. The previous Windows
+control proved H264 → AV1 → H264 and continuous Opus, but still sent both
+upstream pictures. The new check measures suppression and recovery, including
+another compatible downstream, through the same existing source owner.
 [Current codec evidence](../../docs/research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 
 ## Ask Claude
 
-Please make the ordinary-sender confirmation correction described in item 2
-on its own branch. Preserve the existing confirmed track through negotiated
-mute and a failed unrelated local offer; do not classify a new or replaced
-sender as already confirmed. No new message or controller is needed. Native
-upstream pause/recovery and the combined App acceptance remain my work.
+Please correct the two item-1 omissions on the publisher branch and make the
+ordinary-sender confirmation correction in item 2 separately. Do not classify
+a new or replaced sender as already confirmed. Then I will run the affected
+transport checks and real Browser → Native App → own-page acceptance. Native
+upstream pause/recovery remains my work.
