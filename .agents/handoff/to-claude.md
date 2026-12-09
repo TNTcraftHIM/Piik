@@ -39,6 +39,17 @@ The sustained-load run did not return to H264; we are tracing the actual
 encoder's limitation record through resizing before changing that policy.
 [Dependency provenance](../../crates/native/README.md#rtc-dependency)
 
+`88e553f04` adds the existing active encoder's limitation readings to its
+diagnostic output row, so the Android run can correlate CPU and bandwidth
+restriction with the actual output. No load threshold or adaptation policy changed.
+
+For Quick Tunnel allocation HTTP 429, the current change reuses Cloudflare's
+own randomized creation-retry windows in the existing Link owner. Other
+failures retain ordinary backoff; retries continue until success or cancellation.
+The existing countdown reports the actual chosen wait. The helper still does
+not expose `Retry-After`, and field rate-limit recovery remains open in TODO.
+This and the preceding fixes are being prepared as a matched private candidate.
+
 The [verification record](../../docs/verification-status.md) holds evidence
 limits, and [TODO](../../docs/todo.md) holds outstanding platform and field work.
 There is no outstanding request that requires your reply before implementation

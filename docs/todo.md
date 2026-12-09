@@ -227,8 +227,9 @@ independent networks continue under [Next](#next).
   after explicit certificate confirmation, including the Native connection.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network.
-  Establish the cause of frequent Quick Tunnel allocation HTTP 429s on the
-  reporting networks. Both 2.x and 3.0 have recorded failed first allocations;
+  Field-test the allocation-specific retry backoff and establish the cause of
+  frequent Quick Tunnel HTTP 429s on the reporting networks.
+  Both 2.x and 3.0 have recorded failed first allocations;
   existing failure-selected reports cannot compare their first-attempt success
   rates. Keep allocation failures separate from edge registration and manual
   address checks.

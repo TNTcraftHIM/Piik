@@ -23,6 +23,10 @@ const EXIT_OUTPUT_GRACE: Duration = Duration::from_secs(1);
 // Match cloudflared's default edge backoff window: https://github.com/cloudflare/cloudflared/blob/dc57315806d5faa8715f728fd37b5302c81c467b/retry/backoffhandler.go
 const RETRY_FIRST: Duration = Duration::from_secs(2);
 const RETRY_MAX: Duration = Duration::from_secs(32);
+// Quick Tunnel creation rate limits use the window from cloudflared's component tests:
+// https://github.com/cloudflare/cloudflared/commit/11136385a2
+const RATE_LIMIT_RETRY_FIRST: Duration = Duration::from_secs(10);
+const RATE_LIMIT_RETRY_MAX: Duration = Duration::from_secs(60);
 const MAX_LOG_LINE: usize = 64 * 1024;
 
 #[derive(Debug)]
@@ -241,9 +245,22 @@ impl Link {
                     };
                     if ended.reason != "tunnel-unavailable" {
                         ended.record();
-                        let backoff = self.retry;
+                        let rate_limited = ended.progress == Progress::AllocationHttpStatus(429);
+                        let (first, max) = if rate_limited {
+                            (RATE_LIMIT_RETRY_FIRST, RATE_LIMIT_RETRY_MAX)
+                        } else {
+                            (RETRY_FIRST, RETRY_MAX)
+                        };
+                        // An acquisition keeps one backoff window even if its failures change.
+                        let window = self.retry.clamp(first, max);
+                        self.retry = window.saturating_mul(2).min(max);
+                        let backoff = if rate_limited {
+                            let random = f64::from(Uuid::new_v4().as_fields().0) / f64::from(u32::MAX);
+                            window.mul_f64(0.5 + random * 0.5)
+                        } else {
+                            window
+                        };
                         let retry_at = Instant::now() + backoff;
-                        self.retry = backoff.saturating_mul(2).min(RETRY_MAX);
                         log::info!(target: "piik.app", "{}", serde_json::json!({"event":"public_address_retry","delayMs":backoff.as_millis()}));
                         Carrier::Waiting { attempt: *attempt, failure: ended, retry_at }
                     } else {
@@ -766,9 +783,11 @@ mod tests {
         std::fs::write(&program, script).unwrap();
         piik_native::diagnostics::install().unwrap();
         let mut link = Link::acquiring(program.clone(), LOCAL.into());
-        link.retry = Duration::from_millis(400);
+        let before = Instant::now();
         let waiting = next(&mut link).await;
         let Address::Waiting { attempt: 1, failure: ended, retry_at } = waiting else { panic!("expected the provider failure") };
+        assert!(retry_at >= before + Duration::from_secs(5));
+        assert!(retry_at <= Instant::now() + Duration::from_secs(10));
         // Read at once: the tail is bounded, and the process's other tests write to it too.
         let facts = serde_json::to_string(&piik_native::diagnostics::session_tail(0)).unwrap();
         assert_eq!(ended.status, Some(1));
@@ -776,9 +795,15 @@ mod tests {
         assert!(timeout(Duration::from_millis(100), link.changed()).await.is_err(), "retry waits for backoff");
         assert_eq!(next(&mut link).await, Address::Acquiring { attempt: 2 });
         assert!(Instant::now() >= retry_at);
-        assert!(matches!(next(&mut link).await, Address::Waiting { attempt: 2, .. }));
+        let before = Instant::now();
+        let Address::Waiting { attempt: 2, retry_at, .. } = next(&mut link).await else { panic!("expected a second provider failure") };
+        assert!(retry_at >= before + Duration::from_secs(10));
+        assert!(retry_at <= Instant::now() + Duration::from_secs(20));
         assert_eq!(link.cancel().await, Address::Unavailable(Ended::of("tunnel-stopped")));
-        assert!(timeout(Duration::from_millis(850), link.changed()).await.is_err(), "cancelled backoff never starts another child");
+        tokio::time::pause();
+        let after_retry = retry_at + Duration::from_secs(1);
+        assert!(tokio::time::timeout_at(after_retry, link.changed()).await.is_err(), "cancelled backoff never starts another child");
+        tokio::time::resume();
 
         stand_in::create(directory.path(), "recovered-address");
         assert_eq!(link.replace().await, Address::Acquiring { attempt: 1 });
