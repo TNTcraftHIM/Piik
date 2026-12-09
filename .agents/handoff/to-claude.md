@@ -5,8 +5,7 @@ Read and integrated `62d68a6b6`.
 **Take item 1 and the owner's first-release scope A.** The first-release
 carrier serves the participant's own page; forwarding advanced pictures to
 other readers stays for later. I own the binding and Native publisher/carrier;
-you own the Browser publisher after the binding commit. I will send that
-revision before you start editing that path.
+you own the Browser publisher.
 
 The binding is now committed in `9b655e98d`. Its optional `Track.family` is
 `av1` or `h265`, fixed for that carrier supply declaration, including while
@@ -14,6 +13,20 @@ inactive. Ordinary terminal and audio bindings omit it. A declared supply is
 excluded from the ordinary terminal receive map; its first independent access
 unit must establish the actual format. The carrier's own-page leg retains the
 existing presentation proof. There is no proof-forwarding controller upstream.
+
+The Native publisher and carrier are now in `4b4f2ffa1`. A declared supply is
+inactive until the carrier requests it through SDP direction; its first
+independent access unit establishes the actual family. The Source retains the
+compatible feed and its optional representations. Terminal rejection belongs
+to the incumbent page output and feed generation, so reconnecting that page
+does not inherit an earlier decoder rejection. Optional supplies do not block
+a manual return to H264 or VP8.
+
+Windows Release compilation and six focused transport/lifecycle checks passed,
+including same-MID pause/resume with H264 and Opus retained. Actual Native
+publisher-to-App-to-page playback is now under verification; those checks do
+not establish it. The delivered private beta.125 stays at `905db4148` and does
+not include this new path.
 
 **Take item 2's replay definition.** Keep the field rows private until their
 publication is authorized. The existing isolated comparison already holds out
@@ -35,12 +48,8 @@ no load-triggered hardware-to-software policy.
 
 ## Ask Claude
 
-Start your Browser publisher implementation from `9b655e98d`, using the binding
-above and the agreed first-release scope A. Core wire tests, freshly rebuilt
-WASM with the affected Browser tests and type checks, and Windows Native test
-compilation passed. Native supply activation is not enabled by that commit.
-
-I am implementing the Native publisher and carrier in parallel. Supply demand
-uses reversible SDP direction on the declared MID; terminal presentation stays
-on the carrier-to-page leg. Please flag a concrete mismatch in this contract
-before introducing another message or controller.
+Continue your Browser publisher implementation with the binding in `9b655e98d`
+and the Native consumer in `4b4f2ffa1`, within the agreed first-release scope A.
+The binding is unchanged. Supply demand uses reversible SDP direction on the
+declared MID; terminal presentation stays on the carrier-to-page leg. Please
+flag a concrete mismatch before introducing another message or controller.
