@@ -1958,9 +1958,16 @@ impl Driver {
             pair.outputs.iter().map(|((flow, _), output)| (*flow, output))
                 .chain(pair.picture.iter().map(|picture| (picture.flow, &picture.output)))
                 .chain(pair.carrier_outputs())
-                .map(move |(flow, output)| serde_json::json!({
-                    "pairId":pair.plan.id, "flowId":flow, "outputId":output.id, "sourceId":output.source
-                }))
+                .map(move |(flow, output)| {
+                    let mut row = serde_json::json!({
+                        "pairId":pair.plan.id, "flowId":flow, "outputId":output.id, "sourceId":output.source
+                    });
+                    let limitations = output.diagnostic_encoder_limitations();
+                    if !limitations.is_empty() {
+                        row["encoderLimitations"] = limitations.into();
+                    }
+                    row
+                })
         }).collect();
         Ok(serde_json::json!({"connections": connections, "publications": publications,
             "sources": sources, "outputs": outputs, "pictureEligibility": picture_eligibility}))

@@ -419,7 +419,10 @@ impl Driver {
 #[cfg(all(test, windows, feature = "capture"))]
 #[tokio::test]
 async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> Result<()> {
-    use crate::capture::{VideoCodec, VideoCodecMode};
+    use crate::capture::{
+        ActualEncoderExecution, EncoderImplementation, LimitationDurations, LimitationReading,
+        VideoCodec, VideoCodecMode,
+    };
     use crate::peer::tests::support::{h264, Fixture};
 
     let mut fixture = Fixture::new(h264()).await?;
@@ -554,6 +557,14 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         let av1 = crate::media::video::Video::new(floor.time(), floor.changed());
         let codec = VideoCodec::Av1.matching_format();
         av1.set_codec(codec.clone())?;
+        av1.attach_limitation_reader(|| Some(LimitationReading {
+            encoder: 42,
+            durations: LimitationDurations { none: 20, bandwidth: 300, cpu: 4_000 },
+        }));
+        av1.attach_implementation_reader(|| Some(EncoderImplementation {
+            provider: None,
+            execution: ActualEncoderExecution::Software,
+        }));
         let input = trial.output.video_input().unwrap().upgrade().unwrap();
         trial.output.confirm(Some(vec![
             crate::media::RtpCodecParameters { rtp_codec: source.codec().clone(), payload_type: 96 },
@@ -561,10 +572,25 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         ]), Some(&source));
         input.select(&av1, true)?;
         input.set_active(true);
+        let trial_row = |snapshot: &serde_json::Value| {
+            snapshot["outputs"].as_array().unwrap().iter()
+                .find(|row| row["outputId"] == output.to_string()).cloned().unwrap()
+        };
+        let pending = fixture.driver.local_diagnostics().await?;
+        assert!(trial_row(&pending).get("encoderLimitations").is_none());
         av1.write(crate::EncodedFrame { bytes: vec![1], keyframe: true, vp8: None, presentation_time: Instant::now() });
         input.sent_trial_packet(&av1, codec);
         fixture.driver.picture_receipt(fixture.sink, receipt).await;
         assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, output);
+        let live = trial_row(&fixture.driver.local_diagnostics().await?);
+        assert_eq!(live["sourceId"], source.id.to_string());
+        assert_eq!(live["flowId"], key.0.to_string());
+        assert_eq!(live["pairId"], fixture.sink.to_string());
+        let encoder = &live["encoderLimitations"][0];
+        assert_eq!(encoder["encoderId"], 42);
+        assert_eq!(encoder["format"]["mime"], "video/AV1");
+        assert_eq!(encoder["implementation"]["execution"], "software");
+        assert_eq!(encoder["durationsMs"], serde_json::json!({"none":20, "bandwidth":300, "cpu":4000}));
         fixture.driver.event(Event::EncodingFailed {
             publication_id: scope.publication_id, source: source.id, video: av1, retired_supply: None,
         }).await?;

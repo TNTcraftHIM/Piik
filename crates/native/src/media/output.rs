@@ -461,6 +461,24 @@ impl Output {
             Input::Rtp(_) => None,
         }
     }
+    pub fn diagnostic_encoder_limitations(&self) -> Vec<serde_json::Value> {
+        #[cfg(feature = "capture")]
+        {
+            self.encodings.iter().filter_map(|encoding| {
+                let Input::Video(input) = &encoding.input else { return None };
+                let (video, reading) = input.current_limitation()?;
+                Some(serde_json::json!({
+                    "rid": encoding.rid,
+                    "encoderId": reading.encoder,
+                    "format": video.codec().map(diagnostic_format),
+                    "implementation": video.implementation(),
+                    "durationsMs": reading.durations,
+                }))
+            }).collect()
+        }
+        #[cfg(not(feature = "capture"))]
+        Vec::new()
+    }
     #[cfg(feature = "capture")]
     pub fn video_inputs(&self) -> Vec<(String, Weak<video::Input>)> {
         self.encodings
