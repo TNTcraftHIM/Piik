@@ -22,8 +22,7 @@ export function ChannelInlineConfirm({ label, accessibleLabel = label, question,
   useLayer(open, cancel, true);
   useLayoutEffect(() => {
     if (open) {
-      container.current?.scrollIntoView({ block: "nearest" });
-      container.current?.querySelector("button")?.focus({ preventScroll: true });
+      container.current?.querySelector("button")?.focus();
     } else if (returnFocus.current) {
       returnFocus.current = false;
       container.current?.querySelector("button")?.focus();
