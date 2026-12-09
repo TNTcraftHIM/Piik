@@ -561,6 +561,7 @@ impl Output {
         if self.same_picture_candidates(source) { return; }
         self.encoder_formats = source.encoder_candidates().to_vec();
         self.trial_attempt = None;
+        self.rejected_carrier = None;
         if let Some(input) = self.video_input().and_then(|i| i.upgrade()) {
             if let Some(feed) = input.presented_feed() {
                 if feed.codec().is_some_and(|codec| !self.permits_picture_family(codec)) {

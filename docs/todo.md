@@ -89,10 +89,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   profile-only compatibility rule.
   Complete Browser publisher implementation and end-to-end acceptance of
   advanced-codec delivery from Browser and App publishers through a
-  participant's App to their own page. Native supply and receive lifetimes are
-  implemented; correct the relay's AV1 receive declaration and retire failed
-  publisher options with their owning feed, then verify actual presentation and compatible recovery with
-  independent audio before including the path in a candidate. Advanced pictures
+  participant's App to their own page on the remaining platforms and independent
+  networks. Review the compatible upstream supply retained after own-page
+  promotion, including its effect on constrained uplinks and recovery when the
+  advanced supply ends. Advanced pictures
   through an App forwarding to other readers remain after-release work.
   With that path, accept an external AV1 sequence's expansion within negotiation
   by replacing the feed on an independent frame, retaining the old feed's

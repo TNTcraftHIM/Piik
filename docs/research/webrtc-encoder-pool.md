@@ -162,8 +162,19 @@ the existing Source lifetime. Their family is explicit in the Track binding,
 and reversible SDP direction carries demand. Only an independent access unit
 establishes the received format. Presentation proof stays on the App-to-page
 leg, with the compatible picture and independent audio retained during a trial.
-Native protocol and lifecycle checks cover this path; actual publisher-to-App-
-to-page playback and the Browser publisher implementation still need acceptance.
+The received representation shares the matched compatible feed's source clock;
+each SSRC uses its own sender report to correlate its RTP timestamps. Failed
+publisher options belong to the existing output and source generation.
+
+A Windows Native publisher-to-App-to-Chrome 156 control presented H264, switched
+to AV1 and restored H264 on the promoted track after manual withdrawal. Opus
+continued on the same track throughout. During five seconds after promotion,
+both upstream H264 layers and AV1 each admitted 150 access units. Their final
+send-rate samples were 1.43 Mbps combined H264 and 0.55 Mbps AV1; the App-to-page
+leg carried only AV1 video. Advanced delivery currently adds upstream traffic
+while retaining the compatible supply. Browser publisher implementation,
+constrained-uplink behavior and remaining platform acceptance stay in
+[TODO](../todo.md#now).
 
 A Chrome 156 control paused an AV1 media section through ordinary SDP direction
 changes while H264 and Opus continued. Resuming the same section produced an

@@ -118,8 +118,9 @@ export function channelConnectionRows(state: ChannelSnapshot, sessionId: string,
     const localDisplay = presents(from, to, sample.publicationId);
     // The selected presentation names the upstream it actually consumes. A preparing
     // route for the same publication has no claim to the current page's playback.
+    // Like source audio, page playback belongs to the flow and appears once.
     const display = sample.ownerSessionId !== sessionId && sample.selected
-      && sample.direction === "receive" && sample.media === "video"
+      && sample.direction === "receive" && video === sample
       && presents(to, sessionId, sample.publicationId)?.selected
       ? samples.find(other => {
         if (other.ownerSessionId !== sessionId || other.peerId !== to || !other.selected

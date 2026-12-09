@@ -848,6 +848,13 @@ fn diagnostic_publication(info: &PublicationInfo) -> serde_json::Value {
 }
 
 impl Pair {
+    fn carrier_outputs(&self) -> impl Iterator<Item = (Uuid, &Output)> {
+        self.carriers.outputs.iter().filter_map(|carrier| {
+            let floor = self.outputs.get(&(carrier.flow, MediaKind::Video))?;
+            carrier.belongs_to(floor).then_some((carrier.flow, &carrier.output))
+        })
+    }
+
     fn project_metrics(&self, measured: transport::TransportMetrics, scoped: impl Fn(Uuid) -> bool) -> PeerConnectionMetrics {
         let mut streams = Vec::new();
         for stream in measured.streams {
@@ -856,10 +863,29 @@ impl Pair {
                     .iter()
                     .find(|((_, kind), output)| {
                         *kind == stream.media && output.stream == stream.stream
+                            && stream.counters.output_id == Some(output.id)
                     })
                     .map(|((flow, _), _)| *flow)
+                    .or_else(|| {
+                        if stream.media != MediaKind::Video || stream.counters.packets == 0 {
+                            return None;
+                        }
+                        self.carrier_outputs()
+                            .find(|(_, output)| {
+                                output.stream == stream.stream
+                                    && stream.counters.output_id == Some(output.id)
+                            })
+                            .map(|(flow, _)| flow)
+                    })
             } else {
-                self.remote.get(&stream.stream).copied()
+                self.carriers.receiving.values().find_map(|input| {
+                    let supply = &input.supply;
+                    (stream.media == MediaKind::Video
+                        && stream.counters.packets > 0
+                        && supply.stream_id == stream.stream
+                        && supply.mid.to_string() == stream.counters.mid)
+                        .then_some(supply.flow_id)
+                }).or_else(|| self.remote.get(&stream.stream).copied())
             };
             let plan = if stream.outgoing {
                 &self.plan.outgoing
@@ -903,6 +929,24 @@ impl Pair {
 
     fn established(&self) -> bool {
         PeerState::established(self.state.load(Ordering::Acquire))
+    }
+
+    fn declared_tracks(&self) -> Vec<WireTrack> {
+        self.outputs
+            .iter()
+            .map(|((flow_id, _), out)| (*flow_id, out.stream.clone()))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(|(flow_id, stream_id)| WireTrack { flow_id, stream_id, family: None })
+            .chain(self.carriers.outputs.iter()
+                .filter(|supply| self.outputs.get(&(supply.flow, MediaKind::Video))
+                    .is_some_and(|floor| supply.belongs_to(floor)))
+                .map(|supply| WireTrack {
+                    flow_id: supply.flow,
+                    stream_id: supply.output.stream.clone(),
+                    family: Some(supply.family),
+                }))
+            .collect()
     }
 
     fn output_ids(&self) -> HashSet<Uuid> {
@@ -1906,6 +1950,7 @@ impl Driver {
         let outputs: Vec<_> = self.pairs.values().flat_map(|pair| {
             pair.outputs.iter().map(|((flow, _), output)| (*flow, output))
                 .chain(pair.picture.iter().map(|picture| (picture.flow, &picture.output)))
+                .chain(pair.carrier_outputs())
                 .map(move |(flow, output)| serde_json::json!({
                     "pairId":pair.plan.id, "flowId":flow, "outputId":output.id, "sourceId":output.source
                 }))
@@ -2043,9 +2088,19 @@ impl Driver {
             return;
         };
         if let Some(index) = p.carriers.outputs.iter().position(|supply|
-            supply.flow == key.0 && supply.output.source == source && supply.output.id == output)
+            key.1 == MediaKind::Video && supply.flow == key.0
+                && supply.output.source == source && supply.output.id == output)
         {
-            p.carriers.outputs.swap_remove(index).output.close(&p.pc).await;
+            let supply = p.carriers.outputs.swap_remove(index);
+            #[cfg(feature = "capture")]
+            if picture::live_capture(&self.local_producers, source)
+                .is_some_and(|current| supply.matches_source(&current))
+            {
+                if let Some(floor) = p.outputs.get_mut(&key).filter(|floor| supply.belongs_to(floor)) {
+                    floor.reject_carrier(&supply.floor, supply.family);
+                }
+            }
+            supply.output.close(&p.pc).await;
             return;
         }
         if p.outputs.get(&key).is_some_and(|current|
@@ -2942,20 +2997,7 @@ impl Driver {
             udp: None,
             description: Some(description),
             candidate: None,
-            tracks: Some(
-                p.outputs
-                    .iter()
-                    .map(|((flow_id, _), out)| (*flow_id, out.stream.clone()))
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .into_iter()
-                    .map(|(flow_id, stream_id)| WireTrack { flow_id, stream_id, family: None })
-                    .chain(p.carriers.outputs.iter().map(|supply| WireTrack {
-                        flow_id: supply.flow,
-                        stream_id: supply.output.stream.clone(),
-                        family: Some(supply.family),
-                    }))
-                    .collect(),
-            ),
+            tracks: Some(p.declared_tracks()),
             resync: None,
             exchange_id: Some(exchange),
         }
@@ -2970,13 +3012,13 @@ impl Driver {
             }
         }
         if let (Some(pair), Some(tracks)) = (self.pairs.get(&id), payload.tracks.as_mut()) {
+            let declared = pair.declared_tracks();
             tracks.retain(|track| {
-                pair.plan
-                    .outgoing
-                    .iter()
-                    .any(|flow| flow.id == track.flow_id)
-                    && pair.outputs.iter().any(|((flow, _), out)| {
-                        *flow == track.flow_id && out.stream == track.stream_id
+                pair.plan.outgoing.iter().any(|flow| flow.id == track.flow_id)
+                    && declared.iter().any(|current| {
+                        current.flow_id == track.flow_id
+                            && current.stream_id == track.stream_id
+                            && current.family == track.family
                     })
             });
         }
@@ -3810,6 +3852,7 @@ impl Driver {
             },
             layers: layered.then(|| crate::media::video::Layers::new(rids.clone())),
         };
+        let mut time = None;
         let carrier = if let Some(family) = carrier_family {
             let Some(input) = p.carriers.receiving.get_mut(&flow_id).filter(|input| {
                 input.supply.family == family && input.supply.stream_id == stream
@@ -3817,6 +3860,7 @@ impl Driver {
             }) else { return Ok(()); };
             input.pictures.begin(&stream, family, reader);
             input.reader = Some(reader);
+            time = Some(input.floor.time());
             Some((input.pictures.clone(), stream.clone(), family))
         } else {
             None
@@ -3847,7 +3891,6 @@ impl Driver {
                 input: Option<(crate::media::incoming::Incoming, watch::Receiver<u64>)>,
             }
             let mut layers: HashMap<u32, Layer> = HashMap::new();
-            let mut time: Option<crate::media::clock::SourceTime> = None;
             let changed = Arc::new(Notify::new());
             'reading: loop {
                 let event = tokio::select! {

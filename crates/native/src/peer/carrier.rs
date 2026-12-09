@@ -38,14 +38,30 @@ pub(super) struct CarrierInput {
     pub(super) pictures: CarrierPictures,
     pub(super) reader: Option<Uuid>,
     source: Uuid,
-    floor: Video,
+    pub(super) floor: Video,
     first_picture_by: Instant,
 }
 
 pub(super) struct CarrierOutput {
     pub(super) flow: Uuid,
     pub(super) family: CarrierFamily,
+    pub(super) incumbent: Uuid,
+    #[cfg(feature = "capture")]
+    pub(super) floor: Video,
     pub(super) output: Output,
+}
+
+impl CarrierOutput {
+    pub(super) fn belongs_to(&self, incumbent: &Output) -> bool {
+        self.incumbent == incumbent.id && self.output.source == incumbent.source
+    }
+
+    #[cfg(feature = "capture")]
+    pub(super) fn matches_source(&self, source: &Source) -> bool {
+        self.output.source == source.id
+            && source.video().is_some_and(|floor| floor.same(&self.floor))
+            && self.output.same_picture_candidates(source)
+    }
 }
 
 fn sole_linked_output(
@@ -250,31 +266,35 @@ impl Driver {
                     {
                         return None;
                     }
-                    Some((flow.id, source))
+                    Some((flow.id, floor, source))
                 })
-                .flat_map(|(flow, source)| {
-                    let formats = source
+                .flat_map(|(flow, incumbent, source)| {
+                    let floor = source.video().expect("selected capture has video");
+                    source
                         .picture_candidates()
-                        .map(|codec| codec.matching_format())
-                        .collect::<Vec<_>>();
-                    formats.into_iter().filter_map(move |codec| {
-                        Some((flow, codec.carrier_family()?, codec, source.clone()))
-                    })
+                        .filter_map(|codec| {
+                            let codec = codec.matching_format();
+                            let family = codec.carrier_family()?;
+                            (!incumbent.rejected_carrier(floor, family))
+                                .then(|| (flow, incumbent.id, family, codec, source.clone()))
+                        })
+                        .collect::<Vec<_>>()
                 })
                 .collect();
             let mut next = Vec::new();
             for existing in std::mem::take(&mut pair.carriers.outputs) {
-                if expected.iter().any(|(flow, family, _, source)| {
+                if expected.iter().any(|(flow, incumbent, family, _, source)| {
                     existing.flow == *flow
+                        && existing.incumbent == *incumbent
                         && existing.family == *family
-                        && existing.output.source == source.id
+                        && existing.matches_source(source)
                 }) {
                     next.push(existing);
                 } else {
                     existing.output.close(&pair.pc).await;
                 }
             }
-            for (flow, family, codec, source) in expected {
+            for (flow, incumbent, family, codec, source) in expected {
                 if next
                     .iter()
                     .any(|existing| existing.flow == flow && existing.family == family)
@@ -295,6 +315,8 @@ impl Driver {
                     Ok(output) => next.push(CarrierOutput {
                         flow,
                         family,
+                        incumbent,
+                        floor: source.video().unwrap().clone(),
                         output,
                     }),
                     Err(error) => log::warn!("Native carrier declaration failed: {error}"),
@@ -547,6 +569,115 @@ impl Driver {
     }
 }
 
+#[cfg(all(test, feature = "capture"))]
+#[tokio::test]
+async fn carrier_metrics_follow_actual_outputs_and_receiving_mids() -> Result<()> {
+    use crate::peer::tests::support::{vp8, Fixture};
+    use str0m::media::Mid;
+
+    let mut fixture = Fixture::new(vp8()).await?;
+    let result = async {
+        let sink = fixture.sink;
+        let outgoing = fixture.plans.last().unwrap().outgoing[0].id;
+        let key = (outgoing, MediaKind::Video);
+        fixture
+            .until(|f| f.driver.pairs[&sink].outputs.contains_key(&key))
+            .await?;
+        let incoming = fixture.plans[0].incoming[0];
+        let pair = fixture.driver.pairs.get_mut(&sink).unwrap();
+        let source = &fixture.driver.sources[&pair.outputs[&key].source];
+        let output = Output::new_carrier_supply(
+            &pair.pc,
+            source,
+            crate::capture::VideoCodec::Av1.matching_format(),
+            sink,
+            key,
+            fixture.driver.events.clone(),
+            pair.reports.clone(),
+        )
+        .await?;
+        let output_id = output.id;
+        let stream_id = output.stream.clone();
+        pair.carriers.outputs.push(CarrierOutput {
+            flow: outgoing,
+            family: CarrierFamily::Av1,
+            incumbent: pair.outputs[&key].id,
+            floor: source.video().unwrap().clone(),
+            output,
+        });
+        pair.plan.incoming.push(incoming);
+        let supply = CarrierSupply {
+            mid: Mid::from("receive"),
+            flow_id: incoming.id,
+            stream_id: stream_id.clone(),
+            family: CarrierFamily::Av1,
+        };
+        pair.carriers.supplies.push(supply.clone());
+        pair.carriers.receiving.insert(
+            incoming.id,
+            CarrierInput {
+                supply,
+                pictures: CarrierPictures::new(fixture.driver.bandwidth_changed.clone()),
+                reader: None,
+                source: source.id,
+                floor: source.video().unwrap().clone(),
+                first_picture_by: Instant::now(),
+            },
+        );
+        let sample = |outgoing, output_id, mid: &str, packets| transport::TransportStreamMetric {
+            stream: stream_id.clone(),
+            outgoing,
+            media: MediaKind::Video,
+            counters: metrics::StreamCounters {
+                output_id,
+                mid: mid.into(),
+                rid: Some("high".into()),
+                codec: Some("video/AV1".into()),
+                sample_timestamp_ms: 1000.0,
+                age_ms: 0.0,
+                bytes: packets * 100,
+                packets,
+                video_output: None,
+                send_bps: None,
+                rtt_ms: None,
+                loss_fraction: None,
+                jitter_ms: None,
+            },
+        };
+        let measured = transport::TransportMetrics {
+            connection_id: pair.pc.instance,
+            sample_timestamp_ms: None,
+            age_ms: None,
+            rtt_ms: None,
+            bwe_bps: None,
+            streams: vec![
+                sample(true, Some(output_id), "send", 0),
+                sample(true, Some(Uuid::new_v4()), "send", 13),
+                sample(false, None, "other", 17),
+                sample(true, Some(output_id), "send", 2),
+                sample(false, None, "receive", 3),
+            ],
+        };
+        let projected = pair.project_metrics(measured, |id| id == incoming.publication_id);
+        assert_eq!(projected.streams.len(), 2);
+        let send = &projected.streams[0];
+        assert_eq!(
+            (send.flow_id, send.direction, send.counters.bytes),
+            (outgoing, "send", 200)
+        );
+        let receive = &projected.streams[1];
+        assert_eq!(
+            (receive.flow_id, receive.direction, receive.counters.bytes),
+            (incoming.id, "receive", 300)
+        );
+        assert_eq!(receive.counters.rid.as_deref(), Some("high"));
+        Ok(())
+    }
+    .await;
+    fixture.close().await;
+    result
+}
+
 #[cfg(test)]
 #[test]
 fn linked_output_must_be_the_only_active_or_requested_reader_of_this_source() {
@@ -643,6 +774,382 @@ async fn terminal_rejection_follows_the_incumbent_and_floor_generation() -> Resu
         Ok(())
     }
     .await;
+    fixture.close().await;
+    result
+}
+
+#[cfg(all(test, feature = "capture"))]
+#[tokio::test]
+async fn signal_retains_current_inactive_carrier_declaration_and_drops_retired_binding(
+) -> Result<()> {
+    use crate::peer::tests::support::{vp8, Fixture};
+
+    let mut fixture = Fixture::new(vp8()).await?;
+    let result = async {
+        let sink = fixture.sink;
+        let flow = fixture.plans.last().unwrap().outgoing[0].id;
+        let key = (flow, MediaKind::Video);
+        fixture
+            .until(|f| {
+                f.driver.pairs[&sink].outputs.contains_key(&key)
+                    && f.driver.pairs[&sink].pending_offer.is_none()
+            })
+            .await?;
+        let pair = fixture.driver.pairs.get_mut(&sink).unwrap();
+        let source = &fixture.driver.sources[&pair.outputs[&key].source];
+        let floor = pair.outputs[&key].stream.clone();
+        let codec = crate::capture::VideoCodec::Av1.matching_format();
+        let output = Output::new_carrier_supply(
+            &pair.pc,
+            source,
+            codec,
+            sink,
+            key,
+            fixture.driver.events.clone(),
+            pair.reports.clone(),
+        )
+        .await?;
+        let stream = output.stream.clone();
+        pair.carriers.outputs.push(CarrierOutput {
+            flow,
+            family: CarrierFamily::Av1,
+            incumbent: pair.outputs[&key].id,
+            floor: source.video().unwrap().clone(),
+            output,
+        });
+
+        fixture.driver.offer(sink).await?;
+        let offered = fixture.driver.pairs[&sink]
+            .pending_offer
+            .as_ref()
+            .unwrap()
+            .signal
+            .clone();
+        let exchange = offered.exchange_id;
+        async fn signal(
+            commands: &mut mpsc::Receiver<NativeEvent>,
+            sink: Uuid,
+            exchange: Option<Uuid>,
+        ) -> Signal {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while let Some(command) = commands.recv().await {
+                    if let NativeEvent::Command(Command::Signal { pair_id, payload }) = command {
+                        if pair_id == sink && payload.exchange_id == exchange {
+                            return payload;
+                        }
+                    }
+                }
+                panic!("signal channel closed");
+            })
+            .await
+            .expect("pending SDP must be emitted")
+        }
+        let first = signal(&mut fixture.commands, sink, exchange).await;
+        let tracks = first.tracks.unwrap();
+        assert!(tracks
+            .iter()
+            .any(|t| t.flow_id == flow && t.stream_id == floor && t.family.is_none()));
+        assert!(tracks.iter().any(|t| t.flow_id == flow
+            && t.stream_id == stream
+            && t.family == Some(CarrierFamily::Av1)));
+        assert!(first.picture.is_none());
+
+        let pair = fixture.driver.pairs.get_mut(&sink).unwrap();
+        pair.carriers
+            .outputs
+            .pop()
+            .unwrap()
+            .output
+            .close(&pair.pc)
+            .await;
+        fixture.driver.replay_pending(sink).await;
+        let replay = signal(&mut fixture.commands, sink, exchange).await;
+        let tracks = replay.tracks.unwrap();
+        assert!(tracks
+            .iter()
+            .any(|t| t.flow_id == flow && t.stream_id == floor && t.family.is_none()));
+        assert!(!tracks.iter().any(|t| t.stream_id == stream));
+        assert_eq!(
+            replay.description.unwrap().sdp,
+            first.description.unwrap().sdp
+        );
+        Ok(())
+    }
+    .await;
+    fixture.close().await;
+    result
+}
+
+#[cfg(all(test, windows, feature = "capture"))]
+#[tokio::test]
+async fn failed_publisher_carrier_waits_for_a_new_floor_generation() -> Result<()> {
+    use crate::capture::{VideoCodec, VideoCodecMode};
+    use crate::peer::tests::support::{h264, Fixture};
+
+    let mut fixture = Fixture::new(h264()).await?;
+    let result = async {
+        let sink = fixture.sink;
+        let flow = fixture.plans.last().unwrap().outgoing[0].id;
+        let video_key = (flow, MediaKind::Video);
+        let audio_key = (flow, MediaKind::Audio);
+        fixture
+            .until(|f| {
+                let pair = &f.driver.pairs[&sink];
+                pair.outputs.contains_key(&video_key) && pair.outputs.contains_key(&audio_key)
+            })
+            .await?;
+        let scope = CaptureScope {
+            room_id: fixture.publication.room_id.clone(),
+            publication_id: fixture.publication.id,
+            binding_id: Uuid::new_v4(),
+        };
+        let _lease = fixture.driver.selected_fixture(
+            scope.clone(),
+            CaptureLifetime::PageControl,
+            VideoCodecMode::Auto,
+        )?;
+        let publish = |driver: &mut Driver, source: Source| {
+            let owner = &driver.local_producers[&source.id];
+            owner
+                .producer
+                .capture()
+                .unwrap()
+                .producer
+                .source
+                .send_replace(Some(source.clone()));
+            driver.sources.insert(source.id, source);
+        };
+        let owner = fixture
+            .driver
+            .local_producers
+            .values()
+            .find(|owner| owner.scope.publication_id == scope.publication_id)
+            .unwrap();
+        let mut source = owner
+            .producer
+            .capture()
+            .unwrap()
+            .producer
+            .source
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .clone();
+        source.origin = SourceOrigin::Capture(
+            vec![
+                VideoCodec::H264,
+                VideoCodec::Av1,
+                VideoCodec::Hevc {
+                    main_tier_ceiling: 30,
+                },
+            ]
+            .into(),
+        );
+        fixture
+            .driver
+            .publications
+            .get_mut(&scope.publication_id)
+            .unwrap()
+            .session_id = fixture.driver.session;
+        publish(&mut fixture.driver, source.clone());
+
+        let pair = fixture.driver.pairs.get_mut(&sink).unwrap();
+        pair.plan.outgoing.retain(|binding| binding.id == flow);
+        pair.plan.outgoing[0].input_flow_id = None;
+        pair.plan.outgoing[0].presentation = false;
+        let audio = pair.outputs[&audio_key].id;
+        let stream = pair.outputs[&video_key].stream.clone();
+        let replacement = Output::new(
+            &pair.pc,
+            &source,
+            stream,
+            sink,
+            video_key,
+            fixture.driver.events.clone(),
+            pair.reports.clone(),
+            false,
+            false,
+        )
+        .await?;
+        let floor = replacement.id;
+        pair.outputs
+            .insert(video_key, replacement)
+            .unwrap()
+            .close(&pair.pc)
+            .await;
+
+        let active = |driver: &Driver, family| {
+            driver.pairs[&sink]
+                .carriers
+                .outputs
+                .iter()
+                .find(|carrier| carrier.family == family)
+                .map(|carrier| carrier.output.id)
+        };
+        fixture.driver.update_carrier_outputs().await;
+        let av1 = active(&fixture.driver, CarrierFamily::Av1).context("missing AV1 supply")?;
+        let hevc = active(&fixture.driver, CarrierFamily::H265).context("missing HEVC sibling")?;
+        let failed = || Event::OutputFailed {
+            pair: sink,
+            key: video_key,
+            source: source.id,
+            output: av1,
+        };
+        fixture.driver.event(failed()).await?;
+        for _ in 0..3 {
+            fixture.driver.update_carrier_outputs().await;
+            assert_eq!(active(&fixture.driver, CarrierFamily::Av1), None);
+            assert_eq!(active(&fixture.driver, CarrierFamily::H265), Some(hevc));
+            let pair = &fixture.driver.pairs[&sink];
+            assert_eq!(pair.outputs[&video_key].id, floor);
+            assert_eq!(pair.outputs[&audio_key].id, audio);
+        }
+
+        let feed = source.video().unwrap();
+        let new_feed = Video::new(feed.time(), feed.changed());
+        new_feed.set_codec(source.codec().clone())?;
+        let replacement_source = Source {
+            feed: SourceFeed::Video(new_feed),
+            ..source.clone()
+        };
+        publish(&mut fixture.driver, replacement_source.clone());
+        fixture.driver.update_carrier_outputs().await;
+        let rearmed =
+            active(&fixture.driver, CarrierFamily::Av1).context("missing rearmed AV1 supply")?;
+        assert_ne!(rearmed, av1);
+        fixture.driver.event(failed()).await?;
+        fixture.driver.update_carrier_outputs().await;
+        assert_eq!(active(&fixture.driver, CarrierFamily::Av1), Some(rearmed));
+        let pair = &fixture.driver.pairs[&sink];
+        assert_eq!(pair.outputs[&video_key].id, floor);
+        assert_eq!(pair.outputs[&audio_key].id, audio);
+
+        // Capability changes reset rejection on the same feed and incumbent.
+        fixture
+            .driver
+            .event(Event::OutputFailed {
+                pair: sink,
+                key: video_key,
+                source: source.id,
+                output: rearmed,
+            })
+            .await?;
+        let without_av1 = Source {
+            origin: SourceOrigin::Capture(vec![VideoCodec::H264].into()),
+            ..replacement_source.clone()
+        };
+        publish(&mut fixture.driver, without_av1.clone());
+        fixture
+            .driver
+            .pairs
+            .get_mut(&sink)
+            .unwrap()
+            .outputs
+            .get_mut(&video_key)
+            .unwrap()
+            .refresh_picture_candidates(&without_av1);
+        fixture.driver.update_carrier_outputs().await;
+        assert_eq!(active(&fixture.driver, CarrierFamily::Av1), None);
+        publish(&mut fixture.driver, replacement_source.clone());
+        fixture
+            .driver
+            .pairs
+            .get_mut(&sink)
+            .unwrap()
+            .outputs
+            .get_mut(&video_key)
+            .unwrap()
+            .refresh_picture_candidates(&replacement_source);
+        fixture.driver.update_carrier_outputs().await;
+        assert!(active(&fixture.driver, CarrierFamily::Av1).is_some_and(|id| id != rearmed));
+        Ok(())
+    }
+    .await;
+    fixture.close().await;
+    result
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn received_carrier_uses_the_floor_clock_with_its_own_sender_report() -> Result<()> {
+    use crate::media::{clock::SourceTime, packetizer::Packetizer, SourceClockReport};
+    use crate::peer::tests::support::{h264, Fixture};
+    use rtc_shared::time::SystemInstant;
+    use str0m::media::Mid;
+
+    let mut fixture = Fixture::new(h264()).await?;
+    let result = async {
+        let ingress = &fixture.plans[0];
+        let pair = ingress.id;
+        let flow = ingress.incoming[0].id;
+        let ready = |source: &&Source| {
+            matches!(source.origin, SourceOrigin::Incoming { pair: id, flow_id, .. } if id == pair && flow_id == flow)
+                && source.video().is_some_and(|floor| floor.time().ntp(floor.time().epoch).is_some())
+        };
+        fixture.until(|f| f.driver.sources.values().any(|source| ready(&source))).await?;
+        let source = fixture.driver.sources.values().find(ready).unwrap().clone();
+        let floor = source.video().unwrap().clone();
+        let time = floor.time();
+        let pictures = source.carrier_pictures().unwrap().clone();
+        let stream = "declared-av1".to_string();
+        let mid = Mid::from("video");
+        let clock = SourceClockReport {
+            ssrc: 17,
+            rtp_time: 0x2468_abcd,
+            ntp_time: time.ntp(time.epoch + Duration::from_millis(250)).unwrap(),
+        };
+        let app = fixture.driver.pairs.get_mut(&pair).unwrap();
+        let latest = app.latest[&(flow, MediaKind::Video)];
+        app.carriers.receiving.insert(flow, CarrierInput {
+            supply: CarrierSupply { mid, flow_id: flow, stream_id: stream.clone(), family: CarrierFamily::Av1 },
+            pictures: pictures.clone(),
+            reader: None,
+            source: source.id,
+            floor: floor.clone(),
+            first_picture_by: Instant::now() + Duration::from_secs(2),
+        });
+        let pc = app.pc.clone();
+        let arrival = time.epoch + Duration::from_secs(2);
+        let (stale, _packets) = Track::fixture_av1_carrier(pc.clone(), flow, Mid::from("stale"),
+            stream.clone(), clock.clone(), arrival);
+        fixture.driver.track(pair, stale).await?;
+        assert!(fixture.driver.pairs[&pair].carriers.receiving[&flow].reader.is_none());
+        assert!(pictures.video(&stream).is_none());
+
+        let (track, send) = Track::fixture_av1_carrier(pc, flow, mid, stream.clone(), clock.clone(), arrival);
+        let codec = track.first_codec.rtp_codec.clone();
+        fixture.driver.track(pair, track).await?;
+        assert_eq!(fixture.driver.pairs[&pair].latest[&(flow, MediaKind::Video)], latest);
+
+        // This Main/9/1 AU comes from the AV1 admission fixture. The carrier
+        // RTP clock is offset from the floor, and arrival is later than its PTS.
+        let keyframe = vec![0x0a, 0x0f, 0, 0, 0, 0x4e, 0xab, 0xbf, 0xc3, 0x7e,
+            0, 0x10, 0xcc, 0x81, 0, 0x83, 2, 0x32, 1, 0x10];
+        let now = Instant::now();
+        let mut packetizer = Packetizer::new(&codec, 45, clock.ssrc,
+            SourceTime::local(now, SystemInstant::now(now)), Default::default())?;
+        for (sequence, mut packet) in packetizer.packetize(keyframe, now, None)?.into_iter().enumerate() {
+            packet.header.timestamp = clock.rtp_time + 4500;
+            send.send(TrackEvent::Rtp(packet, sequence as u64 + 1,
+                u64::from(clock.rtp_time + 4500), codec.clone())).await?;
+        }
+        let picture = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let changed = fixture.driver.bandwidth_changed.notified();
+                if let Some(video) = pictures.video(&stream) { break video; }
+                changed.await;
+            }
+        }).await?;
+        let output = floor.subscribe();
+        output.select(&picture, true)?;
+        let at = picture.time().presentation(clock.rtp_time + 4500);
+        let projected = at.duration_since(time.epoch);
+        assert!((Duration::from_millis(299)..=Duration::from_millis(301)).contains(&projected));
+        let foreign = Video::new(SourceTime::local(now, SystemInstant::now(now)), Default::default());
+        foreign.set_codec(picture.codec().unwrap().clone())?;
+        assert!(output.select(&foreign, true).is_err());
+        Ok(())
+    }.await;
     fixture.close().await;
     result
 }
