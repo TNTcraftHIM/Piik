@@ -4,7 +4,6 @@ use anyhow::{Context, Result};
 use std::{
     future::Future,
     path::{Path, PathBuf},
-    pin::Pin,
     process::Stdio,
     time::Duration,
 };
@@ -13,17 +12,14 @@ use tokio::{
     process::{Child, Command},
     sync::{oneshot, watch},
     task::JoinHandle,
-    time::{timeout_at, Instant},
+    time::Instant,
 };
 use url::Url;
 use uuid::Uuid;
 
-/// Once registered, how long the App asks the new public name for its first answer.
-const HEALTH_CHECK_WINDOW: Duration = Duration::from_secs(30);
 /// A terminated child may leave its last pipe open in a descendant. Only drain buffered diagnostics.
 const EXIT_OUTPUT_GRACE: Duration = Duration::from_secs(1);
-/// How often a name that has not answered yet is asked again.
-const PROBE_INTERVAL: Duration = Duration::from_secs(1);
+
 // Match cloudflared's default edge backoff window: https://github.com/cloudflare/cloudflared/blob/dc57315806d5faa8715f728fd37b5302c81c467b/retry/backoffhandler.go
 const RETRY_FIRST: Duration = Duration::from_secs(2);
 const RETRY_MAX: Duration = Duration::from_secs(32);
@@ -158,10 +154,6 @@ impl Tunnel {
     }
 }
 
-/// Asks a public address for this site's own health marker, as a visitor's request would.
-pub type Probe = std::sync::Arc<dyn Fn(String) -> HealthCheck + Send + Sync>;
-type HealthCheck = Pin<Box<dyn Future<Output = bool> + Send>>;
-
 /// What a site started with a temporary public address has for one at a moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Address {
@@ -186,7 +178,7 @@ enum Carrier {
         cancel: watch::Sender<bool>,
         task: JoinHandle<std::result::Result<Tunnel, Ended>>,
     },
-    Published { tunnel: Tunnel, reachable: Option<bool>, check: Option<HealthCheck> },
+    Published { tunnel: Tunnel, reachable: Option<bool> },
     Unavailable(Ended),
 }
 
@@ -195,20 +187,15 @@ enum Carrier {
 pub struct Link {
     executable: PathBuf,
     local_origin: String,
-    probe: Probe,
-    /// How long to check a registered public name before reporting it as unconfirmed.
-    patience: Duration,
     retry: Duration,
     carrier: Carrier,
 }
 
 impl Link {
-    pub fn acquiring(executable: PathBuf, local_origin: String, probe: Probe) -> Self {
+    pub fn acquiring(executable: PathBuf, local_origin: String) -> Self {
         let mut link = Self {
             executable,
             local_origin,
-            probe,
-            patience: HEALTH_CHECK_WINDOW,
             retry: RETRY_FIRST,
             carrier: Carrier::Unavailable(Ended::of("tunnel-stopped")),
         };
@@ -219,7 +206,7 @@ impl Link {
     pub fn address(&self) -> Address {
         match &self.carrier {
             Carrier::Acquiring { last_failure, .. } => Address::Acquiring { last_failure: *last_failure },
-            Carrier::Published { tunnel, reachable, .. } => Address::Published {
+            Carrier::Published { tunnel, reachable } => Address::Published {
                 origin: tunnel.origin().to_owned(),
                 reachable: *reachable,
             },
@@ -227,32 +214,13 @@ impl Link {
         }
     }
 
-    /// Resolves with the new address when it changes: an acquisition finished either way, or the
-    /// carrier's reachability was checked or it ended.
+    /// Wait for acquisition to finish or the published carrier to exit.
     pub async fn changed(&mut self) -> Address {
         self.carrier = match &mut self.carrier {
             Carrier::Unavailable(_) => std::future::pending().await,
-            Carrier::Published { tunnel, reachable, check } => {
-                tokio::select! {
-                    biased;
-                    ended = tunnel.wait() => Carrier::Unavailable(ended),
-                    found = async {
-                        match check.as_mut() {
-                            Some(check) => check.await,
-                            None => std::future::pending().await,
-                        }
-                    } => {
-                        *reachable = Some(found);
-                        *check = None;
-                        return self.address();
-                    }
-                }
-            }
+            Carrier::Published { tunnel, .. } => Carrier::Unavailable(tunnel.wait().await),
             Carrier::Acquiring { task, .. } => match task.await {
-                Ok(Ok(tunnel)) => {
-                    let check = Box::pin(check_public_name(self.probe.clone(), tunnel.origin().to_owned(), self.patience));
-                    Carrier::Published { tunnel, reachable: None, check: Some(check) }
-                }
+                Ok(Ok(tunnel)) => Carrier::Published { tunnel, reachable: None },
                 result => {
                     let ended = match result {
                         Ok(Err(ended)) => ended,
@@ -293,10 +261,9 @@ impl Link {
 
     /// What asking the address found, where it is still the address that was asked.
     pub fn checked(&mut self, asked: &str, found: bool) -> Address {
-        if let Carrier::Published { tunnel, reachable, check } = &mut self.carrier {
+        if let Carrier::Published { tunnel, reachable } = &mut self.carrier {
             if tunnel.origin() == asked {
                 *reachable = Some(found);
-                *check = None;
             }
         }
         self.address()
@@ -334,8 +301,7 @@ impl Link {
 
     async fn retire(&mut self) {
         match std::mem::replace(&mut self.carrier, Carrier::Unavailable(Ended::of("tunnel-stopped"))) {
-            Carrier::Published { tunnel, check, .. } => {
-                drop(check);
+            Carrier::Published { tunnel, .. } => {
                 tunnel.close().await;
             }
             Carrier::Acquiring { cancel, task, .. } => {
@@ -347,19 +313,6 @@ impl Link {
             }
             Carrier::Unavailable(_) => {}
         }
-    }
-}
-
-async fn check_public_name(probe: Probe, origin: String, patience: Duration) -> bool {
-    let deadline = Instant::now() + patience;
-    loop {
-        if matches!(timeout_at(deadline, probe(origin.clone())).await, Ok(true)) {
-            return true;
-        }
-        if Instant::now() + PROBE_INTERVAL > deadline {
-            return false;
-        }
-        tokio::time::sleep(PROBE_INTERVAL).await;
     }
 }
 
@@ -719,37 +672,12 @@ pub(super) mod stand_in {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
     use tokio::time::timeout;
 
     const LOCAL: &str = "http://127.0.0.1:8790";
 
-    /// A probe that answers no this many times and yes after, and counts what it was asked.
-    fn probe(refusals: usize) -> (Probe, Arc<AtomicUsize>) {
-        let asked = Arc::new(AtomicUsize::new(0));
-        let count = asked.clone();
-        (Arc::new(move |_| {
-            let reached = count.fetch_add(1, Ordering::SeqCst) >= refusals;
-            Box::pin(async move { reached })
-        }), asked)
-    }
-
     async fn next(link: &mut Link) -> Address {
         timeout(Duration::from_secs(20), link.changed()).await.expect("the address changes")
-    }
-
-    fn link_with(program: PathBuf, probe: Probe, patience: Duration) -> Link {
-        Link {
-            executable: program,
-            local_origin: LOCAL.into(),
-            probe,
-            patience,
-            retry: RETRY_FIRST,
-            carrier: Carrier::Unavailable(Ended::of("tunnel-stopped")),
-        }
     }
 
     fn published(label: &str, reachable: Option<bool>) -> Address {
@@ -832,20 +760,16 @@ mod tests {
         let script = "#!/bin/sh\nprintf '%s\\n' 'quick tunnel provisioning failed with status 429: opaque-mock-content' >&2\nexit 1\n";
         std::fs::write(&program, script).unwrap();
         piik_native::diagnostics::install().unwrap();
-        let (probe, asked) = probe(0);
-        let mut link = link_with(program.clone(), probe, HEALTH_CHECK_WINDOW);
+        let mut link = Link::acquiring(program.clone(), LOCAL.into());
         link.retry = Duration::from_millis(400);
-        link.acquire(None);
         let Address::Acquiring { last_failure: Some(ended) } = next(&mut link).await else { panic!("expected the provider failure") };
         // Read at once: the tail is bounded, and the process's other tests write to it too.
         let facts = serde_json::to_string(&piik_native::diagnostics::session_tail(0)).unwrap();
         assert_eq!(ended.status, Some(1));
-        assert_eq!(asked.load(Ordering::SeqCst), 0);
         assert!(timeout(Duration::from_millis(100), link.changed()).await.is_err(), "retry waits for backoff");
         // Replace the deliberately failing fixture before the next attempt.
         stand_in::create(directory.path(), "recovered-address");
         assert_eq!(next(&mut link).await, published("recovered-address", None));
-        assert_eq!(next(&mut link).await, published("recovered-address", Some(true)));
         link.close().await;
         let mut output = std::io::Cursor::new(Vec::new());
         piik_native::diagnostics::snapshot().write_archive(&mut output, "test", "test", "test", Default::default()).unwrap();
@@ -866,12 +790,9 @@ mod tests {
         let mut diagnostic = vec![b'x'; MAX_LOG_LINE + 1];
         diagnostic.push(b'\n');
         std::fs::write(directory.path().join("diagnostic.txt"), diagnostic).unwrap();
-        let (probe, asked) = probe(0);
-        let mut link = Link::acquiring(program, LOCAL.into(), probe);
+        let mut link = Link::acquiring(program, LOCAL.into());
         assert_eq!(link.address(), Address::Acquiring { last_failure: None });
         assert_eq!(next(&mut link).await, published("first-address", None));
-        assert_eq!(asked.load(Ordering::SeqCst), 0, "the link is available before the check");
-        assert_eq!(next(&mut link).await, published("first-address", Some(true)));
 
         // Lost: the status the child left with is kept, and nothing is acquired unasked.
         stand_in::next(directory.path(), "second-address");
@@ -889,7 +810,6 @@ mod tests {
         assert_eq!(link.replace().await, Address::Acquiring { last_failure: None });
         assert_eq!(next(&mut link).await, published("third-address", None));
         assert_eq!(link.checked(&stand_in::origin("second-address"), false), published("third-address", None));
-        assert_eq!(next(&mut link).await, published("third-address", Some(true)));
         link.close().await;
     }
 
@@ -899,75 +819,23 @@ mod tests {
         let hold = directory.path().join("hold.txt");
         std::fs::write(&hold, "").unwrap();
         let program = stand_in::create(directory.path(), "late-address");
-        let (probe, asked) = probe(0);
-        let mut link = Link::acquiring(program, LOCAL.into(), probe);
+        let mut link = Link::acquiring(program, LOCAL.into());
         stand_in::wait_for_start(directory.path()).await;
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(31)).await;
         tokio::task::yield_now().await;
         tokio::time::resume();
-        assert_eq!(asked.load(Ordering::SeqCst), 0);
         std::fs::remove_file(hold).unwrap();
         assert_eq!(next(&mut link).await, published("late-address", None));
-        assert_eq!(next(&mut link).await, published("late-address", Some(true)));
-        assert_eq!(asked.load(Ordering::SeqCst), 1);
         assert_eq!(std::fs::read_to_string(directory.path().join("starts.txt")).unwrap().lines().count(), 1);
-        link.close().await;
-    }
-
-    #[tokio::test]
-    async fn the_local_check_reports_an_answer_or_a_timeout_after_publication() {
-        let directory = tempfile::tempdir().unwrap();
-        let program = stand_in::create(directory.path(), "slow-name");
-        // It answers on the third asking, as a name still spreading does.
-        let (answers_late, asked) = probe(2);
-        let mut link = Link::acquiring(program.clone(), LOCAL.into(), answers_late);
-        assert_eq!(next(&mut link).await, published("slow-name", None));
-        assert_eq!(next(&mut link).await, published("slow-name", Some(true)));
-        assert_eq!(asked.load(Ordering::SeqCst), 3);
-        link.close().await;
-
-        // A hung health check ends with its own window. The registered carrier stays alive.
-        let first_check = Arc::new(std::sync::OnceLock::new());
-        let started = first_check.clone();
-        let silent: Probe = Arc::new(move |_| {
-            started.get_or_init(Instant::now);
-            Box::pin(std::future::pending())
-        });
-        let patience = Duration::from_secs(6);
-        let mut link = link_with(program, silent, patience);
-        assert_eq!(link.replace().await, Address::Acquiring { last_failure: None });
-        assert_eq!(next(&mut link).await, published("slow-name", None));
-        assert_eq!(next(&mut link).await, published("slow-name", Some(false)));
-        assert!(first_check.get().expect("health probe ran").elapsed() < patience + PROBE_INTERVAL, "the health check is bounded");
-        // A later check that finds it answering is taken, and one about another name is not.
-        assert_eq!(link.checked(&stand_in::origin("other-name"), true), published("slow-name", Some(false)));
-        assert_eq!(link.checked(&stand_in::origin("slow-name"), true), published("slow-name", Some(true)));
-        link.close().await;
-    }
-
-    #[tokio::test]
-    async fn a_process_exit_withdraws_the_address_while_its_check_is_pending() {
-        let directory = tempfile::tempdir().unwrap();
-        let program = stand_in::create(directory.path(), "short-lived");
-        let (never, asked) = probe(usize::MAX);
-        let mut link = link_with(program, never, HEALTH_CHECK_WINDOW);
-        assert_eq!(link.replace().await, Address::Acquiring { last_failure: None });
-        assert_eq!(next(&mut link).await, published("short-lived", None));
-        assert!(timeout(Duration::from_millis(30), link.changed()).await.is_err());
-        assert_eq!(asked.load(Ordering::SeqCst), 1);
-        stand_in::end(directory.path());
-        assert_eq!(next(&mut link).await, Address::Unavailable(Ended { reason: "tunnel-exited", status: Some(3), progress: Progress::EdgeRegistered }));
         link.close().await;
     }
 
     #[tokio::test]
     async fn a_program_that_cannot_start_leaves_no_address_and_its_class() {
         let directory = tempfile::tempdir().unwrap();
-        let (probe, asked) = probe(0);
-        let mut link = Link::acquiring(directory.path().join("missing"), LOCAL.into(), probe);
+        let mut link = Link::acquiring(directory.path().join("missing"), LOCAL.into());
         assert_eq!(next(&mut link).await, Address::Unavailable(Ended::of("tunnel-unavailable")));
-        assert_eq!(asked.load(Ordering::SeqCst), 0);
         link.close().await;
     }
 }

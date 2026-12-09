@@ -109,8 +109,8 @@ impl Console {
 
     pub fn invitation_unanswered(&self) {
         eprintln!(" {}", self.text(
-            "The public address has not answered from this computer. It may still work for others.",
-            "从这台电脑还打不开公网地址，别人仍可能打得开。",
+            "The last check could not open the public address.",
+            "上次检查未能打开公网地址。",
         ));
     }
 

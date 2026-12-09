@@ -116,10 +116,10 @@ The recorder extracts these fixed facts without copying provider text or URLs.
 [HTTP 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/)
 means Cloudflare cannot find a healthy tunnel connector. A temporary public
 entry is available to copy as soon as cloudflared assigns a valid origin and
-registers a connection. The App asks the public origin for its own health marker
-in the background for up to 30 seconds. The launcher shows whether it answered
-from this computer once that check finishes. Replacing the tunnel or losing
-its process retires the check with the address.
+registers a connection. A person can explicitly check the public origin for
+Piik's health marker. The launcher labels that result as the last check from
+this device; it does not automatically probe each new address. A result for a
+replaced address cannot change the current invitation.
 
 Before an address is published, the App retries a failed provider attempt with
 exponential backoff, until success or cancellation. Invitations and address
