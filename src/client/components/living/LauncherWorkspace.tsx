@@ -50,6 +50,7 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBo
   });
   function goHome() {
     if (drawerOpen) flushSync(() => setDrawerOpen(false));
+    main.current?.scrollTo({ top: 0 });
     main.current?.scrollIntoView({ block: "start" });
     heading.current?.focus({ preventScroll: true });
   }

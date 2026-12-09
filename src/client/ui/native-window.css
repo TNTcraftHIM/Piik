@@ -26,6 +26,10 @@ html[data-piik-native-window="integrated"] .c3-monitor.is-theater > .c3-monitor-
 /* Keep the native header in view while the main content scrolls. */
 html[data-piik-native-window] .lr-app:is(.lr-launcher-page, :has(> .lr-top)) { height: 100dvh; min-height: 0; overflow: hidden; }
 html[data-piik-native-window] .lr-app:is(.lr-launcher-page, :has(> .lr-top)) > main { flex: 1; min-height: 0; overflow-y: auto; }
+/* In the integrated launcher only the content scrolls beneath the shared frame. */
+html[data-piik-native-window="integrated"] .lr-launcher-page > main:has(> .lr-launcher-shell) { overflow: hidden; }
+html[data-piik-native-window="integrated"] .lr-launcher-page > main > .lr-launcher-shell { flex: 1; min-height: 0; }
+html[data-piik-native-window="integrated"] .lr-launcher-main { overflow-y: auto; }
 html[data-piik-native-window] .lr-app > .lr-client-launch { place-items: safe center; }
 html[data-piik-native-window] :is(.lr-app > .lr-top, .lr-launcher-shell > .lr-top) { flex: none; width: 100%; margin-inline: 0; }
 html[data-piik-native-window="integrated"] :is(.c3-site-bar, .lr-app > .lr-top, .lr-launcher-shell > .lr-top, .c3-monitor.is-theater > .c3-monitor-heading)
