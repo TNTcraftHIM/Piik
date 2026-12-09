@@ -52,6 +52,9 @@ The existing countdown reports the actual chosen wait. The helper still does
 not expose `Retry-After`, and field rate-limit recovery remains open in TODO.
 The invitation window now highlights the existing App progress entry while an
 address is pending; it does not duplicate the App's retry state.
+The acquisition audit found no automatic duplicate request or skipped cooldown.
+Explicit cancellation followed by a new request, or a site restart, starts a
+fresh acquisition; the field reports do not establish that cause.
 WHIP records complete input AUs admitted after codec recovery filtering at the
 first frame, actual sender reports and retirement. Diagnostics now also export
 the same input transport's SDK audio/video ingress measurements keyed by source
@@ -59,6 +62,12 @@ ID, through the existing metrics query. The real WHIP fixture verifies these
 rows and their retirement. A flat admitted-frame count can mean recovery is
 waiting for a valid independent frame; it does not by itself prove an OBS stall.
 This follow-up is separate from beta.133; the field stall remains unresolved.
+
+`0c64ff3a3` aligns encoding choices with the actual runtime catalog, including
+the software compatible format required by Auto and advanced choices. Native
+capture no longer advertises a Browser-only format. Receiver decoding cost
+still does not participate in promotion; its matched-playback comparison is
+open in TODO, separately from these interface corrections.
 
 The post-beta.133 branch also keeps Create Room actions in the shared fixed
 footer without lifting its keyed form state, and recognizes actual touch taps

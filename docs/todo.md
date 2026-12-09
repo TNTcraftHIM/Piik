@@ -70,9 +70,10 @@ independent networks continue under [Next](#next).
   adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
-  Complete Android trial withdrawal under falling feedback, measuring the
-  sender's grant at promotion and its effect on the compatible picture before
-  accepting the isolated experiment. [Android evidence](./verification-status.md#windows-and-android)
+  Complete a matched Android trial comparison under falling feedback. Early
+  withdrawal is observed, but the incumbent's grant also reached zero; measure
+  sustained compatible playback beyond buffered frames before accepting the
+  isolated experiment. [Android evidence](./verification-status.md#windows-and-android)
   Compare the switching viewer's selected picture, handoff gap and visible
   detail with compatible-only playback under constrained uplink contention.
   Check that a low or falling allocation which prevents candidate presentation
@@ -92,11 +93,11 @@ independent networks continue under [Next](#next).
   by replacing the feed on an independent frame, retaining the old feed's
   declaration and the negotiated receive limit.
   [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
-- [ ] **Transparent encoding choices.** Complete the remaining platform paths
-  for the shared format and execution controls. Keep the labels short and
-  actual results separate from
-  preference. Automatic selection must account for receiver decoding cost as
-  well as successful presentation.
+- [ ] **Transparent encoding choices.** Field-test the shared format and
+  execution controls against actual platform capabilities and live fallback.
+  Compare receiver decoding cost and sustained presentation under matched input
+  before choosing an automatic response; current promotion checks presentation,
+  not sustained decoding cost.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
   from measured process resources and validate the five-second active deadlines.
   Extend the Linux resource controls to other supported runtimes and independent

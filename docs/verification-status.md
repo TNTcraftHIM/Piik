@@ -392,17 +392,18 @@ audible source sound.
 An isolated allocation change split the selected video's existing grant for
 an AV1 trial rather than reserving its whole configured ceiling first. On the
 same API 35 emulator, an independent Chrome 124 guest decoded H264 and then
-presented AV1, while its Opus track continued. In one constrained control,
-240 kbit/s shaping began after AV1 had already decoded; AV1 subsequently
-stalled and the H264 track retired. No simultaneous sender feedback and grant
-sample shows whether withdrawal was due before promotion. This establishes
-actual Android AV1 delivery, not low-budget withdrawal or physical-device
-performance. The allocation change remains outside the beta candidate.
-
-A separate H264 baseline on that isolated build used a trusted touch on the
-production Watch control. The selected player remained playing, unmuted and
-at full volume while its time, visible frames and matching Opus energy advanced.
-The earlier zero-energy observations did not establish sustained playback.
+presented AV1, while its Opus track continued. With the candidate's presentation
+receipt withheld, falling real SDK feedback withdrew it before its deadline.
+H264 presentation and matching Opus energy continued through the three-second
+observation, but the incumbent's grant also fell to zero. Buffered playback
+does not establish sustained continuity. A separate H264-only control kept
+presenting with positive Opus energy for 30 seconds at 509 kbit/s. The same
+pair's estimate remained below that rate after removing the limit, so it did
+not provide a matched trial comparison. An earlier post-promotion control
+stalled AV1 under 240 kbit/s after H264 retired; recovery remains unverified.
+The allocation change remains outside
+the beta candidate; sustained continuity and physical-device performance
+remain unverified.
 
 With matched beta.94 packages, Android Browser chat reached the Windows room,
 and the Android Browser displayed an image sent from Windows. It decoded

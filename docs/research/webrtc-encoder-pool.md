@@ -89,6 +89,10 @@ profile/packetization admission: a strict 3.1 gate would reject the small 4K
 frame that played successfully below. This practical interoperability does not
 remove the declared-level discrepancy or establish real-time device performance.
 
+A matched-level control on the same Chrome version could not negotiate Level
+5.1: both endpoints rejected `42c033` in codec preferences, and a Level 5.1
+offer received a genuine `42e01f` answer. No matched-level media replay followed.
+
 | Access unit | Observed result |
 | --- | --- |
 | 633,769 bytes | Decoded and presented through both paths. |
