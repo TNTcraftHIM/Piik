@@ -72,12 +72,10 @@ independent networks continue under [Next](#next).
   Complete Android trial withdrawal under falling feedback, measuring the
   sender's grant at promotion and its effect on the compatible picture before
   accepting the isolated experiment. [Android evidence](./verification-status.md#windows-and-android)
-  Measure the compatible picture's quality during Browser codec changes on
-  constrained uplinks, separating concurrent transmission from the player's
-  handoff. Presentation of previously buffered frames does not establish the
-  cost of the concurrently transmitted frames.
-  Include unknown and low grants when measuring the trial ceiling's effect on
-  the compatible picture under contention.
+  Compare the switching viewer's selected picture, handoff gap and visible
+  detail with compatible-only playback under constrained uplink contention.
+  Check that a low or falling allocation which prevents candidate presentation
+  leaves compatible playback and audio progressing.
   Prove decoder failure separately from queued or priming
   frames before choosing a fallback; keep experiments outside the candidate.
   Compare hardware and software under matched contention before choosing an

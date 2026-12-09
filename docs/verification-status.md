@@ -175,15 +175,16 @@ Delivery readiness and published 2.x verification have separate records.
   the original audio continued across promotion and pause/resume. A real
   answer excluding AV1 retained the compatible picture and audio. These local
   controls do not establish upgrade cost on a constrained network. On a
-  calibrated 1.2 Mbps UDP path, both arms first recovered an H264 keyframe;
-  only the trial then opened AV1 eligibility. Primary H264 and AV1 packets
-  overlapped at the bridge entrance for 148 ms. The H264 target fell from
-  about 1.06 Mbps to 0.66–0.69 Mbps, with AV1 targeting 0.207 Mbps. Selected
-  H264 callbacks continued during overlap, but their frames had been sent
-  earlier; none matched the H264 timestamps sent during overlap. The last
-  selected H264 callback preceded the first selected AV1 callback by 201 ms.
-  This confirms concurrent traffic and rate redistribution, not the quality
-  of the concurrently sent H264 frames or behavior with unknown feedback.
+  calibrated 1.2 Mbps UDP path, paired controls started from a decoded H264
+  keyframe and exercised the measured target and injected missing and zero
+  admission readings. All three trials presented AV1 while the original Opus
+  stream continued without added concealment; selected-frame callback gaps
+  across handoff ranged from 132 to 278 ms. The Browser redistributed the
+  H264 sender's budget as the candidate started. The platform reported positive
+  targets even in the injected cases; these do not establish recovery from
+  actual starvation. Handoff retired the original track before either receiver
+  element presented its frames sent during overlap. Those unpresented frames
+  supply no quality comparison.
   A separate two-viewer control on the same shared uplink allowed the encoding
   pool to choose its own producers. Fresh sibling H264 frames were traced from
   encoder writes through primary RTP to selected presentation during a 133 ms
