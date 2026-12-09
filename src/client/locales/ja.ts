@@ -506,6 +506,7 @@ export const ja = {
   "channel.roomTool.unlock": "ルームの小窓のロックを解除",
   "channel.roomTool.pin": "ルームパネルを固定",
   "channel.roomTool.pinHelp": "小窓を半透明で固定し、クリックを背後に通します。メインのルームで解除できます。",
+  "channel.roomTool.opacity": "小窓の不透明度",
   "channel.roomTool.roomPanel": "ルームパネル",
   "channel.roomTool.popOutRoom": "ルームを別ウィンドウで開く",
   "common.waitingLong": "時間がかかっています。",

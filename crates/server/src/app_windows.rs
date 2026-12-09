@@ -786,8 +786,14 @@ impl PopupWindow {
         })
     }
 
-    fn set_overlay_mode(&self, mode: popup::Mode, controls: &WindowControls, opener: &MainWindow) {
+    fn set_overlay_mode(&self, mode: popup::Mode, opacity: u8, controls: &WindowControls, opener: &MainWindow) {
         let pinned = matches!(mode, popup::Mode::Pinned | popup::Mode::PanelPinned);
+        if self.overlay_mode.get() == mode {
+            if pinned {
+                self.set_overlay_opacity(opacity);
+            }
+            return;
+        }
         if self.window.set_ignore_cursor_events(pinned).is_err() {
             return;
         }
@@ -810,16 +816,7 @@ impl PopupWindow {
         }
         self.window.set_always_on_top(true);
         if pinned {
-            use tao::platform::windows::WindowExtWindows;
-            use windows::Win32::{
-                Foundation::{COLORREF, HWND},
-                UI::WindowsAndMessaging::{SetLayeredWindowAttributes, LWA_ALPHA},
-            };
-            const PINNED_OVERLAY_ALPHA: u8 = 204; // 80% opacity on the desktop.
-            // Tao applies WS_EX_LAYERED for click-through and removes it on unlock.
-            // SAFETY: this popup owns the live HWND on the UI thread.
-            let hwnd = HWND(self.window.hwnd() as _);
-            let _ = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), PINNED_OVERLAY_ALPHA, LWA_ALPHA) };
+            self.set_overlay_opacity(opacity);
         }
         if matches!(mode, popup::Mode::Editing) || matches!((previous, mode), (popup::Mode::PanelPinned, popup::Mode::Panel)) {
             self.window.set_focus();
@@ -828,6 +825,19 @@ impl PopupWindow {
             opener.window.set_focus();
             let _ = opener.content.focus();
         }
+    }
+
+    fn set_overlay_opacity(&self, opacity: u8) {
+        use tao::platform::windows::WindowExtWindows;
+        use windows::Win32::{
+            Foundation::{COLORREF, HWND},
+            UI::WindowsAndMessaging::{SetLayeredWindowAttributes, LWA_ALPHA},
+        };
+        let alpha = ((u16::from(opacity) * 255 + 50) / 100) as u8;
+        let hwnd = HWND(self.window.hwnd() as _);
+        // Tao applies WS_EX_LAYERED for click-through and removes it on unlock.
+        // SAFETY: this popup owns the live HWND on the UI thread.
+        let _ = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA) };
     }
 
     fn follow_main_appearance(&self, launcher: Option<&url::Url>, theme: &Theme, language: Language) {
@@ -1666,7 +1676,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 if generation != main.document.get() || !main.origins.borrow().overlay_document(&source) { return; }
                 if child.overlay_document != Some(main.document.get()) || !main.content.url().ok().is_some_and(|url| main.origins.borrow().overlay_document(&url))
                     || child.content.url().ok().as_deref() != Some("about:blank") { return; }
-                child.set_overlay_mode(mode, &controls, main);
+                if message.opacity <= 100 {
+                    child.set_overlay_mode(mode, message.opacity, &controls, main);
+                }
             }
             Event::UserEvent(ServiceEvent::PopupPresentation(id, message)) => {
                 if let Some(size) = message.panel_size() {

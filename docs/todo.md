@@ -455,9 +455,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   transmission tail and click ramp with immediate gating before changing what
   speech is sent after key-up or focus loss.
 - [ ] **Desktop background presentation.** Verify packaged Windows tray use during
-  active sharing and voice, including background playback. Evaluate translucent
-  floating surfaces with readable text; Browser picture-in-picture cannot
-  promise desktop transparency.
+  active sharing and voice, including background playback.
 - [ ] **Diagnostic downloads from linked pages.** Reuse the platform download
   flow used by the local launcher when a linked room page exports an App report.
   Preserve scoped App collection, partial-report feedback, cancellation and

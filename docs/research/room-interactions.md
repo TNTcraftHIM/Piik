@@ -75,6 +75,12 @@ so CSS opacity is not offered as a misleading game-transparency control.
 [Browser support](https://developer.mozilla.org/en-US/docs/Web/API/DocumentPictureInPicture#browser_compatibility)
 is incomplete, so unsupported pages keep the in-page panel.
 
+The Windows App can fix the room panel or active-speaker overlay above other
+windows with mouse passthrough. Its main-room control adjusts that window's
+opacity and remains reachable when the overlay is fully transparent. Unlocking
+restores normal interaction and full opacity. This is a Native capability;
+ordinary Browser picture-in-picture retains the limitations above.
+
 ### References
 
 - [Meet reactions](https://support.google.com/meet/answer/13151720?hl=en)

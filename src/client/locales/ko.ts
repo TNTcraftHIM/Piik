@@ -506,6 +506,7 @@ export const ko = {
   "channel.roomTool.unlock": "방 창 잠금 해제",
   "channel.roomTool.pin": "방 패널 고정",
   "channel.roomTool.pinHelp": "창을 반투명하게 고정하고 클릭을 뒤로 전달해요. 기본 방 화면에서 잠금을 해제할 수 있어요.",
+  "channel.roomTool.opacity": "작은 창 불투명도",
   "channel.roomTool.roomPanel": "방 패널",
   "channel.roomTool.popOutRoom": "방을 별도 창으로 열기",
   "common.waitingLong": "시간이 좀 걸리고 있어요.",

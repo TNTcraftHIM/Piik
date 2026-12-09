@@ -520,6 +520,7 @@ export const en: Record<CopyKey, string> = {
   "channel.roomTool.unlock": "Unlock room window",
   "channel.roomTool.pin": "Pin room panel",
   "channel.roomTool.pinHelp": "Pin translucent window with click-through. Unlock it from the main room.",
+  "channel.roomTool.opacity": "Window opacity",
   "channel.roomTool.roomPanel": "Room panel",
   "channel.roomTool.popOutRoom": "Pop out room",
   "channel.siteEntry.connectionHelp": "Connection help",

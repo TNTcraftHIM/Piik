@@ -1,4 +1,4 @@
-import { createRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { VoiceOverlay, isSpeakerOverlay, type OverlayMode } from "./voice-overlay";
 import { FloatingPanel, type PanelWindowControl } from "../../components/living/FloatingPanel";
@@ -36,6 +36,7 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
   const couchSlot = useRef<HTMLDivElement>(null), conversationSlot = useRef<HTMLDivElement>(null), voiceSlot = useRef<HTMLDivElement>(null);
   const [targets] = useState(() => ({ couch: target(), conversation: target(), voice: target() }));
   const panel = useRef<PanelWindowControl>(null);
+  const [opacity, setOpacity] = useState(80);
   const mode = surface.mode ?? "panel";
   const setMode = (next: OverlayMode) => onSurfaceChange({ ...surface, mode: next });
   const [overlayTarget, setOverlayTarget] = useState<HTMLDivElement | null>(null);
@@ -56,7 +57,7 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
   const panelPinned = mode === "panel-pinned";
   const panelOpen = surface.open && !overlay;
   const presentation = (next: OverlayMode): boolean => {
-    if (!bridge?.(next)) return false;
+    if (!bridge?.(next, opacity)) return false;
     setMode(next);
     return true;
   };
@@ -80,6 +81,15 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
         <Glyph name={panelOpen ? "pipExit" : "pip"} size={18} />
       </button>
     </Tooltip>
+    {bridge && (panelPinned || mode === "pinned") && <label className="c3-room-tool-opacity">
+      <span>{t("channel.roomTool.opacity")}</span><span aria-hidden="true">{opacity}%</span>
+      <input className="lr-range" type="range" min={0} max={100} value={opacity} aria-valuetext={`${opacity}%`}
+        style={{ "--range-fill": `${opacity}%` } as CSSProperties}
+        onChange={event => {
+          const next = event.currentTarget.valueAsNumber;
+          if (bridge(mode, next)) setOpacity(next);
+        }} />
+    </label>}
   </div>;
   return <>
     {panelOpen && returnHome && createPortal(<>
