@@ -8,11 +8,11 @@ The channel binds a room ID to its creator, who manages the room. The room write
 
 | Information | Authoritative owner and copies |
 | --- | --- |
-| Domain identity, users and room-to-creator binding | Domain runtime's durable data. Clients and room runtimes receive authenticated identity facts. |
+| Channel identity, users and room-to-creator binding | `Domain` runtime's durable data. Clients and room runtimes receive authenticated identity facts. |
 | Room name, icon, access and grants | Room runtime's durable data. The domain directory holds only its authorized summary. |
 | Identity images | Small retained metadata at their domain or room owner; independent of the uploader's live session. The directory carries the authorized room summary. |
 | Messages, attachment descriptions and bounded image renditions | The room writer saves confirmed history. Readers keep bounded windows in page memory. |
-| Attachment originals | The sender keeps the source. Recipients may retain copies for local use. The site operator does not automatically receive or store them. |
+| Attachment originals | The sender keeps the source. Recipients may retain copies for local use. The channel operator does not automatically receive or store them. |
 | Presence, available file sources and active activities | Current authenticated sessions. Rebuild these facts when participants reconnect; a saved record does not prove present availability. |
 | Live sessions, voice, pictures and route plans | Their active runtimes. Reconnection reconciles existing work; a runtime restart establishes new sessions and activities. Saved data does not restore a call. |
 | Drafts and display preferences | The local client, separate from domain/room authority. |
@@ -27,7 +27,7 @@ without retaining the whole file.
 
 ### Identity And Profile Reading
 
-The site retains user identities independently of live endpoints. A past visitor
+The channel retains user identities independently of live endpoints. A past visitor
 does not permanently consume an online slot, and admitting new friends does not
 delete historical authors, room ownership or room grants. The retained identity
 owner stays in the existing domain storage.
@@ -37,18 +37,18 @@ stored identities. The UI formats it as a localized guest label with
 a four-character tag. Lists add tags to matching chosen names within the same
 collection. Identity and mentions still use the full member ID.
 
-The site owner can enable an optional nickname prompt for unnamed members in
-Site settings. It defaults to off. The Browser remembers dismissal for the site and
-member in that browser profile. Members can edit their profile later.
+The channel owner can enable an optional nickname prompt for unnamed members in
+Channel settings. It defaults to off. The Browser remembers dismissal for the
+channel and member in that browser profile. Members can edit their profile later.
 
-An edit sends the fields the user changed. The channel merges site and profile
-edits, and the current room writer merges room edits. Concurrent edits to
+An edit sends the fields the user changed. The domain merges channel settings and
+profile edits, and the current room writer merges room edits. Concurrent edits to
 different fields both take effect. Setting an image to `null` clears it.
 
 Joining without a credential creates an ordinary identity. An explicitly supplied
 credential must identify an existing user; the authority rejects an unrecognized
 credential. A valid operator bootstrap key can explicitly select that operator
-identity. When a saved identity is rejected during normal site entry, the Browser
+identity. When a saved identity is rejected during normal channel entry, the Browser
 automatically joins without that credential. Only a successful Welcome saves its
 replacement. The requested room and invitation are preserved; local room data is
 not erased, and the original user's room access does not transfer.
@@ -59,9 +59,9 @@ existing authenticated domain connection. The Browser session owns one display
 cache, shared by the people list, mention search, conversation references and
 history export. A profile update refreshes the corresponding displayed record;
 cached names and pictures never grant room access or prove live participation.
-The offline list and mention search continue to cover the site's retained users,
+The offline list and mention search continue to cover the channel's retained users,
 including records outside the current conversation page.
-The site matches saved names. The Browser also matches guest labels in its
+The channel matches saved names. The Browser also matches guest labels in its
 loaded mention candidates. Both use NFC normalization and case-insensitive
 matching.
 
@@ -79,7 +79,7 @@ Messages retain the author's user ID and display their current profile, includin
 when the author is offline; they do not store separate copies of the avatar.
 Imported room copies retain the historical author's saved name, including an
 empty name, with a new, archive-only identity.
-That identity does not create a site account or receive room access.
+That identity does not create a channel account or receive room access.
 
 User avatars travel in `selfProfile` and `profiles`. An explicit null clears the
 picture. The first state on each WebSocket carries the channel icon and the room
@@ -88,7 +88,7 @@ the same connection. The decoder drops a room picture when the session leaves
 the room, loses access or the room goes offline. A new connection starts with a
 complete Welcome.
 
-Site identity is established independently of room entry. Public rooms use a
+Channel identity is established independently of room entry. Public rooms use a
 normal room URL; a private room's host confirms and saves its invitation or
 password grant before entry succeeds. Other private or hidden rooms remain
 outside that grant. Access-mode changes retain an existing private invitation
@@ -128,7 +128,7 @@ The room host initializes the latest confirmed message sequence from its stored
 history. The domain projects only current-host confirmations into authorized
 room summaries, so a closed conversation can show an unread dot without joining
 media routes or loading every room's history. A read marker belongs to the local
-browser's site/user/room scope. Only a visible, focused conversation at its latest
+browser's channel/user/room scope. Only a visible, focused conversation at its latest
 messages advances it. A supporting room writer can locate the first surviving
 message from another author after a reader-supplied sequence. It returns the
 sequence privately, and the reader loads the surrounding page through ordinary
@@ -255,10 +255,11 @@ from transaction durability and participant attachment retention.
 Attachment records and bounded thumbnails are distributed with chat through the domain WebSocket; other file
 bytes and pull control use the existing room peer network. A readable description
 does not prove that its bytes are currently reachable. The sender prepares a readable source before submitting the description.
-The room writer accepts original-file offers from the message’s authenticated
-sender. The sender can renew an offer after reconnecting while the original is
-still readable. A recipient’s downloaded or cached copy is available for local
-use only.
+The room writer accepts original-file offers only from the message’s authenticated
+sender. The sender’s Browser and its approved App can each offer the original as
+the same linked participant.
+The sender can renew an offer after reconnecting while the original is still
+readable. A recipient’s downloaded or cached copy is available for local use only.
 
 ### File Identity And Untrusted Copies
 
@@ -514,9 +515,9 @@ The [storage and backup contract](./server-hosting-plan.md#storage-recovery-and-
 
 | Export | Contents |
 | --- | --- |
-| Site backup | Made by the site operator: site identity and settings, users and room directory. Room records remain with their room owners. |
+| Channel backup | Made by the channel operator: channel identity and settings, users and room directory. Room records remain with their room owners. |
 | Room backup | Room identity, settings, grants and complete confirmed history; available local file originals are included by default and may be excluded explicitly. Restore preserves the original room and owner. |
-| Room copy | Complete confirmed history and reaction counts, with the same choice of local file originals. Room name, icon and connection/voice settings are optional. Import creates a new room owned by the importer under the site's room-creation policy. |
+| Room copy | Complete confirmed history and reaction counts, with the same choice of local file originals. Room name, icon and connection/voice settings are optional. Import creates a new room owned by the importer under the channel's room-creation policy. |
 | Personal record export | Records obtained by that client. The current text export includes the messages loaded on the page. |
 
 The Domain's SQLite store keeps a header and one row per retained identity.
@@ -546,16 +547,16 @@ an independent room's export. Cancellation requests cooperative exit, and the wo
 handles and temporary files until it finishes. SQLite write-lock contention
 remains separate from moving the copy off the session's message loop.
 
-Site backup does not collect other owners' rooms, and exporting a room does not
-give its owner the site's credential database.
+Channel backup does not collect other owners' rooms, and exporting a room does
+not give its owner the channel's credential database.
 
-The portable site archive contains a small `manifest.json` for site metadata and
-`users.ndjson` with one retained identity per record. Each record keeps its
+The portable channel archive contains a small `manifest.json` for channel metadata
+and `users.ndjson` with one retained identity per record. Each record keeps its
 existing byte bound; the complete user stream can be larger. This archive
 format is independent of the live SQLite checkpoint format. Room backups keep
 their existing history and content entries.
 
-Before a site restore retires its current session, the Browser streams the user
+Before a channel restore retires its current session, the Browser streams the user
 records through the shared Core validator. It keeps identity references, not a
 second complete profile collection. Native staging repeats the same validation
 at its own input boundary before sending a restore to the service owner.
@@ -627,8 +628,8 @@ App-held room data can survive a domain URL change without moving its files.
 App owns the last successful publication setup. Manual reopening and automatic
 startup read that setup; unsubmitted form drafts do not replace it. The bound
 port, publication settings and supplied console language are saved together.
-The App saves its local site's chosen loopback port and reuses it across starts,
-keeping the owner's browser origin stable for file caches and preferences.
+The App saves the chosen loopback port for its local channel and reuses it across
+starts, keeping the owner's browser origin stable for file caches and preferences.
 If that address is occupied, startup reports the address and allows retry after
 it is released. A public invitation URL may still change independently.
 A Browser-held room authority additionally needs access to its original local
