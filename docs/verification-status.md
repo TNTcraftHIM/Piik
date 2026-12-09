@@ -7,6 +7,13 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Required-server H264 control.** A two-minute beta.129 local control carried
+  a Browser's generated picture through the required Linux Server to another
+  Browser. Two initial freezes totalled 875 ms; subsequent playback continued
+  through two SSRC-zero warnings without another freeze. The largest Server
+  egress gap overlapped startup. The representation settled at 720p and 540p,
+  so this does not resolve the reported periodic freezes at 1080p60 over WAN.
+
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
   packages share one frozen revision and Web bundle. In the combined fixture,
   the Android App's system-selected synthetic screen reached an independent
@@ -316,6 +323,21 @@ A debugger using the freshly built library's symbols observed an exact PTS-match
 submission/completion pair at the shared usage estimator. This confirms the
 Android processing-observation path, not sustained throughput or CPU return;
 the emulator supplied no hardware encoder for a corresponding execution check.
+
+The system-WebView shell on the same API level passed local room creation,
+entry to a separate Windows App's private room, App linkage, popup return and
+page retention through Home and rotation. System file dialogs saved a combined
+diagnostic ZIP and chat text with matching bytes, and selected multiple files.
+Web microphone capture required `MODIFY_AUDIO_SETTINGS` in addition to runtime
+and page permission; adding it restored an active audio track on the same
+WebView 124 control. Delayed incoming-stream playback also required disabling
+the shell's extra gesture gate, consistent with the
+[WebView calling setup](https://learn.microsoft.com/en-us/azure/communication-services/quickstarts/voice-video-calling/get-started-webview).
+The same delayed stream then played after its initiating gesture expired.
+Selecting a screen source opened system projection consent
+without another confirmation click, and cancellation returned to the same room
+document. These checks used the updated shell and Web with beta.130 Native.
+Public HTTPS entry, physical devices and the reported phone timeout remain open.
 With beta.123 on that emulator, changing the guest default interface from Wi-Fi
 to Ethernet retained the same service process, Native session and local room
 writer. Normal room reentry completed before and after the change. The room

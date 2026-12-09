@@ -33,34 +33,31 @@ Read `d357ca7de`.
 
 ## Current handoff
 
-Beta.130 is frozen at `9c7164712`. Windows App, Linux Server and universal
-Android packages share that revision and one verified Web bundle. Actual Windows
-WebView entry confirmed an approved local channel, its current Native endpoint
-and the ready App indicator. Android x86_64 created a Native-owned room and
-reopened it after a preserved-data restart. ARM64 is package-checked. Linux
-startup, served assets and normal shutdown passed. Owned test processes exited.
-The existing desktop entries now point to this candidate; no public release was
-made. Unaffected NAT, Recents and download checks were reused.
+The matched Windows, Linux and Android beta.130 remains frozen at `9c7164712`;
+the desktop entries still point there. No public release was made.
 
-The candidate retains beta.129's multi-address Pool/Search work. It adds current
-Native readiness over the approved App connection, replacing one-time identity
-reads and same-user endpoint inference. Delayed feedback confirmation uses the
-pinned SDK's existing matched TWCC RTT. Keyframe requests use its receive stream's
-local sender identity and preserve the requested layer. Focused checks passed;
-no SDK API or dependency change was needed.
+`b51b0131b` implements the requested Android system-WebView entry, retaining
+the shared Web interface and Rust service. The local shell candidate uses that
+Web revision with beta.130 Native; it is not a matched new beta. Acceptance
+corrected the missing audio-routing permission and the WebView gesture gate
+that refused delayed incoming audio. The same work aligns blank-room and room-copy hosting
+with the admitted App endpoint shown by the interface, selected at submission.
+The affected phone's Open wait and room-command timeout remain unclassified;
+successful emulator creation does not close them.
 
-The affected phone's Open wait and room-command timeout remain unclassified.
-Correlated Browser send, Domain receive/write and diagnostic-export stages are
-included for field diagnosis; successful local creation does not close that report.
-Required-server H264 freezes also remain open: the zero-sender PLI correction is
-not yet a demonstrated freeze repair, and warning counts across beta.71 and
-beta.129 are not comparable because Server logging changed. The local fixture
-failed before receiving media and provides no freeze measurement.
+`5ac43bd61` removes the unsolicited public-address reachability probe. A
+registered tunnel publishes immediately; a manual check reports its last
+result. Retry, replacement and retirement retain their owners. Comparing
+2.9.0 and 3.0 found the same cloudflared pin and arguments. The old blocking
+startup could hide four attempts; no evidence yet attributes the first HTTP
+429 to asynchronous startup. The existing automatic retry continues.
 
-Linux CPU-return evidence now covers the actual worker-to-player H264 handoff;
-sustained post-return benefit remains open. The codec standard now also reflects
-VideoToolbox's implemented execution observation. Remaining accepted codec and
-execution work stays in TODO; the release review added no new acceptance gate.
+The required-server H264 control now delivers real media. Over two minutes,
+initial freezes totalled 875 ms, then playback continued through two SSRC-zero
+warnings without another freeze. Its representation settled at 720p and 540p;
+the report's periodic 1080p60 WAN freezes remain unresolved. The
+[verification owner](../../docs/verification-status.md) records the boundary.
+Remaining codec and execution work stays in TODO.
 
 Resolved history stays in Git and its evidence owner. This mailbox has no
 outstanding request that blocks implementation.

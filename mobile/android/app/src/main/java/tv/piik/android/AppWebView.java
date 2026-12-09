@@ -66,6 +66,7 @@ final class AppWebView implements AutoCloseable {
       settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
       settings.setSupportMultipleWindows(true);
       settings.setUseWideViewPort(true);
+      settings.setMediaPlaybackRequiresUserGesture(false);
       // Capability marker only. The navigation client validates and dispatches the picker.
       view.addJavascriptInterface(new Object(), "piikAndroidPickerHandoff");
       view.setWebViewClient(new Navigation(this));
