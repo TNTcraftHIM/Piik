@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -537,7 +538,7 @@ func TestDeviceLossRecoversWithRetainedMedia(t *testing.T) {
 			session.mu.Lock()
 			actualOptions := session.videoOptions
 			session.mu.Unlock()
-			if actualOptions != selectedOptions {
+			if !reflect.DeepEqual(actualOptions, selectedOptions) {
 				t.Fatal("recovery changed capture source/profile/backend")
 			}
 		})
