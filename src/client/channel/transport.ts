@@ -281,7 +281,7 @@ export class ChannelTransport {
       if (this.pc.connectionState === "connected") {
         this.established = true;
         if (this.inputEnabled) {
-          if (this.input) options.input?.(this.input);
+          if (this.input) this.reportInput();
           else this.reopenInput();
         }
         if (!this.rooms.size || this.dataLifetime.signal.aborted) options.dataState?.(false);
@@ -290,7 +290,7 @@ export class ChannelTransport {
         this.reportRoomDataReady();
       } else if (this.pc.connectionState === "failed") this.fail();
       else if (this.pc.connectionState === "disconnected") {
-        options.input?.(null);
+        this.closeInput();
         options.disconnected?.();
       } else if (this.pc.connectionState === "closed") options.input?.(null);
       options.connectionStateChanged?.();
@@ -324,7 +324,7 @@ export class ChannelTransport {
     const changed = this.inputEnabled !== enabled;
     this.inputEnabled = enabled;
     // An empty pair needs an SCTP offer to start ICE. Input delivery still requires a selected screen.
-    if ((enabled || probe) && !this.input && !this.options.polite && !["failed", "closed"].includes(this.pc.connectionState)) {
+    if ((enabled || probe) && !this.input && !this.options.polite && !["disconnected", "failed", "closed"].includes(this.pc.connectionState)) {
       let channel: RTCDataChannel;
       try { channel = this.pc.createDataChannel("piik-input", { ordered: true }); }
       catch (error) {
@@ -337,7 +337,18 @@ export class ChannelTransport {
       }
       this.installInput(channel);
       this.retryOffer();
-    } else if (changed) this.options.input?.(enabled ? this.input : null);
+    } else if (changed) this.reportInput();
+  }
+
+  private reportInput(): void {
+    this.options.input?.(this.inputEnabled && this.pc.connectionState === "connected" ? this.input : null);
+  }
+
+  private closeInput(): void {
+    const channel = this.input;
+    this.input = null;
+    this.reportInput();
+    channel?.close();
   }
 
   private installInput(channel: RTCDataChannel): void {
@@ -346,18 +357,16 @@ export class ChannelTransport {
     let opened = channel.readyState === "open";
     channel.addEventListener("open", () => {
       opened = true;
-      if (current() && this.inputEnabled) this.options.input?.(channel);
+      if (current() && this.inputEnabled) this.reportInput();
     });
     const lost = () => {
       if (!current()) return;
-      this.input = null;
-      this.options.input?.(null);
-      channel.close();
+      this.closeInput();
       if (opened) queueMicrotask(() => this.reopenInput());
     };
     channel.addEventListener("close", lost);
     channel.addEventListener("error", lost);
-    if (this.inputEnabled) this.options.input?.(channel);
+    if (this.inputEnabled) this.reportInput();
   }
 
   private reopenInput(): void {
@@ -1632,14 +1641,13 @@ export class ChannelTransport {
     this.candidates.length = 0;
     this.releaseDebug();
     this.closeData();
-    this.options.input?.(null);
+    this.closeInput();
     this.pc.onicecandidate = null;
     this.pc.ontrack = null;
     this.pc.onnegotiationneeded = null;
     this.pc.oniceconnectionstatechange = null;
     this.pc.onconnectionstatechange = null;
     this.pc.ondatachannel = null;
-    this.input?.close();
     for (const owner of this.sending.values()) for (const binding of owner.senders) this.removeSender(binding);
     // Closing ends received tracks, and a video still showing an ended track paints a black frame.
     // Emptied streams leave their consumers on the last frame, as a withdrawn remote track does.

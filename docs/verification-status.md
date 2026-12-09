@@ -89,7 +89,9 @@ Delivery readiness and published 2.x verification have separate records.
   A Native asymmetric-loss regression received the old input lane's closure,
   retained the media peer and output IDs, and required explicit approval for
   a new grant after recovery. It covers Native as the channel opener; the
-  opposite role was reviewed in code. The beta.120 field trigger remains open.
+  opposite role was reviewed in code. Browser adapter regressions with RTC
+  doubles cover both channel openers, including a replacement arriving before
+  local reconnection. The beta.120 field trigger remains open.
   Physical microphone/camera and other desktop-platform acceptance remain open.
 - **Windows App window.** Isolated WebView2 runs verified window and process
   retirement, the local remote-control stop shortcut, release of held input,

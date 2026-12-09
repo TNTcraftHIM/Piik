@@ -9103,39 +9103,44 @@ test("screen input shares its existing pair and retains only the committed flow'
     const replacement = channels.get(publicationId)!;
     pc.connectionState = "disconnected"; pc.onconnectionstatechange?.();
     expect(replacement.readyState).toBe("closed");
+    expect(pc.channels[0].readyState).toBe("closed");
+    media.update(local, state); input.update();
+    expect(pc.channels).toHaveLength(1);
     expect(channels.size).toBe(0);
     expect(RoomPeerConnection.instances).toHaveLength(1);
     expect(pc.close).not.toHaveBeenCalled();
     connected = false;
     pc.connected();
+    expect(pc.channels.map(channel => channel.label)).toEqual(["piik-input", "piik-input"]);
+    pc.channels[1].open();
     expect(channels.size).toBe(0);
     connected = true; input.update();
     const recovered = channels.get(publicationId)!;
     expect(recovered).toBeDefined();
-    pc.channels[0].close();
+    pc.channels[1].close();
     expect(recovered.readyState).toBe("closed");
     expect(pc.close).not.toHaveBeenCalled();
-    expect(pc.channels).toHaveLength(1);
+    expect(pc.channels).toHaveLength(2);
     await Promise.resolve(); // Re-open the lost lane even with no new room snapshot.
-    expect(pc.channels.map(channel => channel.label)).toEqual(["piik-input", "piik-input"]);
-    pc.channels[1].open();
+    expect(pc.channels.map(channel => channel.label)).toEqual(["piik-input", "piik-input", "piik-input"]);
+    pc.channels[2].open();
     expect(channels.get(publicationId)?.readyState).toBe("open");
     expect(channels.get(publicationId)).not.toBe(recovered);
     expect(RoomPeerConnection.instances).toHaveLength(1);
     expect(register).toHaveBeenCalledTimes(5);
     // A channel that never opened cannot keep attempting replacements on its own.
-    pc.channels[1].close();
-    await Promise.resolve();
-    expect(pc.channels).toHaveLength(3);
     pc.channels[2].close();
     await Promise.resolve();
-    expect(pc.channels).toHaveLength(3);
+    expect(pc.channels).toHaveLength(4);
+    pc.channels[3].close();
+    await Promise.resolve();
+    expect(pc.channels).toHaveLength(4);
     expect(register).toHaveBeenCalledTimes(5);
 
     // Drive the actual Browser relay adapter through its shared-core boundary;
     // routing policy itself is covered by the core's selected-lineage tests.
     const upstreamPair = crypto.randomUUID(), downstreamPair = crypto.randomUUID(), upstreamFlow = crypto.randomUUID();
-    const controller = "00000000-0000-4000-8000-000000000003";
+    const controller = "00000000-0000-4000-8000-000000000000";
     const binding = { publicationId, controllerSessionId: controller, routeId: trial,
       upstream: { pairId: upstreamPair, peerId: source, flowId: upstreamFlow },
       downstream: { pairId: downstreamPair, peerId: controller, flowId: trial } };
@@ -9164,27 +9169,32 @@ test("screen input shares its existing pair and retains only the committed flow'
       relayInput.update();
       expect(relayRegister).not.toHaveBeenCalled();
       const upInput = up.channels.find(channel => channel.label === "piik-input")!;
-      const downInput = down.channels.find(channel => channel.label === "piik-input")!;
+      const upRoom = up.channels.find(channel => channel.label === "piik-room")!;
+      const downInput = new RoomDataChannel("piik-input", { ordered: true });
+      const downRoom = new RoomDataChannel("piik-room", { ordered: true });
+      for (const channel of [downInput, downRoom]) { down.ondatachannel?.({ channel }); channel.open(); }
       const frame = { publicationId, controllerSessionId: controller, routeId: trial, flowId: trial,
         data: { id: controller.replaceAll("-", ""), epoch: trial.replaceAll("-", ""), data: "opaque" } };
       downInput.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
       await vi.waitFor(() => expect(upInput.send).toHaveBeenCalledOnce());
       expect(JSON.parse(upInput.send.mock.calls[0][0])).toMatchObject({ flowId: upstreamFlow, data: frame.data });
-      downInput.close();
+      down.connectionState = "disconnected"; down.onconnectionstatechange?.();
+      expect(downInput.readyState).toBe("closed");
       expect(upInput.send).toHaveBeenCalledTimes(2);
       expect(JSON.parse(upInput.send.mock.calls[1][0])).toEqual({ publicationId, controllerSessionId: controller,
         routeId: trial, flowId: upstreamFlow, closed: true });
-      relayInput.setChannel(downstreamPair, null);
-      expect(upInput.send).toHaveBeenCalledTimes(2);
       expect(upInput.readyState).toBe("open");
-      for (const transport of [up, down]) {
-        expect(transport.close).not.toHaveBeenCalled();
-        expect(transport.channels.find(channel => channel.label === "piik-room")?.readyState).toBe("open");
-      }
-      await Promise.resolve();
-      const nextInput = down.channels.filter(channel => channel.label === "piik-input").at(-1)!;
-      expect(nextInput).not.toBe(downInput);
-      nextInput.open();
+      expect(up.close).not.toHaveBeenCalled();
+      expect(down.close).not.toHaveBeenCalled();
+      expect(upRoom.readyState).toBe("open");
+      expect(downRoom.readyState).toBe("open");
+      // The remote DCEP owner can reopen before the relay observes recovery.
+      const nextInput = new RoomDataChannel("piik-input", { ordered: true });
+      down.ondatachannel?.({ channel: nextInput }); nextInput.open();
+      expect(nextInput.readyState).toBe("open");
+      expect(relayInput.diagnosticState().channels.some(channel => channel.pairId === downstreamPair)).toBe(false);
+      down.connected();
+      expect(down.channels.filter(channel => channel.label === "piik-input")).toHaveLength(0);
       nextInput.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
       await vi.waitFor(() => expect(upInput.send).toHaveBeenCalledTimes(3));
       expect(JSON.parse(upInput.send.mock.calls[2][0])).toMatchObject({ flowId: upstreamFlow, data: frame.data });
