@@ -1,18 +1,19 @@
-//! Synchronous software worker bridge. No independent scheduler or clock.
+//! Worker-owned encoder processing feedback.
 use super::{
     adaptation::{Input, QualityPolicy},
     encode_usage::{EncodeUsage, CHECK_INTERVAL_US, FIRST_CHECK_US},
+    ActualEncoderExecution,
 };
 
-pub(super) struct SoftwareUsage {
+pub(super) struct ProcessingFeedback {
     detector: EncodeUsage,
     next_check_us: i64,
-    next_id: u32,
+    next_id: i64,
 }
-impl SoftwareUsage {
-    pub fn new(target_fps: u32, now_us: i64) -> Self {
+impl ProcessingFeedback {
+    pub fn new(execution: ActualEncoderExecution, target_fps: u32, now_us: i64) -> Self {
         Self {
-            detector: EncodeUsage::new(target_fps),
+            detector: EncodeUsage::new(execution, target_fps),
             next_check_us: now_us + FIRST_CHECK_US,
             next_id: 0,
         }
@@ -29,15 +30,28 @@ impl SoftwareUsage {
             }
         }
     }
-    pub fn started(&mut self, input: Input, now_us: i64, policy: &mut QualityPolicy) -> u32 {
-        self.check_due(input, now_us, policy);
+    pub fn started(&mut self, input: Input, now_us: i64, policy: &mut QualityPolicy) -> i64 {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        self.detector.started(id, input.pixels, now_us);
+        self.started_with_id(id, input, now_us, policy);
         id
     }
-    pub fn completed(&mut self, id: u32, input: Input, now_us: i64, policy: &mut QualityPolicy) {
+    pub fn started_with_id(
+        &mut self,
+        id: i64,
+        input: Input,
+        now_us: i64,
+        policy: &mut QualityPolicy,
+    ) {
+        self.check_due(input, now_us, policy);
+        self.detector.started(id, input.pixels, now_us);
+    }
+    pub fn completed(&mut self, id: i64, input: Input, now_us: i64, policy: &mut QualityPolicy) {
         self.check_due(input, now_us, policy);
         self.detector.completed(id, now_us);
+    }
+    #[cfg(windows)]
+    pub fn discard_incomplete(&mut self) {
+        self.detector.discard_incomplete();
     }
 }

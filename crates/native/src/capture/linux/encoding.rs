@@ -4,8 +4,8 @@ use crate::capture::{
     adaptation::{Input, QualityPolicy},
     cadence::{AdmissionRate, Cadence},
     frame_dropper::FrameDropper,
+    processing_feedback::ProcessingFeedback,
     qp,
-    software_usage::SoftwareUsage,
     ActualEncoderExecution, EncoderImplementation, EncodingExecution, FrameTiming, Settings,
     VideoCodec, KEYFRAME_INTERVAL_FRAMES,
 };
@@ -662,7 +662,7 @@ struct AomInput {
 }
 
 struct AomService {
-    usage: SoftwareUsage,
+    usage: ProcessingFeedback,
     pending: Option<AomInput>,
     pixels: u32,
     fps: u32,
@@ -779,7 +779,11 @@ async fn run(
         dropper,
         qp: (family == VideoCodec::H264).then(qp::H264::default),
         aom: aom.then(|| AomService {
-            usage: SoftwareUsage::new(requested_max.unwrap_or(30), 0),
+            usage: ProcessingFeedback::new(
+                ActualEncoderExecution::Software,
+                requested_max.unwrap_or(30),
+                0,
+            ),
             pending: None,
             pixels: 0,
             fps: 0,
@@ -1038,7 +1042,7 @@ mod tests {
     #[test]
     fn aom_service_only_accepts_unambiguous_frame_pairs() {
         let mut service = AomService {
-            usage: SoftwareUsage::new(30, 0),
+            usage: ProcessingFeedback::new(ActualEncoderExecution::Software, 30, 0),
             pending: None,
             pixels: 320 * 192,
             fps: 24,

@@ -6,10 +6,9 @@
  * at 3710345e71ad3a7c1f4ed4efef152fd4fc24869a. No field-trial estimator2,
  * task queue, codec, resource manager or source restriction implementation.
  */
+use super::ActualEncoderExecution;
 use std::collections::VecDeque;
 
-const HIGH_USAGE: i32 = 85;
-const LOW_USAGE: i32 = (HIGH_USAGE - 1) / 2;
 const MIN_SAMPLES: u64 = 120;
 const FRAME_TIMEOUT_US: i64 = 1_500_000;
 const INITIAL_CHECKS: u64 = 3;
@@ -26,6 +25,24 @@ pub const CHECK_INTERVAL_US: i64 = 5_000_000;
 pub(super) enum UsageSignal {
     Overuse,
     Underuse,
+}
+
+#[derive(Clone, Copy)]
+struct Thresholds {
+    low: i32,
+    high: i32,
+}
+impl Thresholds {
+    fn for_execution(execution: ActualEncoderExecution) -> Self {
+        // WebRTC's resource manager allows more in-flight work for pipelined hardware.
+        match execution {
+            ActualEncoderExecution::Hardware => Self { low: 150, high: 200 },
+            ActualEncoderExecution::Software => Self { low: 42, high: 85 },
+        }
+    }
+    fn midpoint(self) -> f32 {
+        (self.low + self.high) as f32 / 2.0
+    }
 }
 
 struct Filter {
@@ -45,12 +62,13 @@ impl Filter {
 }
 
 struct FrameTiming {
-    id: u32,
+    id: i64,
     started_us: i64,
     completed_us: Option<i64>,
 }
 
 struct ProcessingUsage {
+    thresholds: Thresholds,
     pending: VecDeque<FrameTiming>,
     count: u64,
     last_processed_start_us: Option<i64>,
@@ -60,9 +78,9 @@ struct ProcessingUsage {
     frame_diff_ms: Filter,
 }
 impl ProcessingUsage {
-    fn new() -> Self {
-        let initial_usage = (LOW_USAGE + HIGH_USAGE) as f32 / 2.0;
+    fn new(thresholds: Thresholds) -> Self {
         Self {
+            thresholds,
             pending: VecDeque::new(),
             count: 0,
             last_processed_start_us: None,
@@ -70,7 +88,7 @@ impl ProcessingUsage {
             max_sample_diff_ms: (1000.0 / 30.0) * 1.35,
             processing_ms: Filter {
                 alpha: 0.995,
-                value: initial_usage * 40.0 / 100.0,
+                value: thresholds.midpoint() * 40.0 / 100.0,
             },
             frame_diff_ms: Filter {
                 alpha: 0.998,
@@ -78,7 +96,7 @@ impl ProcessingUsage {
             },
         }
     }
-    fn started(&mut self, id: u32, now_us: i64, previous_start_us: Option<i64>) {
+    fn started(&mut self, id: i64, now_us: i64, previous_start_us: Option<i64>) {
         if let Some(previous) = previous_start_us {
             let sample_ms = (1e-3_f64 * (now_us - previous) as f64) as f32;
             let exponent = (sample_ms / (1000.0_f32 / 30.0)).min(7.0);
@@ -90,7 +108,7 @@ impl ProcessingUsage {
             completed_us: None,
         });
     }
-    fn completed(&mut self, id: u32, now_us: i64) -> Option<i32> {
+    fn completed(&mut self, id: i64, now_us: i64) -> Option<i32> {
         if let Some(frame) = self.pending.iter_mut().find(|frame| frame.id == id) {
             frame.completed_us = Some(now_us);
             self.last_completed_us = Some(now_us);
@@ -123,7 +141,7 @@ impl ProcessingUsage {
     }
     fn percent(&self) -> i32 {
         if self.count < MIN_SAMPLES {
-            return (((LOW_USAGE + HIGH_USAGE) as f32 / 2.0) + 0.5) as i32;
+            return (self.thresholds.midpoint() + 0.5) as i32;
         }
         let frame_diff = self
             .frame_diff_ms
@@ -134,7 +152,7 @@ impl ProcessingUsage {
     }
 }
 
-/// One synchronous software encoding owner, dropped with its worker. All inputs use the same monotonic
+/// One encoder's processing detector. All inputs use the same monotonic
 /// wall-clock microseconds; source PTS is not processing time. No work is spawned.
 /// Starts/finishes correspond only to work actually admitted to the encoder.
 pub(super) struct EncodeUsage {
@@ -152,9 +170,9 @@ pub(super) struct EncodeUsage {
     rampup_delay_ms: i64,
 }
 impl EncodeUsage {
-    pub fn new(target_fps: u32) -> Self {
+    pub fn new(execution: ActualEncoderExecution, target_fps: u32) -> Self {
         let mut result = Self {
-            usage: ProcessingUsage::new(),
+            usage: ProcessingUsage::new(Thresholds::for_execution(execution)),
             percent: None,
             process_count: 0,
             last_started_us: None,
@@ -175,7 +193,7 @@ impl EncodeUsage {
         // Upstream intentionally divides integers here (30fps gives33ms).
         self.usage.max_sample_diff_ms = (1000 / self.target_fps.max(7)) as f32 * 1.35;
     }
-    pub fn started(&mut self, id: u32, pixels: u32, now_us: i64) {
+    pub fn started(&mut self, id: i64, pixels: u32, now_us: i64) {
         // Synchronous encode time is busy work, not an idle input gap.
         if pixels != self.pixels
             || self
@@ -184,7 +202,7 @@ impl EncodeUsage {
                 .is_some_and(|last| now_us - last > FRAME_TIMEOUT_US)
         {
             self.pixels = pixels;
-            self.usage = ProcessingUsage::new();
+            self.usage = ProcessingUsage::new(self.usage.thresholds);
             self.last_started_us = None;
             self.process_count = 0;
             self.percent = None;
@@ -198,10 +216,15 @@ impl EncodeUsage {
     /// Default Usage1 ignores explicit duration and capture timestamp. Pairing
     /// the real admission/completion is essential; those extra arguments are
     /// omitted here rather than pretending they can correct delayed observations.
-    pub fn completed(&mut self, id: u32, now_us: i64) {
+    pub fn completed(&mut self, id: i64, now_us: i64) {
         if self.usage.completed(id, now_us).is_some() {
             self.percent = Some(self.usage.percent());
         }
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn discard_incomplete(&mut self) {
+        self.usage.pending.retain(|frame| frame.completed_us.is_some());
     }
 
     /// Called on a due check by the existing owner. This is the algorithm body,
@@ -213,7 +236,7 @@ impl EncodeUsage {
         }
         let usage = self.percent?;
         let now_ms = now_us / 1000;
-        if usage >= HIGH_USAGE {
+        if usage >= self.usage.thresholds.high {
             self.checks_above_threshold += 1;
         } else {
             self.checks_above_threshold = 0;
@@ -238,7 +261,7 @@ impl EncodeUsage {
             } else {
                 self.rampup_delay_ms
             };
-            if now_ms < self.last_rampup_ms + delay || usage >= LOW_USAGE {
+            if now_ms < self.last_rampup_ms + delay || usage >= self.usage.thresholds.low {
                 return None;
             }
             self.last_rampup_ms = now_ms;
@@ -256,8 +279,8 @@ mod tests {
         // Fixed actual-SDK reference at this file's pin: 100ms work/33ms input,
         // followed by 5ms work at60s. Overlap is intentional; source PTS unused.
         let mut events = Vec::new();
-        for id in 0..2_800u32 {
-            let start = i64::from(id) * 33_000;
+        for id in 0..2_800i64 {
+            let start = id * 33_000;
             let finish = start + if start < 60_000_000 { 100_000 } else { 5_000 };
             events.push((start, 0, id));
             events.push((finish, 1, id));
@@ -266,7 +289,7 @@ mod tests {
             events.push((100_000 + check * 5_000_000, 2, 0));
         }
         events.sort_unstable();
-        let mut detector = EncodeUsage::new(30);
+        let mut detector = EncodeUsage::new(ActualEncoderExecution::Software, 30);
         let mut signals = Vec::new();
         for (at, event, id) in events {
             let now = 1_000_000 + at;
@@ -291,7 +314,7 @@ mod tests {
 
     #[test]
     fn incomplete_work_is_not_a_success_and_reset_discards_pending_samples() {
-        let mut detector = EncodeUsage::new(30);
+        let mut detector = EncodeUsage::new(ActualEncoderExecution::Software, 30);
         detector.started(1, 230_400, 1_000_000);
         detector.completed(999, 2_100_000);
         assert_eq!(detector.percent, None);
@@ -306,8 +329,65 @@ mod tests {
     }
 
     #[test]
+    fn a_downstream_wait_discards_only_incomplete_hardware_timings() {
+        // Distinct MFT timestamps can have the same low 32 bits.
+        let [a, b, c, d] = [1, 1 + (1i64 << 32), 2, 3];
+        for waited in [false, true] {
+            let mut detector = EncodeUsage::new(ActualEncoderExecution::Hardware, 30);
+            detector.started(a, 230_400, 0);
+            detector.started(b, 230_400, 10_000);
+            detector.started(c, 230_400, 20_000);
+            detector.completed(a, 25_000);
+
+            if waited {
+                // The observer resumes at 125ms. The completions for B and C
+                // could have been ready at any time while the reader held A.
+                detector.discard_incomplete();
+            }
+            detector.completed(b, if waited { 126_000 } else { 35_000 });
+            detector.completed(c, if waited { 130_000 } else { 45_000 });
+            detector.started(d, 230_400, 140_000);
+            detector.completed(d, 155_000);
+
+            // Age observations separately to inspect the estimator's actual samples.
+            assert_eq!(detector.usage.completed(-1, 1_000_000), Some(25_000));
+            let overlap = (!waited).then_some(25_000);
+            assert_eq!(detector.usage.completed(-1, 1_010_000), overlap);
+            assert_eq!(detector.usage.completed(-1, 1_020_000), overlap);
+            assert_eq!(detector.usage.completed(-1, 1_140_000), Some(15_000));
+        }
+    }
+
+    #[test]
+    fn hardware_usage_bootstrap_and_geometry_reset_use_the_hardware_midpoint() {
+        let mut detector = EncodeUsage::new(ActualEncoderExecution::Hardware, 30);
+        for (id, pixels, now) in [(1, 230_400, 1_000_000), (2, 57_600, 2_100_000)] {
+            detector.started(id, pixels, now);
+            detector.completed(id, now + 1_000_000);
+            assert_eq!(detector.percent, Some(175));
+            assert_eq!(detector.usage.processing_ms.value, 70.0);
+        }
+    }
+
+    #[test]
+    fn same_processing_usage_has_different_meaning_for_pipelined_hardware() {
+        let mut software = EncodeUsage::new(ActualEncoderExecution::Software, 30);
+        let mut hardware = EncodeUsage::new(ActualEncoderExecution::Hardware, 30);
+        for detector in [&mut software, &mut hardware] {
+            detector.process_count = INITIAL_CHECKS;
+            detector.percent = Some(120);
+        }
+        assert_eq!(software.check(40_000_000), None);
+        assert_eq!(software.check(45_000_000), Some(UsageSignal::Overuse));
+        assert_eq!(hardware.check(40_000_000), Some(UsageSignal::Underuse));
+        hardware.percent = Some(200);
+        assert_eq!(hardware.check(45_000_000), None);
+        assert_eq!(hardware.check(50_000_000), Some(UsageSignal::Overuse));
+    }
+
+    #[test]
     fn long_synchronous_encodes_preserve_samples_until_real_idle() {
-        let mut detector = EncodeUsage::new(60);
+        let mut detector = EncodeUsage::new(ActualEncoderExecution::Software, 60);
         let mut next_check = FIRST_CHECK_US;
         let mut signals = Vec::new();
         let mut check_due = |detector: &mut EncodeUsage, now| {
@@ -327,9 +407,9 @@ mod tests {
             now += 2_000_000;
             check_due(&mut detector, now);
             detector.completed(id, now);
-            if id < MIN_SAMPLES as u32 {
+            if id < MIN_SAMPLES as i64 {
                 let usage = detector.percent.unwrap();
-                assert!((LOW_USAGE..HIGH_USAGE).contains(&usage));
+                assert_eq!(usage, 64);
             }
             now += 1_000;
         }
@@ -339,7 +419,7 @@ mod tests {
         // A genuine idle interval still resets the observations. A completion
         // from absent work must not hide that gap.
         now += FRAME_TIMEOUT_US;
-        detector.completed(u32::MAX, now - 1);
+        detector.completed(i64::MAX, now - 1);
         detector.started(131, 1920 * 1080, now);
         assert_eq!(detector.percent, None);
         assert_eq!(detector.usage.count, 0);

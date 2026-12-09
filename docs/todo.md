@@ -47,8 +47,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   execution changes for the first public release. Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.
-  Accept Windows and Android hardware processing feedback through their actual
-  workers; complete the asynchronous Linux and VideoToolbox adapters.
+  Field-test Windows and Android hardware processing feedback under sustained
+  load; complete the asynchronous Linux and VideoToolbox adapters.
   Account for estimator warm-up and worker replacement, and separate return
   benefit from the cold-start cost of a required H264 handoff.
   Verify macOS and Linux libaom return through the actual worker and a directly

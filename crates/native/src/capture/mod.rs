@@ -94,7 +94,7 @@ mod aom_software;
 #[cfg(all(feature = "capture", target_os = "windows"))]
 mod software;
 #[cfg(all(feature = "capture", any(windows, target_os = "android", target_os = "macos", target_os = "linux")))]
-mod software_usage;
+mod processing_feedback;
 #[cfg(all(feature = "capture", target_os = "windows"))]
 mod vp8;
 #[cfg(all(feature = "capture", target_os = "windows"))]

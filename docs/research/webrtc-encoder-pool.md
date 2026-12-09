@@ -462,15 +462,16 @@ and P95 was 40.08 ms; no observed worker accumulated CPU limitation. The run
 therefore validates delivery and observations, but never reached the condition
 for an AV1-to-H264 return or a comparison of its benefit.
 
-Android measures software-provider processing from Surface submission through
+Android measures MediaCodec processing from Surface submission through
 the matching complete output. This follows WebRTC's
 [submission-to-output observation](https://webrtc.googlesource.com/src/+/3710345e71ad3a7c1f4ed4efef152fd4fc24869a/video/video_stream_encoder.cc),
 including encoder queue and scheduling time rather than inferring CPU load
 from delivery cadence. Android's [Surface timestamp conversion](https://android.googlesource.com/platform/frameworks/av/+/a04f6995de2e469cfb3164d88cf8fe54701c9124/media/libstagefright/omx/GraphicBufferSource.cpp)
 provides the exact microsecond PTS match. The actual MediaCodec provider's
-software/hardware declarations determine eligibility; the requested execution
-preference does not. Sustained overload and visible return on physical Android
-devices remain to be verified.
+software/hardware declarations determine eligibility and the
+[processing thresholds](https://webrtc.googlesource.com/src/+/3710345e71ad3a7c1f4ed4efef152fd4fc24869a/video/adaptation/video_stream_encoder_resource_manager.cc).
+Sustained overload and visible return on physical Android devices remain to be
+verified.
 
 ## Pinned Baseline
 

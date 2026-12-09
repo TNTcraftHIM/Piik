@@ -380,12 +380,17 @@ outputs and audio keep their own delivery. Source, settings, encoder or connecti
 changes invalidate the old observation. Hardware or unknown AV1 implementations
 do not accumulate a software CPU-return decision.
 
-Android software encoders feed the existing processing-usage estimator with
-elapsed time from Surface submission to the matching complete encoded picture.
-Capture and downstream-capacity waiting precede that measurement. Replacing a
-software provider with hardware or an unknown implementation clears its
-processing restriction while preserving independent quality feedback and
-cumulative limitation history.
+Android feeds the processing-usage estimator with elapsed time from Surface
+submission to the matching complete encoded picture when the actual MediaCodec
+execution is known. Capture and downstream-capacity waiting precede that
+measurement. Hardware uses WebRTC's thresholds for pipelined encoding.
+Replacing the actual provider or execution clears its processing restriction
+and preserves independent quality feedback and cumulative limitation history.
+
+Windows hardware measures admitted MFT input through its matching output,
+excluding conversion and bitstream copying. When a full output queue blocks
+that worker, unfinished timings crossing the wait are discarded; completed
+samples remain valid. Encoding and downstream waiting keep separate owners.
 
 Native capture can nominate platform-provided HEVC for a compatible ordinary peer.
 The negotiated Main-tier level limits what that peer can receive. Capture and
