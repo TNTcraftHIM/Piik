@@ -240,11 +240,13 @@ fn address_value(address: &tunnel::Address) -> Value {
     match address {
         tunnel::Address::Published { origin, reachable } =>
             json!({"state":"published", "origin":origin, "reachable":reachable}),
-        tunnel::Address::Acquiring { last_failure } => {
-            let mut state = json!({"state":"acquiring"});
-            if let Some(ended) = last_failure { state["lastFailure"] = address_failure(*ended); }
-            state
-        },
+        tunnel::Address::Acquiring { attempt } => json!({"state":"acquiring", "attempt":attempt}),
+        tunnel::Address::Waiting { attempt, failure, retry_at } => json!({
+            "state":"acquiring",
+            "attempt":attempt,
+            "lastFailure":address_failure(*failure),
+            "retryAfterMs":retry_at.saturating_duration_since(tokio::time::Instant::now()).as_millis(),
+        }),
         tunnel::Address::Unavailable(ended) => {
             let mut state = address_failure(*ended);
             state["state"] = json!("unavailable");
@@ -351,8 +353,8 @@ async fn publish(
     let previous = domain.invitation_origin();
     let invitation = match &address {
         tunnel::Address::Published { origin, .. } => Invitation::Available(origin.clone()),
-        tunnel::Address::Acquiring { last_failure: None } => Invitation::Preparing,
-        tunnel::Address::Acquiring { last_failure: Some(_) } => Invitation::Retrying,
+        tunnel::Address::Acquiring { attempt: 1 } => Invitation::Preparing,
+        tunnel::Address::Acquiring { .. } | tunnel::Address::Waiting { .. } => Invitation::Retrying,
         tunnel::Address::Unavailable(_) => Invitation::Unavailable,
     };
     let delivery = match domain.set_invitation(invitation) {
@@ -674,12 +676,9 @@ async fn run(
                     match request {
                         AddressRequest::Replace => {
                             log::info!(target: "piik.app", "{}", json!({"event":"address_replace"}));
-                            // The old address is gone before its replacement is known, and the
-                            // request is taken once that is said.
-                            publish(&app, &domain, console, &address_state, tunnel::Address::Acquiring { last_failure: None }).await;
-                            let _ = taken.send(());
                             let address = link.replace().await;
                             publish(&app, &domain, console, &address_state, address).await;
+                            let _ = taken.send(());
                         }
                         AddressRequest::Cancel => {
                             log::info!(target: "piik.app", "{}", json!({"event":"address_cancel"}));

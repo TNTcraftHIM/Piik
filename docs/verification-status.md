@@ -451,8 +451,13 @@ Repeated resizing reset the processing history before its 120-sample warm-up
 completed, so no CPU restriction or return occurred in that control. An
 output-correlated 720p30 control subsequently exercised actual AOM overuse and
 AV1-to-H264 return on the same direct Chrome stream, with a separate H264/Opus
-reader continuing. It covers the handoff and short visible continuation;
-sustained post-return benefit and broader workloads remain open.
+reader continuing. A subsequent sustained control retained the same five CPU
+pressure processes after return. Both direct Chrome viewers presented 720p at
+about 30 fps for 20 seconds without a new freeze, and the independent Opus
+stream continued without additional loss or concealment. The returning x264
+worker's matched processing samples had a 3.62 ms P95 and no output-queue wait.
+These generated Linux VM controls establish a sustained return under that
+workload; physical capture, other workloads and network paths remain open.
 [Processing observation](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
 Headless Native AV1
 controls additionally forwarded Main8 and Main10, restored a late reader's

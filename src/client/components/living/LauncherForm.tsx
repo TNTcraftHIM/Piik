@@ -1,5 +1,5 @@
 import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
-import { useId, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { CertificateFingerprint, fingerprintBytes } from "./CertificateFingerprint";
 import { Tooltip } from "./Tooltip";
 import { NumberControl } from "./NumberControl";
@@ -33,7 +33,7 @@ export function LocalConnectionDetails({ certificate }: { certificate: LocalCert
 
 /** The temporary public address of this device's site, as the App states it. */
 type AddressFailure = { reason: string; status?: number | null; provider?: { stage: string; httpStatus?: number } };
-export type TemporaryAddress = { state: "acquiring"; lastFailure?: AddressFailure }
+export type TemporaryAddress = { state: "acquiring"; attempt: number; lastFailure?: AddressFailure; retryAt?: number }
   | { state: "published"; origin: string; reachable: boolean | null }
   | ({ state: "unavailable" } & AddressFailure);
 
@@ -41,6 +41,20 @@ const ADDRESS_REASONS: Record<string, CopyKey> = {
   "tunnel-exited": "client.launch.address.reason.exited",
   "tunnel-unavailable": "client.launch.address.reason.unavailable",
 };
+
+function RetryCountdown({ retryAt }: { retryAt: number }) {
+  const { t } = useCopy();
+  const [now, setNow] = useState(() => performance.now());
+  const seconds = Math.max(0, Math.ceil((retryAt - now) / 1000));
+  useEffect(() => {
+    if (!seconds) return;
+    const timer = setTimeout(() => setNow(performance.now()), Math.max(1, Math.ceil(retryAt - (seconds - 1) * 1000 - performance.now())));
+    return () => clearTimeout(timer);
+  }, [retryAt, now, seconds]);
+  return <span role="timer">{seconds > 0
+    ? t(seconds === 1 ? "client.launch.address.retryInOne" : "client.launch.address.retryIn", { seconds: String(seconds) })
+    : t("client.launch.address.retryDue")}</span>;
+}
 
 /** Replacing a working address requires confirmation because its current links will stop working. */
 export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel }: {
@@ -66,8 +80,11 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
   if (address.state === "acquiring") {
     return <div className="lr-launcher-address">
       <div className="lr-launcher-address-actions">
-        <LoadingStatus label={address.lastFailure ? "client.launch.address.retrying" : "client.launch.address.acquiring"} compact />
-        {address.lastFailure && <p>{explain(address.lastFailure)}</p>}
+        <LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
+          vars={{ attempt: String(address.attempt) }} still={!!address.lastFailure} compact />
+        {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
+          {address.retryAt !== undefined && <RetryCountdown key={address.retryAt} retryAt={address.retryAt} />}
+        </p>}
         <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
           busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />
       </div>

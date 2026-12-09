@@ -45,7 +45,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   benefit from the cold-start cost of a required H264 handoff.
   Verify macOS libaom return through the actual worker and a directly
   connected Browser, including the compatible output and independent subscriber.
-  Measure sustained Linux delivery and processing after the demonstrated H264 return.
   Verify sustained Android software overload and visible return, including
   receiver presentation after return.
   Extend Browser CPU-return acceptance to real workloads and constrained links.
@@ -240,6 +239,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   after explicit certificate confirmation, including the Native connection.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network.
+  Establish the cause of frequent Quick Tunnel allocation HTTP 429s on the
+  reporting networks. Both 2.x and 3.0 have recorded failed first allocations;
+  existing failure-selected reports cannot compare their first-attempt success
+  rates. Keep allocation failures separate from edge registration and manual
+  address checks.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Keep Native queue summaries separate from renderer

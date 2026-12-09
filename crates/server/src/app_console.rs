@@ -92,10 +92,24 @@ impl Console {
                 eprintln!("\n {}", self.paint(32, &self.text("Public address", "公网地址")));
                 eprintln!("  {origin}");
             }
-            Address::Acquiring { .. } => eprintln!(
+            Address::Acquiring { attempt } => eprintln!(
                 "\n {}",
-                self.paint(34, &self.text("Getting a public address...", "正在获取公网地址…"))
+                self.paint(34, &self.text(
+                    &format!("Requesting a public address (attempt {attempt})"),
+                    &format!("正在第 {attempt} 次申请公网地址"),
+                ))
             ),
+            Address::Waiting { attempt, retry_at, .. } => {
+                let remaining = retry_at.saturating_duration_since(tokio::time::Instant::now());
+                let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0);
+                eprintln!(
+                    "\n {}",
+                    self.paint(34, &self.text(
+                        &format!("Public address request {attempt} failed. Retrying in {seconds}s."),
+                        &format!("第 {attempt} 次公网地址申请失败，{seconds} 秒后重试。"),
+                    ))
+                );
+            }
             Address::Unavailable(_) => eprintln!(
                 "\n {}\n {}",
                 self.paint(31, &self.text("No public address", "暂无公网地址")),

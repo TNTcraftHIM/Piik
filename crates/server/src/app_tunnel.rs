@@ -157,7 +157,8 @@ impl Tunnel {
 /// What a site started with a temporary public address has for one at a moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Address {
-    Acquiring { last_failure: Option<Ended> },
+    Acquiring { attempt: u64 },
+    Waiting { attempt: u64, failure: Ended, retry_at: Instant },
     /// `reachable` is what asking the public name from this computer last found, if known.
     /// It is a report: this computer's own name service or proxy can fail a name that works.
     Published { origin: String, reachable: Option<bool> },
@@ -174,10 +175,11 @@ impl Address {
 
 enum Carrier {
     Acquiring {
-        last_failure: Option<Ended>,
+        attempt: u64,
         cancel: watch::Sender<bool>,
         task: JoinHandle<std::result::Result<Tunnel, Ended>>,
     },
+    Waiting { attempt: u64, failure: Ended, retry_at: Instant },
     Published { tunnel: Tunnel, reachable: Option<bool> },
     Unavailable(Ended),
 }
@@ -199,13 +201,18 @@ impl Link {
             retry: RETRY_FIRST,
             carrier: Carrier::Unavailable(Ended::of("tunnel-stopped")),
         };
-        link.acquire(None);
+        link.acquire(1);
         link
     }
 
     pub fn address(&self) -> Address {
         match &self.carrier {
-            Carrier::Acquiring { last_failure, .. } => Address::Acquiring { last_failure: *last_failure },
+            Carrier::Acquiring { attempt, .. } => Address::Acquiring { attempt: *attempt },
+            Carrier::Waiting { attempt, failure, retry_at } => Address::Waiting {
+                attempt: *attempt,
+                failure: *failure,
+                retry_at: *retry_at,
+            },
             Carrier::Published { tunnel, reachable } => Address::Published {
                 origin: tunnel.origin().to_owned(),
                 reachable: *reachable,
@@ -214,12 +221,18 @@ impl Link {
         }
     }
 
-    /// Wait for acquisition to finish or the published carrier to exit.
+    /// Wait for the next acquisition transition or the published carrier to exit.
     pub async fn changed(&mut self) -> Address {
         self.carrier = match &mut self.carrier {
             Carrier::Unavailable(_) => std::future::pending().await,
             Carrier::Published { tunnel, .. } => Carrier::Unavailable(tunnel.wait().await),
-            Carrier::Acquiring { task, .. } => match task.await {
+            Carrier::Waiting { attempt, retry_at, .. } => {
+                tokio::time::sleep_until(*retry_at).await;
+                let attempt = *attempt + 1;
+                self.acquire(attempt);
+                return self.address();
+            }
+            Carrier::Acquiring { attempt, task, .. } => match task.await {
                 Ok(Ok(tunnel)) => Carrier::Published { tunnel, reachable: None },
                 result => {
                     let ended = match result {
@@ -228,10 +241,14 @@ impl Link {
                     };
                     if ended.reason != "tunnel-unavailable" {
                         ended.record();
-                        self.acquire(Some(ended));
-                        return self.address();
+                        let backoff = self.retry;
+                        let retry_at = Instant::now() + backoff;
+                        self.retry = backoff.saturating_mul(2).min(RETRY_MAX);
+                        log::info!(target: "piik.app", "{}", serde_json::json!({"event":"public_address_retry","delayMs":backoff.as_millis()}));
+                        Carrier::Waiting { attempt: *attempt, failure: ended, retry_at }
+                    } else {
+                        Carrier::Unavailable(ended)
                     }
-                    Carrier::Unavailable(ended)
                 }
             },
         };
@@ -243,17 +260,17 @@ impl Link {
 
     /// The person asks for another address. An acquisition already under way is the answer.
     pub async fn replace(&mut self) -> Address {
-        if !matches!(self.carrier, Carrier::Acquiring { .. }) {
+        if !matches!(self.carrier, Carrier::Acquiring { .. } | Carrier::Waiting { .. }) {
             self.retire().await;
             self.retry = RETRY_FIRST;
-            self.acquire(None);
+            self.acquire(1);
         }
         self.address()
     }
 
     /// End only an outstanding request. A late click cannot retire a published address.
     pub async fn cancel(&mut self) -> Address {
-        if matches!(self.carrier, Carrier::Acquiring { .. }) {
+        if matches!(self.carrier, Carrier::Acquiring { .. } | Carrier::Waiting { .. }) {
             self.retire().await;
         }
         self.address()
@@ -273,30 +290,18 @@ impl Link {
         self.retire().await;
     }
 
-    fn acquire(&mut self, last_failure: Option<Ended>) {
-        let delay = last_failure.map(|_| self.retry);
-        if let Some(backoff) = delay {
-            log::info!(target: "piik.app", "{}", serde_json::json!({"event":"public_address_retry","delayMs":backoff.as_millis()}));
-            self.retry = self.retry.saturating_mul(2).min(RETRY_MAX);
-        }
-        let (cancel, cancelled) = watch::channel(false);
+    fn acquire(&mut self, attempt: u64) {
+        let (cancel, mut cancelled) = watch::channel(false);
         let (executable, local_origin) = (self.executable.clone(), self.local_origin.clone());
         let task = tokio::spawn(async move {
-            let stopped = |mut cancelled: watch::Receiver<bool>| async move {
+            let stopped = async move {
                 let _ = cancelled.wait_for(|cancelled| *cancelled).await;
             };
-            if let Some(delay) = delay {
-                tokio::select! {
-                    biased;
-                    _ = stopped(cancelled.clone()) => return Err(Ended::of("tunnel-stopped")),
-                    _ = tokio::time::sleep(delay) => {}
-                }
-            }
-            start(&executable, &local_origin, stopped(cancelled))
+            start(&executable, &local_origin, stopped)
                 .await
                 .map_err(|failure| failure.ended)
         });
-        self.carrier = Carrier::Acquiring { last_failure, cancel, task };
+        self.carrier = Carrier::Acquiring { attempt, cancel, task };
     }
 
     async fn retire(&mut self) {
@@ -311,7 +316,7 @@ impl Link {
                     tunnel.close().await;
                 }
             }
-            Carrier::Unavailable(_) => {}
+            Carrier::Waiting { .. } | Carrier::Unavailable(_) => {}
         }
     }
 }
@@ -762,13 +767,21 @@ mod tests {
         piik_native::diagnostics::install().unwrap();
         let mut link = Link::acquiring(program.clone(), LOCAL.into());
         link.retry = Duration::from_millis(400);
-        let Address::Acquiring { last_failure: Some(ended) } = next(&mut link).await else { panic!("expected the provider failure") };
+        let waiting = next(&mut link).await;
+        let Address::Waiting { attempt: 1, failure: ended, retry_at } = waiting else { panic!("expected the provider failure") };
         // Read at once: the tail is bounded, and the process's other tests write to it too.
         let facts = serde_json::to_string(&piik_native::diagnostics::session_tail(0)).unwrap();
         assert_eq!(ended.status, Some(1));
+        assert_eq!(link.replace().await, waiting, "another request shares the scheduled retry");
         assert!(timeout(Duration::from_millis(100), link.changed()).await.is_err(), "retry waits for backoff");
-        // Replace the deliberately failing fixture before the next attempt.
+        assert_eq!(next(&mut link).await, Address::Acquiring { attempt: 2 });
+        assert!(Instant::now() >= retry_at);
+        assert!(matches!(next(&mut link).await, Address::Waiting { attempt: 2, .. }));
+        assert_eq!(link.cancel().await, Address::Unavailable(Ended::of("tunnel-stopped")));
+        assert!(timeout(Duration::from_millis(850), link.changed()).await.is_err(), "cancelled backoff never starts another child");
+
         stand_in::create(directory.path(), "recovered-address");
+        assert_eq!(link.replace().await, Address::Acquiring { attempt: 1 });
         assert_eq!(next(&mut link).await, published("recovered-address", None));
         link.close().await;
         let mut output = std::io::Cursor::new(Vec::new());
@@ -791,7 +804,7 @@ mod tests {
         diagnostic.push(b'\n');
         std::fs::write(directory.path().join("diagnostic.txt"), diagnostic).unwrap();
         let mut link = Link::acquiring(program, LOCAL.into());
-        assert_eq!(link.address(), Address::Acquiring { last_failure: None });
+        assert_eq!(link.address(), Address::Acquiring { attempt: 1 });
         assert_eq!(next(&mut link).await, published("first-address", None));
 
         // Lost: the status the child left with is kept, and nothing is acquired unasked.
@@ -801,13 +814,13 @@ mod tests {
         assert!(timeout(Duration::from_millis(300), link.changed()).await.is_err());
 
         // Asked: one acquisition, however often it is asked meanwhile.
-        assert_eq!(link.replace().await, Address::Acquiring { last_failure: None });
-        assert_eq!(link.replace().await, Address::Acquiring { last_failure: None });
+        assert_eq!(link.replace().await, Address::Acquiring { attempt: 1 });
+        assert_eq!(link.replace().await, Address::Acquiring { attempt: 1 });
         assert_eq!(next(&mut link).await, published("second-address", None));
 
         // Asked while it works: the working carrier ends first, so two never run for one site.
         stand_in::next(directory.path(), "third-address");
-        assert_eq!(link.replace().await, Address::Acquiring { last_failure: None });
+        assert_eq!(link.replace().await, Address::Acquiring { attempt: 1 });
         assert_eq!(next(&mut link).await, published("third-address", None));
         assert_eq!(link.checked(&stand_in::origin("second-address"), false), published("third-address", None));
         link.close().await;
