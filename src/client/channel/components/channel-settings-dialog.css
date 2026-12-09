@@ -27,8 +27,8 @@
 .c3-settings-panels > [role="tabpanel"] { display: grid; gap: 16px; }
 .c3-settings-panels > [hidden] { display: none; }
 /* A panel's actions stay reachable while it scrolls; at rest the row sits where its content ends. */
-:is(.c3-settings-panels, .c3-settings-panels form) > .c3-form-actions { --c3-settings-action-fade: 12px; position: sticky; bottom: 0; z-index: 1; margin-block-start: var(--c3-settings-action-fade); padding-block-start: 8px; background: var(--paper); box-shadow: 0 var(--c3-settings-panels-end) 0 var(--paper); }
-:is(.c3-settings-panels, .c3-settings-panels form) > .c3-form-actions::before { content: ""; position: absolute; inset: auto 0 100%; height: var(--c3-settings-action-fade); background: linear-gradient(to top, var(--paper), transparent); pointer-events: none; }
+.c3-settings-panels > .c3-form-actions { --c3-settings-action-fade: 12px; position: sticky; bottom: 0; z-index: 1; margin-block-start: var(--c3-settings-action-fade); padding-block-start: 8px; background: var(--paper); box-shadow: 0 var(--c3-settings-panels-end) 0 var(--paper); }
+.c3-settings-panels > .c3-form-actions::before { content: ""; position: absolute; inset: auto 0 100%; height: var(--c3-settings-action-fade); background: linear-gradient(to top, var(--paper), transparent); pointer-events: none; }
 .c3-settings-panels h3 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
 .c3-settings-dialog p { font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .c3-settings-details { min-width: 0; }
