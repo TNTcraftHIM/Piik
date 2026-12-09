@@ -360,6 +360,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       </p>}
       {update && <AppReleaseNotice update={update} />}
       <div className="lr-app-connect-actions">
+        {state === "approving" && <Btn icon="x" title="common.cancel" cap="common.cancel" onClick={() => pending.current?.cancel?.()} />}
         {!ready && !checking && state !== "approving" && <button type="button" className={state === "approval" ? "lr-btn is-primary" : "lr-btn"} onClick={() => void connect()}>
           <Glyph name={state === "approval" ? "arrowRight" : "refresh"} size={16} /><span>{t(diagnosis?.next ?? (state === "waking" ? "client.connect.continue" : "common.retry"))}</span>
         </button>}
