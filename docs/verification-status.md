@@ -381,13 +381,15 @@ visible frame callback on the same track. Auto format, Auto execution and the
 and guest remained visible in split screen, and the captured output was
 320×314. This establishes the software presentation path on that emulator.
 
-A subsequent 110-second, two-vCPU pressure control kept presenting AV1 without
-an H264 return. Bandwidth feedback fell and MediaCodec repeatedly changed
-dimensions. The current encoder's processing-limitation durations were not
-captured, so total guest CPU usage cannot establish whether its CPU-return
-condition was met. Sustained software-overload return remains open. Opus
-samples continued with zero measured energy; this control does not verify
-audible source sound.
+A subsequent stock beta.134 control applied 150 seconds of pressure to both
+vCPUs while the App and Chrome shared the emulator. Software AV1 kept presenting;
+both observed encoder lifetimes reported zero CPU restriction and rising
+bandwidth restriction. Dimensions changed and the encoder identity was replaced.
+The receiver added 688 decoded frames and 619 presentation callbacks. This
+control did not reach the continuous CPU-return condition; shared-device load
+and low presentation cadence cannot establish it. Sustained software-overload
+return remains open. Opus samples continued with zero measured energy, so this
+control does not verify audible source sound.
 
 An isolated allocation change split the selected video's existing grant for
 an AV1 trial rather than reserving its whole configured ceiling first. On the
