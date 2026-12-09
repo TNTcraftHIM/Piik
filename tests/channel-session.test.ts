@@ -7410,6 +7410,63 @@ test("room creation uses the declared Browser writer while App control awaits Na
   } finally { session.close(); }
 });
 
+test.each(["lightweight", "hosted"] as const)("room allocation retires a late %s reservation without cancelling a committed room", async hostingMode => {
+  const { session, socket } = await setup(1000, false, "");
+  const state = session.getSnapshot().state!;
+  socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, hostingMode } } });
+  vi.useFakeTimers();
+  try {
+    const creating = session.createRoom({ name: "Late room", icon: "couch", access: "public", hidden: false }).catch(error => error);
+    await vi.advanceTimersByTimeAsync(10001);
+    const failure = await creating;
+    expect(failure).toBeInstanceOf(hostingMode === "hosted" ? RoomCreationInterrupted : Error);
+    expect(failure.message).toBe(hostingMode === "hosted" ? "room_creation_unconfirmed" : "request_timeout");
+    acceptCreatedRoom(socket);
+    expect(socket.sent.filter(command => command.type === "cancel_room_creation")).toEqual(hostingMode === "lightweight"
+      ? [{ type: "cancel_room_creation", roomId: "domain-created-room" }] : []);
+    expect(socket.sent.some(command => command.type === "host_register")).toBe(false);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test.each(["room_created_connection_failed", "room_creation_unconfirmed", "disconnected", "invalid_room_password"])(
+  "hosted room allocation preserves a %s outcome", async outcome => {
+    const { session, socket } = await setup(1000, false, "");
+    const state = session.getSnapshot().state!;
+    socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, hostingMode: "hosted" } } });
+    try {
+      const creating = session.createRoom({ name: "Hosted room", icon: "couch", access: "public", hidden: false }).catch(error => error);
+      const request = socket.sent.findLast(command => command.type === "create_room")!;
+      expect(request).toBeDefined();
+      if (outcome === "disconnected") socket.close();
+      else socket.receive({ type: "reply", requestId: request.requestId, result: { type: "error", code: outcome } });
+      const failure = await creating;
+      if (outcome === "invalid_room_password") {
+        expect(failure).not.toBeInstanceOf(RoomCreationInterrupted);
+        expect(failure.message).toBe(outcome);
+      } else {
+        expect(failure).toBeInstanceOf(RoomCreationInterrupted);
+        expect(failure.committed).toBe(outcome === "room_created_connection_failed");
+      }
+      expect(socket.sent.filter(command => command.type === "create_room")).toHaveLength(1);
+      expect(socket.sent.some(command => command.type === "cancel_room_creation")).toBe(false);
+    } finally { session.close(); }
+  },
+);
+
+test("hosted room allocation does not report a commit when its socket cannot send", async () => {
+  const { session, socket } = await setup(1000, false, "");
+  const state = session.getSnapshot().state!;
+  socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, hostingMode: "hosted" } } });
+  socket.readyState = 3;
+  try {
+    const creating = session.createRoom({ name: "Unsent room", icon: "couch", access: "public", hidden: false }).catch(error => error);
+    const failure = await creating;
+    expect(failure).not.toBeInstanceOf(RoomCreationInterrupted);
+    expect(failure.message).toBe("disconnected");
+    expect(socket.sent.some(command => command.type === "create_room")).toBe(false);
+  } finally { session.close(); }
+});
+
 test.each(["control", "Native admission"])("App room creation fails if %s is lost before dispatch", async loss => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const browserOpen = vi.fn();

@@ -792,6 +792,9 @@ export class ChannelSession {
       this.forwardingBudget?.capacity_reply(requestId);
       const request = this.requests.get(requestId);
       if (!request) {
+        if (result.type === "room_created" && this.view.state?.channel.hostingMode === "lightweight") {
+          this.write({ type: "cancel_room_creation", roomId: result.room.id });
+        }
         if (result.type === "error") {
           if (roomId !== undefined) this.readings.get(roomId)?.reader.undelivered(requestId);
           else for (const { reader } of this.readings.values()) {
@@ -1198,6 +1201,7 @@ export class ChannelSession {
     signal?.throwIfAborted();
     if (bindingId && command.type !== "chat" && reading !== this.readings.get(roomId!)) throw new DOMException("Read cancelled", "AbortError");
     if (this.view.connection !== "connected" || this.socket !== socket) throw new Error("disconnected");
+    if (!conversation && socket?.readyState !== WebSocket.OPEN) throw new Error("disconnected");
     if (conversation && (!expectedBinding || this.conversationBinding(roomId) !== expectedBinding)) throw new Error("room_unavailable");
     const tracksRoomBinding = command.type === "browse" || command.type === "room_topology" || command.type === "publish" || command.type === "voice" || command.type === "set_paused" || command.type === "set_title" || command.type === "set_screen_direct_limit" || command.type === "start_watch";
     const replyBinding = expectedBinding ?? (tracksRoomBinding
@@ -1976,12 +1980,15 @@ export class ChannelSession {
     const current = this.sessionContext(), socket = this.socket;
     const serverHosted = this.view.state!.channel.hostingMode === "hosted";
     let room: RoomSummary | undefined;
+    let dispatched = false;
     try {
       await this.request(createRoomCommand(settings, serverHosted), event => {
         if (event.type === "room_created") room = event.room;
-      });
+      }, undefined, { begin: () => { dispatched = true; } });
     } catch (error) {
-      if (error instanceof Error && error.message === "unknown_outcome") throw new RoomCreationInterrupted(undefined, false);
+      if (error instanceof Error && error.message === "room_created_connection_failed") throw new RoomCreationInterrupted(undefined, true);
+      if (error instanceof Error && (error.message === "unknown_outcome" || error.message === "room_creation_unconfirmed")
+        || serverHosted && dispatched && !(error instanceof ChannelCommandRejected)) throw new RoomCreationInterrupted(undefined, false);
       throw error;
     }
     try { current(); } catch (error) {
