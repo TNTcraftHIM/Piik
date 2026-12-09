@@ -186,6 +186,8 @@ independent networks continue under [Next](#next).
 - [ ] **OBS WHIP frame-stall field acceptance.** Retest the corrected reader
   queue on the reporting setup in a matched package. Distinguish freezes from
   brief keyframe presentation gaps and from built-in capture under CPU load.
+  Correlate complete WHIP input frames with output admission in a fresh report
+  to distinguish an input stall from downstream backpressure.
   [Queue policy and control](./research/webrtc-encoder-pool.md)
 - [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
   activity with proxy process state, TCP failures and host/network resources.

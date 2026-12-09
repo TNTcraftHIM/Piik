@@ -249,6 +249,22 @@ pub(crate) fn video_admission(sample: VideoAdmission) {
     }
 }
 
+pub(crate) fn video_input_admission(source: Uuid, received_video_aus: u64, phase: &str) {
+    if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
+        let fact = serde_json::json!({
+            "event": "video_input_admission", "sourceId": source,
+            "receivedVideoAus": received_video_aus, "phase": phase,
+        });
+        buffer.push(
+            &Record::builder()
+                .level(log::Level::Info)
+                .args(format_args!("{fact}"))
+                .build(),
+            "piik.rtc",
+        );
+    }
+}
+
 pub(crate) fn video_output_retired(pair: Uuid, output: Uuid, rid: &str, count: u64, elapsed: std::time::Duration) {
     let mut state = RECORDER.0.lock().unwrap();
     if let Some(buffer) = state.buffer.as_mut() {
