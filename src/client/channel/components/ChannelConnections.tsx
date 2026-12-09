@@ -1,5 +1,6 @@
 import { participantViewingLabel, roomSessionViewing, shareTitleKey, shareTitles, udpPreparationCopy } from "../presentation";
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ChannelController, ChannelConnectionSample } from "../types";
 import type { ChannelSnapshot, ChannelTopology, ChannelUser, WatchActivity } from "../protocol";
 import { Btn } from "../../components/living/primitives";
@@ -197,15 +198,18 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
   </>;
 }
 
-export function ChannelConnections({ channel, roomId }: { channel: ChannelController; roomId: string }) {
+export function ChannelConnections({ channel, roomId, triggerHome, triggerId }: {
+  channel: ChannelController; roomId: string; triggerHome?: HTMLElement | null; triggerId?: string;
+}) {
   const { t } = useCopy();
-  const id = useId(), trigger = `${id}-trigger`;
+  const id = useId(), trigger = triggerId ?? `${id}-trigger`;
   const [open, setOpen] = useState(false);
   const roomName = channel.state?.channel.rooms.find(room => room.id === roomId)?.name;
   const title = roomName ? t("connection.roomDetails", { room: roomName }) : t("host.details");
+  const gauge = <Btn id={trigger} icon="gauge" quiet size="compact" title={{ text: title }}
+    hint="hint-details" expanded={open} controls={id} popoverTarget={id} />;
   return <>
-    <Btn id={trigger} icon="gauge" quiet size="compact" title={{ text: title }}
-      hint="hint-details" expanded={open} controls={id} popoverTarget={id} />
+    {triggerHome === undefined ? gauge : triggerHome && createPortal(gauge, triggerHome)}
     <FloatingPanel id={id} trigger={trigger} title={title} detachable anchorOnOpen className="c3-connections"
       onOpenChange={setOpen}>
       <ConnectionBody channel={channel} roomId={roomId} active={open} />
