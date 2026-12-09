@@ -1,5 +1,5 @@
 import { CertificateFingerprint, fingerprintBytes } from "../components/living/CertificateFingerprint";
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
 import { SiteManagement, type SiteManagementProps } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
@@ -9,6 +9,7 @@ import { Glyph } from "../ui/icons";
 import { useCopy, type CopyKey } from "../ui/copy";
 import { openLauncherSite, SiteCertificateRequired, siteEntryError, siteEntryURL, siteResponseError } from "../lib/site-address";
 import { launcherPost } from "../lib/launcher-request";
+import { debugSample, registerDebugCollector } from "../lib/debug";
 import "../components/living/site-bookmarks.css";
 
 const bookmarksSchema = z.object({ bookmarks: z.array(z.object({ id: z.string(), origin: z.string().url(), name: z.string() })) });
@@ -54,6 +55,15 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const invalidAddress = openError === "client.bookmarks.invalidAddress";
   const retryInvitation = !pending && !!openError && !invalidAddress;
   const cancelInvitation = !pending && opening;
+  const collectBookmarks = useEffectEvent(() => debugSample("launcher", "bookmarks-snapshot", () => ({
+    loaded: bookmarks !== undefined,
+    bookmarkCount: bookmarks?.length,
+    readPending: Boolean(bookmarkRead.current && !bookmarkRead.current.signal.aborted),
+    openPending: Boolean(openRequest.current),
+    loadError,
+    openError,
+  })));
+  useEffect(() => registerDebugCollector("launcher-bookmarks", collectBookmarks), []);
   useEffect(() => () => {
     openRequest.current?.abort();
     openRequest.current = null;
@@ -79,7 +89,8 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         setBookmarks(result.bookmarks);
         setLoadError(false);
       })
-      .catch(() => { if (!abort.signal.aborted) setLoadError(true); });
+      .catch(() => { if (!abort.signal.aborted) setLoadError(true); })
+      .finally(() => { if (bookmarkRead.current === abort) bookmarkRead.current = null; });
   }, []);
   useEffect(() => {
     refreshBookmarks();
