@@ -1,6 +1,6 @@
 # ADR-0018: Quiet Topology Improvement
 
-- Status: capacity, pool design and playable-route improvement accepted for the first release. The route-improvement policy and acceptance remain open.
+- Status: capacity, pool design and the current playable-route improvement policy are accepted for the first release. Controlled playback and recovery acceptance is complete; field validation continues.
 - Date: 2026-11-25
 
 ## Context
@@ -28,8 +28,18 @@ the smallest one whose value a record can show.
    live fact is added only when a concrete decision needs it.
 2. **A move is decided by comparison, not by a threshold.** A candidate is
    compared with the incumbent under the same viewing intent, in the same
-   seconds, both loaded. A move for quality needs no regression and a shown
-   advantage, counting any harm the trial causes to the incumbent or siblings.
+   seconds, both loaded. A move needs no regression and an identified advantage,
+   counting any harm the trial causes to the incumbent or siblings. For first-release
+   congestion relief, the advantage is removing one external copy from a logical
+   sender whose multiple external copies of that publication are all limited.
+   Another participant must supply the candidate within the existing capacity
+   rules, and the receiver must prove continuous non-regression before the old
+   copy retires. Equal receive metrics may pass: unloading the constrained sender
+   is the structural gain, not a claim that each move improves picture quality.
+   If the sender's limitation clears, that reason ends and the candidate withdraws.
+   A nearer parent has its own structural reason. The controlled comparisons
+   verify beneficial congestion relief and withdrawal after natural recovery;
+   they do not establish harmlessness across every network condition.
    Frame counts are not comparable across layers, frame-rate
    intent, re-encoding or a paused display, so the ratio of rendered to sent
    frames is only meaningful for matched layers, intervals and intent, including
@@ -104,7 +114,7 @@ continue to govern delivery.
 | --- | --- | --- |
 | 0 | Offline traces and a replayed decision | Nothing; it produces the evidence |
 | 1 | Automatic admission of real demand at the sender | Two initial copies; additional copies follow mature RTC estimates, with alternate upstreams and recoverable waiting when none has room |
-| 2 | One leaf moved to a strictly better place, with the present proof | Required for the first release: a sustained opportunity improves delivered media without harming the incumbent or its siblings |
+| 2 | One leaf moved for an identified structural gain, with the present receiver proof | Accepted for the first release: sustained congestion relief improved both viewers in the controlled comparison; recovery withdrew the candidate before commitment |
 | 3 | Gradual pool growth and reuse | Reachable pairs retained after business ends, time to recovery and endpoint cost |
 | 4 | Quality comparisons gated by observations; memory across days | Impairment that outlasts natural recovery; capacity that repeats |
 
@@ -123,6 +133,7 @@ Active media paths keep the mature RTC controller's normal bandwidth probing.
 
 The measurements still open are listed in the
 [topology research](../research/topology-improvement-design.md#measurements-that-decide).
-One more decides how long both paths are kept: matched stay and switch runs
-with different release times of the incumbent, counting the harm a trial does
-to the incumbent and to its siblings. [TODO](../todo.md) tracks the work.
+Matched stay and switch controls covered sustained limitation and release both
+at the limitation trigger and after first candidate presentation. They support
+retaining the current proof and withdrawal owners without another timer or
+receiver gate. [TODO](../todo.md) tracks further platform and field acceptance.

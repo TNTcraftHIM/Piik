@@ -448,8 +448,11 @@ outputs. Automatic movement to an independently supplied relay restored larger
 pictures for the moved viewer and its sibling, then retired the old copy.
 The comparison recorded a freeze during overlap and differences before the
 trial; it establishes a beneficial case, not harmlessness across conditions.
-When that bottleneck was removed at the real limitation trigger, the original
-picture recovered and the candidate withdrew before selection.
+When that bottleneck was removed at the real limitation trigger or after the
+candidate's first presentation, the original picture recovered and the
+candidate withdrew before selection. The latter control matched the
+restriction duration but not the shaped queue history; its recovery differences
+do not establish a causal trial benefit.
 The Native endpoints forwarded existing encoded pictures, so worker-owned CPU
 attribution remains separate. [Paired relay evidence](./research/network-lab.md#playable-route-improvement)
 
