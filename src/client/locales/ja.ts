@@ -1017,7 +1017,7 @@ export const ja = {
   "client.connect.thisSite": "このチャンネルを App に接続",
   "client.connect.reviewAccess": "App の利用許可を確認",
   "client.connect.runningUnavailable": "このチャンネルから起動中の App に接続できませんでした。ローカルネットワークへのアクセス許可を確認して、もう一度お試しください。",
-  "client.connect.action": "Piik App に接続",
+  "client.connect.action": "App に接続",
   "client.connect.hint": "App に接続して Piik の全機能を利用しましょう。",
   "client.connect.wakeApp": "Piik App を開く",
   "client.connect.returnToBrowser": "Piik App を開いた後、ここに戻ると接続を続けられます。",

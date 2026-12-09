@@ -1302,8 +1302,8 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
   .lr-source-option-icon { width: 34px; height: 34px; }
   .lr-top-right { gap: 8px; }
   .lr-leds { gap: 4px; padding: 6px; }
-  .lr-top .lr-btn.is-compact:not(.lr-app-connect:not(.is-ready)) { width: var(--control-compact-size); padding: 0; }
-  .lr-top .lr-btn.is-compact:not(.lr-app-connect:not(.is-ready)) .lr-cap:not([popover] .lr-cap) { display: none; }
+  .lr-top .lr-btn.is-compact:not(.lr-app-connect) { width: var(--control-compact-size); padding: 0; }
+  .lr-top .lr-btn.is-compact:not(.lr-app-connect) .lr-cap:not([popover] .lr-cap) { display: none; }
   .lr-top .lr-header-options[popover] .lr-btn.is-compact { width: auto; padding-inline: 12px; }
   .lr-top .lr-header-options[popover] .lr-cap { display: inline; }
 }

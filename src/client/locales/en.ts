@@ -1032,7 +1032,7 @@ export const en: Record<CopyKey, string> = {
   "client.connect.thisSite": "Connect channel to App",
   "client.connect.reviewAccess": "Review App access",
   "client.connect.runningUnavailable": "This channel could not connect to the running App. Check local network access and retry.",
-  "client.connect.action": "Connect Piik App",
+  "client.connect.action": "Connect App",
   "client.connect.hint": "Connect App for the full Piik experience.",
   "client.connect.discovering": "Connecting to Piik App…",
   "client.connect.wakeApp": "Open Piik App",

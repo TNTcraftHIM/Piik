@@ -61,6 +61,9 @@ const previewAppApproval: AppDiscovery = {
   ...previewAppDiscovery, connect: async () => new URL("/client", location.origin).href,
 };
 
+const previewAppHandshake: AppDiscovery = { ...previewAppApproval, health: async () => ({}) };
+async function rejectPreviewAppConnection() { throw new Error("control disconnected"); }
+
 const previewHostMediaTargets: ChannelController["hostMediaTargets"] = async () => ["browser"];
 
 /** The production room view with local samples. No Session, device access or App discovery. */
@@ -108,7 +111,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const nativeEncodingSample = query.has("native-encoding");
   const nativeEncodingFormats = ["h265"] as const;
   const appApproval = query.get("app-link") === "approval";
-  const browserOnly = query.has("browser-only") || appApproval;
+  const appHandshakeFailed = query.get("app-link") === "handshake-failed";
+  const browserOnly = query.has("browser-only") || appApproval || appHandshakeFailed;
   const [screenExecutions, setScreenExecutions] = useState<Record<string, typeof sample.channel.encodingExecution>>({});
   const [screenCodecs, setScreenCodecs] = useState<Record<string, typeof sample.channel.videoCodecMode>>({});
   const [watchMode, setWatchMode] = useState(query.get("watch") ?? "off");
@@ -771,8 +775,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   </>;
   return <div className="c3-room-preview">
     <ChannelRoomPage channel={channel} layout={layout} offerLayout={offerLayout} onLayoutChange={changeLayout} selected={selected} onSelect={setSelected}
-      appControl={<AppConnectionButton discovery={appApproval ? previewAppApproval : previewAppDiscovery}
-        connected={channel.appConnected} wakeURL={null} />} previewOptions={previewOptions} />
+      appControl={<AppConnectionButton discovery={appHandshakeFailed ? previewAppHandshake : appApproval ? previewAppApproval : previewAppDiscovery}
+        connected={channel.appConnected} onConnected={appHandshakeFailed ? rejectPreviewAppConnection : undefined} wakeURL={null} />} previewOptions={previewOptions} />
     <span className="visually-hidden" role="status">{sample.notice}</span>
   </div>;
 }

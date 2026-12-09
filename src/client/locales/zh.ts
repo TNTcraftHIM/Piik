@@ -1030,7 +1030,7 @@ export const zh = {
   "client.connect.thisSite": "连接此频道与 App",
   "client.connect.reviewAccess": "查看 App 授权",
   "client.connect.runningUnavailable": "此频道未能连接正在运行的 App。请检查本机网络访问权限后重试。",
-  "client.connect.action": "连接 Piik App",
+  "client.connect.action": "连接 App",
   "client.connect.hint": "连接 App，获得更完整的体验。",
   "client.connect.discovering": "正在连接 Piik App…",
   "client.connect.wakeApp": "打开 Piik App",

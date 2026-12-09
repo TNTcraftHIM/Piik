@@ -343,9 +343,10 @@ opening a channel address. A saved bookmark can be renamed offline. An unavailab
 external links open in the system Browser. The webpage player accepts ordinary media sites.
 
 From a Browser page, **App → Open in client** finds a running native-window App
-and opens its local confirmation page. The original room invitation can be passed
-without granting device access or transferring the Browser's identity. Confirming
-a different channel ends the old page's personal activities and Browser-hosted rooms;
+and opens its local confirmation page. Passing the invitation does not transfer
+the Browser's identity or approve its origin. Confirming **Open** verifies the
+channel and grants that exact origin before navigation. Opening a different
+channel ends the old page's personal activities and Browser-hosted rooms;
 App-hosted rooms continue. Room links within the same channel retain ordinary room navigation.
 The star remains available when a channel fails to load. Platforms using the Browser
 entry can use **My channels** in the launcher without a native-window handoff.

@@ -1019,7 +1019,7 @@ export const ko = {
   "client.connect.thisSite": "이 채널을 App에 연결",
   "client.connect.reviewAccess": "App 접근 권한 확인",
   "client.connect.runningUnavailable": "이 채널에서 실행 중인 App에 연결할 수 없습니다. 로컬 네트워크 접근 권한을 확인하고 다시 시도하세요.",
-  "client.connect.action": "Piik App 연결",
+  "client.connect.action": "App 연결",
   "client.connect.hint": "App을 연결하면 Piik의 모든 기능을 사용할 수 있어요.",
   "client.connect.wakeApp": "Piik App 열기",
   "client.connect.returnToBrowser": "Piik App을 연 뒤 여기로 돌아와 연결을 계속하세요.",

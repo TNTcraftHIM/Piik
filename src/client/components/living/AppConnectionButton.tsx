@@ -201,7 +201,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
         automaticSuppressed.current = result !== "ready" && result !== "unavailable";
         const failed = isAppConnectionIssue(result);
         setAutomaticHint(false);
-        setState(attempt.automatic && failed ? "idle" : result);
+        setState(attempt.automatic && result === "unavailable" && !approval ? "idle" : result);
         if (!attempt.automatic && failed) showHelp();
         else help.current?.hidePopover();
       }
@@ -310,14 +310,16 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   const approval = state === "approval";
   const controlLabel = approval ? t("client.connect.reviewAccess")
     : inApp && state === "idle" ? t("client.connect.thisSite") : inApp && state === "unavailable" ? t("client.connect.runningUnavailable") : label;
-  const showCard = ready || failed || (approval && !inApp);
+  const action = t("client.connect.action");
+  const showCard = ready || failed;
   const title = availableUpdate ? t("client.connect.update", { current: build!.version, version: update.version }) : controlLabel;
   return <><Tooltip kind={availableUpdate ? "update-available" : ready ? "hint-app-ready" : state === "unavailable" ? "signal-failed" : incompatible ? "warning" : "hint-client-site"}
     text={state === "idle" ? t(inApp ? "client.connect.permissionHint" : "client.connect.hint") : title} disabled={helpOpen}
     autoOpen={automaticHint} place="below" align="end">
-    <button ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : approval ? " is-primary" : ""}${helpOpen ? " is-on" : ""}`}
-      aria-label={title} aria-busy={busy || undefined} data-update={availableUpdate || undefined}
-      popoverTarget={showCard ? helpId : undefined} aria-haspopup="dialog"
+    <button ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : " is-primary"}${helpOpen ? " is-on" : ""}`}
+      aria-label={ready ? title : action} aria-description={!ready && title !== action ? title : undefined}
+      aria-busy={busy || undefined} data-update={availableUpdate || undefined}
+      popoverTarget={showCard ? helpId : undefined} aria-haspopup={approval ? undefined : "dialog"}
       onClick={showCard ? undefined : event => {
         // Failure may attach popoverTarget during this click; do not toggle the
         // recovery card closed immediately after opening it.
@@ -327,7 +329,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       }} disabled={!available}>
       <Glyph name={availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : failed ? "alert" : "window"}
         size={16} className={busy ? "lr-spin" : undefined} />
-      <span className="lr-cap">App</span>
+      <span className="lr-cap">{ready ? "App" : action}</span>
     </button>
   </Tooltip>
     {ready && managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(managementURL)}
