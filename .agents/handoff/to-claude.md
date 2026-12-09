@@ -54,8 +54,10 @@ Explicit cancellation followed by a new request, or a site restart, starts a
 fresh acquisition; the field reports do not establish that cause.
 The 2.x backport is on `fix/maintenance-tunnel-allocation` at `7603747df`.
 It retains the published startup lifecycle, adds allocation-specific backoff
-and preserves the rate-limit reason. Focused checks pass; packaged-launcher
-acceptance is in progress. It has not been released or merged into main.
+and preserves the rate-limit reason. Focused checks and the packaged Windows
+launcher's local allocator fixture pass; [draft #584](https://github.com/TNTcraftHIM/Piik/pull/584)
+is ready for the next maintenance release. It has not been released or merged
+into main. Issue #583 remains open for its separate media-connectivity report.
 
 WHIP records complete input AUs admitted after codec recovery filtering at the
 first frame, actual sender reports and retirement. Diagnostics now also export

@@ -160,8 +160,9 @@ independent networks continue under [Next](#next).
 - [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
   Edge attempt across browser handoff, App request admission, system consent
   and capture-service startup using the correlated permission stages in the
-  browser diagnostic report. The reported spinner alone does not identify
-  which owner is waiting; the reporting device has not been retested.
+  browser diagnostic report. The reporter identifies ColorOS 16.0.5 and says
+  the system consent window never appeared. Locate the missing handoff before
+  consent; the reporting device has not been retested with the candidate.
 - [ ] **Android self-preview loses its video track.** A beta.108 report on a
   Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
   phone. Its local ICE/DTLS connection succeeds,
@@ -233,8 +234,9 @@ independent networks continue under [Next](#next).
   on the affected network.
   Field-test the allocation-specific retry backoff and establish the cause of
   frequent Quick Tunnel HTTP 429s on the reporting networks.
-  Accept the 2.x allocation-429 backport in the packaged launcher before its
-  next maintenance release.
+  Prepare matching final 2.x packages for the next maintenance release, including
+  the input fixes in [#579](https://github.com/TNTcraftHIM/Piik/pull/579) and the
+  verified allocation-429 backport in [#584](https://github.com/TNTcraftHIM/Piik/pull/584).
   Both 2.x and 3.0 have recorded failed first allocations;
   existing failure-selected reports cannot compare their first-attempt success
   rates. Keep allocation failures separate from edge registration and manual
@@ -288,8 +290,9 @@ independent networks continue under [Next](#next).
   of another Chrome window on the reporting machine, including window audio.
 - [ ] **App source selection fails or disconnects.** On the reporting platform,
   capture the failed source request's elapsed time and outcome. If App control
-  disconnects during webpage selection, capture its first close diagnostic to
-  distinguish a control failure from a picker timeout or enumeration failure.
+  disconnects during webpage selection, reuse the first-close evidence from the
+  webpage source-selection item above to distinguish a control failure from a
+  picker timeout or enumeration failure.
   On Android, verify request-scoped system selection on the matching package:
   rejected admission, cancellation with the picker open, and a cancelled
   request's delayed intent while another selection is pending.
