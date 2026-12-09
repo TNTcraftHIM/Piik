@@ -359,8 +359,21 @@ the reporting phone's timeout remains unclassified.
 A later API 35 run queried software encoder capabilities before projection,
 then explicitly selected the named software H264 provider for real projection.
 An independent Browser guest decoded that output and a subsequent Auto share.
-The run did not start an AV1 trial, so it does not settle the earlier AV1
-admission failure.
+After the standard AV1 negotiation repair, continuous generated motion on the
+same platform reached an independent Chrome 124 guest as software AV1. The
+guest accepted the standard Main-profile format, decoded it and produced a
+visible frame callback on the same track. Auto format, Auto execution and the
+2 Mbps ceiling were unchanged; admission used real SDK feedback. The source
+and guest remained visible in split screen, and the captured output was
+320×314. This establishes the software presentation path on that emulator.
+
+A subsequent 110-second, two-vCPU pressure control kept presenting AV1 without
+an H264 return. Bandwidth feedback fell and MediaCodec repeatedly changed
+dimensions. The current encoder's processing-limitation durations were not
+captured, so total guest CPU usage cannot establish whether its CPU-return
+condition was met. Sustained software-overload return remains open. Opus
+samples continued with zero measured energy; this control does not verify
+audible source sound.
 
 An isolated allocation change split the selected video's existing grant for
 an AV1 trial rather than reserving its whole configured ceiling first. On the

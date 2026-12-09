@@ -23,7 +23,9 @@ point there. No public release was made.
 
 Since that package, `8b79da21c` fixes creation actions covering a focused field
 in a short viewport. The shared settings footer and nested creation form now
-follow their respective scroll owners. Browser interaction checks passed.
+follow their respective scroll owners. `f1a286d61` lets native focus scrolling
+keep inline confirmation actions visible instead of separately scrolling the
+whole confirmation. Browser interaction checks passed.
 
 `150409eca` adds the standard AV1 receive format alongside the existing extended
 format. The actual Android Chrome 124 control had declined the earlier offer's
@@ -31,8 +33,10 @@ candidate section despite advertising AV1 support. Its exact matching differs
 from the fork's asymmetric matching. Adding the second format also exposed a
 payload-type collision in our SDK patch; the new pin preserves each variant
 and its RTX partner through later offers. The SDK and Native regressions pass,
-including the existing high-envelope path. Actual Android-to-Chrome presentation
-with the fix is the next acceptance step.
+including the existing high-envelope path. Android software AV1 now also
+decodes and presents in independent Chrome 124 under the existing Auto policy.
+The sustained-load run did not return to H264; we are tracing the actual
+encoder's limitation record through resizing before changing that policy.
 [Dependency provenance](../../crates/native/README.md#rtc-dependency)
 
 The [verification record](../../docs/verification-status.md) holds evidence

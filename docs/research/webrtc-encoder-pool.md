@@ -88,22 +88,26 @@ streams had the same profile and level: negotiated `42e01f`, with actual
 One follow-up changed only the viewer's generic WebRTC packet-buffer maximum
 to 4096 slots. The same 2,786,375-byte input then produced complete, decoded
 and presented frames. The matching [receiver source](https://webrtc.googlesource.com/src/+/19576e37870bfe5a0a910a32f98ff411f722f43a/video/rtp_video_stream_receiver2.cc)
-uses a 512-slot initial buffer and 2048-slot default maximum, supporting a
-receive-buffer boundary on that build. Cumulative RTP counters include repeated
-frames and retransmissions; they do not measure one frame's sequence span.
-No Browser buffer-clear trace was captured. The experiment changed no product
-setting, packetization or admission limit, and removing only Piik's byte limit
-would not address the observed failure below it.
+uses a 512-slot initial buffer and 2048-slot default maximum.
 
-Offline replay of those first access units through the pinned Native payloader
-and its production packet size produced 536, 2351 and 3910 consecutive RTP
-sequence numbers. Each frame had one timestamp and only its last packet carried
-the marker. The middle frame therefore exceeds Chrome's default generic buffer
-by 303 slots. Native's own incoming path uses a 4096-sequence window before
-the SDK's FU-A and Piik's complete-frame bounds. This establishes the Native
-packet span, not the Browser sender's packetization or the first loss on the
-wire. The remaining control is one default-Browser replay correlating actual
-RTP headers and its buffer-clear event, rather than another buffer-size trial.
+Single-frame controls subsequently retained that default. For the
+2,786,375-byte frame, all 2351 media packets observed at the Native UDP output
+matched Chrome's post-SRTP input in order, without gaps or duplicates and with
+only the final marker set. A separate Browser-to-Browser control matched all
+2383 packets from its different payloader. Each receiver logged a generic
+packet-buffer clear near its 2049th incoming packet and produced no complete
+target frame. Log timing cannot identify the exact triggering packet, and
+post-SRTP receipt does not trace every buffer insertion. These controls locate
+the failure after complete transport receipt; they do not establish the cause
+of the separately reported beta.129 freezes.
+
+Offline Native packetization of the three inputs spans 536, 2351 and 3910
+sequence numbers; the middle span now also has the live output measurement.
+Native's incoming path uses a 4096-sequence window before the SDK's FU-A and
+Piik's complete-frame bounds. The failed middle frame already passes Piik's
+admission, so removing that byte limit cannot repair this observed Browser
+failure. A compatible delivery path remains to be established without requiring
+viewers to change their Browser's packet-buffer setting.
 
 ### Codec Interoperability Boundary
 

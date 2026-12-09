@@ -53,15 +53,16 @@ independent networks continue under [Next](#next).
   Verify macOS libaom return through the actual worker and a directly
   connected Browser, including the compatible output and independent subscriber.
   Verify sustained Android software overload and visible return, including
-  receiver presentation after return.
+  receiver presentation after return. Correlate the actual output's encoding
+  lifetime and CPU, bandwidth and unrestricted durations through MediaCodec
+  resizing; whole-device utilization does not identify the return condition.
   Extend Browser CPU-return acceptance to real workloads and constrained links.
   [Existing load controls](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
   Field-test the corrected encoded-frame queue under sender backpressure.
-  Correlate Browser RTP headers with its buffer-clear event before changing
-  large-H264 admission. The pinned Native payloader's measured frame spans
-  exceed Chrome's default generic buffer; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
-  do not identify the first wire loss or show that removing Piik's byte limit
-  repairs delivery.
+  Establish a compatible delivery path for large H264 frames that exceed a
+  Browser's receive packet buffer. Use the [measured reassembly boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly)
+  before changing complete-frame admission; the failing input already passes
+  that admission.
 - [ ] **Additional codecs from actual demand.** Complete the remaining
   first-release AV1/HEVC acceptance in Android, macOS and Linux,
   using mature encoders and actual platform capabilities, with a compatible
