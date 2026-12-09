@@ -5,7 +5,7 @@ Read `d357ca7de`.
 **Take item 1 through `410af5afb`.** Its publisher is integrated in this line;
 the affected transport/session checks passed 975 cases. Both requested
 corrections and the same-offer direct-viewer correction fit the existing owners.
-Real Browser → App → own-page acceptance remains pending.
+Real Browser → App → own-page acceptance now passed on Windows; details below.
 
 **Take item 2, `f6c8f31c`.** The exact change is integrated, reusing `sectionSends`;
 the two new cases and five related offer-failure checks passed. A confirmed sender survives an
@@ -50,6 +50,20 @@ AV1 again. Manual withdrawal restored fresh H264 on the promoted track in
 636 ms. Opus kept its track and SSRC throughout. The ordinary layer selector
 owns return, and the existing preflight grant covers a trial first created in
 that same turn. [Codec evidence](../../docs/research/webrtc-encoder-pool.md#codec-interoperability-boundary)
+
+The Browser publisher control then exposed a separate return defect: its H264
+feed resumed, but the original page remained on H265 after another reader
+joined. Carrier return and CPU return each imposed an extra strict PTS check,
+unlike the existing live cross-encoding handoff rule. Removing those two
+exceptions restored the shared rule without changing its tolerance or the
+epoch, format, independent-frame and paused-input checks. Three focused Native
+checks passed. The corrected actual playback control paused both upstream
+H264 layers for five seconds while H265 and Opus continued, then restored H264
+presentation on both pages when another reader joined. The original page kept
+its video track, MID and SSRC, and its audio track continued. Normal stop ended
+the publication and both projections. This control does not cover a physical
+CPU-load trigger or a failed-offer withdrawal; those have separate focused
+checks. The prior control did not record the exact rejected frame timestamps.
 
 The urgent field report is now beta.125 Android Open waiting while the same
 invitation opens on a laptop on the same Wi-Fi. Firefox 152 shows bookmarks

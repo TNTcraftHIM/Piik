@@ -174,9 +174,18 @@ stopped AV1. Removing that reader allowed AV1 again. Manual withdrawal then
 restored a fresh H264 picture in 636 ms on the promoted track, MID and SSRC.
 Opus continued on its own unchanged track and SSRC throughout. Reversible SDP
 direction carries the compatible demand; an ordinary layer selection restores
-the picture on a fresh independent frame. Browser publisher acceptance,
-constrained-uplink behavior and remaining platform acceptance stay in
-[TODO](../todo.md#now).
+the picture on a fresh independent frame.
+
+A Browser publisher-to-App-to-Chrome control also presented H265. Across
+five seconds after promotion, neither upstream H264 layer added frames, packets
+or bytes, while H265 and Opus continued. Adding another compatible reader
+restored H264 presentation on both pages; the original page retained its video
+track, MID and SSRC and its independent Opus track. The advanced section became
+inactive until publication teardown. Carrier and CPU return use the same live
+cross-encoding freshness rule as other switches: encoders can complete an
+independent frame at the same or slightly earlier source time. A paused input
+still requires a newer source frame. Constrained-uplink behavior and remaining
+platform acceptance stay in [TODO](../todo.md#now).
 
 A Chrome 156 control paused an AV1 media section through ordinary SDP direction
 changes while H264 and Opus continued. Resuming the same section produced an

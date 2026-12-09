@@ -1085,14 +1085,8 @@ impl Input {
                     state.cancel_cpu_return();
                     return;
                 }
-                if frame.keyframe && state.last.as_ref().is_some_and(|(_, last)| frame.presentation_time <= *last) {
-                    drop(state);
-                    video.request_keyframe();
-                    return;
-                }
             }
             let candidate = state.pending.as_ref().unwrap();
-            let ordinary_return = candidate.ordinary_return;
             if let Some((formats, request)) = &candidate.formats {
                 if let Some(PictureTrial::Presented(proved, receiver)) = &state.trial {
                     if !proved.same(video) && !video.codec().is_some_and(|actual| {
@@ -1134,7 +1128,7 @@ impl Input {
             // Paused/required handoffs still need a fresh source frame.
             if state.last.as_ref().is_some_and(|(previous, last)| {
                 frame.presentation_time <= *last
-                    && (ordinary_return || previous.same(video)
+                    && (previous.same(video)
                         || state.current.is_none()
                         || last.duration_since(frame.presentation_time) > Duration::from_millis(50))
             }) {
@@ -1457,7 +1451,7 @@ mod tests {
         let input = av1.subscribe();
         let sibling = av1.subscribe();
         input.mark_trial();
-        av1.write(temporal_frame(epoch, 1, None, true, true, 8));
+        av1.write(temporal_frame(epoch, 3, None, true, true, 8));
         input.recv().await.unwrap();
         input.sent_trial_packet(&av1, format);
         assert!(input.promote_trial());
@@ -1498,6 +1492,7 @@ mod tests {
         input.observe_cpu_return(&floor, || true);
         floor.write(temporal_frame(epoch, 2, None, false, false, 8));
         assert!(input.wants_picture());
+        // The live encodings can produce independent frames at the same source time.
         floor.write(temporal_frame(epoch, 3, None, true, true, 8));
         assert!(!input.wants_picture());
         assert!(input.recv_with_source().await.unwrap().0.same(&floor));
@@ -1607,7 +1602,7 @@ mod tests {
             let replacement = Video::new(time, notify);
             let input = picture.subscribe();
             input.mark_trial();
-            picture.write(temporal_frame(epoch, 10, None, true, true, 10));
+            picture.write(temporal_frame(epoch, 100, None, true, true, 10));
             input.recv_with_source().await.unwrap();
             input.sent_trial_packet(&picture, RtpCodec::default());
             assert!(input.promote_trial());
@@ -1615,19 +1610,24 @@ mod tests {
             input.select_ordinary_return(&picture, &floor, live)?;
             assert!(input.returning_ordinary());
             assert_eq!(input.permits_write(&picture), live.then_some(true));
-            floor.write(temporal_frame(epoch, 9, None, true, true, 10));
-            floor.write(temporal_frame(epoch, 11, None, true, false, 10));
+            floor.write(temporal_frame(epoch, 49, None, true, true, 10));
+            floor.write(temporal_frame(epoch, 101, None, true, false, 10));
             assert!(input.returning_ordinary());
             assert_eq!(input.permits_write(&floor), None);
 
             let layers = Layers::new(vec!["q".into(), "h".into()]);
             layers.insert("h".into(), replacement.clone());
             Supply::new(layers.snapshot(), |_| true).select(&input, EncodingDemand::Original, Instant::now())?;
-            floor.write(temporal_frame(epoch, 12, None, true, true, 10));
+            floor.write(temporal_frame(epoch, 102, None, true, true, 10));
             assert!(input.returning_ordinary());
-            replacement.write(temporal_frame(epoch, 13, None, true, true, 10));
-            assert!(input.recv_with_source().await.unwrap().0.same(&replacement));
+            replacement.write(temporal_frame(epoch, 99, None, true, true, 10));
+            if !live {
+                assert!(input.returning_ordinary());
+                assert_eq!(input.permits_write(&replacement), None);
+                replacement.write(temporal_frame(epoch, 103, None, true, true, 10));
+            }
             assert!(!input.returning_ordinary());
+            assert!(input.recv_with_source().await.unwrap().0.same(&replacement));
             assert!(input.presented_feed().is_none());
             assert_eq!(input.permits_write(&replacement), Some(false));
             assert_eq!(input.permits_write(&picture), None);
