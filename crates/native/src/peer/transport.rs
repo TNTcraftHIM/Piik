@@ -261,6 +261,20 @@ fn transport_codecs(local_input: bool, can_derive_h264: bool) -> str0m::format::
             None,
             FormatParams { profile: Some(0), level_idx: Some(31), tier: Some(1), ..Default::default() },
         );
+        // Older WebRTC answers only an exact match for its standard AV1 format.
+        codecs.add_config(
+            47.into(),
+            Some(48.into()),
+            Codec::Av1,
+            Frequency::NINETY_KHZ,
+            None,
+            FormatParams {
+                profile: Some(0),
+                level_idx: Some(5),
+                tier: Some(0),
+                ..Default::default()
+            },
+        );
         // The encoded HEVC forwarder accepts Main-tier levels through 6.2.
         codecs.add_h265(102.into(), Some(103.into()), 1, 0, 186);
     }

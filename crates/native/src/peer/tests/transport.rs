@@ -90,6 +90,69 @@ async fn native_carrier_respects_each_receivers_operating_envelope() -> Result<(
 }
 
 #[tokio::test]
+async fn native_picture_candidate_accepts_the_standard_av1_answer() -> Result<()> {
+    use crate::peer::tests::support::endpoint;
+
+    let mut config = str0m::format::CodecConfig::empty();
+    config.add_config(
+        47.into(),
+        Some(48.into()),
+        Codec::Av1,
+        Frequency::NINETY_KHZ,
+        None,
+        FormatParams {
+            profile: Some(0),
+            level_idx: Some(5),
+            tier: Some(0),
+            ..Default::default()
+        },
+    );
+    let native_runtime = Runtime::ipv4_loopback();
+    let standard_runtime = Runtime::ipv4_loopback().with_codecs(config);
+    let (native, _native_events) = endpoint(&native_runtime, Uuid::new_v4()).await?;
+    let (standard, _standard_events) = endpoint(&standard_runtime, Uuid::new_v4()).await?;
+    let result = async {
+        let candidate = Uuid::new_v4();
+        let _output = native.add_output(
+            candidate, RtpCodec::h264([0x42, 0xe0, 0x1f]), MediaKind::Video,
+            "candidate".into(), vec![],
+        ).await?;
+        let offer = native.offer().await?.context("missing candidate offer")?;
+        let sdp = offer.sdp.context("missing candidate SDP")?;
+        let parsed = SdpOffer::from_sdp_string(&sdp)?;
+        let line = parsed.media_lines.iter().find(|line| line.direction() == Direction::SendOnly)
+            .context("missing candidate media section")?;
+        let offered = line.rtp_params();
+        for (pt, level, tier) in [(45, 31, 1), (47, 5, 0)] {
+            assert!(offered.iter().any(|p| {
+                let spec = p.spec();
+                spec.codec == Codec::Av1 && *p.pt() == pt && p.resend() == Some((pt + 1).into())
+                    && spec.format.profile == Some(0) && spec.format.level_idx == Some(level)
+                    && spec.format.tier == Some(tier)
+            }));
+        }
+        let answer = standard.accept(offer.kind, sdp).await?.context("missing candidate answer")?;
+        let answer_sdp = answer.sdp.context("missing answer SDP")?;
+        let parsed_answer = SdpAnswer::from_sdp_string(&answer_sdp)?;
+        let answered = parsed_answer.media_lines.iter().find(|media| media.mid() == line.mid())
+            .context("missing candidate answer media section")?;
+        assert_eq!(answered.direction(), Direction::RecvOnly);
+        let params = answered.rtp_params();
+        let [standard_format] = params.as_slice() else { anyhow::bail!("expected a standard-only AV1 answer") };
+        assert_eq!(codec(standard_format), codec(offered.iter().find(|p| *p.pt() == 47).unwrap()));
+        assert_eq!(standard_format.resend(), Some(48.into()));
+        native.accept(answer.kind, answer_sdp).await?;
+        assert_eq!(native.confirm(candidate).await?.flatten().as_deref(), Some([codec(standard_format)].as_slice()));
+        Ok(())
+    }.await;
+    native.close().await?;
+    standard.close().await?;
+    native_runtime.close().await;
+    standard_runtime.close().await;
+    result
+}
+
+#[tokio::test]
 async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result<()> {
     use crate::peer::tests::support::endpoint;
 
