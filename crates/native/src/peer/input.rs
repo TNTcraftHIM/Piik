@@ -181,7 +181,7 @@ impl Inputs {
         });
     }
 
-    pub fn disconnected(&mut self, pair: Uuid) -> Vec<Outgoing> {
+    pub fn disconnected(&mut self, pair: Uuid) -> Option<Vec<Outgoing>> {
         let stale: Vec<_> = self
             .bindings
             .iter()
@@ -194,6 +194,9 @@ impl Inputs {
             })
             .map(|(key, _)| *key)
             .collect();
+        if stale.is_empty() {
+            return None;
+        }
         let mut messages = Vec::new();
         for key in stale {
             let binding = &self.bindings[&key];
@@ -218,7 +221,7 @@ impl Inputs {
             }
             self.retire(key, "pair_or_input_lane_lost");
         }
-        messages
+        Some(messages)
     }
 
     fn retire(&mut self, key: (Uuid, Uuid), reason: &'static str) {
@@ -557,13 +560,13 @@ pub(super) mod tests {
             frame().data,
             "relay cannot decode or rewrite ciphertext"
         );
-        let closed = input.disconnected(id(8));
+        let closed = input.disconnected(id(8)).unwrap();
         assert_eq!(closed.len(), 1);
         assert_eq!((closed[0].pair, closed[0].peer), (id(7), id(1)));
         let packet: InputFrame = serde_json::from_slice(&closed[0].message.bytes).unwrap();
         assert_eq!(packet.closed, Some(true));
         assert_eq!(packet.flow_id, id(5));
-        assert!(input.disconnected(id(8)).is_empty());
+        assert!(input.disconnected(id(8)).is_none());
         assert!(input.bindings.is_empty());
         assert_eq!(
             snapshot.borrow().as_ref().unwrap().pairs.len(),
@@ -604,12 +607,125 @@ pub(super) mod tests {
         result
     }
 
+    #[tokio::test]
+    async fn asymmetric_disconnect_retires_the_controllers_input_lane_and_grant() -> Result<()> {
+        use crate::peer::{tests::support::{vp8, Fixture}, Event};
+        async fn viewer_reply(viewer: &Channel) -> Result<Vec<u8>> {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    match viewer.poll().await {
+                        Some(ChannelEvent::Open) => {}
+                        Some(ChannelEvent::Message(bytes)) => break Ok(bytes),
+                        _ => break Err(anyhow!("viewer lane ended before an input reply")),
+                    }
+                }
+            }).await?
+        }
+        let mut f = Fixture::new(vp8()).await?;
+        let result = async {
+            let id = f.sink;
+            let ready = |f: &Fixture| {
+                let pair = &f.driver.pairs[&id];
+                pair.input.as_ref().is_some_and(|(token, _, _)| {
+                    pair.data.senders().current(Lane::Input, *token, true)
+                })
+            };
+            f.until(|f| ready(f) && f.remote_input.contains_key(&id)
+                && !f.driver.pairs[&id].output_ids().is_empty()).await?;
+            let pair = &f.driver.pairs[&id];
+            assert!(!pair.polite);
+            let token = pair.input.as_ref().unwrap().0;
+            let instance = pair.pc.instance;
+            let outputs = pair.output_ids();
+            let plan = pair.plan.clone();
+            let controller = plan.peer_id;
+            let publication = f.publication.id;
+            let flow = plan.outgoing[0].id;
+            let (input, _snapshot, mut client) =
+                held_source_with_client(f.driver.session, f.publication.clone(), plan);
+            let video = input.sources[&publication].video();
+            f.driver.inputs = input;
+            let viewer = f.remote_input[&id].clone();
+            let state_packet = |data| InputFrame {
+                publication_id: publication, controller_session_id: controller, route_id: flow,
+                flow_id: flow, data: Some(serde_json::json!({
+                    "id": controller.simple().to_string(), "epoch": flow.simple().to_string(), "data": data,
+                })), closed: None, ready: None,
+            };
+            let read = |bytes: &[u8]| -> Result<String> {
+                let frame: InputFrame = serde_json::from_slice(bytes)?;
+                anyhow::ensure!(frame.publication_id == publication && frame.route_id == flow);
+                Ok(serde_json::from_value::<Packet>(frame.data.context("missing input packet")?)?.data)
+            };
+            let active = client.replies.try_recv()?;
+            let outgoing = f.driver.inputs.reply(video, active).context("initial active reply route")?;
+            f.driver.send_input(outgoing).await;
+            let active_state = client.decode(&read(&viewer_reply(&viewer).await?)?);
+            assert_eq!(active_state["state"], "active");
+            assert!(client.replies.try_recv().is_err());
+
+            // Only the source observes this ICE transition. The controller
+            // continues to hold the same open physical channel until notified.
+            f.driver.pairs[&id].state.store(PeerState::Disconnected as u8, Ordering::Release);
+            f.driver.event(Event::State(id, PeerState::Disconnected)).await?;
+            client.verify(true);
+            let retired = client.replies.try_recv()?;
+            assert_eq!(client.decode(&retired.data)["state"], "ready");
+            assert!(f.driver.inputs.reply(video, retired).is_none());
+            f.driver.pairs[&id].state.store(PeerState::Connected as u8, Ordering::Release);
+            f.driver.event(Event::State(id, PeerState::Connected)).await?;
+            if ready(&f) && f.driver.pairs[&id].input.as_ref().unwrap().0 == token {
+                // Reproduce the stale Browser's next authenticated input with
+                // a fresh nonce and its old grant. It cannot revive consent.
+                f.driver.event(Event::InputMessage(id, token, state_packet(client.stale_input()))).await?;
+                client.verify(true);
+                assert!(client.replies.try_recv().is_err());
+            }
+            let viewer_retired = tokio::time::timeout(Duration::from_secs(2), viewer.poll()).await;
+            assert!(matches!(viewer_retired, Ok(Some(ChannelEvent::Close))),
+                "the idle controller never observed retirement of its old grant");
+
+            f.until(|f| ready(f) && f.driver.pairs[&id].input.as_ref().unwrap().0 != token
+                && f.remote_input.get(&id).is_some_and(|new| !Arc::ptr_eq(new, &viewer))).await?;
+            let pair = &f.driver.pairs[&id];
+            assert_eq!(pair.pc.instance, instance);
+            assert_eq!(pair.output_ids(), outputs);
+            let token = pair.input.as_ref().unwrap().0;
+            f.driver.event(Event::InputMessage(id, token, state_packet(client.stale_input()))).await?;
+            client.verify(true);
+            assert!(client.replies.try_recv().is_err());
+
+            let intent = Uuid::new_v4();
+            f.driver.event(Event::InputMessage(id, token, state_packet(client.request(intent)))).await?;
+            let pending = client.replies.try_recv()?;
+            assert_eq!(client.decode(&pending.data)["state"], "pending");
+            assert!(f.driver.inputs.reply(video, pending).is_some());
+            f.driver.inputs.sources[&publication].decide(controller, intent, true)?;
+            let active = client.replies.try_recv()?;
+            let outgoing = f.driver.inputs.reply(video, active).context("renewed active reply route")?;
+            f.driver.send_input(outgoing).await;
+            let new_state = client.decode(&read(&viewer_reply(&f.remote_input[&id]).await?)?);
+            assert_eq!(new_state["state"], "active");
+            assert_ne!(new_state["grant"], active_state["grant"]);
+            Ok(())
+        }.await;
+        f.close().await;
+        result
+    }
+
     pub(in crate::peer) fn held_source(
         local: Uuid, publication: PublicationInfo, plan: PairInfo,
     ) -> (Inputs, watch::Sender<Option<Snapshot>>, impl FnMut(bool)) {
+        let (input, saved, mut client) = held_source_with_client(local, publication, plan);
+        (input, saved, move |released| client.verify(released))
+    }
+
+    fn held_source_with_client(
+        local: Uuid, publication: PublicationInfo, plan: PairInfo,
+    ) -> (Inputs, watch::Sender<Option<Snapshot>>, crate::input::HeldInputFixture) {
         let flow = plan.outgoing[0].id;
         let controller = plan.peer_id;
-        let (source, sync, mut verify) = crate::input::held_input_fixture(publication.id, controller, flow);
+        let (source, sync, mut client) = crate::input::held_input_fixture(publication.id, controller, flow);
         let mut snapshot = state();
         snapshot.publications = vec![publication];
         snapshot.publications[0].session_id = local;
@@ -626,8 +742,8 @@ pub(super) mod tests {
             closed: None, ready: None,
         }).is_none());
         assert_eq!(input.bindings.len(), 1);
-        verify(false);
-        (input, saved, verify)
+        client.verify(false);
+        (input, saved, client)
     }
 
     #[cfg(target_os = "windows")]

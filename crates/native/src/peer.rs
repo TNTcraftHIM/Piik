@@ -2085,15 +2085,38 @@ impl Driver {
         {
             return vec![];
         }
-        let messages = self.inputs.disconnected(id);
+        let messages = self.inputs.disconnected(id).unwrap_or_default();
+        Self::retire_input_lane(pair).await;
+        // An input lane that never opened waits for the next route update.
+        if was_open {
+            self.reopen_input(id).await;
+        }
+        messages
+    }
+
+    async fn retire_input_lane(pair: &mut Pair) {
         pair.data.unbind(Lane::Input);
         if let Some((_, channel, task)) = pair.input.take() {
             task.abort();
             let _ = task.await;
             let _ = channel.close().await;
         }
-        // A live picture can stay on this pair without another room update.
-        // An input lane that never opened waits for the next route update.
+    }
+
+    async fn disconnect_input(&mut self, id: Uuid) {
+        let Some(messages) = self.inputs.disconnected(id) else { return };
+        if let Some(pair) = self.pairs.get_mut(&id) {
+            // The viewer may have missed this ICE state. Closing the physical
+            // lane retires their endpoint even though the media pair survives.
+            Self::retire_input_lane(pair).await;
+        }
+        for message in messages {
+            self.send_input(message).await;
+        }
+    }
+
+    async fn reopen_input(&mut self, id: Uuid) {
+        let pair = &self.pairs[&id];
         let screen_selected = pair
             .plan
             .incoming
@@ -2106,12 +2129,11 @@ impl Driver {
                         .get(&flow.publication_id)
                         .is_some_and(|p| p.kind == piik_core::wire::Kind::Screen)
             });
-        if was_open && pair.connected() && screen_selected {
+        if pair.connected() && screen_selected {
             if let Err(error) = self.ensure_input(id).await {
                 log::warn!("Native input channel could not reopen: {error}");
             }
         }
-        messages
     }
 
     fn fails_flow(
@@ -3471,9 +3493,7 @@ impl Driver {
         }
         // Cleanup progresses even when a detach queue is full. Shutdown joins the same task.
         self.retiring_pair = Some(tokio::spawn(close_pair(pair, reason)));
-        for message in self.inputs.disconnected(id) {
-            self.send_input(message).await;
-        }
+        self.disconnect_input(id).await;
         self.sources.retain(
             |_, source| !matches!(source.origin, SourceOrigin::Incoming { pair, .. } if pair == id),
         );
@@ -3498,9 +3518,7 @@ impl Driver {
         // The callback's atomic connection fact can precede the queued State event.
         for id in self.pairs.keys().copied().collect::<Vec<_>>() {
             if !self.pairs[&id].connected() {
-                for message in self.inputs.disconnected(id) {
-                    self.send_input(message).await;
-                }
+                self.disconnect_input(id).await;
             }
             self.report_room_data_ready(id).await;
 
@@ -3749,12 +3767,11 @@ impl Driver {
             }
             Event::State(id, state) => {
                 if state != PeerState::Connected {
-                    for message in self.inputs.disconnected(id) {
-                        self.send_input(message).await;
-                    }
+                    self.disconnect_input(id).await;
                 }
                 if self.pairs.contains_key(&id) {
                     if state == PeerState::Connected {
+                        self.reopen_input(id).await;
                         self.send(Command::LinkState {
                             pair_id: id,
                             state: LinkState::Connected,

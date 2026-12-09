@@ -151,6 +151,8 @@ independent networks continue under [Next](#next).
   loss before consent ends, but does not identify the initiating endpoint.
   Correlate the release reason and controller transport when reproducing;
   transient send-buffer growth alone must not close a usable input channel.
+  Confirm that a source-only connection loss ends the controller's old input
+  session and leaves a fresh control request available after recovery.
 - [ ] **2.x invitation and viewing failure (#583).** The public-address
   allocator returned HTTP 429. A later viewing retry entered the room and was
   still checking its P2P path when exported; the original disconnection is not

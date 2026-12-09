@@ -58,6 +58,14 @@ rows and their retirement. A flat admitted-frame count can mean recovery is
 waiting for a valid independent frame; it does not by itself prove an OBS stall.
 This follow-up is separate from beta.133; the field stall remains unresolved.
 
+The post-beta.133 branch also keeps Create Room actions in the shared fixed
+footer without lifting its keyed form state. Native source-only connection
+loss now retires the affected input lane so an idle controller learns that its
+grant ended. The real peer regression reproduced the old failure and now
+requires fresh approval on the replacement lane, retaining the media peer and
+output IDs. Reopening uses the existing DCEP owner. This does not establish the
+cause of beta.120's original remote-control interruption.
+
 The [verification record](../../docs/verification-status.md) holds evidence
 limits, and [TODO](../../docs/todo.md) holds outstanding platform and field work.
 There is no outstanding request that requires your reply before implementation

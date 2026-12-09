@@ -60,7 +60,7 @@ pub(crate) fn held_input_fixture(
     publication: Uuid,
     controller: Uuid,
     flow: Uuid,
-) -> (Source, String, impl FnMut(bool)) {
+) -> (Source, String, HeldInputFixture) {
     let (d, recorded) = desktop();
     let (s, mut replies, view) = d
         .source(
@@ -97,29 +97,52 @@ pub(crate) fn held_input_fixture(
     );
     assert_eq!(recorded.lock().unwrap().events.len(), 2);
     let sync = client.packet(json!({"type":"sync"}));
-    let source = s.clone();
-    (s, sync, move |released| {
-        assert!(!replies.is_closed());
+    (s.clone(), sync, HeldInputFixture { source: s, client, replies, view, recorded, key, grant })
+}
+
+pub(crate) struct HeldInputFixture {
+    source: Source,
+    client: Client,
+    pub replies: mpsc::Receiver<Reply>,
+    view: watch::Receiver<SourceView>,
+    recorded: Arc<Mutex<Recording>>,
+    key: String,
+    grant: String,
+}
+
+impl HeldInputFixture {
+    pub fn verify(&mut self, released: bool) {
+        assert!(!self.replies.is_closed());
         if !released {
-            assert_eq!(view.borrow().requests.len(), 1);
-            assert_eq!(recorded.lock().unwrap().events.len(), 2);
+            assert_eq!(self.view.borrow().requests.len(), 1);
+            assert_eq!(self.recorded.lock().unwrap().events.len(), 2);
             return;
         }
-        assert!(view.borrow().requests.is_empty());
+        assert!(self.view.borrow().requests.is_empty());
         let expected = vec![
             Action::Held(Held::Key(keyboard::scan("KeyA").unwrap()), true),
             Action::Held(Held::Button(0), true),
             Action::Held(Held::Key(keyboard::scan("KeyA").unwrap()), false),
             Action::Held(Held::Button(0), false),
         ];
-        assert_eq!(recorded.lock().unwrap().events, expected);
-        source.receive(controller, flow, &key).unwrap();
-        client.send(
-            &source,
-            json!({"type":"button","button":0,"down":true,"grant":grant}),
-        );
-        assert_eq!(recorded.lock().unwrap().events, expected);
-    })
+        assert_eq!(self.recorded.lock().unwrap().events, expected);
+        self.source.receive(self.client.id, self.client.flow, &self.key).unwrap();
+        let old = self.stale_input();
+        self.source.receive(self.client.id, self.client.flow, &old).unwrap();
+        assert_eq!(self.recorded.lock().unwrap().events, expected);
+    }
+
+    pub fn stale_input(&mut self) -> String {
+        self.client.packet(json!({"type":"button","button":0,"down":true,"grant":self.grant}))
+    }
+
+    pub fn request(&mut self, intent: Uuid) -> String {
+        self.client.packet(json!({"type":"request","intent":intent.simple().to_string()}))
+    }
+
+    pub fn decode(&self, data: &str) -> Value {
+        self.client.decode(data).1
+    }
 }
 
 #[cfg(feature = "capture")]
@@ -350,22 +373,22 @@ impl Client {
                 continue;
             }
             assert_eq!(reply.flow, self.flow);
-            let bytes = STANDARD.decode(reply.data).unwrap();
-            let plain = Aes256Gcm::new((&self.key).into())
-                .decrypt(
-                    Nonce::from_slice(&bytes[8..20]),
-                    Payload {
-                        msg: &bytes[20..],
-                        aad: &auth(1, &bytes[..8], self.flow),
-                    },
-                )
-                .unwrap();
-            last = Some((
-                u64::from_be_bytes(bytes[..8].try_into().unwrap()),
-                serde_json::from_slice(&plain).unwrap(),
-            ));
+            last = Some(self.decode(&reply.data));
         }
         last.expect("encrypted state reply")
+    }
+    fn decode(&self, data: &str) -> (u64, Value) {
+        let bytes = STANDARD.decode(data).unwrap();
+        let plain = Aes256Gcm::new((&self.key).into())
+            .decrypt(
+                Nonce::from_slice(&bytes[8..20]),
+                Payload {
+                    msg: &bytes[20..],
+                    aad: &auth(1, &bytes[..8], self.flow),
+                },
+            )
+            .unwrap();
+        (u64::from_be_bytes(bytes[..8].try_into().unwrap()), serde_json::from_slice(&plain).unwrap())
     }
     fn approve(&mut self, s: &Source, replies: &mut mpsc::Receiver<Reply>) -> String {
         let intent = Uuid::new_v4();
