@@ -23,7 +23,7 @@ Read `d357ca7de`.
    pass targeted Windows checks, including crossed replies and early handoff
    while the Pool has no capacity. The candidate is based on `bd66fc5a5` and
    matches the tested source. No reply is required to continue. It remains
-   outside beta.127. Independent-network selection and delivered-media
+   outside beta.128. Independent-network selection and delivered-media
    acceptance remain open in [TODO](../../docs/todo.md#now).
 4. **Accepted.** The two stale HEVC expectations now match the deliberate
    Level 6.2 declaration (`186`). Restricted-peer Level 6 (`180`) cases remain;
@@ -31,17 +31,15 @@ Read `d357ca7de`.
 
 ## Current handoff
 
-The delivered beta.127 remains frozen at `f486e5695`. It includes cancelable
-invitation opening and the Android certificate verifier's blocking-work
-handoff. The affected phone's Open wait remains unclassified; working local
-controls do not establish its cause.
-
-`bd66fc5a5` moves linked-page App diagnostics into the local launcher's platform
-or Browser download flow. The App scopes collection to the approved requesting
-origin; the remote page receives outcomes, not archive bytes. Browser download,
-cancellation and Rust endpoint checks passed. Actual Windows WebView2 and
-Android system Chrome also downloaded the scoped App ZIP with the generated
-room's page report; cancellation produced no fallback download.
+Beta.128 is frozen at `ed12607f8`. Windows App, Linux Server and universal
+Android packages use that revision and one verified Web bundle. It retains
+cancelable invitation opening and the Android certificate verifier's
+blocking-work handoff, and adds the transient Android task fix, stage-specific
+App connection guidance and linked-page diagnostics through the local
+launcher's download flow. Android runtime checks retained the original room
+and draft through Recents and downloaded the matching App/page ZIP.
+The affected phone's Open wait and room-command timeout remain unclassified;
+working local controls do not establish their cause.
 
 Resolved history stays in Git and its evidence owner. This mailbox has no
 outstanding request that blocks implementation.
