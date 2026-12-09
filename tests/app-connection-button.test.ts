@@ -49,7 +49,7 @@ describe("App connection entry", () => {
     const page = await mount({ connected: false, onConnected, discovery });
     try {
       expect(onConnected).toHaveBeenCalledOnce();
-      expect(page.button().getAttribute("aria-label")).not.toBe(t("en", "client.connect.ready"));
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.unavailable"));
       await act(async () => { window.dispatchEvent(new Event("focus")); });
       expect(onConnected).toHaveBeenCalledTimes(2);
       expect(discovery.health).toHaveBeenCalledTimes(2);
@@ -70,15 +70,14 @@ describe("App connection entry", () => {
       await page.render({ ...props, available: true });
       expect(page.open).not.toHaveBeenCalled();
       expect(page.button().getAttribute("class")).toContain("is-primary");
-      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.reviewAccess"));
-      const approve = Array.from(page.container.getElementsByTagName("button")).find(el => el.textContent === t("en", "client.connect.open"));
-      expect(approve).toBeDefined();
-      await page.click(approve);
+      expect(page.button().textContent).toBe(t("en", "client.connect.action"));
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.reviewAccess"));
+      await page.click(page.button());
       expect(page.open).toHaveBeenCalledWith(url, "_blank");
-      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.approving"));
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.approving"));
       await page.render(props);
       expect(page.popup.closed).toBe(false);
-      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.approving"));
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.approving"));
       await page.render({ ...props, available: true });
       expect(discovery.connect).toHaveBeenCalledOnce();
       const message = (origin: string, source: unknown) => window.dispatchEvent(Object.assign(new Event("message"), {
@@ -100,18 +99,22 @@ describe("App connection entry", () => {
     } finally { await page.close(); }
   });
 
-  it("opens the approval page directly from the highlighted App control in the integrated window", async () => {
+  it("keeps an automatic miss quiet and offers approval after permission is requested", async () => {
     const url = "http://127.0.0.1:39721/client";
-    const discovery = { health: vi.fn(async () => null), connect: vi.fn(async () => url), compatibilityIssue: () => null };
-    const props = { connected: false, discovery };
-    const page = await mount(props);
+    const connect = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(url);
+    const discovery = { health: vi.fn(async () => null), connect, compatibilityIssue: () => null };
+    const page = await mount({ connected: false, discovery });
     try {
-      Object.assign(window, { piikNativeWindow: "integrated" });
-      await page.render(props);
-      expect(page.button().getAttribute("class")).toContain("is-primary");
-      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.reviewAccess"));
+      expect(page.button().textContent).toBe(t("en", "client.connect.action"));
+      expect(page.button().hasAttribute("aria-description")).toBe(false);
+      expect(page.button().hasAttribute("popoverTarget")).toBe(false);
       await page.click(page.button());
-      expect(page.open).toHaveBeenCalledWith(url, "_blank");
+      expect(connect).toHaveBeenLastCalledWith(expect.objectContaining({ waitForPermission: true }));
+      expect(page.open).not.toHaveBeenCalled();
+      const approve = Array.from(page.container.getElementsByTagName("button")).find(el => el.textContent === t("en", "client.connect.open"));
+      expect(approve).toBeDefined();
+      await page.click(approve);
+      expect(page.open).toHaveBeenCalledExactlyOnceWith(url, "_blank");
     } finally { await page.close(); }
   });
 
@@ -144,7 +147,7 @@ describe("App connection entry", () => {
     } finally { await page.close(); }
   });
 
-  it("a failed control handshake offers a retry without claiming an App connection", async () => {
+  it("a failed automatic control handshake offers a retry without claiming an App connection", async () => {
     const url = "http://127.0.0.1:39721/client";
     const health = { managementURL: url };
     const discovery = { health: vi.fn(async () => health), connect: vi.fn(async () => url), compatibilityIssue: () => null };
@@ -153,14 +156,27 @@ describe("App connection entry", () => {
     const page = await mount({ connected: false, onConnected, discovery });
     try {
       expect(page.button().getAttribute("aria-busy")).toBe("true");
-      await page.click(page.button());
       await act(async () => { first.reject(new Error("control disconnected")); });
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.unavailable"));
       const retry = Array.from(page.container.getElementsByTagName("button")).find(el => el.textContent === t("en", "common.retry"));
       expect(retry).toBeDefined();
       await page.click(retry);
       expect(onConnected).toHaveBeenCalledTimes(2);
       expect(page.open).not.toHaveBeenCalled();
       expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.action"));
+    } finally { await page.close(); }
+  });
+
+  it("shows a version mismatch found during automatic discovery", async () => {
+    const mismatch = new Error("incompatible App");
+    const connect = vi.fn().mockRejectedValue(mismatch);
+    const discovery = { connect, health: vi.fn(async () => null),
+      compatibilityIssue: (error: unknown) => error === mismatch ? "app-update" as const : null };
+    const page = await mount({ connected: false, discovery });
+    try {
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.appUpdateRequired"));
+      expect(page.button().hasAttribute("popoverTarget")).toBe(true);
+      expect(page.open).not.toHaveBeenCalled();
     } finally { await page.close(); }
   });
 

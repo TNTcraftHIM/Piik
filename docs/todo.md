@@ -186,12 +186,14 @@ features and reports awaiting field reproduction remain in Now or Next.
   neither a Clash UDP-association failure nor a product proxy-setting change
   has been established. Collect a timestamped failure before choosing a remedy.
 - [ ] **Green edge in local preview.** The beta.120 windowed-game screenshot
-  still shows the edge; its codec and adapter are unknown. The earlier beta.108
-  report used 1920×1082 AV1 and WebView2 D3D11 playback, with only local preview
-  reported affected. Generated NVIDIA and AMD controls have not reproduced it.
-  Compare intrinsic video rows with the same frame's composed preview on the
-  affected device, including its actual decoder and adapter, before changing
-  cropping or decoder settings.
+  still shows the edge. The earlier beta.108 report used 1920×1082 AV1 and
+  WebView2 158.0.4370.45 D3D11 playback; the active adapter is unknown.
+  Chromium documented an AMD shared-texture defect with matching top-row
+  corruption, and the reported Chromium tag still enables that feature.
+  Compare the same frame's intrinsic rows and composed preview, then isolate
+  `D3D11VideoDecoderUseSharedHandle` on the affected hardware while retaining
+  the same decoder and sample. Generated NVIDIA and AMD controls have not
+  reproduced the field fault. [Upstream defect](https://chromium.googlesource.com/chromium/src/media/+/8562ac87ae870337c5abf45d85d3383ccd9cd5a7)
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. Verify the interrupted-session
   record and manual export. The overnight sharing failure is a separate
@@ -299,6 +301,13 @@ features and reports awaiting field reproduction remain in Now or Next.
   over the authenticated App socket and after a rejected binding. The earlier
   Windows snapshot also contains actual Native-to-Native attempts without peer
   replies, which remain a separate transport investigation.
+  A separate beta.120 Windows report confirms both Native endpoints and twice
+  stops enhanced preparation because one UDP socket observes different mapped
+  IPv4 addresses; ordinary ICE also has no consented nomination. This behavior
+  is unchanged in beta.124. Verify candidate delivery and peer-reflexive
+  checks with a controlled multi-address mapping and each receive-filter case;
+  the field export lacks the failed pair's candidate checklist. Keep those
+  checks with ICE rather than duplicating its authenticated discovery.
 - [ ] **Browser window selection stalls.** Reproduce manual selection
   of another Chrome window on the reporting machine, including window audio.
 - [ ] **App source selection fails or disconnects.** On the reporting platform,

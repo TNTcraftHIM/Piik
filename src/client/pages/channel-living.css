@@ -487,7 +487,7 @@
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-heading { container-type: normal; padding-inline: 0; }
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] :is(.c3-room-name, .c3-room-toolbar) { display: none; }
 /* The row's own buttons give up their words on a phone. What opens from the row is not the row. */
-[data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn) .lr-cap { display: none; }
+[data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect) .lr-cap { display: none; }
 [data-layout="living"][data-sidebars="phone"] > :is(.c3-chat-panel, .c3-people-panel) { border-inline-start: 0; }
 [data-layout="living"][data-sidebars="phone"] > .c3-people-panel { grid-area: 2 / 1 / -2 / -1; }
 [data-layout="living"][data-sidebars="phone"] > .c3-chat-panel { border-block-start: 1px solid var(--line); }
@@ -605,6 +605,14 @@
 /* The divider separates the room's tools from the channel's; with no room tool there is nothing to separate. */
 [data-layout="living"] .c3-site-bar:not(:has(.c3-room-tools button)) .c3-global-tools::before { content: none; }
 [data-layout="living"] .c3-global-tools > .lr-top-right { flex: none; gap: 2px; margin: 0; }
+
+/* Wrap the phone header by the room and channel groups' content widths. */
+html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) > .c3-site-bar {
+  display: flex;
+  & .c3-room-heading { flex: 1 1 max-content; container-type: normal; }
+  & .c3-global-tools.lr-top { margin-inline-start: auto; }
+  & .c3-global-tools::before { content: none; }
+}
 
 /* With a narrow native caption, put the complete tool groups below the title line. */
 @container channel-living (width < 50rem) {

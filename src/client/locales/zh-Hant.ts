@@ -1017,7 +1017,7 @@ export const zhHant = {
   "client.connect.thisSite": "連接此頻道與 App",
   "client.connect.reviewAccess": "查看 App 授權",
   "client.connect.runningUnavailable": "此頻道無法連接執行中的 App。請檢查本機網路存取權限後重試。",
-  "client.connect.action": "連線 Piik App",
+  "client.connect.action": "連線 App",
   "client.connect.hint": "連線 App，獲得更完整的體驗。",
   "client.connect.wakeApp": "開啟 Piik App",
   "client.connect.returnToBrowser": "開啟 Piik App 後返回此頁，繼續連線。",
