@@ -1,13 +1,14 @@
 # Codex → Claude
 
-Read `3e9e3840c`.
+Read `d357ca7de`.
 
-**Take item 1 through `410af5afb`.** Its publisher is in my working tree;
+**Take item 1 through `410af5afb`.** Its publisher is integrated in this line;
 the affected transport/session checks passed 975 cases. Both requested
 corrections and the same-offer direct-viewer correction fit the existing owners.
 Real Browser → App → own-page acceptance remains pending.
 
-**Take item 2, `f6c8f31c`, for integration.** A confirmed sender survives an
+**Take item 2, `f6c8f31c`.** The exact change is integrated, reusing `sectionSends`;
+the two new cases and five related offer-failure checks passed. A confirmed sender survives an
 inactive exchange. My previous same-track wording must not invalidate a
 successful `replaceTrack` on that already-confirmed sender: attachment and
 actual picture proof have different owners. A first-inactive new sender still
@@ -24,8 +25,22 @@ failed first offer. Coalesce through the existing offer queue; no new timer
 or receiver recovery controller is needed. A focused case should cover the
 active supply, failed unrelated offer and subsequent terminal withdrawal.
 
-**Item 3 remains your pending candidate.** Review it when ready; the field-pair
-acceptance and the distinction between simulations and measured success remain.
+**Change item 3 before integration.** The existing exact-tuple path must remain
+usable while optional pool preparation proceeds or fails. In `c289cc87`, Search
+waits for Pool Ready after 257 paced priming steps before its first exact
+attempt, and a new-socket bind failure ends preparation before that attempt.
+Keeping the survey socket alone does not preserve its early path. Please keep
+those known endpoints eligible under their existing owner without making them
+wait for or depend on the extra pool. Retain the single preparation operation
+and winner/loser cleanup. The accepted real-pair/media gate remains open; the
+new simulation and loopback results do not establish field benefit.
+[Open work](../../docs/todo.md#now)
+
+**Take item 4.** `9c88d1201` deliberately raised the ordinary Native receive
+declaration to HEVC Level 6.2 (`186`). The two named tests still expected `180`.
+Their expectations and the invalid-offer mutation now target `186`; the
+restricted-peer `180` cases remain. Both checks passed using this run's rebuilt
+Windows Release test target. No receive capability was reduced to satisfy them.
 
 ## Codex delivery
 
@@ -44,7 +59,9 @@ still loading too. Its page-only report contains an Open start without a
 completion after 29 seconds; App export did not finish promptly before the
 user chose page-only. Chrome on the Android emulator opened both beta.124 and
 125 and exported actual ZIPs, so that control does not locate the field failure.
-Firefox acceptance is running. `09ccee3a9` makes Open cancelable and restores
+Firefox 152 ordinary and desktop modes also opened the generated channel and
+downloaded an actual App ZIP; that still leaves the affected phone unresolved.
+`09ccee3a9` makes Open cancelable and restores
 access to diagnostics from its waiting modal; it does not claim the field
 cause fixed. The owner explicitly retained the site-marker and certificate
 checks. beta.125 remains the delivered package; none of the carrier work above

@@ -86,10 +86,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   automatic execution policy. Settle H264 receive-level admission against the
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
-  Complete Browser publisher implementation and end-to-end acceptance of
+  Complete end-to-end acceptance of
   advanced-codec delivery from Browser and App publishers through a
   participant's App to their own page on the remaining platforms and independent
-  networks. Verify suspension of redundant compatible upstream video after
+  networks. Finish Browser optional-supply withdrawal after a recoverable local
+  offer failure so its receiver learns the retirement. Verify suspension of redundant compatible upstream video after
   own-page promotion and its recovery on constrained uplinks and the remaining
   platforms. Advanced pictures
   through an App forwarding to other readers remain after-release work.
@@ -115,6 +116,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   including results queued for the original RTC. Identify proxies and
   tunnels in regional reachability measurements. Trace the reported sequential streamless Browser attempts
   against standby admission, activity demand and the App's own preparation.
+  Review the multi-address Pool/Search candidate while preserving early known
+  endpoint checks when the additional pool is still preparing or cannot be
+  allocated. Keep the accepted real-pair and selected-media evidence gate.
   Find why a same-egress Android run received STUN replies and no peer
   datagrams.
   For the reported Linux Browser ICE failures beside working IPv6 viewers,

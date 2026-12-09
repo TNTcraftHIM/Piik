@@ -254,8 +254,8 @@ async fn invalid_hevc_offer_keeps_baseline_video_and_opus() -> Result<()> {
         ).await?;
         let Description { kind, sdp } = left.offer().await?.context("missing offer")?;
         let sdp = sdp.context("missing SDP")?;
-        ensure!(sdp.contains("H265/90000") && sdp.contains("level-id=180"));
-        let invalid = sdp.replace("level-id=180", "level-id=invalid");
+        ensure!(sdp.contains("H265/90000") && sdp.contains("level-id=186"));
+        let invalid = sdp.replace("level-id=186", "level-id=invalid");
         let answer = right.accept(kind, invalid).await?.and_then(|answer| answer.sdp).context("missing answer")?;
         ensure!(!answer.contains("H265/90000"), "invalid HEVC was accepted");
         ensure!(answer.contains("H264/90000") && answer.contains("opus/48000/2"), "missing fallback media");
@@ -1539,7 +1539,7 @@ fn transit_without_derivation_advertises_cb_while_local_input_keeps_all_profiles
                             .context("missing profile")?,
                     );
                 }
-                Codec::H265 => hevc = params.spec().format.h265_profile_tier_level.is_some_and(|p| p.profile_id() == 1 && p.tier_flag() == 0 && p.level_id() == 180),
+                Codec::H265 => hevc = params.spec().format.h265_profile_tier_level.is_some_and(|p| p.profile_id() == 1 && p.tier_flag() == 0 && p.level_id() == 186),
                 Codec::Vp8 => vp8 = true,
                 Codec::Av1 => av1 = true,
                 Codec::Opus => opus = true,

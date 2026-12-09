@@ -5,7 +5,7 @@ import { ChannelTransport } from "../src/client/channel/transport";
 import * as encodingOutput from "../src/client/media/browser-encoding-output";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
 import { videoQualitySettingsEqual, type VideoSenderProfile } from "../src/client/media/quality";
-import { automaticVideoCodecPreference, BETTER_VIDEO_CODECS, type BrowserVideoCodecPreference } from "../src/client/webrtc/video-codec";
+import { automaticVideoCodecPreference, BETTER_VIDEO_CODECS, manualVideoCodecPreference, type BrowserVideoCodecPreference } from "../src/client/webrtc/video-codec";
 import { SCREEN_PREPARE_MS } from "../src/shared/core-limits";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -182,12 +182,41 @@ test.each([["current", "exchange", "missing-receiver"], ["obsolete", "prior", un
 const av1 = { mimeType: "video/AV1", clockRate: 90000 }, vp8 = { mimeType: "video/VP8", clockRate: 90000 };
 const h264 = { mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1" };
 const h265 = { mimeType: "video/H265", clockRate: 90000, sdpFmtpLine: "level-id=180;profile-id=1;tier-flag=0;tx-mode=SRST" };
+// A receiver stops taking a sender, and takes it again, by the direction of that section in its own offers. A local
+// offer that fails refuses what it carried new: a sender confirmed before it was muted is not new.
+test.each([
+  ["confirmed before its receiver muted it is kept", true],
+  ["first answered inactive is refused", false],
+])("through a failed local offer a sender %s", async (_, confirmedFirst) => {
+  const { add, send, outgoingFailed, warning, transport, publish, offer, answer } = sharedScreen();
+  const pc = transport.pc as unknown as { createOffer(): Promise<RTCSessionDescriptionInit> };
+  try {
+    publish(null);
+    const [picture] = add.mock.results.map(result => result.value);
+    if (!confirmedFirst) picture.currentDirection = "inactive";
+    answer(await offer());
+    if (confirmedFirst) {
+      // The answer is applied, and confirms the picture, before its receiver mutes it.
+      expect(await transport.configureVideoCodec("screen", "h264", BETTER_VIDEO_CODECS)).toEqual(["applied"]);
+      picture.currentDirection = "inactive";
+      transport.signal({ exchangeId: "muted", description: { type: "offer", sdp: "offer" }, tracks: [] });
+      await vi.waitFor(() => expect(send.mock.lastCall![0]).toMatchObject({ exchangeId: "muted", description: { type: "answer" } }));
+    }
+    pc.createOffer = async () => { throw new DOMException("local offer refused", "OperationError"); };
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", expect.any(DOMException),
+      expect.objectContaining({ flows: confirmedFirst ? [] : ["screen"] })));
+    expect(outgoingFailed.mock.calls).toEqual(confirmedFirst ? [] : [["screen"]]);
+    expect(picture.stop).toHaveBeenCalledTimes(confirmedFirst ? 0 : 1);
+  } finally { transport.close(); }
+});
+
 /** What a sender reads back is every format the page knows, so this is also what an answer negotiated. */
 const knows = (...codecs: RTCRtpCodec[]) => vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs }) });
 
-/** A screen with its sound, shared under the automatic choice, and what drives its pair. */
-function sharedScreen(codecs: RTCRtpCodec[] = [vp8, h264, av1], videoPool?: BrowserEncodingPool) {
-  const context = setup(true, { videoPool }), { send, transport } = context;
+/** A screen with its sound, shared under the automatic choice, and what drives its pair. A receiver that takes layers is Native. */
+function sharedScreen(codecs: RTCRtpCodec[] = [vp8, h264, av1], videoPool?: BrowserEncodingPool, canReceiveVideoLayers = false) {
+  const context = setup(true, { videoPool, canReceiveVideoLayers }), { send, transport } = context;
   knows(...codecs);
   const source = new MediaStream([track("video"), track("audio")]);
   /** null: the viewer is not on the flow, or its sharer fixed the format. */
@@ -652,6 +681,28 @@ test("a better picture this side cannot offer is withdrawn and not tried again, 
   } finally { transport.close(); }
 });
 
+// After a local offer that failed, the connection's own request for one is not heard: the candidate's maker asks.
+test("a better picture that falls due after a failed local offer is offered without the connection asking", async () => {
+  const { add, send, transport, publish, offer, answer } = sharedScreen();
+  const pc = transport.pc as unknown as { createOffer(): Promise<RTCSessionDescriptionInit> };
+  try {
+    publish();
+    answer(await offer());
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    const make = pc.createOffer;
+    pc.createOffer = async () => { throw new DOMException("local offer refused", "OperationError"); };
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(add.mock.results[2].value.stop).toHaveBeenCalledOnce());
+    pc.createOffer = make;
+    const sent = send.mock.calls.length;
+    // Other settings are judged anew.
+    publish("offer", undefined, 60);
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    expect(send.mock.lastCall![0].picture).toMatchObject({ streamId: add.mock.calls[3][1].streams![0].id, state: "offered" });
+  } finally { transport.close(); }
+});
+
 test("a better picture whose offer this side gives way on is withdrawn and offered anew", async () => {
   const { add, transport, offer, candidate } = await offeredPicture();
   const pc = transport.pc as unknown as { signalingState: string; setRemoteDescription(): Promise<void> };
@@ -933,5 +984,196 @@ test("a return decided on before a pause is not made after it", async () => {
     await edit;
     await vi.advanceTimersByTimeAsync(0);
     expect(candidate.sender.getParameters().encodings[0].codec).toEqual(h265);
+  } finally { transport.close(); }
+});
+
+/** A screen sent to a Native receiver by a sender that makes both better families, with the supplies declared beside its floor. */
+function suppliedScreen() {
+  const context = sharedScreen([vp8, h264, av1, h265], undefined, true), { add, publish } = context;
+  publish("hold");
+  const [floor, , hevc, film] = add.mock.results.map(result => result.value);
+  const stream = (call: number) => ({ flowId: "screen", streamId: add.mock.calls[call][1].streams![0].id });
+  return { ...context, floor, hevc, film, flow: stream(0), supplies: [{ ...stream(2), family: "h265" }, { ...stream(3), family: "av1" }] };
+}
+
+// A Native receiver forwards a screen to a page of its own and proves a better picture there, so this side offers it no
+// trial. It declares what it could send, and the receiver asks for one by the direction of that section.
+test("a Native receiver is declared each better picture in the sender's order, and one sends once it is asked for", async () => {
+  const { add, transport, offer, answer, hevc, film, flow, supplies } = suppliedScreen();
+  try {
+    expect(add.mock.calls.slice(2)).toEqual([h265, av1].map(codec =>
+      ["video", expect.objectContaining({ direction: "sendonly", sendEncodings: [expect.objectContaining({ codec, maxBitrate: 4_000_000 })] })]));
+    expect(hevc.setCodecPreferences).toHaveBeenCalledWith([h265]);
+    expect(film.setCodecPreferences).toHaveBeenCalledWith([av1]);
+
+    // The receiver's answer declines what it has not asked for.
+    hevc.currentDirection = film.currentDirection = "inactive";
+    const declared = await offer();
+    expect(declared.tracks).toEqual([flow, ...supplies]);
+    expect(declared.picture).toBeUndefined();
+    answer(declared);
+    transport.signal({ exchangeId: "unasked", description: { type: "offer", sdp: "offer" }, tracks: [] });
+    await vi.waitFor(() => expect(transport.pc.localDescription?.type).toBe("answer"));
+    expect([hevc.sender.track, film.sender.track]).toEqual([null, null]);
+    // What it has not asked for sends nothing, so the flow's rate is its floor's and its sound's.
+    expect(transport.outgoingRateSenders("screen")).toHaveLength(2);
+
+    // It asks for one by its own offer, and the answer to that starts the one it asked for.
+    film.currentDirection = "sendonly";
+    transport.signal({ exchangeId: "asked", description: { type: "offer", sdp: "offer" }, tracks: [] });
+    await vi.waitFor(() => expect(film.sender.track).not.toBeNull());
+    expect(hevc.sender.track).toBeNull();
+    expect(transport.outgoingRateSenders("screen").map(({ sender }) => sender)).toContain(film.sender);
+    expect(add).toHaveBeenCalledTimes(4);
+    // The flow's format is its floor's to change: a supply keeps the family it declared and is not asked.
+    expect(await transport.configureVideoCodec("screen", "vp8", BETTER_VIDEO_CODECS)).toEqual(["applied"]);
+  } finally { transport.close(); }
+});
+
+test("a supply the receiver's answer rejects is withdrawn alone and not declared again, and a fixed format withdraws the rest", async () => {
+  const { add, send, outgoingFailed, transport, publish, offer, answer, floor, hevc, film, flow, supplies } = suppliedScreen();
+  try {
+    hevc.currentDirection = "stopped";
+    film.currentDirection = "inactive";
+    const sent = send.mock.calls.length;
+    answer(await offer());
+    // The flow names one stream fewer, so this side offers again by itself.
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 2));
+    const next: ChannelSignal = send.mock.lastCall![0];
+    expect(next.tracks).toEqual([flow, supplies[1]]);
+    expect(hevc.stop).toHaveBeenCalledOnce();
+    answer(next);
+    publish("hold");
+    expect(add).toHaveBeenCalledTimes(4);
+    expect([floor.stop, film.stop, outgoingFailed].map(spy => spy.mock.calls.length)).toEqual([0, 0, 0]);
+
+    publish(null, manualVideoCodecPreference("h264"));
+    expect(film.stop).toHaveBeenCalledOnce();
+    expect((await offer()).tracks).toEqual([flow]);
+    expect(floor.stop).not.toHaveBeenCalled();
+  } finally { transport.close(); }
+});
+
+// A supply has no floor family to take in place: the page's load rule withdraws its declaration instead.
+test("a supply held down for its encoder's load through the whole run is withdrawn, and the other family stays declared", async () => {
+  vi.useFakeTimers();
+  const { add, transport, publish, offer, answer, hevc, film, flow, supplies } = suppliedScreen();
+  let read = Date.now();
+  const spent = { none: 0, bandwidth: 0, cpu: 0, other: 0 };
+  film.sender.getStats = async () => {
+    spent.cpu += (Date.now() - read) / 1000;
+    read = Date.now();
+    return new Map([["picture", { id: "picture", type: "outbound-rtp", kind: "video", timestamp: read,
+      qualityLimitationReason: "cpu", qualityLimitationDurations: { ...spent } }]]);
+  };
+  try {
+    // The receiver asked for AV1 and left H265.
+    hevc.currentDirection = "inactive";
+    answer(await offer());
+    await vi.waitFor(() => expect(film.sender.track).not.toBeNull());
+    await vi.advanceTimersByTimeAsync(38_000);
+    expect(film.stop).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(film.stop).toHaveBeenCalledOnce();
+    publish("hold");
+    expect((await offer()).tracks).toEqual([flow, supplies[0]]);
+    expect(add).toHaveBeenCalledTimes(4);
+    expect(hevc.stop).not.toHaveBeenCalled();
+  } finally { transport.close(); }
+});
+
+// After a local offer that failed, the connection's own request for one is not heard: what the review changes asks.
+test("supplies declared or withdrawn after a failed local offer are offered, and an unchanged refresh offers nothing", async () => {
+  const { add, send, outgoingFailed, transport, publish, offer, answer } = sharedScreen([vp8, h264, av1, h265], undefined, true);
+  const pc = transport.pc as unknown as { createOffer(): Promise<RTCSessionDescriptionInit> };
+  const stream = (call: number) => ({ flowId: "screen", streamId: add.mock.calls[call][1].streams![0].id });
+  const make = pc.createOffer;
+  const refuse = () => pc.createOffer = vi.fn(async () => { throw new DOMException("local offer refused", "OperationError"); });
+  const settled = async () => expect(await transport.configureVideoCodec("screen", "h264", BETTER_VIDEO_CODECS)).toEqual(["applied"]);
+  try {
+    // The flow is confirmed before its viewer goes on with it, so the offer that declares the supplies can fail alone.
+    publish(null);
+    answer(await offer());
+    publish("hold");
+    expect(add).toHaveBeenCalledTimes(4);
+    refuse();
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(add.mock.results.slice(2).map(result => result.value.stop.mock.calls.length)).toEqual([1, 1]));
+    pc.createOffer = make;
+    const sent = send.mock.calls.length;
+
+    // The same source at the same settings is judged: nothing is declared and nothing offered.
+    publish("hold");
+    await settled();
+    expect(add).toHaveBeenCalledTimes(4);
+    expect(send).toHaveBeenCalledTimes(sent);
+
+    // Other settings are judged anew, and their declarations go out without the connection asking.
+    publish("hold", undefined, 60);
+    expect(add).toHaveBeenCalledTimes(6);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    const declared: ChannelSignal = send.mock.lastCall![0];
+    expect(declared.tracks).toEqual([stream(0), { ...stream(4), family: "h265" }, { ...stream(5), family: "av1" }]);
+    const [hevc, film] = add.mock.results.slice(4).map(result => result.value);
+    hevc.currentDirection = film.currentDirection = "inactive";
+    answer(declared);
+
+    // An offer that fails with nothing new of theirs leaves them declared, and a fixed format withdraws them aloud.
+    const refused = refuse();
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(refused).toHaveBeenCalled());
+    await settled();
+    pc.createOffer = make;
+    expect([hevc.stop, film.stop].map(spy => spy.mock.calls.length)).toEqual([0, 0]);
+    publish(null, manualVideoCodecPreference("h264"));
+    expect([hevc.stop, film.stop].map(spy => spy.mock.calls.length)).toEqual([1, 1]);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 2));
+    expect(send.mock.lastCall![0].tracks).toEqual([stream(0)]);
+    expect(outgoingFailed).not.toHaveBeenCalled();
+  } finally { transport.close(); }
+});
+
+// A supply its receiver gives up keeps its sender and its track and sends nothing: it has no rate, and no load to read.
+test("a supply its receiver gives up is left out of the flow's rate and unread, and both go on when it is asked for again", async () => {
+  vi.useFakeTimers();
+  const { send, transport, offer, answer, hevc, film } = suppliedScreen();
+  let read = Date.now();
+  const spent = { none: 0, bandwidth: 0, cpu: 0, other: 0 };
+  const stats = film.sender.getStats = vi.fn(async () => {
+    spent.cpu += (Date.now() - read) / 1000;
+    read = Date.now();
+    return new Map([["picture", { id: "picture", type: "outbound-rtp", kind: "video", timestamp: read,
+      qualityLimitationReason: "cpu", qualityLimitationDurations: { ...spent } }]]);
+  });
+  /** The receiver's own offer, which says by the section's direction whether it takes the supply. */
+  const ask = async (exchangeId: string, direction: "sendonly" | "inactive") => {
+    film.currentDirection = direction;
+    transport.signal({ exchangeId, description: { type: "offer", sdp: "offer" }, tracks: [] });
+    await vi.waitFor(() => expect(send.mock.lastCall![0]).toMatchObject({ exchangeId, description: { type: "answer" } }));
+  };
+  const rated = () => transport.outgoingRateSenders("screen").map(({ sender }) => sender);
+  try {
+    hevc.currentDirection = "inactive";
+    answer(await offer());
+    await vi.waitFor(() => expect(film.sender.track).not.toBeNull());
+    const picture = film.sender.track;
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await ask("left", "inactive");
+    expect(rated()).toHaveLength(2);
+    expect(rated()).not.toContain(film.sender);
+    const reads = stats.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(stats).toHaveBeenCalledTimes(reads);
+    expect(film.stop).not.toHaveBeenCalled();
+
+    // The same section and the same track. Its run of load begins again: the half minute before it left is not counted.
+    await ask("back", "sendonly");
+    expect(film.sender.track).toBe(picture);
+    expect(rated()).toContain(film.sender);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(film.stop).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(film.stop).toHaveBeenCalledOnce();
   } finally { transport.close(); }
 });
