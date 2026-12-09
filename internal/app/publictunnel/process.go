@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/url"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TNTcraftHIM/Piik/internal/app/failure"
@@ -28,6 +30,7 @@ const (
 	startupTimeout    = 30 * time.Second
 	startupAttempts   = 4
 	startupRetryDelay = time.Second
+	allocationBackoff = 10 * time.Second
 	shutdownTimeout   = 5 * time.Second
 	maxLogLineBytes   = 64 * 1024
 )
@@ -93,8 +96,14 @@ func Start(
 		}
 		// Only a retired, pre-ready child is retried. Ready tunnel recovery
 		// remains cloudflared's job; all startup attempts share one deadline.
-		slog.Debug("public-tunnel", "event", "startup-retry", "attempt", attempt+1, "total", startupAttempts)
-		timer := time.NewTimer(startupRetryDelay)
+		delay := startupRetryDelay
+		rateLimited := errors.Is(err, failure.TunnelRateLimited)
+		if rateLimited {
+			backoff := allocationBackoff << (attempt - 1)
+			delay = backoff/2 + rand.N(backoff/2)
+		}
+		slog.Debug("public-tunnel", "event", "startup-retry", "attempt", attempt+1, "total", startupAttempts, "delay", delay)
+		timer := time.NewTimer(delay)
 		select {
 		case <-startup.Done():
 			timer.Stop()
@@ -102,7 +111,9 @@ func Start(
 		}
 		if startup.Err() != nil {
 			// No child is live during the retry pause; stopping here is clean.
-			err = startup.Err()
+			if !rateLimited || errors.Is(startup.Err(), context.Canceled) {
+				err = startup.Err()
+			}
 			break
 		}
 	}
@@ -110,7 +121,7 @@ func Start(
 		if err != startup.Err() {
 			err = errors.Join(startup.Err(), err)
 		}
-		if parent.Err() == nil {
+		if parent.Err() == nil && !errors.Is(err, failure.TunnelRateLimited) {
 			err = errors.Join(failure.TunnelTimeout, errors.New("public invitation service did not connect within 30 seconds; check your Internet connection and reopen Piik to try again"), err)
 		}
 	}
@@ -174,6 +185,7 @@ func startAttempt(parent context.Context, executable, localOrigin, temporaryDire
 	connected := make(chan struct{}, 1)
 	var discoverOnce sync.Once
 	var connectOnce sync.Once
+	var rateLimited atomic.Bool
 	var outputDone sync.WaitGroup
 	outputDone.Add(2)
 	recordDetail := func(text string) {
@@ -215,12 +227,19 @@ func startAttempt(parent context.Context, executable, localOrigin, temporaryDire
 			if json.Unmarshal([]byte(line), &entry) != nil {
 				// cloudflared's CLI also returns plain stderr errors, including
 				// Quick Tunnel allocation failures before a transport exists.
-				if stderr {
+				limited := allocationRateLimited(line)
+				if limited {
+					rateLimited.Store(true)
+				}
+				if stderr || limited {
 					recordDetail(line)
 				}
 				slog.Debug("public-tunnel", "event", "dependency-output", "message", diagnostics.SafeText(line))
 			} else if entry.Level == "error" || entry.Level == "warn" || entry.Level == "fatal" {
 				if entry.Level != "warn" {
+					if allocationRateLimited(entry.Message) || allocationRateLimited(entry.Error) {
+						rateLimited.Store(true)
+					}
 					recordDetail(strings.Join([]string{entry.Message, entry.Error}, "\n"))
 				}
 				slog.Debug("public-tunnel", "event", "dependency-output", "level", entry.Level,
@@ -258,6 +277,14 @@ func startAttempt(parent context.Context, executable, localOrigin, temporaryDire
 		close(process.done)
 	}()
 
+	startupExit := func() error {
+		cancel()
+		err := errors.Join(errStartupExited, process.Err())
+		if rateLimited.Load() {
+			err = errors.Join(failure.TunnelRateLimited, err)
+		}
+		return err
+	}
 	registered := false
 	for process.origin == "" || !registered {
 		select {
@@ -265,8 +292,7 @@ func startAttempt(parent context.Context, executable, localOrigin, temporaryDire
 		case <-connected:
 			registered = true
 		case <-process.done:
-			cancel()
-			return nil, errors.Join(errStartupExited, process.Err())
+			return nil, startupExit()
 		case <-parent.Done():
 			return nil, process.stopStartup(parent.Err())
 		}
@@ -275,11 +301,16 @@ func startAttempt(parent context.Context, executable, localOrigin, temporaryDire
 	case <-parent.Done():
 		return nil, process.stopStartup(parent.Err())
 	case <-process.done:
-		cancel()
-		return nil, errors.Join(errStartupExited, process.Err())
+		return nil, startupExit()
 	default:
 	}
 	return process, nil
+}
+
+func allocationRateLimited(line string) bool {
+	// cloudflared reports the HTTP status on the Quick Tunnel provisioning error.
+	rest, ok := strings.CutPrefix(strings.TrimSpace(line), "quick tunnel provisioning failed with status 429")
+	return ok && (rest == "" || strings.HasPrefix(rest, ":"))
 }
 
 func (process *Process) stopStartup(cause error) error {

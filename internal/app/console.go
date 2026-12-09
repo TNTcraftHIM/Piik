@@ -129,6 +129,8 @@ var consoleCopy = map[string][3]string{
 	"exporting":                  {"Saving diagnostics", "正在保存诊断", "ZIP ..."},
 	"exported":                   {"Saved", "已保存", "ZIP +"},
 	"exportFailed":               {"Could not save diagnostics", "无法保存诊断", "ZIP !"},
+
+	"failure.tunnel-rate-limited": {"Cloudflare is temporarily limiting new public invitations. Try again in a moment or use an existing Piik site.", "Cloudflare 暂时限制了公网邀请的创建。请稍后重试，或使用已有 Piik 站点。", "!"},
 }
 
 func newConsole(cancel context.CancelFunc, machine bool) *console {

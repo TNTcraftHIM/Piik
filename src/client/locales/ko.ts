@@ -271,6 +271,7 @@ export const ko: Partial<Record<CopyKey, string>> = {
   "client.launch.failure.tunnel-exited": "공개 초대 서비스에 연결하지 못했어요. 네트워크를 확인하거나 기존 Piik 사이트와 함께 App을 사용하세요.",
   "client.launch.failure.tunnel-timeout": "공개 초대 연결 시간이 초과됐어요. 네트워크를 확인하거나 기존 Piik 사이트와 함께 App을 사용하세요.",
   "client.launch.failure.tunnel-unavailable": "공개 초대 구성 요소를 사용할 수 없어요. Piik App이 완전히 설치됐는지 확인하세요.",
+  "client.launch.failure.tunnel-rate-limited": "Cloudflare가 새 공개 초대 만들기를 일시적으로 제한하고 있어요. 잠시 후 다시 시도하거나 기존 Piik 사이트에서 App을 사용하세요.",
   "client.launch.failure.tunnel-start": "공개 초대 구성 요소를 시작하지 못했어요. 기술 정보를 확인하세요.",
   "client.launch.failure.tunnel-stopped": "공개 초대 연결이 끊겼어요. 새 초대 링크를 만들어 보내세요.",
   "client.launch.failure.local-network": "로컬 네트워크 주소를 사용할 수 없어요. 네트워크를 확인하고 초대 주소를 다시 선택하세요.",
