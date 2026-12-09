@@ -387,6 +387,19 @@ within its ten-second observation window.
 
 ### Field Survey And Search Order
 
+Three beta.120 reports also establish results for actual remote pairs:
+
+| IPv4 mapping observations | Selected path | Delivery evidence |
+| --- | --- | --- |
+| Native publisher irregular, Native viewer stable | Enhanced preparation completed; the prepared IPv4 UDP path was selected | H264 and Opus sent on that pair with receiver feedback across two exports about seven minutes apart; viewer presentation was not exported |
+| Unknown at both endpoints | Ordinary IPv6 UDP to a remote Firefox viewer | The selected screen flow presented 9,229 frames |
+| One Native survey socket received different mapped IPv4 addresses; remote observation unknown | Enhanced preparation stopped; ordinary ICE never nominated a path in either attempt | No media on the failed pair |
+
+These reports distinguish the remote media pair from same-device preview and
+unused sibling connections. Access-network types and filtering were not
+independently measured. They do not establish two-sided symmetric-mapping
+success, a population success rate, or a matched comparison with beta.110.
+
 A one-sided survey covered 13 home, campus and mobile access networks in
 35 runs. The survey included STUN observers on different IPs and, in later
 runs, sixteen ports on one observer IP. [Observer runbook](../operations/website.md#nat-survey-observer)

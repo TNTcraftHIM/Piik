@@ -702,8 +702,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         textTooltip pressed={!conversationHidden} controls="c3-chat" onClick={() => toggleCompanion("chat")} />;
   const connections = can(room, "read") && <ChannelConnections key={`connections:${roomId}`} channel={channel} roomId={roomId} />;
   const standingTools = <div className="c3-standing-room-tools">
-    {/* A phone's header keeps the room's name, so the room's window opens from beside the couch it lifts out. */}
-    {connections}{can(room, "read") && !phone && <div ref={setToolTriggerHome} />}
+    {!phone && <>{connections}{can(room, "read") && <div ref={setToolTriggerHome} />}</>}
   </div>;
   const listUnread = !roomListExpanded && rooms.some(value => value.id !== roomId && roomHasUnread(value, channel.readByRoom[value.id]));
   const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"} hint="hint-room-list"
@@ -955,11 +954,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         {room && !room.available && pending.has(`reopen:${room.id}`) ? <Notice bar tone="busy" icon="loader">
           <span className="lr-notice-message">{t("room.entry.opening")}</span></Notice>
           : room && !room.available && roomOpenFailure ? <Notice bar tone="bad" icon="alert">
-          <span className="lr-notice-message">{joinCompleteSentences(lang, [t(roomOpenFailure.message), roomOpenFailure.next && t(roomOpenFailure.next),
-            can(room, "read") && t(roomHostingNoteKey(channel, room))])}</span><ChannelDiagnosisHelp diagnosis={roomOpenFailure} /></Notice>
+          <span className="lr-notice-message">{joinCompleteSentences(lang, [t(roomOpenFailure.message), roomOpenFailure.next && t(roomOpenFailure.next)])}</span><ChannelDiagnosisHelp diagnosis={roomOpenFailure} /></Notice>
           : room && can(room, "read") && !room.available && <Notice bar tone="off" icon="couch">
-          <span className="lr-notice-message">{joinCompleteSentences(lang, [t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty"),
-            t(roomHostingNoteKey(channel, room))])}</span></Notice>}
+          <span className="lr-notice-message">{t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")}</span></Notice>}
         {(otherScreens.length > 0 || retainedShares.length > 0) && <div className="c3-other-activities" aria-label={t("channel.previewPage.ongoingScreens")}>
           {retainedShares.map(share => <div key={share.id} className="c3-other-activity">
             <Glyph name="cast" size={17} />
@@ -1106,6 +1103,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       <ChannelPeople channel={channel} roomId={roomId} active={companionVisible && companionPane === "people"} onBack={() => toggleCompanion("people")}
         inert={roomListCoversRoom} notice={peopleCoverRoom ? connectionNotice : undefined} />
       <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={roomListCoversRoom || peopleCoverRoom || undefined}>
+        {phone && <div className="c3-presence-tools" data-tooltip-controls>{connections}<div ref={setToolTriggerHome} /></div>}
         <ChannelRoomTool key={JSON.stringify([state?.channel.id, self?.id])} sessionId={sessionId} title={room?.name ?? t("channel.previewPage.room")} voiceRoomName={voiceRoomName}
           returnHome={returnHome} triggerHome={toolTriggerHome} surface={toolSurface} onSurfaceChange={setToolSurface}
           caption={room ? t("channel.previewPage.roomFriends", { name: room.name }) : t("channel.previewPage.friendsInThisRoom")}
