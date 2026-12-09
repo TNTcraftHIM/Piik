@@ -549,7 +549,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   [Playback and authority boundaries](./research/channel-network-design.md#synchronized-video-sources) ·
   [Website evidence](./verification-status.md#current-evidence)
 - [ ] **3.0 Native platform acceptance.** Verify physical Android capture and
-  media-path recovery,
+  media-path recovery, and the system-WebView invitation, permissions and
+  diagnostic saving on the reporting handsets,
   live codec controls on Android and the other desktop capture paths,
   and the Windows WebView entry with physical microphones
   and cameras. Check owner entry through the matching App's launcher, terminal

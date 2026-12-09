@@ -1,0 +1,3 @@
+<resources>
+    <string name="webview_download_failed">无法开始下载。</string>
+</resources>

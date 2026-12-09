@@ -1,6 +1,6 @@
 # Android App runtime
 
-On the isolated 3.0 branch, this directory contains the Java system-browser
+On the isolated 3.0 branch, this directory contains the Java system-WebView
 shell for the shared Rust App. It targets Android 10 (API 29) or later on
 ARM64 and x64; API 29 provides the [DNS API the tunnel helper uses](./cloudflared/README.md).
 Its isolated application ID `tv.piik.android.channel3` keeps it from replacing
@@ -8,8 +8,12 @@ the published 2.x package or its data.
 
 `AppRuntimeService` owns one runtime. Its serial worker starts Rust, receives
 the final entry URL, and cancels and joins the runtime when the Service stops.
-`MainActivity` retains notification permission and opens the existing launcher
-in the system browser. The JNI entry in
+`WebViewActivity` presents the shared launcher and channel interface using
+[Android's system WebView](https://developer.android.com/develop/ui/views/layout/webapps/webview),
+without bundling a browser engine. Back navigates the current page or closes
+its child window; returning to the App keeps the existing page. `MainActivity`
+handles the existing wake and capture-consent intents without owning the UI.
+The JNI entry in
 [`crates/android`](../crates/android/) only supplies
 Application Context and data/cache/frontend/helper paths; the shared
 [App runtime](../crates/server/README.md#local-app-link) owns sites, room
@@ -21,16 +25,25 @@ and Android's certificate trust. Gradle reads the paired Android artifact
 version from the JNI crate's Cargo lock. No Go business core or gomobile AAR is
 used by this shell. The independent cloudflared helper remains Go-built.
 
-After room admission, the Android App registers the screen request and the
-selecting page shows **Confirm in App**. Tapping it opens Android's system picker
-for that capture ID. Cancelled selections cannot claim a later request.
+The WebView uses the existing HTTP(S) App authorization protocol. Microphone
+and camera requests retain their requesting page and Android permission;
+file selection and saving use Android's system dialogs. The App's network
+configuration permits its loopback HTTP service and user-entered HTTP
+channels while retaining Android's default TLS trust. External browsers can
+still use the same App service with their own page storage and permissions.
+
+After room admission, the Android App registers the screen request. Its WebView
+opens Android's system picker for that pending capture ID; an external browser
+shows **Confirm in App** to return for consent. Cancelled selections cannot
+claim a later request.
 One MediaProjection owns the
 image source and optional playback sound; Rust encodings use the shared Native
 producer and source clock. Permission and first-frame waits belong to the
 selecting page and use the same stop operation as active capture. The
 [network design](../docs/research/channel-network-design.md#implementation-boundary)
 owns that boundary. Android does not expose a controlled keyboard/mouse endpoint;
-Browser camera and room voice keep their Browser permissions.
+Camera and room voice keep their webpage permissions, handled by the WebView
+shell or the external browser in use.
 
 ## Development build
 

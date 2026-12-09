@@ -67,7 +67,7 @@ public final class AppRuntimeService extends Service {
         PendingIntent.getActivity(
             this,
             20,
-            new Intent(this, MainActivity.class),
+            new Intent(this, WebViewActivity.class),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     PendingIntent stop =
         PendingIntent.getService(
@@ -142,6 +142,8 @@ public final class AppRuntimeService extends Service {
   void notifyActivity() {
     MainActivity activity = MainActivity.current;
     if (activity != null && activity.visible) activity.runtimeAvailable(this);
+    WebViewActivity window = WebViewActivity.current;
+    if (window != null) window.runtimeAvailable(this);
   }
 
   @Override

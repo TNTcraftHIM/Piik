@@ -212,7 +212,8 @@ is a public example of inline notes and explicit restart.
 
 ## Android Capture Bridge Assessment
 
-The Android App presents the shared Web UI in the system browser; the
+The Android App presents the shared Web UI in the system WebView, with an
+external browser as another entry; the
 [Android runtime reference](../../mobile/README.md) owns its structure. These
 platform facts bound it:
 
@@ -224,11 +225,11 @@ platform facts bound it:
   and the source application's capture policy.
 - Android's [audio-input sharing policy](https://developer.android.com/media/platform/sharing-audio-input)
   limits concurrent microphone input across separate apps. System echo
-  processing does not make the App's microphone and the browser's room voice
-  share one capture or remove that limit.
+  processing does not make the App's microphone and an external browser's room
+  voice share one capture or remove that limit.
 - [Background activity restrictions](https://developer.android.com/guide/components/activities/secure-bal)
-  prevent opening the consent UI behind the browser, so each new recording
-  uses a user-visible return to the App. Android can suspend or kill
+  prevent opening the consent UI behind an external browser, so each new
+  recording uses an explicit consent action in the App. Android can suspend or kill
   [cached processes](https://developer.android.com/guide/components/activities/process-lifecycle),
   so a foreground service, not a background Activity, keeps local rooms alive.
 - [Chrome Intents](https://developer.chrome.com/docs/android/intents) let an

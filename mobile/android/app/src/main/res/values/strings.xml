@@ -10,4 +10,11 @@
  <string name="no_browser">Install or enable a browser to open Piik.</string>
  <string name="preparing">Preparing Piik…</string>
  <string name="restart_piik">Restart Piik</string>
+ <string name="webview_unavailable">Piik could not open Android System WebView.</string>
+ <string name="webview_certificate_error">Android WebView could not verify this channel’s certificate. You can open the channel in your browser.</string>
+ <string name="webview_open_browser">Open in browser</string>
+ <string name="webview_media_permission">Allow %1$s to use your microphone and camera?</string>
+ <string name="webview_microphone_permission">Allow %1$s to use your microphone?</string>
+ <string name="webview_camera_permission">Allow %1$s to use your camera?</string>
+ <string name="webview_allow">Allow</string>
 </resources>

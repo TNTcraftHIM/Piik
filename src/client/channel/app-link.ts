@@ -15,7 +15,7 @@ import { discoverLocalApp, type AppCompatibilityIssue, type AppDiscovery, type A
 import { nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSchema, remoteStopShortcutSchema, type NativeCaptureTarget, type EncodingExecution } from "../native/wire";
 import { remoteShortcutKeySchema, type RemoteControlMode } from "../remote-control/protocol";
 import type { QualityProfile } from "../media/quality";
-import { activateNativePicker, androidAppIntent } from "../native/activation";
+import { activateNativePicker, androidAppIntent, hasAndroidPickerHandoff } from "../native/activation";
 import { NativeRoomHosting } from "./hosting-api";
 import type { CaptureDevice } from "../media/capture-devices";
 import { BETTER_VIDEO_CODECS, type BetterVideoCodec, type BrowserVideoCodecMode } from "../webrtc/video-codec";
@@ -570,7 +570,7 @@ export class ChannelApp {
             if (intent?.startsWith("intent://media#Intent")) {
               request.pickerURL = intent.replace("media#Intent", `media/${captureId}#Intent`);
               this.handlers.onCaptureControlsChanged?.(publication);
-              if (microphone) activateNativePicker(request.pickerURL);
+              if (microphone || hasAndroidPickerHandoff()) activateNativePicker(request.pickerURL);
             }
           }
           return;

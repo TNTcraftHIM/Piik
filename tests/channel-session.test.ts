@@ -5,6 +5,7 @@ import { stubTransferStorage } from "./fixtures/transfer-storage";
 import { act, createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { observeChannelInputFrame } from "../src/client/channel/components/ChannelMedia";
+import { roomHostingNoteKey } from "../src/client/channel/components/ChannelRoomControls";
 import { mountReactDOM } from "./fixtures/react-dom";
 import { useWatchSourceDialog } from "../src/client/channel/components/ChannelShareControl";
 import { ChannelVoiceDock } from "../src/client/channel/components/ChannelVoiceDock";
@@ -7375,7 +7376,41 @@ test.each(["policy", "open"])("Browser room creation cancels its reservation aft
   } finally { session.close(); }
 });
 
-test("an App failure during creation does not turn that request into a Browser room", async () => {
+test("room creation uses the declared Browser writer while App control awaits Native admission", async () => {
+  const { session, socket, nextHost } = await setupRoomBackup();
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const runtime = await hosting.loadRoomHosting();
+  vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ ...runtime, createRoomPolicy: async input => JSON.stringify(input) });
+  const app = await startFixtureApp(session);
+  const roomId = "domain-created-room", nativeId = crypto.randomUUID();
+  nextHost.roomId = roomId;
+  nextHost.summary = () => ({ ...roomDefaults, id: roomId, name: "Browser room", icon: "couch", creatorId: "self", access: "public", hidden: false, hasPassword: false });
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: nativeId } });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    app.receive({ type: "native_endpoint", sessionId: null });
+    expect(session.getSnapshot()).toMatchObject({ appConnected: false, appControlConnected: true });
+    expect(roomHostingNoteKey(session.getSnapshot() as ChannelController)).toBe("room.create.browserHostedNote");
+
+    const creating = session.createRoom({ name: "Browser room", icon: "couch", access: "public", hidden: false }).catch(error => error);
+    app.receive({ type: "native_endpoint", sessionId: nativeId });
+    expect(session.getSnapshot().appConnected).toBe(true);
+    const registration = () => socket.sent.findLast(command => command.type === "host_register" && (command.room as { id: string }).id === roomId);
+    const browse = () => socket.sent.findLast(command => command.type === "browse" && command.roomId === roomId);
+    await vi.waitFor(() => expect(registration()).toBeDefined());
+    socket.receive({ type: "host_bound", roomId, bindingId: "browser-binding" });
+    socket.receive({ type: "reply", requestId: registration()!.requestId, result: { type: "done" } });
+    await vi.waitFor(() => expect(browse()).toBeDefined());
+    socket.receive({ type: "reply", requestId: browse()!.requestId, result: { type: "done" } });
+
+    expect(await creating).toBe(roomId);
+    expect(nextHost.bind).toHaveBeenCalledWith("browser-binding");
+    expect(app.sent.some(command => command.type === "open")).toBe(false);
+  } finally { session.close(); }
+});
+
+test.each(["control", "Native admission"])("App room creation fails if %s is lost before dispatch", async loss => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const browserOpen = vi.fn();
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
@@ -7389,12 +7424,14 @@ test("an App failure during creation does not turn that request into a Browser r
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     const creating = session.createRoom({ name: "App room", icon: "couch", access: "public", hidden: false });
     const failed = expect(creating).rejects.toThrow("app_disconnected");
-    app.close();
+    if (loss === "control") app.close();
+    else app.receive({ type: "native_endpoint", sessionId: null });
     acceptCreatedRoom(socket);
     await failed;
     expect(browserOpen).not.toHaveBeenCalled();
-    expect(socket.sent.some(command => command.type === "host_register")).toBe(false);
-    expect(session.getSnapshot().appConnected).toBe(false);
+    expect(app.sent.some(command => command.type === "open")).toBe(false);
+    expect(socket.sent).toContainEqual({ type: "cancel_room_creation", roomId: "domain-created-room" });
+    expect(session.getSnapshot()).toMatchObject({ appConnected: false, appControlConnected: loss !== "control" });
   } finally { session.close(); }
 });
 
@@ -14121,19 +14158,25 @@ test("room restore releases staging when its session reconnects during append", 
   } finally { await page.close(); }
 });
 
-test.each(["success", "create-failed", "registration-failed", "reconnect-during-cache", "duplicate", "native-success", "native-unconfirmed", "native-rejected"] as const)("guest room copy under the channel-assigned ID: %s", async outcome => {
+test.each(["success", "app-awaiting-admission", "create-failed", "registration-failed", "reconnect-during-cache", "duplicate", "native-success", "native-unconfirmed", "native-rejected"] as const)("guest room copy under the channel-assigned ID: %s", async outcome => {
   const { session, socket, state, read, stage, metadata, row, nextHost } = await setupRoomBackup();
   state.channel.ownerId = "another-owner";
   socket.receive({ type: "state", state });
   const id = "domain-created-room";
   const native = outcome.startsWith("native-");
   const encoded = new Blob(["encoded"]);
-  if (native) {
+  let admitApp: (() => void) | undefined;
+  if (native || outcome === "app-awaiting-admission") {
     vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     const app = await startFixtureApp(session);
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    if (!native) {
+      app.receive({ type: "native_endpoint", sessionId: null });
+      expect(roomHostingNoteKey(session.getSnapshot() as ChannelController)).toBe("room.create.browserHostedNote");
+      admitApp = () => app.receive({ type: "native_endpoint", sessionId: crypto.randomUUID() });
+    }
     vi.spyOn(appLink.ChannelApp.prototype, "restoreRoom").mockImplementationOnce(async archive => {
       expect(archive).toBe(encoded);
       if (outcome === "native-unconfirmed") throw new Error("room_restore_unconfirmed");
@@ -14151,6 +14194,7 @@ test.each(["success", "create-failed", "registration-failed", "reconnect-during-
   const file = new File(["abc"], attachment.name);
   const copy = { kind: "room_copy" as const, version: 2 as const, authors: {}, retainedFiles: [{ messageSeq: row.seq, attachment }] };
   read.mockImplementationOnce(async (_blob, visitor) => {
+    admitApp?.();
     await visitor!.metadata(copy); await visitor!.row(row); await visitor!.content(attachment.sha256, file); return copy;
   });
   const write = vi.spyOn(backupArchive, "writeBackup").mockImplementationOnce(async converted => {
@@ -14190,7 +14234,7 @@ test.each(["success", "create-failed", "registration-failed", "reconnect-during-
   };
   try {
     const importing = session.importRoomCopy(new Blob(), metadata.policy);
-    if (outcome === "success" || outcome === "native-success") {
+    if (outcome === "success" || outcome === "app-awaiting-admission" || outcome === "native-success") {
       await expect(importing).resolves.toEqual({ roomId: id, cached: true });
       expect(socket.sent).toContainEqual(expect.objectContaining({ type: "browse", roomId: id }));
     } else {
@@ -14203,6 +14247,7 @@ test.each(["success", "create-failed", "registration-failed", "reconnect-during-
     expect(stage.replace).not.toHaveBeenCalled();
     expect(write).toHaveBeenCalledTimes(native ? 1 : 0);
     expect(stage.createRoom).toHaveBeenCalledTimes(native ? 0 : 1);
+    if (admitApp) expect(session.getSnapshot().appConnected).toBe(true);
     if (!native) {
       expect(JSON.parse(stage.createRoom.mock.calls[0][0])).toMatchObject({ id, creatorId: "self" });
       expect(stage.createRoom.mock.calls[0][1]).toBeInstanceOf(AbortSignal);

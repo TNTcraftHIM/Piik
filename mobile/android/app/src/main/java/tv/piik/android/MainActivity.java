@@ -19,8 +19,7 @@ interface CaptureRequest extends AutoCloseable {
 
 public final class MainActivity extends Activity {
   static MainActivity current;
-  boolean visible, notificationRequest;
-  static final int NOTIFICATIONS = 13;
+  boolean visible;
   static final int PROJECTION = 14, SOURCE_AUDIO = 15;
   private static final class PendingCapture {
     final AppRuntimeService service = AppRuntimeService.instance;
@@ -40,12 +39,7 @@ public final class MainActivity extends Activity {
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
-    current = this;
-    if (state != null) {
-      notificationRequest = state.getBoolean("notificationRequest");
-    }
-    Uri requested = getIntent().getData();
-    if (requested != null && !wakeEntry() && !mediaEntry()) {
+    if (!wakeEntry() && !mediaEntry()) {
       finish();
       return;
     }
@@ -65,21 +59,6 @@ public final class MainActivity extends Activity {
     waiting.setPadding(24, 48, 24, 24);
     waiting.setText(R.string.preparing);
     setContentView(WindowContent.wrap(waiting));
-    if (Build.VERSION.SDK_INT >= 33
-        && state == null
-        && requested == null
-        && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-      notificationRequest = true;
-      requestPermissions(
-          new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS);
-    }
-  }
-
-  @Override
-  protected void onSaveInstanceState(Bundle state) {
-    state.putBoolean("notificationRequest", notificationRequest);
-    super.onSaveInstanceState(state);
   }
 
   @Override
@@ -92,6 +71,7 @@ public final class MainActivity extends Activity {
   @Override
   protected void onStart() {
     super.onStart();
+    if (isFinishing()) return;
     current = this;
     visible = true;
     // Both media pickers belong to the Service that received the Browser request.
@@ -99,7 +79,7 @@ public final class MainActivity extends Activity {
       captureAvailable();
       return;
     }
-    // Service foreground readiness precedes reopening even an existing runtime.
+    // Only the wake entry may start the service.
     startForegroundService(new Intent(this, AppRuntimeService.class));
   }
 
@@ -110,38 +90,21 @@ public final class MainActivity extends Activity {
   }
 
   void runtimeAvailable(AppRuntimeService service) {
-    if (current != this || !visible || isFinishing() || notificationRequest) return;
+    if (current != this || !visible || isFinishing()) return;
     if (mediaEntry() && (pending == null || pending.service != service)) { finish(); return; }
     if (service.failure != null) {
       showRuntimeFailure(service);
       return;
     }
-    var owner = service.runtime;
-    if (owner == null) return;
+    if (service.runtime == null) return;
     if (mediaEntry()) { captureAvailable(); return; }
-    if (getIntent().getData() == null) {
-      try {
-        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(owner.entryURL())));
-      } catch (ActivityNotFoundException error) {
-        new AlertDialog.Builder(this)
-            .setMessage(R.string.no_browser)
-            .setPositiveButton(android.R.string.ok, (dialog, which) -> finish())
-            .show();
-        return;
-      }
-    }
-    // App wake returns to its caller. Only the launcher entry opens a URL.
-    owner.startupHandled();
+    // The wake helper returns to its caller once the existing runtime is ready.
     finish();
   }
 
   @Override
   public void onRequestPermissionsResult(int request, String[] names, int[] results) {
     super.onRequestPermissionsResult(request, names, results);
-    if (request == NOTIFICATIONS) {
-      notificationRequest = false;
-      startForegroundService(new Intent(this, AppRuntimeService.class));
-    }
     if (request == SOURCE_AUDIO && pending != null && pending.audioRequest) {
       pending.audioRequest = false;
       if (pending.capture != null) {
@@ -225,7 +188,7 @@ public final class MainActivity extends Activity {
         ignored -> {
           if (AppRuntimeService.instance == service) service.stopSelf();
           finish();
-          startActivity(new Intent(this, MainActivity.class));
+          startActivity(new Intent(this, WebViewActivity.class));
         });
     failure.addView(restart);
     setContentView(WindowContent.wrap(failure));

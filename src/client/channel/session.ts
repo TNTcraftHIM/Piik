@@ -78,7 +78,7 @@ interface RoomReading {
 
 type RoomBackupMetadata = Extract<BackupMetadata, { kind: "room" }>;
 type RoomHistorySource =
-  | { kind: "copy"; stage: BrowserRoomStage }
+  | { kind: "copy"; stage: BrowserRoomStage; app: ChannelApp | undefined }
   | { kind: "restore"; archive: Blob; stage?: BrowserRoomStage; owner?: {
       current(): void; native?: Pick<NativeRoomHosting, "restore">;
     } };
@@ -1995,7 +1995,7 @@ export class ChannelSession {
     } };
   }
   createRoom = (settings: RoomSettings): Promise<string> => this.action("create-room", async () => {
-    const app = this.app?.connected ? this.app : undefined;
+    const app = this.app?.admittedEndpoint ? this.app : undefined;
     const current = this.sessionContext(), state = this.view.state!, self = this.view.self!;
     const { room, cancel } = await this.allocateRoom(settings);
     if (state.channel.hostingMode === "hosted") {
@@ -2007,7 +2007,7 @@ export class ChannelSession {
     try {
       current();
       if (app) {
-        if (this.app !== app || !app.connected) throw new Error("app_disconnected");
+        if (this.app !== app || !app.admittedEndpoint) throw new Error("app_disconnected");
         creation = "dispatched";
         const opened = await app.open({ ...settings, id: room.id });
         creation = "committed";
@@ -2401,6 +2401,7 @@ export class ChannelSession {
   importRoomCopy = (archive: Blob, settings: RoomSettings): Promise<{ roomId: string; cached: boolean }> => this.roomArchiveAction(undefined, async () => {
     const current = this.sessionContext(), state = this.view.state!, self = this.view.self!;
     if (state.channel.hostingMode === "hosted") return this.importHostedRoomCopy(archive, settings, current);
+    const app = this.app?.admittedEndpoint ? this.app : undefined;
     const runtime = await loadRoomHosting();
     const policy = await runtime.createRoomPolicy({ ...settings, id: crypto.randomUUID(), creatorId: self.id });
     current();
@@ -2424,7 +2425,7 @@ export class ChannelSession {
       cancelReservation = cancel;
       current();
       return await this.installRoomHistory({ kind: "room", version: 4, domainId: state.channel.id,
-        policy: { ...JSON.parse(policy), id: room.id }, retainedFiles: metadata.retainedFiles }, contents, { kind: "copy", stage });
+        policy: { ...JSON.parse(policy), id: room.id }, retainedFiles: metadata.retainedFiles }, contents, { kind: "copy", stage, app });
     } catch (error) {
       if (!roomRestoreRecovery(error)) cancelReservation?.();
       throw error;
@@ -2508,7 +2509,7 @@ export class ChannelSession {
     let committed: "local" | "accepted" | undefined;
     try {
       const check = this.sessionContext();
-      const app = this.app?.connected ? this.app : undefined;
+      const app = source.kind === "copy" ? source.app : this.app?.connected ? this.app : undefined;
       const native = owner?.native ?? (!owner && app ? { restore: (blob: Blob) => app.restoreRoom(blob) } : undefined);
       const previous = this.view.state?.channel.rooms.find(room => room.id === target);
       const oldBinding = previous?.delivery?.bindingId;
@@ -2520,7 +2521,9 @@ export class ChannelSession {
         const archive = source.kind === "restore" && (!source.stage || !metadata.retainedFiles.length)
           ? source.archive : await writeBackup({ ...metadata, retainedFiles: [] }, source.stage!.rows);
         check(); owner?.current();
-        if (!owner && (this.app !== app || !app?.connected)) throw new Error("app_disconnected");
+        if (!owner && (this.app !== app || !(source.kind === "copy" ? app?.admittedEndpoint : app?.connected))) {
+          throw new Error("app_disconnected");
+        }
         const restored = await native.restore(archive);
         committed = "accepted"; retainCreator?.();
         check();
