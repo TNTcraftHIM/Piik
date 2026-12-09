@@ -116,13 +116,17 @@ Real Chrome testing also found manual invitation Cancel could resubmit the
 form: React reused its button as the submit button before the click's native
 default action. Cancel now prevents that default before clearing navigation.
 Two deliberate Open/Cancel cycles each emitted only their intended request,
-and application type checking passed. This correction and the Android
-scheduling handoff are newer than the unchanged beta.126 package.
+and application type checking passed.
 
-The local beta.126 candidate is now packaged at `62de6ebd4`: Windows x64 App,
-Linux x64 Server and universal Android use the same Web build. Windows and Linux
-package startup/shutdown passed. Android API 35 x86_64 passed update from 125,
-generated-data retention, local room/App linkage, actual full diagnostic ZIP
-download and notification stop; ARM64 has package verification only. It includes
-the carrier work above, Open cancellation and launcher diagnostics. The phone
-stall remains open, and no TLS policy or runtime scheduling change is in this package.
+The local beta.127 candidate is packaged at `f486e5695`: Windows x64 App,
+Linux x64 Server and universal Android use the same Web build. It includes the
+carrier work above, the corrected Open cancellation and the Android scheduling
+handoff. The extracted Windows App passed actual launcher Cancel and deliberate
+retry. Linux package startup, assets and shutdown passed. Android API 35 x86_64
+passed installation, startup and actual full diagnostic ZIP delivery; ARM64 has
+package verification only. The unchanged beta.126 artifacts remain available.
+The affected phone's stall remains open. A separate f486 Android runtime control
+passed ordinary public HTTPS and explicit self-signed confirmation; while a
+fixture held the connection before TLS, bookmarks and full ZIP export worked.
+That control does not reproduce a blocked certificate-verification callback.
+The new multi-address Pool/Search candidate is not included in this package.

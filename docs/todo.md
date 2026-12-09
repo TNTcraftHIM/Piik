@@ -35,12 +35,14 @@ features and reports awaiting field reproduction remain in Now or Next.
   invitation, actual picture and voice, continued use and attachment access.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
-- [ ] **3.0 playable-route improvement.** Complete the accepted first-release
-  behavior beyond the implemented nearer-parent and sustained-limitation
-  comparisons. Use the worker-owned limitation evidence from the automatic
-  encoding work below, including its remaining platform acceptance. Define the
-  sustained opportunity and proof of benefit, accounting for receiver-side
-  limits and delayed natural recovery.
+- [ ] **3.0 playable-route improvement acceptance.** Complete the first-release
+  proof of benefit for quality-driven moves. In the existing matched two-viewer
+  comparison, release the incumbent's restriction after the candidate starts
+  presenting but before its comparison completes. Correlate both viewers'
+  picture, freezes and recovery with sender clearance and route selection or
+  withdrawal. Establish whether delayed natural recovery can cause an equal-only
+  or harmful move before changing the policy. Nearer-parent comparison has its
+  own structural reason; platform encoder acceptance stays with the task below.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. Evaluate output-specific CPU return
