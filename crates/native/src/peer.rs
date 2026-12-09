@@ -1917,10 +1917,37 @@ impl Driver {
     }
 
     async fn local_diagnostics(&self) -> Result<serde_json::Value> {
-        let requested = self.pairs.iter().map(|(id, pair)| (*id, pair.pc.instance)).collect();
+        #[cfg(feature = "capture")]
+        let external: HashMap<_, _> = self.local_producers.values().filter_map(|prepared| {
+            let LocalProducer::External(producer) = &prepared.producer else { return None };
+            if producer.is_stopped() { return None; }
+            let (pair, instance) = producer.diagnostic_transport?;
+            Some((pair, (instance, prepared.scope.publication_id, producer)))
+        }).collect();
+        let requested = self.pairs.iter().map(|(id, pair)| (*id, pair.pc.instance));
+        #[cfg(feature = "capture")]
+        let requested = requested.chain(external.iter().map(|(id, (instance, _, _))| (*id, *instance)));
         let mut connections = Vec::new();
-        for (id, measured, path) in self.transport.diagnostic_metrics(requested).await? {
-            let pair = &self.pairs[&id];
+        #[cfg(feature = "capture")]
+        let mut external_inputs = Vec::new();
+        #[cfg(not(feature = "capture"))]
+        let external_inputs = Vec::<serde_json::Value>::new();
+        for (id, measured, path) in self.transport.diagnostic_metrics(requested.collect()).await? {
+            let Some(pair) = self.pairs.get(&id) else {
+                #[cfg(feature = "capture")]
+                if let Some((_, publication, producer)) = external.get(&id) {
+                    for stream in measured.streams.into_iter().filter(|stream| !stream.outgoing) {
+                        let Some(source) = producer.source_id(stream.media) else { continue };
+                        let mut row = serde_json::to_value(stream.counters)?;
+                        row["connectionId"] = serde_json::to_value(measured.connection_id)?;
+                        row["publicationId"] = serde_json::to_value(publication)?;
+                        row["sourceId"] = serde_json::to_value(source)?;
+                        row["media"] = if stream.media == MediaKind::Video { "video" } else { "audio" }.into();
+                        external_inputs.push(row);
+                    }
+                }
+                continue;
+            };
             let mut connection = serde_json::to_value(pair.project_metrics(measured, |id| self.publications.contains_key(&id)))?;
             connection["preparation"] = serde_json::to_value(self.preparation_state(pair))?;
             connection["selectedPath"] = match path {
@@ -1969,8 +1996,9 @@ impl Driver {
                     row
                 })
         }).collect();
-        Ok(serde_json::json!({"connections": connections, "publications": publications,
-            "sources": sources, "outputs": outputs, "pictureEligibility": picture_eligibility}))
+        Ok(serde_json::json!({"connections": connections, "externalInputs": external_inputs,
+            "publications": publications, "sources": sources, "outputs": outputs,
+            "pictureEligibility": picture_eligibility}))
     }
 
     async fn collect_connection_metrics(

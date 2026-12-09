@@ -36,8 +36,9 @@ payload-type collision in our SDK patch; the new pin preserves each variant
 and its RTX partner through later offers. The SDK and Native regressions pass,
 including the existing high-envelope path. Android software AV1 now also
 decodes and presents in independent Chrome 124 under the existing Auto policy.
-The sustained-load run did not return to H264; we are tracing the actual
-encoder's limitation record through resizing before changing that policy.
+The sustained-load run did not return to H264. The next matched-package run
+remained bandwidth-limited on H264, with no AV1 trial allocation and no CPU
+restriction recorded. CPU-return acceptance is still open; no policy changed.
 [Dependency provenance](../../crates/native/README.md#rtc-dependency)
 
 `88e553f04` adds the existing active encoder's limitation readings to its
@@ -49,11 +50,13 @@ own randomized creation-retry windows in the existing Link owner. Other
 failures retain ordinary backoff; retries continue until success or cancellation.
 The existing countdown reports the actual chosen wait. The helper still does
 not expose `Retry-After`, and field rate-limit recovery remains open in TODO.
-WHIP now records complete input AUs at the first frame, actual sender reports
-and track retirement through the existing diagnostic recorder. The real WHIP
-fixture verifies the exported live sample while the sender stops offering
-frames. This follow-up is separate from beta.133; the OBS field stall remains
-unresolved until the input and output observations can be correlated there.
+WHIP records complete input AUs admitted after codec recovery filtering at the
+first frame, actual sender reports and retirement. Diagnostics now also export
+the same input transport's SDK audio/video ingress measurements keyed by source
+ID, through the existing metrics query. The real WHIP fixture verifies these
+rows and their retirement. A flat admitted-frame count can mean recovery is
+waiting for a valid independent frame; it does not by itself prove an OBS stall.
+This follow-up is separate from beta.133; the field stall remains unresolved.
 
 The [verification record](../../docs/verification-status.md) holds evidence
 limits, and [TODO](../../docs/todo.md) holds outstanding platform and field work.

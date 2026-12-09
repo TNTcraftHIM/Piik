@@ -5,6 +5,7 @@ use futures_util::{future::BoxFuture, stream::FuturesUnordered, FutureExt};
 
 pub(super) struct Producer {
     pub control: ExternalControl,
+    pub(super) diagnostic_transport: Option<(Uuid, Uuid)>,
     video: Uuid,
     audio: Option<Uuid>,
     task: Option<JoinHandle<Option<String>>>,
@@ -15,6 +16,7 @@ impl Producer {
     pub(super) fn fixture(video: Uuid) -> Self {
         Self {
             control: ExternalControl(watch::channel(None).0, Default::default()),
+            diagnostic_transport: None,
             video,
             audio: None,
             task: None,
@@ -22,9 +24,12 @@ impl Producer {
         }
     }
     pub fn owns(&self, id: Uuid, kind: MediaKind) -> bool {
+        self.source_id(kind) == Some(id)
+    }
+    pub(super) fn source_id(&self, kind: MediaKind) -> Option<Uuid> {
         match kind {
-            MediaKind::Video => self.video == id,
-            MediaKind::Audio => self.audio == Some(id),
+            MediaKind::Video => Some(self.video),
+            MediaKind::Audio => self.audio,
         }
     }
     pub(super) fn retire_audio(&mut self, id: Uuid) {
@@ -66,6 +71,7 @@ impl Driver {
         self.cancelled_audio().await;
         self.check_local_preparation(&scope, replaces)?;
         let accepted = self.transport.accept_local_input(&offer).await?;
+        let diagnostic_transport = Some((accepted.transport.pair, accepted.transport.instance));
         let answer = accepted.answer.clone();
         let video = Uuid::new_v4();
         let audio = Uuid::new_v4();
@@ -95,6 +101,7 @@ impl Driver {
                 ended,
                 producer: LocalProducer::External(Producer {
                     control: control.clone(),
+                    diagnostic_transport,
                     video,
                     audio: Some(audio),
                     task: Some(task),
@@ -543,6 +550,7 @@ mod tests {
                 ended,
                 producer: LocalProducer::External(Producer {
                     control: control.clone(),
+                    diagnostic_transport: None,
                     video: video_id,
                     audio: Some(audio_id),
                     task: Some(tokio::spawn(async move {
@@ -632,6 +640,7 @@ mod tests {
         let (joining, joined) = oneshot::channel();
         let mut producer = Producer {
             control: ExternalControl(watch::channel(None).0, Default::default()),
+            diagnostic_transport: None,
             video: Uuid::new_v4(),
             audio: Some(Uuid::new_v4()),
             joining: Some(joining),
@@ -977,6 +986,23 @@ mod tests {
                 tick.reset_after(Duration::from_millis(100));
                 tick.tick().await;
             }
+            let diagnostic = driver.local_diagnostics().await?;
+            let inputs = diagnostic["externalInputs"].as_array().context("external inputs")?;
+            let video_input = inputs.iter().find(|input| input["sourceId"] == video_source)
+                .context("video source SDK sample")?;
+            let audio_input = inputs.iter().find(|input| input["sourceId"] == audio_source)
+                .context("audio source SDK sample")?;
+            assert_eq!(video_input["media"], "video");
+            assert_eq!(audio_input["media"], "audio");
+            assert!(video_input["connectionId"].is_string());
+            assert_eq!(video_input["connectionId"], audio_input["connectionId"]);
+            for input in [video_input, audio_input] {
+                assert_eq!(input["publicationId"], scope.publication_id.to_string());
+                assert!(input["ageMs"].as_f64().is_some_and(|age| age >= 0.0));
+                assert!(input["bytes"].as_u64().is_some_and(|bytes| bytes > 0));
+                assert!(input["packets"].as_u64().is_some_and(|packets| packets > 0));
+            }
+            assert!(diagnostic["connections"].as_array().unwrap().is_empty());
             // The normal authoritative update retires the same local owner.
             driver.update(vec![], vec![], vec![], vec![]).await;
             while driver.local_producers.contains_key(&prepared.lease.id) {
@@ -984,6 +1010,7 @@ mod tests {
             }
             assert_eq!(prepared.lease.ended.take().unwrap().await?, Err("room_unavailable".into()));
             assert!(driver.sources.is_empty());
+            assert!(driver.local_diagnostics().await?["externalInputs"].as_array().unwrap().is_empty());
             driver.reconcile_encodings().await;
             let mut first = None;
             let mut sample = None;
@@ -992,9 +1019,9 @@ mod tests {
                 assert_ne!(fact["sourceId"], audio_source);
                 if fact["sourceId"] == video_source {
                     match fact["phase"].as_str() {
-                        Some("first") => first = fact["receivedVideoAus"].as_u64(),
-                        Some("sample") => sample = fact["receivedVideoAus"].as_u64(),
-                        Some("ended") => ended = fact["receivedVideoAus"].as_u64(),
+                        Some("first") => first = fact["admittedVideoAus"].as_u64(),
+                        Some("sample") => sample = fact["admittedVideoAus"].as_u64(),
+                        Some("ended") => ended = fact["admittedVideoAus"].as_u64(),
                         _ => {}
                     }
                 }
@@ -1068,6 +1095,7 @@ mod tests {
                         ended: oneshot::channel().0,
                         producer: LocalProducer::External(Producer {
                             control,
+                            diagnostic_transport: None,
                             video: id,
                             audio: None,
                             task: None,

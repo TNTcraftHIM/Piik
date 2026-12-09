@@ -249,11 +249,13 @@ pub(crate) fn video_admission(sample: VideoAdmission) {
     }
 }
 
-pub(crate) fn video_input_admission(source: Uuid, received_video_aus: u64, phase: &str) {
+/// Samples complete encoded input access units admitted after RTP depacketization
+/// and codec recovery filtering, before downstream media processing.
+pub(crate) fn video_input_admission(source: Uuid, admitted_video_aus: u64, phase: &str) {
     if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
         let fact = serde_json::json!({
             "event": "video_input_admission", "sourceId": source,
-            "receivedVideoAus": received_video_aus, "phase": phase,
+            "admittedVideoAus": admitted_video_aus, "phase": phase,
         });
         buffer.push(
             &Record::builder()
