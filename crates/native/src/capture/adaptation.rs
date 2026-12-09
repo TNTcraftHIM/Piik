@@ -424,6 +424,12 @@ impl QualityPolicy {
         }
     }
 
+    #[cfg(any(target_os = "android", test))]
+    pub fn clear_processing(&mut self, now_ms: u64) {
+        self.processing = None;
+        self.limitation.advance(now_ms, self.adaptation.reduced(), false);
+    }
+
     /// Perform one due check, then schedule relative to this call's time, as a
     /// delayed TaskQueue callback would. No catch-up checks are synthesized.
     /// The worker applies the resulting restriction before its next input; pass the

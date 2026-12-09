@@ -8,7 +8,8 @@ use crate::{
     capture::{
         adaptation::{Input, QualityPolicy},
         encoding::{Shared, Work},
-        qp, EncodingExecution, Settings, VideoCodec,
+        qp, software_usage::SoftwareUsage, ActualEncoderExecution, EncoderImplementation,
+        EncodingExecution, Settings, VideoCodec,
     },
     media::clock::VIDEO_RTP_TICK_NS,
     EncodedFrame,
@@ -18,7 +19,12 @@ use ndk::media::{
     media_codec::{DequeuedOutputBufferInfoResult, MediaCodec, MediaCodecDirection},
     media_format::MediaFormat,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const NS_PER_MICROSECOND: u64 = 1_000;
+const BUFFER_FLAG_CODEC_CONFIG: u32 = 2;
+const BUFFER_FLAG_END_OF_STREAM: u32 = 4;
+const BUFFER_FLAG_PARTIAL_FRAME: u32 = 8;
 
 pub(super) fn mime(codec: VideoCodec) -> &'static str {
     match codec {
@@ -64,6 +70,7 @@ struct Codec {
     qp: qp::H264,
     av1: crate::media::av1::Sequence,
     first_output: bool,
+    implementation: Option<EncoderImplementation>,
 }
 impl Codec {
     fn new(frames: &Frames, settings: Settings, video_codec: VideoCodec, execution: EncodingExecution) -> Result<Self> {
@@ -86,7 +93,8 @@ impl Codec {
         } else { MediaCodec::from_encoder_type(mime) }
             .ok_or_else(|| anyhow!("{video_codec:?} encoder unavailable"))?;
         let name = codec.name().context("read Android encoder name")?;
-        let cbr = super::platform::supports_cbr(&name, mime)?;
+        let metadata = super::platform::encoder_metadata(&name, mime)?;
+        let cbr = metadata.cbr;
         log::info!(target: "piik.encoder",
             "Android encoder create tid={} codec={video_codec:?} execution={execution:?} size={}x{} fps={} bitrate={} mode={} provider={name}",
             unsafe { libc::gettid() },
@@ -133,6 +141,10 @@ impl Codec {
             qp: qp::H264::default(),
             av1: Default::default(),
             first_output: true,
+            implementation: metadata.execution.map(|execution| EncoderImplementation {
+                provider: Some(name),
+                execution,
+            }),
         })
     }
     fn bitrate(&self, value: u32) -> Result<()> {
@@ -153,7 +165,9 @@ impl Codec {
         &mut self,
         shared: &Shared,
         frames: &Frames,
-    ) -> Result<Option<(EncodedFrame, Option<i32>)>> {
+        submitted_pts_us: Option<i64>,
+        epoch: Instant,
+    ) -> Result<Option<(EncodedFrame, Option<i32>, Option<i64>)>> {
         let mut bytes = Vec::new();
         let mut keyframe = false;
         loop {
@@ -189,10 +203,16 @@ impl Codec {
                     let info = buffer.info();
                     let flags = info.flags();
                     let pts = info.presentation_time_us();
+                    let non_frame =
+                        BUFFER_FLAG_CODEC_CONFIG | BUFFER_FLAG_END_OF_STREAM | BUFFER_FLAG_PARTIAL_FRAME;
+                    let completed = (submitted_pts_us == Some(pts)
+                        && flags & non_frame == 0
+                        && (!bytes.is_empty() || info.size() > 0))
+                        .then(|| epoch.elapsed().as_micros() as i64);
                     let data = buffer
                         .buffer()
                         .context("invalid codec buffer range")?;
-                    if flags & 2 != 0 {
+                    if flags & BUFFER_FLAG_CODEC_CONFIG != 0 {
                         ensure!(data.len() <= crate::media::MAX_AU, "Android codec configuration exceeds source limit");
                         if matches!(self.video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {
                             self.config = data.to_vec();
@@ -210,10 +230,13 @@ impl Codec {
                             <= crate::media::MAX_AU,
                         "Video access unit exceeds source limit"
                     );
-                    if flags & 2 != 0 || flags & 8 != 0 {
+                    if flags & (BUFFER_FLAG_CODEC_CONFIG | BUFFER_FLAG_PARTIAL_FRAME) != 0 {
                         continue;
                     }
-                    ensure!(flags & 4 == 0, "unexpected encoder end of stream");
+                    ensure!(
+                        flags & BUFFER_FLAG_END_OF_STREAM == 0,
+                        "unexpected encoder end of stream"
+                    );
                     if bytes.is_empty() {
                         return Ok(None);
                     }
@@ -257,9 +280,10 @@ impl Codec {
                             vp8: None,
                             bytes,
                             keyframe,
-                            presentation_time: frames.clock.project(pts * 1000),
+                            presentation_time: frames.clock.project(pts * NS_PER_MICROSECOND as i64),
                         },
                         qp,
+                        completed,
                     )));
                 }
                 _ => {}
@@ -302,8 +326,9 @@ fn run(
     let mut previous_capture = None;
     let mut submitted: Option<(i64, i64)> = None;
     let mut bitrate = settings.bitrate;
-    let epoch = std::time::Instant::now();
+    let epoch = Instant::now();
     let mut policy = QualityPolicy::new(video_codec, settings.degradation_preference, 0);
+    let mut usage: Option<SoftwareUsage> = None;
     let mut fps = settings.fps;
     let mut pending_keyframe = true;
     let mut cadence = crate::capture::cadence::Cadence::new(settings.fps);
@@ -343,6 +368,9 @@ fn run(
         let (fitted, _) = video_codec.encoding_settings(fitted, Some(fitted.fps));
         if fps != fitted.fps {
             fps = fitted.fps;
+            if let Some(usage) = &mut usage {
+                usage.target_frame_rate(fps);
+            }
             cadence.set_fps(fps);
             rate = crate::capture::cadence::AdmissionRate::default();
             dropper.set_rates(bitrate as f32 / 1000., fps as f32);
@@ -369,8 +397,20 @@ fn run(
             .as_ref()
             .is_none_or(|codec| codec.size != (fitted.width, fitted.height))
         {
+            shared.retire_implementation();
             drop(codec.take());
-            codec = Some(Codec::new(&frames, fitted, video_codec, execution)?);
+            let next = Codec::new(&frames, fitted, video_codec, execution)?;
+            let next_usage = next
+                .implementation
+                .as_ref()
+                .filter(|implementation| implementation.execution == ActualEncoderExecution::Software)
+                .map(|_| SoftwareUsage::new(fps, epoch.elapsed().as_micros() as i64));
+            if usage.is_some() && next_usage.is_none() {
+                policy.clear_processing(epoch.elapsed().as_millis() as u64);
+                shared.publish_limitation(&policy);
+            }
+            usage = next_usage;
+            codec = Some(next);
             force = true;
         }
         let mut nanos = raw.nanos;
@@ -379,15 +419,37 @@ fn run(
                 nanos = Clock::now();
             }
             // MediaCodec reports whole microseconds.
-            const NS_PER_MICROSECOND: u64 = 1_000;
             const RTP_TICK_NS: i64 =
                 (VIDEO_RTP_TICK_NS.div_ceil(NS_PER_MICROSECOND) * NS_PER_MICROSECOND) as i64;
             nanos = nanos.max(last_pts + RTP_TICK_NS);
         }
         let codec = codec.as_mut().unwrap();
-        codec.submit(&raw, nanos, force).context("submit Android encoder input")?;
+        let input = Input {
+            pixels: codec.size.0 * codec.size.1,
+            fps: rate.fps.map_or(0, |fps| fps.round() as u32),
+        };
+        let started = usage.as_ref().map(|_| epoch.elapsed().as_micros() as i64);
+        codec
+            .submit(&raw, nanos, force)
+            .context("submit Android encoder input")?;
         submitted = Some((raw.nanos, nanos));
-        if let Some((frame, qp)) = codec.receive(shared, &frames).context("receive Android encoder output")? {
+        let pts_us = started.map(|_| nanos / NS_PER_MICROSECOND as i64);
+        let first_output = codec.first_output;
+        if let Some((frame, qp, completed)) = codec
+            .receive(shared, &frames, pts_us, epoch)
+            .context("receive Android encoder output")?
+        {
+            // One submit/receive pair owns the timing. Report only a matched pair so
+            // missing outputs cannot accumulate unmatched starts in the estimator.
+            if let Some((usage, (started, completed))) = usage.as_mut().zip(started.zip(completed)) {
+                let id = usage.started(input, started, &mut policy);
+                usage.completed(id, input, completed, &mut policy);
+            }
+            if first_output {
+                if let Some(implementation) = &codec.implementation {
+                    shared.publish_implementation(implementation.clone());
+                }
+            }
             policy.report_encoded(qp, epoch.elapsed().as_micros() as u64);
             pending_keyframe = force && !frame.keyframe;
             dropper.fill(frame.bytes.len(), !frame.keyframe);

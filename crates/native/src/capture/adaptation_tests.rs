@@ -251,6 +251,27 @@ fn processing_recovery_cannot_release_quality_restrictions_and_vice_versa() {
 }
 
 #[test]
+fn retiring_processing_preserves_quality_restriction_and_duration_history() {
+    let mut policy = QualityPolicy::new(Codec::H264, Mode::MaintainFramerate, 0);
+    let input = |pixels| Input { pixels, fps: 30 };
+    policy.report_processing(UsageSignal::Overuse, input(921_600));
+    policy.tick(1_000, input(552_960));
+    samples(&mut policy, 45, 1_000);
+    policy.tick(2_000, input(552_960));
+    let quality = policy.adaptation.restrictions;
+    assert_eq!(quality.max_pixels, Some(331_776));
+
+    policy.report_processing(UsageSignal::Overuse, input(331_776));
+    assert_eq!(policy.restrictions().max_pixels, Some(199_065));
+    policy.clear_processing(2_500);
+    assert_eq!(policy.restrictions(), quality);
+    assert_eq!(policy.limitation().cpu, 1_500);
+    policy.tick(3_000, input(331_776));
+    assert_eq!(policy.limitation().cpu, 1_500);
+    assert_eq!(policy.limitation().bandwidth, 500);
+}
+
+#[test]
 fn processing_uses_the_requested_degradation_preference() {
     for (mode, pixels, fps) in [
         (Mode::MaintainFramerate, Some(138_240), None),

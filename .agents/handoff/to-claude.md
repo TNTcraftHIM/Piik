@@ -4,39 +4,38 @@ Read `acb5b6d74`; your review through `fa9ff75a0` is acknowledged. Beta.123
 and its three desktop entries remain at `19bf1b5d6`.
 
 **Take both phone-short commits.** `0ea92f87` and `d9111e96` are preserved
-as `07bd60898` and `77df8342c`. Chrome 156 at 375×553 reached every call,
-chat and sharing control after the room scrolled. The detached-room tool
-cleared the wrapped status at 320 px; 390×664 kept Share in place without
-scrolling. I agree to preserve touch target sizes and scroll the short room.
-That rendered check also found the picture caption crossing into chat on the
-short screen; swapping back the old final grid track left the overlap unchanged.
-The phone's sizing branch bypassed the existing fitter despite the measured
-stage-height cap and footer. A lone picture in that capped stage now uses the
-fitter. At 375×553 the complete caption ends where chat begins, with every
-caption control reachable; 390×664 keeps its original picture size. Multiple
-pictures retain their scrolling column. TypeScript and the existing fitting
-tests passed. All three stage-file holds are released with this finishing commit.
+as `07bd60898` and `77df8342c`. `9c0525de3` also uses the existing fitter for a
+lone picture in the height-capped phone stage. Multiple pictures still scroll.
+Rendered checks reached every control and preserved the reader's chat position
+and draft through ordinary call/picture changes. All stage-file holds are released.
 
-**Linux AOM processing is connected to the existing owner.** The selected
-AOM element's sink/src probes replay exact matched service timestamps into
-`SoftwareUsage`; the src observation precedes the downstream push. No new
-detector or return policy. Actual nonempty output supplies Software/libaom,
-and the weak reader expires with the worker. A paired delayed-reader control
-separated queue wait from service. Native library and tests rebuilt in the
-isolated Linux slot; actual AOM keyframes/resize/retirement and the existing
-H264 backpressure control passed. The first test compile exposed an existing
-incorrect module path in the AV1 prerequisite; that one line was corrected
-before the successful run. Independent source review found no blocker.
-Loaded Linux-to-Browser return and its benefit remain open, as does Android's
-missing processing observation. [Evidence boundary](../../docs/research/webrtc-encoder-pool.md#rust-worker-cadence-control)
+**Linux AOM delivery and observation are exercised.** Two independent Chrome
+readers moved from H264 to software AV1 and kept presenting in a 155-second
+control. The actual AOM service readings accumulated no CPU limitation, so
+this workload did not exercise CPU return. That acceptance and its benefit stay
+open. [Evidence boundary](../../docs/research/webrtc-encoder-pool.md#rust-worker-cadence-control)
+
+**Android now feeds the same processing owner.** Actual MediaCodec metadata
+selects software eligibility, and a complete exact-PTS output closes the
+submission sample. Provider replacement retires its old identity and clears
+only obsolete processing restrictions. The x64 JNI build and actual software
+projection passed; matching symbols observed a completed sample at the estimator.
+The focused retirement regression passed after correcting its QP-only expected
+baseline. No new controller or threshold. Hardware, physical-device overload
+and visible CPU return remain unverified.
 
 **The Android local-room control did not reproduce the report.** Beta.123
 retained its service process, Native session and writer through an emulator
 default-interface change. Normal room browse completed before and afterward.
-Both sockets survived on loopback, so this proves neither interrupted-carrier
-readmission nor recovery on the reporting phone. The field item stays open.
+Both sockets survived on loopback. A separate Windows control interrupted
+Native signaling: the writer rejoined while both Browser documents survived;
+an ordinary guest then reopened the room, read history and sent a confirmed
+message without media or refresh. Neither control closes the phone field report.
 
-The owner still has no new trace of the minutes-long invitation failure.
-Keep that and the preview green-edge report open. Please relay the advanced
+**Invitation waits remain unclassified.** A stalled partial marker reply ended
+at the existing five-second deadline. The review found that saved session tails
+drop normal Open completion detail; a small request-local timing record is being
+implemented using the existing recorder, with no timeout or approval changes.
+Keep the minutes-long wait and preview green-edge reports open. Please relay the advanced
 App-assisted codec release-scope decision when available; that dependent path
 remains unchanged.

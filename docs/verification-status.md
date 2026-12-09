@@ -305,11 +305,24 @@ On an API 35 x86_64 emulator, Android App checks covered system-browser
 startup, local chat, image preview, system Back, notification Stop and saved
 room/history restoration. The page saved a combined diagnostic ZIP to
 MediaStore Downloads with matching App and page identities.
+The same platform encoded generated MediaProjection content with the declared
+software provider `c2.android.avc.encoder`, and Chrome decoded the local preview.
+A debugger using the freshly built library's symbols observed an exact PTS-matched
+submission/completion pair at the shared usage estimator. This confirms the
+Android processing-observation path, not sustained throughput or CPU return;
+the emulator supplied no hardware encoder for a corresponding execution check.
 With beta.123 on that emulator, changing the guest default interface from Wi-Fi
 to Ethernet retained the same service process, Native session and local room
 writer. Normal room reentry completed before and after the change. The room
 sockets used loopback and survived; this does not establish recovery after a
 transport interruption or resolve the reported phone timeout.
+
+A Windows App control interrupted only the Native writer's signaling connection.
+The same writer rejoined while both Browser documents and their sockets stayed
+open. An ordinary guest reentered through the room button, read the retained
+history and sent a confirmed message without media or a page refresh. This
+exercises writer readmission, separately from the Android interface control;
+the reporting phone's timeout remains unclassified.
 
 A later API 35 run queried software encoder capabilities before projection,
 then explicitly selected the named software H264 provider for real projection.

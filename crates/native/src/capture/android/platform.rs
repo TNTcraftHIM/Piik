@@ -1,4 +1,5 @@
 //! JNI objects stay attached to their owning capture; no native callback pointers.
+use crate::capture::ActualEncoderExecution;
 use anyhow::{bail, Context, Result};
 use jni::{
     jni_sig, jni_str,
@@ -44,10 +45,15 @@ pub(super) fn surface_encoder(
     })
 }
 
-pub(super) fn supports_cbr(name: &str, mime: &str) -> Result<bool> {
+pub(super) struct EncoderMetadata {
+    pub cbr: bool,
+    pub execution: Option<ActualEncoderExecution>,
+}
+
+pub(super) fn encoder_metadata(name: &str, mime: &str) -> Result<EncoderMetadata> {
     let context = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(context.vm().cast()) };
-    vm.attach_current_thread(|env| -> Result<bool> {
+    vm.attach_current_thread(|env| -> Result<EncoderMetadata> {
         let list = env.new_object(
             jni_str!("android/media/MediaCodecList"),
             jni_sig!((int) -> void),
@@ -93,18 +99,31 @@ pub(super) fn supports_cbr(name: &str, mime: &str) -> Result<bool> {
                     &[],
                 )?
                 .l()?;
-            return Ok(env
+            let cbr = env
                 .call_method(
                     &encoder,
                     jni_str!("isBitrateModeSupported"),
                     jni_sig!((int) -> boolean),
                     &[2.into()], // BITRATE_MODE_CBR
                 )?
-                .z()?);
+                .z()?;
+            // Both queries are available on the app's minimum API level (29).
+            let software = env
+                .call_method(&info, jni_str!("isSoftwareOnly"), jni_sig!(() -> boolean), &[])?
+                .z()?;
+            let hardware = env
+                .call_method(&info, jni_str!("isHardwareAccelerated"), jni_sig!(() -> boolean), &[])?
+                .z()?;
+            let execution = match (software, hardware) {
+                (true, false) => Some(ActualEncoderExecution::Software),
+                (false, true) => Some(ActualEncoderExecution::Hardware),
+                _ => None,
+            };
+            return Ok(EncoderMetadata { cbr, execution });
         }
         bail!("selected encoder is absent from MediaCodecList")
     })
-    .with_context(|| format!("query Android CBR support for {name} ({mime})"))
+    .with_context(|| format!("query Android encoder metadata for {name} ({mime})"))
 }
 
 pub(super) fn activation_url() -> Result<String> {
