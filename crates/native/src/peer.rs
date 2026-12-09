@@ -2922,7 +2922,7 @@ impl Driver {
                     .map(|((flow_id, _), out)| (*flow_id, out.stream.clone()))
                     .collect::<std::collections::BTreeSet<_>>()
                     .into_iter()
-                    .map(|(flow_id, stream_id)| WireTrack { flow_id, stream_id })
+                    .map(|(flow_id, stream_id)| WireTrack { flow_id, stream_id, family: None })
                     .collect(),
             ),
             resync: None,
@@ -3108,7 +3108,7 @@ impl Driver {
                 .tracks
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|t| p.plan.incoming.iter().any(|flow| flow.id == t.flow_id))
+                .filter(|t| t.family.is_none() && p.plan.incoming.iter().any(|flow| flow.id == t.flow_id))
                 .map(|t| (t.stream_id, t.flow_id))
                 .collect();
             let answer = p

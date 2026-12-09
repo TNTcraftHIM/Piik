@@ -281,6 +281,7 @@ impl Fixture {
                     tracks: Some(vec![WireTrack {
                         flow_id: flow,
                         stream_id: stream,
+                        family: None,
                     }]),
                     candidate: None,
                     resync: None,
@@ -317,7 +318,7 @@ impl Fixture {
                     let exchange_id = payload.exchange_id;
                     self.reported.push(Command::Signal { pair_id, payload });
                     if let Some(answer) = answer {
-                        let tracks=self.parents.iter().find(|p|p.pair==pair_id).map(|p|vec![WireTrack{flow_id:self.plans.iter().find(|plan|plan.id==pair_id).unwrap().incoming[0].id,stream_id:p.stream.clone()}]).unwrap_or_default();
+                        let tracks=self.parents.iter().find(|p|p.pair==pair_id).map(|p|vec![WireTrack{flow_id:self.plans.iter().find(|plan|plan.id==pair_id).unwrap().incoming[0].id,stream_id:p.stream.clone(),family:None}]).unwrap_or_default();
                         self.driver.signal(pair_id,Signal{picture:None,udp:None,description:Some(answer),exchange_id,tracks:Some(tracks),candidate:None,resync:None}).await?;
                     }
                 }else if let Some(candidate)=payload.candidate {let _=remote.add_candidate(candidate.candidate.unwrap_or_default()).await;}

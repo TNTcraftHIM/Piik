@@ -1314,7 +1314,9 @@ export class ChannelTransport {
         const picture = description.type === "offer" && payload.picture?.state === "offered"
           && payload.picture.exchangeId === payload.exchangeId ? payload.picture : undefined;
         const oldPicture = this.remotePicture;
-        const remoteIds = new Map((payload.tracks ?? []).map(track => [track.streamId, track.flowId]));
+        const remoteIds = new Map((payload.tracks ?? [])
+          .filter(track => track.family === undefined)
+          .map(track => [track.streamId, track.flowId]));
         const flows = new Set(remoteIds.values());
         const added = [...flows].filter(id => !this.frameBaselines.has(id));
         if (added.length) {

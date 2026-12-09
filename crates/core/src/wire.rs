@@ -1012,6 +1012,36 @@ impl TryFrom<String> for CandidateOrigin {
 pub struct Track {
     pub flow_id: Uuid,
     pub stream_id: String,
+    /// Codec family fixed for a carrier supply declaration, including while paused.
+    /// Changing the family requires a new stream declaration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<CarrierFamily>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CarrierFamily {
+    Av1,
+    H265,
+}
+
+#[cfg(test)]
+#[test]
+fn carrier_supply_family_round_trips_on_track_bindings() {
+    let flow = Uuid::from_u128(1);
+    let ordinary = serde_json::json!({"flowId": flow, "streamId": "ordinary"});
+    let track: Track = serde_json::from_value(ordinary.clone()).unwrap();
+    assert_eq!(track.family, None);
+    assert_eq!(serde_json::to_value(track).unwrap(), ordinary);
+
+    for (name, family) in [("av1", CarrierFamily::Av1), ("h265", CarrierFamily::H265)] {
+        let declared = serde_json::json!({"flowId": flow, "streamId": "supply", "family": name});
+        let track: Track = serde_json::from_value(declared.clone()).unwrap();
+        assert_eq!(track.family, Some(family));
+        assert_eq!(serde_json::to_value(track).unwrap(), declared);
+    }
+    let invalid = serde_json::json!({"flowId": flow, "streamId": "supply", "family": "h264"});
+    assert!(serde_json::from_value::<Track>(invalid).is_err());
 }
 
 /// An operation a person may ask for, named by the authority that decides it:

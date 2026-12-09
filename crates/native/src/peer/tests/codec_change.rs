@@ -293,6 +293,7 @@ async fn actual_vp8_then_h264_on_the_same_ssrc_replaces_only_video_format() -> R
                     tracks: Some(vec![WireTrack {
                         flow_id: input,
                         stream_id: f.parents[0].stream.clone(),
+                        family: None,
                     }]),
                 },
             )

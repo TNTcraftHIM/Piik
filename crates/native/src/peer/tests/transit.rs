@@ -48,6 +48,7 @@ async fn reused_browser_stream_binds_fresh_audio_and_video_readers_to_the_new_fl
                         tracks: Some(vec![WireTrack {
                             flow_id: flow,
                             stream_id: stream.clone(),
+                            family: None,
                         }]),
                         exchange_id: Some(Uuid::new_v4()),
                         candidate: None,
@@ -207,6 +208,7 @@ async fn declared_source_withdrawal_remaps_the_same_flow_without_failing_its_pai
                     tracks: Some(vec![WireTrack {
                         flow_id: input,
                         stream_id: stream,
+                        family: None,
                     }]),
                     candidate: None,
                     resync: None,
