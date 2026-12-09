@@ -4840,7 +4840,7 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
     let room = network.create(host, RoomAccess::Public, false);
     join_room_interests(&mut network, viewer, &room);
     let original = pair(&network, viewer, host_session);
-    let observation = json!({"kind":"named","address":"203.0.113.5","windows":[{"first":42000,"step":2,"count":8}],"meet":42004});
+    let observation = json!({"kind":"named","observed_ports":[41000],"address":"203.0.113.5","windows":[{"first":42000,"step":2,"count":8}],"meet":42004});
     for udp in [
         json!({"type":"future_step","detail":42}),
         json!({"type":"offer","secret":vec![7u8;32],"observation":{"kind":"future_mapping","detail":42}}),
@@ -4869,17 +4869,17 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
         (initiator, answer, false),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"203.0.113.5","windows":[{"first":42000,"step":-2,"count":8}],"meet":41990}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","observed_ports":[41000],"address":"203.0.113.5","windows":[{"first":42000,"step":-2,"count":8}],"meet":41990}}}),
             true,
         ),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"203.0.113.5","windows":[{"first":1024,"step":-1,"count":2}],"meet":42004}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","observed_ports":[41000],"address":"203.0.113.5","windows":[{"first":1024,"step":-1,"count":2}],"meet":42004}}}),
             false,
         ),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"203.0.113.5","windows":[{"first":42000,"step":-17,"count":8}],"meet":42004}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","observed_ports":[41000],"address":"203.0.113.5","windows":[{"first":42000,"step":-17,"count":8}],"meet":42004}}}),
             false,
         ),
         (
@@ -4889,12 +4889,12 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
         ),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"irregular","address":"203.0.113.5"}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"irregular","observed_ports":[41000],"address":"203.0.113.5"}}}),
             true,
         ),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"203.0.113.5","windows":[{"first":42000,"step":0,"count":8}],"meet":42004}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","observed_ports":[41000],"address":"203.0.113.5","windows":[{"first":42000,"step":0,"count":8}],"meet":42004}}}),
             false,
         ),
         (initiator, json!({"udp":{"type":"ready"}}), true),
@@ -4910,12 +4910,12 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
         ),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"127.0.0.1","windows":[{"first":42000,"step":2,"count":8}],"meet":42004}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","observed_ports":[41000],"address":"127.0.0.1","windows":[{"first":42000,"step":2,"count":8}],"meet":42004}}}),
             false,
         ),
         (
             responder,
-            json!({"udp":{"type":"answer","observation":{"kind":"named","address":"203.0.113.5","windows":[{"first":65530,"step":2,"count":4}],"meet":42004}}}),
+            json!({"udp":{"type":"answer","observation":{"kind":"named","observed_ports":[41000],"address":"203.0.113.5","windows":[{"first":65530,"step":2,"count":4}],"meet":42004}}}),
             false,
         ),
     ] {
@@ -5214,7 +5214,7 @@ fn udp_observation_preserves_port_bounds_in_both_directions() {
     use piik_core::wire::{UdpObservation, UdpWindow};
     let address = "203.0.113.5".parse().unwrap();
     let named = |windows: &[(u16, i16, u16)], meet| UdpObservation::Named {
-        address,
+        observed_ports: vec![41000], address,
         windows: windows.iter().map(|&(first, step, count)| UdpWindow { first, step, count }).collect(),
         meet,
     };
@@ -5254,8 +5254,8 @@ fn udp_observation_preserves_port_bounds_in_both_directions() {
     .valid());
     assert!(serde_json::from_value::<UdpObservation>(
         json!({"kind":"observed","address":"203.0.113.5"})).is_err());
-    assert!(UdpObservation::Irregular { address }.valid());
-    assert!(UdpObservation::Irregular { address }.target().is_none());
+    assert!(UdpObservation::Irregular { observed_ports: vec![41000], address }.valid());
+    assert!(UdpObservation::Irregular { observed_ports: vec![41000], address }.target().is_none());
     for address in [
         "0.0.0.0",
         "10.0.0.1",
@@ -5267,15 +5267,26 @@ fn udp_observation_preserves_port_bounds_in_both_directions() {
         "255.255.255.255",
     ] {
         assert!(!UdpObservation::Irregular {
-            address: address.parse().unwrap()
+            observed_ports: vec![41000], address: address.parse().unwrap()
         }
         .valid());
     }
     assert!(serde_json::from_value::<UdpObservation>(
         json!({"address":"203.0.113.5","port":42000,"step":2})
     ).is_err());
+    assert!(serde_json::from_value::<UdpObservation>(
+        json!({"kind":"irregular","address":"203.0.113.5"})
+    ).is_err());
+    assert!(!UdpObservation::Irregular { address, observed_ports: vec![] }.valid());
+    let observed = |endpoints: &[&str]| serde_json::from_value::<UdpObservation>(
+        json!({"kind":"multiple_addresses","endpoints":endpoints})
+    ).unwrap();
+    assert!(observed(&["203.0.113.5:42000", "203.0.113.6:42004"]).valid());
+    assert!(!observed(&["203.0.113.5:42000", "203.0.113.5:42000"]).valid());
+    assert!(!observed(&["203.0.113.5:42000", "10.0.0.1:42004"]).valid());
+    assert!(!observed(&["203.0.113.5:42000"; UdpObservation::SURVEY_DESTINATIONS + 1]).valid());
     for (wire, discarded) in [
-        (json!({"kind":"irregular","address":"203.0.113.5","port":42000}), "port"),
+        (json!({"kind":"irregular","observed_ports":[41000],"address":"203.0.113.5","port":42000}), "port"),
         (json!({"kind":"stable","address":"203.0.113.5","port":42000,"step":0}), "step"),
     ] {
         let mut baseline = wire.clone();

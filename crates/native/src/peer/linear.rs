@@ -141,10 +141,7 @@ impl Cohort {
         else {
             return vec![];
         };
-        let observation = UdpObservation::Irregular {
-            address: *first.ip(),
-        };
-        if !observation.valid() || first.ip() != middle.ip() || middle.ip() != last.ip() {
+        if !UdpObservation::valid_address(*first.ip()) || first.ip() != middle.ip() || middle.ip() != last.ip() {
             return vec![];
         }
         let Some(step) = UdpObservation::sequential_step(first.port(), middle.port(), last.port()) else {

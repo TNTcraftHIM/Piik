@@ -824,9 +824,12 @@ IP trigger a wider survey across additional sockets and the destinations that
 answered. The pure [mapping model](../../crates/nat/src/mapping.rs) reads these
 samples; [the plan](../../crates/nat/src/plan.rs) tests predictions against
 held-out observer addresses before naming port windows and a meeting port.
-Insufficient predictive evidence stays irregular. Conflicting public addresses
-end preparation. These observations guide attempts; they do not establish
-filtering behavior or reachability.
+Insufficient predictive evidence stays irregular. When either survey observes
+different mapped IPv4 addresses, both peers retain their original survey sockets
+and exchange the complete usable endpoints measured on those sockets. Each side
+cycles through its peer's measured endpoints until a request sent to a target
+receives an authenticated response from it. This mode excludes mappings from
+closed survey sockets. Filtering and reachability still require actual checks.
 
 The same plan selects each side's work: retained endpoints send to each other;
 a retained endpoint searches a varying peer's named windows first, then the

@@ -124,6 +124,7 @@ pub(crate) enum PreparationStep {
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MappingKind {
+    MultipleAddresses,
     Observed,
     Stable,
     Named,

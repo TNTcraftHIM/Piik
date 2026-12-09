@@ -852,6 +852,8 @@ pub struct UdpWindow {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UdpObservation {
+    /// Actual mappings of the original survey socket when one address cannot describe the survey.
+    MultipleAddresses { endpoints: Vec<std::net::SocketAddrV4> },
     Observed {
         address: std::net::Ipv4Addr,
         port: u16,
@@ -864,16 +866,20 @@ pub enum UdpObservation {
     /// and the one port to meet on when the peer has none to give either.
     Named {
         address: std::net::Ipv4Addr,
+        observed_ports: Vec<u16>,
         windows: Vec<UdpWindow>,
         meet: u16,
     },
     Irregular {
         address: std::net::Ipv4Addr,
+        observed_ports: Vec<u16>,
     },
     #[serde(other, skip_serializing)]
     Unknown,
 }
 impl UdpObservation {
+    /// Number of distinct observer destinations queried from each survey socket.
+    pub const SURVEY_DESTINATIONS: usize = 3;
     pub const NAMED_WINDOWS: usize = 8;
     pub const NAMED_PORTS: usize = 256;
 
@@ -892,20 +898,24 @@ impl UdpObservation {
             Self::Observed { address, .. }
             | Self::Stable { address, .. }
             | Self::Named { address, .. }
-            | Self::Irregular { address } => Some(address),
-            Self::Unknown => None,
+            | Self::Irregular { address, .. } => Some(address),
+            Self::MultipleAddresses { .. } | Self::Unknown => None,
         }
     }
     pub fn valid(&self) -> bool {
+        if let Self::MultipleAddresses { endpoints } = self {
+            return !endpoints.is_empty() && endpoints.len() <= Self::SURVEY_DESTINATIONS
+                && endpoints.iter().enumerate().all(|(i, endpoint)| Self::valid_address(*endpoint.ip())
+                    && endpoint.port() >= 1024 && !endpoints[..i].contains(endpoint));
+        }
         let Some(address) = self.address() else { return false };
-        if address.is_private()
-            || address.is_loopback()
-            || address.is_link_local()
-            || address.is_unspecified()
-            || address.is_multicast()
-            || address.is_broadcast()
-        {
-            return false;
+        if !Self::valid_address(address) { return false; }
+        if let Self::Named { observed_ports, .. } | Self::Irregular { observed_ports, .. } = self {
+            if !(1..=Self::SURVEY_DESTINATIONS).contains(&observed_ports.len()) ||
+                observed_ports.iter().enumerate().any(|(i, port)| *port < 1024 || observed_ports[..i].contains(port))
+            {
+                return false;
+            }
         }
         match *self {
             Self::Observed { port, .. } | Self::Stable { port, .. } => port >= 1024,
@@ -922,9 +932,25 @@ impl UdpObservation {
                     })
             }
             Self::Irregular { .. } => true,
-            Self::Unknown => false,
+            Self::MultipleAddresses { .. } | Self::Unknown => false,
         }
     }
+    pub fn valid_address(address: std::net::Ipv4Addr) -> bool {
+        !(address.is_private() || address.is_loopback() || address.is_link_local()
+            || address.is_unspecified() || address.is_multicast() || address.is_broadcast())
+    }
+
+    pub fn observed_endpoints(&self) -> Vec<std::net::SocketAddrV4> {
+        match self {
+            Self::MultipleAddresses { endpoints } => endpoints.clone(),
+            Self::Named { address, observed_ports, .. } | Self::Irregular { address, observed_ports } => {
+                observed_ports.iter().map(|port| std::net::SocketAddrV4::new(*address, *port)).collect()
+            }
+            Self::Observed { address, port } | Self::Stable { address, port } => vec![std::net::SocketAddrV4::new(*address, *port)],
+            Self::Unknown => Vec::new(),
+        }
+    }
+
     pub fn target(&self) -> Option<std::net::SocketAddrV4> {
         if !self.valid() {
             return None;
@@ -932,7 +958,7 @@ impl UdpObservation {
         let port = match *self {
             Self::Observed { port, .. } | Self::Stable { port, .. } => port,
             Self::Named { meet, .. } => meet,
-            Self::Irregular { .. } | Self::Unknown => return None,
+            Self::MultipleAddresses { .. } | Self::Irregular { .. } | Self::Unknown => return None,
         };
         Some(std::net::SocketAddrV4::new(self.address()?, port))
     }
