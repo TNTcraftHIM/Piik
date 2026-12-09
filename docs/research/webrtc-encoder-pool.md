@@ -454,6 +454,18 @@ Only an unambiguous same-PTS, same-thread pair supplies a duration; reconfigurat
 discards a pending pair. This observes element service elapsed time, including
 scheduling, rather than CPU time or the subsequent parser and sink wait.
 
+Linux hardware encoders use the same detector, with admission timing owned by
+the input frame's `ReferenceTimestampMeta`. Matching output advances the existing
+observation window; dropped inputs retain no separate pending record. Running-time
+PTS identifies a frame across encoder segment offsets. Missing identity or timing
+produces no new processing sample. The existing two-access-unit handoff records
+actual full-queue waits, so samples spanning downstream blockage are retired.
+The worker releases that handoff before destroying its pipeline.
+
+GStreamer 1.28.3 with software x264 verified metadata and source-time retention,
+independent output under backpressure and stop. Hardware plugins still need
+physical-device verification of their metadata propagation and load feedback.
+
 A GStreamer 1.28.3 / libaom 3.14.1 paired control used identical 640×360 frames
 and ten 60 ms downstream holds. The following frame's median pre-encoder wait
 rose from 0.094 to 28.941 ms, while its encoder service median was 1.684 and

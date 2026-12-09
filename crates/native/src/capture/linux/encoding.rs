@@ -14,7 +14,8 @@ use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use futures_util::{SinkExt, StreamExt};
 use gst::{glib, prelude::*};
 use std::{
-    sync::{Arc, Mutex},
+    collections::VecDeque,
+    sync::{atomic::{AtomicU64, Ordering}, Arc, Condvar, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -25,7 +26,8 @@ struct State {
     stop: bool,
     done: bool,
     limitation: Option<crate::capture::adaptation::LimitationDurations>,
-    aom_output: bool,
+    implementation: Option<EncoderImplementation>,
+    output: VecDeque<gst::Sample>,
     error: Option<String>,
     force: bool,
     bitrate: Option<u32>,
@@ -34,13 +36,37 @@ struct State {
 struct Shared {
     encoder: u64,
     state: Mutex<State>,
+    space: Condvar,
+    // Odd during an actual wait on the full AU handoff. A changed value retires
+    // older submissions even if both endpoints of the wait fell between probes.
+    output_wait: AtomicU64,
     changed: Notify,
     available: Notify,
 }
 impl Shared {
     fn stop(&self) {
-        self.state.lock().unwrap().stop = true;
+        let mut state = self.state.lock().unwrap();
+        state.stop = true;
+        state.output.clear();
+        drop(state);
+        self.space.notify_all();
         self.changed.notify_waiters();
+    }
+    /// Called by the sole appsink streaming callback, after pulling its sample.
+    fn deliver(&self, sample: gst::Sample) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.output.len() == 2 && !state.stop {
+            self.output_wait.fetch_add(1, Ordering::Release);
+            state = self.space.wait_while(state, |state| state.output.len() == 2 && !state.stop).unwrap();
+            self.output_wait.fetch_add(1, Ordering::Release);
+        }
+        if state.stop {
+            return false;
+        }
+        state.output.push_back(sample);
+        drop(state);
+        self.available.notify_one();
+        true
     }
     fn supervise(&self, work: impl FnOnce() -> Result<()>) -> Result<()> {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
@@ -73,10 +99,7 @@ impl EncodingControl {
         move || {
             let worker = worker.upgrade()?;
             let state = worker.state.lock().ok()?;
-            (!state.stop && state.aom_output).then(|| EncoderImplementation {
-                provider: Some("libaom".into()),
-                execution: ActualEncoderExecution::Software,
-            })
+            if state.stop { None } else { state.implementation.clone() }
         }
     }
 
@@ -124,7 +147,6 @@ impl EncodingControl {
 }
 pub struct Encoding {
     shared: Arc<Shared>,
-    samples: gst_app::app_sink::AppSinkStream,
     clock: Clock,
     thread: Option<thread::JoinHandle<Result<()>>>,
 }
@@ -152,17 +174,13 @@ impl Encoding {
         ensure!(settings.fps <= i32::MAX as u32, "invalid encoder FPS");
         let runtime = tokio::runtime::Handle::try_current()?;
         let clock = frames.clock();
-        // This is the only encoded queue. A full sink blocks this encoding's
-        // streaming thread; appsrc's async sink remains cancellable by its owner.
+        // The callback pulls immediately; Shared::deliver owns the two queued AUs.
         let sink = gst_app::AppSink::builder()
             .caps(&encoded_caps(codec))
-            .max_buffers(2)
-            .drop(false)
             .sync(false)
             .async_(false)
             .wait_on_eos(false)
             .build();
-        let samples = sink.stream();
         let shared = Arc::new(Shared {
             encoder: super::super::adaptation::next_encoder_id(),
             state: Mutex::new(State {
@@ -179,7 +197,6 @@ impl Encoding {
             })?;
         Ok(Self {
             shared,
-            samples,
             clock,
             thread: Some(thread),
         })
@@ -192,24 +209,18 @@ impl Encoding {
             let available = self.shared.available.notified();
             tokio::pin!(available);
             available.as_mut().enable();
-            let waiting = {
+            let sample = {
                 let mut state = self.shared.state.lock().unwrap();
                 if state.done {
                     return state.error.take().map(|error| Err(anyhow!(error)));
                 }
-                state.stop
+                state.output.pop_front()
             };
-            if waiting {
-                available.await;
-                continue;
+            if let Some(sample) = sample {
+                self.shared.space.notify_one();
+                return Some(access_unit(&sample, &self.clock));
             }
-            tokio::select! {
-                sample = self.samples.next() => match sample {
-                    Some(sample) => return Some(access_unit(&sample, &self.clock)),
-                    None => available.await,
-                },
-                _ = &mut available => {},
-            }
+            available.await;
         }
     }
     /// Blocking owner joins outside media/input locks and signaling turns.
@@ -661,23 +672,47 @@ struct AomInput {
     previous_pending: bool,
 }
 
+#[derive(Default)]
 struct AomService {
-    usage: ProcessingFeedback,
     pending: Option<AomInput>,
-    pixels: u32,
-    fps: u32,
+}
+
+enum Timing {
+    Aom(AomService),
+    Hardware { aligned: bool, output_wait: u64 },
+}
+
+struct EncoderService {
+    usage: ProcessingFeedback,
+    input: Input,
+    timing: Timing,
+}
+
+/// Encoders can offset output timestamps and compensate in their TIME segment.
+fn frame_id(pad: &gst::Pad, buffer: &gst::BufferRef) -> Option<i64> {
+    let segment = pad.sticky_event::<gst::event::Segment>(0)?;
+    let time = segment.segment().downcast_ref::<gst::ClockTime>()?
+        .to_running_time(buffer.pts()?)?;
+    time.nseconds().try_into().ok()
+}
+
+fn stamp_admission(buffer: &mut gst::BufferRef, reference: &gst::Caps, start_us: i64) {
+    gst::ReferenceTimestampMeta::add(buffer, reference, gst::ClockTime::from_useconds(start_us as u64), None);
+}
+
+fn admission_time(buffer: &gst::BufferRef, reference: &gst::Caps) -> Option<i64> {
+    buffer.iter_meta::<gst::ReferenceTimestampMeta>()
+        .find(|meta| meta.reference() == reference.as_ref())
+        .and_then(|meta| meta.timestamp().useconds().try_into().ok())
 }
 
 impl AomService {
-    fn entered(&mut self, pts: Option<gst::ClockTime>, started_us: i64) {
+    fn entered(&mut self, pts: Option<gst::ClockTime>, started_us: i64, input: Input) {
         self.pending = Some(AomInput {
             pts,
             started_us,
             thread: thread::current().id(),
-            input: Input {
-                pixels: self.pixels,
-                fps: self.fps,
-            },
+            input,
             previous_pending: self.pending.is_some(),
         });
     }
@@ -699,56 +734,102 @@ struct Feedback {
     policy: QualityPolicy,
     dropper: FrameDropper,
     qp: Option<qp::H264>,
-    aom: Option<AomService>,
+    service: Option<EncoderService>,
 }
 
-fn install_aom_probes(
+fn install_encoder_probes(
     encoder: &gst::Element,
     feedback: &Arc<Mutex<Feedback>>,
     started: Instant,
+    hardware_timing: bool,
+    shared: &Arc<Shared>,
 ) -> Result<()> {
     let probe_types = gst::PadProbeType::BUFFER
         | gst::PadProbeType::EVENT_DOWNSTREAM
         | gst::PadProbeType::EVENT_FLUSH;
+    // ReferenceTimestampMeta travels with GstVideoCodecFrame's input. The
+    // encoder copies it to the corresponding output, or releases it on drop.
+    let reference = gst::Caps::builder("timestamp/x-piik-encoder-admission")
+        .field("worker", shared.encoder)
+        .build();
     for (pad, ingress) in [("sink", true), ("src", false)] {
         let feedback = feedback.clone();
+        let worker = shared.clone();
+        let reference = reference.clone();
         encoder
             .static_pad(pad)
-            .with_context(|| format!("AOM {pad} pad missing"))?
-            .add_probe(probe_types, move |_, info| {
+            .with_context(|| format!("encoder {pad} pad missing"))?
+            .add_probe(probe_types, move |observed, info| {
                 let now_us = started.elapsed().as_micros() as i64;
+                let id = if hardware_timing {
+                    info.buffer().and_then(|buffer| frame_id(observed, buffer))
+                } else { None };
                 let mut feedback = feedback.lock().unwrap();
-                let Feedback { aom, policy, .. } = &mut *feedback;
-                let aom = aom.as_mut().unwrap();
-                if let Some(buffer) = info.buffer() {
-                    if ingress {
-                        aom.entered(buffer.pts(), started.elapsed().as_micros() as i64);
-                    } else if let Some(frame) = aom.emitted(buffer.pts()).filter(|_| buffer.size() > 0) {
-                        // Replay only matched pairs. The src probe runs
-                        // before pushing this output downstream.
-                        let id = aom.usage.started(frame.input, frame.started_us, policy);
-                        aom.usage.completed(id, frame.input, now_us, policy);
+                let Feedback { service, policy, .. } = &mut *feedback;
+                let service = service.as_mut().unwrap();
+                if let Some(buffer) = info.buffer_mut() {
+                    match &mut service.timing {
+                        Timing::Aom(aom) if ingress => {
+                            aom.entered(buffer.pts(), started.elapsed().as_micros() as i64, service.input)
+                        }
+                        Timing::Aom(aom) => {
+                            if let Some(frame) = aom.emitted(buffer.pts()).filter(|_| buffer.size() > 0) {
+                                let id = service.usage.started(frame.input, frame.started_us, policy);
+                                service.usage.completed(id, frame.input, now_us, policy);
+                            }
+                        }
+                        Timing::Hardware { aligned, output_wait } => {
+                            let current = worker.output_wait.load(Ordering::Acquire);
+                            if *output_wait != current {
+                                service.usage.discard_incomplete();
+                                *output_wait = current;
+                            }
+                            if ingress {
+                                let writable = if current % 2 == 0 && id.is_some() {
+                                    Some(buffer.make_mut())
+                                } else { None };
+                                let start_us = started.elapsed().as_micros() as i64;
+                                service.usage.admitted(id, service.input, start_us, policy);
+                                if let Some(writable) = writable {
+                                    stamp_admission(writable, &reference, start_us);
+                                }
+                            } else if (*aligned || buffer.flags().contains(gst::BufferFlags::MARKER))
+                                && buffer.size() > 0 && !buffer.flags().intersects(
+                                    gst::BufferFlags::HEADER | gst::BufferFlags::CORRUPTED | gst::BufferFlags::GAP,
+                                )
+                            {
+                                let id = id.filter(|_| current % 2 == 0);
+                                let start = id.and_then(|_| admission_time(buffer, &reference));
+                                service.usage.paired_output(id, start, service.input, now_us, policy);
+                            }
+                        }
                     }
                 } else if let Some(event) = info.event() {
                     match event.view() {
                         gst::EventView::Caps(caps) => {
-                            aom.pending = None;
                             if ingress {
-                                aom.pixels = gst_video::VideoInfo::from_caps(caps.caps())
-                                    .ok()
-                                    .and_then(|info| info.width().checked_mul(info.height()))
-                                    .unwrap_or(0);
+                                service.input.pixels = gst_video::VideoInfo::from_caps(caps.caps())
+                                    .ok().and_then(|info| info.width().checked_mul(info.height())).unwrap_or(0);
+                            } else if let Timing::Hardware { aligned, .. } = &mut service.timing {
+                                *aligned = caps.caps().structure(0)
+                                    .and_then(|s| s.get::<&str>("alignment").ok())
+                                    .is_some_and(|value| matches!(value, "au" | "tu" | "frame"));
                             }
                         }
-                        gst::EventView::Segment(_)
-                        | gst::EventView::FlushStart(_)
-                        | gst::EventView::FlushStop(_) => aom.pending = None,
-                        _ => {}
+                        gst::EventView::Segment(_) | gst::EventView::FlushStart(_) | gst::EventView::FlushStop(_) => {}
+                        _ => return gst::PadProbeReturn::Ok,
+                    }
+                    match &mut service.timing {
+                        Timing::Aom(aom) => aom.pending = None,
+                        // The output's first CAPS/SEGMENT often follows the first input.
+                        // The input stream owns reconfiguration and timing retirement.
+                        Timing::Hardware { .. } if ingress => service.usage.discard_incomplete(),
+                        Timing::Hardware { .. } => {}
                     }
                 }
                 gst::PadProbeReturn::Ok
             })
-            .with_context(|| format!("could not observe AOM {pad}"))?;
+            .with_context(|| format!("could not observe encoder {pad}"))?;
     }
     Ok(())
 }
@@ -769,8 +850,16 @@ async fn run(
     let output_pad = sink
         .static_pad("sink")
         .context("encoded sink pad missing")?;
-    let (codec, messages) = Codec::new(&clock, settings, family, execution, sink, encoder)?;
+    let (codec, messages) = Codec::new(&clock, settings, family, execution, sink.clone(), encoder)?;
     let aom = aom_encoder(&codec.encoder);
+    let hardware = codec.encoder.factory().filter(|factory| factory.metadata("klass")
+        .is_some_and(|class| class.split('/').any(|part| part == "Hardware")));
+    let hardware_timing = hardware.is_some();
+    let implementation = hardware.map(|factory| EncoderImplementation {
+        provider: Some(factory.name().to_string()), execution: ActualEncoderExecution::Hardware,
+    }).or_else(|| aom.then(|| EncoderImplementation {
+        provider: Some("libaom".into()), execution: ActualEncoderExecution::Software,
+    }));
     let started = Instant::now();
     let mut dropper = FrameDropper::new();
     dropper.set_rates(settings.bitrate as f32 / 1_000.0, 0.0);
@@ -778,20 +867,31 @@ async fn run(
         policy: QualityPolicy::new(family, settings.degradation_preference, 0),
         dropper,
         qp: (family == VideoCodec::H264).then(qp::H264::default),
-        aom: aom.then(|| AomService {
-            usage: ProcessingFeedback::new(
-                ActualEncoderExecution::Software,
-                requested_max.unwrap_or(30),
-                0,
-            ),
-            pending: None,
-            pixels: 0,
-            fps: 0,
+        service: implementation.as_ref().map(|provider| EncoderService {
+            usage: ProcessingFeedback::new(provider.execution, requested_max.unwrap_or(30), 0),
+            input: Input { pixels: 0, fps: 0 },
+            timing: if hardware_timing {
+                Timing::Hardware { aligned: false, output_wait: 0 }
+            } else {
+                Timing::Aom(AomService::default())
+            },
         }),
     }));
-    if aom {
-        install_aom_probes(&codec.encoder, &feedback, started)?;
+    if aom || hardware_timing {
+        install_encoder_probes(&codec.encoder, &feedback, started, hardware_timing, shared)?;
     }
+    // The pipeline destructor waits for streaming callbacks even on a bus error
+    // or panic. Release a full output handoff before that destructor can run.
+    struct Delivery<'a>(&'a Shared);
+    impl Drop for Delivery<'_> {
+        fn drop(&mut self) { self.0.stop(); }
+    }
+    let _delivery = Delivery(shared);
+    let handoff = shared.clone();
+    sink.set_callbacks(gst_app::AppSinkCallbacks::builder().new_sample(move |sink| {
+        let sample = sink.pull_sample().map_err(|_| gst::FlowError::Flushing)?;
+        if handoff.deliver(sample) { Ok(gst::FlowSuccess::Ok) } else { Err(gst::FlowError::Flushing) }
+    }).build());
     let worker = Arc::downgrade(shared);
     let completed = feedback.clone();
     output_pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
@@ -806,9 +906,9 @@ async fn run(
                 buffer.size(),
                 buffer.flags().contains(gst::BufferFlags::DELTA_UNIT),
             );
-            if aom {
+            if let Some(implementation) = &implementation {
                 if let Some(worker) = worker.upgrade() {
-                    worker.state.lock().unwrap().aom_output = true;
+                    worker.state.lock().unwrap().implementation.get_or_insert_with(|| implementation.clone());
                 }
             }
         }
@@ -918,9 +1018,9 @@ async fn run(
                 cadence.accept(timestamp);
             }
             admission_rate = AdmissionRate::default();
-            if let Some(aom) = feedback.lock().unwrap().aom.as_mut() {
-                aom.fps = 0;
-                aom.usage.target_frame_rate(frame_limit.unwrap_or(30));
+            if let Some(service) = feedback.lock().unwrap().service.as_mut() {
+                service.input.fps = 0;
+                service.usage.target_frame_rate(frame_limit.unwrap_or(30));
             }
         }
         if !repeated {
@@ -934,8 +1034,8 @@ async fn run(
                     }
                 }
                 let mut feedback = feedback.lock().unwrap();
-                if let Some(aom) = feedback.aom.as_mut() {
-                    aom.fps = fps.round() as u32;
+                if let Some(service) = feedback.service.as_mut() {
+                    service.input.fps = fps.round() as u32;
                 }
                 if feedback.dropper.should_drop_at_rate(current.bitrate as f32 / 1_000.0, fps) && !force {
                     feedback.policy.report_drop();
@@ -1005,8 +1105,60 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    #[test]
+    fn hardware_frame_id_matches_across_encoder_segment_offsets() -> Result<()> {
+        gst::init()?;
+        let observed = |offset| -> Result<_> {
+            let pad = gst::Pad::builder(gst::PadDirection::Src).build();
+            pad.set_active(true)?;
+            let mut segment = gst::FormattedSegment::<gst::ClockTime>::new();
+            segment.set_start(gst::ClockTime::from_seconds(offset));
+            pad.store_sticky_event(&gst::event::Segment::new(&segment))?;
+            let mut buffer = gst::Buffer::new();
+            assert!(frame_id(&pad, &buffer).is_none());
+            buffer.make_mut().set_pts(gst::ClockTime::from_mseconds(offset * 1000 + 37));
+            Ok(frame_id(&pad, &buffer))
+        };
+        assert_eq!(observed(0)?, Some(37_000_000));
+        assert_eq!(observed(3600)?, observed(0)?);
+        Ok(())
+    }
+
     fn software_encoder() -> Result<gst::Element> {
         Ok(gst::ElementFactory::make("x264enc").build()?)
+    }
+
+    #[test]
+    #[ignore = "requires the system GStreamer x264 encoder"]
+    fn codec_frame_preserves_its_own_admission_stamp_and_source_pts() -> Result<()> {
+        gst::init()?;
+        let pipeline = Pipeline(gst::Pipeline::new());
+        let raw = gst::Caps::builder("video/x-raw")
+            .field("format", "I420").field("width", 64i32).field("height", 64i32)
+            .field("framerate", gst::Fraction::new(25, 1)).build();
+        let input = gst_app::AppSrc::builder().format(gst::Format::Time).caps(&raw).build();
+        let encoder = software_encoder()?;
+        encoder.set_property_from_str("tune", "zerolatency");
+        let output = gst_app::AppSink::builder().sync(false).async_(false).build();
+        let elements: [&gst::Element; 3] = [input.upcast_ref(), &encoder, output.upcast_ref()];
+        pipeline.0.add_many(elements)?;
+        gst::Element::link_many(elements)?;
+        pipeline.0.set_state(gst::State::Playing)?;
+        let reference = gst::Caps::builder("timestamp/x-piik-encoder-admission").field("worker", 1u64).build();
+        let src = encoder.static_pad("src").context("missing encoder src pad")?;
+        for (pts_ms, start) in [(40, Some(51_000)), (80, None)] {
+            let mut buffer = gst::Buffer::from_mut_slice(vec![128u8; 64 * 64 * 3 / 2]);
+            let writable = buffer.make_mut();
+            writable.set_pts(gst::ClockTime::from_mseconds(pts_ms));
+            writable.set_duration(gst::ClockTime::from_mseconds(40));
+            if let Some(start) = start { stamp_admission(writable, &reference, start); }
+            input.push_buffer(buffer)?;
+            let sample = output.try_pull_sample(gst::ClockTime::from_seconds(3)).context("missing x264 output")?;
+            let encoded = sample.buffer().context("missing x264 AU")?;
+            assert_eq!(frame_id(&src, encoded), Some((pts_ms * 1_000_000) as i64));
+            assert_eq!(admission_time(encoded, &reference), start);
+        }
+        Ok(())
     }
     fn publish(frames: &Frames, width: u32, height: u32, index: u8) -> Result<Instant> {
         publish_at(frames, width, height, index, frames.clock().now()?)
@@ -1041,29 +1193,25 @@ mod tests {
 
     #[test]
     fn aom_service_only_accepts_unambiguous_frame_pairs() {
-        let mut service = AomService {
-            usage: ProcessingFeedback::new(ActualEncoderExecution::Software, 30, 0),
-            pending: None,
-            pixels: 320 * 192,
-            fps: 24,
-        };
+        let mut service = AomService::default();
+        let input = Input { pixels: 320 * 192, fps: 24 };
         let pts = |index| Some(gst::ClockTime::from_mseconds(index));
-        service.entered(pts(1), 2_000);
+        service.entered(pts(1), 2_000, input);
         let frame = service.emitted(pts(1)).unwrap();
         assert_eq!(
             (frame.started_us, frame.input.pixels, frame.input.fps),
             (2_000, 320 * 192, 24)
         );
 
-        service.entered(pts(2), 35_000);
-        service.entered(pts(3), 68_000);
+        service.entered(pts(2), 35_000, input);
+        service.entered(pts(3), 68_000, input);
         assert!(service.emitted(pts(3)).is_none());
-        service.entered(pts(4), 101_000);
+        service.entered(pts(4), 101_000, input);
         assert!(service.emitted(pts(2)).is_none());
         assert!(service.emitted(pts(4)).is_none());
-        service.entered(None, 134_000);
+        service.entered(None, 134_000, input);
         assert!(service.emitted(None).is_none());
-        service.entered(pts(5), 167_000);
+        service.entered(pts(5), 167_000, input);
         assert_eq!(service.emitted(pts(5)).unwrap().started_us, 167_000);
     }
 
@@ -1109,7 +1257,6 @@ mod tests {
     #[tokio::test]
     async fn worker_unwind_releases_waiting_reader_and_fails_join() -> Result<()> {
         gst::init()?;
-        let sink = gst_app::AppSink::builder().build();
         let shared = Arc::new(Shared::default());
         let worker = shared.clone();
         let (release, gate) = std::sync::mpsc::channel();
@@ -1121,7 +1268,6 @@ mod tests {
         });
         let mut encoding = Encoding {
             shared,
-            samples: sink.stream(),
             clock: Clock::new(),
             thread: Some(thread),
         };
@@ -1206,7 +1352,7 @@ mod tests {
         );
         next(&mut slow).await.context("initial slow AU")?;
         let mut last = first.presentation_time;
-        // Leave the other appsink unread until both its AU slots and input
+        // Leave the other handoff unread until both its AU slots and input
         // backpressure are occupied. The healthy encoder must keep delivering.
         for index in 1..=16 {
             tokio::time::sleep(Duration::from_millis(40)).await;
@@ -1220,6 +1366,8 @@ mod tests {
             );
             last = frame.presentation_time;
         }
+        ensure!(slow.shared.output_wait.load(Ordering::Acquire) % 2 == 1,
+            "the slow encoder never waited for its full output");
         slow.control().stop();
         ensure!(
             tokio::time::timeout(Duration::from_secs(3), slow.recv())

@@ -10,6 +10,7 @@ use super::ActualEncoderExecution;
 use std::collections::VecDeque;
 
 const MIN_SAMPLES: u64 = 120;
+const OBSERVATION_US: i64 = 1_000_000;
 const FRAME_TIMEOUT_US: i64 = 1_500_000;
 const INITIAL_CHECKS: u64 = 3;
 const HIGH_CHECKS: u32 = 2;
@@ -96,20 +97,15 @@ impl ProcessingUsage {
             },
         }
     }
-    fn started(&mut self, id: i64, now_us: i64, previous_start_us: Option<i64>) {
+    fn capture_interval(&mut self, now_us: i64, previous_start_us: Option<i64>) {
         if let Some(previous) = previous_start_us {
             let sample_ms = (1e-3_f64 * (now_us - previous) as f64) as f32;
             let exponent = (sample_ms / (1000.0_f32 / 30.0)).min(7.0);
             self.frame_diff_ms.apply(exponent, sample_ms);
         }
-        self.pending.push_back(FrameTiming {
-            id,
-            started_us: now_us,
-            completed_us: None,
-        });
     }
-    fn completed(&mut self, id: i64, now_us: i64) -> Option<i32> {
-        if let Some(frame) = self.pending.iter_mut().find(|frame| frame.id == id) {
+    fn completed(&mut self, id: Option<i64>, now_us: i64) -> Option<i32> {
+        if let Some(frame) = id.and_then(|id| self.pending.iter_mut().find(|frame| frame.id == id)) {
             frame.completed_us = Some(now_us);
             self.last_completed_us = Some(now_us);
         }
@@ -119,7 +115,7 @@ impl ProcessingUsage {
         while self
             .pending
             .front()
-            .is_some_and(|frame| now_us - frame.started_us >= 1_000_000)
+            .is_some_and(|frame| now_us - frame.started_us >= OBSERVATION_US)
         {
             let frame = self.pending.pop_front().unwrap();
             if let Some(completed) = frame.completed_us {
@@ -159,7 +155,10 @@ pub(super) struct EncodeUsage {
     usage: ProcessingUsage,
     percent: Option<i32>,
     process_count: u64,
-    last_started_us: Option<i64>,
+    // (admission time, source id). The Linux frame-owned path has strictly
+    // increasing source PTS, which orders admissions in the same microsecond.
+    last_started: Option<(i64, Option<i64>)>,
+    retired_through: Option<(i64, Option<i64>)>,
     pixels: u32,
     target_fps: u32,
     last_overuse_ms: i64,
@@ -175,7 +174,8 @@ impl EncodeUsage {
             usage: ProcessingUsage::new(Thresholds::for_execution(execution)),
             percent: None,
             process_count: 0,
-            last_started_us: None,
+            last_started: None,
+            retired_through: None,
             pixels: 0,
             target_fps: 30,
             last_overuse_ms: -1,
@@ -194,37 +194,76 @@ impl EncodeUsage {
         self.usage.max_sample_diff_ms = (1000 / self.target_fps.max(7)) as f32 * 1.35;
     }
     pub fn started(&mut self, id: i64, pixels: u32, now_us: i64) {
+        self.admitted(Some(id), pixels, now_us);
+        self.usage.pending.push_back(FrameTiming {
+            id,
+            started_us: now_us,
+            completed_us: None,
+        });
+    }
+
+    /// Record every admission. A codec that owns each frame's timing keeps
+    /// its start until output and does not allocate an uncompleted entry here.
+    pub fn admitted(&mut self, id: Option<i64>, pixels: u32, now_us: i64) {
         // Synchronous encode time is busy work, not an idle input gap.
         if pixels != self.pixels
             || self
-                .last_started_us
+                .last_started.map(|(time, _)| time)
                 .max(self.usage.last_completed_us)
                 .is_some_and(|last| now_us - last > FRAME_TIMEOUT_US)
         {
             self.pixels = pixels;
             self.usage = ProcessingUsage::new(self.usage.thresholds);
-            self.last_started_us = None;
+            self.retired_through = self.retired_through.max(self.last_started);
+            self.last_started = None;
             self.process_count = 0;
             self.percent = None;
             // Geometry/gap resets samples and initial checks, but preserves
             // target cadence and resource ramp-up history, exactly as ResetAll.
             self.target_frame_rate(self.target_fps);
         }
-        self.usage.started(id, now_us, self.last_started_us);
-        self.last_started_us = Some(now_us);
+        self.usage.capture_interval(now_us, self.last_started.map(|(time, _)| time));
+        // An admission without PTS advances cadence but has no matchable ID.
+        // Preserve ordering against identified admissions within this clock tick.
+        self.last_started = Some((now_us, id.or_else(|| self.last_started.and_then(|(_, id)| id))));
     }
     /// Default Usage1 ignores explicit duration and capture timestamp. Pairing
     /// the real admission/completion is essential; those extra arguments are
     /// omitted here rather than pretending they can correct delayed observations.
     pub fn completed(&mut self, id: i64, now_us: i64) {
+        self.finish_output(Some(id), now_us);
+    }
+    fn finish_output(&mut self, id: Option<i64>, now_us: i64) {
         if self.usage.completed(id, now_us).is_some() {
             self.percent = Some(self.usage.percent());
         }
     }
 
-    #[cfg(any(windows, test))]
+    /// Each output advances the same window, even when its input is unknown.
+    /// The codec supplies the observed start for a matched input; repeated
+    /// layer outputs replace its last-send time until the window consumes it.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn paired_output(&mut self, id: Option<i64>, started_us: Option<i64>, now_us: i64) {
+        if let Some((id, start)) = id.zip(started_us) {
+            let key = (start, Some(id));
+            if Some(key) > self.retired_through {
+                let pending = &mut self.usage.pending;
+                let at = pending.partition_point(|f| (f.started_us, Some(f.id)) < key);
+                if pending.get(at).is_none_or(|f| f.id != id) {
+                    pending.insert(at, FrameTiming { id, started_us: start, completed_us: None });
+                }
+            }
+        }
+        // Match first. A first completion after a long silence can itself be
+        // older than the window, provided no earlier output already retired it.
+        self.finish_output(id, now_us);
+        self.retired_through = self.retired_through.max(Some((now_us - OBSERVATION_US, Some(i64::MAX))));
+    }
+
+    #[cfg(any(windows, target_os = "linux", test))]
     pub fn discard_incomplete(&mut self) {
         self.usage.pending.retain(|frame| frame.completed_us.is_some());
+        self.retired_through = self.retired_through.max(self.last_started);
     }
 
     /// Called on a due check by the existing owner. This is the algorithm body,
@@ -274,6 +313,84 @@ impl EncodeUsage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_owned_timing_matches_eager_observations_after_every_event() {
+        enum Event { Start(i64, u32), Output(i64, Option<i64>), Discard, Check }
+        let mut events = vec![
+            (0, Event::Start(0, 100)),
+            // Match before eviction, including the first completion after 1s.
+            (1_200_000, Event::Output(0, Some(0))),
+            (1_200_000, Event::Start(1, 100)),
+            (1_200_000, Event::Start(2, 100)),
+            (1_200_000, Event::Output(2, Some(1_200_000))),
+            (1_200_000, Event::Discard),
+            (1_200_000, Event::Start(3, 100)),
+            (1_200_001, Event::Output(1, Some(1_200_000))),
+            (1_200_002, Event::Output(2, Some(1_200_000))),
+            (1_200_002, Event::Output(2, None)),
+            (1_200_003, Event::Output(3, Some(1_200_000))),
+            (1_210_000, Event::Start(4, 100)),
+            (1_210_001, Event::Start(5, 200)),
+            (1_220_000, Event::Output(4, Some(1_210_000))),
+            (2_210_001, Event::Output(-1, None)),
+            (2_220_000, Event::Output(5, Some(1_210_001))),
+        ];
+        // Dropped inputs, overlapping completions in a different order from
+        // admission, repeat layer outputs, and regular upstream due checks.
+        for n in 0..3_200 {
+            let start = 4_000_000 + n * 33_000;
+            let id = n + 6;
+            events.push((start, Event::Start(id, 200)));
+            if n % 7 != 0 {
+                let finish = start + if n < 1_800 { 150_000 } else { 5_000 }
+                    + if n % 3 == 0 { 110_000 } else { 0 };
+                events.push((finish, Event::Output(id, Some(start))));
+                if n % 5 == 0 {
+                    events.push((finish + 10_000, Event::Output(id, Some(start))));
+                }
+            }
+        }
+        for check in 0..24 {
+            events.push((100_000 + check * CHECK_INTERVAL_US, Event::Check));
+        }
+        events.sort_by_key(|event| event.0);
+        let mut eager = EncodeUsage::new(ActualEncoderExecution::Hardware, 30);
+        let mut paired = EncodeUsage::new(ActualEncoderExecution::Hardware, 30);
+        for (at, event) in events {
+            match event {
+                Event::Start(id, pixels) => {
+                    eager.started(id, pixels, at);
+                    paired.admitted(Some(id), pixels, at);
+                }
+                Event::Output(id, start) => {
+                    eager.completed(id, at);
+                    paired.paired_output((id >= 0).then_some(id), start, at);
+                }
+                Event::Discard => {
+                    eager.discard_incomplete();
+                    paired.discard_incomplete();
+                }
+                Event::Check => assert_eq!(eager.check(at), paired.check(at)),
+            }
+            let a = &eager.usage;
+            let b = &paired.usage;
+            assert_eq!(a.count, b.count);
+            assert_eq!(a.frame_diff_ms.value.to_bits(), b.frame_diff_ms.value.to_bits());
+            assert_eq!(a.processing_ms.value.to_bits(), b.processing_ms.value.to_bits());
+            assert_eq!(a.last_completed_us, b.last_completed_us);
+            assert_eq!(a.last_processed_start_us, b.last_processed_start_us);
+            assert_eq!(eager.percent, paired.percent);
+            assert!(b.pending.iter().all(|f| f.completed_us.is_some()));
+        }
+        assert!(paired.usage.count > MIN_SAMPLES);
+        let mut drops = EncodeUsage::new(ActualEncoderExecution::Hardware, 30);
+        for id in 0..100_000 {
+            drops.admitted((id % 2 == 0).then_some(id), 200, id * 33_000);
+        }
+        assert!(drops.usage.pending.is_empty());
+        assert_eq!(drops.usage.count, 0);
+    }
     #[test]
     fn slow_successes_match_the_upstream_overuse_and_recovery_trace() {
         // Fixed actual-SDK reference at this file's pin: 100ms work/33ms input,
@@ -350,11 +467,11 @@ mod tests {
             detector.completed(d, 155_000);
 
             // Age observations separately to inspect the estimator's actual samples.
-            assert_eq!(detector.usage.completed(-1, 1_000_000), Some(25_000));
+            assert_eq!(detector.usage.completed(None, 1_000_000), Some(25_000));
             let overlap = (!waited).then_some(25_000);
-            assert_eq!(detector.usage.completed(-1, 1_010_000), overlap);
-            assert_eq!(detector.usage.completed(-1, 1_020_000), overlap);
-            assert_eq!(detector.usage.completed(-1, 1_140_000), Some(15_000));
+            assert_eq!(detector.usage.completed(None, 1_010_000), overlap);
+            assert_eq!(detector.usage.completed(None, 1_020_000), overlap);
+            assert_eq!(detector.usage.completed(None, 1_140_000), Some(15_000));
         }
     }
 

@@ -50,7 +50,17 @@ impl ProcessingFeedback {
         self.check_due(input, now_us, policy);
         self.detector.completed(id, now_us);
     }
-    #[cfg(windows)]
+    #[cfg(target_os = "linux")]
+    pub fn admitted(&mut self, id: Option<i64>, input: Input, now_us: i64, policy: &mut QualityPolicy) {
+        self.check_due(input, now_us, policy);
+        self.detector.admitted(id, input.pixels, now_us);
+    }
+    #[cfg(target_os = "linux")]
+    pub fn paired_output(&mut self, id: Option<i64>, start_us: Option<i64>, input: Input, now_us: i64, policy: &mut QualityPolicy) {
+        self.check_due(input, now_us, policy);
+        self.detector.paired_output(id, start_us, now_us);
+    }
+    #[cfg(any(windows, target_os = "linux"))]
     pub fn discard_incomplete(&mut self) {
         self.detector.discard_incomplete();
     }
