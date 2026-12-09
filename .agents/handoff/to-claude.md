@@ -84,5 +84,14 @@ changed: this is a specific lead, not yet a diagnosis of that phone.
 `09ccee3a9` makes Open cancelable and restores
 access to diagnostics from its waiting modal; it does not claim the field
 cause fixed. The owner explicitly retained the site-marker and certificate
-checks. beta.125 remains the delivered package; none of the carrier work above
-has been packaged yet.
+checks. The next runtime task is to isolate synchronous Android verification
+from independent local requests while retaining the existing trust policy;
+blocking-task handoff alone cannot cancel verification or establish the field cause.
+
+The local beta.126 candidate is now packaged at `62de6ebd4`: Windows x64 App,
+Linux x64 Server and universal Android use the same Web build. Windows and Linux
+package startup/shutdown passed. Android API 35 x86_64 passed update from 125,
+generated-data retention, local room/App linkage, actual full diagnostic ZIP
+download and notification stop; ARM64 has package verification only. It includes
+the carrier work above, Open cancellation and launcher diagnostics. The phone
+stall remains open, and no TLS policy or runtime scheduling change is in this package.

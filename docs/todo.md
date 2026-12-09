@@ -225,6 +225,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   timers. Local HTTP, self-signed HTTPS and one ordinary public-CA HTTPS
   control did not reproduce this; the affected phone's blocked operation
   remains unlocated.
+  Isolate synchronous Android certificate verification from independent local
+  requests without changing the trust policy. This preserves local service
+  progress; cancellation of the verification itself is a separate upstream limit.
   Locate beta.120's reported minutes-long Open request before the temporary-address
   error. The source probe's five-second timeout does not cover the whole launcher
   operation; correlate the saved Open timing, Browser timing and the same
