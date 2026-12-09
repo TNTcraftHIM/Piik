@@ -53,9 +53,6 @@
 
 :root:is([data-theme="dark"], .dark) {
   --surface-floating: color-mix(in srgb, var(--paper) 94%, white);
-}
-
-html[data-theme="dark"] {
   color-scheme: dark;
   --frame: #1d2633;
   --stage: #141517;
