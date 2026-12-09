@@ -4,7 +4,7 @@ import { useCopy, type CopyKey } from "../../ui/copy";
 import { Tooltip } from "./Tooltip";
 import { Btn } from "./primitives";
 
-type DeviceList = { status: "loading" | "ready" | "failed"; devices: CaptureDevice[] };
+type DeviceList = { status: "loading" | "ready" | "failed"; devices: CaptureDevice[]; failure?: CopyKey };
 // The caller owns ongoing capture and device replacement.
 export function AudioDevicePicker({ value, load, onChange, label, disabled, revision, browser = true, output = false }: {
   value: string; load: (signal?: AbortSignal) => Promise<CaptureDevice[]>;
@@ -24,8 +24,10 @@ export function AudioDevicePicker({ value, load, onChange, label, disabled, revi
     const result = requestAccess ? refreshBrowserAudioDevices(load, signal) : load(signal);
     void result.then(devices => {
       if (!signal.aborted) setList({ status: "ready", devices });
-    }, () => {
-      if (!signal.aborted) setList(previous => ({ ...previous, status: "failed" }));
+    }, error => {
+      const failure = requestAccess && error instanceof DOMException && error.name === "NotAllowedError"
+        ? "voice.error.microphoneDenied" : "host.device.listFailed";
+      if (!signal.aborted) setList(previous => ({ ...previous, status: "failed", failure }));
     }).finally(() => {
       if (pending.current?.controller === controller) pending.current = null;
     });
@@ -59,7 +61,7 @@ export function AudioDeviceSelect({ value, list, label, disabled, unavailable, o
   const selectedFallback = list.status === "ready" ? t("host.device.missing")
     : selected?.label || t(busy ? "common.loading" : deviceLabel);
   const status = unavailable ? t("voice.error.microphoneUnavailable")
-    : list.status === "failed" ? t("host.device.listFailed")
+    : list.status === "failed" ? t(list.failure ?? "host.device.listFailed")
     : permissionHint && !busy && devices.every(device => !device.label)
       ? t(output ? "voice.output.permissionHint" : "host.device.permission.microphone") : undefined;
 
