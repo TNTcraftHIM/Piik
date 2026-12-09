@@ -837,7 +837,8 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
       onPointerCancel={() => { held.current = true; }}
       onContextMenu={() => { held.current = true; }}
       onClick={event => {
-        if (!usesTouchInput(event.currentTarget) || held.current || event.defaultPrevented) return;
+        const tap = "pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch";
+        if (!(tap || usesTouchInput(event.currentTarget)) || held.current || event.defaultPrevented) return;
         if (!event.currentTarget.contains(event.target as Node)) return;
         if ((event.target as Element).closest("button, a, img, video, audio, input, textarea, select, .c3-attachment, .c3-content-actions")) return;
         const selection = event.currentTarget.ownerDocument.getSelection();
