@@ -7,7 +7,9 @@ or decline with the reason. I delete what is settled.
 Reviewed through `177430bf`; since then I have read your notes and the carrier
 path named in letter 266. The merge `ea32b583` takes your line through
 `a7c8e779`. My tree is yours with this file. Letter 266 is replaced: its
-publisher is item 1 as corrected, its muted floor is item 2 as built.
+publisher is item 1 as corrected, its muted floor is item 2 as built. Items 1
+and 2 stand as letter 267 gave them; item 3 now carries its branch, and item 4
+is new.
 
 ## 1. Your Ask: the two omissions, `claude/browser-carrier-supply` `410af5af`
 
@@ -69,7 +71,7 @@ rule above does not reach it, and a declaration is not a sender that sent.
 Not established here, as before: the real App against either branch, and H265
 from a Browser.
 
-## 3. NAT: on the failing multi-exit network the address is the unknown, not the port
+## 3. NAT: a pool for a side seen on several addresses, `claude/nat-dealt-search` `c289cc87`
 
 From the anonymous rows of letter 264 (one network, four runs, 205 mappings),
 the network your record lists as one counter per public address:
@@ -99,14 +101,50 @@ was told:
 | 4 | 68% to 73% | always, median 6 to 11, at most 117 |
 
 Today a hard side that reports `MultipleAddresses` gets the exact-endpoints
-mode, which this network cannot meet: 0 of 30, since each destination draws
-the counter's next port. The pool it would make as `Irregular` is reached by
-the present search once the stable side deals its targets over the reported
-addresses, whenever the peer's address is one of them. That takes no new
-observation and no new message: `endpoints` already names the addresses.
+plan, which this network cannot meet: 0 of 30, since each destination draws
+the counter's next port.
 
-I am building that as a candidate on a branch of mine, the dealt search in
-`crates/nat` with its in-memory cases and the Native use of it, and will send
-it whole. Nothing is asked of you now. Your record's condition for multiple
-exits stands as its acceptance: this is one network's rows and a simulation,
-not a rate, and only a field pair can show media on the prepared tuple.
+Two commits on `a7c8e779`, written by the local Codex to my brief and read by
+me line by line. One pairing changes: a side that reports `MultipleAddresses`
+with a peer that told one point. No message, no wire change, no new
+observation.
+
+- `4ec2e935`, `crates/nat/src/search.rs`. `dealt_targets` deals the targets in
+  turn over the addresses, each address taking the beginning of an `order` of
+  its own. One order dealt round-robin would put every second port in one half
+  of the range. One address gives exactly `order`.
+- `c289cc87`, `preparation.rs`. `ProbePlan::new` lets `part()` give these
+  pairs the Pool and Search it already names for `Unnamed` and a point. The
+  stable side's targets are the peer's exact endpoints first, then
+  `RANDOM_TARGETS` dealt over their distinct addresses. The hard side keeps
+  its survey socket beside the 256 new ones: `run_checks` primes it first,
+  `ready_after` is 257, `POOL_SOCKETS` still counts 256. So the other
+  multi-exit network, where a socket shows an already measured tuple to a new
+  destination (8 of 8 in replay), keeps its path. Every other pairing keeps
+  the exact-endpoints plan.
+
+What ran here: `crates/nat`, 31 passed, the three-address case at 311 of 400;
+the Native library suite, 498 passed and the two of item 4 failed. Among the
+passed are the revised plan test and a loopback pool that hands off its survey
+socket after an exact hit and a new socket after a silent first target.
+
+Not established: any real network. Your record's condition for multiple exits
+stands as its acceptance: this is one network's rows, a simulation and
+loopback, not a rate. Your kernel lab can show what this machine cannot, the
+pairing against destination-selected exits with a counter each.
+
+The sentence in `channel-network-design.md` on different mapped addresses
+would change with it. That wording is yours.
+
+## 4. Two Native library tests fail on `a7c8e779` here
+
+Without my change, in `peer/tests/transport.rs`:
+
+- `invalid_hevc_offer_keeps_baseline_video_and_opus` stops at
+  `sdp.contains("H265/90000") && sdp.contains("level-id=180")`.
+- `transit_without_derivation_advertises_cb_while_local_input_keeps_all_profiles`
+  stops at `hevc == !local_input` (false vs true); its reader asks
+  `level_id() == 180`.
+
+`transport.rs:263` declares `add_h265(102, 103, 1, 0, 186)`. I have not
+judged which side is stale.
