@@ -13,6 +13,10 @@ Delivery readiness and published 2.x verification have separate records.
   through two SSRC-zero warnings without another freeze. The largest Server
   egress gap overlapped startup. The representation settled at 720p and 540p,
   so this does not resolve the reported periodic freezes at 1080p60 over WAN.
+  A separate wire control matched 24 startup warnings to outgoing PLI requests
+  that the publisher received. The [pinned SDK](https://github.com/TNTcraftHIM/str0m/blob/347912249f7e9f051255699ea28acd85ca6c6c19/src/rtp/srtp.rs#L464-L483)
+  emits this warning while protecting outbound RTCP, not while rejecting an inbound packet. That control
+  also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
   packages share one frozen revision and Web bundle. In the combined fixture,

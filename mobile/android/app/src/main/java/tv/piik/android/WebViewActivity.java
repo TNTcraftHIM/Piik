@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -14,14 +15,16 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.util.ArrayList;
-import java.util.List;
+import android.widget.Toast;
 
 public final class WebViewActivity extends Activity {
   private static final int NOTIFICATIONS = 13;
+  private static final int SAVE_DOCUMENT = 18;
   static WebViewActivity current;
 
-  private final List<WebViewDownloads> retiredDownloads = new ArrayList<>();
+  // The picker result outlives the WebView document that requested it.
+  private boolean savePending;
+  private WebViewDownloads saveOwner;
   private Runnable unregisterBack = () -> {};
   private FrameLayout content;
   private AppWebView browser;
@@ -60,6 +63,7 @@ public final class WebViewActivity extends Activity {
 
     if (state != null) {
       notificationRequest = state.getBoolean("notificationRequest");
+      savePending = state.getBoolean("savePending");
       history = (RetainedHistory) getLastNonConfigurationInstance();
     } else if (Build.VERSION.SDK_INT >= 33
         && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -97,6 +101,7 @@ public final class WebViewActivity extends Activity {
   @Override
   protected void onSaveInstanceState(Bundle state) {
     state.putBoolean("notificationRequest", notificationRequest);
+    state.putBoolean("savePending", savePending);
 
     super.onSaveInstanceState(state);
   }
@@ -125,7 +130,7 @@ public final class WebViewActivity extends Activity {
     if (runtime == null || loadedRuntime == runtime) return;
     closeBrowser();
     try {
-      browser = new AppWebView(this, content, this::webViewFailed, retiredDownloads);
+      browser = new AppWebView(this, content, this::webViewFailed);
       browser.open(runtime.entryURL(), history != null && history.runtime() == runtime ? history.state() : null);
       history = null;
       loadedRuntime = runtime;
@@ -171,14 +176,33 @@ public final class WebViewActivity extends Activity {
     }
   }
 
+  boolean chooseSaveDocument(WebViewDownloads owner, Intent intent) {
+    if (savePending) return false;
+    startActivityForResult(intent, SAVE_DOCUMENT);
+    saveOwner = owner;
+    savePending = true;
+    return true;
+  }
+
+  void retireSaveOwner(WebViewDownloads owner) {
+    if (saveOwner == owner) saveOwner = null;
+  }
+
   @Override
   protected void onActivityResult(int request, int result, Intent data) {
     super.onActivityResult(request, result, data);
-    for (var it = retiredDownloads.iterator(); it.hasNext();) {
-      if (it.next().onActivityResult(request, result, data)) {
-        it.remove();
-        return;
+    if (request == SAVE_DOCUMENT) {
+      WebViewDownloads owner = saveOwner;
+      saveOwner = null;
+      savePending = false;
+      Uri target = result == RESULT_OK && data != null ? data.getData() : null;
+      if (owner != null) {
+        owner.onSaveResult(result, target);
+      } else if (target != null && "content".equals(target.getScheme())) {
+        WebViewDownloads.discard(getApplicationContext(), target);
+        Toast.makeText(this, R.string.webview_download_cancelled, Toast.LENGTH_SHORT).show();
       }
+      return;
     }
     if (browser != null) browser.onActivityResult(request, result, data);
   }

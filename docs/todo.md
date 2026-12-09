@@ -508,8 +508,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   concurrent use. [Random-mapping and linear-extension controls](./research/nat-traversal.md#random-mapping-collision-control)
   Compare parallel surveys and search budgets under the same preparation deadline
   before changing the accepted limits.
-  Package the corrected survey client. Verify same-IP filtering separately
-  from cross-IP mapping.
+  Verify same-IP filtering separately from cross-IP mapping.
   Evaluate the isolated allocator proposal against held-out per-destination
   mappings, including burst allocations and missing observations, using the
   [authenticated kernel control](./research/nat-traversal.md#authenticated-window-comparison).

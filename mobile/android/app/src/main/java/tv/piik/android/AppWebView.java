@@ -35,11 +35,10 @@ final class AppWebView implements AutoCloseable {
   private static final int FILE_PICKER = 40;
   private static final int WEB_MEDIA = 41;
 
-  private final Activity activity;
+  private final WebViewActivity activity;
   private final FrameLayout content;
   private final Runnable rendererFailed;
   private final List<Page> pages = new ArrayList<>();
-  private final List<WebViewDownloads> retiredDownloads;
   private View fullscreen;
   private WebChromeClient.CustomViewCallback fullscreenCallback;
   private Page chooserOwner;
@@ -77,18 +76,15 @@ final class AppWebView implements AutoCloseable {
     void close() {
       abandonRequests(this);
       downloads.close();
-      if (downloads.hasPendingSave()) retiredDownloads.add(downloads);
       content.removeView(view);
       view.destroy();
     }
   }
 
-  AppWebView(Activity activity, FrameLayout content, Runnable rendererFailed,
-      List<WebViewDownloads> retiredDownloads) {
+  AppWebView(WebViewActivity activity, FrameLayout content, Runnable rendererFailed) {
     this.activity = activity;
     this.content = content;
     this.rendererFailed = rendererFailed;
-    this.retiredDownloads = retiredDownloads;
   }
 
   void open(String entry, Bundle history) {
@@ -441,10 +437,6 @@ final class AppWebView implements AutoCloseable {
       Uri[] urls = pickedFiles(result, data);
       boolean valid = urls != null && Arrays.stream(urls).allMatch(this::canReadPickedFile);
       finishChooser(valid && chooserOwner == active() ? urls : null);
-      return;
-    }
-    for (Page page : pages) {
-      if (page.downloads.onActivityResult(request, result, data)) return;
     }
   }
 

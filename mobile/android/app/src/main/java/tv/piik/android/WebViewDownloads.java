@@ -2,6 +2,7 @@ package tv.piik.android;
 
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Environment;
@@ -26,7 +27,6 @@ import java.util.concurrent.Executors;
 
 /** Downloads owned by one WebView and, for Blob data, its current main-frame document. */
 final class WebViewDownloads implements AutoCloseable {
-    static final int SAVE_DOCUMENT = 18;
     private static final String BINARY = "application/octet-stream";
     private static final int CHUNK_SIZE = 24 * 1024;
 
@@ -128,12 +128,11 @@ final class WebViewDownloads implements AutoCloseable {
             })(%s)
             """;
 
-    private final Activity activity;
+    private final WebViewActivity activity;
     private final WebView view;
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
     private WebMessagePort port;
     private Transfer transfer;
-    private boolean choosing;
     private boolean closed;
 
     private static final class Transfer {
@@ -149,7 +148,7 @@ final class WebViewDownloads implements AutoCloseable {
         }
     }
 
-    WebViewDownloads(Activity activity, WebView view) {
+    WebViewDownloads(WebViewActivity activity, WebView view) {
         this.activity = activity;
         this.view = view;
         view.setDownloadListener(this::download);
@@ -229,7 +228,7 @@ final class WebViewDownloads implements AutoCloseable {
     private void receive(JSONObject message) throws JSONException {
         String type = message.getString("type");
         if ("offer".equals(type)) {
-            if (choosing || transfer != null || !view.isShown() || !view.hasWindowFocus()) {
+            if (transfer != null || !view.isShown() || !view.hasWindowFocus()) {
                 send("failed");
                 return;
             }
@@ -238,14 +237,13 @@ final class WebViewDownloads implements AutoCloseable {
             String mediaType = mime.split(";", 2)[0].trim();
             if (!mediaType.matches("[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+")) mediaType = BINARY;
             transfer = new Transfer(message.optLong("total", -1));
-            choosing = true;
             try {
-                activity.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                boolean choosing = activity.chooseSaveDocument(this, new Intent(Intent.ACTION_CREATE_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE)
                         .setType(mediaType)
-                        .putExtra(Intent.EXTRA_TITLE, name), SAVE_DOCUMENT);
+                        .putExtra(Intent.EXTRA_TITLE, name));
+                if (!choosing) finish(transfer, "failed");
             } catch (RuntimeException error) {
-                choosing = false;
                 finish(transfer, "failed");
             }
             return;
@@ -280,29 +278,17 @@ final class WebViewDownloads implements AutoCloseable {
         }
     }
 
-    boolean onActivityResult(int request, int result, Intent data) {
-        if (request != SAVE_DOCUMENT || !choosing) return false;
-        choosing = false;
-        Uri target = result == Activity.RESULT_OK && data != null ? data.getData() : null;
+    void onSaveResult(int result, Uri target) {
         Transfer job = transfer;
-        if (job == null) {
-            if (target != null) discard(target);
-            return true;
-        }
         if (target == null || !"content".equals(target.getScheme())) {
             finish(job, result == Activity.RESULT_CANCELED ? "cancelled" : "failed");
-            return true;
+            return;
         }
         job.destination = target;
         write(job, () -> {
             job.stream = activity.getContentResolver().openOutputStream(target, "w");
             if (job.stream == null) throw new IOException("Document unavailable");
         }, "started");
-        return true;
-    }
-
-    boolean hasPendingSave() {
-        return choosing;
     }
 
     @FunctionalInterface
@@ -328,6 +314,7 @@ final class WebViewDownloads implements AutoCloseable {
 
     private void finish(Transfer job, String status) {
         transfer = null;
+        activity.retireSaveOwner(this);
         if (!"saved".equals(status) && job.destination != null) {
             writer.execute(() -> {
                 try {
@@ -335,21 +322,19 @@ final class WebViewDownloads implements AutoCloseable {
                 } catch (IOException | RuntimeException ignored) {
                     // The incomplete document still needs removal.
                 }
-                delete(job.destination);
+                delete(activity, job.destination);
             });
         }
         send(status);
     }
 
-    private void discard(Uri target) {
-        if (!"content".equals(target.getScheme())) return;
-        if (closed) CompletableFuture.runAsync(() -> delete(target));
-        else writer.execute(() -> delete(target));
+    static void discard(Context context, Uri target) {
+        CompletableFuture.runAsync(() -> delete(context, target));
     }
 
-    private void delete(Uri target) {
+    private static void delete(Context context, Uri target) {
         try {
-            DocumentsContract.deleteDocument(activity.getContentResolver(), target);
+            DocumentsContract.deleteDocument(context.getContentResolver(), target);
         } catch (IOException | RuntimeException ignored) {
             // Providers can revoke or deny deletion. Never report an incomplete write as saved.
         }

@@ -106,7 +106,7 @@ test("room settings group identity and network fields into their respective edit
   const submit = submitButton(markup);
   expect(submit).toHaveLength(1);
   expect(submit?.[0]).not.toContain("disabled");
-  expect(submit?.[0]).toContain(`form="${identity.match(/\bid="([^"]+)"/)?.[1]}"`);
+  expect(submit?.[0]).toContain(`form="${identity?.match(/\bid="([^"]+)"/)?.[1]}"`);
   const pending = submitButton(render(new Set(["room:garden"])));
   expect(pending).toHaveLength(1);
   expect(pending?.every(button => button.includes("disabled"))).toBe(true);
