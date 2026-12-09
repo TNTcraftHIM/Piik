@@ -289,6 +289,19 @@ it("reads what an owner stored beyond today's limits, and still refuses a wrong 
   expect(snapshotSchema.safeParse({ ...state, channel: { ...state.channel, rooms: [{ ...room, relayCapacity: "many" }] } }).success).toBe(false);
 });
 
+it("preserves carrier supply declarations alongside ordinary tracks", () => {
+  const pairId = crypto.randomUUID(), exchangeId = crypto.randomUUID(), flowId = crypto.randomUUID();
+  const ordinary = { flowId, streamId: "ordinary" };
+  const description = { type: "offer", sdp: "v=0\r\na=inactive\r\n" };
+  const payload = { exchangeId, description };
+  for (const family of ["av1", "h265"]) {
+    const tracks = [ordinary, { flowId, streamId: "supply", family }];
+    expect(decode(new ChannelEventDecoder(), { type: "signal", pairId, payload: { ...payload, tracks } }))
+      .toHaveProperty("payload.tracks", tracks);
+  }
+  expect(signalSchema.safeParse({ ...payload, tracks: [{ ...ordinary, family: "h264" }] }).success).toBe(false);
+});
+
 it("bounds a received signal by its event and not by its parts", () => {
   const description = (sdp: string) => ({ exchangeId: crypto.randomUUID(), description: { type: "offer", sdp } });
   const candidate = (value: string) => ({ candidate: { candidate: value } });

@@ -1026,7 +1026,7 @@ test("unsupported peer signals preserve the socket and its pending command throu
     const request = socket.sent.at(-1)!;
     const signal = (payload: unknown) => socket.receive({ type: "signal", pairId: "pair", requestId: request.requestId, payload });
     const delivered = vi.spyOn(ChannelMedia.prototype, "signal");
-    const named = { kind: "named", address: "203.0.113.5", windows: [{ first: 42000, step: 2, count: 8 }], meet: 42004 };
+    const named = { kind: "named", observed_ports: [41000], address: "203.0.113.5", windows: [{ first: 42000, step: 2, count: 8 }], meet: 42004 };
     const nativeOnly = [
       { udp: { type: "begin" } },
       { udp: { type: "offer", secret: Array(32).fill(7), observation: named } },

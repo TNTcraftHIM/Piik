@@ -283,14 +283,17 @@ mod tests {
             let au = bytes.clone();
             let provider = implementation.clone();
             let (encoding, ended) = output::Encoding::spawn(requests.clone(), move |worker| {
-                assert!(worker.output(
-                    crate::EncodedFrame {
-                        bytes: au,
-                        presentation_time: clock.instant(at),
-                        keyframe: true,
-                        vp8: None,
-                    },
-                    &provider,
+                assert!(!matches!(
+                    worker.output(
+                        crate::EncodedFrame {
+                            bytes: au,
+                            presentation_time: clock.instant(at),
+                            keyframe: true,
+                            vp8: None,
+                        },
+                        &provider,
+                    ),
+                    output::OutputStatus::Stopped
                 ));
                 requests.blocking_send(Some(at))?;
                 let _ = ready.send(());
@@ -397,14 +400,17 @@ mod tests {
         let implementations = [first.clone(), first.clone(), next.clone(), next.clone()];
         let (encoding, ended) = output::Encoding::spawn(requests, move |worker| {
             for (index, implementation) in implementations.iter().enumerate() {
-                if !worker.output(
-                    crate::EncodedFrame {
-                        bytes: vec![index as u8],
-                        presentation_time: clock.instant(at + index as i64),
-                        keyframe: index != 2,
-                        vp8: None,
-                    },
-                    implementation,
+                if matches!(
+                    worker.output(
+                        crate::EncodedFrame {
+                            bytes: vec![index as u8],
+                            presentation_time: clock.instant(at + index as i64),
+                            keyframe: index != 2,
+                            vp8: None,
+                        },
+                        implementation,
+                    ),
+                    output::OutputStatus::Stopped
                 ) {
                     break;
                 }

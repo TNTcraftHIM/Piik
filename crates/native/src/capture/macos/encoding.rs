@@ -6,6 +6,7 @@ use crate::capture::{
     cadence::{AdmissionRate, Cadence},
     encoding::{Shared, Work},
     frame_dropper::FrameDropper,
+    processing_feedback::ProcessingFeedback,
     qp, ActualEncoderExecution, EncoderImplementation, EncodingExecution, FrameTiming, Settings, VideoCodec,
 };
 use crate::{media::clock::VIDEO_RTP_TICK_NS, EncodedFrame};
@@ -312,7 +313,11 @@ fn run(
     let started = Instant::now();
     let mut policy = QualityPolicy::new(format, settings.degradation_preference, 0);
     let requested_max = (frames.timing() == FrameTiming::Capture).then_some(settings.fps);
-    let mut usage = crate::capture::software_usage::SoftwareUsage::new(requested_max.unwrap_or(30), 0);
+    let mut usage = ProcessingFeedback::new(
+        ActualEncoderExecution::Software,
+        requested_max.unwrap_or(30),
+        0,
+    );
     let mut frame_limit = requested_max;
     let mut cadence = Cadence::new(requested_max.unwrap_or(settings.fps));
     let mut admission_rate = AdmissionRate::default();

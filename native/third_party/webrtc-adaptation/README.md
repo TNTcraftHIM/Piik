@@ -20,6 +20,9 @@ is a semantic port at WebRTC commit
   `video/adaptation/encode_usage_resource.{h,cc}` own the default software
   processing-usage window, 42/85 thresholds and overuse/recovery hysteresis.
   The Rust port selects SendProcessingUsage1, without field-trial estimator2.
+- `video/adaptation/video_stream_encoder_resource_manager.cc` selects 150/200
+  thresholds for hardware acceleration. Both modes seed the filter and
+  warm-up estimate from their threshold midpoint.
 
 The quality limitation reason and its accumulated durations are a semantic port
 at WebRTC commit
@@ -42,17 +45,21 @@ Each Windows/Android encoding worker owns one policy, its applied size/cadence
 and real encoder feedback. Windows software encoders and macOS software AV1 also
 measure admitted encode work through successful completion, before output waits;
 conversion/readback and downstream waiting are outside that interval. One policy
-combines QP and processing restrictions; each worker drops its timing state at
-retirement. Maintain-framerate adjusts pixels, maintain-resolution adjusts FPS,
-and balanced uses the same upstream restriction rules. Hardware/other asynchronous
-encoders do not provide processing-usage feedback. The existing FrameDropper remains the byte-budget
+combines QP and processing restrictions. Windows hardware pairs MFT input and
+output by their full presentation timestamp. An actual downstream queue wait
+discards only unfinished timing pairs, whose completion could not be observed
+while the worker was blocked. Android uses matching complete
+MediaCodec output and selects thresholds from the actual provider's reported
+execution. Timing state is dropped when the encoder retires. Maintain-framerate
+adjusts pixels, maintain-resolution adjusts FPS, and balanced uses the same
+upstream restriction rules. The existing FrameDropper remains the byte-budget
 owner. User settings, transport allocations and capture/source timestamps retain
 their existing owners; QP and automatic restrictions do not make a new IPC loop.
 
 The port selects those defaults explicitly and uses a monotonic caller tick in
 place of TaskQueue scheduling. It omits field-trial parsing, unused QP arithmetic
 averages/media-only drop windows, encoder-specific bitrate-limit tables and the
-general ResourceAdaptationProcessor. Software usage checks are due after 100 ms,
+general ResourceAdaptationProcessor. Processing usage checks are due after 100 ms,
 then every 5 s, on the existing worker's admission/completion callbacks; blocked
 workers do not synthesize catch-up checks. Upstream balanced defaults and recovery
 hysteresis are retained. This is not the complete WebRTC sender pipeline.

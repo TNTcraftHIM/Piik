@@ -6,13 +6,20 @@ use piik_core::wire::{PictureSignal, PictureState};
 pub(super) struct Picture {
     pub(super) flow: Uuid,
     pub(super) incumbent: Uuid,
-    source_feed: crate::media::video::Video,
+    pub(super) source_feed: crate::media::video::Video,
     pub(super) output: Output,
     pub(super) exchange: Option<Uuid>,
     pub(super) accepted: bool,
     pub(super) deadline: Instant,
 }
 impl Picture {
+    pub(super) fn new(flow: Uuid, incumbent: Uuid, source_feed: crate::media::video::Video,
+        output: Output, now: Instant) -> Self
+    {
+        Self { flow, incumbent, source_feed, output, exchange: None, accepted: false,
+            deadline: now + Duration::from_millis(piik_core::SCREEN_PREPARE_MS) }
+    }
+
     pub(super) fn has_floor(&self) -> bool {
         self.output.has_floor(&self.source_feed)
     }
@@ -26,6 +33,9 @@ impl Picture {
         }
     }
     fn source_is_current(&self, source: &Source) -> bool {
+        if self.output.carrier_picture.is_some() {
+            return source.video().is_some_and(|current| current.same(&self.source_feed));
+        }
         #[cfg(feature = "capture")]
         {
             source
@@ -47,7 +57,7 @@ impl Picture {
 }
 
 #[cfg(feature = "capture")]
-fn live_capture(producers: &HashMap<Uuid, PreparedSource>, id: Uuid) -> Option<Source> {
+pub(super) fn live_capture(producers: &HashMap<Uuid, PreparedSource>, id: Uuid) -> Option<Source> {
     let owner = producers.get(&id)?;
     if !owner.selected || owner.producer.is_stopped() {
         return None;
@@ -201,17 +211,16 @@ impl Driver {
         } else {
             true
         };
-        #[cfg(feature = "capture")]
-        let authoritative = self
-            .pairs
-            .get(&pair)
-            .and_then(|p| p.picture.as_ref())
-            .is_some_and(|trial| {
-                live_capture(&self.local_producers, trial.output.source)
-                    .is_some_and(|s| trial.source_is_current(&s))
-            });
-        #[cfg(not(feature = "capture"))]
-        let authoritative = false;
+        let authoritative = self.pairs.get(&pair).and_then(|p| p.picture.as_ref()).is_some_and(|trial| {
+            if let Some(picture) = &trial.output.carrier_picture {
+                return self.carrier_picture_current(pair, trial.flow, trial.output.source, picture);
+            }
+            #[cfg(feature = "capture")]
+            return live_capture(&self.local_producers, trial.output.source)
+                .is_some_and(|s| trial.source_is_current(&s));
+            #[cfg(not(feature = "capture"))]
+            false
+        });
         let Some(p) = self.pairs.get_mut(&pair) else {
             return;
         };
@@ -260,13 +269,18 @@ impl Driver {
                 #[cfg(feature = "capture")]
                 {
                     // The selected carrier inherits this source's attempt, including after encoder failure.
-                    selected.trial_attempt = Some(trial.source_feed);
+                    if selected.carrier_picture.is_none() {
+                        selected.trial_attempt = Some(trial.source_feed);
+                    }
                 }
                 // The other media kind retains its existing Output/stream/SSRC.
                 old.close(&p.pc).await;
             }
             PictureState::Failed | PictureState::Presented => {
                 let trial = p.picture.take().unwrap();
+                if grant {
+                    p.reject_carrier_picture(&trial);
+                }
                 #[cfg(feature = "capture")]
                 if !grant {
                     p.clear_trial_attempt(&trial);
@@ -315,6 +329,7 @@ impl Driver {
                 }
             }
             if let Some(trial) = &p.picture {
+                if trial.output.carrier_picture.is_some() { continue; }
                 let serving = p
                     .outputs
                     .get(&(trial.flow, MediaKind::Video))
@@ -394,15 +409,8 @@ impl Driver {
                     candidate.close(&p.pc).await;
                     continue;
                 }
-                p.picture = Some(Picture {
-                    flow: key.0,
-                    incumbent,
-                    source_feed: source.video().expect("raw video was selected").clone(),
-                    output: candidate,
-                    exchange: None,
-                    accepted: false,
-                    deadline: now + Duration::from_millis(piik_core::SCREEN_PREPARE_MS),
-                });
+                p.picture = Some(Picture::new(key.0, incumbent,
+                    source.video().expect("raw video was selected").clone(), candidate, now));
             }
         }
     }

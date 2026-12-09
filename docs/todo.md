@@ -47,6 +47,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   execution changes for the first public release. Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.
+  Field-test Windows, Android and Linux hardware processing feedback under
+  sustained load; complete the VideoToolbox adapter.
   Account for estimator warm-up and worker replacement, and separate return
   benefit from the cold-start cost of a required H264 handoff.
   Verify macOS and Linux libaom return through the actual worker and a directly
@@ -85,12 +87,13 @@ features and reports awaiting field reproduction remain in Now or Next.
   automatic execution policy. Settle H264 receive-level admission against the
   actual negotiated format and decoder evidence before changing the existing
   profile-only compatibility rule.
-  Complete advanced-codec delivery to App-assisted viewers and through Native
-  carriers from both Browser and App publishers. The current Browser trial
-  skips layered receivers; Native ingress does not accept a terminal picture
-  trial. Keep presentation proof at the actual viewer and representation demand
-  at the carrier. The first-release scope is being reconciled with the owner
-  through Claude; preparatory interoperability work continues.
+  Complete Browser publisher implementation and end-to-end acceptance of
+  advanced-codec delivery from Browser and App publishers through a
+  participant's App to their own page. Native supply and receive lifetimes are
+  implemented; correct the relay's AV1 receive declaration and retire failed
+  publisher options with their owning feed, then verify actual presentation and compatible recovery with
+  independent audio before including the path in a candidate. Advanced pictures
+  through an App forwarding to other readers remain after-release work.
   With that path, accept an external AV1 sequence's expansion within negotiation
   by replacing the feed on an independent frame, retaining the old feed's
   declaration and the negotiated receive limit.
@@ -303,10 +306,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   replies, which remain a separate transport investigation.
   A separate beta.120 Windows report confirms both Native endpoints and twice
   stops enhanced preparation because one UDP socket observes different mapped
-  IPv4 addresses; ordinary ICE also has no consented nomination. This behavior
-  is unchanged in beta.124. Verify enhanced checks of the observed complete
-  endpoints on their original live sockets, including an unusable first
-  endpoint and a working later one. Ordinary ICE still owns final nomination;
+  IPv4 addresses; ordinary ICE also has no consented nomination. Retest that
+  network with the repaired preparation path, which retains all observed
+  endpoints on their original sockets and checks each target's response.
+  Beta.124 predates the repair. Ordinary ICE still owns final nomination;
   the field export lacks the failed pair's candidate checklist.
 - [ ] **Browser window selection stalls.** Reproduce manual selection
   of another Chrome window on the reporting machine, including window audio.

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { productVersionSchema, type ProductVersion } from "./product-version";
 import { watchFormatSchema } from "../../shared/watch-format";
+import { BETTER_VIDEO_CODECS } from "../webrtc/video-codec";
 export type { WatchFormat } from "../../shared/watch-format";
 import { videoSettingsSchema, type VideoSettings } from "../../shared/protocol";
 import {
@@ -203,7 +204,7 @@ export const signalSchema = z.object({
         return { ...candidate, ...(origin && { origin } as const) };
       return undefined;
     }).optional(),
-  tracks: z.array(z.object({ flowId: id, streamId: id })).optional(),
+  tracks: z.array(z.object({ flowId: id, streamId: id, family: z.enum(BETTER_VIDEO_CODECS).optional() })).optional(),
 }).refine(signal => Boolean(signal.description) === Boolean(signal.exchangeId), { message: "SDP requires an exchange", path: ["exchangeId"] });
 const receivedSignalSchema = z.union([
   z.looseObject({ udp: z.unknown() })

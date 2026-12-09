@@ -6,7 +6,8 @@ use super::{
     frame_dropper::FrameDropper,
     frames::RawFrame,
     mf_common::{media_type, normalize_level_1b, Com},
-    output::{fitted, Presentation, Shared},
+    output::{fitted, OutputStatus, Presentation, Shared},
+    processing_feedback::ProcessingFeedback,
     qp, CaptureClock, FrameTiming, Settings, VideoCodec,
 };
 use crate::EncodedFrame;
@@ -65,6 +66,13 @@ pub(super) struct Encoder {
     _manager: IMFDXGIDeviceManager,
     _com: Com,
 }
+struct AccessUnit {
+    bytes: Vec<u8>,
+    pts: i64,
+    keyframe: bool,
+    completed: Instant,
+}
+
 impl Drop for Encoder {
     fn drop(&mut self) {
         unsafe {
@@ -254,7 +262,7 @@ impl Encoder {
         duration: i64,
         force: bool,
         discontinuity: bool,
-    ) -> Result<()> {
+    ) -> Result<Instant> {
         unsafe {
             if force {
                 self.api
@@ -272,18 +280,19 @@ impl Encoder {
             if discontinuity {
                 sample.SetUINT32(&MFSampleExtension_Discontinuity, 1)?;
             }
+            let admitted = Instant::now();
             self.transform
                 .ProcessInput(0, &sample, 0)
                 .map_err(super::mf_common::encode_failure)
                 .context("hardware video ProcessInput")?;
-            Ok(())
+            Ok(admitted)
         }
     }
     fn output(
         &mut self,
         settings: Settings,
         input_fps: u32,
-    ) -> Result<Option<(Vec<u8>, i64, bool)>> {
+    ) -> Result<Option<AccessUnit>> {
         unsafe {
             let mut buffer = MFT_OUTPUT_DATA_BUFFER {
                 dwStreamID: 0,
@@ -303,6 +312,7 @@ impl Encoder {
             let result =
                 self.transform
                     .ProcessOutput(0, std::slice::from_mut(&mut buffer), &mut status);
+            let completed = Instant::now();
             let sample = ManuallyDrop::take(&mut buffer.pSample);
             drop(ManuallyDrop::take(&mut buffer.pEvents));
             if result
@@ -335,7 +345,12 @@ impl Encoder {
             );
             normalize_level_1b(&mut bytes);
             } else if self.codec == VideoCodec::Av1 { keyframe = self.sequence.prepare(&mut bytes, keyframe)?; }
-            Ok(Some((bytes, pts, keyframe)))
+            Ok(Some(AccessUnit {
+                bytes,
+                pts,
+                keyframe,
+                completed,
+            }))
         }
     }
     pub fn run(
@@ -372,6 +387,8 @@ impl Encoder {
         let mut rate_control_fps = current.fps;
         let mut last_rate_update_ms = 0;
         let mut policy = QualityPolicy::new(codec, settings.degradation_preference, 0);
+        let mut usage =
+            ProcessingFeedback::new(implementation.execution, requested_max.unwrap_or(30), 0);
         let mut codec_limit = initial_limit;
         let mut frame_limit = initial_limit;
         let mut cadence = Cadence::new(initial_limit.unwrap_or(settings.fps));
@@ -414,21 +431,23 @@ impl Encoder {
                     state = shared.changed.wait(state).unwrap();
                 }
             };
-            policy.tick(
-                started.elapsed().as_millis() as u64,
-                Input {
-                    pixels: current.width * current.height,
-                    fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
-                },
-            );
+            let mut input = Input {
+                pixels: current.width * current.height,
+                fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
+            };
+            policy.tick(started.elapsed().as_millis() as u64, input);
             let next_limit = policy.restrictions().frame_rate_limit(codec_limit);
             if next_limit != frame_limit {
                 frame_limit = next_limit;
+                usage.target_frame_rate(
+                    policy.restrictions().frame_rate_limit(requested_max).unwrap_or(30),
+                );
                 cadence = Cadence::new(frame_limit.unwrap_or(settings.fps));
                 if let (Some(_), Work::Frame(frame, false)) = (frame_limit, &work) {
                     cadence.accept(frame.qpc);
                 }
                 admission_rate = AdmissionRate::default();
+                input.fps = 0;
             }
             match work {
                 Work::Stop => break,
@@ -450,16 +469,26 @@ impl Encoder {
                                 need_input += 1;
                             }
                         } else if kind == METransformHaveOutput.0 as u32 {
-                            let Some((bytes, pts, keyframe)) =
-                                encoder.output(current, rate_control_fps)?
+                            let Some(AccessUnit {
+                                bytes,
+                                pts,
+                                keyframe,
+                                completed,
+                            }) = encoder.output(current, rate_control_fps)?
                             else {
                                 continue;
                             };
+                            usage.completed(
+                                pts,
+                                input,
+                                (completed - started).as_micros() as i64,
+                                &mut policy,
+                            );
                             let qp = (codec == VideoCodec::H264).then(|| encoder.qp.parse(&bytes)).flatten();
                             policy.report_encoded(qp, started.elapsed().as_micros() as u64);
                             dropper.fill(bytes.len(), !keyframe);
                             let presentation_time = clock.instant(origin.unwrap() + pts);
-                            if !shared.output(
+                            match shared.output(
                                 EncodedFrame {
                                     vp8: None,
                                     bytes,
@@ -468,7 +497,11 @@ impl Encoder {
                                 },
                                 &implementation,
                             ) {
-                                break;
+                                OutputStatus::Queued => {}
+                                // The worker could not observe MFT completions while
+                                // downstream held the queue. Keep the completed sample.
+                                OutputStatus::Waited => usage.discard_incomplete(),
+                                OutputStatus::Stopped => break,
                             }
                         } else if kind == METransformDrainComplete.0 as u32 && resizing {
                             let next = {
@@ -551,7 +584,14 @@ impl Encoder {
                     let duration = (10_000_000.0 / admission_rate.fps.unwrap_or(current.fps as f32))
                         .round()
                         .max(1.0) as i64;
-                    encoder.input(&texture, pts, duration, force, discontinuity)?;
+                    let admitted = encoder.input(&texture, pts, duration, force, discontinuity)?;
+                    input.fps = admission_rate.fps.unwrap_or(0.0).round() as u32;
+                    usage.started_with_id(
+                        pts,
+                        input,
+                        (admitted - started).as_micros() as i64,
+                        &mut policy,
+                    );
                     discontinuity = false;
                     need_input -= 1;
                     presentation.submitted(frame.qpc, qpc);

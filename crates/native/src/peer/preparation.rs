@@ -336,7 +336,7 @@ where
         .take(super::MAX_ICE_CANDIDATES)
         .map(lookup)
         .collect();
-    stream::unfold((queries, Vec::with_capacity(3)), |(mut queries, mut selected)| async move {
+    stream::unfold((queries, Vec::with_capacity(Observation::SURVEY_DESTINATIONS)), |(mut queries, mut selected)| async move {
         while let Some(result) = queries.next().await {
             let Ok(addresses) = result else { continue };
             // Each authority contributes at most one distinct IPv4 destination.
@@ -349,7 +349,7 @@ where
                 _ => None,
             }) {
                 selected.push(address);
-                if selected.len() == 3 {
+                if selected.len() == Observation::SURVEY_DESTINATIONS {
                     queries.clear();
                 }
                 return Some((address, (queries, selected)));
@@ -414,7 +414,7 @@ async fn observe(
     let began = Instant::now();
     let deadline = expires.min(began + SURVEY_BOUND);
     let socket = UdpSocket::bind((local, 0)).await?;
-    let mut observations = [None; 3];
+    let mut observations = [None; Observation::SURVEY_DESTINATIONS];
     let mut asked = Vec::with_capacity(observations.len());
     let destinations = stream::iter([first]).chain(servers);
     match timeout_at(deadline.into(), bindings(&socket, destinations, &mut asked, &mut observations)).await {
@@ -422,25 +422,23 @@ async fn observe(
         Err(elapsed) if observations.iter().all(Option::is_none) => return Err(elapsed.into()),
         Err(_) => {}
     }
-    let mut addresses = observations.iter().flatten().map(SocketAddrV4::ip);
-    let first = addresses.next().ok_or_else(|| anyhow::anyhow!("no observed endpoint"))?;
-    ensure!(addresses.all(|address| address == first), "mapping addresses differ");
-    let [Some(a), Some(b), Some(c)] = observations else {
-        let mut replies = observations.into_iter().flatten().filter(|endpoint| {
-            (Observation::Observed { address: *endpoint.ip(), port: endpoint.port() }).valid()
-        });
-        let first = replies.next().ok_or_else(|| anyhow::anyhow!("no usable observed endpoint"))?;
-        if replies.any(|other| other.port() != first.port()) {
-            return Ok((local, varying(local, &socket, &asked, &observations, began, expires).await?, None));
+    let mut endpoints = Vec::new();
+    for endpoint in observations.iter().flatten() {
+        if Observation::valid_address(*endpoint.ip()) && endpoint.port() >= 1024 && !endpoints.contains(endpoint) {
+            endpoints.push(*endpoint);
         }
-        let observed = Observation::Observed { address: *first.ip(), port: first.port() };
-        return Ok((local, observed, Some(socket)));
-    };
-    // The public peer target is checked when supplied by signaling.
-    if a == b && b == c {
-        return Ok((local, Observation::Stable { address: *c.ip(), port: c.port() }, Some(socket)));
     }
-    Ok((local, varying(local, &socket, &asked, &observations, began, expires).await?, None))
+    let first = *endpoints.first().ok_or_else(|| anyhow::anyhow!("no usable observed endpoint"))?;
+    let observation = if endpoints.iter().any(|ep| ep.ip() != first.ip()) {
+        Observation::MultipleAddresses { endpoints }
+    } else if endpoints.len() > 1 {
+        varying(local, &socket, &asked, &observations, endpoints, began, expires).await?
+    } else if observations.iter().all(|seen| *seen == Some(first)) {
+        Observation::Stable { address: *first.ip(), port: first.port() }
+    } else {
+        Observation::Observed { address: *first.ip(), port: first.port() }
+    };
+    Ok((local, observation, Some(socket)))
 }
 
 /// The survey's socket showed another port to another destination, so every new socket takes a
@@ -450,17 +448,19 @@ async fn varying(
     local: Ipv4Addr,
     socket: &UdpSocket,
     asked: &[(SocketAddrV4, Instant)],
-    observations: &[Option<SocketAddrV4>; 3],
+    observations: &[Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS],
+    endpoints: Vec<SocketAddrV4>,
     began: Instant,
     expires: Instant,
 ) -> Result<Observation> {
     let SocketAddr::V4(own) = socket.local_addr()? else { bail!("IPv4 survey socket required") };
     let answered: Vec<SocketAddrV4> =
         asked.iter().zip(observations).filter_map(|((remote, _), seen)| seen.map(|_| *remote)).collect();
-    let address = *observations.iter().flatten().next().ok_or_else(|| anyhow::anyhow!("no observed endpoint"))?.ip();
+    let address = *endpoints[0].ip();
+    let observed_ports = endpoints.iter().map(SocketAddrV4::port).collect::<Vec<_>>();
     let wider = Instant::now();
     // Of each further socket: its local port, when it asked each destination, and the answers.
-    let mut more: [(u16, Vec<(SocketAddrV4, Instant)>, [Option<SocketAddrV4>; 3]); SURVEY_SOCKETS as usize - 1] = Default::default();
+    let mut more: [(u16, Vec<(SocketAddrV4, Instant)>, [Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS]); SURVEY_SOCKETS as usize - 1] = Default::default();
     let answered = &answered;
     let asking: FuturesUnordered<_> = more.iter_mut().enumerate().map(|(index, (port, sent, seen))| async move {
         sleep_until((wider + Duration::from_millis(u64::from(SURVEY_EVERY_MS)) * index as u32).into()).await;
@@ -471,7 +471,7 @@ async fn varying(
     // What answered in time is read, and a socket that could not ask adds nothing: with too few
     // mappings the ports are not named.
     let _ = timeout_at(expires.min(wider + SURVEY_BOUND).into(), asking.for_each(|_| async {})).await;
-    let read = |socket: usize, local_port: u16, sent: &[(SocketAddrV4, Instant)], seen: &[Option<SocketAddrV4>; 3]| {
+    let read = |socket: usize, local_port: u16, sent: &[(SocketAddrV4, Instant)], seen: &[Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS]| {
         sent.iter().zip(seen).filter_map(|(&(observer, at), mapped)| Some(Sample {
             socket: socket as u16,
             local_port,
@@ -486,16 +486,16 @@ async fn varying(
     }
     let named = match tell(&samples, (began.elapsed() + OPENING_LEAD).as_millis() as u32) {
         Ok(Told::Named { windows, meet }) => Some(Observation::Named {
-            address,
+            address, observed_ports: observed_ports.clone(),
             windows: windows.iter().take(Observation::NAMED_WINDOWS)
                 .map(|window| UdpWindow { first: window.first, step: window.step, count: window.count }).collect(),
             meet,
         }),
-        Err(Unusable::AddressesDiffer) => bail!("mapping addresses differ"),
+        Err(Unusable::AddressesDiffer) => return Ok(Observation::MultipleAddresses { endpoints }),
         _ => None,
     };
     // The model's bounds meet the wire's here: what the wire would refuse is not said.
-    Ok(named.filter(Observation::valid).unwrap_or(Observation::Irregular { address }))
+    Ok(named.filter(Observation::valid).unwrap_or(Observation::Irregular { address, observed_ports }))
 }
 
 /// An observation in the terms the two sides' parts are read from.
@@ -506,7 +506,7 @@ fn told(observation: &Observation) -> Told {
             windows: windows.iter().map(|window| Window { first: window.first, step: window.step, count: window.count }).collect(),
             meet: *meet,
         },
-        Observation::Irregular { .. } | Observation::Unknown => Told::Unnamed,
+        Observation::MultipleAddresses { .. } | Observation::Irregular { .. } | Observation::Unknown => Told::Unnamed,
     }
 }
 
@@ -524,6 +524,11 @@ struct ProbePlan {
 impl ProbePlan {
     /// The sockets and targets of this side's part toward its peer.
     fn new(local: &Observation, remote: &Observation) -> Result<Self> {
+        if matches!(local, Observation::MultipleAddresses { .. }) || matches!(remote, Observation::MultipleAddresses { .. }) {
+            ensure!(local.valid() && remote.valid(), "invalid exact mapping observations");
+            let targets = remote.observed_endpoints();
+            return Ok(Self { targets, random: None });
+        }
         let Some(address) = remote.address().filter(|_| remote.valid()) else { bail!("unsupported peer mapping address") };
         let at = |port| SocketAddrV4::new(address, port);
         Ok(match part(&told(local), &told(remote)) {
@@ -586,12 +591,13 @@ impl Drop for CheckDiagnostics {
 
 impl Survey {
     pub async fn check(
-        self,
+        mut self,
         remote: Observation,
         commands: &mpsc::Sender<NativeEvent>,
         incoming: &mut mpsc::Receiver<UdpSignal>,
     ) -> Result<Prepared> {
         let kind = |observation: &Observation| match observation {
+            Observation::MultipleAddresses { .. } => MappingKind::MultipleAddresses,
             Observation::Observed { .. } => MappingKind::Observed,
             Observation::Stable { .. } => MappingKind::Stable,
             Observation::Named { .. } => MappingKind::Named,
@@ -606,6 +612,12 @@ impl Survey {
             },
         );
         let plan = ProbePlan::new(&self.observation, &remote)?;
+        if matches!(self.observation, Observation::MultipleAddresses { .. }) || matches!(remote, Observation::MultipleAddresses { .. }) {
+            self.preparation.turn.take();
+        } else if matches!(self.observation, Observation::Named { .. } | Observation::Irregular { .. }) {
+            // Named and irregular plans open new sockets; their observed fallback belongs to the original.
+            self.retained.take();
+        }
         rtc_pair(
             self.preparation.pair,
             RtcPairEvent::Hypotheses {
@@ -713,13 +725,13 @@ impl Survey {
         let provider = rtc_crypto::default_provider()?;
         let key: String = preparation.secret.iter().map(|byte| format!("{byte:02x}")).collect();
         let integrity = MessageIntegrity::new_short_term_integrity_with_provider(key.clone(), provider.crypto());
-        let mut requests = Vec::new();
-        for _ in &sockets {
+        let make_request = || -> Result<Message> {
             let mut request = Message::new();
             request.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
             integrity.add_to(&mut request)?; FINGERPRINT.add_to(&mut request)?;
-            requests.push(request);
-        }
+            Ok(request)
+        };
+        let requests = sockets.iter().map(|_| make_request()).collect::<Result<Vec<_>>>()?;
         // A search sends to each target once and a pool twice from each socket. Toward one port,
         // every socket has a request for its new mapping, one for each round and one for a check
         // that reaches it.
@@ -778,6 +790,10 @@ impl Survey {
         // An authenticated off-plan pool request may trigger one fresh return-path check.
         // Preserve the original target until its challenger proves the same socket and address.
         let mut challengers = vec![None::<(SocketAddrV4, TransactionId, bool)>; if is_pool { sockets.len() } else { 0 }];
+        // Multi-target directed checks may receive a request on a path that cannot return our response.
+        let directed = !random && plan.targets.len() > 1;
+        let multiple_targets = directed || (is_search && plan.targets.len() > 1);
+        let mut sent_to_target = HashMap::new();
         let mut winner = None;
         let mut peer_complete = false;
         let run = async {
@@ -816,7 +832,16 @@ impl Survey {
                             probe += 1; requests_left -= 1;
                             (index, target, requests[index].raw.clone(), true)
                         };
-                        sockets[index].send_to(&bytes, target).await?;
+                        if multiple_targets && is_check {
+                            // Retransmit the same transaction only to the same destination.
+                            let request = match sent_to_target.entry((index, target)) {
+                                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(make_request()?),
+                            };
+                            sockets[index].send_to(&request.raw, target).await?;
+                        } else {
+                            sockets[index].send_to(&bytes, target).await?;
+                        }
                         if is_pool && is_check {
                             if let Some((peer, _, sent)) = challengers[index].as_mut() {
                                 if *peer == target { *sent = true; }
@@ -847,14 +872,15 @@ impl Survey {
                             (message.typ != BINDING_REQUEST || challengers[index].is_some() ||
                              replies_left == 0 || requests_left == 0 || triggered_left == 0) { continue; }
                         if return_proven { selected = Some(peer); }
+                        let sent = if multiple_targets { sent_to_target.get(&(index, peer)) } else { Some(&requests[index]) };
                         let valid_response = return_proven || (!off_plan && message.typ == BINDING_SUCCESS &&
-                            message.transaction_id == requests[index].transaction_id);
-                        if selected.is_none() && (valid_response || !is_search && message.typ == BINDING_REQUEST) {
+                            sent.is_some_and(|request| message.transaction_id == request.transaction_id));
+                        if selected.is_none() && (valid_response || !directed && !is_search && message.typ == BINDING_REQUEST) {
                             selected = Some(peer);
                             outgoing.retain(|(_, target, _, _)| *target == peer);
                         }
                         let request = message.typ == BINDING_REQUEST && replies_left > 0;
-                        let reply = if request && selected.is_none() {
+                        let reply = if request && selected.is_none() && !directed {
                             pending_replies.insert(peer, message.transaction_id);
                             None
                         } else if request {
@@ -953,10 +979,10 @@ async fn bindings(
     mut servers: impl Stream<Item = SocketAddrV4> + Unpin,
     // The destinations asked and when, in the order of their observations.
     asked: &mut Vec<(SocketAddrV4, Instant)>,
-    observations: &mut [Option<SocketAddrV4>; 3],
+    observations: &mut [Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS],
 ) -> Result<()> {
     let local = socket.local_addr()?;
-    let mut clients: Vec<(SocketAddrV4, Option<Client>)> = Vec::with_capacity(3);
+    let mut clients: Vec<(SocketAddrV4, Option<Client>)> = Vec::with_capacity(Observation::SURVEY_DESTINATIONS);
     let mut servers_done = false;
     loop {
         let mut next_timeout = None;
@@ -2008,6 +2034,68 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn directed_response_must_match_the_transaction_sent_to_its_source() -> Result<()> {
+        crossed_response(None).await
+    }
+
+    #[tokio::test]
+    async fn search_response_must_match_the_transaction_sent_to_its_source() -> Result<()> {
+        crossed_response(Some(RandomRole::Search)).await
+    }
+
+    async fn crossed_response(random: Option<RandomRole>) -> Result<()> {
+        let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let first = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let second = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(a) = first.local_addr()? else { unreachable!() };
+        let SocketAddr::V4(b) = second.local_addr()? else { unreachable!() };
+        let secret = [51; 32];
+        let survey = Survey {
+            preparation: Preparation::new(Uuid::new_v4(), secret, Ipv4Addr::LOCALHOST, Instant::now() + PHASE_BOUND)?,
+            observation: Observation::Stable { address: Ipv4Addr::LOCALHOST, port: local.local_addr()?.port() },
+            retained: Some(local),
+        };
+        let (commands, _events) = mpsc::channel(2);
+        let (input, mut incoming) = mpsc::channel(2);
+        if random.is_some() { input.send(UdpSignal::Ready {}).await?; }
+        input.send(UdpSignal::Complete).await?;
+        let key: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+        let provider = rtc_crypto::default_provider()?;
+        let integrity = MessageIntegrity::new_short_term_integrity_with_provider(key.clone(), provider.crypto());
+        let peer = async {
+            let (_, first_bytes, sender) = receive(0, &first).await?;
+            let first_request = authenticated_binding(first_bytes, key.as_bytes(), provider.crypto()).unwrap();
+            let (_, second_bytes, _) = receive(0, &second).await?;
+            let second_request = authenticated_binding(second_bytes, key.as_bytes(), provider.crypto()).unwrap();
+            assert_ne!(first_request.transaction_id, second_request.transaction_id);
+            let mut response = Message::new();
+            response.build(&[Box::new(BINDING_SUCCESS), Box::new(first_request.transaction_id)])?;
+            integrity.add_to(&mut response)?;
+            // Both destinations have been probed. The first transaction's reply exits via the second.
+            second.send_to(&response.raw, sender).await?;
+            if random.is_some() {
+                // Search visits each port once. An authenticated request from A triggers another check there.
+                let mut request = Message::new();
+                request.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
+                integrity.add_to(&mut request)?;
+                first.send_to(&request.raw, sender).await?;
+            }
+            // A retransmission to the first destination still has its own original transaction.
+            let (_, repeated, _) = receive(0, &first).await?;
+            let repeated = authenticated_binding(repeated, key.as_bytes(), provider.crypto()).unwrap();
+            assert_eq!(repeated.transaction_id, first_request.transaction_id);
+            first.send_to(&response.raw, sender).await?;
+            Ok::<(), anyhow::Error>(())
+        };
+        let (prepared, ()) = tokio::time::timeout(PHASE_BOUND, async {
+            let plan = ProbePlan { targets: vec![a, b], random };
+            tokio::try_join!(survey.check_plan(plan, &commands, &mut incoming), peer)
+        }).await??;
+        assert_eq!(prepared.remote, a);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn late_neighbor_rejects_unproved_tuples_and_uses_triggered_mutual_completion(
     ) -> Result<()> {
         let pair = Uuid::new_v4();
@@ -2079,6 +2167,8 @@ pub(super) mod tests {
         wrong_request.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
         wrong.add_to(&mut wrong_request)?;
         primary.send_to(&wrong_request.raw, first_address).await?;
+        // The first target can send an authenticated request but never answers our return checks.
+        primary.send_to(&request.raw, first_address).await?;
         let first_survey = survey(first)?;
         let first_check = first_survey.check_targets(
             primary_address,
@@ -2119,22 +2209,26 @@ pub(super) mod tests {
             matches!(outsider.try_recv_from(&mut bytes), Err(error) if error.kind()==std::io::ErrorKind::WouldBlock)
         );
         let mut sent = 0;
+        let mut replies = 0;
         while let Ok((n, _)) = primary.try_recv_from(&mut bytes) {
             let mut message = Message {
                 raw: bytes[..n].to_vec(),
                 ..Default::default()
             };
             message.decode()?;
-            assert_eq!(
-                message.typ, BINDING_REQUEST,
-                "unproved primary received success"
-            );
-            sent += 1;
+            if message.typ == BINDING_SUCCESS {
+                assert_eq!(message.transaction_id, request.transaction_id);
+                replies += 1;
+            } else {
+                assert_eq!(message.typ, BINDING_REQUEST);
+                sent += 1;
+            }
         }
         assert!(
-            sent > 0 && sent <= 7,
+            sent > 0 && sent <= CHECK_ROUNDS + 1,
             "ordinary rounds exceeded their bound"
         );
+        assert_eq!(replies, 1, "only the authenticated request before selection gets a reply");
         // Preparation readers retire before the unchanged winning sockets transfer.
         first.set_nonblocking(true)?;
         second.set_nonblocking(true)?;
@@ -2573,7 +2667,7 @@ pub(super) mod tests {
             port: 42000,
         };
         let irregular = Observation::Irregular {
-            address: "203.0.113.2".parse()?,
+            observed_ports: vec![41000], address: "203.0.113.2".parse()?,
         };
         let generated = ProbePlan::new(&stable, &irregular)?;
         // Every request of the search reaches a different port.
@@ -2617,7 +2711,7 @@ pub(super) mod tests {
             Survey {
                 preparation: Preparation::new(pair, [73; 32], Ipv4Addr::LOCALHOST, expires)?,
                 observation: Observation::Irregular {
-                    address: Ipv4Addr::LOCALHOST,
+                    observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST,
                 },
                 retained: None,
             }
@@ -2686,7 +2780,7 @@ pub(super) mod tests {
         let third = Survey {
             preparation: Preparation::new(Uuid::new_v4(), [74; 32], Ipv4Addr::LOCALHOST, expires)?,
             observation: Observation::Irregular {
-                address: Ipv4Addr::LOCALHOST,
+                observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST,
             },
             retained: None,
         };
@@ -2931,12 +3025,22 @@ pub(super) mod tests {
         let public = Ipv4Addr::new(203, 0, 113, 5);
         let other = Ipv4Addr::new(198, 51, 100, 2);
         let observed = Observation::Observed { address: public, port: 42000 };
-        let irregular = Observation::Irregular { address: other };
+        let irregular = Observation::Irregular { observed_ports: vec![44000], address: other };
         let named = Observation::Named {
-            address: other,
+            observed_ports: vec![44000], address: other,
             windows: vec![UdpWindow { first: 43000, step: 2, count: 3 }, UdpWindow { first: 51000, step: -1, count: 2 }],
             meet: 43010,
         };
+        let measured = Observation::MultipleAddresses { endpoints: vec![
+            SocketAddrV4::new(public, 42000), SocketAddrV4::new(other, 42002),
+        ] };
+        for peer in [&observed, &named, &irregular, &measured] {
+            let outbound = ProbePlan::new(&measured, peer)?;
+            let inbound = ProbePlan::new(peer, &measured)?;
+            assert!(outbound.random.is_none() && inbound.random.is_none());
+            assert_eq!(outbound.targets, peer.observed_endpoints());
+            assert_eq!(inbound.targets, measured.observed_endpoints());
+        }
         let search = ProbePlan::new(&observed, &irregular)?;
         assert!(matches!(search.random, Some(RandomRole::Search)));
         assert_eq!(search.targets.len(), RANDOM_TARGETS);
@@ -3009,29 +3113,29 @@ pub(super) mod tests {
                 Uuid::new_v4(), stream::iter(addresses),
                 Instant::now() + Duration::from_secs(5),
             ).await;
-            if conflicting_ips {
-                assert_eq!(result.unwrap_err().to_string(), "mapping addresses differ");
-                while let Some(result) = responders.join_next().await { std::net::UdpSocket::bind(result??)?; }
-                continue;
-            }
             let (_, observation, retained) = result?;
-            let mut usable_ports = ports.into_iter().flatten().filter(|port| *port >= 1024);
-            let port = usable_ports.next().unwrap();
-            if usable_ports.any(|other| other != port) {
-                assert!(matches!(observation, Observation::Irregular { address } if address == public));
-                assert!(retained.is_none());
-                while let Some(result) = responders.join_next().await { std::net::UdpSocket::bind(result??)?; }
-                continue;
+            if conflicting_ips {
+                assert_eq!(observation.observed_endpoints(), [
+                    SocketAddrV4::new(public, 42000), SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 6), 42004),
+                ]);
+                assert!(matches!(observation, Observation::MultipleAddresses { .. }));
+            } else {
+                let mut usable_ports = ports.into_iter().flatten().filter(|port| *port >= 1024);
+                let port = usable_ports.next().unwrap();
+                if usable_ports.any(|other| other != port) {
+                    assert!(matches!(observation, Observation::Irregular { address, .. } if address == public));
+                } else {
+                    assert!(matches!(observation, Observation::Observed { address, port: p } if address == public && p == port));
+                }
             }
-            assert!(matches!(observation, Observation::Observed { address, port: p } if address == public && p == port));
             let socket = retained.context("missing retained observation socket")?;
             let client = socket.local_addr()?;
             while let Some(result) = responders.join_next().await { assert_eq!(result??, client); }
             drop(socket);
             std::net::UdpSocket::bind(client)?;
-            let plan = ProbePlan::new(&observation, &observation)?;
-            assert_eq!(plan.targets, [observation.target().unwrap()]);
-            assert!(plan.random.is_none());
+            if let Observation::Observed { port, .. } = observation {
+                assert_eq!(ProbePlan::new(&observation, &observation)?.targets, [SocketAddrV4::new(public, port)]);
+            }
         }
         Ok(())
     }
@@ -3102,7 +3206,7 @@ pub(super) mod tests {
     async fn all_rejected_sends_finish_bindings_without_observations() -> Result<()> {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let destinations = [3478, 3479].map(|port| SocketAddrV4::new(Ipv4Addr::BROADCAST, port));
-        let mut observations = [None; 3];
+        let mut observations = [None; Observation::SURVEY_DESTINATIONS];
         tokio::time::timeout(Duration::from_secs(1), bindings(
             &socket, stream::iter(destinations), &mut Vec::new(), &mut observations,
         )).await??;
@@ -3118,7 +3222,7 @@ pub(super) mod tests {
         let (_input, mut incoming) = mpsc::channel(2);
         let survey = Survey {
             preparation: Preparation::new(Uuid::new_v4(), [1; 32], Ipv4Addr::LOCALHOST, Instant::now())?,
-            observation: Observation::Irregular { address: Ipv4Addr::LOCALHOST },
+            observation: Observation::Irregular { observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST },
             retained: None,
         };
         assert!(survey.check_target(target, &commands, &mut incoming).await.is_err());
@@ -3222,7 +3326,7 @@ pub(super) mod tests {
             responders.shutdown().await;
             assert_eq!(survey.preparation.local, Ipv4Addr::LOCALHOST);
             assert_eq!(survey.retained.as_ref().map(UdpSocket::local_addr).transpose()?,
-                (!third_is_late).then_some(client));
+                Some(client));
             assert_eq!(cancelled.load(Ordering::SeqCst), 3 - ready);
             drop(survey);
             std::net::UdpSocket::bind(client)?;
@@ -3301,7 +3405,7 @@ pub(super) mod tests {
                 ("a counter for each destination" | "draws", Observation::Irregular { .. }, _) => {}
                 _ => panic!("{name}: {observation:?}"),
             }
-            assert_eq!(retained.is_some(), name == "one port");
+            assert!(retained.is_some());
         }
         // All three first-socket mappings agree on the address; only the wider survey sees the change.
         let (addresses, _destinations) = behind_nat(
@@ -3309,7 +3413,11 @@ pub(super) mod tests {
             |port| Ipv4Addr::new(203, 0, 113, if port < 42003 { 5 } else { 6 }),
         ).await?;
         let result = observe(Uuid::new_v4(), stream::iter(addresses), Instant::now() + Duration::from_secs(3)).await;
-        assert_eq!(result.err().expect("mixed addresses must end preparation").to_string(), "mapping addresses differ");
+        let (_, observation, retained) = result?;
+        assert!(retained.is_some());
+        assert!(matches!(observation, Observation::MultipleAddresses { .. }));
+        assert_eq!(observation.observed_endpoints(), (42000..42003).map(|port|
+            SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 5), port)).collect::<Vec<_>>());
         Ok(())
     }
 
@@ -3374,7 +3482,7 @@ pub(super) mod tests {
         preparation.turn = Some(in_turn.clone().lock_owned().await);
         let survey = Survey {
             preparation,
-            observation: Observation::Named { address: Ipv4Addr::new(203, 0, 113, 8),
+            observation: Observation::Named { observed_ports: vec![41000], address: Ipv4Addr::new(203, 0, 113, 8),
                 windows: vec![UdpWindow { first: 42000, step: 1, count: 32 }], meet: 42000 },
             retained: None,
         };

@@ -64,6 +64,12 @@ pub(super) struct Shared {
     available: Notify,
     requests: tokio::sync::mpsc::Sender<Option<i64>>,
 }
+pub(super) enum OutputStatus {
+    Queued,
+    Waited,
+    Stopped,
+}
+
 pub(super) fn fitted(settings: Settings, frame: &RawFrame) -> Settings {
     let mut desc = D3D11_TEXTURE2D_DESC::default();
     unsafe { frame.texture.GetDesc(&mut desc) };
@@ -122,14 +128,20 @@ impl Shared {
         self.wake();
         self.available.notify_one();
     }
-    pub fn output(&self, frame: EncodedFrame, implementation: &EncoderImplementation) -> bool {
+    pub fn output(
+        &self,
+        frame: EncodedFrame,
+        implementation: &EncoderImplementation,
+    ) -> OutputStatus {
         let mut state = self.state.lock().unwrap();
+        let mut outcome = OutputStatus::Queued;
         // Only the raw slot is replaceable. Preserve the encoded dependency chain.
         while state.output.len() == 2 && !state.stop {
+            outcome = OutputStatus::Waited;
             state = self.changed.wait(state).unwrap();
         }
         if state.stop {
-            return false;
+            return OutputStatus::Stopped;
         }
         // Only a changed provider accompanies its first independent output.
         let changed = (frame.keyframe && state.implementation.as_ref() != Some(implementation))
@@ -140,7 +152,7 @@ impl Shared {
         state.output.push_back((frame, changed));
         drop(state);
         self.available.notify_one();
-        true
+        outcome
     }
 }
 

@@ -154,11 +154,17 @@ congestion control stays with the RTC SDK. Original-byte website playback does
 not imply Native RTP, decoding or encoding support for that codec. P010-to-NV12
 conversion alone is not HDR tone mapping.
 
-The current advanced-codec trial ends at a presenting Browser receiver. A viewer
-whose App carries its input, or another Native forwarder, still receives the
-compatible format from either kind of publisher. Extending that path requires
-received representations and their downstream demand to share the existing
-Source lifetime; a carrier must not manufacture a terminal presentation receipt.
+An App can request a declared upstream representation for its participant's
+own page. The first-release scope requires that page to be the source's only
+active or requested reader behind the App; forwarding advanced pictures to
+other participants remains later work. Native received representations share
+the existing Source lifetime. Their family is explicit in the Track binding,
+and reversible SDP direction carries demand. Only an independent access unit
+establishes the received format. Presentation proof stays on the App-to-page
+leg, with the compatible picture and independent audio retained during a trial.
+Native protocol and lifecycle checks cover this path; actual publisher-to-App-
+to-page playback and the Browser publisher implementation still need acceptance.
+
 A Chrome 156 control paused an AV1 media section through ordinary SDP direction
 changes while H264 and Opus continued. Resuming the same section produced an
 independent frame and fresh presentation on the same MID, SSRC and track. This
@@ -448,6 +454,18 @@ Only an unambiguous same-PTS, same-thread pair supplies a duration; reconfigurat
 discards a pending pair. This observes element service elapsed time, including
 scheduling, rather than CPU time or the subsequent parser and sink wait.
 
+Linux hardware encoders use the same detector, with admission timing owned by
+the input frame's `ReferenceTimestampMeta`. Matching output advances the existing
+observation window; dropped inputs retain no separate pending record. Running-time
+PTS identifies a frame across encoder segment offsets. Missing identity or timing
+produces no new processing sample. The existing two-access-unit handoff records
+actual full-queue waits, so samples spanning downstream blockage are retired.
+The worker releases that handoff before destroying its pipeline.
+
+GStreamer 1.28.3 with software x264 verified metadata and source-time retention,
+independent output under backpressure and stop. Hardware plugins still need
+physical-device verification of their metadata propagation and load feedback.
+
 A GStreamer 1.28.3 / libaom 3.14.1 paired control used identical 640×360 frames
 and ten 60 ms downstream holds. The following frame's median pre-encoder wait
 rose from 0.094 to 28.941 ms, while its encoder service median was 1.684 and
@@ -462,15 +480,16 @@ and P95 was 40.08 ms; no observed worker accumulated CPU limitation. The run
 therefore validates delivery and observations, but never reached the condition
 for an AV1-to-H264 return or a comparison of its benefit.
 
-Android measures software-provider processing from Surface submission through
+Android measures MediaCodec processing from Surface submission through
 the matching complete output. This follows WebRTC's
 [submission-to-output observation](https://webrtc.googlesource.com/src/+/3710345e71ad3a7c1f4ed4efef152fd4fc24869a/video/video_stream_encoder.cc),
 including encoder queue and scheduling time rather than inferring CPU load
 from delivery cadence. Android's [Surface timestamp conversion](https://android.googlesource.com/platform/frameworks/av/+/a04f6995de2e469cfb3164d88cf8fe54701c9124/media/libstagefright/omx/GraphicBufferSource.cpp)
 provides the exact microsecond PTS match. The actual MediaCodec provider's
-software/hardware declarations determine eligibility; the requested execution
-preference does not. Sustained overload and visible return on physical Android
-devices remain to be verified.
+software/hardware declarations determine eligibility and the
+[processing thresholds](https://webrtc.googlesource.com/src/+/3710345e71ad3a7c1f4ed4efef152fd4fc24869a/video/adaptation/video_stream_encoder_resource_manager.cc).
+Sustained overload and visible return on physical Android devices remain to be
+verified.
 
 ## Pinned Baseline
 

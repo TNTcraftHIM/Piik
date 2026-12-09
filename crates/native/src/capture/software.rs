@@ -7,7 +7,8 @@ use super::{
     frame_dropper::FrameDropper,
     frames::RawFrame,
     mf_software,
-    output::{fitted, Presentation, Shared},
+    output::{fitted, OutputStatus, Presentation, Shared},
+    processing_feedback::ProcessingFeedback,
     qp, vp8, ActualEncoderExecution, CaptureClock, EncoderImplementation, FrameTiming, Settings,
     VideoCodec,
 };
@@ -121,7 +122,11 @@ pub(super) fn run(
     let started = Instant::now();
     let mut policy = QualityPolicy::new(codec, settings.degradation_preference, 0);
     let usage_max = (timing == FrameTiming::Capture).then_some(settings.fps);
-    let mut usage = super::software_usage::SoftwareUsage::new(usage_max.unwrap_or(30), 0);
+    let mut usage = ProcessingFeedback::new(
+        ActualEncoderExecution::Software,
+        usage_max.unwrap_or(30),
+        0,
+    );
     let mut frame_limit = initial_limit;
     let mut cadence = Cadence::new(initial_limit.unwrap_or(settings.fps));
     let mut admission_rate = AdmissionRate::default();
@@ -264,14 +269,17 @@ pub(super) fn run(
         if let Some(unit) = unit {
             policy.report_encoded(unit.qp, started.elapsed().as_micros() as u64);
             dropper.fill(unit.bytes.len(), !unit.keyframe);
-            if !shared.output(
-                crate::EncodedFrame {
-                    bytes: unit.bytes,
-                    presentation_time: clock.instant(qpc),
-                    keyframe: unit.keyframe,
-                    vp8: unit.vp8,
-                },
-                &implementation,
+            if matches!(
+                shared.output(
+                    crate::EncodedFrame {
+                        bytes: unit.bytes,
+                        presentation_time: clock.instant(qpc),
+                        keyframe: unit.keyframe,
+                        vp8: unit.vp8,
+                    },
+                    &implementation,
+                ),
+                OutputStatus::Stopped
             ) {
                 break;
             }
@@ -367,7 +375,7 @@ mod tests {
                 let mut encoder = Encoder::new(codec, settings)?;
                 let mut pixels = vec![128; pitch * height as usize * 3 / 2];
                 let epoch = Instant::now();
-                let mut usage = super::super::software_usage::SoftwareUsage::new(30, 0);
+                let mut usage = ProcessingFeedback::new(ActualEncoderExecution::Software, 30, 0);
                 let mut policy = QualityPolicy::new(codec, settings.degradation_preference, 0);
                 let input = Input {
                     pixels: width * height,

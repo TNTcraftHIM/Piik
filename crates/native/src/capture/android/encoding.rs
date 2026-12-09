@@ -8,7 +8,7 @@ use crate::{
     capture::{
         adaptation::{Input, QualityPolicy},
         encoding::{Shared, Work},
-        qp, software_usage::SoftwareUsage, ActualEncoderExecution, EncoderImplementation,
+        processing_feedback::ProcessingFeedback, qp, EncoderImplementation,
         EncodingExecution, Settings, VideoCodec,
     },
     media::clock::VIDEO_RTP_TICK_NS,
@@ -328,7 +328,7 @@ fn run(
     let mut bitrate = settings.bitrate;
     let epoch = Instant::now();
     let mut policy = QualityPolicy::new(video_codec, settings.degradation_preference, 0);
-    let mut usage: Option<SoftwareUsage> = None;
+    let mut usage: Option<ProcessingFeedback> = None;
     let mut fps = settings.fps;
     let mut pending_keyframe = true;
     let mut cadence = crate::capture::cadence::Cadence::new(settings.fps);
@@ -398,18 +398,19 @@ fn run(
             .is_none_or(|codec| codec.size != (fitted.width, fitted.height))
         {
             shared.retire_implementation();
-            drop(codec.take());
+            let previous = codec.take().and_then(|mut codec| codec.implementation.take());
             let next = Codec::new(&frames, fitted, video_codec, execution)?;
-            let next_usage = next
-                .implementation
-                .as_ref()
-                .filter(|implementation| implementation.execution == ActualEncoderExecution::Software)
-                .map(|_| SoftwareUsage::new(fps, epoch.elapsed().as_micros() as i64));
-            if usage.is_some() && next_usage.is_none() {
+            if previous.is_some() && previous != next.implementation {
                 policy.clear_processing(epoch.elapsed().as_millis() as u64);
                 shared.publish_limitation(&policy);
             }
-            usage = next_usage;
+            usage = next.implementation.as_ref().map(|implementation| {
+                ProcessingFeedback::new(
+                    implementation.execution,
+                    fps,
+                    epoch.elapsed().as_micros() as i64,
+                )
+            });
             codec = Some(next);
             force = true;
         }
