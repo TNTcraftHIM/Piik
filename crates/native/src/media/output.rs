@@ -192,6 +192,7 @@ pub(crate) struct Output {
     encoder_formats: Vec<crate::capture::VideoCodec>,
     negotiated: watch::Sender<Option<Vec<RtpCodecParameters>>>,
     paused: watch::Sender<bool>,
+    pub(crate) network_muted: bool,
     encodings: Vec<Encoding>,
     task: JoinHandle<()>,
     feedback: JoinHandle<()>,
@@ -406,6 +407,7 @@ impl Output {
             encoder_formats: source.encoder_candidates().to_vec(),
             negotiated,
             paused,
+            network_muted: false,
             encodings,
             task,
             feedback,
@@ -502,10 +504,16 @@ impl Output {
         demand: video::EncodingDemand,
         now: std::time::Instant,
     ) -> Result<()> {
+        let input = self.video_input().and_then(|input| input.upgrade());
+        let ordinary_return = input.as_ref().is_some_and(|input| input.returning_ordinary());
         let layers = video::Supply::new(layers.snapshot(), |video| {
-            self.can_forward(video.codec().unwrap_or(&self.source_codec))
+            if ordinary_return {
+                self.has_floor(video)
+            } else {
+                self.can_forward(video.codec().unwrap_or(&self.source_codec))
+            }
         });
-        if let Some(input) = self.video_input().and_then(|input| input.upgrade()) {
+        if let Some(input) = input {
             layers.select(&input, demand, now)
         } else {
             let inputs = self
@@ -656,6 +664,10 @@ impl Output {
         points.dedup();
         points
     }
+    pub(crate) fn has_negotiated_format(&self) -> bool {
+        self.negotiated.borrow().is_some()
+    }
+
     pub fn confirm(
         &self,
         codecs: Option<Vec<RtpCodecParameters>>,
@@ -709,6 +721,7 @@ impl Output {
         available
     }
     pub fn set_paused(&self, paused: bool) {
+        let paused = paused || self.network_muted;
         if self.paused.send_if_modified(|current| {
             if *current == paused {
                 return false;

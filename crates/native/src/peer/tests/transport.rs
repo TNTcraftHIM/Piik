@@ -105,7 +105,7 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
             floor, RtpCodec::h264([0x42, 0xe0, 0x1f]), MediaKind::Video, "floor".into(), vec![],
         ).await?;
         let _audio = publisher.add_output(
-            audio, crate::peer::codec(), MediaKind::Audio, "voice".into(), vec![],
+            audio, crate::peer::codec(), MediaKind::Audio, "floor".into(), vec![],
         ).await?;
         let _supply = publisher.add_carrier_output(
             output,
@@ -118,7 +118,6 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
         ).await?;
         let bindings = HashMap::from([
             ("floor".into(), (flow, None)),
-            ("voice".into(), (Uuid::new_v4(), None)),
             ("supply".into(), (flow, Some(CarrierFamily::Av1))),
         ]);
         let offer = publisher.offer().await?.context("missing supply offer")?;
@@ -157,32 +156,66 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
             ensure!(publisher.confirm(audio).await?.flatten().is_some());
         }
 
-        // Replace the reader while pause/resume coalesce before another offer.
-        let mid = supply.mid;
-        let mut old_reader = carrier.call(move |e| {
-            let remote = &e.remote_media[&mid];
-            let (tx, rx) = mpsc::channel(2);
-            e.tracks.insert(mid, TrackState {
-                since: Instant::now(),
-                track: Track {
-                    transport: e.handle.clone(),
-                    flow_id: remote.flow_id,
-                    carrier_family: remote.family,
-                    mid,
-                    stream: remote.stream.clone(),
-                    id: remote.id.clone(),
-                    kind: MediaKind::Video,
-                    rids: vec![],
-                    first_ssrc: 1,
-                    first_codec: RtpCodecParameters { rtp_codec: RtpCodec::default(), payload_type: 96 },
-                    packets: Arc::new(tokio::sync::Mutex::new(mpsc::channel(1).1)),
-                    encodings: Default::default(),
-                    reports: Default::default(),
-                },
-                tx,
-            });
-            Ok(rx)
+        async fn install_reader(carrier: &Transport, mid: Mid) -> Result<mpsc::Receiver<TrackEvent>> {
+            carrier.call(move |e| {
+                let remote = &e.remote_media[&mid];
+                let (tx, rx) = mpsc::channel(2);
+                e.tracks.insert(mid, TrackState {
+                    since: Instant::now(),
+                    track: Track {
+                        transport: e.handle.clone(),
+                        flow_id: remote.flow_id,
+                        carrier_family: remote.family,
+                        mid,
+                        stream: remote.stream.clone(),
+                        id: remote.id.clone(),
+                        kind: MediaKind::Video,
+                        rids: vec![],
+                        first_ssrc: 1,
+                        first_codec: RtpCodecParameters { rtp_codec: RtpCodec::default(), payload_type: 96 },
+                        packets: Arc::new(tokio::sync::Mutex::new(mpsc::channel(1).1)),
+                        encodings: Default::default(),
+                        reports: Default::default(),
+                    },
+                    tx,
+                });
+                Ok(rx)
+            }).await
+        }
+        let (floor_mid, floor_track) = carrier.call(|e| {
+            e.remote_media.iter().find(|(mid, remote)| remote.stream == "floor"
+                && e.rtc.media(**mid).is_some_and(|media| media.kind() == MediaKind::Video))
+                .map(|(mid, media)| (*mid, media.id.clone())).context("missing floor MID")
         }).await?;
+        let mut floor_reader = install_reader(&carrier, floor_mid).await?;
+        carrier.set_floor_receiving(HashSet::from([(floor_mid, floor_track.clone())])).await?;
+        let pause = carrier.offer().await?.context("missing floor pause offer")?;
+        // Scope returns while the pause answer is still in flight.
+        carrier.set_floor_receiving(HashSet::new()).await?;
+        let pause_answer = publisher.accept(pause.kind, pause.sdp.unwrap()).await?.context("missing floor pause answer")?;
+        ensure!(publisher.output_muted(floor).await?);
+        ensure!(publisher.confirm(audio).await?.flatten().is_some());
+        let pause_sdp = pause_answer.sdp.unwrap().lines()
+            .filter(|line| *line != format!("a=msid:floor {floor_track}"))
+            .collect::<Vec<_>>().join("\r\n") + "\r\n";
+        carrier.accept_flows(pause_answer.kind, pause_sdp, bindings.clone()).await?;
+        ensure!(carrier.ended_receivers().await?.is_empty());
+        ensure!(matches!(floor_reader.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+        // An intervening publisher offer still declares its live sender.
+        let crossing = publisher.offer().await?.context("missing publisher reoffer")?;
+        let crossing_sdp = crossing.sdp.unwrap();
+        let parsed = SdpOffer::from_sdp_string(&crossing_sdp)?;
+        ensure!(parsed.media_lines.iter().any(|line| line.mid() == floor_mid && line.direction().is_sending()));
+        let resumed = carrier.accept_flows(crossing.kind, crossing_sdp, bindings.clone()).await?.context("missing floor resume answer")?;
+        publisher.accept(resumed.kind, resumed.sdp.unwrap()).await?;
+        ensure!(!publisher.output_muted(floor).await?);
+        ensure!(publisher.confirm(floor).await?.flatten().is_some());
+        ensure!(publisher.confirm(audio).await?.flatten().is_some());
+        ensure!(matches!(floor_reader.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+
+        // Replace the supply reader while pause and resume coalesce before another offer.
+        let mid = supply.mid;
+        let mut old_reader = install_reader(&carrier, mid).await?;
         ensure!(carrier.set_carrier_receiving(supply.clone(), false).await?);
         ensure!(carrier.set_carrier_receiving(supply.clone(), true).await?);
         ensure!(matches!(old_reader.try_recv(), Ok(TrackEvent::End)));
@@ -190,12 +223,14 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
         ensure!(carrier.carrier_supplies().await? == supplies);
 
         publisher.retire_output(output).await?;
+        publisher.retire_output(floor).await?;
         let offer = publisher.offer().await?.context("missing supply retirement offer")?;
         let mut remaining = bindings;
         remaining.remove("supply");
         carrier.accept_flows(offer.kind, offer.sdp.unwrap(), remaining).await?;
         ensure!(carrier.carrier_supplies().await?.is_empty());
         ensure!(!carrier.set_carrier_receiving(supply.clone(), true).await?);
+        ensure!(matches!(floor_reader.try_recv(), Ok(TrackEvent::End)));
         Ok(())
     }.await;
     publisher.close().await?;
@@ -847,6 +882,7 @@ async fn install_retirement_pair(
                 Uuid::new_v4(),
                 Reader {
                     key: (Uuid::new_v4(), MediaKind::Video),
+                    mid: str0m::media::Mid::from("retiring"),
                     track: "retiring".into(),
                     stream: "retiring".into(),
                     task: reader,

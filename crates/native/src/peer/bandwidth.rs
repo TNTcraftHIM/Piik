@@ -214,6 +214,9 @@ impl Driver {
                                 .outputs
                                 .get(&(flow.id, source.kind))
                                 .filter(|output| output.source == source.id);
+                            if output.is_some_and(|out| out.network_muted) {
+                                continue;
+                            }
                             let accepts = |codec: &crate::media::RtpCodec| {
                                 output.map_or_else(
                                     || crate::media::compatible(codec, source.codec()),
@@ -316,7 +319,11 @@ impl Driver {
                     .map(|supply| (supply.flow, supply.output.id, true, None, true)));
                 for (flow, output, started, picture, carrier) in optional {
                     let Some(base) = requests.iter().find(|request| request.id == flow) else { continue; };
-                    let ceiling = base.video.as_ref().and_then(|video| video.ceiling_bps);
+                    let ceiling = base.video.as_ref().and_then(|video| video.ceiling_bps).or_else(|| {
+                        pair.plan.outgoing.iter().find(|binding| binding.id == flow)
+                            .and_then(|binding| self.publications[&binding.publication_id].video_settings)
+                            .map(|settings| settings.ceiling.max_bitrate)
+                    });
                     let rate = picture.and_then(|picture| picture.bitrate(now))
                         .map(|rate| rate.min(u64::from(u32::MAX)) as u32);
                     if carrier {
@@ -473,8 +480,9 @@ impl Driver {
         #[cfg(feature = "capture")]
         self.update_carrier_outputs().await;
         let plans = self.bandwidth_plans(Instant::now());
-        self.update_carrier_inputs(&plans).await;
         self.update_carrier_pictures(&plans).await;
+        self.update_floor_receiving(&plans).await;
+        self.update_carrier_inputs(&plans).await;
         #[cfg(feature = "capture")]
         self.update_pictures(&plans).await;
         let mut failed = Vec::new();
@@ -494,7 +502,18 @@ impl Driver {
                 if let Some(picture) = &output.carrier_picture {
                     if let Some(input) = output.video_input().and_then(|input| input.upgrade()) {
                         let grant = plans[id].video.get(&key.0).map_or(EncodingDemand::Paused, |grant| grant.forwarding);
-                        if let Err(error) = input.select_available(std::iter::once(picture), grant, Instant::now()) {
+                        let now = Instant::now();
+                        let selected = if input.returning_ordinary() {
+                            if let Some(layers) = self.sources.get(&output.source).and_then(|source| source.layers.as_ref()) {
+                                output.select_layers(layers, grant, now)
+                            } else {
+                                input.set_active(!matches!(grant, EncodingDemand::Paused | EncodingDemand::Limited(0)));
+                                Ok(())
+                            }
+                        } else {
+                            input.select_available(std::iter::once(picture), grant, now)
+                        };
+                        if let Err(error) = selected {
                             log::warn!("Native promoted picture selection failed: {error}");
                             failed.push((*id, *key, output.source, output.id));
                         }
@@ -559,7 +578,8 @@ impl Driver {
             let carriers = pair.outputs.iter().map(|(key, output)| (key.0, output))
                 .chain(pair.picture.iter().filter(|trial| trial.accepted).map(|trial| (trial.output.id, &trial.output)))
                 .filter(|(_, output)| output.carrier_picture.is_none())
-                .chain(pair.carriers.outputs.iter().map(|supply| (supply.output.id, &supply.output)));
+                .chain(pair.carriers.outputs.iter().map(|supply| (supply.output.id, &supply.output)))
+                .filter(|(_, output)| !output.network_muted);
             for (request, output) in carriers {
                 let Some(encoding) = plans[id].video.get(&request) else {
                     continue;

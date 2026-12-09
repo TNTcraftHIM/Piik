@@ -829,6 +829,7 @@ struct Pair {
 }
 struct Reader {
     key: TrackKey,
+    mid: str0m::media::Mid,
     track: String,
     stream: String,
     task: JoinHandle<()>,
@@ -965,6 +966,12 @@ impl Pair {
             let Some(codec) = self.pc.confirm(output.id).await? else {
                 continue;
             };
+            output.network_muted = codec.is_none() && self.pc.output_muted(output.id).await?;
+            if output.network_muted && output.has_negotiated_format() {
+                output.set_paused(true);
+                stable.insert(output.id);
+                continue;
+            }
             #[cfg(feature = "capture")]
             let previous = (output.trial_attempt.is_some() || output.wants_picture()).then(|| output.picture_receive_points());
             let available = output.confirm(codec, capture_source(output.source).as_ref());
@@ -3177,21 +3184,25 @@ impl Driver {
                 // outputs. Existing MID direction changes need a fresh offer too.
                 p.negotiate = true;
             }
-            let admitted: HashMap<_, _> = signal.tracks.unwrap_or_default().into_iter()
+            let admitted: Vec<_> = signal.tracks.unwrap_or_default().into_iter()
                 .filter(|t| p.plan.incoming.iter().any(|flow| flow.id == t.flow_id))
-                .map(|t| (t.stream_id, (t.flow_id, t.family)))
                 .collect();
-            p.remote = admitted.iter().filter(|(_, (_, family))| family.is_none())
-                .map(|(stream, (flow, _))| (stream.clone(), *flow)).collect();
+            p.remote = admitted.iter().filter(|track| track.family.is_none())
+                .map(|track| (track.stream_id.clone(), track.flow_id)).collect();
             let answer = p
                 .pc
                 .accept_flows(
                     description.kind,
                     description.sdp.unwrap_or_default(),
-                    admitted,
+                    admitted.iter().map(|track|
+                        (track.stream_id.clone(), (track.flow_id, track.family))).collect(),
                 )
                 .await?;
-            p.carriers.supplies = p.pc.carrier_supplies().await?;
+            let mut supplies: HashMap<_, _> = p.pc.carrier_supplies().await?.into_iter()
+                .map(|supply| (supply.stream_id.clone(), supply)).collect();
+            // A flow's declarations carry its publisher's encoding preference.
+            p.carriers.supplies = admitted.into_iter()
+                .filter_map(|track| supplies.remove(&track.stream_id)).collect();
             for c in p.candidates.drain(..) {
                 let _ = p.pc.add_candidate(c).await;
             }
@@ -3811,6 +3822,7 @@ impl Driver {
         let codec = track.first_codec.rtp_codec.clone();
         let kind = track.kind;
         let track_id = track.id.clone();
+        let mid = track.mid;
         let rids = track.rids.clone();
         if carrier_family.is_some_and(|family| {
             kind != MediaKind::Video || codec.carrier_family() != Some(family)
@@ -4135,6 +4147,7 @@ impl Driver {
             reader,
             Reader {
                 key,
+                mid,
                 track: track_id,
                 stream,
                 task,

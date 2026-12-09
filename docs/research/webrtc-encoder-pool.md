@@ -166,13 +166,15 @@ The received representation shares the matched compatible feed's source clock;
 each SSRC uses its own sender report to correlate its RTP timestamps. Failed
 publisher options belong to the existing output and source generation.
 
-A Windows Native publisher-to-App-to-Chrome 156 control presented H264, switched
-to AV1 and restored H264 on the promoted track after manual withdrawal. Opus
-continued on the same track throughout. During five seconds after promotion,
-both upstream H264 layers and AV1 each admitted 150 access units. Their final
-send-rate samples were 1.43 Mbps combined H264 and 0.55 Mbps AV1; the App-to-page
-leg carried only AV1 video. Advanced delivery currently adds upstream traffic
-while retaining the compatible supply. Browser publisher implementation,
+A Windows Native publisher-to-App-to-Chrome 156 control presented H264 and
+switched to AV1. During five seconds after promotion, both upstream H264
+layers stopped advancing and reported zero send rate; AV1 admitted 150 access
+units. Adding another compatible reader behind that App restored H264 and
+stopped AV1. Removing that reader allowed AV1 again. Manual withdrawal then
+restored a fresh H264 picture in 636 ms on the promoted track, MID and SSRC.
+Opus continued on its own unchanged track and SSRC throughout. Reversible SDP
+direction carries the compatible demand; an ordinary layer selection restores
+the picture on a fresh independent frame. Browser publisher acceptance,
 constrained-uplink behavior and remaining platform acceptance stay in
 [TODO](../todo.md#now).
 

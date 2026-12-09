@@ -37,9 +37,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   do not need repeating unless affected code or conditions change.
 - [ ] **3.0 playable-route improvement.** Complete the accepted first-release
   behavior beyond the implemented nearer-parent and sustained-limitation
-  comparisons. Validate worker-owned Native encoder limitation attribution
-  under real network pressure and on the
-  reported Android and Apple hardware. Define the
+  comparisons. Use the worker-owned limitation evidence from the automatic
+  encoding work below, including its remaining platform acceptance. Define the
   sustained opportunity and proof of benefit, accounting for receiver-side
   limits and delayed natural recovery.
   [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
@@ -90,9 +89,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   Complete Browser publisher implementation and end-to-end acceptance of
   advanced-codec delivery from Browser and App publishers through a
   participant's App to their own page on the remaining platforms and independent
-  networks. Review the compatible upstream supply retained after own-page
-  promotion, including its effect on constrained uplinks and recovery when the
-  advanced supply ends. Advanced pictures
+  networks. Verify suspension of redundant compatible upstream video after
+  own-page promotion and its recovery on constrained uplinks and the remaining
+  platforms. Advanced pictures
   through an App forwarding to other readers remain after-release work.
   With that path, accept an external AV1 sequence's expansion within negotiation
   by replacing the feed on an independent frame, retaining the old feed's
@@ -211,6 +210,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   Correlate the displayed result with the selected path and actual playback.
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
+  Prioritize beta.125's phone Open wait: the same invitation opens in a laptop
+  App on the same Wi-Fi, while the phone's launcher keeps waiting for Open
+  and bookmarks. Its page-only report records no Open completion after
+  29 seconds; determine whether the request reaches the App and the remote probe.
+  The report omits App data after full collection did not finish promptly;
+  diagnostic download failure was not confirmed.
   Locate beta.120's reported minutes-long Open request before the temporary-address
   error. The source probe's five-second timeout does not cover the whole launcher
   operation; correlate the saved Open timing, Browser timing and the same
@@ -218,7 +223,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
   after explicit certificate confirmation, including the Native connection.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
-  on the affected network. Mobile entry responsiveness follows desktop work.
+  on the affected network.
+- [ ] **Quick Tunnel address throttling.** Review automatic retry after an
+  address-allocation HTTP 429. The helper reports the status without response
+  headers, and the App uses the edge-reconnect schedule for new allocations.
+  Establish an allocation-specific retry signal or policy; no duplicate
+  allocation was found in startup, page remount or replacement while acquiring.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Keep Native queue summaries separate from renderer
@@ -438,6 +448,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   active sharing and voice, including background playback. Evaluate translucent
   floating surfaces with readable text; Browser picture-in-picture cannot
   promise desktop transparency.
+- [ ] **Diagnostic downloads from linked pages.** Reuse the platform download
+  flow used by the local launcher when a linked room page exports an App report.
+  Preserve scoped App collection, partial-report feedback, cancellation and
+  download outcomes; the remote page must not gain read access to the archive.
 - [ ] **Packaged App public invitation acceptance.** Use the packaged App and
   a real Quick Tunnel from an independent Viewer network. Verify that the new
   invitation admits a Viewer after explicit replacement and that the local room

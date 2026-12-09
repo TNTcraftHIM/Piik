@@ -409,6 +409,7 @@ impl Video {
     pub(super) fn subscribe_with_supply(&self, carrier_supply: bool) -> Arc<Input> {
         let input = Input::with_supply(self.time(), self.0.changed.clone(), carrier_supply);
         input.state.lock().unwrap().pending = Some(Pending {
+            ordinary_return: false,
             video: self.clone(),
             required: true,
             formats: None,
@@ -557,6 +558,7 @@ impl State {
 }
 struct Pending {
     video: Video,
+    ordinary_return: bool,
     /// This allocation cannot be served by the incumbent encoding.
     required: bool,
     temporal: Option<u8>,
@@ -600,7 +602,6 @@ impl Input {
     pub(crate) fn mark_trial(&self) {
         self.state.lock().unwrap().trial = Some(PictureTrial::Pending(None));
     }
-    #[cfg(feature = "capture")]
     pub(crate) fn presented_feed(&self) -> Option<Video> {
         match &self.state.lock().unwrap().trial {
             Some(PictureTrial::Presented(feed, _)) => Some(feed.clone()),
@@ -637,7 +638,7 @@ impl Input {
         run.cpu_ms += reading.durations.cpu - run.last.durations.cpu;
         run.last = reading;
         if run.cpu_ms < CPU_RETURN_MS || state.pending.is_some() { return; }
-        state.pending = Some(Pending { video: floor.clone(), required: false, temporal: None, formats: None });
+        state.pending = Some(Pending { ordinary_return: false, video: floor.clone(), required: false, temporal: None, formats: None });
         drop(state);
         floor.attach(self);
         floor.request_keyframe();
@@ -705,6 +706,38 @@ impl Input {
             first.get_or_insert_with(|| (feed.clone(), receiver));
         }
     }
+    pub(crate) fn returning_ordinary(&self) -> bool {
+        self.state.lock().unwrap().pending.as_ref().is_some_and(|pending| pending.ordinary_return)
+    }
+
+    pub(crate) fn select_ordinary_return(self: &Arc<Self>, picture: &Video, floor: &Video, live: bool) -> Result<()> {
+        ensure!(self.time.epoch == floor.time().epoch, "encoding belongs to another capture");
+        let mut state = self.state.lock().unwrap();
+        ensure!(!state.closed, "video input closed");
+        if !matches!(&state.trial, Some(PictureTrial::Presented(proved, _)) if proved.same(picture)) {
+            return Ok(());
+        }
+        if !live {
+            state.current = None;
+            state.clear_queue();
+            state.waiting_keyframe = true;
+        }
+        if state.pending.as_ref().is_some_and(|pending| pending.ordinary_return) {
+            return Ok(());
+        }
+        state.pending = Some(Pending {
+            video: floor.clone(),
+            ordinary_return: true,
+            required: false,
+            temporal: None,
+            formats: None,
+        });
+        drop(state);
+        floor.attach(self);
+        floor.request_keyframe();
+        Ok(())
+    }
+
     /// Return a promoted consumer to ordinary negotiation before the old encoder is retired.
     pub(crate) fn resume_ordinary(&self, replaced: Option<&Video>) -> bool {
         let mut state = self.state.lock().unwrap();
@@ -780,7 +813,9 @@ impl Input {
                 .or(incumbent)
                 .or_else(|| first.map(|video| (video, true)))
             else {
-                self.set_active(false);
+                if !self.returning_ordinary() {
+                    self.set_active(false);
+                }
                 return Ok(());
             };
             let temporal = if demand == EncodingDemand::Original {
@@ -867,6 +902,17 @@ impl Input {
             self.time.epoch == video.time().epoch,
             "encoding belongs to another capture"
         );
+        if let Some(pending) = state.pending.as_mut().filter(|pending| pending.ordinary_return) {
+            pending.temporal = temporal;
+            if pending.video.same(video) {
+                return Ok(());
+            }
+            pending.video = video.clone();
+            drop(state);
+            video.attach(self);
+            video.request_keyframe();
+            return Ok(());
+        }
         // Only the encoder pool can replace a proved worker within this capture configuration.
         // A fresh worker publishes its actual format before delivering its first independent AU.
         if matches!(&state.trial, Some(PictureTrial::Presented(prior, _)) if !prior.same(video)
@@ -970,6 +1016,7 @@ impl Input {
             state.waiting_keyframe = true;
         }
         state.pending = Some(Pending {
+            ordinary_return: false,
             video: video.clone(),
             required,
             formats,
@@ -1001,6 +1048,7 @@ impl Input {
             if let Some(video) = state.current.take() {
                 let temporal = state.temporal.target;
                 state.pending.get_or_insert(Pending {
+                    ordinary_return: false,
                     video,
                     required: true,
                     formats: None,
@@ -1044,6 +1092,7 @@ impl Input {
                 }
             }
             let candidate = state.pending.as_ref().unwrap();
+            let ordinary_return = candidate.ordinary_return;
             if let Some((formats, request)) = &candidate.formats {
                 if let Some(PictureTrial::Presented(proved, receiver)) = &state.trial {
                     if !proved.same(video) && !video.codec().is_some_and(|actual| {
@@ -1085,7 +1134,7 @@ impl Input {
             // Paused/required handoffs still need a fresh source frame.
             if state.last.as_ref().is_some_and(|(previous, last)| {
                 frame.presentation_time <= *last
-                    && (previous.same(video)
+                    && (ordinary_return || previous.same(video)
                         || state.current.is_none()
                         || last.duration_since(frame.presentation_time) > Duration::from_millis(50))
             }) {
@@ -1138,6 +1187,9 @@ impl Input {
         }
         state.temporal = temporal;
         if pending {
+            if state.pending.as_ref().unwrap().ordinary_return {
+                state.trial = None;
+            }
             #[cfg(feature = "capture")]
             if state.returning() {
                 state.trial = None;
@@ -1544,6 +1596,45 @@ mod tests {
         assert_eq!(input.permits_write(&fresh), None);
         Ok(())
     }
+    #[tokio::test]
+    async fn a_carrier_return_commits_only_a_new_independent_floor_frame() -> Result<()> {
+        for live in [true, false] {
+            let epoch = Instant::now();
+            let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+            let notify = Arc::new(Notify::new());
+            let picture = Video::new(time.clone(), notify.clone());
+            let floor = Video::new(time.clone(), notify.clone());
+            let replacement = Video::new(time, notify);
+            let input = picture.subscribe();
+            input.mark_trial();
+            picture.write(temporal_frame(epoch, 10, None, true, true, 10));
+            input.recv_with_source().await.unwrap();
+            input.sent_trial_packet(&picture, RtpCodec::default());
+            assert!(input.promote_trial());
+
+            input.select_ordinary_return(&picture, &floor, live)?;
+            assert!(input.returning_ordinary());
+            assert_eq!(input.permits_write(&picture), live.then_some(true));
+            floor.write(temporal_frame(epoch, 9, None, true, true, 10));
+            floor.write(temporal_frame(epoch, 11, None, true, false, 10));
+            assert!(input.returning_ordinary());
+            assert_eq!(input.permits_write(&floor), None);
+
+            let layers = Layers::new(vec!["q".into(), "h".into()]);
+            layers.insert("h".into(), replacement.clone());
+            Supply::new(layers.snapshot(), |_| true).select(&input, EncodingDemand::Original, Instant::now())?;
+            floor.write(temporal_frame(epoch, 12, None, true, true, 10));
+            assert!(input.returning_ordinary());
+            replacement.write(temporal_frame(epoch, 13, None, true, true, 10));
+            assert!(input.recv_with_source().await.unwrap().0.same(&replacement));
+            assert!(!input.returning_ordinary());
+            assert!(input.presented_feed().is_none());
+            assert_eq!(input.permits_write(&replacement), Some(false));
+            assert_eq!(input.permits_write(&picture), None);
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_presented_av1_reader_cannot_authorize_a_replacement_video() -> Result<()> {
         let epoch = Instant::now();
