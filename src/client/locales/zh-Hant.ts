@@ -271,6 +271,7 @@ export const zhHant: Partial<Record<CopyKey, string>> = {
   "client.launch.failure.tunnel-exited": "網際網路邀請服務未能建立連線。可檢查網路，或透過已有 Piik 站點使用 App。",
   "client.launch.failure.tunnel-timeout": "連線網際網路邀請服務逾時。可檢查網路，或透過已有 Piik 站點使用 App。",
   "client.launch.failure.tunnel-unavailable": "網際網路邀請元件不可用，請檢查 Piik App 是否完整安裝。",
+  "client.launch.failure.tunnel-rate-limited": "Cloudflare 暫時限制了網際網路邀請的建立。請稍後重試，或透過已有 Piik 站點使用 App。",
   "client.launch.failure.tunnel-start": "無法啟動網際網路邀請元件，請查看技術詳細資訊。",
   "client.launch.failure.tunnel-stopped": "網際網路邀請已中斷。重新建立後，請傳送新的邀請連結。",
   "client.launch.failure.local-network": "區域網路地址不可用，請檢查網路並重新選擇邀請地址。",

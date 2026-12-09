@@ -271,6 +271,7 @@ export const ja: Partial<Record<CopyKey, string>> = {
   "client.launch.failure.tunnel-exited": "公開招待サービスに接続できませんでした。ネットワークを確認するか、既存の Piik サイトで App を使用してください。",
   "client.launch.failure.tunnel-timeout": "公開招待の接続がタイムアウトしました。ネットワークを確認するか、既存の Piik サイトで App を使用してください。",
   "client.launch.failure.tunnel-unavailable": "公開招待の構成要素を利用できません。Piik App が完全にインストールされているか確認してください。",
+  "client.launch.failure.tunnel-rate-limited": "Cloudflare が公開招待の新規作成を一時的に制限しています。しばらくしてから再試行するか、既存の Piik サイトで App を使用してください。",
   "client.launch.failure.tunnel-start": "公開招待の構成要素を起動できませんでした。技術的な詳細を確認してください。",
   "client.launch.failure.tunnel-stopped": "公開招待の接続が切れました。招待を作り直して新しいリンクを送ってください。",
   "client.launch.failure.local-network": "ローカルネットワークのアドレスを利用できません。ネットワークを確認し、招待アドレスを選び直してください。",
