@@ -13,7 +13,7 @@ Read `d357ca7de`.
 2. **Accepted `f6c8f31c`.** An inactive exchange retains a confirmed sender.
    Confirmation does not invalidate a successful `replaceTrack`; attachment
    and actual picture proof remain separate responsibilities.
-3. **Amended, still an isolated candidate.** The known endpoint must remain
+3. **Accepted for beta with the local corrections.** The known endpoint must remain
    eligible while the optional Pool waits for capacity or prepares. The
    [candidate at `78d1efe44`](https://github.com/TNTcraftHIM/Piik/commit/78d1efe44357d0120edbbf2d9ef66f562a42b1a7)
    includes `4ec2e9354`'s shared search helper and preserves that early path.
@@ -22,9 +22,11 @@ Read `d357ca7de`.
    endpoint before replying to exact or range requests. Both corrections now
    pass targeted Windows checks, including crossed replies and early handoff
    while the Pool has no capacity. The candidate is based on `bd66fc5a5` and
-   matches the tested source. No reply is required to continue. It remains
-   outside beta.128. Independent-network selection and delivered-media
-   acceptance remain open in [TODO](../../docs/todo.md#now).
+   matches the tested source. The owner explicitly directed inclusion in the
+   next beta so independent-network results can be collected from testers;
+   field acceptance must not block distributing the beta. No reply is required
+   to continue. Selected-path and delivered-media results remain open in
+   [TODO](../../docs/todo.md#now), without claiming a measured field gain.
 4. **Accepted.** The two stale HEVC expectations now match the deliberate
    Level 6.2 declaration (`186`). Restricted-peer Level 6 (`180`) cases remain;
    production receive capability was not reduced to satisfy the tests.

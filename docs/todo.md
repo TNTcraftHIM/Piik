@@ -108,10 +108,11 @@ features and reports awaiting field reproduction remain in Now or Next.
   including results queued for the original RTC. Identify proxies and
   tunnels in regional reachability measurements. Trace the reported sequential streamless Browser attempts
   against standby admission, activity demand and the App's own preparation.
-  Complete actual-pair acceptance of the corrected
-  [multi-address Pool/Search candidate](https://github.com/TNTcraftHIM/Piik/tree/codex/nat-retained-path), preserving early known
-  endpoint checks when the additional pool is still preparing or cannot be
-  allocated. Keep the accepted real-pair and selected-media evidence gate.
+  Collect actual-pair results for multi-address Pool/Search through the internal
+  beta, preserving early known endpoint checks when the additional pool is
+  still preparing or cannot be allocated. Correlate selected prepared paths
+  with decoded media and compare first-picture timing; these are field
+  acceptance outcomes, not prerequisites for distributing the beta.
   Find why a same-egress Android run received STUN replies and no peer
   datagrams.
   For the reported Linux Browser ICE failures beside working IPv6 viewers,
