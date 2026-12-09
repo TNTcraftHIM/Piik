@@ -1,23 +1,25 @@
-//! The App keeps process diagnostics local when an approved site requests a combined export.
+//! The local launcher owns combined diagnostic downloads.
 use super::{App, BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
-use anyhow::Context;
 use axum::extract::State;
 use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use axum::http::StatusCode;
 use piik_native::{diagnostics::{self, ExportOptions}, session};
-use axum::{http::{HeaderMap, HeaderValue}, response::{IntoResponse, Response}};
+use axum::{http::HeaderValue, response::Response};
+
+#[derive(Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+enum ReportSource {
+    Local,
+    Linked { scope: String },
+}
 
 #[derive(Deserialize)]
 struct ReportRequest {
+    source: ReportSource,
     page: serde_json::Map<String, Value>,
     options: ExportOptions,
-}
-
-fn request(body: &[u8]) -> Result<(Value, ExportOptions), StatusCode> {
-    let report: ReportRequest = serde_json::from_slice(body).map_err(|_| StatusCode::BAD_REQUEST)?;
-    Ok((Value::Object(report.page), report.options))
 }
 
 async fn app_snapshot(app: &App, scope: Option<&str>) -> diagnostics::Snapshot {
@@ -77,57 +79,24 @@ fn report_response(mut response: Response, partial: bool) -> Response {
 
 /// A report can always be made. It holds the connections as they stand and the recent history.
 pub(super) async fn export(State(app): State<Arc<App>>, body: axum::body::Bytes) -> crate::backup::ApiResult {
-    let (page, options) = request(&body).map_err(|status| crate::backup::error(status, "invalid_diagnostic_request"))?;
-    let snapshot = app_snapshot(&app, None).await;
-    let snapshot = snapshot.with_page_report(page);
+    let ReportRequest { source, page, options } = serde_json::from_slice(&body)
+        .map_err(|_| crate::backup::error(StatusCode::BAD_REQUEST, "invalid_diagnostic_request"))?;
+    let scope = match source {
+        ReportSource::Local => None,
+        ReportSource::Linked { scope } => {
+            let denied = || crate::backup::error(StatusCode::FORBIDDEN, "site_access_denied");
+            let scope = super::web::origin(&scope).map_err(|_| denied())?;
+            if app.registry.lock().await.permission(&scope).is_none() { return Err(denied()); }
+            Some(scope)
+        }
+    };
+    let snapshot = app_snapshot(&app, scope.as_deref()).await.with_page_report(Value::Object(page));
     let partial = snapshot.partial();
     // The snapshot releases the recorder lock before ZIP serialization begins.
     Ok(report_response(crate::backup::archive(
         "piik-app-diagnostics.zip",
         move |writer| snapshot.write_archive(writer, BUILD_VERSION, BUILD_REVISION, PACKAGE_TARGET, options),
     ), partial))
-}
-
-/// An approved page contributes its own JSON. Only the App opens the destination.
-pub(super) async fn save_page_report(State(app): State<Arc<App>>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    let (page, options) = match request(&body) {
-        Ok(report) => report,
-        Err(status) => return status.into_response(),
-    };
-    let Some(scope) = super::request_origin(&headers) else { return StatusCode::FORBIDDEN.into_response() };
-    let snapshot = app_snapshot(&app, Some(&scope)).await;
-    let snapshot = snapshot.with_page_report(page);
-    let partial = snapshot.partial();
-    save_page_response(move || save_download(snapshot, options), partial).await
-}
-
-async fn save_page_response(save: impl FnOnce() -> anyhow::Result<()> + Send + 'static, partial: bool) -> Response {
-    let saved = tokio::task::spawn_blocking(save).await
-        .context("join diagnostic save task")
-        .and_then(|saved| saved);
-    match saved {
-        Ok(()) => report_response(StatusCode::NO_CONTENT.into_response(), partial),
-        Err(error) => {
-            log::warn!(target: "piik.app", "Save diagnostic report: {error:#}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
-}
-
-#[cfg(target_os = "android")]
-fn save_download(snapshot: diagnostics::Snapshot, options: ExportOptions) -> anyhow::Result<()> {
-    diagnostics::save_download(&report_filename(), |file| {
-        snapshot.write_archive(file, BUILD_VERSION, BUILD_REVISION, PACKAGE_TARGET, options)
-    })
-}
-
-#[cfg(not(target_os = "android"))]
-fn save_download(snapshot: diagnostics::Snapshot, options: ExportOptions) -> anyhow::Result<()> {
-    let directory = dirs::download_dir();
-    #[cfg(target_os = "linux")]
-    let directory = directory.or_else(|| dirs::home_dir().map(|home| home.join("Downloads")));
-    let directory = directory.ok_or_else(|| anyhow::anyhow!("Downloads directory unavailable"))?;
-    write_snapshot(snapshot, directory, options).map(|_| ())
 }
 
 fn report_filename() -> String {
@@ -176,13 +145,7 @@ mod terminal_tests {
         let directory = tempfile::tempdir()?;
         let destination = directory.path().join("diagnostics");
         std::fs::write(&destination, b"blocked")?;
-        let platform_error = std::fs::create_dir_all(&destination).unwrap_err().to_string();
-        let blocked = destination.clone();
-        let response = save_page_response(move || {
-            write_snapshot(local_snapshot(&blocked), blocked, ExportOptions::default()).map(|_| ())
-        }, false).await;
-        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert!(axum::body::to_bytes(response.into_body(), 0).await?.is_empty());
+        assert!(export_to_directory(destination.clone()).await.is_err());
         std::fs::remove_file(&destination)?;
         let first = export_to_directory(destination.clone()).await?;
         let second = export_to_directory(destination.clone()).await?;
@@ -192,25 +155,7 @@ mod terminal_tests {
         let metadata: serde_json::Value = serde_json::from_reader(archive.by_name("metadata.json")?)?;
         assert_eq!(metadata["version"], BUILD_VERSION);
         assert_eq!(metadata["revision"], BUILD_REVISION);
-        let mut events = String::new();
-        std::io::Read::read_to_string(&mut archive.by_name("events.ndjson")?, &mut events)?;
-        assert!(events.lines().map(serde_json::from_str::<Value>).any(|event| {
-            let event = event.expect("recorded event");
-            event["target"] == "piik.app" && event["message"] == format!("Save diagnostic report: {platform_error}")
-        }));
-        Ok(())
-    }
-
-    #[test]
-    fn linked_export_saves_the_page_and_app_reports_together() -> anyhow::Result<()> {
-        let directory = tempfile::tempdir()?;
-        let page = br#"{"synthetic":true}"#;
-        let path = write_snapshot(diagnostics::snapshot().with_page_report(serde_json::from_slice(page)?), directory.path().to_owned(), ExportOptions::default())?;
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?)?;
-        assert!(zip.by_name("events.ndjson").is_ok());
-        let mut saved = Vec::new();
-        std::io::Read::read_to_end(&mut zip.by_name("page-report.json")?, &mut saved)?;
-        assert_eq!(saved, page);
+        assert!(archive.by_name("events.ndjson").is_ok());
         Ok(())
     }
 

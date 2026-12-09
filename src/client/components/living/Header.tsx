@@ -69,8 +69,7 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderDialog
   const offerPageOnly = useLongWait(appWaitStarted);
   const busy = debugExport === "app-pending" || debugExport === "busy" || debugExport === "requested" || debugExport === "started";
   const failed = debugExport === "failed";
-  const result = debugExport === "app-saved" ? "debug.appSaved"
-    : debugExport === "saved" ? "debug.saved"
+  const result = debugExport === "saved" ? "debug.saved"
     : debugExport === "cancelled" ? "channel.attachment.downloadCancelled"
     : debugExport === "dispatched" ? "channel.attachment.downloadSent"
     : debugExport === "unconfirmed" ? "channel.attachment.downloadUnconfirmed" : null;
@@ -120,8 +119,8 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderDialog
       {failed && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert onDismiss={() => setDebugExport("idle")} label={t("debug.exportFailed")} />}
       {offerPageOnly && <Btn size={size} quiet={quiet} icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly"
         onClick={() => beginExport(true)} />}
-      {result && <Pill icon={debugExport === "app-saved" || debugExport === "saved" ? "check" : "arrowDown"}
-        tone={debugExport === "app-saved" || debugExport === "saved" ? "live" : "off"} comic="hint-debug-export" onDismiss={() => setDebugExport("idle")} label={t(result)} />}
+      {result && <Pill icon={debugExport === "saved" ? "check" : "arrowDown"}
+        tone={debugExport === "saved" ? "live" : "off"} comic="hint-debug-export" onDismiss={() => setDebugExport("idle")} label={t(result)} />}
       {offerPageOnly && <p role="status" className="lr-diagnostic-result">{t("debug.appUnconfirmed")}</p>}
       {result && coverage && <p role="status" className="lr-diagnostic-result">
         {t(coverage.app === "unavailable" ? "debug.appUnavailable" : coverage.app === "skipped" ? "debug.appSkipped"

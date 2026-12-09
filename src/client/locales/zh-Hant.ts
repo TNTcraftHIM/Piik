@@ -948,7 +948,6 @@ export const zhHant = {
   "debug.appUnconfirmed": "仍在等待 App，可以先儲存網頁記錄。",
   "debug.exportFailed": "診斷下載失敗，請重試",
   "debug.saved": "診斷報告已儲存",
-  "debug.appSaved": "診斷報告已儲存到「下載」資料夾",
   "debug.pageOnly": "僅儲存網頁報告",
   "brand.home": "Piik 首頁",
   "help.title": "說明",

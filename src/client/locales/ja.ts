@@ -948,7 +948,6 @@ export const ja = {
   "debug.appUnconfirmed": "App の応答を待っています。Web ページの記録だけ先に保存できます。",
   "debug.exportFailed": "診断をダウンロードできませんでした。再試行してください",
   "debug.saved": "診断レポートを保存しました",
-  "debug.appSaved": "診断レポートをダウンロードフォルダーに保存しました",
   "debug.pageOnly": "ページのレポートのみ保存",
   "brand.home": "Piik ホーム",
   "help.title": "ヘルプ",

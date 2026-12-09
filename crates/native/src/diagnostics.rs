@@ -86,11 +86,6 @@ pub fn set_runtime_environment(environment: RuntimeEnvironment) {
 
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
-#[cfg(all(feature = "capture", target_os = "android"))]
-mod android;
-#[cfg(all(feature = "capture", target_os = "android"))]
-pub use android::save_download;
-
 #[cfg(all(feature = "capture", windows))]
 mod capture_frames;
 #[cfg(all(feature = "capture", windows))]
