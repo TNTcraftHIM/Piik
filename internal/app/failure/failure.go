@@ -10,6 +10,7 @@ func (reason Reason) Error() string { return string(reason) }
 const (
 	TunnelExited      Reason = "tunnel-exited"
 	TunnelTimeout     Reason = "tunnel-timeout"
+	TunnelRateLimited Reason = "tunnel-rate-limited"
 	TunnelUnavailable Reason = "tunnel-unavailable"
 	TunnelStart       Reason = "tunnel-start"
 	TunnelStopped     Reason = "tunnel-stopped"

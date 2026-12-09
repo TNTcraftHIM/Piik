@@ -60,6 +60,14 @@ func TestMain(tests *testing.M) {
 			}
 			failures, _ := strconv.Atoi(os.Getenv("PIIK_TUNNEL_FIXTURE_FAILURES"))
 			if len(paths) < failures {
+				if mode == "allocation-429" {
+					fmt.Fprintln(os.Stderr, "quick tunnel provisioning failed with status 429: [0] Too Many Requests")
+					os.Exit(7)
+				}
+				if mode == "other-429" {
+					fmt.Fprintln(os.Stderr, `{"level":"error","message":"edge request failed","error":"HTTP 429 Too Many Requests"}`)
+					os.Exit(7)
+				}
 				fmt.Fprintln(os.Stderr, `{"level":"error","message":"older recovered failure"}`)
 				fmt.Fprintln(os.Stderr, `{"level":"error","message":"fixture allocation unavailable","error":"connect timeout token=fixture-secret"}`)
 				fmt.Fprintln(os.Stderr, `{"level":"warn","message":"cleanup warning"}`)
@@ -88,7 +96,7 @@ func TestMain(tests *testing.M) {
 			fmt.Println(`{"message":"Registered tunnel connection"}`)
 		}
 		if mode == "fail-after-ready" {
-			fmt.Println(`{"level":"fatal","message":"fixture exit failure"}`)
+			fmt.Println(`{"level":"fatal","message":"fixture exit failure","error":"HTTP 429 Too Many Requests"}`)
 			for {
 				if _, err := os.Stat(os.Getenv("PIIK_TUNNEL_FIXTURE_EXIT")); err == nil {
 					os.Exit(7)
@@ -240,15 +248,17 @@ func TestStartupRetriesShareCancellationAndDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sample := range []struct {
-		name, key, value string
-		attempts         int
+		name, key, value, mode string
+		attempts               int
 	}{
-		{"during retry delay", "event", "startup-retry", 1},
-		{"during second child", "message", "fixture waiting", 2},
+		{"during retry delay", "event", "startup-retry", "starting", 1},
+		{"during allocation backoff", "event", "startup-retry", "allocation-429", 1},
+		{"during second child", "message", "fixture waiting", "starting", 2},
+		{"during ordinary delay after unrelated HTTP 429", "delay", "1s", "other-429", 1},
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			record := filepath.Join(t.TempDir(), "attempts")
-			t.Setenv("PIIK_TUNNEL_FIXTURE", "starting")
+			t.Setenv("PIIK_TUNNEL_FIXTURE", sample.mode)
 			t.Setenv("PIIK_TUNNEL_FIXTURE_ATTEMPTS", record)
 			t.Setenv("PIIK_TUNNEL_FIXTURE_FAILURES", "1")
 			t.Setenv("PIIK_TUNNEL_FIXTURE_EXIT_CODE", "7")
@@ -296,6 +306,24 @@ func TestStartupRetriesShareCancellationAndDeadline(t *testing.T) {
 			assertRetiredAttempts(t, record, len(strings.Split(strings.TrimSpace(string(payload)), "\n")))
 		}
 	})
+}
+
+func TestAllocationRateLimitSurvivesStartupDeadline(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(t.TempDir(), "attempts")
+	t.Setenv("PIIK_TUNNEL_FIXTURE", "allocation-429")
+	t.Setenv("PIIK_TUNNEL_FIXTURE_ATTEMPTS", record)
+	t.Setenv("PIIK_TUNNEL_FIXTURE_FAILURES", "3")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	process, err := Start(ctx, executable, "http://127.0.0.1:8787", "")
+	if process != nil || !errors.Is(err, context.DeadlineExceeded) || appfailure.Of(err) != appfailure.TunnelRateLimited {
+		t.Fatalf("allocation throttling lost at startup deadline: %v, %v", process, err)
+	}
+	assertRetiredAttempts(t, record, 1)
 }
 
 func assertRetiredAttempts(t *testing.T, record string, count int) {
@@ -407,7 +435,7 @@ func TestCloseKeepsAnObservedFailureWhileLogsDrain(t *testing.T) {
 		if !errors.As(err, &failure) || failure.ExitCode() != 7 {
 			t.Fatalf("late owner cancellation lost the observed dependency failure: %v", err)
 		}
-		if !strings.Contains(err.Error(), "fixture exit failure") {
+		if !strings.Contains(err.Error(), "fixture exit failure\nHTTP 429 Too Many Requests") || appfailure.Of(err) != "" {
 			t.Fatalf("late output lost the dependency detail: %v", err)
 		}
 	case <-time.After(2 * time.Second):

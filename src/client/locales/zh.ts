@@ -318,6 +318,7 @@ export const zh = {
   "client.launch.publicAddressGuide": "固定公网地址指南",
   "client.launch.failure.tunnel-timeout": "检查网络后重试，或通过已有的 Piik 站点使用 App。",
   "client.launch.failure.tunnel-unavailable": "公网邀请组件不可用，请检查 Piik App 是否完整安装。",
+  "client.launch.failure.tunnel-rate-limited": "Cloudflare 暂时限制了公网邀请的创建。请稍后重试，或通过已有 Piik 站点使用 App。",
   "client.launch.failure.tunnel-start": "无法启动公网邀请组件，请查看技术详情。",
   "client.launch.failure.tunnel-stopped": "公网邀请已断开。重新创建后，请发送新的邀请链接。",
   "client.launch.failure.local-port": "本地服务端口不可用，请检查是否已有 Piik 在运行。",

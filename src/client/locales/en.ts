@@ -318,6 +318,7 @@ export const en: Record<CopyKey, string> = {
   "client.launch.publicAddressGuide": "Fixed public address guide",
   "client.launch.failure.tunnel-timeout": "Check your network and try again, or use App with an existing Piik Site.",
   "client.launch.failure.tunnel-unavailable": "The public invitation component is unavailable. Check that the complete Piik App is installed.",
+  "client.launch.failure.tunnel-rate-limited": "Cloudflare is temporarily limiting new public invitations. Try again in a moment or use App with an existing Piik Site.",
   "client.launch.failure.tunnel-start": "The public invitation component could not start. Check the technical details.",
   "client.launch.failure.tunnel-stopped": "The public invitation disconnected. Create a new invitation and send the new link.",
   "client.launch.failure.local-port": "The local service port is unavailable. Check whether Piik is already running.",
