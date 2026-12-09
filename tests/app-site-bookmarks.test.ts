@@ -80,3 +80,40 @@ test("a failed bookmark refresh leaves saved rows available and can be retried",
     expect(container.textContent).toContain("Could not open the channel");
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
+
+test("canceling Open leaves a newer attempt in charge of Browser navigation", async () => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const events = new EventTarget();
+  Object.assign(window, { addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
+  const assign = vi.fn();
+  vi.stubGlobal("location", Object.assign(new URL("https://launcher.example/client"), { assign }));
+  let finishFirst!: (result: { opened: boolean }) => void;
+  let finishRetry!: (result: Response) => void;
+  const fetchSite = vi.fn()
+    .mockResolvedValueOnce(Response.json({ bookmarks: [] }))
+    .mockResolvedValueOnce({ ok: true, status: 200, json: () => new Promise(resolve => { finishFirst = resolve; }) })
+    .mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve; }));
+  vi.stubGlobal("fetch", fetchSite);
+  const change = async () => {};
+  const target = "https://invite.example/room";
+  try {
+    await act(async () => root.render(createElement(AppSiteBookmarks, {
+      windowNavigation: false, entryURL: target => target, sites: [], startupSite: "", ownedSites: [], busy: false,
+      onApprove: change, onRevoke: change, onStartup: change,
+    })));
+    const form = container.getElementsByTagName("form")[0];
+    const action = () => form.getElementsByTagName("button")[0];
+    await act(() => dispatch("change", Object.assign(form.getElementsByTagName("input")[0], { type: "text", value: target })));
+    await act(async () => dispatch("submit", form));
+    expect(action().getAttribute("aria-label")).toBe("Cancel");
+    await act(() => dispatch("click", action()));
+    expect(fetchSite.mock.calls[1][1].signal.aborted).toBe(true);
+    await act(async () => dispatch("submit", form));
+    await act(() => finishFirst({ opened: false }));
+    expect(action().getAttribute("aria-label")).toBe("Cancel");
+    expect(assign).not.toHaveBeenCalled();
+    await act(() => finishRetry(Response.json({ opened: false })));
+    expect(assign.mock.calls).toEqual([[target]]);
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});

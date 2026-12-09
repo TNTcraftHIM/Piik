@@ -44,18 +44,19 @@ export function siteResponseError(result: { detail?: string; fingerprint?: strin
   return new Error(detail);
 }
 
-export async function openLauncherSite(url: string, certificate?: string): Promise<void> {
+export async function openLauncherSite(url: string, certificate?: string, signal?: AbortSignal): Promise<void> {
   const complete = debugOperation("launcher", "open");
   let status: number | undefined;
   try {
-    const response = await launcherPost("open", { url, certificate });
+    const response = await launcherPost("open", { url, certificate }, signal);
     status = response.status;
     const result = await response.json();
+    signal?.throwIfAborted();
     if (!response.ok || typeof result.opened !== "boolean") throw siteResponseError(result);
     if (!result.opened) location.assign(url);
     complete(result.opened ? "window-navigation-accepted" : "browser-navigation-requested", { status });
   } catch (error) {
-    complete("failed", { status });
+    complete(signal?.aborted ? "cancelled" : "failed", { status });
     throw error;
   }
 }
