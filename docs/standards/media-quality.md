@@ -350,7 +350,8 @@ the requested format; it does not silently select hardware instead.
 Windows output details report the provider and hardware/software implementation
 of the encoder that actually supplied that output. A replacement updates the
 result only after its independent frame is accepted. macOS libaom and Linux
-AOM outputs report software execution; VideoToolbox's execution type remains unknown.
+AOM outputs report software execution. VideoToolbox reports the active compression
+session's hardware/software execution after it produces a valid picture.
 Android reports the active MediaCodec provider's declared hardware or software
 execution after it produces a complete picture; provider replacement retires
 the previous result. Conflicting or absent implementation evidence remains unknown.

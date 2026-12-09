@@ -33,38 +33,34 @@ Read `d357ca7de`.
 
 ## Current handoff
 
-Beta.129 is frozen at `efdbd9986`. Windows App, Linux Server and universal
-Android packages use that revision and one verified Web bundle. It retains
-the preceding App entry and diagnostic fixes, and now includes the corrected
-multi-address Pool/Search path and a shared settings-scroll correction.
-Package startup checks passed on all three targets; Android runtime checks
-also confirmed the Native revision and an App-owned local room. Independent
-network outcomes are collected through this beta rather than awaited before
-distribution. Unaffected handshake, Recents and download checks were reused.
-The affected phone's Open wait and room-command timeout remain unclassified;
-working local controls do not establish their cause.
+Beta.130 is frozen at `9c7164712`. Windows App, Linux Server and universal
+Android packages share that revision and one verified Web bundle. Actual Windows
+WebView entry confirmed an approved local channel, its current Native endpoint
+and the ready App indicator. Android x86_64 created a Native-owned room and
+reopened it after a preserved-data restart. ARM64 is package-checked. Linux
+startup, served assets and normal shutdown passed. Owned test processes exited.
+The existing desktop entries now point to this candidate; no public release was
+made. Unaffected NAT, Recents and download checks were reused.
 
-After the freeze, Native readiness now supplies the current endpoint over the
-existing approved App connection. Browser helper recovery and the App indicator
-use that owner, replacing a one-time identity read and same-user endpoint
-inference. Focused Native, Server and Browser recovery checks passed, including
-same-endpoint recovery while an older helper request is still pending.
-This correction is not in beta.129. A new matched beta.129 phone report confirms
-room allocation timeouts before Native registration; local Android creation and
-preserved-data restart controls passed. That field failure remains in TODO.
-The follow-up adds correlated Browser send and Domain receive/write records,
-plus export popup and report-dispatch stages. It does not change request or
-export recovery behavior, or claim a repair of the phone's timeout.
+The candidate retains beta.129's multi-address Pool/Search work. It adds current
+Native readiness over the approved App connection, replacing one-time identity
+reads and same-user endpoint inference. Delayed feedback confirmation uses the
+pinned SDK's existing matched TWCC RTT. Keyframe requests use its receive stream's
+local sender identity and preserve the requested layer. Focused checks passed;
+no SDK API or dependency change was needed.
 
-Native feedback confirmation now uses the pinned SDK's existing matched TWCC
-RTT, so delayed feedback is not missed when its one-second loss window is empty.
-No SDK API or dependency change is needed. Linux CPU-return acceptance now covers
-the actual worker-to-player H264 handoff; sustained post-return benefit remains
-open. Native keyframe requests now use the SDK receive stream's local sender
-identity, preserving the target layer and independent readers. The required-server
-H264 freeze report remains open; correcting the zero-sender PLI call does not
-establish its cause. Warning counts across beta.71 and beta.129 are not comparable
-because Server logging changed.
+The affected phone's Open wait and room-command timeout remain unclassified.
+Correlated Browser send, Domain receive/write and diagnostic-export stages are
+included for field diagnosis; successful local creation does not close that report.
+Required-server H264 freezes also remain open: the zero-sender PLI correction is
+not yet a demonstrated freeze repair, and warning counts across beta.71 and
+beta.129 are not comparable because Server logging changed. The local fixture
+failed before receiving media and provides no freeze measurement.
+
+Linux CPU-return evidence now covers the actual worker-to-player H264 handoff;
+sustained post-return benefit remains open. The codec standard now also reflects
+VideoToolbox's implemented execution observation. Remaining accepted codec and
+execution work stays in TODO; the release review added no new acceptance gate.
 
 Resolved history stays in Git and its evidence owner. This mailbox has no
 outstanding request that blocks implementation.
