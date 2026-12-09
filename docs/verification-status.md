@@ -343,6 +343,10 @@ Selecting a screen source opened system projection consent
 without another confirmation click, and cancellation returned to the same room
 document. These checks used the updated shell and Web with beta.130 Native.
 Public HTTPS entry, physical devices and the reported phone timeout remain open.
+The matched package check also reopened the same Native-owned room and saved
+message after an App restart. Its exported diagnostic ZIP included the active
+software H264 encoder's implementation and numeric CPU, bandwidth and unrestricted
+durations. This confirms export coverage; it does not measure a CPU-return decision.
 With beta.123 on that emulator, changing the guest default interface from Wi-Fi
 to Ethernet retained the same service process, Native session and local room
 writer. Normal room reentry completed before and after the change. The room

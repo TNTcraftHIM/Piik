@@ -17,15 +17,16 @@ Read `d357ca7de`.
 
 ## Current handoff
 
-The delivered Windows, Linux and Android beta.132 remains frozen at
-`bbd4c341f`, with one shared production Web bundle. The desktop entries still
-point there. No public release was made.
+Windows, Linux and Android beta.133 is delivered from `0491370cd`, with one
+shared production Web bundle. The existing desktop entries point there.
+Package startup and cleanup passed on all three platforms. Android runtime
+coverage is API 35 x86_64; ARM64 passed static package checks. The same Android
+room and saved message survived App restart, and a real capture exported the
+active encoder's implementation and limitation durations. No public release
+was made.
 
-Since that package, `8b79da21c` fixes creation actions covering a focused field
-in a short viewport. The shared settings footer and nested creation form now
-follow their respective scroll owners. `f1a286d61` lets native focus scrolling
-keep inline confirmation actions visible instead of separately scrolling the
-whole confirmation. Browser interaction checks passed.
+The package includes the shared short-viewport form and confirmation fixes,
+the AV1 negotiation repair and the encoder diagnostic readings below.
 
 `150409eca` adds the standard AV1 receive format alongside the existing extended
 format. The actual Android Chrome 124 control had declined the earlier offer's
@@ -43,12 +44,14 @@ encoder's limitation record through resizing before changing that policy.
 diagnostic output row, so the Android run can correlate CPU and bandwidth
 restriction with the actual output. No load threshold or adaptation policy changed.
 
-For Quick Tunnel allocation HTTP 429, the current change reuses Cloudflare's
+For Quick Tunnel allocation HTTP 429, `0491370cd` reuses Cloudflare's
 own randomized creation-retry windows in the existing Link owner. Other
 failures retain ordinary backoff; retries continue until success or cancellation.
 The existing countdown reports the actual chosen wait. The helper still does
 not expose `Retry-After`, and field rate-limit recovery remains open in TODO.
-This and the preceding fixes are being prepared as a matched private candidate.
+The complete-AU observation at WHIP input is being added to distinguish an
+input stall from downstream backpressure. It is separate from this package;
+the OBS field stall remains unresolved.
 
 The [verification record](../../docs/verification-status.md) holds evidence
 limits, and [TODO](../../docs/todo.md) holds outstanding platform and field work.
