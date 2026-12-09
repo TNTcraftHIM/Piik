@@ -382,29 +382,23 @@ outside those checks. An isolated shutdown stall remains unexplained.
 
 ### macOS And Linux
 
-macOS CI built Server/App, compiled the capture path and Native tests, and
-verified synthetic VideoToolbox H264 encode/decode and quality feedback. [Build and codec run](https://github.com/TNTcraftHIM/Piik/actions/runs/45341981837)
-[Feedback control](https://github.com/TNTcraftHIM/Piik/actions/runs/42697708222)
-A synthetic control covered static refresh, distinct RTP timestamps and
-source-time round-trip decoding. [Capture timing and roundtrip run](https://github.com/TNTcraftHIM/Piik/actions/runs/45926487008)
-The later native-codec candidate built on macOS and executed the HEVC test
-explicitly. VideoToolbox produced an independent HEVC Main picture accepted
-by the production parameter-set and negotiated-level check. The same run
-decoded its H264 control; it did not decode HEVC or establish hardware execution.
-[HEVC first-frame check](https://github.com/TNTcraftHIM/Piik/actions/runs/47775216743)
-A later macOS 15 ARM64 run executed the software AV1 controls alongside the
-existing H264/HEVC tests. Independent decoder checks covered separate NV12
-plane strides and generated BGRA conversion. The actual worker also produced
-independent frames after bitrate change, forced refresh and resize, then
-stopped normally. This is synthetic platform acceptance, not physical capture
-or an Intel Mac result.
-[Software AV1 platform run](https://github.com/TNTcraftHIM/Piik/actions/runs/47817372508)
-A subsequent macOS run verified the real libaom implementation observation
-before input, after resize and after retirement. The shared output test also
-passed the software CPU return at an independent H264 frame while another
-reader retained AV1. This covers the platform worker and decision separately;
-a loaded macOS share through a real Browser remains open.
-[Implementation and return checks](https://github.com/TNTcraftHIM/Piik/actions/runs/48179229562)
+macOS 15 ARM64 CI built Server/App and compiled Native capture tests.
+Synthetic VideoToolbox H264 round-trip controls covered quality feedback,
+source timestamps, static refresh, forced keyframes, resizing and an independent
+subscriber. The HEVC control produced an independent Main picture accepted by
+the production parameter-set and negotiated-level check; it did not decode HEVC.
+VideoToolbox reported paravirtualized hardware execution for both codecs.
+The implementation observation appeared after the first valid picture, including
+after the H264 session was replaced on resize.
+
+Software AV1 controls independently decoded separate NV12 plane strides and
+generated BGRA conversion. The libaom worker retained implementation identity
+through bitrate changes, forced refresh and resizing, and retired normally.
+The separate output-policy test returned to an independent H264 frame under
+injected CPU limitation while another reader retained AV1. These checks cover
+the platform worker and return decision separately; a loaded macOS share
+through a real Browser, physical capture and Intel Mac execution remain open.
+[Native platform and codec run](https://github.com/TNTcraftHIM/Piik/actions/runs/48277397523)
 Earlier checks exercised LaunchServices
 startup and startup-error cleanup. System Quit, Dock/Finder return,
 permissions, physical capture, sound and input require device acceptance.
@@ -428,7 +422,11 @@ it did not establish convergence to the requested rate. Explicit I420 input
 prevented an unintended High-profile output, and allowing the quantizer to vary
 was necessary for rate control. The AOM worker's implementation reader now has
 actual-output, resize and retirement checks. A delayed-reader control separated
-encoder service from the ensuing downstream wait; sustained Linux CPU return
+encoder service from the ensuing downstream wait. In a direct Browser control,
+CPU contention increased actual AOM service time without output-queue waiting;
+the preview decoded AV1 and an independent receiver decoded H264 and generated Opus.
+Repeated resizing reset the processing history before its 120-sample warm-up
+completed, so no CPU restriction or return occurred. Sustained Linux CPU return
 remains open. [Processing observation](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
 Headless Native AV1
 controls additionally forwarded Main8 and Main10, restored a late reader's

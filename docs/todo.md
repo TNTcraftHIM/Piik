@@ -39,8 +39,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   execution changes for the first public release. Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.
-  Field-test Windows, Android and Linux hardware processing feedback under
-  sustained load; complete the VideoToolbox adapter.
+  Field-test Windows, Android, Linux and macOS processing feedback under
+  sustained load.
   Account for estimator warm-up and worker replacement, and separate return
   benefit from the cold-start cost of a required H264 handoff.
   Verify macOS and Linux libaom return through the actual worker and a directly
@@ -194,8 +194,9 @@ features and reports awaiting field reproduction remain in Now or Next.
   the same decoder and sample. Generated NVIDIA and AMD controls have not
   reproduced the field fault. [Upstream defect](https://chromium.googlesource.com/chromium/src/media/+/8562ac87ae870337c5abf45d85d3383ccd9cd5a7)
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
-  physical capture on the reporting setup. Verify the interrupted-session
-  record and manual export. The overnight sharing failure is a separate
+  physical capture on the reporting setup. If the exit recurs, restart and
+  export the previous session to identify its last recorded failure.
+  The overnight sharing failure is a separate
   report: identify which live resource stopped.
 - [ ] **iOS synchronized playback.** Verify ManagedMediaSource admission on the
   reported iPhone 11 and periodic stalls on iPhone 17 Pro Max. Record actual
@@ -254,6 +255,7 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
   Dock entry and continued operation in the background, remembered Background/
   Quit and restoring Ask, explicit exit and system termination in the packaged App.
+  Reopening from Dock or Finder should return to the existing launcher.
 - [ ] **Native optional-flow acceptance.** Record whether the receiver presents
   playback and produces audible sound on physical hardware. Reuse the
   [Driver and SDK controls](./research/network-lab.md#native-desired-capacity).
@@ -544,7 +546,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   and the Windows WebView entry with physical microphones
   and cameras. Check owner entry through the matching App's launcher, terminal
   and automatic startup. Investigate the observed WebView renderer exit during room
-  navigation. Exercise macOS Quit, Dock/Finder return, permissions, physical
+  navigation. Exercise macOS permissions, physical
   capture, sound and input. Verify Linux hardware encoding and physical sound,
   and complete the remaining Linux distribution OBS checks. Verify the App
   source picker and Browser sharing on Cinnamon/X11 without a ScreenCast portal
