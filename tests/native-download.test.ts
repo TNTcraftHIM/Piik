@@ -21,11 +21,15 @@ function fixture(native = true, origin = "https://owned.test", globals = true) {
   const clicked: Anchor[] = [], anchors: Anchor[] = [];
   class Anchor extends EventTarget {
     href = ""; download = ""; hidden = false; dataset: Record<string, string> = {};
-    click() { clicked.push(this); }
+    click() {
+      clicked.push(this);
+      // As with a DOM click, the document only receives events from attached anchors.
+      if (anchors.includes(this)) owner.dispatchEvent(new CustomEvent("click", { detail: this }));
+    }
     remove() { const index = anchors.indexOf(this); if (index !== -1) anchors.splice(index, 1); }
   }
-  const owner = { defaultView: view, createElement: () => new Anchor(),
-    body: { append: (link: Anchor) => anchors.push(link) }, querySelectorAll: () => anchors };
+  const owner = Object.assign(new EventTarget(), { defaultView: view, createElement: () => new Anchor(),
+    body: { append: (link: Anchor) => anchors.push(link) }, querySelectorAll: () => anchors });
   if (globals) { vi.stubGlobal("window", view); vi.stubGlobal("document", owner); }
   const report = (url: string, status: string | { status: "saved"; receipt: string } | { status: "progress"; received: number; total: number | null }) => runInNewContext("(" + reportScript + ")", {
     window: view, document: owner, URL, CustomEvent,
@@ -77,12 +81,18 @@ test("a completed result cannot be overwritten by a later starting notification"
   expect(outcome.mock.calls.map(([value]) => value)).toEqual(["requested", "saved"]);
 });
 
-test("Browser dispatch has no saved claim, and unobserved exports retain no anchors", () => {
-  const f = fixture(false), outcome = vi.fn();
+test("an unobserved native download reaches its document and leaves no tracked anchor", () => {
+  const f = fixture(false), outcome = vi.fn(), atDocument = vi.fn();
+  f.document.addEventListener("click", atDocument);
   downloadBlob(new Blob(["owned"]), "owned.txt", { outcome });
   expect(outcome).toHaveBeenCalledWith("dispatched"); expect(f.anchors).toEqual([]);
+  expect(atDocument).not.toHaveBeenCalled();
   f.view.piikNativeDownloads = true;
-  downloadBlob(new Blob(["owned"]), "export.txt"); expect(f.anchors).toEqual([]);
+  downloadBlob(new Blob(["owned"]), "export.txt");
+  expect(atDocument).toHaveBeenCalledOnce();
+  expect(atDocument.mock.calls[0][0].detail).toBe(f.clicked[1]);
+  expect(f.clicked[1].dataset).not.toHaveProperty("piikDownload");
+  expect(f.anchors).toEqual([]);
 });
 
 test("confirmed attachment receipts restore only for the current identity and original digest", async () => {
