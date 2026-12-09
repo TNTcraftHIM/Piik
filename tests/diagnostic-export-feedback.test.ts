@@ -204,6 +204,32 @@ test("closing a linked App export before download cancels without a second page 
   expect(download).not.toHaveBeenCalled();
 });
 
+test.each([false, true])("page-only fallback records whether the linked report was sent (%s)", async ready => {
+  const { exportBrowserDebug } = await vi.importActual<typeof import("../src/client/lib/debug")>("../src/client/lib/debug");
+  controls.collect.mockImplementation(exportBrowserDebug);
+  const download = downloader(), outcome = vi.fn();
+  const peer = { postMessage: vi.fn(), close: vi.fn(), closed: false };
+  const receive = messagingWindow(peer, "https://approved.example/room");
+  const controller = new AbortController();
+  const exporting = exportDiagnostics(39721, false, controller.signal, outcome, vi.fn());
+  await vi.waitFor(() => expect(outcome).toHaveBeenCalledWith("app-pending"));
+  if (ready) receive("http://127.0.0.1:39721", peer, { type: "piik-diagnostic-ready" });
+  controller.abort();
+  await expect(exporting).rejects.toMatchObject({ name: "AbortError" });
+  await exportDiagnostics(39721, false, new AbortController().signal, vi.fn(), vi.fn(), true);
+  expect(download).toHaveBeenCalledOnce();
+  const report = JSON.parse(await download.mock.calls[0][0].text());
+  expect(report.app.status).toBe("skipped");
+  const exportEvents = (report.events as { scope: string; event: string; details: object }[])
+    .filter(event => event.scope === "export");
+  const opened = exportEvents.findLastIndex(event => event.event === "popup-opened");
+  expect(opened).toBeGreaterThanOrEqual(0);
+  expect(exportEvents.slice(opened)).toEqual([
+    expect.objectContaining({ event: "popup-opened", details: {} }),
+    ...(ready ? [expect.objectContaining({ event: "report-sent", details: {} })] : []),
+  ]);
+});
+
 test("the report dialog presents address consent before its explicit export action", async () => {
   const { root, container } = mountReactDOM();
   const download = downloader();

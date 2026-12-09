@@ -715,6 +715,9 @@ test("a hosted site creates and binds the room before the browser enters it", as
     expect(create).toMatchObject({ type: "create_room", room: { icon: "couch", access: "private", hidden: true },
       picture, password: "fixture", allowServiceRelay: false });
     expect(create.room).toEqual({ name: "Hosted room", icon: "couch", access: "private", hidden: true });
+    const { events } = JSON.parse(await browserDiagnostics.exportBrowserDebug());
+    expect(events.findLast((record: { event: string }) => record.event === "create-room-sent")?.details)
+      .toEqual({ requestId: create.requestId });
     socket.receive({ type: "reply", requestId: create.requestId, result: { type: "room_created", room: { ...create.room as object,
       id: "hosted-room", creatorId: "self", hasPassword: true, voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY } } });
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "browse", roomId: "hosted-room", active: true }));

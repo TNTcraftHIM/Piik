@@ -1154,6 +1154,8 @@ export class ChannelSession {
       debugEvent("channel", "flow-state-sent", { pairId, flowId, state });
     } else if (command.type === "link_state") {
       debugEvent("channel", "link-state-sent", { pairId: command.pairId, state: command.state });
+    } else if (command.type === "create_room" && command.requestId) {
+      debugEvent("channel", "create-room-sent", { requestId: command.requestId });
     }
   }
 

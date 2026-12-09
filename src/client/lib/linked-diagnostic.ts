@@ -1,4 +1,5 @@
 import type { DownloadOutcome } from "./download";
+import { debugEvent } from "./debug";
 
 export const linkedDiagnosticParameter = "diagnostic-from";
 
@@ -20,6 +21,7 @@ export function openLinkedDiagnostic(port: number, signal: AbortSignal, update: 
   launcher.hash = new URLSearchParams({ [linkedDiagnosticParameter]: location.origin }).toString();
   const opened = window.open(launcher, "_blank");
   if (!opened) return null;
+  debugEvent("export", "popup-opened");
   const popup: Window = opened;
 
   let ready = false, report: PageDiagnostic | undefined, sent = false;
@@ -30,6 +32,7 @@ export function openLinkedDiagnostic(port: number, signal: AbortSignal, update: 
     if (!ready || !report || sent || signal.aborted || popup.closed) return;
     sent = true;
     popup.postMessage({ type: reportMessage, report }, launcher.origin);
+    debugEvent("export", "report-sent");
   }
   function receive(event: MessageEvent) {
     if (event.source !== popup || event.origin !== launcher.origin || signal.aborted) return;

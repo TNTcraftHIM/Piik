@@ -2066,6 +2066,55 @@ async fn room_conversation(
 }
 
 #[tokio::test]
+async fn room_creation_attempt_and_written_reply_reach_diagnostic_export() {
+    use std::io::{Cursor, Read};
+    use piik_native::diagnostics;
+
+    diagnostics::install().unwrap();
+    for mode in [HostingMode::Lightweight, HostingMode::Hosted] {
+        let folder = tempfile::tempdir().unwrap();
+        drop(Domain::open_with_options(
+            folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+            RoomCreationPolicy::Ordinary, Some(mode),
+        ).unwrap());
+        let (address, stop, task, _) = start_server(folder.path()).await;
+        let (mut socket, _, _) = connect(address, "owner", "Fixture creator").await;
+        let request = Uuid::new_v4().to_string();
+        send_request(&mut socket, json!({
+            "type": "create_room", "requestId": request,
+            "room": {"name":"Fixture confidential room","icon":"couch","access":"private","hidden":true}
+        })).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Event::Reply { request_id, result, .. } = event(&mut socket).await {
+                    if request_id == request {
+                        assert!(matches!(result, ReplyResult::RoomCreated { .. }));
+                        break;
+                    }
+                }
+            }
+        }).await.unwrap();
+        stop.send(()).unwrap();
+        task.await.unwrap().unwrap();
+
+        let mut bytes = Vec::new();
+        diagnostics::snapshot().write_archive(&mut bytes, "test", "revision", "fixture", Default::default()).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut events = String::new();
+        zip.by_name("events.ndjson").unwrap().read_to_string(&mut events).unwrap();
+        let mut stages = events.lines().filter_map(|line| {
+            let entry: Value = serde_json::from_str(line).unwrap();
+            let fact: Value = serde_json::from_str(entry["message"].as_str()?).ok()?;
+            if fact["event"] != "create_room" || fact["requestId"] != request { return None; }
+            assert_eq!(fact.as_object().unwrap().len(), 3);
+            Some(fact["stage"].as_str().unwrap().to_owned())
+        }).collect::<Vec<_>>();
+        stages.sort();
+        assert_eq!(stages, ["received", "reply_queued", "reply_written"]);
+    }
+}
+
+#[tokio::test]
 async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_restart() {
     use piik_core::wire::{HostingMode, RoomCreationPolicy};
     let folder = tempfile::tempdir().unwrap();
@@ -4222,12 +4271,12 @@ fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     let (mut slow, mut slow_queue) = client();
     let (mut healthy, mut healthy_queue) = client();
     for peer in [&mut slow, &mut healthy] {
-        assert!(peer.enqueue(vec![event(), event()], false).wait().now_or_never().is_some());
+        assert!(peer.enqueue(vec![event(), event()], false, None).wait().now_or_never().is_some());
     }
     let in_flight = slow_queue.try_recv().unwrap();
     drop(healthy_queue.try_recv().unwrap());
-    slow.enqueue(vec![event()], false);
-    let own = healthy.enqueue(vec![event()], true);
+    slow.enqueue(vec![event()], false, None);
+    let own = healthy.enqueue(vec![event()], true, None);
     assert!(*slow.close.borrow() && !*healthy.close.borrow());
     let mut wait = Box::pin(own.wait());
     assert!(wait.as_mut().now_or_never().is_none());

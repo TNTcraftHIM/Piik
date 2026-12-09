@@ -128,8 +128,10 @@ features and reports awaiting field reproduction remain in Now or Next.
   recovery after clearing App data to storage. Earlier beta.120 browsing and
   voice commands also timed out; these commands use the channel WebSocket,
   independently of the failing same-device RTC pair.
-  The reporter tried Edge and the device browser. The web-only export omits
-  native tunnel stages, so the separately reported public-address wait remains
+  The reporter tried Edge and the device browser. Full App export also remained
+  pending before the reporter chose the page-only fallback; locate that wait
+  without assuming it shares the room-command failure. The report omits native
+  tunnel stages, so the separately reported public-address wait remains
   unclassified until App evidence is available.
 - [ ] **App approval and report delivery.** Retest the beta.120 Android case
   where approval waits and App report export fails despite an authenticated

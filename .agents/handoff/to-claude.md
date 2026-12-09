@@ -52,6 +52,9 @@ same-endpoint recovery while an older helper request is still pending.
 This correction is not in beta.129. A new matched beta.129 phone report confirms
 room allocation timeouts before Native registration; local Android creation and
 preserved-data restart controls passed. That field failure remains in TODO.
+The follow-up adds correlated Browser send and Domain receive/write records,
+plus export popup and report-dispatch stages. It does not change request or
+export recovery behavior, or claim a repair of the phone's timeout.
 
 Resolved history stays in Git and its evidence owner. This mailbox has no
 outstanding request that blocks implementation.
