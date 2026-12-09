@@ -22,8 +22,8 @@ Read `d357ca7de`.
    endpoint before replying to exact or range requests. Both corrections now
    pass targeted Windows checks, including crossed replies and early handoff
    while the Pool has no capacity. The candidate is based on `bd66fc5a5` and
-   matches the tested source. The owner explicitly directed inclusion in the
-   next beta so independent-network results can be collected from testers;
+   matches the tested source. The owner explicitly directed inclusion in
+   beta.129 so independent-network results can be collected from testers;
    field acceptance must not block distributing the beta. No reply is required
    to continue. Selected-path and delivered-media results remain open in
    [TODO](../../docs/todo.md#now), without claiming a measured field gain.
@@ -33,13 +33,14 @@ Read `d357ca7de`.
 
 ## Current handoff
 
-Beta.128 is frozen at `ed12607f8`. Windows App, Linux Server and universal
+Beta.129 is frozen at `efdbd9986`. Windows App, Linux Server and universal
 Android packages use that revision and one verified Web bundle. It retains
-cancelable invitation opening and the Android certificate verifier's
-blocking-work handoff, and adds the transient Android task fix, stage-specific
-App connection guidance and linked-page diagnostics through the local
-launcher's download flow. Android runtime checks retained the original room
-and draft through Recents and downloaded the matching App/page ZIP.
+the preceding App entry and diagnostic fixes, and now includes the corrected
+multi-address Pool/Search path and a shared settings-scroll correction.
+Package startup checks passed on all three targets; Android runtime checks
+also confirmed the Native revision and an App-owned local room. Independent
+network outcomes are collected through this beta rather than awaited before
+distribution. Unaffected handshake, Recents and download checks were reused.
 The affected phone's Open wait and room-command timeout remain unclassified;
 working local controls do not establish their cause.
 
