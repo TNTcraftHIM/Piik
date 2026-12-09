@@ -24,14 +24,7 @@
 }
 
 .c3-chat-panel .c3-room-start.is-entry h3 { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
-.c3-room-start:not(.is-entry) h3 {
-  font-size: var(--type-body-size);
-  line-height: var(--type-body-line);
-  font-weight: var(--type-weight-strong);
-  letter-spacing: normal;
-}
-.c3-room-start:not(.is-entry) p { margin-block-start: 4px; }
-.c3-room-start:not(.is-entry) { align-items: flex-start; gap: var(--chat-author-gap); margin: 8px 0 16px; }
+.c3-chat-empty { margin: 8px 0 16px; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); }
 @media (max-width: 700px) {
   .c3-conversation { padding: 16px 14px; gap: 12px; }
 }

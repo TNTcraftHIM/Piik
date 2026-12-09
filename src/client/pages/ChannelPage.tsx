@@ -206,7 +206,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const [returnHome, setReturnHome] = useState<HTMLDivElement | null>(null);
   const [toolSurface, setToolSurface] = useState<RoomToolSurface>({ open: false, document: null });
   const [personalSettings, setPersonalSettings] = useState<PersonalSettingsEntry | null>(null);
-  const soundSettingsId = useId();
+  const personalSettingsId = useId();
   const closePersonalSettings = useCallback(() => setPersonalSettings(null), []);
   const openPersonalSettings = (entry: PersonalSettingsEntry) => {
     if (entry.trigger.ownerDocument !== ownerDocument) {
@@ -791,8 +791,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         siteId={state?.channel.id} askUnnamedMemberName={state?.channel.askUnnamedMemberName ?? false}
         userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} connection={connection} profileReady={channel.profiles.has(self.id)}
         busy={busy("profile")} onSave={channel.updateProfile} />
-      <Btn id={soundSettingsId} icon="speaker" title="sound.settings" textTooltip quiet size="dense" hasPopup="dialog"
-        onClick={event => { if (event) openPersonalSettings({ section: "audio", trigger: event.currentTarget }); }} />
+      <Btn id={personalSettingsId} icon="sliders" title="personal.settings" textTooltip quiet size="dense" hasPopup="dialog"
+        onClick={event => { if (event) openPersonalSettings({ section: "interface", trigger: event.currentTarget }); }} />
     </div>;
   const identityOnly = (minimal || phone) && overview && !hasVoiceIntent;
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>
@@ -889,8 +889,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             {appControl}{previewOptions}
             <ChannelRoomMore people={phone && state && !overview && !roomListOpen ? {
                 open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people"),
-              } : undefined} channel={channel} appPort={diagnosticAppPort}
-              onPersonalSettings={trigger => openPersonalSettings({ section: "interface", trigger })} />
+              } : undefined} channel={channel} appPort={diagnosticAppPort} />
           </div>
         </div>
       </header>
@@ -1113,7 +1112,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           couch={can(room, "read") && <ChannelCouch compact={phone && visibleScreens.length >= 2} className="c3-room-company" people={state ? roomPeople(state, roomId, channel.profiles, channel) : []}
             floating={roomToolOpen} selfUserId={self?.id ?? null} session={channel.interactionsByRoom.get(roomId) ?? null} />}
           conversation={<>{room && !can(room, "read") && <ChannelRoomEntry key={JSON.stringify([sessionId, room.id])} channel={channel} room={room} />}
-            <ChannelConversation domainId={state?.channel.id} roomId={roomId} bindingId={room?.delivery?.bindingId} roomName={room?.name ?? ""} roomIcon={room?.icon} roomPicture={room?.picture} messages={channel.messagesByRoom[roomId] ?? []}
+            <ChannelConversation domainId={state?.channel.id} roomId={roomId} bindingId={room?.delivery?.bindingId} roomName={room?.name ?? ""} messages={channel.messagesByRoom[roomId] ?? []}
             users={state?.users ?? []} profiles={channel.profiles} queryProfiles={channel.queryProfiles} entry={self ? { kind: "site" } : { kind: "entry" }}
             authorized={room ? can(room, "read") : undefined} canSend={connected && !!room && can(room, "read") && room.available} sending={busy("chat", roomId)}
             attachments={channel.attachments} attachmentsAvailable={room?.capabilities.attachments ?? false} available={connected && !!room && can(room, "read") && room.available}

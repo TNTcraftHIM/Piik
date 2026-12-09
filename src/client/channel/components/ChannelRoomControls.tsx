@@ -162,6 +162,7 @@ function RoomCreationForm({ channel, inviteOnly, closeOnly, run, onSave, onClose
   const canLoadCopy = connected && !busy && !backupBusy && !inspecting && !imageBusy;
   const disabled = !connected || busy || inspecting || (copy !== null && backupBusy);
   const change = (fields: Partial<RoomDraft>) => setDraft(previous => ({ ...previous, ...fields }));
+  const hostingNote = roomHostingNoteKey(channel);
   return <div className="c3-room-creation">
     <RoomForm value={draft} disabled={disabled} busy={creating} closeOnly={closeOnly} imageBusy={imageBusy}
       createLabel={t(copy ? "room.copy.create" : "room.action.create")}
@@ -175,7 +176,7 @@ function RoomCreationForm({ channel, inviteOnly, closeOnly, run, onSave, onClose
         <p>{t("room.copy.retainedFileCount", { count: String(copy.retainedFileCount) })}</p><p>{t("room.copy.loadNote")}</p>
         <ChannelAction icon="x" quiet label={t("room.copy.remove")} disabled={busy || backupBusy || inspecting} onClick={() => setCopy(null)} />
       </section>}
-      <p>{t(roomHostingNoteKey(channel))}</p>
+      {hostingNote !== "room.create.appHostedNote" && <p>{t(hostingNote)}</p>}
       <details className="c3-settings-details">
         <DisclosureSummary><span>{t("room.relay.default")}</span><span className="c3-settings-value">{draft.relayCapacity ?? t("channel.forwarding.auto")}</span></DisclosureSummary>
         <RoomForwardingDefault value={draft.relayCapacity} disabled={disabled} onChange={relayCapacity => change({ relayCapacity })} />
@@ -190,7 +191,7 @@ function RoomCreationForm({ channel, inviteOnly, closeOnly, run, onSave, onClose
           setCopy({ file, retainedFileCount }); setDraft({ ...roomDraft(), ...info, name: info.name ?? "", icon: info.icon ?? "couch", access: "private", password: "", hidden: false });
         }).finally(() => setInspecting(false));
       }} />
-      <ChannelAction icon="arrowUp" quiet label={t("room.copy.load")}
+      <ChannelAction icon="copy" quiet label={t("room.copy.load")}
         disabled={!canLoadCopy} busy={inspecting} onClick={() => input.current?.click()} />
     </div>
   </div>;

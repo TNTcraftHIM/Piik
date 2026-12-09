@@ -12,12 +12,12 @@ test("More moves focus through its commands and troubleshooting link in both dir
   const { root, container, dispatch } = mountReactDOM();
   try {
     await act(() => root.render(createElement(ChannelRoomMore, {
-      channel: { pending: new Set<string>() } as unknown as ChannelController, onPersonalSettings: vi.fn(),
+      channel: { pending: new Set<string>() } as unknown as ChannelController,
     })));
     const menu = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "menu")!;
     const items = Array.from(menu.getElementsByTagName("*")).filter(node => node.getAttribute("role") === "menuitem");
-    expect(items.map(item => item.tagName)).toEqual(["button", "a", "button"]);
-    expect(items[2].textContent).toContain(say("debug.exportAction"));
+    expect(items.map(item => item.tagName)).toEqual(["a", "button"]);
+    expect(items[1].textContent).toContain(say("debug.exportAction"));
     // Supply focus and role queries for the XML DOM used by the React fixture.
     const page = menu.ownerDocument;
     for (const item of items) Object.assign(item, { focus: () => Object.assign(page, { activeElement: item }) });
@@ -26,10 +26,8 @@ test("More moves focus through its commands and troubleshooting link in both dir
     dispatch("keydown", items[0], "ArrowDown");
     expect(Reflect.get(page, "activeElement")).toBe(items[1]);
     dispatch("keydown", items[1], "ArrowDown");
-    expect(Reflect.get(page, "activeElement")).toBe(items[2]);
-    dispatch("keydown", items[2], "ArrowDown");
     expect(Reflect.get(page, "activeElement")).toBe(items[0]);
     dispatch("keydown", items[0], "ArrowUp");
-    expect(Reflect.get(page, "activeElement")).toBe(items[2]);
+    expect(Reflect.get(page, "activeElement")).toBe(items[1]);
   } finally { await act(() => root.unmount()); }
 });

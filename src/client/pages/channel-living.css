@@ -99,7 +99,6 @@
 .c3-workspace > .c3-monitor, .c3-workspace :is(.c3-conversation, .c3-locked-room) { grid-column: 1; grid-row: 1; min-height: 0; }
 .c3-chat-panel { grid-column: 3; grid-row: 3 / 5; display: flex; min-width: 0; min-height: 0; background: var(--wall); }
 .c3-chat-panel .c3-conversation { flex: 1; min-width: 0; min-height: 0; padding: 0 0 16px; }
-.c3-chat-panel .c3-room-start.is-empty { margin-block: 12px auto; align-items: flex-start; text-align: start; padding-inline: 0; }
 .c3-chat-panel .c3-chat-heading { flex: none; min-height: 52px; padding: 8px 16px; }
 .c3-chat-panel .c3-conversation > :is(.c3-chat-history-layout, .c3-chat-compose-layout) > :not(.c3-chat-heading) { margin-inline: 16px; }
 .c3-shell:not([data-companion="chat"]) > .c3-chat-panel { display: none; }

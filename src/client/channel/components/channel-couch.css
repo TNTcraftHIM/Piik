@@ -20,7 +20,8 @@
   margin-block-start: 7px;
   padding-inline: 3px;
   border-radius: 7px;
-  background: var(--paper);
+  border: 1px solid var(--control-edge);
+  background: color-mix(in srgb, var(--paper) 88%, var(--ink));
   color: var(--ink);
   font-size: calc(var(--type-label-size) / var(--c3-couch-zoom, 1));
   line-height: calc(var(--type-label-line) / var(--c3-couch-zoom, 1));
