@@ -74,6 +74,30 @@ it("offers only the known encoder’s formats alongside Auto", () => {
   expect(formats).toEqual(["auto", "h264", "av1"]);
 });
 
+it("keeps a requested codec selected when its capability disappears and returns", async () => {
+  const { root, container } = mountReactDOM();
+  const onChange = vi.fn();
+  const render = (hasHEVC: boolean) => act(() => root.render(createElement(VideoCodecControl, {
+    value: "h265", formats: hasHEVC ? ["h264", "h265"] : ["h264"], onChange,
+  })));
+  const button = (value: string) => Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("value") === value);
+  try {
+    await render(true);
+    const selected = button("h265")!;
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
+    await render(false);
+    expect(button("h265")).toBe(selected);
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
+    expect(selected.getAttribute("aria-disabled")).toBe("true");
+    expect(button("auto")?.hasAttribute("aria-disabled")).toBe(false);
+    expect(button("vp8")).toBeUndefined();
+    await render(true);
+    expect(button("h265")).toBe(selected);
+    expect(selected.hasAttribute("aria-disabled")).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
 it("requires a software floor for Auto and advanced Native encoding", () => {
   expect(supportsSoftwareCaptureEncoding(["av1", "h265"], "auto")).toBe(false);
   expect(supportsSoftwareCaptureEncoding(["av1", "h265"], "av1")).toBe(false);

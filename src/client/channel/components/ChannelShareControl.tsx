@@ -172,6 +172,10 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const softwareAvailable = sources.kind === "ready" && supportsSoftwareCaptureEncoding(sources.softwareEncodingCodecs, codecMode);
   const canChooseExecution = appConnected && sources.kind === "ready" && sources.codecs.length > 0
     && (sharing ? !!selectedNative?.current && !externalInput : sources.sources.length > 0 && !externalInput);
+  const showExecution = canChooseExecution || encodingExecution !== "auto" && !externalInput && (!sharing || selectedNative?.current);
+  const executionUnavailable = canChooseExecution ? undefined
+    : t(!appConnected ? "channel.error.appDisconnected" : sources.kind === "loading"
+      ? "host.sourcePicker.loading" : "channel.error.captureEncodingUnsupported");
   const pickerSources: NativeSourceList = !appConnected && sources.kind === "ready" ? { kind: "unavailable" } : sources.kind === "ready" &&
     (!(codecMode === "auto" ? sources.codecs.length > 0 : sources.codecs.includes(codecMode)) || (encodingExecution === "software" && !softwareAvailable))
     ? { kind: "unsupported" } : sources;
@@ -419,7 +423,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         {target && onExternal && <ChannelAction icon="cast" label={t("screen.obsSettings")} onClick={() => { close(); onExternal(target); }} />}
         {directLimit && <details className="lr-sharing-connection"><DisclosureSummary>{t("host.settings.connection")}</DisclosureSummary>{directLimit}</details>}
       </div>
-        : <SharingSettings id={`${id}-quality`} open={settingsOpen} busy={qualityPending || microphonePending} connection={directLimit}
+        : <SharingSettings id={`${id}-quality`} open={settingsOpen} busy={qualityPending || microphonePending || encodingBusy} connection={directLimit}
         presets={<QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
           onSelect={preset => setQuality({ ...QUALITY_PROFILES[preset], maxAudioBitrate: quality.maxAudioBitrate })} />}
         pictureSummary={<PictureSettingsSummary value={screenQuality?.applied ?? quality} />}
@@ -430,11 +434,14 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
           <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
             onChange={next => setQuality({ ...quality, ...next })} />
           <VideoCodecControl value={codecMode} lockedReason={activeCodec?.editable ? undefined : encoderLocked}
-            formats={activeCodec?.formats ?? [...floorVideoCodecs("h264"), ...sendableBetterVideoCodecs(), ...(sources.kind === "ready" ? sources.codecs : [])]}
+            unavailableReason={t(sources.kind === "loading" ? "host.sourcePicker.loading"
+              : selectedNative?.current ? "channel.error.captureCodecUnsupported" : "channel.error.videoCodecUnsupported")}
+            formats={activeCodec?.formats ?? [...floorVideoCodecs("h264"), ...sendableBetterVideoCodecs(), ...(appConnected && sources.kind === "ready" ? sources.codecs : [])]}
             disabled={disabled || busy || !!captureRequest || encodingBusy}
             onChange={mode => sharing ? void shareSettings.run(() => channel.setScreenCodec(sharing.id, mode)) : channel.setVideoCodecMode(mode)} />
-          {canChooseExecution && <EncodingExecutionControl value={encodingExecution} lockedReason={sharing && channel.screenEncodingExecutionEditable(sharing.id) ? undefined : encoderLocked}
-            softwareAvailable={softwareAvailable}
+          {showExecution && <EncodingExecutionControl value={encodingExecution}
+            lockedReason={sharing ? executionUnavailable ?? (channel.screenEncodingExecutionEditable(sharing.id) ? undefined : encoderLocked) : undefined}
+            manualUnavailableReason={executionUnavailable} softwareAvailable={softwareAvailable}
             disabled={disabled || busy || !!captureRequest || encodingBusy}
             onChange={execution => sharing ? void shareSettings.run(() => channel.setScreenEncodingExecution(sharing.id, execution)) : channel.setEncodingExecution(execution)} />}</>}
         audio={sharing && (actionTarget && canAdjustComputerSound || microphone && microphoneSettings || microphoneAction.error) && <>
