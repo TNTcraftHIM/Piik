@@ -630,7 +630,7 @@ export const zhHant = {
   "watch.openedPage": "返回已開啟的網頁",
   "watch.originalPage": "原網頁",
   "watch.inWindow": "影片使用獨立網頁視窗播放。",
-  "watch.inWindowSource": "影片在獨立網頁視窗播放，關閉它會結束同步觀看。",
+  "watch.inWindowSource": "影片使用獨立網頁視窗，關閉該視窗會結束同步觀看。",
   "watch.following": "播放進度由分享者控制，音量只影響你自己。",
   "watch.focusWindow": "返回播放視窗",
   "watch.showInRoom": "在房間中顯示影片",

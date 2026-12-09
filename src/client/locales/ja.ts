@@ -630,7 +630,7 @@ export const ja = {
   "watch.openedPage": "開いたページに戻る",
   "watch.originalPage": "元のウェブページ",
   "watch.inWindow": "この動画は別のページウィンドウで再生します。",
-  "watch.inWindowSource": "この動画は別のページウィンドウで再生中です。閉じると「一緒に見る」が終了します。",
+  "watch.inWindowSource": "この動画には別のページウィンドウを使います。そのウィンドウを閉じると「一緒に見る」が終了します。",
   "watch.following": "再生は共有者に合わせて進みます。音量は自分にだけ適用されます。",
   "watch.focusWindow": "再生ウィンドウに戻る",
   "watch.showInRoom": "ルームに動画を表示",

@@ -262,6 +262,7 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
   const peerWaitGame = waiting && !showOutputRecovery && presentation === "full" && !owned && !paused && !player.buffering
     && receiving?.mode === "peer" && receiving.connecting && !receiving.failed;
   const showWindowPanel = surface.kind === "external" && !thumbnail && !native.mounted;
+  const windowCaption = t(owned ? "watch.inWindowSource" : "watch.inWindow");
   const resumeAction = (player.blocked || resync) && <Btn icon={resync ? "refresh" : "play"} title={resumeLabel} cap={resumeLabel}
     size={showWindowPanel ? "compact" : undefined} onClick={onResume} />;
   return <div ref={slot} className="c3-video c3-mini-player c3-watch-player" data-tooltip-player data-native-page={pageId ? true : undefined} data-native-mounted={native.mounted || undefined} data-external={surface.kind === "external" || undefined} data-embed={embedded || undefined} data-failed={!!player.error || undefined}
@@ -285,7 +286,8 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
     {showWindowPanel && !player.error &&
       <div className="c3-mini-message"><div className="c3-frame-wait c3-watch-result">
         {waiting && !nativePage?.separateWindow && <BrandMark size={32} motion="loop" />}
-        <span role="status">{waiting && !nativePage?.separateWindow ? waitCaption : t(owned ? "watch.inWindowSource" : "watch.inWindow")}</span>
+        <span role="status">{waiting ? waitCaption : windowCaption}</span>
+        {waiting && nativePage?.separateWindow && <span>{windowCaption}</span>}
         {resumeAction}
         {nativePage?.separateWindow && <Btn icon="tv" size="compact" title="watch.showInRoom" cap="watch.showInRoom" onClick={() => nativePage.showInRoom?.()} />}
         <Btn icon="window" size="compact" title="watch.focusWindow" cap="watch.focusWindow" onClick={onFocusWindow} />
