@@ -51,8 +51,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   benefit from the cold-start cost of a required H264 handoff.
   Verify macOS and Linux libaom return through the actual worker and a directly
   connected Browser, including the compatible output and independent subscriber.
-  Verify Android software-provider processing observations and sustained
-  overload through actual output, including receiver presentation after return.
+  Verify sustained Android software overload and visible return, including
+  receiver presentation after return.
   Extend Browser CPU-return acceptance to real workloads and constrained links.
   [Existing load controls](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
   Field-test the corrected encoded-frame queue under sender backpressure.
@@ -124,7 +124,8 @@ features and reports awaiting field reproduction remain in Now or Next.
   the export lists a connected channel and Native room writer, but does not
   establish their recent progress; browsing and voice commands time out. The same-device RTC pair
   also fails; those room commands use the channel WebSocket, not RTC.
-  Trace Native request handling and replies on fresh launch and network change.
+  Trace Native request handling and replies on fresh launch and network change
+  on the reporting handset.
   The reporter tried Edge and the device browser. The web-only export omits
   native tunnel stages, so the separately reported public-address wait remains
   unclassified until App evidence is available.
@@ -207,7 +208,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   page reload and stable App feedback on the reporting public site.
   Locate beta.120's reported minutes-long Open request before the temporary-address
   error. The source probe's five-second timeout does not cover the whole launcher
-  operation; correlate browser, loopback and source-probe timing with the same
+  operation; correlate the saved Open timing, Browser timing and the same
   device's ordinary-browser result. The error alone does not establish expiry.
   Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
   after explicit certificate confirmation, including the Native connection.

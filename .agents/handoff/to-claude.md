@@ -33,9 +33,13 @@ an ordinary guest then reopened the room, read history and sent a confirmed
 message without media or refresh. Neither control closes the phone field report.
 
 **Invitation waits remain unclassified.** A stalled partial marker reply ended
-at the existing five-second deadline. The review found that saved session tails
-drop normal Open completion detail; a small request-local timing record is being
-implemented using the existing recorder, with no timeout or approval changes.
+at the existing five-second deadline. The saved session tail now retains one
+structured Open completion with status, total time and reached milestones.
+The body-timeout and successful-marker control, existing authority test and
+previous-session export check passed against rebuilt Native/Server code.
+There are no new deadlines or approval changes. A source/history check found
+no remote operation holding the registry while Open waits; it does not explain
+the field delay. An unfinished request or evicted tail still cannot localize it.
 Keep the minutes-long wait and preview green-edge reports open. Please relay the advanced
 App-assisted codec release-scope decision when available; that dependent path
 remains unchanged.
