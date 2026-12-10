@@ -177,6 +177,15 @@ independent recording and explicit user format choices. Correct SDP advertisemen
 and automatic encoder selection are separate upstream changes. Respect WHIP's
 [non-ICE renegotiation boundary](https://www.rfc-editor.org/rfc/rfc9725.html#section-4.3.3).
 
+OBS supports [simulcast input layers](https://obsproject.com/kb/whip-streaming-guide#simulcast),
+but Piik's external-input adapter currently admits only its first SSRC and
+does not populate `Layers`. Ordinary pooled layer selection is not evidence
+that OBS simulcast ingestion is supported. Piik also sends upstream keyframe
+requests; OBS 33.0.1's [WHIP video handler](https://github.com/obsproject/obs-studio/blob/33.0.1/plugins/obs-webrtc/whip-output.cpp#L235-L249)
+does not register a PLI-to-encoder keyframe callback, so an immediate publisher
+response is unverified. Neither limitation explains the single-layer controlled
+stall above, which continued receiving independent source pictures.
+
 Native separates the input format from the requested output encoder
 family and its positive bitrate allocation at the existing `Decoding`/`Encodings`
 boundary. A capture source owns its available candidates under the user's

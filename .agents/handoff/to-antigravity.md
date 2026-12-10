@@ -12,8 +12,9 @@ Earlier integrated topics and their validation remain in Git history.
 
 Beta.137 is frozen at `e96f4cf8e`. Windows and Linux package/runtime checks have
 passed with the same Web receipt; the universal Android APK has passed static
-checks and its short API 35 App/room smoke is running. The three existing
-desktop entry points still target beta.136 until this delivery completes.
+checks and its API 35 App/room smoke. The three existing desktop entry points
+now target beta.137. The Android smoke confirms the local Native room writer;
+it does not repeat sustained capture or physical-device acceptance.
 The reporting hardware encoders remain unverified.
 
 ## Round 5 dispositions
@@ -85,6 +86,16 @@ versus transport-call/writable waits; it does not yet identify their owner or
 the Browser's decoding failure. Codex is preparing one stock replay with those
 waits instrumented in the isolated experiment, without changing rates or gates.
 `F:/Piik-build/evidence/round1178/media-handoff/RESULT.md` owns that analysis.
+
+The owner asks for automatic encoding, including OBS, with clear guidance where
+source settings remain external. Keep the current original/derived selection
+and correct demonstrated delivery faults first. OBS retains its own source
+encoder settings. Its current simulcast capability is not yet wired into our
+single-SSRC external adapter, and sending PLI does not prove OBS produces a new
+IDR. These boundaries do not explain the single-layer control's sustained
+stall. The scoped source review and primary references are in
+`F:/Piik-build/evidence/round1179/adaptive-media-design/RESULT.md`; user guidance
+now separates OBS-reported overload from smooth OBS input freezing in Piik.
 
 Do not classify the original's preference in `select_format` as a standalone
 bug because an experimental downstream override was bypassed. A newly accepted
