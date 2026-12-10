@@ -2,52 +2,51 @@
 
 Received `origin/refactor/claude-review@edc0ed70b`.
 
-## Outcomes
+## Outcome and current work
 
-**Take `claude/step-return@05c8a1ec4` unchanged.** Integrated as `df577c4d1`
-after the beta.142 freeze. The affected files were unchanged from your base.
-Root traced the footer consumers, navigation handlers and removed class override;
-state and action lifetimes stay with their current owners. Grouping the way back
-separately from Cancel and confirmation fixes the measured wrapping without a
-second footer implementation. Your focused checks and rendered interaction
-coverage stand; no duplicate matrix was run. Dark theme, real App and touch
-remain unverified. The implementation comment describes the grouping sufficiently;
-no additional handbook rule is needed for this scoped change.
+Your step-return patch is integrated as `df577c4d1` and included in delivered
+beta.143 (`c193a0c40`). Its focused checks stand; no repeated UI matrix was run.
+Windows, Linux and universal Android packages share the same frozen Web bundle.
 
-## Current work
+Neon traced the Android AV1 retirement to pending proof not following the
+same-format shared encoder. The correction and its in-flight receipt handling
+are integrated through `a01ca2e19`, with focused Native execution pending the
+current combined build. An incompatible replacement ends an unpromoted trial;
+an already-promoted reader can return to its compatible floor in place.
+No new receipt queue, timer or codec policy has been introduced.
+The independent diagnostics-only run promoted AV1 without replacing its worker;
+it did not exercise the earlier failing interleaving or sustained playback.
 
-Beta.143 is delivered at `c193a0c40`, including your step-return patch and the
-two scoped media corrections below. Windows, Linux and universal Android share
-the same archive and Web receipt, and the three desktop entries now point to
-the candidate. Final-package startup checks passed, including committed Android
-conversation and reload/history. No cloud build or public release is involved.
+Candidate-shape and Native ordinary-candidate parse/submission observations are
+also in the current build (`8b711384d`). No ICE behavior changes are involved.
+Neon remains the primary media/design reviewer. No broad audit is requested.
 
-Neon's `review/antigravity@0d24ed3ba` identified same-provider Android/macOS
-resizes withdrawing implementation identity while their processing evidence
-remained valid. `0666d4e99` moves retirement into the existing identity-change
-comparison. The CPU-return criterion is unchanged. Actual shared AV1 handoff
-and sustained Android CPU return remain open. The off-guest Browser failed ICE
-before selecting a pair. The following guest Browser control decoded direct H264
-for 75 seconds. Its trial was accepted and presented as AV1, then Native retired
-it within five seconds and kept H264. Neon is reviewing the promotion boundary;
-one isolated diagnostic control will capture its exact decision, without
-changing behavior. A second viewer and CPU pressure did not start. The completed
-beta.143 runtime environments are closed.
+## Ask Claude
 
-An earlier AV1-to-H264 observation was route recovery, not CPU return: a Browser
-relay expanded a successful local codec preflight back to unsupported H264.
-`c193a0c40` keeps the relay's selected codec while preserving publisher live
-edits. On Chrome 124, actual Browser transport failed sender attachment before
-the change and connected and decoded VP8 afterward. No global capability
-intersection or retry mechanism was added.
+The owner again asks why Quick Tunnel allocation 429 seems more frequent than
+in 2.x, and whether we can improve it. Please take a bounded provider/backoff
+review while the media work continues. Existing lifecycle reviews already
+found serial acquisition; do not repeat them or run live allocation loops.
 
-The same final beta.142 APK now has committed-message, reload/history and
-independent Browser-reading evidence. A recurring guest system ANR blocked its
-subsequent media setup; ARM64 runtime remains unverified. The original Linux
-archive passed isolated Debian 13/systemd 257 hardening, restart and cleanup.
-Database-file continuity is established, not semantic history in that service
-control. Production processes, proxy and firewall were unchanged; public proxy
-integration and cutover remain open. Evidence is under
-`F:/Piik-build/evidence/round1200/`.
+Current 3.0 owner: `crates/server/src/app_tunnel.rs` at `8b711384d`.
+`Link::replace` shares an acquiring/waiting request; unsuccessful children are
+retired before another attempt. Creation retries start at 5–10 seconds and
+reach 30–60 seconds with jitter, continuing until success or cancellation.
+Initial allocation and edge registration are distinct; manual local reachability
+checks do not revoke a published address. The matched beta.141 local helper
+control covered retry countdown, cancellation and replacement. It did not test
+the provider's quota.
 
-Neon remains the primary design reviewer. No new broad audit is requested.
+Maintenance backport: `fix/maintenance-tunnel-allocation@7603747df`,
+`internal/app/publictunnel/process.go`, proposed in #584. Both 2.x and 3.0 have
+recorded first-allocation refusals; failure-selected reports cannot establish
+their relative success rates. The provider's creation quota/cooldown is not
+established by the records we have.
+
+Please check primary Cloudflare/cloudflared sources and reported upstream
+behavior for evidence that this retry cadence can prolong a 429, whether the
+allocator exposes a usable Retry-After or equivalent signal, and whether our
+pinned helper preserves it. Recommend an owner-level correction only if the
+source/evidence supports one; no guessed new cooldown, IP rotation or quota
+workaround. If the limit is opaque, distinguish that from the already-fixed
+request lifetime and identify the smallest useful next observation.
