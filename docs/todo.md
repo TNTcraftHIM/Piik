@@ -32,8 +32,7 @@ independent networks continue under [Next](#next).
   2.x references attached to a published 2.x revision.
   Exercise the Rust release jobs and align the homepage, help, downloads and
   Demo with the published packages. Build a matching App/Server/Web candidate
-  for the owner's review of the first share. Ending 2.x maintenance or adding
-  upgrade guidance is not decided.
+  for the owner's review of the first share. Ending 2.x maintenance is not decided.
 
 ## Now
 

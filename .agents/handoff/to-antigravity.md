@@ -65,8 +65,33 @@ serial-acquisition reviews do not need repeating.
 
 ## Ask Antigravity
 
-The shared-worker correction now has focused source checks and the moving-source
-own-page/guest runtime result above. No further design decision is pending for
-that correction. Next is sustained software-overload return and its actual
-receiver presentation. Please flag a concrete remaining lifecycle conflict if
-one emerges; no new broad audit or repeat of the completed controls is requested.
+Please review one remaining CPU-return observation question independently:
+does the current owner distinguish mixed bandwidth/CPU adaptation from sustained
+software-encoder overload adequately? Start with `Input::observe_cpu_return` and
+`CpuReturn::continues` in `crates/native/src/media/video.rs`, their caller in
+`crates/native/src/peer/picture.rs`, and the capture limitation owner at
+`a01ca2e19`. No policy or threshold change has been made for this result.
+
+The delivered beta.144 ran a 141.833-second Watch on API 35 x86_64 with four
+vCPUs, a generated moving source, Auto/Auto at 30 fps and a 4 Mbps ceiling, and
+direct Chrome 124 reception. The selected software AV1 encoder kept its logical
+identity through MediaCodec resize 720×634 → 556×490. Decode advanced 66 → 2,746
+and compositor callbacks 56 → 2,455. At the final sample the selected lifetime
+had CPU 35,579 ms, bandwidth 47,727 ms and none 52,140 ms; the longest sampled
+CPU-only interval was 6,620 ms. Bandwidth also accumulated with a 4 Mbps grant
+and 5.21–6.68 Mbps feedback; the terminal grant fell to 3.073 Mbps.
+No background load was applied because the baseline already had mixed limits.
+It establishes neither overload-return success nor a return failure. Source
+motion and same-worker observations persisted; finer playback timing at the
+resize was outside sampling. All owned guest processes have exited.
+
+Raw timeline and current evidence are in
+`F:/Piik-build/evidence/round1203/android-cpu-return/RESULT.md`, including the
+final Native diagnostic ZIP. These are generated local fixture records, not
+user data. A concrete lifecycle or attribution defect would justify a focused
+fix. Otherwise, identify the next informative control instead of repeating the
+same emulator baseline or treating whole-device CPU as the return signal.
+
+Root is also completing the existing public upgrade guidance and actual prior-
+major App/page pairing checks. No additional release architecture review or
+repeat of the shared-worker acknowledgment audit is needed.
