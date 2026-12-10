@@ -46,6 +46,11 @@ pub fn capture_border_control() -> bool {
     #[cfg(not(all(feature = "capture", target_os = "windows")))]
     false
 }
+
+/// Whether the system chooses the screen or window, so `targets` lists its one picker and no source of its own.
+pub fn system_picker() -> bool {
+    cfg!(all(feature = "capture", any(target_os = "android", target_os = "linux")))
+}
 #[cfg(any(feature = "capture", test))]
 mod adaptation;
 #[cfg(all(feature = "capture", target_os = "windows"))]

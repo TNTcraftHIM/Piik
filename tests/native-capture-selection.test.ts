@@ -86,7 +86,7 @@ describe("native capture source selection", () => {
   it("shows one system chooser for picker-only Apps instead of duplicate desktop tabs", () => {
     setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
-      nativeSources: { kind: "ready", sources: [{ kind: "picker", sourceId: "1", title: "Choose on device" }], processAudio: false, systemAudio: true },
+      nativeSources: { kind: "ready", sources: [{ kind: "picker", sourceId: "1", title: "Choose on device" }], processAudio: false, systemAudio: true }, systemPicker: true,
       onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     }));
     expect(html).toMatch(/data-source-tab="picker"[^>]*aria-selected="true"/);
@@ -101,7 +101,7 @@ describe("native capture source selection", () => {
 
   it("omits unsupported Browser capture while keeping the system chooser and Camera", () => {
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
-      nativeSources: { kind: "ready", sources: [{ kind: "picker", sourceId: "1", title: "Choose on device" }], processAudio: false, systemAudio: true },
+      nativeSources: { kind: "ready", sources: [{ kind: "picker", sourceId: "1", title: "Choose on device" }], processAudio: false, systemAudio: true }, systemPicker: true,
       browserSupported: false,
       onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     }));
@@ -113,8 +113,7 @@ describe("native capture source selection", () => {
   it("keeps an explicitly selected system chooser while refreshing without offering stale sources", () => {
     setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
-      nativeSources: { kind: "loading", appDetected: true,
-        sources: [{ kind: "picker", sourceId: "1", title: "Choose on device" }] },
+      nativeSources: { kind: "loading", appDetected: true }, systemPicker: true,
       initialTab: "picker", browserSupported: false,
       onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     }));
@@ -128,9 +127,8 @@ describe("native capture source selection", () => {
 
   it("keeps the system chooser's error and retry visible after refresh fails", () => {
     setCopy({ lang: "en" });
-    const nativeSources = { kind: "failed" as const, sources: [{ kind: "picker" as const, sourceId: "1", title: "Choose on device" }] };
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
-      nativeSources, initialTab: "picker",
+      nativeSources: { kind: "failed" }, systemPicker: true, initialTab: "picker",
       onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     }));
     expect(html).toMatch(/data-source-tab="picker"[^>]*aria-selected="true"/);

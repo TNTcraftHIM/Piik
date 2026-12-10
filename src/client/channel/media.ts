@@ -48,12 +48,17 @@ interface MediaInput {
   metrics?: Map<string, StatsAccumulator>;
 }
 
+export type VoicePlaybackObservation =
+  | { stage: "voice_playing" }
+  | { stage: "voice_play_rejected"; exceptionName: "NotAllowedError" | "NotSupportedError" | "AbortError" | "unknown" };
+
 export type ReceiverObservation =
   | { stage: "assigned"; publicationId: string; inputFlowId: string | null }
   | { stage: "associated" | "decoded" | "presented" }
   | { stage: "last_decode_sample"; framesDecoded: number; observedAtMs: number }
   | { stage: "playback_error"; code?: number }
-  | { stage: "inbound_stats"; kind: "video" | "audio"; bytesReceived?: number; packetsReceived?: number; framesDecoded?: number };
+  | { stage: "inbound_stats"; kind: "video" | "audio"; bytesReceived?: number; packetsReceived?: number; framesDecoded?: number }
+  | VoicePlaybackObservation;
 
 export interface ReceiverHistory {
   recordReceiver(pairId: string, flowId: string, observation: ReceiverObservation): Promise<void> | void;
@@ -650,6 +655,14 @@ export class ChannelMedia {
     if (!mediaChanged && stages.size === this.receiveStages.size && [...stages].every(([id, stage]) => this.receiveStages.get(id) === stage)) return;
     this.receiveStages = stages;
     this.changed(this.streams, this.screenInputs);
+  }
+
+  voicePlaybackObservation(publicationId: string, stream: MediaStream, track: MediaStreamTrack, observation: VoicePlaybackObservation): void {
+    const current = this.selectedInput(publicationId);
+    if (!current || !this.subscriptions.includes(publicationId)) return;
+    const { peer, flowId, input } = current;
+    if (input.stream !== stream || input.audio !== track || !this.ownsInput(peer, flowId, input)) return;
+    this.observeReceiver(peer.plan.id, flowId, observation);
   }
 
   screenPresentation(flowId: string, stream: MediaStream, state: ScreenPresentation, onSelectedFailure?: (id: string) => void, code?: number): void {

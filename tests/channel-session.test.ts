@@ -1035,15 +1035,16 @@ test("unsupported peer signals preserve the socket and its pending command throu
     const signal = (payload: unknown) => socket.receive({ type: "signal", pairId: "pair", requestId: request.requestId, payload });
     const delivered = vi.spyOn(ChannelMedia.prototype, "signal");
     const named = { kind: "named", observed_ports: [41000], address: "203.0.113.5", windows: [{ first: 42000, step: 2, count: 8 }], meet: 42004 };
+    const grant = crypto.randomUUID();
     const nativeOnly = [
       { udp: { type: "begin" } },
       { udp: { type: "offer", secret: Array(32).fill(7), observation: named } },
       { udp: { type: "answer", observation: named } },
     ];
-    for (const payload of nativeOnly) signal(payload);
-    signal({ udp: { type: "ready" } });
-    signal({ udp: null });
-    signal({ udp: { type: "future", futureNativeField: true }, extension: 1 });
+    for (const payload of nativeOnly) signal({ ...payload, exchangeId: grant });
+    signal({ udp: { type: "ready" }, exchangeId: grant });
+    signal({ udp: null, exchangeId: grant });
+    signal({ udp: { type: "future", futureNativeField: true }, exchangeId: grant, extension: 1 });
     await Promise.resolve();
     expect(socket.readyState).toBe(ChannelSocket.OPEN);
     expect(ChannelSocket.current).toBe(socket);
@@ -1064,7 +1065,7 @@ test("unsupported peer signals preserve the socket and its pending command throu
     expect(pc.addIceCandidate).toHaveBeenCalledWith({ candidate: "ordinary" });
     expect(pc.remoteDescription?.sdp).toBe("test offer");
     delivered.mockClear();
-    for (const payload of nativeOnly) signal(payload);
+    for (const payload of nativeOnly) signal({ ...payload, exchangeId: grant });
     await Promise.resolve();
     expect(delivered).not.toHaveBeenCalled();
     expect(socket.readyState).toBe(ChannelSocket.OPEN);
@@ -1082,7 +1083,8 @@ test("unsupported peer signals preserve the socket and its pending command throu
 
 test.each([
   { udp: null, candidate: {} }, { udp: false, resync: false }, { udp: {}, tracks: [] },
-  { udp: {}, exchangeId: crypto.randomUUID() }, { udp: {}, description: {} },
+  { udp: {}, exchangeId: crypto.randomUUID(), candidate: {} }, { udp: {}, description: {} },
+  { udp: {} }, { udp: {}, exchangeId: "invalid" },
 ])("mixed Native and RTC signals retain invalid-response recovery", async payload => {
   const { session, socket } = await setup();
   try {

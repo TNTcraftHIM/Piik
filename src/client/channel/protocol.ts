@@ -210,8 +210,8 @@ export const signalSchema = z.object({
   tracks: z.array(z.object({ flowId: id, streamId: id, family: z.enum(BETTER_VIDEO_CODECS).optional() })).optional(),
 }).refine(signal => Boolean(signal.description) === Boolean(signal.exchangeId), { message: "SDP requires an exchange", path: ["exchangeId"] });
 const receivedSignalSchema = z.union([
-  z.looseObject({ udp: z.unknown() })
-    .refine(payload => Object.keys(payload).every(key => key === "udp" || !Object.hasOwn(signalSchema.shape, key)))
+  z.looseObject({ udp: z.unknown(), exchangeId: z.string().uuid() })
+    .refine(payload => Object.keys(payload).every(key => key === "udp" || key === "exchangeId" || !Object.hasOwn(signalSchema.shape, key)))
     .transform(() => null),
   signalSchema,
 ]);

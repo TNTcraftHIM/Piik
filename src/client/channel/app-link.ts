@@ -38,7 +38,8 @@ const legacyIdentitySchema = z.object({ protocol: z.number().int().positive() })
 const healthSchema = identitySchema.extend({ token: z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/),
   version: z.string().optional(), revision: z.string().optional(), packageTarget: z.string().optional(), pagePlayer: z.boolean().optional(),
   canManageSiteAddress: z.boolean().optional(),
-  externalScreenInputAvailable: z.boolean().optional(), backgroundVoiceShortcuts: z.boolean().optional() });
+  externalScreenInputAvailable: z.boolean().optional(), backgroundVoiceShortcuts: z.boolean().optional(),
+  captureSystemPicker: z.boolean().optional() });
 type AppHealth = z.infer<typeof healthSchema>;
 const measured = z.number().finite().nonnegative();
 const nativeStreamMetricSchema = z.object({
@@ -492,6 +493,8 @@ export class ChannelApp {
   readonly pagePlayer: boolean;
   readonly canManageSiteAddress: boolean;
   readonly externalScreenInputAvailable: boolean;
+  /** The system chooses the screen or window, so the App lists its one picker and no source of its own. */
+  readonly captureSystemPicker: boolean;
   readonly backgroundVoiceShortcuts?: BackgroundVoiceShortcuts;
 
   get connected(): boolean { return this.authenticated && this.socket.readyState === WebSocket.OPEN; }
@@ -536,6 +539,7 @@ export class ChannelApp {
     this.pagePlayer = health.pagePlayer === true;
     this.canManageSiteAddress = health.canManageSiteAddress === true;
     this.externalScreenInputAvailable = health.externalScreenInputAvailable === true;
+    this.captureSystemPicker = health.captureSystemPicker === true;
     const voiceShortcutListeners = new Set<(action: VoiceToggleAction) => void>();
     if (health.backgroundVoiceShortcuts === true) this.backgroundVoiceShortcuts = {
       configure: async bindings => {

@@ -3,6 +3,9 @@ import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { ChannelVoiceRooms } from "../src/client/channel/components/ChannelVoiceRooms";
+import { ChannelAudio } from "../src/client/channel/components/ChannelMedia";
+import { ChannelMedia } from "../src/client/channel/media";
+import { VoicePlaybackContext } from "../src/client/media/viewer-audio";
 import type { ChannelController, ReceiveStage } from "../src/client/channel/types";
 import { setCopy, t } from "../src/client/ui/copy";
 import { type VoiceRendering, roomVoiceStatus, voicePlaybackPublications, waitingVoicePublication } from "../src/client/channel/use-voice-playback";
@@ -145,6 +148,88 @@ test("one room action plays all its blocked voices in the same press", async () 
     expect(first).toHaveBeenCalledOnce();
     expect(second).toHaveBeenCalledOnce();
   } finally {
+    await act(() => dom.root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+test("the selected voice's play rejection and recovery remain in receiver history after leaving", async () => {
+  const { state } = fixture();
+  const publication = state.publications[0], pairId = "voice-pair", flowId = "voice-flow";
+  const track = Object.assign(new EventTarget(), { id: "audio-track", kind: "audio", readyState: "live" });
+  const stream = Object.assign(new EventTarget(), {
+    id: "audio-stream", getAudioTracks: () => [track], getTracks: () => [track], getVideoTracks: () => [], removeTrack() {},
+  }) as unknown as MediaStream;
+  const answer = { type: "answer", sdp: "v=0\r\n" } as const;
+  vi.stubGlobal("RTCPeerConnection", class extends EventTarget {
+    signalingState = "stable";
+    connectionState = "connected";
+    localDescription?: RTCSessionDescriptionInit;
+    ontrack?: (event: { streams: MediaStream[] }) => void;
+    async setRemoteDescription() { this.ontrack?.({ streams: [stream] }); }
+    async createAnswer() { return answer; }
+    async setLocalDescription(value: RTCSessionDescriptionInit) { this.localDescription = value; }
+    async getStats() { return new Map(); }
+    getReceivers() { return [{ track }]; }
+    getTransceivers() { return []; }
+    close() {}
+  });
+  Object.assign(state, {
+    channel: { rooms: [] }, iceServers: [],
+    pairs: [{ id: pairId, peerId: "speaker", rooms: [], outgoing: [],
+      incoming: [{ id: flowId, publicationId: publication.id, selected: true }] }],
+  });
+  const recorded = vi.fn(), changed = vi.fn();
+  const media = new ChannelMedia(vi.fn(), changed, undefined, undefined, undefined, undefined,
+    () => ({ recordReceiver: recorded, retainReceiverStats: reading => { void reading.catch(() => {}); } }));
+  const dom = mountReactDOM();
+  const create = document.createElement.bind(document);
+  const audio = new EventTarget();
+  let rejectPending!: (error: Error) => void;
+  const play = vi.fn()
+    .mockRejectedValueOnce(new DOMException("private playback detail", "NotAllowedError"))
+    .mockRejectedValueOnce(new DOMException("private retry detail", "NotSupportedError"))
+    .mockResolvedValueOnce(undefined)
+    .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectPending = reject; }));
+  const element = { srcObject: null, volume: 1, muted: false, paused: true, ended: false, play,
+    pause: vi.fn(), addEventListener: audio.addEventListener.bind(audio), removeEventListener: audio.removeEventListener.bind(audio) };
+  document.createElement = (name: string) => Object.assign(create(name), name === "audio" ? element : {});
+  const onRendering = vi.fn();
+  const leave = () => media.update("listener", { ...state, pairs: [], subscriptions: [] });
+  try {
+    media.update("listener", state);
+    media.signal(pairId, { description: { type: "offer", sdp: answer.sdp }, exchangeId: "voice-offer",
+      tracks: [{ flowId, streamId: stream.id }] });
+    await vi.waitFor(() => expect(changed.mock.lastCall?.[0].get(publication.id)).toBe(stream));
+    await act(() => dom.root.render(createElement(ChannelAudio, { publicationId: publication.id, stream,
+      muted: false, volume: 1, voiceContext: new VoicePlaybackContext(), label: "Friend", onRendering,
+      onPlaybackObservation: media.voicePlaybackObservation.bind(media) })));
+    const blocked = onRendering.mock.lastCall?.[2];
+    expect(blocked?.retry).toBeTypeOf("function");
+    await act(() => blocked.retry());
+    await act(() => blocked.retry());
+    expect(recorded.mock.calls.some(([, , observation]) => observation.stage === "voice_playing")).toBe(false);
+    const node = dom.container.getElementsByTagName("audio")[0] as unknown as typeof element;
+    node.paused = false;
+    await act(() => { audio.dispatchEvent(new Event("playing")); });
+    expect(onRendering.mock.lastCall?.[2]).toBe("playing");
+    expect(media.receiveStage(publication.id, true)).toMatchObject({ step: "ready", flowId });
+
+    node.paused = true;
+    await act(() => { audio.dispatchEvent(new Event("pause")); onRendering.mock.lastCall?.[2].retry(); });
+    leave();
+    await act(() => dom.root.render(null));
+    expect(dom.container.getElementsByTagName("audio")).toHaveLength(0);
+    await act(() => { rejectPending(new DOMException("late private detail", "NotSupportedError")); });
+    blocked.retry();
+    expect(play).toHaveBeenCalledTimes(4);
+    expect(recorded.mock.calls.filter(([, , observation]) => observation.stage.startsWith("voice_"))).toEqual([
+      [pairId, flowId, { stage: "voice_play_rejected", exceptionName: "NotAllowedError" }],
+      [pairId, flowId, { stage: "voice_play_rejected", exceptionName: "NotSupportedError" }],
+      [pairId, flowId, { stage: "voice_playing" }],
+    ]);
+  } finally {
+    leave();
     await act(() => dom.root.unmount());
     vi.unstubAllGlobals();
   }

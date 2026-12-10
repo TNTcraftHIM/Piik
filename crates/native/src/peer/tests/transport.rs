@@ -2949,6 +2949,7 @@ async fn direct_initiator_declines_a_new_grant_before_the_responder_sends() -> R
     lower.pairs.get_mut(&pair).unwrap().preparation_result = Some(PreparationState::Selected);
 
     let grant = Uuid::new_v4();
+    lower.update(vec![PairInfo { udp_preparation: None, ..original.clone() }], vec![], vec![], vec![]).await;
     let renewed = PairInfo { udp_preparation: Some(UdpPreparation(grant)), ..original };
     let responder = PairInfo { peer_id: lower.session, ..renewed.clone() };
     higher.update(vec![responder], vec![], vec![], vec![]).await;

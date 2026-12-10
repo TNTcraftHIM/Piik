@@ -829,65 +829,75 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   </div>;
 }
 
-export function ChannelAudio({ publicationId, stream, muted, volume, voiceContext, label, onRendering }: {
+export function ChannelAudio({ publicationId, stream, muted, volume, voiceContext, label, onRendering, onPlaybackObservation }: {
   publicationId: string; stream: MediaStream; muted: boolean; volume: number; voiceContext: VoicePlaybackContext; label: string;
   onRendering(publicationId: string, stream: MediaStream, state: VoiceRendering | undefined): void;
+  onPlaybackObservation: ChannelActions["voicePlaybackObservation"];
 }) {
   const ref = useRef<HTMLAudioElement>(null);
   const output = useRef<ViewerAudio | null>(null);
-  const playing = useRef(false);
-  const outputReady = useRef(false);
-  const blocked = useMemo(() => ({ retry() {
-    output.current?.resume();
-    void ref.current?.play().catch(() => {});
-  } }), []);
   const track = stream.getAudioTracks()[0];
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
     element.srcObject = stream;
+    let current = true, playing = false, outputReady = false;
+    const ownsBinding = () => current && element.srcObject === stream && stream.getAudioTracks()[0] === track;
+    const play = () => {
+      void element.play().catch(error => {
+        if (!ownsBinding()) return;
+        const name = error instanceof DOMException ? error.name : undefined;
+        const exceptionName = name === "NotAllowedError" || name === "NotSupportedError" || name === "AbortError" ? name : "unknown";
+        if (track) onPlaybackObservation(publicationId, stream, track, { stage: "voice_play_rejected", exceptionName });
+        if (playbackFailure(error)) onRendering(publicationId, stream, blocked);
+      });
+    };
+    const blocked = { retry() {
+      if (!ownsBinding()) return;
+      playback.resume();
+      play();
+    } };
     // Room and person levels each range from 0 to 2, as in the shared voice sink.
-    playing.current = false;
     const playback = output.current = new ViewerAudio(element, () => {}, voiceContext, 4, ready => {
-      outputReady.current = ready;
-      if (playing.current && !element.paused) onRendering(publicationId, stream, ready ? "playing" : blocked);
+      outputReady = ready;
+      if (playing && !element.paused) onRendering(publicationId, stream, ready ? "playing" : blocked);
     });
     playback.bind(stream);
     const unregister = registerDebugCollector("voice-playback", () => debugSample("audio", "voice-player", () => ({
-      publicationId, streamId: stream.id, trackId: track?.id ?? null, playing: playing.current && !element.paused,
-      outputReady: outputReady.current, currentTime: element.currentTime, elementMuted: element.muted,
+      publicationId, streamId: stream.id, trackId: track?.id ?? null, playing: playing && !element.paused,
+      outputReady, currentTime: element.currentTime, elementMuted: element.muted,
     })));
-    let current = true;
-    void element.play().catch(error => {
-      if (!current || error?.name === "AbortError") return;
+    const onPlaying = () => {
+      if (!ownsBinding() || element.paused) return;
+      playing = true;
+      if (track) onPlaybackObservation(publicationId, stream, track, { stage: "voice_playing" });
+      onRendering(publicationId, stream, outputReady ? "playing" : blocked);
+    };
+    const stopRendering = () => {
+      playing = false;
+      onRendering(publicationId, stream, undefined);
+    };
+    const onPause = () => {
+      if (!element.paused || element.srcObject !== stream || element.ended) return;
+      playing = false;
       onRendering(publicationId, stream, blocked);
-    });
+    };
+    // A rebinding can queue the previous binding's emptied event.
+    const onEmptied = () => { if (element.srcObject !== stream) stopRendering(); };
+    const listeners = { playing: onPlaying, waiting: stopRendering, pause: onPause, ended: stopRendering, emptied: onEmptied };
+    for (const [event, listener] of Object.entries(listeners)) element.addEventListener(event, listener);
+    play();
     return () => {
       current = false;
-      playing.current = false;
-      onRendering(publicationId, stream, undefined);
+      for (const [event, listener] of Object.entries(listeners)) element.removeEventListener(event, listener);
+      stopRendering();
       unregister();
       playback.dispose();
       output.current = null;
       element.pause();
       element.srcObject = null;
     };
-  }, [publicationId, stream, track, voiceContext, onRendering, blocked]);
+  }, [publicationId, stream, track, voiceContext, onRendering, onPlaybackObservation]);
   useEffect(() => { output.current?.setLevel(volume); output.current?.setMuted(muted); }, [stream, track, volume, muted]);
-  const stopRendering = () => {
-    playing.current = false;
-    onRendering(publicationId, stream, undefined);
-  };
-  return <audio hidden ref={ref} aria-label={label}
-    onPlaying={() => {
-      playing.current = true;
-      onRendering(publicationId, stream, outputReady.current ? "playing" : blocked);
-    }} onWaiting={stopRendering}
-    onPause={({ currentTarget }) => {
-      if (!currentTarget.paused || currentTarget.srcObject !== stream || currentTarget.ended) return;
-      playing.current = false;
-      onRendering(publicationId, stream, blocked);
-    }} onEnded={stopRendering}
-    // A rebinding queues the previous binding's emptied event; only an element left without this stream stops it.
-    onEmptied={({ currentTarget }) => { if (currentTarget.srcObject !== stream) stopRendering(); }} />;
+  return <audio hidden ref={ref} aria-label={label} />;
 }

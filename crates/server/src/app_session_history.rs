@@ -237,6 +237,8 @@ mod tests {
         let second = uuid::Uuid::from_u128(4);
         let publication = uuid::Uuid::from_u128(5);
         let upstream = uuid::Uuid::from_u128(6);
+        let voice_flow = uuid::Uuid::from_u128(7);
+        let voice_publication = uuid::Uuid::from_u128(8);
         const CHILD: &str = "PIIK_TEST_CLEAN_RECEIVER_PROFILE";
         if let Some(profile) = std::env::var_os(CHILD) {
             diagnostics::install()?;
@@ -244,13 +246,24 @@ mod tests {
             diagnostics::page_receiver_observed(owner, pair, first, Observation::Assigned { publication_id: publication, input_flow_id: Some(upstream) });
             diagnostics::page_receiver_observed(owner, pair, first, Observation::Associated);
             diagnostics::page_receiver_observed(owner, pair, first, Observation::PlaybackError { code: Some(3) });
-            let message = serde_json::json!({"id":"fixture","type":"receiver_observation","pairId":pair,
-                "flowId":second,"observation":{"stage":"presented","url":"https://example.invalid/private-capability"}});
-            let request = super::super::control_request(&message.to_string()).unwrap().unwrap();
-            let super::super::Operation::ReceiverObservation { pair_id, flow_id, observation } = request.operation else {
-                panic!("typed receiver observation expected");
-            };
-            diagnostics::page_receiver_observed(owner, pair_id, flow_id, observation);
+            diagnostics::page_receiver_observed(owner, pair, voice_flow, Observation::Assigned {
+                publication_id: voice_publication, input_flow_id: None,
+            });
+            diagnostics::page_receiver_observed(owner, pair, voice_flow, Observation::Associated);
+            for (flow, observation) in [
+                (second, serde_json::json!({"stage":"presented","url":"https://example.invalid/private-capability"})),
+                (voice_flow, serde_json::json!({"stage":"voice_play_rejected","exceptionName":"NotAllowedError",
+                    "message":"https://example.invalid/private-capability"})),
+                (voice_flow, serde_json::json!({"stage":"voice_playing"})),
+            ] {
+                let message = serde_json::json!({"id":"fixture","type":"receiver_observation","pairId":pair,
+                    "flowId":flow,"observation":observation});
+                let request = super::super::control_request(&message.to_string()).unwrap().unwrap();
+                let super::super::Operation::ReceiverObservation { pair_id, flow_id, observation } = request.operation else {
+                    panic!("typed receiver observation expected");
+                };
+                diagnostics::page_receiver_observed(owner, pair_id, flow_id, observation);
+            }
             diagnostics::page_receiver_observed(owner, pair, second, Observation::InboundStats {
                 kind: diagnostics::ReceiverMediaKind::Video, bytes_received: Some(123), packets_received: None, frames_decoded: Some(0)
             });
@@ -271,10 +284,16 @@ mod tests {
         assert_eq!(record["outcome"], "clean");
         assert!(!record.to_string().contains("private-capability"));
         let observed = |flow: uuid::Uuid| record["events"].as_array().unwrap().iter()
-            .map(|row| &row["detail"]).filter(|fact| fact["flowId"] == flow.to_string())
+            .map(|row| &row["detail"]).filter(|fact| fact["pairId"] == pair.to_string() && fact["flowId"] == flow.to_string())
             .map(|fact| fact["observation"].clone()).collect::<Vec<_>>();
         assert_eq!(observed(first), serde_json::json!([{"stage":"assigned","publicationId":publication,"inputFlowId":upstream},{"stage":"associated"},{"stage":"playback_error","code":3}]).as_array().unwrap().clone());
         assert_eq!(observed(second), serde_json::json!([{"stage":"presented"},{"stage":"inbound_stats","kind":"video","bytesReceived":123,"packetsReceived":null,"framesDecoded":0}]).as_array().unwrap().clone());
+        assert_eq!(observed(voice_flow), serde_json::json!([
+            {"stage":"assigned","publicationId":voice_publication,"inputFlowId":null},
+            {"stage":"associated"},
+            {"stage":"voice_play_rejected","exceptionName":"NotAllowedError"},
+            {"stage":"voice_playing"}
+        ]).as_array().unwrap().clone());
         session.finish("clean");
         Ok(())
     }
