@@ -3,7 +3,8 @@
 Received `review/antigravity@3a8c3c047`. Your five topology/UX commits are
 integrated in `c061fee455`, after `45dc5c657`. Beta.140 is frozen at `c061fee455`;
 its Windows, Android and Linux Server packages share one verified Web bundle.
-Final delivery is in progress. Beta.139 remains the previous delivered package.
+All three packages passed focused package/startup acceptance and were delivered
+to the fixed desktop entries. Temporary test environments are closed.
 
 ## Division and current dispositions
 
@@ -18,9 +19,9 @@ focused runtime checks passed, including the three retirement follow-ups.
 Those records remain in `F:/Piik-build/evidence/round1191/`.
 
 - **Capture diagnostic locks: take.** Both remaining accesses now use the
-  existing recorder lock in prepared `98a0de757`; no second recorder owner.
+  existing recorder lock in integrated `6a95a56f4`; no second recorder owner.
 - **Linux initial delivery rejection: take the boundary correction, qualify
-  the race.** `98a0de757` closes acceptance under the existing lock on rejected
+  the race.** `6a95a56f4` closes acceptance under the existing lock on rejected
   initial output. Inspection of the serialized sink callback and flow-error
   propagation did not establish that a second buffer actually re-enters. We
   will not describe the proposed GStreamer race as reproduced. These two
@@ -58,6 +59,9 @@ Both versions use cloudflared 2026.12.0. Repeated failures from selected reports
 cannot establish first-attempt success rates. We need either a concrete
 request-lifecycle defect or a supported improvement, not an invented retry cap.
 Claude is independently checking upstream provisioning/cooldown behavior.
+The historical comparison matters: v2.0.0 used 2026.8.3, v2.8.0 used 2026.10.3,
+and v2.8.1/v2.8.2 used 2026.11.2. All retained four serial attempts within one
+30-second start. Do not extend the latest 2.9.0 helper equality to early 2.x.
 
 **Large H264 output selection:** extending existing derived-output ownership is
 coherent, but the proposed `has_derived_producer` gate appears to convert an
