@@ -6,9 +6,9 @@ use crate::{
 use piik_core::{
     attachment::AttachmentDescriptor,
     byte_delivery::{
-        ByteControl, ByteDelivery, ByteEffect, ByteKey, BytePlan, ByteReply, RANGE_BYTES,
+        decode_control, ByteControl, ByteDelivery, ByteEffect, ByteKey, BytePlan, ByteReply,
+        ControlFrame, RANGE_BYTES,
     },
-    conversation::{decode_control, ControlFrame},
     file_room::{FileKey, FilePlan},
     wire::{WatchBytePlan, WatchByteSource, WatchFormat, WatchKey},
 };
@@ -210,7 +210,7 @@ async fn one_rejected_sctp_reply_settles_without_losing_the_other_request() -> R
                 anyhow::bail!("expected Watch Pull");
             };
             wire_requests.insert(request, *request_id);
-            let bytes = piik_core::conversation::encode_control(&pull).map_err(anyhow::Error::msg)?;
+            let bytes = piik_core::byte_delivery::encode_control(&pull).map_err(anyhow::Error::msg)?;
             ensure!(remote_control.write(false, bytes, MessageScope::Bytes(None), false).await?);
             let ChannelEvent::Message(bytes) = within("reader Pull", local_control.poll()).await? else {
                 anyhow::bail!("missing reader Pull");
@@ -422,7 +422,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     let raw = Uuid::new_v4();
     let raw_length = 3 * RANGE_BYTES + 19;
     let raw_offset = 137;
-    let command = piik_core::conversation::encode_control(
+    let command = piik_core::byte_delivery::encode_control(
         &control(&watch_key, raw, Ask::Pull(raw_offset, raw_length)),
     ).map_err(anyhow::Error::msg)?;
     ensure!(remote_control.write(false, command, crate::data::MessageScope::Bytes(None), false).await?);

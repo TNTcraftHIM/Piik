@@ -603,8 +603,8 @@ pub(in crate::peer) fn message(_tag: &str) -> Result<(Vec<u8>, MessageScope)> {
         message_seq: 1,
         attachment_id: Uuid::from_u128(7),
     };
-    let bytes = piik_core::conversation::encode_control(
-        &piik_core::conversation::ControlFrame::File(
+    let bytes = piik_core::byte_delivery::encode_control(
+        &piik_core::byte_delivery::ControlFrame::File(
             piik_core::byte_delivery::ByteControl::Cancel {
                 key,
                 request_id: Uuid::new_v4(),

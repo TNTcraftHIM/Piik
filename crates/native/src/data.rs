@@ -11,7 +11,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-pub(crate) const CONTROL_QUEUE: usize = piik_core::conversation::CONTROL_QUEUE;
+pub(crate) const CONTROL_QUEUE: usize = piik_core::byte_delivery::CONTROL_QUEUE;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lane {

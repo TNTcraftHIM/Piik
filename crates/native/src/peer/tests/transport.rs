@@ -2572,7 +2572,7 @@ async fn rebinding_writer_preserves_messages_queued_for_current_channel() -> Res
         let (_, scope) = message("scope owner")?;
         let record = |tag: &str| -> Result<Message> {
             let (bytes, _) = message(tag)?;
-            use piik_core::{byte_delivery::ByteControl, conversation::{decode_control, ControlFrame}};
+            use piik_core::byte_delivery::{decode_control, ByteControl, ControlFrame};
             let ControlFrame::File(ByteControl::Cancel { key, request_id }) =
                 decode_control(&bytes).map_err(anyhow::Error::msg)? else {
                     anyhow::bail!("expected fixture control");
