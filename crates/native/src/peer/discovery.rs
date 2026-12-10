@@ -1,6 +1,10 @@
 //! Finite pair-scoped STUN work. The runtime remains the sole socket reader.
 use super::*;
-use futures_util::{stream::FuturesUnordered, FutureExt, StreamExt};
+use futures_util::{
+    future::{BoxFuture, Shared},
+    stream::{self, BoxStream, FuturesUnordered},
+    FutureExt, StreamExt,
+};
 use rtc_shared::{TaggedBytesMut, TransportContext, TransportProtocol};
 use rtc_stun::{
     agent::StunEvent,
@@ -148,13 +152,22 @@ pub(super) struct Route {
     replies: mpsc::Sender<TaggedBytesMut>,
 }
 
-pub(super) fn route(engines: &mut HashMap<Uuid, Box<Engine>>, packet: &Datagram) -> bool {
+pub(super) fn route(
+    engines: &mut HashMap<Uuid, Box<Engine>>,
+    resume: Option<&Resume>,
+    packet: &Datagram,
+) -> bool {
     if !is_stun_message(&packet.bytes) {
         return false;
     }
     let mut message = Message::new();
     if message.unmarshal_binary(&packet.bytes).is_err() {
         return false;
+    }
+    if let Some(resume) = resume {
+        if let Some(route) = resume.routes.lock().unwrap().get(&message.transaction_id) {
+            return route.deliver(packet);
+        }
     }
     for (id, engine) in engines {
         if packet
@@ -166,13 +179,20 @@ pub(super) fn route(engines: &mut HashMap<Uuid, Box<Engine>>, packet: &Datagram)
         let Some(route) = engine.discovery_routes.get(&message.transaction_id) else {
             continue;
         };
-        if route.socket != packet.socket.as_ptr() as usize
-            || route.server != packet.source
-            || route.local != packet.destination
+        if route.deliver(packet) { return true; }
+    }
+    false
+}
+
+impl Route {
+    fn deliver(&self, packet: &Datagram) -> bool {
+        if self.socket != packet.socket.as_ptr() as usize
+            || self.server != packet.source
+            || self.local != packet.destination
         {
-            continue;
+            return false;
         }
-        let _ = route.replies.try_send(TaggedBytesMut {
+        let _ = self.replies.try_send(TaggedBytesMut {
             now: packet.at,
             transport: TransportContext {
                 local_addr: packet.destination,
@@ -182,9 +202,83 @@ pub(super) fn route(engines: &mut HashMap<Uuid, Box<Engine>>, packet: &Datagram)
             },
             message: packet.bytes.as_slice().into(),
         });
-        return true;
+        true
     }
-    false
+}
+
+pub(super) struct Resume {
+    pub pairs: HashSet<(Uuid, Uuid)>,
+    routes: Arc<Mutex<HashMap<TransactionId, Route>>>,
+    pub observations: BoxStream<'static, (Weak<UdpIo>, SocketAddr, SocketAddr)>,
+}
+
+type ResumeTransaction = Shared<BoxFuture<'static, Option<SocketAddr>>>;
+
+impl Resume {
+    pub(super) fn new(
+        pairs: HashSet<(Uuid, Uuid)>,
+        bases: Vec<(Weak<UdpIo>, SocketAddr)>,
+        urls: Vec<IceServerUrl>,
+    ) -> Self {
+        let routes = Arc::new(Mutex::new(HashMap::new()));
+        let active = routes.clone();
+        let lookups: FuturesUnordered<_> = urls.into_iter().map(|url| async move {
+            resolve(tokio::net::lookup_host((url.host, url.port))).await
+        }).collect();
+        let transactions = Arc::new(Mutex::new(HashMap::new()));
+        let mut groups = HashSet::new();
+        let observations = lookups
+            .filter_map(std::future::ready)
+            .flat_map(stream::iter)
+            .filter(move |group| std::future::ready(!group.is_empty() && groups.insert(group.clone())))
+            .flat_map_unordered(None, move |group| {
+                let group = Arc::new(group);
+                bases.iter().filter(|(_, local)| local.is_ipv4() == group[0].is_ipv4())
+                    .map(|(socket, local)| {
+                        let socket = socket.clone();
+                        let local = *local;
+                        let group = group.clone();
+                        let active = active.clone();
+                        let transactions = transactions.clone();
+                        async move {
+                            // Resolver preference applies within a group. Other configured
+                            // groups can respond while this destination is still retrying.
+                            for &server in group.iter() {
+                                let work = {
+                                    let mut transactions = transactions.lock().unwrap();
+                                    let key = (socket.as_ptr() as usize, local, server);
+                                    let work: &mut ResumeTransaction = transactions.entry(key).or_insert_with(|| {
+                                        observe_resumed(socket.clone(), local, server, active.clone())
+                                            .boxed().shared()
+                                    });
+                                    work.clone()
+                                };
+                                if let Some(mapped) = work.await {
+                                    return Some((socket, local, mapped));
+                                }
+                            }
+                            None
+                        }
+                    }).collect::<FuturesUnordered<_>>()
+            })
+            .filter_map(std::future::ready)
+            .boxed();
+        Self { pairs, routes, observations }
+    }
+}
+
+async fn observe_resumed(
+    socket: Weak<UdpIo>,
+    local: SocketAddr,
+    server: SocketAddr,
+    routes: Arc<Mutex<HashMap<TransactionId, Route>>>,
+) -> Option<SocketAddr> {
+    let (request, route, incoming) = binding_route(socket.as_ptr() as usize, local, server).ok()?;
+    let transaction = request.transaction_id;
+    routes.lock().unwrap().insert(transaction, route);
+    let mapped = observe(&socket, local, server, request, incoming, || {}).await;
+    routes.lock().unwrap().remove(&transaction);
+    mapped.ok()
 }
 
 /// Preserve resolver preference within each address family.
@@ -199,6 +293,14 @@ pub(super) fn address_families(addresses: impl IntoIterator<Item = SocketAddr>) 
     families
 }
 
+async fn resolve<A: IntoIterator<Item = SocketAddr>>(
+    query: impl std::future::Future<Output = std::io::Result<A>>,
+) -> Option<[Vec<SocketAddr>; 2]> {
+    // Reuse the finite preparation lookup window for ordinary STUN DNS.
+    tokio::time::timeout(Duration::from_secs(5), query).await
+        .ok().and_then(Result::ok).map(address_families)
+}
+
 pub(super) fn gather(handle: Transport, config: Config) -> impl std::future::Future<Output = ()> {
     let source = if config.urls.is_empty() { None } else { handle.candidate_source() };
     gather_with(handle, config, source, |url| tokio::net::lookup_host((url.host, url.port)))
@@ -209,22 +311,8 @@ where
     F: std::future::Future<Output = std::io::Result<A>>,
     A: IntoIterator<Item = SocketAddr>,
 {
-    let resolve = || config.urls.iter().cloned().map(|url| {
-        let query = lookup(url);
-        async move {
-            // Reuse the existing finite preparation lookup window. DNS waits do
-            // not hold the pump or serialize other configured fallback servers.
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                query,
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .map(address_families)
-        }
-    }).collect::<FuturesUnordered<_>>();
-    let mut dns = resolve();
+    let lookups = || config.urls.iter().cloned().map(|url| resolve(lookup(url))).collect::<FuturesUnordered<_>>();
+    let mut dns = lookups();
     // Overlapping DNS answers share the result of each binding from this base.
     let transactions = Mutex::new(HashMap::new());
     let mut probes = FuturesUnordered::new();
@@ -273,7 +361,7 @@ where
             resolve_on_change = false;
             if watching && !servers.iter().any(|group: &Vec<SocketAddr>| group[0].is_ipv4()) {
                 initial = false;
-                dns = resolve();
+                dns = lookups();
             }
         }
         // Listening for a future interface does not itself produce a candidate.
@@ -353,6 +441,17 @@ pub(super) async fn deliver_nat64(
         .await
 }
 
+fn binding_route(
+    socket: usize,
+    local: SocketAddr,
+    server: SocketAddr,
+) -> Result<(Message, Route, mpsc::Receiver<TaggedBytesMut>)> {
+    let mut request = Message::new();
+    request.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
+    let (replies, incoming) = mpsc::channel(8);
+    Ok((request, Route { socket, local, server, replies }, incoming))
+}
+
 async fn binding(
     handle: Transport,
     base: Base,
@@ -361,16 +460,8 @@ async fn binding(
     generation: Option<String>,
 ) -> Result<()> {
     let local = base.local;
-    let mut request = Message::new();
-    request.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
+    let (request, route, incoming) = binding_route(Arc::as_ptr(&base.socket) as usize, local, server)?;
     let transaction = request.transaction_id;
-    let (replies, incoming) = mpsc::channel(8);
-    let route = Route {
-        socket: Arc::as_ptr(&base.socket) as usize,
-        local,
-        server,
-        replies,
-    };
     let started_in = generation.clone();
     handle
         .call(move |e| {
@@ -386,7 +477,8 @@ async fn binding(
         })
         .await?;
     let mut slot = None;
-    let result = observe(&base, server, request, incoming, || {
+    let socket = Arc::downgrade(&base.socket);
+    let result = observe(&socket, local, server, request, incoming, || {
         slot = linear.as_ref().and_then(|state| state.lock().unwrap().sent(local, server));
     })
     .await;
@@ -402,15 +494,9 @@ async fn binding(
                 }
             }
             let registered = match mapped {
-                Some(mapped) => e
-                    .rtc
-                    .add_local_candidate(Candidate::server_reflexive(mapped, local, "udp")?)
-                    .cloned(),
+                Some(mapped) => e.admit_local_candidate(Candidate::server_reflexive(mapped, local, "udp")?),
                 None => None,
             };
-            if let Some(candidate) = &registered {
-                e.emit(Event::Candidate(e.handle.pair, candidate.clone(), None));
-            }
             if let Some(linear) = linear {
                 let mut state = linear.lock().unwrap();
                 if e.linear_current(state.ufrag()) {
@@ -432,14 +518,14 @@ async fn binding(
 }
 
 async fn observe(
-    base: &Base,
+    socket: &Weak<UdpIo>,
+    local: SocketAddr,
     server: SocketAddr,
     request: Message,
     mut incoming: mpsc::Receiver<TaggedBytesMut>,
     first_send: impl FnOnce(),
 ) -> Result<SocketAddr> {
     let mut first_send = Some(first_send);
-    let local = base.local;
     let mut client =
         ClientBuilder::new().build(Instant::now(), local, server, TransportProtocol::UDP)?;
     client.handle_write(TaggedMessage {
@@ -464,8 +550,9 @@ async fn observe(
             return Ok(SocketAddr::new(mapped.ip, mapped.port));
         }
         while let Some(packet) = client.poll_write() {
-            if let Err(error) = base.socket.state.try_send(
-                (&base.socket.socket).into(),
+            let socket = socket.upgrade().context("binding socket retired")?;
+            if let Err(error) = socket.state.try_send(
+                (&socket.socket).into(),
                 &noq_udp::Transmit {
                     destination: server,
                     ecn: None,
@@ -861,6 +948,98 @@ mod tests {
         }).await?;
         assert!(!peer.current_candidate(generation, true).await);
         peer.close().await?;
+        runtime.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resumed_shared_socket_trickles_a_changed_mapping_without_replacing_the_rtc() -> Result<()> {
+        use crate::peer::tests::support::{endpoint, exchange, open};
+
+        const WAIT: Duration = Duration::from_secs(5);
+        let (runtime, bound) = Runtime::fixed_loopback()?;
+        let (first, mut first_events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let (second, mut second_events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let (excluded, mut excluded_events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let remote = Runtime::ipv4_loopback();
+        let (remote_peer, mut remote_events) = endpoint(&remote, first.pair).await?;
+        let (left, right) = open(&first, &remote_peer, &mut remote_events).await?;
+        assert!(first.selected_direct().await?);
+        let generation = first.call(|e| Ok(e.rtc.direct_api().local_ice_credentials().ufrag)).await?;
+
+        let silent = UdpSocket::bind("127.0.0.1:0").await?;
+        let server = UdpSocket::bind("127.0.0.1:0").await?;
+        let valid = format!("stun:{}", server.local_addr()?);
+        let ice = [IceServer {
+            urls: vec![format!("stun:{}", silent.local_addr()?), valid.clone(), valid],
+            ..Default::default()
+        }];
+        let survivors = vec![(first.pair, first.instance), (second.pair, second.instance), (excluded.pair, Uuid::new_v4())];
+        let mut last_transaction = None;
+        let mut last_silent = None;
+        for (port, changed) in [(42000, true), (42001, true), (42001, false)] {
+            runtime.observe_after_resume(survivors.clone(), &ice).await;
+            let mut bytes = [0; 1024];
+            // The first configured server resolves and receives requests, but stays
+            // silent. The other group must provide the mapping before it exhausts.
+            last_silent = Some(tokio::time::timeout(WAIT, async {
+                loop {
+                    let (len, from) = silent.recv_from(&mut bytes).await?;
+                    assert_eq!(from, bound);
+                    let mut request = Message::new();
+                    request.unmarshal_binary(&bytes[..len])?;
+                    if Some(request.transaction_id) != last_silent {
+                        return Ok::<_, anyhow::Error>(request.transaction_id);
+                    }
+                }
+            }).await??);
+            let (len, from) = tokio::time::timeout(WAIT, server.recv_from(&mut bytes)).await??;
+            assert_eq!(from, bound);
+            let mut request = Message::new();
+            request.unmarshal_binary(&bytes[..len])?;
+            assert_ne!(last_transaction.replace(request.transaction_id), Some(request.transaction_id));
+            let ip = "203.0.113.21".parse()?;
+            let mut response = Message::new();
+            response.build(&[
+                Box::new(BINDING_SUCCESS),
+                Box::new(request.transaction_id),
+                Box::new(XorMappedAddress { ip, port }),
+            ])?;
+            server.send_to(&response.raw, from).await?;
+
+            for (peer, events) in [(&first, &mut first_events), (&second, &mut second_events)] {
+                let observation = async {
+                    loop {
+                        match events.recv().await.context("transport retired")? {
+                            Event::ResumeCandidate(id, instance, candidate) => {
+                                return Ok::<_, anyhow::Error>((id, instance, candidate));
+                            }
+                            _ => continue,
+                        }
+                    }
+                };
+                if !changed {
+                    assert!(tokio::time::timeout(Duration::from_millis(250), observation).await.is_err(),
+                        "unchanged mapping emitted another candidate");
+                    continue;
+                }
+                let (id, instance, candidate) = tokio::time::timeout(WAIT, observation).await??;
+                assert_eq!((id, instance), (peer.pair, peer.instance));
+                assert_eq!(candidate.addr(), SocketAddr::new(ip, port));
+            }
+            assert!(server.try_recv_from(&mut bytes).is_err(), "overlapping URLs or pairs duplicated the transaction");
+            while let Ok((len, _)) = silent.try_recv_from(&mut bytes) {
+                let mut request = Message::new();
+                request.unmarshal_binary(&bytes[..len])?;
+                assert_eq!(Some(request.transaction_id), last_silent, "silent transaction was duplicated");
+            }
+            assert!(!std::iter::from_fn(|| excluded_events.try_recv().ok())
+                .any(|event| matches!(event, Event::ResumeCandidate(..))));
+        }
+        assert_eq!(first.call(|e| Ok(e.rtc.direct_api().local_ice_credentials().ufrag)).await?, generation);
+        assert!(first.selected_direct().await?);
+        exchange(&left, &right, "same data channel after resume").await?;
+        remote.close().await;
         runtime.close().await;
         Ok(())
     }
