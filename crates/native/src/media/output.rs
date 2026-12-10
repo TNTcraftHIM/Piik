@@ -547,7 +547,7 @@ impl Output {
         let ordinary_return = input.as_ref().is_some_and(|input| input.returning_ordinary());
         let layers = video::Supply::new(layers.snapshot(), |video| {
             if ordinary_return {
-                video.fits_receiver(self.can_receive_large_h264()) && self.has_floor(video)
+                self.has_floor(video)
             } else {
                 self.can_forward_video(video)
             }
@@ -681,6 +681,10 @@ impl Output {
     }
 
     pub fn has_floor(&self, source: &video::Video) -> bool {
+        source.fits_receiver(self.can_receive_large_h264()) && self.floor_format_negotiated(source)
+    }
+
+    pub(crate) fn floor_format_negotiated(&self, source: &video::Video) -> bool {
         source.codec().is_some_and(|codec| {
             self.codecs()
                 .iter()

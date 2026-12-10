@@ -198,7 +198,7 @@ impl Driver {
                     "outputId":trial.output.id, "incumbentOutputId":trial.incumbent,
                     "sourceId":trial.output.source, "exchangeId":trial.exchange,
                     "accepted":trial.accepted, "candidateFormatNegotiated":trial.output.has_trial_codec(),
-                    "floorFormatNegotiated":trial.has_floor(),
+                    "floorFormatNegotiated":trial.output.floor_format_negotiated(&trial.source_feed),
                     "negotiatedFormats":formats(&trial.output), "publishedGrants":grants(&trial.output),
                 }));
                 Some(serde_json::json!({

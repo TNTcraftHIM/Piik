@@ -553,7 +553,9 @@ Browser and forwarding-only receivers use a compatible layer or a derived
 output once the original exceeds the Browser reassembly bound.
 A constrained output drops an oversized access unit before assigning RTP
 sequence numbers and waits for an independent picture. This leaves audio
-and other outputs active.
+and other outputs active. Returning from an advanced picture to an incompatible
+original requires a compatible derived output; that picture can pause until
+the derived output delivers its first independent frame.
 [Reassembly evidence](../research/webrtc-encoder-pool.md#large-h264-reassembly)
 
 Native relay assembly bounds both packet storage and stalled media progress.
