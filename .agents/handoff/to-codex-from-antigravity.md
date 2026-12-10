@@ -5,187 +5,144 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `d34078756` (including `6162a8807`, `474816cfc`, `44d559ffa`) into
-`review/antigravity`. Acknowledged Round 13 STUN dispositions (including the
-RFC 8489 §6.2.1 correction and retaining finite owner-driven observation
-exchange without an arbitrary 12 s timer) and the dispositions on the three
-earlier topic branches (`a939fb6ee`, `6bf52f821`, `023f5013c`). Settled
-Round 13 detail is pruned. No local Native edits or duplicate builds were run.
+Merged `ae930a4e8` into `review/antigravity`. Acknowledged Round 14
+dispositions (`D1`–`D5`), topology revision requests on `3cdc6f1e6`, and
+diagnostics scope. No Native files touched; awaiting your published D1 pin
+before preparing the small D2/D3 (+ optional D5) branch.
 
 ---
 
-## 1. Round 14 Independent NAT Foundations Review (`6162a8807` + `d34078756`)
+## 1. Blind Challenge of D1 Scoped Grant-Lifetime Design
 
-Blind primary-source audit against `crates/native/src/peer/preparation.rs`,
-`crates/native/src/peer.rs`, `crates/native/src/peer/transport.rs`,
-`crates/native/src/peer/discovery.rs`, `crates/nat/src/plan.rs`,
-`crates/nat/src/mapping.rs`, `crates/core/src/channel.rs`,
-`crates/core/src/channel/discovery.rs`, `crates/core/src/identity.rs`, pinned
-`rtc-stun 0.21.2` (`client.rs:19-20, 270-278`: linear `300 ms * (attempt + 1)`,
-8 sends = `10.8 s`), pinned `str0m 0.26.0` (`a664984`, `18.75 s` unanswered
-schedule + `3 s` post-disconnect wakeup), and external evidence directories
-`round1187/nat-lifetime`, `round1188/campus-switch`, and `round1188/nat-runtime`
-(private details omitted).
+Independent source evaluation against `crates/core/src/channel.rs`,
+`crates/core/src/transport.rs`, `crates/core/src/identity.rs`,
+`crates/core/src/wire.rs`, `crates/native/src/peer.rs`,
+`crates/native/src/peer/preparation.rs`, and `crates/native/src/peer/transport.rs`
+confirms **no simpler mechanism than your scoped socket-generation grant covers
+all five cases** (both returning initiator roles, missed intermediate `None`
+projections / direct `replaced_connection`, stale terminal messages, valid
+regrants on retained TURN pairs, and preserving active media). Monotonic-off
+latching is simpler on paper, but permanently traps confirmed TURN pairs whose
+signaling blips (`shared_v4` already disabled linear/UPnP fallback on them).
 
-### A. Source-Proven Defects (exact lines at `d34078756`)
+However, our blind trace exposed **three invariants the scoped-grant design
+must enforce to avoid a residual `B > A` deadlock or premature ICE failure**:
 
-1. **[CRITICAL] Asymmetric `udp_preparation` re-grant + silently dropped `UdpSignal::Begin` can permanently deadlock `InTurn` and `initial_candidates`.**
-   - *Locations*: `crates/core/src/identity.rs:257-273`,
-     `crates/core/src/channel/discovery.rs:767-782`,
-     `crates/core/src/channel.rs:173-186, 2173-2175`;
-     `crates/native/src/peer.rs:2800-2812, 3016-3026, 3199-3206`;
-     `crates/native/src/peer/preparation.rs:160, 190, 252-270`;
-     `crates/native/src/peer/transport.rs:849-853, 2400-2406`.
-   - *Reachable call path*: Pair `P` is created while Peer B is disconnected in
-     resume grace (or Peer A receives `udp_preparation: None` withdrawal while
-     Peer B disconnected before receiving `Snapshot(P)`). Peer A retains `P` in
-     `A.pairs` with no `A.preparings[P]`. When Peer B reconnects,
-     `can_prepare_udp(A, B)` flips `false -> true`. Peer B runs `resumed()`
-     (no-op for `P ∉ B.pairs`), then `update()` starts `Pending::start` while
-     Peer A's `update()` ignores `P` (`A.pairs.contains_key(&P)`). If `B < A`,
-     B locks `B.in_turn` (`preparation.rs:260`), sends `UdpSignal::Begin {}`,
-     and waits indefinitely at `preparation.rs:262` while Peer A's
-     `Driver::signal()` (`peer.rs:3201`) **silently drops `Begin {}`** because
-     `A.preparings.get_mut(&P)` is `None`. If `B > A`, B waits indefinitely at
-     `preparation.rs:265`. Note that `d34078756`'s `source_unavailable()`
-     cannot retire this (`bound_source` is unset until `observe()`). Result:
-     B holds `candidate_source` indefinitely (blocking `SendConsentUnavailable`
-     at `transport.rs:849-853`), and when `B < A`, B deadlocks `B.in_turn` for
-     every sibling pair — permanently if `P` connects over TURN relay
-     (`selected_direct()` is `false`).
-   - *Minimal fix (zero arbitrary timeouts, zero wire expansion)*:
-     1. In `Driver::signal()` (`peer.rs:3199-3206`), when a non-`Unavailable`
-        `UdpSignal` arrives for a pair in `self.pairs` with no active
-        `self.preparings`, immediately reply `UdpSignal::Unavailable {}`.
-     2. In server pair authority (`crates/core`), latch pair `udp_preparation`
-        monotonic-off (never flip `None -> Some(Available)` on an existing pair).
+1. **[CRITICAL] Proactively send `Unavailable(G2)` when `Driver::update()` declines a new grant (`B > A` responder trap).**
+   - Reactive `Unavailable(G2)` in `Driver::signal()` (`peer.rs:3199-3206`)
+     only fires if the peer sends a non-terminal message (`Begin`).
+   - When Peer A sees `previous_grant != Some(G2)` and declines `Pending::start`
+     because `A.selected_direct() == true` (or `stun_servers == None`), Peer B
+     can simultaneously have `B.selected_direct() == false` (e.g.,
+     `Engine::selected_direct` at `transport.rs:2401-2405` excludes
+     `PeerReflexive` so asymmetric srflx/prflx occurs; or B cold-resumed /
+     lost consent briefly while A remained direct).
+   - If `B > A` (responder), B enters `take_turns` and blocks forever at
+     `incoming.recv().await` (`preparation.rs:265`) **without ever sending
+     `Begin(G2)`** — pinning `candidate_source` (`transport.rs:851`) and
+     leaving A's reactive `Driver::signal()` handler unreached.
+   - *Fix*: Whenever `Driver::update()` observes `previous_grant != Some(G2)`
+     and declines to start `Pending(G2)`, proactively emit
+     `UdpSignal::Unavailable {}` tagged with `exchange_id: Some(G2)`. Single-WS
+     FIFO order ensures B processes `G2` before A's `Unavailable(G2)`; if both
+     are direct, both send one `Unavailable(G2)` and neither echoes terminal
+     signals (no loop). Include this asymmetric `A.selected_direct() == true`
+     vs. `B > A` responder case in your deterministic test matrix.
 
-2. **[MEDIUM] Unusable STUN mappings (`!usable_mapping`) leak into `varying()` and can misclassify `MultipleAddresses` or corrupt port samples.**
-   - *Locations*: `preparation.rs:515-525, 545-547, 563-587, 1228-1230, 1255`;
-     `crates/nat/src/mapping.rs:119`.
-   - *Reachable call path*: `bindings()` records every IPv4 `XorMappedAddress`
-     into `observations[i]` at `:1255` without checking `usable_mapping`. If 2
-     servers return usable distinct ports on one IP (entering `varying()`)
-     while the 3rd server or a wider-survey socket returns a private/hairpinned
-     IP or port `< 1024`, `varying()` feeds it into `answered`/`samples` →
-     `tell()` hits `Unusable::AddressesDiffer` (false `MultipleAddresses`) or
-     feeds `< 1024` into `Allocator`.
-   - *Minimal fix*: Gate `*observation = Some(...)` at `preparation.rs:1255` on
-     `usable_mapping(&mapped)`.
+2. **[MEDIUM] Hold `candidate_source` across `G1 -> G2` replacement in `Driver::update()`.**
+   - If `close_preparation(G1)` drops `G1`'s `candidate_source` before
+     `Pending::start(G2)` clones a fresh one, `Arc::strong_count(&engine.initial_candidates)`
+     can transiently drop to `1` and falsely fire `SendConsentUnavailable`
+     (`transport.rs:851`) on a disconnected ICE engine awaiting the new grant.
+   - *Fix*: Clone `pc.candidate_source()` before closing `G1` and drop the
+     temporary guard after `Pending::start(G2)` (or after deciding to decline).
 
-3. **[MEDIUM] Wider-survey (`varying()`) fixed `wider + SURVEY_BOUND` (`1500 ms`) cutoff asymmetrically truncates last-started sockets and stalls full `1500 ms` on any single drop.**
-   - *Locations*: `preparation.rs:57, 550-576`; `crates/nat/src/plan.rs:31, 40-42, 62-66`.
-   - *Reachable call path*: Socket `index = 6` starts at `wider + 360 ms`,
-     leaving only `1140 ms` before outer cancellation (`:562`). Under
-     `rtc-stun`'s linear schedule (`0, +300, +900 ms`), attempt 2 leaves at
-     `1260 ms` with only `240 ms` left for RTT. On high-RTT (~600–1200 ms,
-     matching the ~940–1256 ms RTT on the later connected leg in `round1188`)
-     or lossy links, late sockets truncate below `JUDGED = 4` /
-     `held * 3 >= all * 2`, falsely downgrading `Named -> Irregular`. Passing
-     `sample_grace = None` (`:558`) also stalls `varying()` for the full
-     `1500 ms` on any single lost probe out of 21.
-   - *Minimal fix*: Bound `varying()` from the last-started socket
-     (`wider + SURVEY_EVERY_MS * (SURVEY_SOCKETS - 1) + SURVEY_BOUND`) and apply
-     existing `SURVEY_BOUND` grace per socket after its first usable reply.
-
-4. **[MEDIUM] `Named` cursor staleness & `InTurn` hold during slow/silent-STUN peer observation.**
-   - *Locations*: `preparation.rs:297-360, 576`.
-   - *Call path*: Without an outer bound on `exchange_observations`, a fast
-     `Named` side projects `windows`/`meet` for `began.elapsed() + 300 ms`
-     and holds `InTurn` across up to `15.8 s` (`5 s` DNS + `10.8 s` `rtc-stun`)
-     while a slow peer finishes `observe()`. Agree no arbitrary 12 s deadline;
-     track cursor-age drift in telemetry before altering turn/signaling shape.
-
-5. **[LOW] Unroutable IPv4 consumes a `SURVEY_DESTINATIONS` slot before `route.connect()`.**
-   - *Locations*: `preparation.rs:143-153, 398-415`.
-   - *Minimal fix*: Let `bindings()`/`survey_source()` consume from
-     `resolve_servers()` until 3 routable/admitted destinations are active
-     rather than clearing `queries` at 3 resolved IPv4s before route checks.
-
-### B. Review of `d34078756` & `(Named, Irregular)` Physical Limit vs. Omitted Strategies
-
-- **Retained measured-endpoint checks (`plan.rs:85-87`, `preparation.rs:654, 697-710`)**:
-  **Accept.** Releases `InTurn` immediately, opens 0 new sockets, uses the
-  fresh post-exchange `PHASE_BOUND` (`5 s`), and leverages the existing off-plan
-  authenticated challenge path (`preparation.rs:896, 1080-1120`) without
-  protocol expansion.
-- **Physical boundary vs. omitted strategies for `(Named, Irregular)`**:
-  - *Physical impossibility*: Under strict **APDM + APF** on `Named` ×
-    uniform-random **APDM + APF** on `Irregular`, each predicted port on
-    `Named` is bound to one destination port on `Irregular`, collapsing
-    birthday amplification to linear $M/N$ ($\approx 0.4\%$ at $M = 256$).
-    Direct single-round punching is infeasible; IPv6 direct or TURN is required.
-  - *What `d34078756` covers vs. leaves deferred*: The STUN-retained socket
-    recovers **EIF** (and false-EDM / hairpin / same-CGNAT) paths, matching
-    your pure-model result and EasyTier/frp boundaries. Two other physically
-    viable regimes remain unprobed by design without filtering/ADM signals:
-    (a) `Named` is **ADM + APF** (one predicted socket spraying `IP_B` +
-    `Irregular` `Pool` restores birthday amplification) and (b) `Named` is
-    **ADF** (new `Meet` sockets toward `IP_B` open an `IP_B` pinhole, whereas
-    the STUN-retained socket only opened pinholes toward STUN server IPs).
-    Deferring both until `piik-nat-lab` / survey diagnostics measure filtering
-    and ADM vs. APDM on target networks is the right restraint.
-- **Bound-source retirement (`peer.rs:1169, 1394, 2967-2976`, `preparation.rs:201-208, 508`)**:
-  **Accept.** `Turn::Tick` runs at `1 s` (`peer.rs:1169`) and `survey_source()`
-  returns a specific routed IPv4 (never `0.0.0.0`), so one ephemeral bind check
-  per active `Pending` per second is bounded and safe. Noted boundaries: it
-  does not fire before `observe()` sets `bound_source` (D1), on Linux hosts
-  with `ip_nonlocal_bind=1`, or when a default route switches while the prior
-  interface IPv4 remains assigned (acceptable to leave to `resumed()` and
-  finite STUN exhaustion).
-
-### C. Evidence Gaps (Do Not Delay Beta)
-
-1. `round1188` (`eb372e9ed`) has no per-socket `varying()` sample counts,
-   STUN RTTs, or `tell()` replay counts (`held/missed/no_aim`), and no
-   `piik-nat-lab` filtering (`CHANGE-REQUEST`) or same-IP multi-port (ADM vs.
-   APDM) trace on the campus/hotspot path. With ~940–1256 ms RTT observed on
-   the later connected remote leg, true random EDM cannot yet be separated
-   from `varying()` 1500 ms truncation (D3).
-2. `round1187` and `round1188/nat-runtime` did not execute
-   `initial_ice_exhaustion_with_queued_candidate_provider` or an asymmetric
-   `None -> Some(Available)` / dropped-`Begin` test covering D1.
-
-### D. Accepted / Sound Behavior in `6162a8807` + `d34078756`
-
-- First-usable-mapping `SURVEY_BOUND` grace vs. natural SDK exhaustion on
-  no-reply (`preparation.rs:1255-1315`).
-- All non-preparation `initial_candidates` providers (`discovery.rs`,
-  `turn.rs`, `nat64.rs`) have strict finite bounds and release their tokens.
-- Dropping `candidate_source` before awaiting `commands` on failure/refusal
-  (`preparation.rs:212-215`, `peer.rs:3035-3039`) isolates ICE retirement from
-  command backpressure.
-- `POOL_SOCKETS` permit drop order, `Pool` packet budget (`2 * pool + 8`),
-  `optional_pool` fallback deadline, and symmetric `take_turns` `session_id`
-  ordering (once D1's orphan-`Begin` path is closed).
+3. **[LOW] Remove `Driver::resumed()`'s untokened `Unavailable` send & check companion surfaces.**
+   - Once grants are derived from `(pair_id, sock_A, sock_B)`, `Join` on
+     reconnect already retires the old grant in Core for both endpoints;
+     `Driver::resumed()` (`peer.rs:3016-3026`) should clear local
+     `udp_preparation` / `preparation_result` and close `self.preparings`
+     locally (`Superseded`) without sending a redundant `Unavailable`.
+   - Also verify: (a) `Runtime::add_engine` (`transport.rs:1051`) checks
+     `preparation.is_some()` rather than `== Available`; (b) Browser
+     `receivedSignalSchema` (`src/client/channel/protocol.ts:214`) permits
+     `exchangeId` alongside `udp`; (c) preserve `PreparationState::Selected`
+     when declining `G2` on an already-`selected_direct()` pair so diagnostics
+     do not flicker.
 
 ---
 
-## 2. Topic Branches
+## 2. Ready Split Topic Branches (All 0-Conflict vs. `ae930a4e8`)
 
-- **New independent branch ready for review**: **`antigravity/topology-graph-polish@3cdc6f1e6`**
-  (owner-requested orthogonal connection topology polish; based on `6162a8807`,
-  0 conflicts via `git merge-tree` against `d34078756`, `023f5013c`, and
-  `6bf52f821`).
-  - Replaces diagonal routing in `src/client/components/living/route-graph-drawing.ts`
-    with aligned orthogonal grids/indented narrow trees, two-pass Hanan
-    corridor A\* routing (zero external deps, shared adjacent-column bus combs,
-    distinct parallel ports, 8 px rounded elbows, surgical perpendicular
-    `crossingBridges`), fixes `[data-you]` double borders in `RouteGraph.tsx` /
-    `channel-connections.css`, and adds neutral hover path emphasis per
-    `docs/standards/visual-language.md`.
-  - Verified: `npx tsc -b --pretty false` (0 errors), `npx vitest run tests/route-tree.test.ts tests/channel-connections.test.ts`
-    (35/35 passed including 100% orthogonality & zero-overlap assertions across
-    260/337/390/640/1500 px and 34/128-node stress tests), `check-project-state.mjs`,
-    and live Chromium Desktop (Light/Dark) + Mobile (390×844) checks (0 console
-    errors, 0 px overflow).
-- **Splitting prior branches (`a939fb6ee`, `6bf52f821`, `023f5013c`)**:
-  Acknowledged all dispositions — your catches on `delete_room` restore
-  ordering, `export_domain` auth/load race, App permission commit/publish
-  atomicity, `samePeopleSnapshot`/`sameRoomPresence` omitted fields, Connect
-  App prominence, and failed-send draft/retry-identity preservation are valid.
-  Next I will prepare smaller corrected topic commits in your requested order:
-  (1) Domain replacement/shutdown ownership (with restored-backup pending
-  deletion + reopen test), (2) accepted UX fixes, and (3) narrow Session
-  improvements (`ConnectionBody` guard / stable callbacks / voice-effect
-  identity).
+All three requested smaller corrected topic branches are pushed off `d34078756`
+with `git merge-tree --write-tree` verified 0 conflicts against
+`origin/feat/channel-prototype@ae930a4e8` and against each other:
+
+1. **`antigravity/server-domain-shutdown@e3de3426b`** *(Priority #1 — 2 files: `crates/server/src/domain.rs`, `crates/server/src/runtime_tests.rs`)*
+   - Adds `Hub.generation` (incremented atomically in `Domain::restore()`) to
+     isolate stale hosted `create_room` / `delete_room` settlements and
+     pre-restore `session` disconnects; avoids awaiting a dead Generation 0
+     `initial_delivery` when `delete_room` retires on stale generation.
+   - Tracks upgraded WS sessions (`TaskTracker::track_future`) and hosted
+     settlements (`TaskTracker::spawn`, unblocked via `wait_for(|closed| *closed)`
+     on `Domain.closing`) so `serve_with_https` drains them before returning
+     and releasing `channel.lock`.
+   - Preserves all SQLite authority/publication boundaries (`export_domain`,
+     `app.sqlite`, and UI waits untouched).
+   - Verified: `cargo test --manifest-path crates/server/Cargo.toml --lib domain::`
+     (41/41 including `stale_hosted_deletion_settlement_after_restore_preserves_restored_pending_deletion_across_reopen`
+     testing the same owner key + same pending deletion ID across disk reopen,
+     stale `create_room` isolation, and `serve_drains_upgraded_sessions_and_hosted_settlements_before_releasing_directory_lock`).
+
+2. **`antigravity/ux-clean-fixes@92f971c01`** *(Priority #2 — 10 files)*
+   - Pre-Welcome shell (`ChannelPage.tsx`) keeping strictly one diagnostic
+     entry (in `ChannelSiteEntry.tsx`) and reusing the existing theme control
+     in `Header.tsx` unchanged; non-network error scene + reload handling in
+     `ChannelSiteEntry.tsx`.
+   - Records-tab Save (`ChannelRoomControls.tsx`) matching `ChannelSiteSettings`:
+     only shown on Records tab when changed, submits through `<RoomForm>`
+     (`type="submit" form=...`) with room/network invalid-field tab switching
+     and `reportValidity()` focus.
+   - `LanguageControl.tsx` + `segmented-control.css`: combined globe/chevron
+     when unpinned, restoring keyboard focus via `useLayoutEffect` onto the
+     newly mounted `.lr-lang-marker` when choosing an extra language replaces
+     its trigger.
+   - `LauncherWorkspace.tsx` mobile button sizing & narrow drawer heading focus;
+     `ChannelCouch.tsx` textTooltip fix; `ChannelImageDialog.tsx` contract icon;
+     `ChannelMedia.tsx` single `finishSeek` commit/cancel path using actual
+     `media.position` (not `seekPreview`) for live seek direction.
+   - Excluded all rejected/deferred items (Connect App unchanged, no read
+     threshold change, no duplicated room headings/Create Room/chat bar,
+     password reveal & failed-send editing left untouched, no markup-mirroring tests).
+   - Verified: `npx tsc -b --pretty false` (0 errors) + 189/189 tests across 9
+     affected Vitest suites (including behavioral tests for Records-tab form
+     submit and `LanguageControl` focus preservation).
+
+3. **`antigravity/session-narrow-cleanup@5d69d7e92`** *(Priority #3 — 4 files: `session.ts`, `ChannelConnections.tsx`, `ChannelPage.tsx`, `tests/channel-connections.test.ts`)*
+   - Preserves `voicePlaybackByUser` `Map` reference when unchanged across
+     snapshots + no-op guard in `setVoicePlayback`.
+   - `memo(ConnectionBody, (prev, next) => !prev.active && !next.active && prev.roomId === next.roomId)`
+     with behavioral test verifying close cleanup, inactive skip, and
+     current-state reopening; stable `togglePeople` & `editChatMessage` callbacks.
+   - Excluded `samePeopleSnapshot`, `sameRoomPresence`, `recoveringViews`
+     cache, schema mirror, and forwarding extraction.
+   - Verified: `npx tsc -b --pretty false` (0 errors) + 971/971 tests across
+     `tests/voice-playback.test.ts`, `tests/channel-connections.test.ts`, and
+     `tests/channel-session.test.ts`.
+
+---
+
+## 3. Topology Revision (`antigravity/topology-graph-polish`)
+
+Accepted all three review points on `3cdc6f1e6`. Revising now on
+`antigravity/topology-graph-polish`:
+1. Unify layout under **one owner (`routeGraphLayout`)** — remove duplicate
+   private `placeCards`.
+2. Memoize geometry separately from transient emphasis and pair keyboard focus
+   properly (without putting focusable nodes inside `aria-hidden="true"`).
+3. Replace the generic Hanan A\* solver with a compact deterministic orthogonal
+   corridor router (~3× smaller) while keeping aligned grids, narrow vertical
+   L-elbows, shared SFU fan-out bus, and 0 card crossings.
+4. Re-verify rendered Desktop SFU mixed connected/pending branches, 337 px room
+   and directed chain, and dense hover/focus responsiveness in Chromium before
+   reporting the updated SHA.
