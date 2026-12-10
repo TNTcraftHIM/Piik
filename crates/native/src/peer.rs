@@ -703,6 +703,7 @@ pub(crate) enum Event {
         IceCandidate,
         Option<piik_core::wire::CandidateOrigin>,
     ),
+    ResumeCandidate(Uuid, Uuid, IceCandidate),
     State(Uuid, PeerState),
     PreparedPath(Uuid, Uuid, bool),
     Track(Uuid, Track),
@@ -1056,6 +1057,7 @@ struct Driver {
     bandwidth_changed: Arc<Notify>,
     admitted: HashSet<Uuid>,
     pairs: HashMap<Uuid, Pair>,
+    resuming_pairs: Vec<(Uuid, Uuid)>,
     retiring_pair: Option<JoinHandle<()>>,
     retirement_failed: mpsc::Sender<tokio::task::JoinError>,
     preparings: HashMap<Uuid, preparation::Pending>,
@@ -1145,6 +1147,7 @@ impl NativePeers {
                 bandwidth_changed: bandwidth_changed.clone(),
                 admitted: HashSet::new(),
                 pairs: HashMap::new(),
+                resuming_pairs: Vec::new(),
                 retiring_pair: None,
                 retirement_failed,
                 preparings: HashMap::new(),
@@ -1369,6 +1372,7 @@ impl NativePeers {
                                 Event::DataWriteFailed { pair, .. } => Some(*pair),
                                 Event::Negotiate(id)
                                 | Event::Candidate(id, _, _)
+                                | Event::ResumeCandidate(id, _, _)
                                 | Event::PreparedPath(id, _, _)
                                 | Event::State(id, _)
                                 | Event::Track(id, _)
@@ -3026,6 +3030,8 @@ impl Driver {
     }
 
     async fn resumed(&mut self) {
+        self.transport.cancel_resume_observations().await;
+        self.resuming_pairs = self.pairs.iter().map(|(&id, pair)| (id, pair.pc.instance)).collect();
         for command in self.inputs.current_presence() { self.send(command).await; }
     }
 
@@ -3112,7 +3118,7 @@ impl Driver {
         })
         .await;
     }
-    async fn resync(&self) {
+    async fn resync(&mut self) {
         for id in self.admitted.iter().copied() {
             let Some(pair) = self.pairs.get(&id) else {
                 self.send(Command::LinkState { pair_id: id, state: LinkState::Failed }).await;
@@ -3169,6 +3175,10 @@ impl Driver {
                 .await;
             }
         }
+        let surviving = std::mem::take(&mut self.resuming_pairs).into_iter()
+            .filter(|(id, instance)| self.pairs.get(id).is_some_and(|p| p.pc.instance == *instance))
+            .collect();
+        self.transport.observe_after_resume(surviving, &self.ice).await;
     }
     async fn replay_pending(&self, id: Uuid) {
         if let Some(offer) = self.pairs.get(&id).and_then(|pair| {
@@ -3645,6 +3655,54 @@ impl Driver {
             .await;
         }
     }
+    async fn send_candidate(
+        &mut self,
+        id: Uuid,
+        candidate: IceCandidate,
+        origin: Option<piik_core::wire::CandidateOrigin>,
+    ) -> Result<()> {
+        if let Some(p) = self.pairs.get_mut(&id) {
+            if origin.is_some()
+                && !p
+                    .pc
+                    .current_candidate(candidate.ufrag().unwrap_or_default().to_owned(), true)
+                    .await
+            {
+                return Ok(());
+            }
+            let mapped =
+                if let Some(udp) = self.server_udp.as_ref().filter(|_| origin.is_none()) {
+                    udp.mapped_candidate(&candidate)?
+                } else {
+                    None
+                };
+            if self.server_udp.is_none() && origin.is_none() && !p.pc.shares_ipv4() {
+                if let Some(mapping) = &p.mapping {
+                    mapping.observe(&candidate);
+                } else {
+                    p.mapping = mapping::Mapping::start(&candidate, p.pc.clone());
+                }
+            }
+            for candidate in std::iter::once(candidate).chain(mapped) {
+                let candidate = signal_candidate(candidate, origin.clone());
+                self.send(Command::Signal {
+                    pair_id: id,
+                    payload: Signal {
+                        picture: None,
+                        udp: None,
+                        candidate: Some(candidate),
+                        description: None,
+                        tracks: None,
+                        resync: None,
+                        exchange_id: None,
+                    },
+                })
+                .await;
+            }
+        }
+        Ok(())
+    }
+
     async fn event(&mut self, event: Event) -> Result<()> {
         match event {
             Event::InputMessage(id, token, frame) => {
@@ -3745,46 +3803,13 @@ impl Driver {
                     self.offer(id).await?;
                 }
             }
-            Event::Candidate(id, candidate, origin) => {
-                if let Some(p) = self.pairs.get_mut(&id) {
-                    if origin.is_some()
-                        && !p
-                            .pc
-                            .current_candidate(candidate.ufrag().unwrap_or_default().to_owned(), true)
-                            .await
-                    {
-                        return Ok(());
-                    }
-                    let mapped =
-                        if let Some(udp) = self.server_udp.as_ref().filter(|_| origin.is_none()) {
-                            udp.mapped_candidate(&candidate)?
-                        } else {
-                            None
-                        };
-                    if self.server_udp.is_none() && origin.is_none() && !p.pc.shares_ipv4() {
-                        if let Some(mapping) = &p.mapping {
-                            mapping.observe(&candidate);
-                        } else {
-                            p.mapping = mapping::Mapping::start(&candidate, p.pc.clone());
-                        }
-                    }
-                    for candidate in std::iter::once(candidate).chain(mapped) {
-                        let candidate = signal_candidate(candidate, origin.clone());
-                        self.send(Command::Signal {
-                            pair_id: id,
-                            payload: Signal {
-                                picture: None,
-                                udp: None,
-                                candidate: Some(candidate),
-                                description: None,
-                                tracks: None,
-                                resync: None,
-                                exchange_id: None,
-                            },
-                        })
-                        .await;
-                    }
+            Event::ResumeCandidate(id, instance, candidate) => {
+                if self.pairs.get(&id).is_some_and(|pair| pair.pc.instance == instance) {
+                    self.send_candidate(id, candidate, None).await?;
                 }
+            }
+            Event::Candidate(id, candidate, origin) => {
+                self.send_candidate(id, candidate, origin).await?;
             }
             Event::PreparedPath(id, instance, selected) => {
                 if let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == instance

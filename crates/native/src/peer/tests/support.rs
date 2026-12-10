@@ -72,6 +72,7 @@ impl Fixture {
             bandwidth_changed: Arc::new(Notify::new()),
             admitted: HashSet::new(),
             pairs: HashMap::new(),
+            resuming_pairs: Vec::new(),
             retiring_pair: None,
             retirement_failed: mpsc::channel(1).0,
             preparings: HashMap::new(),
