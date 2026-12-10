@@ -36,8 +36,12 @@ render/encode/output skips. It did not reproduce the old repeated long freezes.
 One independent output paused for 1.9 seconds during startup while the same
 source, local output and audio continued. Current evidence first locates that
 pause at Native output admission but does not distinguish independent-frame
-wait from send backpressure. Codex owns the next scoped diagnostic step; no
-congestion-policy change is justified by this observation.
+wait from send backpressure. The follow-up `e8724ac34` adds those facts to the
+existing per-output/RID export, with no congestion/adaptation change. The
+admission/retirement fixture passed; one real OBS control's independent Viewer
+presented within 530 ms and never exceeded a 44 ms picture interval. It did not reproduce the
+pause and does not establish its cause. No further repeated control is planned.
+Evidence: `F:/Piik-build/evidence/round1197/obs-output-startup/RESULT.md`.
 
 No further broad audit is requested. Forward an upstream reply if it actually
 documents a Quick Tunnel cooldown or limiter key; no repeated live allocation

@@ -29,6 +29,11 @@ Delivery readiness and published 2.x verification have separate records.
   do not establish its cause. Playback then recovered without reproducing the
   reported repeated long freezes. Both outputs used original H264; this control
   does not verify derived encoding, other adapters or WAN behavior.
+  A subsequent diagnostic build retained reader readiness and transport admission
+  facts in its ordinary App export. In its single OBS control, the independent
+  Viewer presented within 530 ms of Watch and had no picture interval above
+  44 ms. It did not reproduce
+  the earlier startup pause, so the new facts do not establish that pause's cause.
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,

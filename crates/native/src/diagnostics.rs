@@ -267,6 +267,49 @@ pub(crate) fn encoded_output_failure(pair: Uuid, output: Uuid, error: &anyhow::E
     serde_json::json!({"event": "encoded_output_failed", "pairId": pair, "output": output, "error": format!("{error:#}")})
 }
 
+pub(crate) fn output_elapsed_ms(since: std::time::Instant, at: std::time::Instant) -> u64 {
+    at.saturating_duration_since(since).as_millis() as u64
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct VideoReadySample {
+    pub elapsed_ms: u64,
+    pub clock_due_elapsed_ms: u64,
+    pub rtp_timestamp: u32,
+    pub keyframe: bool,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct VideoReaderSample {
+    pub active: bool,
+    pub closed: bool,
+    pub waiting_keyframe: bool,
+    pub changing_feed: bool,
+    pub queued_aus: usize,
+    pub last_ready: Option<VideoReadySample>,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct VideoWriteSample {
+    pub elapsed_ms: u64,
+    pub rtp_timestamp: u32,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum VideoBlockReason {
+    TransportUnavailable,
+    UnsentRtp,
+    MissingQueueInfo,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct VideoBlockSample {
+    #[serde(flatten)]
+    pub write: VideoWriteSample,
+    pub reason: VideoBlockReason,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct VideoAdmission {
     pub pair: Uuid,
@@ -274,6 +317,10 @@ pub(crate) struct VideoAdmission {
     pub rid: Option<str0m::media::Rid>,
     pub output_elapsed_ms: u64,
     pub admitted_video_aus: u64,
+    pub reader: Option<VideoReaderSample>,
+    pub last_blocked: Option<VideoBlockSample>,
+    pub last_submitted: Option<VideoWriteSample>,
+    pub retired: bool,
 }
 
 pub(crate) fn video_admission(sample: VideoAdmission) {
@@ -1101,7 +1148,9 @@ impl Snapshot {
             sections.insert("video-admission.ndjson".into(), json!(self.video_samples.into_iter().map(|(at_ms, sample)| json!({
                 "pairId":sample.pair,"output":sample.output,
                 "rid":sample.rid.as_deref().unwrap_or(""),"at_ms":at_ms,
-                "output_elapsed_ms":sample.output_elapsed_ms,"admitted_video_aus":sample.admitted_video_aus
+                "output_elapsed_ms":sample.output_elapsed_ms,"admitted_video_aus":sample.admitted_video_aus,
+                "reader":sample.reader,"last_blocked":sample.last_blocked,
+                "last_submitted":sample.last_submitted,"retired":sample.retired
             })).collect::<Vec<_>>()));
         }
         #[cfg(all(feature = "capture", windows))]
@@ -1818,6 +1867,10 @@ mod tests {
                     rid: None,
                     output_elapsed_ms: tick * 500,
                     admitted_video_aus: tick * 15,
+                    reader: None,
+                    last_blocked: None,
+                    last_submitted: None,
+                    retired: false,
                 });
             }
         }

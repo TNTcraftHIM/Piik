@@ -32,6 +32,14 @@ diagnosis of congestion control. The old repeated long freezes did not recur.
 Evidence: `F:/Piik-build/evidence/round1196/obs-live-cadence/RESULT.md` and
 `F:/Piik-build/evidence/round1196/obs-output-startup/RESULT.md`.
 
+The follow-up `e8724ac34` extends the existing output/RID samples with reader
+gates, the last ready AU and projected clock, last blocked write/cause, and last
+submission. The existing admission/retirement fixture and ordinary App ZIP
+passed. One real OBS control's independent Viewer first presented in 530 ms, with a maximum 44 ms
+picture interval; it did not repeat the pause. No congestion/adaptation policy
+changed, and no repeat-to-reproduce loop was started. Evidence:
+`F:/Piik-build/evidence/round1197/obs-output-startup/RESULT.md`.
+
 ## Ask Antigravity
 
 **Take `claude/pinned-opacity@42de5753e` unchanged.** Your owner/lifecycle pass

@@ -444,6 +444,30 @@ impl Video {
 }
 
 impl Input {
+    pub(super) fn note_ready(&self, clock_due: Instant, rtp_timestamp: u32, keyframe: bool) {
+        self.state.lock().unwrap().last_ready =
+            Some((Instant::now(), clock_due, rtp_timestamp, keyframe));
+    }
+
+    pub(crate) fn admission_snapshot(&self, since: Instant) -> crate::diagnostics::VideoReaderSample {
+        let state = self.state.lock().unwrap();
+        crate::diagnostics::VideoReaderSample {
+            active: state.active,
+            closed: state.closed,
+            waiting_keyframe: state.waiting_keyframe,
+            changing_feed: state.pending.is_some(),
+            queued_aus: state.queue.len(),
+            last_ready: state.last_ready.map(|(at, clock_due, rtp_timestamp, keyframe)| {
+                crate::diagnostics::VideoReadySample {
+                    elapsed_ms: crate::diagnostics::output_elapsed_ms(since, at),
+                    clock_due_elapsed_ms: crate::diagnostics::output_elapsed_ms(since, clock_due),
+                    rtp_timestamp,
+                    keyframe,
+                }
+            }),
+        }
+    }
+
     /// An already-declared RID can await its first feed without borrowing another RID.
     pub fn new(time: SourceTime, changed: Arc<Notify>) -> Arc<Self> {
         Self::with_supply(time, changed, false)
@@ -466,6 +490,7 @@ impl Input {
                 queue: VecDeque::new(),
                 queued_bytes: 0,
                 waiting_keyframe: true,
+                last_ready: None,
                 active: true,
                 last: None,
                 closed: false,
@@ -518,6 +543,7 @@ struct State {
     queue: VecDeque<Arc<EncodedFrame>>,
     queued_bytes: usize,
     waiting_keyframe: bool,
+    last_ready: Option<(Instant, Instant, u32, bool)>,
     active: bool,
     last: Option<(Video, Instant)>,
     closed: bool,
