@@ -73,7 +73,7 @@ pub(crate) struct CaptureFrames {
 
 impl CaptureFrames {
     pub(crate) fn start() -> Arc<Self> {
-        let mut state = RECORDER.0.lock().unwrap();
+        let mut state = RECORDER.lock();
         let captures = &mut state.captures;
         let source = captures.next_source;
         captures.next_source += 1;
@@ -108,7 +108,7 @@ impl CaptureFrames {
 
 impl Drop for CaptureFrames {
     fn drop(&mut self) {
-        let mut state = RECORDER.0.lock().unwrap();
+        let mut state = RECORDER.lock();
         state.captures.active.remove(&self.source);
         if let Some(buffer) = state.buffer.as_mut() {
             buffer.capture_finished(&self.counts.sample(self.source, Instant::now()));
