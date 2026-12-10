@@ -183,7 +183,13 @@ impl Encoder {
                     &CODECAPI_AVEncMPVGOPSize,
                     &VARIANT::from(super::KEYFRAME_INTERVAL_FRAMES),
                 );
-                if matches!(codec, VideoCodec::Av1 | VideoCodec::Hevc { .. }) { api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true))?; }
+                if matches!(codec, VideoCodec::Av1 | VideoCodec::Hevc { .. }) {
+                    api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true))?;
+                } else if codec == VideoCodec::H264 {
+                    // Keep the driver defaults when these optional controls are rejected.
+                    let _ = api.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &VARIANT::from(0u32));
+                    let _ = api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
+                }
                 let info = set_format(&transform, settings, codec)?;
                 let events = transform.cast::<IMFMediaEventGenerator>()?;
                 let callback: IMFAsyncCallback = Events {
