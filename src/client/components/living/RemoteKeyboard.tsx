@@ -12,7 +12,6 @@ import { isDismissKey } from "../../ui/shortcut-key";
 import { panelWindowAPI, SurfaceDocument, usePanelWindow } from "../../ui/panel-window";
 import { navigateTabs } from "../../ui/tab-navigation";
 import { DisclosureSummary, Btn, Chip, FieldCap, SegmentedChoice, SwitchItem } from "./primitives";
-import { Tooltip } from "./Tooltip";
 import { RemoteShortcutSelect } from "./RemoteShortcutSelect";
 import "./floating-panel.css";
 
@@ -154,11 +153,10 @@ export function RemoteKeyboard({ input, close, mouseControl, inputSurface, touch
     <div className="lr-remote-panel-header">
       <strong><Glyph name="keyboard" size={18} />{t("remote.keyboard")}</strong>
       {!panelWindow.detached && <>
-        {panelWindowAPI(window) && <Tooltip kind="hint-window-detach" place="below" text={t("floating.detach")}>
-          <button type="button" className="lr-btn is-dense is-quiet lr-popover-close" aria-label={t("floating.detach")} disabled={panelWindow.opening}
-            onClick={() => { reset(); void panelWindow.open(); }}><Glyph name="pip" size={18} /></button>
-        </Tooltip>}
-        <button type="button" className="lr-btn is-dense is-quiet lr-popover-close" aria-label={t("common.close")} onClick={close}><Glyph name="x" size={17} /></button>
+        {panelWindowAPI(window) && <Btn icon="pip" size="compact" quiet className="lr-popover-close"
+          title="floating.detach" hint="hint-window-detach" hintPlace="below" disabled={panelWindow.opening}
+          onClick={() => { reset(); void panelWindow.open(); }} />}
+        <Btn icon="x" size="compact" quiet textTooltip className="lr-popover-close" title="common.close" onClick={close} />
       </>}
     </div>
     {panelWindow.failed && <p className="lr-floating-error" role="status">{t("floating.detachFailed")}</p>}

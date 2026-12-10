@@ -339,6 +339,12 @@ submission/completion pair at the shared usage estimator. This confirms the
 Android processing-observation path, not sustained throughput or CPU return;
 the emulator supplied no hardware encoder for a corresponding execution check.
 
+On that software-only emulator, a synthetic distinct-provider configuration
+failure exercised Auto's software retry with unchanged H264 settings. The real
+software MediaCodec produced a valid first SPS and a decoded, visible WebView
+picture. This verifies fallback orchestration and software startup, not a
+hardware vendor's failure path or sustained throughput.
+
 The system-WebView shell on the same API level passed local room creation,
 entry to a separate Windows App's private room, App linkage, popup return and
 page retention through Home and rotation. System file dialogs saved a combined

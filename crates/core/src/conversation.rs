@@ -209,8 +209,8 @@ impl ConversationView {
 fn unfamiliar_reaction_choice(record: &Value) -> bool {
     let target = record.pointer("/event/target/type").and_then(|kind| kind.as_str());
     let snapshot = record.pointer("/snapshot/type").and_then(|kind| kind.as_str());
-    target.is_some_and(|kind| !matches!(kind, "person" | "message" | "publication"))
-        || snapshot.is_some_and(|kind| !matches!(kind, "message" | "publication"))
+    target.is_some_and(|kind| !matches!(kind, "person" | "message" | "source"))
+        || snapshot.is_some_and(|kind| !matches!(kind, "message" | "source"))
 }
 
 fn reads<'de, D: serde::Deserializer<'de>>(names: D) -> Result<bool, D::Error> {

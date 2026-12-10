@@ -46,12 +46,15 @@ async function serve(event, url) {
     const match = range && /^bytes=(\d*)-(\d*)$/.exec(range);
     let start = match && match[1] ? Number(match[1]) : 0;
     const requestedEnd = match && match[2] ? Number(match[2]) : Infinity;
-    const chunkSize = 65536;
-    const length = Math.min(chunkSize, requestedEnd - start + 1, Number.MAX_SAFE_INTEGER - start);
-    const prefix = event.request.method === "GET" && (!range || match?.[1]) && Number.isSafeInteger(start) && length > 0;
-    const first = await rpc(prefix ? { type: "read", offset: start, length } : { type: "stat" });
-    const { size, mimeType, window } = first;
-    if (!Number.isSafeInteger(size) || size < 0 || typeof mimeType !== "string") throw new Error("watch_media_failed");
+    const maxLength = Math.min(requestedEnd - start + 1, Number.MAX_SAFE_INTEGER - start);
+    const prefix = event.request.method === "GET" && (!range || match?.[1]) && Number.isSafeInteger(start) && maxLength > 0;
+    const requestedLength = Number.isSafeInteger(maxLength) ? maxLength : undefined;
+    const first = await rpc(prefix
+      ? (requestedLength !== undefined ? { type: "read", offset: start, length: requestedLength } : { type: "read", offset: start })
+      : { type: "stat" });
+    const { size, mimeType, window, chunkSize } = first;
+    if (!Number.isSafeInteger(size) || size < 0 || typeof mimeType !== "string"
+      || !Number.isSafeInteger(chunkSize) || chunkSize < 1) throw new Error("watch_media_failed");
     let end = size - 1;
     const headers = { "Content-Type": mimeType, "Accept-Ranges": "bytes", "Cache-Control": "no-store" };
     if (range) {
@@ -66,7 +69,7 @@ async function serve(event, url) {
     let position = start;
     const windows = [];
     if (prefix) {
-      if (!(first.bytes instanceof ArrayBuffer) || first.bytes.byteLength !== Math.min(length, end - start + 1)) throw new Error("watch_media_failed");
+      if (!(first.bytes instanceof ArrayBuffer) || first.bytes.byteLength !== Math.min(chunkSize, maxLength, end - start + 1)) throw new Error("watch_media_failed");
       windows.push(Promise.resolve(new Uint8Array(first.bytes)));
       position += first.bytes.byteLength;
     }

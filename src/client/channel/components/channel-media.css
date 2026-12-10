@@ -49,14 +49,14 @@
   &:not(:has(> .c3-watch-page-thumbnail)) { min-height: min-content; }
 }
 .c3-video.c3-watch-player[data-diagnosis]:not(:fullscreen) {
+  display: grid;
   aspect-ratio: auto;
   grid-template-rows: minmax(160px, auto) auto;
-  > .c3-mini-message { position: relative; inset: auto; grid-area: 1 / 1; padding: 16px 8px; }
-  > .c3-mini-controls { grid-area: 2 / 1; }
-}
-.c3-video.c3-watch-player[data-diagnosis]:not(:fullscreen) {
-  display: grid;
   > .c3-mini-message {
+    position: relative;
+    inset: auto;
+    grid-area: 1 / 1;
+    padding: 16px 8px;
     place-items: safe center;
     overflow-y: auto;
     pointer-events: auto;
@@ -64,6 +64,7 @@
   > .c3-mini-controls {
     position: relative;
     inset: auto;
+    grid-area: 2 / 1;
     justify-self: center;
     margin-block-end: 10px;
   }
@@ -161,7 +162,7 @@
 }
 .c3-watch-receiving .lr-btn:has(> .lr-cap) { width: fit-content; min-height: var(--control-compact-size); padding-inline: 8px; }
 @media (any-pointer: coarse) {
-  .c3-watch-controls .lr-btn:not(:where(.c3-watch-controls [popover] *)) { --button-size: clamp(28px, 11.5cqi, var(--control-compact-size)); }
+  .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: clamp(28px, 11.5cqi, var(--control-compact-size)); }
   .c3-watch-timeline input, .c3-watch-inline-volume input { height: 36px; }
 }
 .c3-mini-space { flex: 1 1 0; min-width: 4px; }
@@ -181,7 +182,7 @@
 }
 .c3-mini-player[data-controls-hidden="true"]:not([data-thumbnail]):has(> .lr-remote-input-surface:not(.is-suspended)) > .lr-playback-reveal {
   display: grid;
-  place-items: center;
+  place-items: end center;
 }
 /* Shared remote panels occupy the drawer row, below the picture and its tools. */
 .c3-video.c3-mini-player:has(.lr-remote-keyboard, .lr-remote-password) { display: grid; grid-template: minmax(120px, 1fr) auto auto / minmax(0, 1fr); flex: 1 0 auto; }

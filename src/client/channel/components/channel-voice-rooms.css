@@ -134,7 +134,7 @@
 }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-row[data-direct] .c3-voice-room-name > button { text-align: center; }
 .c3-voice-room-row[data-direct] .c3-voice-room-status { padding-inline: 4px; }
-.c3-voice-room-layout[data-density="rail"] .c3-voice-room-status { inline-size: var(--room-rail, 100%); justify-self: center; padding-inline: 0; text-align: center; }
+.c3-voice-room-layout[data-density="rail"] .c3-voice-room-status { inline-size: 100%; justify-self: center; padding-inline: 0; text-align: center; }
 /* In the rail the lit controls already show a joined voice; the words stay for a screen reader. */
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-status > small[data-status="joined"] { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-row[data-direct] {

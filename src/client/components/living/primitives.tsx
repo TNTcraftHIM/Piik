@@ -321,6 +321,7 @@ export function SwitchItem({
   label,
   note,
   hint,
+  hintPlace,
 }: {
   checked: boolean;
   disabled?: boolean;
@@ -331,7 +332,8 @@ export function SwitchItem({
   /** Extra sentence in the tooltip. */
   note?: string;
   /** Shared hint comic; native title stays off. */
-  hint?: HintKind;
+  hint?: ComicKind | HintKind;
+  hintPlace?: ComponentProps<typeof Tooltip>["place"];
 }) {
   const { t } = useCopy();
   const id = useId();
@@ -361,7 +363,7 @@ export function SwitchItem({
       />
   );
   return <span className="lr-switch-item">
-    {hint ? <Tooltip kind={hint} text={tooltipText}>{control}</Tooltip> : control}
+    {hint ? <Tooltip kind={hint} place={hintPlace} text={tooltipText}>{control}</Tooltip> : control}
     {locked ? <Glyph name="lock" size={12} /> : null}
     <label className="lr-cap" htmlFor={id}>{label}</label>
   </span>;

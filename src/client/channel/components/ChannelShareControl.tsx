@@ -14,6 +14,7 @@ import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { LiveAudioExclusion } from "../../components/living/AudioExclusionSelect";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { joinCompleteSentences, useCopy } from "../../ui/copy";
+import { protectFormComposition } from "../../ui/shortcut-key";
 import { SharingSettings } from "../../components/living/SharingSettings";
 import { AudioBitrateControl, QualityPresets, PicturePreferenceControl, PictureSettingsSummary, ResolutionControl, VideoRateControls, VideoCodecControl, EncodingExecutionControl } from "../../components/living/QualityPresets";
 import { ShareMicrophoneSettings } from "../../components/living/ShareMicrophoneSettings";
@@ -67,7 +68,6 @@ function ShareTitleEditor({ sharing, channel, disabled }: {
   const { error, run } = useSettingsAction(open);
   const pending = channel.pending.has(`title:${sharing.id}`);
   const automatic = screenTitle({ ...sharing, title: null }, t);
-  const { message } = channelErrorPresentation(error, t);
   const close = () => {
     const disclosure = details.current;
     if (!disclosure) return;
@@ -83,7 +83,7 @@ function ShareTitleEditor({ sharing, channel, disabled }: {
     {open && <form onSubmit={event => {
       event.preventDefault();
       void run(() => channel.setScreenTitle(sharing.id, draft.trim() || null), close);
-    }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
+    }} onKeyDownCapture={protectFormComposition}>
       <label htmlFor={id}>{t("screen.shareTitle")}</label>
       <span className="lr-input"><input id={id} value={draft} maxLength={MAX_NAME_UNITS} placeholder={automatic}
         autoComplete="off" disabled={disabled || pending} onChange={event => setDraft(event.target.value)} aria-describedby={`${id}-help`} /></span>
@@ -93,7 +93,7 @@ function ShareTitleEditor({ sharing, channel, disabled }: {
         <Btn icon="check" type="submit" cap={{ text: t("screen.save") }} title={{ text: t("screen.saveTitle") }}
           tone="primary" size="compact" busy={pending} disabled={disabled || pending} />
       </div>
-      {message && <p className="c3-settings-error" role="alert">{message}</p>}
+      <ChannelSettingsError error={error} />
     </form>}
   </details>;
 }
@@ -684,18 +684,16 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
           cancel={lone ? cancelAction : undefined}
           onInspect={(choiceId, signal) => run(async () => {
             const catalog = await channel.inspectWatchMpdSource(activity!.roomId, activityId, choiceId, signal);
-            if (!signal.aborted) setSources(previous => {
-              if (!previous) return previous;
-              for (const value of previous.mpd) { delete value.catalog; delete value.error; }
-              const choice = previous.mpd.find(value => value.candidate.id === choiceId);
-              if (choice) choice.catalog = catalog;
-              return { ...previous };
+            if (!signal.aborted) setSources(previous => previous && {
+              ...previous,
+              mpd: previous.mpd.map(({ catalog: _catalog, error: _error, ...rest }) =>
+                rest.candidate.id === choiceId ? { ...rest, catalog } : rest),
             });
           })} />}
         {!sources.choices.length && !sources.indexed.length && !sources.mpd.length && <p role="status">{t("watch.forward.none")}</p>}
         {!lone && cancelAction}
       </>}
-    {failure && <p className="c3-settings-error" role="alert">{channelErrorPresentation(failure, t).message}</p>}
+    <ChannelSettingsError error={failure ?? null} />
   </div>;
 }
 
@@ -963,7 +961,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
       event.preventDefault();
       // One address and one press: which kind of address it is, and how it reaches people, is the session's to find out.
       if (sourceTarget) void run(() => channel.watchTogether(roomId, sourceTarget, url.trim()), outcome => { if (outcome === "started") onClose(); });
-    }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
+    }} onKeyDownCapture={protectFormComposition}>
       <p>{t("watch.urlHelp")}</p>
       {appPageAvailable && currentPageAvailable && <Btn icon="window" quiet size="compact" title="watch.chooseOnCurrentPage"
         cap="watch.chooseOnCurrentPage" disabled={busy} onClick={() => {

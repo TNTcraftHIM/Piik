@@ -180,8 +180,6 @@ ul { margin: 0; padding: 0; list-style: none; }
 @keyframes lr-led-beat { 50% { transform: scale(.8); } }
 @keyframes lr-led-chase { 50% { transform: translateY(-2px); } }
 
-@keyframes lr-blink { 50% { opacity: .3; } }
-
 /* Extra locales share one menu after the familiar shortcuts. */
 .lr-lang-more .lr-glyph:last-child { transition: transform var(--motion-control) var(--spring); }
 .lr-lang-more[aria-expanded="true"] .lr-glyph:last-child { transform: rotate(180deg); }
@@ -1393,7 +1391,6 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
   transform: translate(var(--tooltip-offset-x, 0px), var(--tooltip-offset, 4px));
   width: max-content;
   max-width: min(320px, var(--tooltip-max-width, calc(100vw - 16px)));
-  z-index: 30;
   border: 2.5px solid var(--comic-tone, var(--ink));
   padding: 10px;
   opacity: 0;

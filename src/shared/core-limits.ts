@@ -4,7 +4,6 @@
 export const PROFILE_PAGE_SIZE = 32;
 export const CONVERSATION_FRAME_BYTES = 1024 * 1024;
 export const CHANNEL_EVENT_BYTES = 4 * 1024 * 1024;
-export const MAX_ID_BYTES = 128;
 /** Channel, room and screen source names and publication titles, in UTF-16 units. */
 export const MAX_NAME_UNITS = 64;
 export const MAX_SHORT_KEY_BYTES = 64;

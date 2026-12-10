@@ -178,22 +178,9 @@ export function CaptureSourcePicker({
   const exclusionUnavailable = activeTab === "display" && !computerCarrier && shareAudio && !!excludeAudio && (!canExcludeAudio || missingExclusion);
   const refreshing = activeTab === "camera" ? cameraSources.busy : nativeSources.kind === "loading";
   const refreshLabel = t(refreshing ? "host.sourcePicker.loading" : "host.sourcePicker.refresh");
-  const audioAction = t(!anyNativeAudio ? "host.sourcePicker.audioUnavailable"
-    : shareAudio ? "host.sourcePicker.audioOff" : "host.sourcePicker.audioOn");
   const audioLabel = t(windowSound
     ? soundCarrier ? "host.sourcePicker.shareApplicationSound" : "host.sourcePicker.windowAudio"
     : soundCarrier ? "host.sourcePicker.shareComputerSound" : "host.sourcePicker.systemAudio");
-  const audioSwitch = (
-    <button
-      type="button"
-      className="lr-switch"
-      role="switch"
-      aria-checked={shareAudio && anyNativeAudio}
-      aria-label={audioLabel}
-      disabled={!anyNativeAudio}
-      onClick={() => { setShareAudio(!shareAudio); onOptions?.({ audio: !shareAudio }); }}
-    />
-  );
 
   return (
     <div
@@ -300,15 +287,15 @@ export function CaptureSourcePicker({
                   <span aria-hidden="true">
                     <Glyph name="speaker" size={19} />
                   </span>
-                  <span>{audioLabel}</span>
-                  <Tooltip
-                    kind={!anyNativeAudio ? "no-audio"
-                      : shareAudio ? "hint-stop-audio" : "hint-share-audio"}
-                    text={anyNativeAudio ? `${audioAction}\n${t("host.sourcePicker.audioHint")}` : audioAction}
-                    place="below"
-                  >
-                    {audioSwitch}
-                  </Tooltip>
+                  <SwitchItem
+                    checked={shareAudio && anyNativeAudio}
+                    disabled={!anyNativeAudio}
+                    onChange={value => { setShareAudio(value); onOptions?.({ audio: value }); }}
+                    label={audioLabel}
+                    note={t(anyNativeAudio ? "host.sourcePicker.audioHint" : "host.sourcePicker.audioUnavailable")}
+                    hint={!anyNativeAudio ? "no-audio" : shareAudio ? "hint-stop-audio" : "hint-share-audio"}
+                    hintPlace="below"
+                  />
                 </div>
               ) : null}
               {activeTab === "display" && !computerCarrier && shareAudio && !excludeAudio && nativeSources.kind === "ready" && nativeSources.renderEndpoints !== undefined &&
@@ -389,7 +376,7 @@ export function CaptureSourcePicker({
           {retryNativeTab && <p className="lr-source-picker-status" role="status">{t("channel.error.appDisconnected")}</p>}
           {nativeTab && nativeSources.kind === "loading" ? (
             <span className="lr-source-picker-status" role="status" aria-label={t("host.sourcePicker.loading")}>
-              <Glyph name="refresh" className="lr-spin" size={18} />{t("host.sourcePicker.loading")}
+              <Glyph name="loader" className="lr-spin" size={18} />{t("host.sourcePicker.loading")}
             </span>
           ) : issueMessage ? (
             <Pill icon="alert" label={issueMessage} comic="warning" />

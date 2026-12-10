@@ -209,9 +209,20 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
                 assert_eq!(result, json!({"role":"ignored"}));
             }
         }
-        reply[field]["event"]["target"] = json!({"type":"person"});
-        let malformed = ConversationPacket::from_message(&reply).unwrap();
-        assert!(matches!(reader_view.verify(&malformed, reader_session), Err("invalid_conversation")));
+        for (path, bad) in [
+            ("event", json!({"type":"person"})),
+            ("event", json!({"type":"source"})),
+            ("snapshot", json!({"type":"source"})),
+        ] {
+            let mut malformed = reply.clone();
+            if path == "event" {
+                malformed[field]["event"]["target"] = bad;
+            } else {
+                malformed[field]["snapshot"] = bad;
+            }
+            let malformed = ConversationPacket::from_message(&malformed).unwrap();
+            assert!(matches!(reader_view.verify(&malformed, reader_session), Err("invalid_conversation")));
+        }
     }
     for field in ["record", "notice"] {
         let mut reply = serde_json::to_value(address.reply()).unwrap();

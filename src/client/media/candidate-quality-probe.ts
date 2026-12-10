@@ -1,4 +1,4 @@
-import { PERSISTENT_NATIVE_EDGE_DEGRADED_WINDOWS } from "../../shared/protocol";
+import { CANDIDATE_APPROVED_WINDOWS } from "../../shared/protocol";
 import type { ConnectionMetrics } from "../types";
 
 interface DeliveredVideoSample {
@@ -173,7 +173,7 @@ export class P2pQualityProbe {
         return "pending";
       }
       this.consecutiveApprovedWindows += 1;
-      return this.consecutiveApprovedWindows >= PERSISTENT_NATIVE_EDGE_DEGRADED_WINDOWS
+      return this.consecutiveApprovedWindows >= CANDIDATE_APPROVED_WINDOWS
         ? "approved"
         : "pending";
     }

@@ -7,6 +7,7 @@ import { can, roomCreationPolicySchema, type DomainSettings, type RoomCreationPo
 import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsDialog, ChannelSettingsTabs } from "./ChannelSettingsDialog";
 import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
+import { protectFormComposition } from "../../ui/shortcut-key";
 import { ChannelIdentityFields, ChannelIdentityMark } from "./ChannelIdentity";
 import { BackupControls } from "./BackupControls";
 import "./channel-room-controls.css";
@@ -63,9 +64,7 @@ export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false 
       </>}>
       <div className="c3-settings-body">
         {manages && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}
-        <form id={id} className="c3-settings-panels" onKeyDown={event => {
-          if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
-        }} onSubmit={event => {
+        <form id={id} className="c3-settings-panels" onKeyDownCapture={protectFormComposition} onSubmit={event => {
           event.preventDefault();
           if (!canSave) return;
           void run(() => formResult.submit(current.name, async () => {
