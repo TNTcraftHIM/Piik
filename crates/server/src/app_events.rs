@@ -14,6 +14,9 @@ use uuid::Uuid;
     rename_all_fields = "camelCase"
 )]
 pub enum ControlEvent {
+    TemporaryAddress {
+        address: Option<Value>,
+    },
     NativeEndpoint {
         session_id: Option<Uuid>,
     },

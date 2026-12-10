@@ -27,26 +27,11 @@ import { launcherPost } from "../lib/launcher-request";
 import { debugSample, registerDebugCollector } from "../lib/debug";
 import { appDefaultProfileSchema } from "../channel/app-link";
 import type { ProfileUpdate } from "../channel/protocol";
+import { temporaryAddressSchema, type TemporaryAddressAction } from "../native/temporary-address";
 
 const localCertificateSchema = z.object({ origin: z.string().url(), sha256Fingerprint: z.string().regex(/^[A-Fa-f0-9]{64}$/) });
-const addressFailureSchema = z.object({
-  reason: z.string(), status: z.number().int().nullish(),
-  provider: z.object({ stage: z.string(), httpStatus: z.number().int().min(100).max(599).optional() }).optional(),
-});
 const knownStartupModeSchema = z.enum(["local", "link", "external", ""]);
 const knownPublicationModeSchema = z.enum(["local", "link", "external"]);
-const knownInvitationSchema = z.discriminatedUnion("state", [
-  z.object({
-    state: z.literal("acquiring"), attempt: z.number().int().positive(), lastFailure: addressFailureSchema.optional(),
-    retryAfterMs: z.number().int().nonnegative().optional(),
-  }),
-  z.object({ state: z.literal("published"), origin: z.string().url(), reachable: z.boolean().nullable() }),
-  addressFailureSchema.extend({ state: z.literal("unavailable") }),
-]);
-const knownInvitationStates = new Set<string>(knownInvitationSchema.options.map(option => option.shape.state.value));
-const invitationSchema = knownInvitationSchema.or(
-  z.object({ state: z.string().min(1).refine(state => !knownInvitationStates.has(state)) }).transform(() => undefined),
-);
 const launcherStateSchema = z.object({
   sites: z.array(z.string()),
   startupSite: z.string(),
@@ -60,11 +45,7 @@ const launcherStateSchema = z.object({
   target: z.string().optional(),
   localCertificate: localCertificateSchema.optional(),
   // The temporary public address of a running site: on its way, there, or gone, said by the App.
-  invitation: invitationSchema.optional().transform(address => {
-    if (!address || address.state !== "acquiring") return address;
-    const { retryAfterMs, ...snapshot } = address;
-    return { ...snapshot, retryAt: retryAfterMs === undefined ? undefined : performance.now() + retryAfterMs };
-  }),
+  invitation: temporaryAddressSchema,
   starting: z.boolean().optional(),
   reason: z.string().optional(),
   detail: z.string().optional(),
@@ -333,7 +314,7 @@ export function AppLauncherPage() {
   }
 
   // Reload authoritative address status even when the command reply is lost.
-  async function askAddress(action: "check" | "replace" | "cancel"): Promise<void> {
+  async function askAddress(action: TemporaryAddressAction): Promise<void> {
     const finish = beginStateChange();
     try {
       const response = await launcherPost(`address/${action}`, {}, AbortSignal.timeout(20_000));

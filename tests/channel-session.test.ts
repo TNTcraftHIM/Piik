@@ -2390,6 +2390,51 @@ test("unfamiliar screen audience readiness preserves the Domain connection and t
   } finally { session.close(); }
 });
 
+test.each([true, false])("temporary address controls follow the local App's address capability (%s)", async canManageSiteAddress => {
+  const { session, socket } = await setup();
+  try {
+    const connecting = session.activateApp({
+      service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved", canManageSiteAddress,
+    });
+    await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
+    const app = ChannelSocket.current;
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: crypto.randomUUID() } });
+    await connecting;
+    const notify = (address: unknown) => app.receive({ type: "temporary_address", address });
+    notify({ state: "acquiring", attempt: 1 });
+    if (!canManageSiteAddress) {
+      expect(session.getSnapshot().temporaryAddress).toBeUndefined();
+      await expect(session.temporaryAddressAction("cancel")).rejects.toThrow("temporary_address_unavailable");
+      expect(app.sent.some(command => command.type === "temporary_address")).toBe(false);
+      return;
+    }
+
+    expect(session.getSnapshot().temporaryAddress).toEqual({ state: "acquiring", attempt: 1 });
+    const replace = session.temporaryAddressAction("replace");
+    expect(app.sent.at(-1)).toMatchObject({ type: "temporary_address", action: "replace" });
+    notify({
+      state: "acquiring", attempt: 2, lastFailure: { reason: "address-rejected" }, retryAfterMs: 1000,
+    });
+    app.receive({ id: app.sent.at(-1)!.id, result: { asked: true } });
+    await replace;
+    expect(session.getSnapshot().temporaryAddress).toMatchObject({
+      state: "acquiring", attempt: 2, retryAt: expect.any(Number),
+    });
+
+    const cancel = session.temporaryAddressAction("cancel");
+    expect(app.sent.at(-1)).toMatchObject({ type: "temporary_address", action: "cancel" });
+    notify({ state: "unavailable", reason: "tunnel-stopped", status: null });
+    app.receive({ id: app.sent.at(-1)!.id, result: { asked: true } });
+    await cancel;
+    expect(session.getSnapshot().temporaryAddress).toEqual({
+      state: "unavailable", reason: "tunnel-stopped", status: null,
+    });
+    app.close();
+    expect(session.getSnapshot().temporaryAddress).toBeUndefined();
+  } finally { session.close(); }
+});
+
 test("an authorized App can assist a background file receiver without a picture subscription", async () => {
   const helperSessionId = crypto.randomUUID(), unrelated = crypto.randomUUID();
   const fetcher = vi.fn(() => Promise.reject(new Error("HTTP unavailable")));

@@ -15,6 +15,7 @@ import { WatchPlayer, watchPosition } from "../channel/watch-playback";
 import { HTMLVideoMedia, AppPageMedia, type WatchMedia, type WatchMediaState, type WatchMediaEvent } from "../channel/watch-media";
 import { useAnchoredPopover } from "../components/living/use-anchored-popover";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
+import type { TemporaryAddress } from "../native/temporary-address";
 import type { AppDiscovery } from "../native/discovery";
 import "./channel-room-preview.css";
 
@@ -358,10 +359,28 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       : watchMode !== "available" && user.id === (watchActivity.userId === "sample-ada" ? "sample-bo" : "sample-ada"))).slice(0, 5)
     .map(user => `${user.id}-session`) : [];
   const watchSessions = watchActivity ? [watchActivity.sessionId, ...watchViewerSessionIds] : [];
-  // The invitation of a site whose App can manage its address (`?invitation-address=published`), and of a site
-  // with no public address in each state it shows: `preparing`, `retrying`, `unavailable` (the App can manage
-  // the address) or `none` (it cannot).
+  // The invitation of a site whose App can manage its address (`?invitation-address=published|silent`),
+  // and of a site with no public address in each state it shows: `preparing` (fallback), `acquiring`,
+  // `retrying`, `registration`, `stopped`, `unavailable` (the App can manage the address) or `none` (it cannot).
   const addressSample = query.get("invitation-address");
+  const [previewAddress, setPreviewAddress] = useState<TemporaryAddress | undefined>(() => {
+    const retryAt = performance.now() + 32_000;
+    switch (addressSample) {
+      case "acquiring": return { state: "acquiring", attempt: 1 };
+      case "retrying": return { state: "acquiring", attempt: 4, retryAt,
+        lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "allocation-http-status", httpStatus: 429 } } };
+      case "registration": return { state: "acquiring", attempt: 2, retryAt,
+        lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } } };
+      case "published": return { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: true };
+      case "silent": return { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: false };
+      case "stopped": return { state: "unavailable", reason: "tunnel-stopped" };
+      case "unavailable": return { state: "unavailable", reason: "tunnel-exited", status: 3, provider: { stage: "edge-registered" } };
+      default: return undefined;
+    }
+  });
+  const effectiveSiteURL = previewAddress
+    ? (previewAddress.state === "published" ? `${previewAddress.origin}/` : null)
+    : addressSample && addressSample !== "published" ? null : "https://friends.example/";
   const state = { ...sample.channel.state!,
     ...(addressSample === "preparing" || addressSample === "retrying" ? { invitationStatus: addressSample } : {}),
     channel: { ...sample.channel.state!.channel,
@@ -465,14 +484,25 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     if (stream && !previewStreams.has(id)) previewStreams.set(id, stream);
   });
   const channel = { ...sample.channel, state, self: profiles.get(users[0].id)!, profiles, streams: omitSamplePicture ? new Map([...[...streams].filter(([id]) => id !== samplePictureId),
-      ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : previewStreams, siteURL: addressSample && addressSample !== "published" ? null : "https://friends.example/",
+      ...selectedSample ? [[samplePictureId, selectedSample.stream] as const] : []]) : previewStreams, siteURL: effectiveSiteURL,
     appConnected: !browserOnly && sample.channel.appConnected,
     nativeSources: nativeEncodingSample ? async signal => {
       const sources = await sample.channel.nativeSources(signal);
       return { ...sources, codecs: [...nativeEncodingFormats], softwareEncodingCodecs: nativeEncodingLimited ? ["av1"] : sources.softwareEncodingCodecs };
     } : systemPickerSample || sourceDelayMs ? lateSources : sampleSources,
     captureSystemPicker: systemPickerSample,
-    ...(addressSample && addressSample !== "none" ? { canManageSiteAddress: true, appPort: 8787 } : {}),
+    ...(addressSample && addressSample !== "none" ? {
+      canManageSiteAddress: true, appPort: 8787,
+      ...(previewAddress ? {
+        temporaryAddress: previewAddress,
+        ...(previewAddress.state === "published" ? {
+          getRoomInvite: async (roomId: string) => ({ state: "available" as const, url: `${previewAddress.origin}/#room=${encodeURIComponent(roomId)}&invite=sample` }),
+        } : {}),
+        cancelTemporaryAddress: async () => setPreviewAddress({ state: "unavailable", reason: "tunnel-stopped" }),
+        replaceTemporaryAddress: async () => setPreviewAddress({ state: "acquiring", attempt: 1 }),
+        checkTemporaryAddress: async () => setPreviewAddress(current => current?.state === "published" ? { ...current, reachable: true } : current),
+      } : {}),
+    } : {}),
     pending,
     externalInput: (roomId, target) => obsState && roomId === "friday" && target.id === obsId && !stopped.has(obsId)
       ? { publicationId: obsId, state: obsState, endpoint: "https://inert.example/whip/owned-input", token: "EXAMPLE_ONLY.whip.input_permit" }

@@ -8,6 +8,7 @@ import type { HintKind } from "./hints";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { AppMode } from "../../lib/app-launch";
+import type { TemporaryAddress } from "../../native/temporary-address";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
 import "./launcher-form.css";
@@ -31,15 +32,20 @@ export function LocalConnectionDetails({ certificate }: { certificate: LocalCert
   </details>;
 }
 
-/** The temporary public address of this device's site, as the App states it. */
-type AddressFailure = { reason: string; status?: number | null; provider?: { stage: string; httpStatus?: number } };
-export type TemporaryAddress = { state: "acquiring"; attempt: number; lastFailure?: AddressFailure; retryAt?: number }
-  | { state: "published"; origin: string; reachable: boolean | null }
-  | ({ state: "unavailable" } & AddressFailure);
+type AddressFailure = Omit<Extract<TemporaryAddress, { state: "unavailable" }>, "state">;
 
 const ADDRESS_REASONS: Record<string, CopyKey> = {
   "tunnel-exited": "client.launch.address.reason.exited",
   "tunnel-unavailable": "client.launch.address.reason.unavailable",
+};
+
+const PROVIDER_STAGES: Record<string, CopyKey> = {
+  "requesting-address": "client.launch.address.stage.allocation",
+  "address-request-failed": "client.launch.address.stage.allocation",
+  "address-response-invalid": "client.launch.address.stage.allocation",
+  "address-rejected": "client.launch.address.stage.allocation",
+  "awaiting-edge-registration": "client.launch.address.stage.registration",
+  "edge-registered": "client.launch.address.stage.disconnected",
 };
 
 function RetryCountdown({ retryAt }: { retryAt: number }) {
@@ -57,11 +63,13 @@ function RetryCountdown({ retryAt }: { retryAt: number }) {
 }
 
 /** Replacing a working address requires confirmation because its current links will stop working. */
-export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel }: {
+export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel, embedded = false }: {
   address: TemporaryAddress;
-  onCheck(): Promise<void>;
-  onReplace(): Promise<void>;
-  onCancel(): Promise<void>;
+  onCheck?(): Promise<void>;
+  onReplace?(): Promise<void>;
+  onCancel?(): Promise<void>;
+  /** Embedded inside a room invitation popover: omit duplicate origin copy and site-wide replace. */
+  embedded?: boolean;
 }) {
   const { t } = useCopy();
   const [busy, setBusy] = useState<"check" | "replace" | "cancel">();
@@ -74,19 +82,24 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
     void task().catch(() => setUnconfirmed(true)).finally(() => setBusy(undefined));
   };
   const requestNotice = unconfirmed && <p role="alert"><Glyph name="alert" size={16} /><span>{t("client.launch.address.unconfirmed")}</span></p>;
-  const explain = (failure: AddressFailure) => failure.provider?.stage === "allocation-http-status" && failure.provider.httpStatus
-    ? t(failure.provider.httpStatus === 429 ? "client.launch.address.rateLimited" : "client.launch.address.httpStatus", { status: String(failure.provider.httpStatus) })
-    : t(ADDRESS_REASONS[failure.reason] ?? "client.launch.address.reason.other", { status: String(failure.status ?? "") });
+  const explain = (failure: AddressFailure) => {
+    if (failure.provider?.stage === "allocation-http-status" && failure.provider.httpStatus) {
+      return t(failure.provider.httpStatus === 429 ? "client.launch.address.rateLimited" : "client.launch.address.httpStatus", { status: String(failure.provider.httpStatus) });
+    }
+    const stageKey = failure.provider?.stage ? PROVIDER_STAGES[failure.provider.stage] : undefined;
+    if (stageKey) return t(stageKey);
+    return t(ADDRESS_REASONS[failure.reason] ?? "client.launch.address.reason.other", { status: String(failure.status ?? "") });
+  };
   if (address.state === "acquiring") {
-    return <div className="lr-launcher-address">
+    return <div className="lr-launcher-address" data-state="acquiring">
       <div className="lr-launcher-address-actions">
         <LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
           vars={{ attempt: String(address.attempt) }} still={!!address.lastFailure} compact />
         {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
           {address.retryAt !== undefined && <RetryCountdown key={address.retryAt} retryAt={address.retryAt} />}
         </p>}
-        <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
-          busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />
+        {onCancel && <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
+          busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />}
       </div>
       {requestNotice}
     </div>;
@@ -96,28 +109,33 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
     return <div className="lr-launcher-address" data-state={stopped ? "stopped" : "unavailable"}>
       <p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>
       {!stopped && <p>{explain(address)}</p>}
-      <div className="lr-launcher-address-actions">
+      {onReplace && <div className="lr-launcher-address-actions">
         <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
-      </div>
+      </div>}
       {requestNotice}
     </div>;
   }
   const copyLabel = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";
+  const showActions = !embedded || Boolean(onCheck);
+  if (embedded && address.reachable === null && !showActions && !unconfirmed) return null;
   return <div className="lr-launcher-address" data-state="published">
-    <p className="lr-launcher-public-address"><span>{t("client.launch.temporaryAddress")}</span>{" "}
-      <a href={address.origin} target="_blank" rel="noopener noreferrer">{address.origin}</a></p>
+    {!embedded && <p className="lr-launcher-public-address"><span>{t("client.launch.temporaryAddress")}</span>{" "}
+      <a href={address.origin} target="_blank" rel="noopener noreferrer">{address.origin}</a></p>}
     {address.reachable !== null && <p role="status" data-reachable={address.reachable}>
-      <Glyph name={address.reachable ? "check" : "alert"} size={16} />
-      <span>{t(address.reachable ? "client.launch.address.reachable" : "client.launch.address.unreachable")}</span></p>}
-    <div className="lr-launcher-address-actions">
-      <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} />
-      <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copyLabel)}</span>
-      <Btn icon="refresh" size="dense" quiet title="client.launch.address.check" cap="client.launch.address.check"
-        busy={busy === "check"} disabled={!!busy} onClick={() => run("check", onCheck)} />
-      <ChannelInlineConfirm key={origin} icon="link" size="dense" label={t("client.launch.address.replace")}
-        question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />
-    </div>
+      <Glyph name={address.reachable ? "check" : "clock"} size={16} />
+      <span>{t(address.reachable ? "client.launch.address.reachable" : "client.launch.address.unreachable")}</span>
+    </p>}
+    {showActions && <div className="lr-launcher-address-actions">
+      {!embedded && <>
+        <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} />
+        <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copyLabel)}</span>
+      </>}
+      {onCheck && <Btn icon="refresh" size="dense" quiet={address.reachable !== false} title="client.launch.address.check" cap="client.launch.address.check"
+        busy={busy === "check"} disabled={!!busy} onClick={() => run("check", onCheck)} />}
+      {!embedded && onReplace && <ChannelInlineConfirm key={origin} icon="link" size="dense" quiet label={t("client.launch.address.replace")}
+        question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />}
+    </div>}
     {requestNotice}
   </div>;
 }
