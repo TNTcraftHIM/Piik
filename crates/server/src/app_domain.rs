@@ -9,6 +9,7 @@ use piik_core::wire::HostingMode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{future::pending, net::Ipv4Addr, num::NonZeroU16, sync::Arc};
+use uuid::Uuid;
 use tokio::{
     net::{TcpListener, UdpSocket},
     sync::{mpsc, oneshot, watch, Mutex},
@@ -106,6 +107,52 @@ enum AddressRequest {
 /// A request, and where the site says that it has taken it.
 type Asked = (AddressRequest, oneshot::Sender<()>);
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AddressAction {
+    Check,
+    Replace,
+    Cancel,
+}
+
+#[derive(Clone)]
+pub(super) struct AddressControl {
+    address: watch::Receiver<Option<tunnel::Address>>,
+    requests: mpsc::Sender<Asked>,
+    probe: Probe,
+}
+
+impl AddressControl {
+    pub(super) fn snapshot(&mut self) -> Option<Value> {
+        self.address.borrow_and_update().as_ref().map(address_value)
+    }
+
+    pub(super) async fn changed(&mut self) -> Result<(), watch::error::RecvError> {
+        self.address.changed().await
+    }
+
+    pub(super) async fn request(self, action: AddressAction) -> ApiResult {
+        let request = match action {
+            AddressAction::Check => {
+                let origin = self.address.borrow().as_ref().and_then(tunnel::Address::origin).map(str::to_owned);
+                let Some(origin) = origin else {
+                    return Err(no_public_address());
+                };
+                let reachable = (self.probe)(origin.clone()).await;
+                ask(self.requests, AddressRequest::Checked { origin: origin.clone(), reachable }).await?;
+                return Ok(Json(json!({"origin":origin, "reachable":reachable})));
+            }
+            AddressAction::Replace => AddressRequest::Replace,
+            AddressAction::Cancel => AddressRequest::Cancel,
+        };
+        if self.address.borrow().is_none() {
+            return Err(no_temporary_address());
+        }
+        ask(self.requests, request).await?;
+        Ok(Json(json!({"asked":true})))
+    }
+}
+
 pub(super) struct Launch {
     progress: watch::Receiver<Progress>,
     stop: watch::Sender<bool>,
@@ -117,6 +164,14 @@ pub(super) struct Launch {
     task: JoinHandle<()>,
 }
 impl Launch {
+    fn address_control(&self) -> AddressControl {
+        AddressControl {
+            address: self.address.clone(),
+            requests: self.address_requests.clone(),
+            probe: self.probe.clone(),
+        }
+    }
+
     pub async fn close(self) {
         self.stop.send_replace(true);
         if let Err(error) = self.task.await {
@@ -287,6 +342,10 @@ fn no_temporary_address() -> (StatusCode, Json<Value>) {
     (StatusCode::CONFLICT, Json(json!({"detail":"No channel with a temporary public address is running"})))
 }
 
+fn no_public_address() -> (StatusCode, Json<Value>) {
+    (StatusCode::CONFLICT, Json(json!({"detail":"No public address to check"})))
+}
+
 /// Hands the running site a request and answers when the site has taken it, so the state read
 /// next is the state after it. A site that ended meanwhile has taken nothing.
 async fn ask(
@@ -301,34 +360,39 @@ async fn ask(
 /// The person asks the running site for another public address. Its present one, if any, ends,
 /// and with it the links and the visits that used it.
 async fn replace_address(State(app): State<Arc<App>>) -> ApiResult {
-    change_address(&app, AddressRequest::Replace).await
+    launcher_address(&app, AddressAction::Replace).await
 }
 
 async fn cancel_address(State(app): State<Arc<App>>) -> ApiResult {
-    change_address(&app, AddressRequest::Cancel).await
+    launcher_address(&app, AddressAction::Cancel).await
 }
 
-async fn change_address(app: &App, request: AddressRequest) -> ApiResult {
-    let requests = app.launch.lock().await.as_ref()
-        .filter(|launch| launch.address.borrow().is_some())
-        .map(|launch| launch.address_requests.clone());
-    ask(requests.ok_or_else(no_temporary_address)?, request).await?;
-    Ok(Json(json!({"asked":true})))
+async fn launcher_address(app: &App, action: AddressAction) -> ApiResult {
+    let control = app.launch.lock().await.as_ref()
+        .map(Launch::address_control)
+        .ok_or_else(|| match action {
+            AddressAction::Check => no_public_address(),
+            _ => no_temporary_address(),
+        })?;
+    control.request(action).await
 }
 
 /// Whether the public address answers from this computer. It is a report: a failure here can be
 /// this computer's own name service or proxy, so nothing is closed or replaced because of it.
 async fn check_address(State(app): State<Arc<App>>) -> ApiResult {
-    let asked = app.launch.lock().await.as_ref().and_then(|launch| {
-        let origin = launch.address.borrow().as_ref()?.origin()?.to_owned();
-        Some((origin, launch.probe.clone(), launch.address_requests.clone()))
-    });
-    let Some((origin, probe, requests)) = asked else {
-        return Err((StatusCode::CONFLICT, Json(json!({"detail":"No public address to check"}))));
-    };
-    let reachable = probe(origin.clone()).await;
-    ask(requests, AddressRequest::Checked { origin: origin.clone(), reachable }).await?;
-    Ok(Json(json!({"origin":origin, "reachable":reachable})))
+    launcher_address(&app, AddressAction::Check).await
+}
+
+pub(super) async fn channel_address(app: &App, site: &str, channel: Uuid) -> Option<AddressControl> {
+    if !app.registry.lock().await.can_manage_site_address(site) {
+        return None;
+    }
+    let guard = app.launch.lock().await;
+    let launch = guard.as_ref()?;
+    let progress = launch.progress.borrow();
+    let Progress::Ready(ready) = &*progress else { return None };
+    (ready.domain.origin() == site && ready.domain.identity().0 == channel)
+        .then(|| launch.address_control())
 }
 
 /// The production probe: this site's health marker, asked for at its public address.
@@ -1013,6 +1077,12 @@ mod tests {
         assert!(domain.allows_origin(domain.origin()));
         assert_eq!(app.registry.lock().await.local.as_ref().unwrap().invitation(), None);
         assert_eq!(ask("check").await.0, StatusCode::CONFLICT, "nothing to check without an address");
+        let channel = domain.identity().0;
+        let remote = "https://approved.example";
+        app.registry.lock().await.grant(remote).unwrap();
+        assert!(channel_address(&app, remote, channel).await.is_none());
+        assert!(channel_address(&app, domain.origin(), Uuid::new_v4()).await.is_none());
+        let mut control = channel_address(&app, domain.origin(), channel).await.unwrap();
 
         if missing["state"] == "acquiring" { assert_eq!(ask("cancel").await.0, StatusCode::OK); }
 
@@ -1022,10 +1092,15 @@ mod tests {
         stand_in::create(programs.path(), "first-address");
         assert_eq!(ask("replace").await.0, StatusCode::OK);
         stand_in::wait_for_start(programs.path()).await;
-        assert_eq!(ask("replace").await.0, StatusCode::OK);
+        control.changed().await.unwrap();
+        assert_eq!(control.snapshot().unwrap()["state"], "acquiring");
+        assert_eq!(control.clone().request(AddressAction::Replace).await.unwrap().0, json!({"asked":true}));
         assert_eq!(send("cancel", false).await.0, StatusCode::FORBIDDEN);
-        assert_eq!(ask("cancel").await.0, StatusCode::OK);
-        assert_eq!(described().await, json!({"state":"unavailable", "reason":"tunnel-stopped", "status":null}));
+        assert_eq!(control.clone().request(AddressAction::Cancel).await.unwrap().0, json!({"asked":true}));
+        control.changed().await.unwrap();
+        let stopped = json!({"state":"unavailable", "reason":"tunnel-stopped", "status":null});
+        assert_eq!(control.snapshot(), Some(stopped.clone()));
+        assert_eq!(described().await, stopped);
         assert!(running().await && domain.allows_origin(domain.origin()));
         assert_eq!(domain.invitation_origin(), None);
         std::fs::remove_file(hold).unwrap();
@@ -1079,6 +1154,7 @@ mod tests {
         app.launch.lock().await.take().unwrap().close().await;
         assert!(app.registry.lock().await.local.is_none());
         assert_eq!(ask("replace").await.0, StatusCode::CONFLICT, "no site, nothing to replace");
+        assert!(control.request(AddressAction::Replace).await.is_err(), "the retired launch cannot be restarted by its old control link");
     }
 
     #[tokio::test]

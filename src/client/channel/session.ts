@@ -42,6 +42,7 @@ import type { BrowserRoomSnapshot, BrowserRoomStage } from "../../../crates/brow
 import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, readAppDefaultProfile, type AppPageMediaSelection, type ChannelStopShortcut, type NativeCaptureSources, type NativeConnectionMetrics, type NativeExternalInputState, type NativeRelayCapacity } from "./app-link";
 import { clientRuntimePort } from "../lib/app-launch";
 import { captureCodec, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
+import type { TemporaryAddressAction } from "../native/temporary-address";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
 import { CHANNEL_EVENT_BYTES, U32_MAX, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
@@ -502,6 +503,7 @@ export class ChannelSession {
       appPort: this.app?.connected ? this.app.port : undefined,
       diagnosticAppPort: this.app?.port,
       canManageSiteAddress: this.app?.connected === true && this.app.canManageSiteAddress,
+      temporaryAddress: this.app?.temporaryAddress,
       backgroundVoiceShortcuts: this.app?.connected ? this.app.backgroundVoiceShortcuts : undefined,
       externalScreenInputAvailable: this.app?.connected === true && this.app.externalScreenInputAvailable,
       captureSystemPicker: this.app?.connected === true && this.app.captureSystemPicker, browserScreenActive, ownedScreens, localScreens, remoteControls };
@@ -1548,6 +1550,9 @@ export class ChannelSession {
             this.patch({});
             this.syncAppHelper();
           },
+          onTemporaryAddressChanged: () => {
+            if (this.app === app) this.patch({});
+          },
           onCaptureState: (id, error) => {
             if (this.app !== app) return;
             if (!app.captureId(id)) this.nativeShares.delete(id);
@@ -1607,6 +1612,12 @@ export class ChannelSession {
     if (this.app !== app || this.closed) throw new DOMException("App connection cancelled", "AbortError");
     return app;
   }
+
+  temporaryAddressAction = async (action: TemporaryAddressAction): Promise<void> => {
+    const app = this.app;
+    if (!app) throw new Error("app_disconnected");
+    await app.temporaryAddressAction(action);
+  };
 
   activateApp = async (verifiedHealth?: unknown, signal?: AbortSignal): Promise<void> => {
     const { sessionId, self, state, connection } = this.view;

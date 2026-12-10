@@ -28,6 +28,7 @@ import type { BrowserVideoCodec, BrowserVideoCodecMode, SenderVideoCodec } from 
 import type { ScreenPlaybackError } from "../media/viewer-playback";
 import type { ChannelMedia } from "./media";
 import type { ConnectionMetrics } from "../types";
+import type { TemporaryAddress } from "../native/temporary-address";
 
 export interface ChannelMediaMetric {
   pairId: string;
@@ -91,6 +92,8 @@ export interface ChannelView {
   pendingOwnedWatches?: readonly Pick<import("./protocol").WatchActivity, "id" | "roomId" | "userId" | "sessionId" | "source" | "playback">[];
   pagePlayer: boolean;
   canManageSiteAddress?: boolean;
+  /** Temporary public address state owned by the hosting App, when connected. */
+  temporaryAddress?: TemporaryAddress;
   externalScreenInputAvailable: boolean;
   /** The connected App offers the system's picker in place of windows and screens. */
   captureSystemPicker?: boolean;
@@ -333,6 +336,9 @@ export interface ChannelActions {
   setVoiceMuted(userId: string, muted: boolean): void;
   clearError(): void;
   reconnect(): void;
+  checkTemporaryAddress?(): Promise<void>;
+  replaceTemporaryAddress?(): Promise<void>;
+  cancelTemporaryAddress?(): Promise<void>;
 }
 
 export type ChannelController = ChannelView & ChannelActions;

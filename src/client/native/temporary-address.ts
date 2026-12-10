@@ -1,0 +1,26 @@
+import { z } from "zod";
+
+const failureSchema = z.object({
+  reason: z.string(), status: z.number().int().nullish(),
+  provider: z.object({ stage: z.string(), httpStatus: z.number().int().min(100).max(599).optional() }).optional(),
+});
+const knownAddressSchema = z.discriminatedUnion("state", [
+  z.object({
+    state: z.literal("acquiring"), attempt: z.number().int().positive(), lastFailure: failureSchema.optional(),
+    retryAfterMs: z.number().int().nonnegative().optional(),
+  }),
+  z.object({ state: z.literal("published"), origin: z.string().url(), reachable: z.boolean().nullable() }),
+  failureSchema.extend({ state: z.literal("unavailable") }),
+]);
+const knownStates = new Set<string>(knownAddressSchema.options.map(option => option.shape.state.value));
+
+export const temporaryAddressSchema = knownAddressSchema.or(
+  z.object({ state: z.string().min(1).refine(state => !knownStates.has(state)) }).transform(() => undefined),
+).nullish().transform(address => {
+  if (!address || address.state !== "acquiring") return address ?? undefined;
+  const { retryAfterMs, ...snapshot } = address;
+  return { ...snapshot, ...(retryAfterMs === undefined ? {} : { retryAt: performance.now() + retryAfterMs }) };
+});
+
+export type TemporaryAddress = NonNullable<z.output<typeof temporaryAddressSchema>>;
+export type TemporaryAddressAction = "check" | "replace" | "cancel";

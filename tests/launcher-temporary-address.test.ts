@@ -1,7 +1,8 @@
 import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import { LauncherTemporaryAddress, type TemporaryAddress } from "../src/client/components/living/LauncherForm";
+import { LauncherTemporaryAddress } from "../src/client/components/living/LauncherForm";
+import type { TemporaryAddress } from "../src/client/native/temporary-address";
 import { setCopy, t } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
 
@@ -39,6 +40,16 @@ test("a temporary address is shown as on its way, there with what asking it foun
   const silent = show({ state: "published", origin, reachable: false });
   expect(silent).toContain(`href="${origin}"`);
   expect(silent).toContain(t("en", "client.launch.address.unreachable"));
+
+  // Allocation, registration, and post-registration disconnects stay distinct in plain language.
+  const allocFailed = show({ state: "acquiring", attempt: 2, retryAt: performance.now() + 1900,
+    lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "address-request-failed" } } });
+  expect(allocFailed).toContain(t("en", "client.launch.address.stage.allocation"));
+  const regFailed = show({ state: "acquiring", attempt: 2, retryAt: performance.now() + 1900,
+    lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } } });
+  expect(regFailed).toContain(t("en", "client.launch.address.stage.registration"));
+  const dropped = show({ state: "unavailable", reason: "tunnel-exited", status: 3, provider: { stage: "edge-registered" } });
+  expect(dropped).toContain(t("en", "client.launch.address.stage.disconnected"));
 
   const stopped = show({ state: "unavailable", reason: "tunnel-stopped" });
   expect(stopped).toContain(t("en", "client.launch.address.stopped"));
@@ -273,6 +284,83 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
   } finally {
     await act(() => dom.root.unmount());
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("ChannelRoomInvitation reuses temporary address status, direct cancel, non-fatal reachability and management route", async () => {
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const page = new URL("http://127.0.0.1:8787/channel");
+  Object.assign(window, {
+    location: page,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  });
+  vi.stubGlobal("location", page);
+  const { ChannelRoomInvitation } = await import("../src/client/channel/components/ChannelRoomInvitation");
+  const cancelTemporaryAddress = vi.fn(async () => {});
+  const checkTemporaryAddress = vi.fn(async () => {});
+  const room = {
+    id: "friday", name: "Friday", access: "public", hidden: false, hasPassword: false,
+    available: true, reading: true, can: ["manage"], participantSessionIds: [], fileActivity: [],
+  } as unknown as import("../src/client/channel/protocol").ChannelRoom;
+  const baseChannel = {
+    connection: "connected", pending: new Set<string>(), siteURL: null, appConnected: true,
+    canManageSiteAddress: true, appPort: 39731, state: { invitationStatus: "retrying" },
+    getRoomInvite: async () => ({ state: "missing" as const }), createRoomInvite: async () => {},
+    cancelTemporaryAddress, checkTemporaryAddress,
+  } as unknown as import("../src/client/channel/types").ChannelController;
+
+  const findDialog = () => Array.from(dom.container.getElementsByTagName("div"))
+    .find(node => node.getAttribute("role") === "dialog")!;
+  const openPopover = async (channel: import("../src/client/channel/types").ChannelController) => {
+    await act(async () => dom.root.render(createElement(ChannelRoomInvitation, { channel, room })));
+    const dialog = findDialog();
+    const toggle = vi.mocked(dialog.addEventListener).mock.calls.find(([name]) => name === "toggle")?.[1] as ((event: object) => void) | undefined;
+    await act(async () => { toggle?.({ type: "toggle", target: dialog, currentTarget: dialog, newState: "open" }); });
+    return dialog;
+  };
+
+  try {
+    // 1. Retrying acquisition shows attempt, stage reason, countdown, direct cancel and management route.
+    const retryingDialog = await openPopover({
+      ...baseChannel,
+      temporaryAddress: {
+        state: "acquiring", attempt: 3, retryAt: performance.now() + 12_000,
+        lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } },
+      },
+    });
+    expect(retryingDialog.textContent).toContain(t("en", "client.launch.address.attemptFailed", { attempt: "3" }));
+    expect(retryingDialog.textContent).toContain(t("en", "client.launch.address.stage.registration"));
+    expect(retryingDialog.textContent).toContain(t("en", "client.launch.address.cancel"));
+    expect(retryingDialog.textContent).toContain(t("en", "invite.room.manageSiteAddress"));
+    const cancelButton = Array.from(retryingDialog.getElementsByTagName("button"))
+      .find(button => button.textContent?.includes(t("en", "client.launch.address.cancel")));
+    await act(async () => { dom.dispatch("click", cancelButton!); });
+    expect(cancelTemporaryAddress).toHaveBeenCalledTimes(1);
+
+    // 2. Published address with failed local check shows room link, non-fatal DNS hint, Check and management route, without destructive replace.
+    await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
+      channel: {
+        ...baseChannel,
+        siteURL: `${origin}/`,
+        temporaryAddress: { state: "published", origin, reachable: false },
+      },
+      room,
+    })));
+    const publishedDialog = findDialog();
+    expect(publishedDialog.textContent).toContain(t("en", "client.launch.address.unreachable"));
+    expect(publishedDialog.textContent).toContain(t("en", "client.launch.address.check"));
+    expect(publishedDialog.textContent).toContain(t("en", "invite.room.manageSiteAddress"));
+    expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.replace"));
+    const checkButton = Array.from(publishedDialog.getElementsByTagName("button"))
+      .find(button => button.textContent?.includes(t("en", "client.launch.address.check")));
+    await act(async () => { dom.dispatch("click", checkButton!); });
+    expect(checkTemporaryAddress).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(() => dom.root.unmount());
     vi.unstubAllGlobals();
   }
 });

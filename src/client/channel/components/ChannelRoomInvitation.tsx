@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { DisclosureSummary, Btn } from "../../components/living/primitives";
+import { LauncherTemporaryAddress } from "../../components/living/LauncherForm";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -25,7 +26,7 @@ export function ChannelRoomInvitation({ channel, room, onManageAccess, openReque
   const scrollContent = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const label = t("invite.room.title", { name: room.name });
-  const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, align: "start", maxHeight: 560, scrollContent });
+  const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, align: "start", maxHeight: 680, scrollContent });
   useLayoutEffect(() => {
     if (!openRequested) return;
     const source = trigger.current?.querySelector("button");
@@ -87,13 +88,18 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   const reconnectApp = !channel.appConnected && isLoopbackPage();
   const addressPort = channel.canManageSiteAddress ? channel.appPort
     : reconnectApp ? clientRuntimePort() : null;
+  const managedAddress = channel.canManageSiteAddress ? channel.temporaryAddress : undefined;
+  const applying = managedAddress?.state === "acquiring"
+    || channel.state?.invitationStatus === "preparing"
+    || channel.state?.invitationStatus === "retrying";
   if (addressPort) {
     const url = new URL(`http://127.0.0.1:${addressPort}/app`);
     url.searchParams.set("bookmarks", "1");
     url.hash = new URLSearchParams({ address: window.location.origin }).toString();
-    const applying = channel.state?.invitationStatus === "preparing" || channel.state?.invitationStatus === "retrying";
-    const addressLabel = !channel.canManageSiteAddress ? "client.connect.open" : roomURL ? "invite.room.manageSiteAddress" : applying ? "invite.room.viewAddressRequest" : "invite.room.openAddressRecovery";
-    manageAddress = <a className={`lr-btn is-compact ${channel.canManageSiteAddress && !roomURL && applying ? "is-tonal" : "is-quiet"}`} target="_blank" rel="noopener noreferrer"
+    const addressLabel = !channel.canManageSiteAddress ? "client.connect.open"
+      : roomURL || managedAddress ? "invite.room.manageSiteAddress"
+      : applying ? "invite.room.viewAddressRequest" : "invite.room.openAddressRecovery";
+    manageAddress = <a className={`lr-btn is-compact ${channel.canManageSiteAddress && !roomURL && !managedAddress && applying ? "is-tonal" : "is-quiet"}`} target="_blank" rel="noopener noreferrer"
       href={clientLaunchURL(url.href, { lang, theme: currentThemePreference() })}>
       <Glyph name="globe" size={16} /><span className="lr-cap">{t(addressLabel)}</span>
     </a>;
@@ -104,13 +110,27 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     onClick={() => { void run(() => channel.createRoomInvite(room.id)); }} />;
   // A site whose public address is gone has nothing to hand out until it has one again.
   if (!roomURL) {
+    if (managedAddress && managedAddress.state !== "published") {
+      return <>
+        <LauncherTemporaryAddress address={managedAddress}
+          onCheck={channel.checkTemporaryAddress}
+          onReplace={channel.replaceTemporaryAddress}
+          onCancel={channel.cancelTemporaryAddress} />
+        {manageAddress}
+      </>;
+    }
     const status = channel.state?.invitationStatus;
     return <><p role="status">{t(status === "preparing" ? "invite.room.addressPreparing"
       : status === "retrying" ? "invite.room.addressRetrying"
       : manageAddress || reconnectApp ? "client.launch.address.unavailable" : "invite.room.noAddress")}</p>
+      {applying && channel.cancelTemporaryAddress && <ChannelAction icon="x" quiet
+        label={t("client.launch.address.cancel")}
+        onClick={() => { void run(() => channel.cancelTemporaryAddress!()); }} />}
       {manageAddress}
-      {!manageAddress && reconnectApp && <p>{t("invite.room.connectAppForAddress")}</p>}</>;
+      {!manageAddress && reconnectApp && <p>{t("invite.room.connectAppForAddress")}</p>}
+      <ChannelSettingsError error={error} /></>;
   }
+  const showPublishedAddress = managedAddress?.state === "published";
   return <>
     <p>{room.access === "public" ? t("invite.room.publicNote")
       : room.hasPassword ? t("invite.room.passwordNote")
@@ -134,7 +154,11 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     {invite && <InvitationLink url={invite} label={passwordLink ? t("invite.room.passwordLink")
       : room.access === "private" ? t("invite.room.invitationLink") : t("invite.room.publicLink")}
       copyLabel={passwordLink || room.access === "public" ? t("invite.room.copyLink") : t("invite.room.copyInvitation")} />}
-    {manageAddress}
+    {(showPublishedAddress || manageAddress) && <div className="c3-room-invitation-address">
+      {showPublishedAddress && <LauncherTemporaryAddress address={managedAddress} embedded
+        onCheck={channel.checkTemporaryAddress} />}
+      {manageAddress}
+    </div>}
     {room.access === "private" && !passwordLink && can(room, "manage") && available && invitation.state === "available" &&
       <details className="c3-settings-details"><DisclosureSummary>{t("invite.room.reset")}</DisclosureSummary>
         <p>{t("invite.room.resetNote")}</p>{generate(true)}
