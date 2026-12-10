@@ -11,7 +11,10 @@ use std::{
     thread,
 };
 use tokio::sync::{oneshot, Notify};
-use windows::Win32::Graphics::Direct3D11::{ID3D11Device, D3D11_TEXTURE2D_DESC};
+use windows::Win32::{
+    Graphics::Direct3D11::{ID3D11Device, D3D11_TEXTURE2D_DESC},
+    System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL},
+};
 
 #[derive(Debug)]
 pub(super) struct EncodingStopped;
@@ -244,6 +247,9 @@ impl Encoding {
         let thread = thread::Builder::new()
             .name("piik-encoder".into())
             .spawn(move || {
+                unsafe {
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+                }
                 // Wakes the IPC owner on return and unwind, even without an AU read.
                 let _lifetime = lifetime;
                 let result = run(&worker);

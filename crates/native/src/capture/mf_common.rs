@@ -55,9 +55,24 @@ pub(super) fn media_type(
         media.SetUINT64(&MF_MT_FRAME_RATE, ((settings.fps as u64) << 32) | 1)?;
         media.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1u64 << 32) | 1)?;
         media.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
-        media.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_SMPTE170M.0 as u32)?;
+        let hd = settings.width >= 1280 || settings.height >= 720;
+        media.SetUINT32(
+            &MF_MT_VIDEO_PRIMARIES,
+            if hd {
+                MFVideoPrimaries_BT709.0
+            } else {
+                MFVideoPrimaries_SMPTE170M.0
+            } as u32,
+        )?;
         media.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
-        media.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT601.0 as u32)?;
+        media.SetUINT32(
+            &MF_MT_YUV_MATRIX,
+            if hd {
+                MFVideoTransferMatrix_BT709.0
+            } else {
+                MFVideoTransferMatrix_BT601.0
+            } as u32,
+        )?;
         media.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
         Ok(media)
     }
@@ -217,6 +232,31 @@ mod tests {
             actual.DeleteItem(&MF_MT_AVG_BITRATE)?;
             assert!(validate_output(h264_output(settings)?, &actual).is_err());
         }
+        assert_eq!(
+            unsafe { actual.GetUINT32(&MF_MT_VIDEO_PRIMARIES)? },
+            MFVideoPrimaries_SMPTE170M.0 as u32
+        );
+        assert_eq!(
+            unsafe { actual.GetUINT32(&MF_MT_YUV_MATRIX)? },
+            MFVideoTransferMatrix_BT601.0 as u32
+        );
+        let hd = h264_output(Settings {
+            width: 1280,
+            height: 720,
+            ..settings
+        })?;
+        assert_eq!(
+            unsafe { hd.GetUINT32(&MF_MT_VIDEO_PRIMARIES)? },
+            MFVideoPrimaries_BT709.0 as u32
+        );
+        assert_eq!(
+            unsafe { hd.GetUINT32(&MF_MT_TRANSFER_FUNCTION)? },
+            MFVideoTransFunc_709.0 as u32
+        );
+        assert_eq!(
+            unsafe { hd.GetUINT32(&MF_MT_YUV_MATRIX)? },
+            MFVideoTransferMatrix_BT709.0 as u32
+        );
         Ok(())
     }
 

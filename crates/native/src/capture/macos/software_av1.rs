@@ -56,19 +56,28 @@ impl SoftwareAv1 {
             transfer: checked(vt::PixelTransferSession::new())?,
         };
         checked(codec.transfer.set_scaling_normal())?;
+        // Match aom_software::Encoder: limited-range BT.709 for HD, BT.601 for SD.
+        let hd = settings.width >= 1280 || settings.height >= 720;
         checked(codec.transfer.set_prop(
             keys::dst_color_primaries(),
-            Some(color_primaries::smpte_c()),
+            Some(if hd {
+                color_primaries::itu_r_709_2()
+            } else {
+                color_primaries::smpte_c()
+            }),
         ))?;
         checked(codec.transfer.set_prop(
             keys::dst_transfer_function(),
             Some(transfer_fn::itu_r_709_2()),
         ))?;
-        checked(
-            codec
-                .transfer
-                .set_prop(keys::dst_ycbcr_matrix(), Some(ycbcr_matrix::itu_r_601_4())),
-        )?;
+        checked(codec.transfer.set_prop(
+            keys::dst_ycbcr_matrix(),
+            Some(if hd {
+                ycbcr_matrix::itu_r_709_2()
+            } else {
+                ycbcr_matrix::itu_r_601_4()
+            }),
+        ))?;
         Ok(codec)
     }
     pub(super) fn set_bitrate(&mut self, bps: u32) -> Result<()> {

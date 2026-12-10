@@ -23,9 +23,10 @@ use windows::{
     Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus,
     Win32::{
         Foundation::{CloseHandle, FILETIME, HANDLE, HWND},
-        Graphics::{Direct3D11::*, Dxgi::Common::*},
+        Graphics::{Direct3D11::*, Dxgi::{Common::*, IDXGIDevice}},
         System::Threading::{
-            CreateEventW, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            CreateEventW, GetCurrentThread, GetProcessTimes, OpenProcess, SetThreadPriority,
+            PROCESS_QUERY_LIMITED_INFORMATION, THREAD_PRIORITY_ABOVE_NORMAL,
         },
         UI::WindowsAndMessaging::{GetWindowThreadProcessId, InternalGetWindowText, IsWindow},
     },
@@ -66,6 +67,9 @@ impl Capture {
         let thread = thread::Builder::new()
             .name("piik-capture".into())
             .spawn(move || {
+                unsafe {
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+                }
                 super::source_thread::run(
                     || run(target, rate, worker.clone(), show_capture_border, show_cursor, runtime),
                     |error| { worker.stop(error); Ok(()) },
@@ -426,6 +430,9 @@ impl GraphicsCaptureApiHandler for Wgc {
                 .device_context
                 .cast::<ID3D11Multithread>()?
                 .SetMultithreadProtected(true);
+            if let Ok(dxgi) = ctx.device.cast::<IDXGIDevice>() {
+                let _ = dxgi.SetGPUThreadPriority(7);
+            }
         }
         let device: ID3D11Device4 = ctx.device.cast()?;
         let removed = unsafe { CreateEventW(None, true, false, None)? };

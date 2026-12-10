@@ -113,7 +113,7 @@ impl Codec {
             Err(StartupError::Provider { name, error }) => (name, error),
             Err(StartupError::Other(error)) => return Err(error),
         };
-        if execution == EncodingExecution::Software {
+        if execution == EncodingExecution::Software || video_codec.is_picture_candidate() {
             return Err(error);
         }
         let Some(software) = select(EncodingExecution::Software)
@@ -144,14 +144,17 @@ impl Codec {
         selection: Option<SurfaceEncoder>,
     ) -> std::result::Result<Self, StartupError> {
         let mime = mime(video_codec);
-        let codec = match &selection {
-            Some(selection) => MediaCodec::from_codec_name(&selection.name),
-            None => MediaCodec::from_encoder_type(mime),
-        }
-        .ok_or_else(|| StartupError::Provider {
-            name: selection.as_ref().map(|selection| selection.name.clone()),
-            error: anyhow!("{video_codec:?} {execution:?} encoder unavailable"),
-        })?;
+        let create_codec = || {
+            match &selection {
+                Some(selection) => MediaCodec::from_codec_name(&selection.name),
+                None => MediaCodec::from_encoder_type(mime),
+            }
+            .ok_or_else(|| StartupError::Provider {
+                name: selection.as_ref().map(|selection| selection.name.clone()),
+                error: anyhow!("{video_codec:?} {execution:?} encoder unavailable"),
+            })
+        };
+        let mut codec = create_codec()?;
         let name = codec.name().context("read Android encoder name")?;
         let metadata = super::platform::encoder_metadata(&name, mime)?;
         let provider_error = |error: anyhow::Error| {
@@ -192,14 +195,26 @@ impl Codec {
         if matches!(video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {
             format.set_i32("max-bframes", 0);
         }
-        if let Some((profile, level)) = selection.and_then(|selection| selection.avc) {
+        if let Some((profile, level)) = selection.as_ref().and_then(|selection| selection.avc) {
             format.set_i32("profile", profile);
             format.set_i32("level", level);
             log::info!(target: "piik.encoder", "Android AVC encoder configuration provider={name} profile={profile} level={level}");
         }
-        codec.configure(&format, None, MediaCodecDirection::Encoder)
-            .context("configure Android MediaCodec")
+        // Best-effort API 30+ low-latency mode; drop and recreate a clean codec
+        // without the key if an API 29 runtime or vendor HAL rejects it at configure().
+        let mut low_latency = format
+            .try_clone()
+            .context("clone Android MediaFormat")
             .map_err(provider_error)?;
+        low_latency.set_i32("low-latency", 1);
+        if let Err(error) = codec.configure(&low_latency, None, MediaCodecDirection::Encoder) {
+            log::info!(target: "piik.encoder", "Android encoder {name} rejected low-latency key ({error}); retrying without it");
+            drop(codec);
+            codec = create_codec()?;
+            codec.configure(&format, None, MediaCodecDirection::Encoder)
+                .context("configure Android MediaCodec")
+                .map_err(provider_error)?;
+        }
         let window = codec
             .create_input_surface()
             .context("create Android encoder input surface")

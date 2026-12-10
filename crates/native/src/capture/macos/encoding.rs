@@ -29,20 +29,35 @@ fn vt_codec(codec: VideoCodec) -> Result<cm::VideoCodec> {
     }
 }
 
-fn specification(execution: EncodingExecution) -> Result<arc::R<cf::Dictionary>> {
+fn specification(codec: VideoCodec, execution: EncodingExecution) -> Result<arc::R<cf::Dictionary>> {
+    use vt::compression::encoder_spec_keys;
+    if matches!(codec, VideoCodec::Hevc { .. }) && execution != EncodingExecution::Software {
+        let enabled = cf::Boolean::value_true();
+        return cf::Dictionary::with_keys_values(
+            &[
+                encoder_spec_keys::enable_hw_accelerated_video_encoder(),
+                encoder_spec_keys::require_hw_accelerated_video_encoder(),
+            ],
+            &[enabled, enabled],
+        )
+        .ok_or_else(|| anyhow!("encoder specification allocation failed"));
+    }
     let hardware = match execution {
         EncodingExecution::Auto | EncodingExecution::Hardware => cf::Boolean::value_true(),
         EncodingExecution::Software => cf::Boolean::value_false(),
     };
     cf::Dictionary::with_keys_values(
-        &[vt::compression::encoder_spec_keys::enable_hw_accelerated_video_encoder()],
+        &[encoder_spec_keys::enable_hw_accelerated_video_encoder()],
         &[hardware],
-    ).ok_or_else(|| anyhow!("encoder specification allocation failed"))
+    )
+    .ok_or_else(|| anyhow!("encoder specification allocation failed"))
 }
 
 pub(super) fn available(codec: VideoCodec, execution: EncodingExecution) -> bool {
-    if codec == VideoCodec::Av1 { return true; }
-    let (Ok(kind), Ok(spec)) = (vt_codec(codec), specification(execution)) else { return false };
+    if codec == VideoCodec::Av1 {
+        return execution == EncodingExecution::Software;
+    }
+    let (Ok(kind), Ok(spec)) = (vt_codec(codec), specification(codec, execution)) else { return false };
     let mut id = None;
     let mut properties = None;
     vt::video_encoder_list::supported_props_for_encoder(
@@ -99,7 +114,7 @@ struct Codec {
 impl Codec {
     fn new(settings: Settings, format: VideoCodec, execution: EncodingExecution) -> Result<Self> {
         match Self::start(settings, format, execution) {
-            Err(error) if execution == EncodingExecution::Hardware => {
+            Err(error) if execution == EncodingExecution::Hardware && format == VideoCodec::H264 => {
                 log::info!(target: "piik.encoder", "{format:?} VideoToolbox startup failed: {error:#}; trying software");
                 Self::start(settings, format, EncodingExecution::Software)
             }
@@ -121,7 +136,7 @@ impl Codec {
         )
         .ok_or_else(|| anyhow!("image attributes allocation failed"))?;
         let transfer = checked(vt::PixelTransferSession::new())?;
-        let hardware = specification(execution)?;
+        let hardware = specification(format, execution)?;
         let session = checked(vt::CompressionSession::new::<()>(
             settings.width,
             settings.height,
@@ -188,7 +203,19 @@ impl Codec {
         checked(self.session.set_prop(
             vt::compression::keys::avarage_bit_rate(),
             Some(&cf::Number::from_i64(i64::from(bitrate))),
-        ))
+        ))?;
+        let peak_bytes = (u64::from(bitrate).saturating_mul(3) / 16).max(1) as i64;
+        let limit = cf::Number::from_i64(peak_bytes);
+        let window = cf::Number::from_f64(1.0);
+        if let Some(limits) = cf::Array::from_slice(&[&*limit, &*window]) {
+            // Best-effort 1.5x peak cap over 1.0 s (matching libwebrtc's VT cap);
+            // some software/legacy VT encoders reject DataRateLimits.
+            let _ = self.session.set_prop(
+                vt::compression::keys::data_rate_limits(),
+                Some(&limits),
+            );
+        }
+        Ok(())
     }
     fn encode(
         &mut self,

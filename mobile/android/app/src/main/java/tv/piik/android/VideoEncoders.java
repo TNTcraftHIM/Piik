@@ -5,6 +5,7 @@ import android.media.MediaCodecInfo.CodecCapabilities;
 import android.media.MediaCodecInfo.CodecProfileLevel;
 import android.media.MediaCodecList;
 import android.media.MediaFormat;
+import android.os.Build;
 
 /** Platform codec metadata; querying it creates neither a codec nor a capture request. */
 public final class VideoEncoders {
@@ -37,13 +38,20 @@ public final class VideoEncoders {
     MediaCodecList codecs = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
     boolean auto = execution.equals("auto");
     boolean avc = mime.equals(MediaFormat.MIMETYPE_VIDEO_AVC);
-    if (auto && !avc) {
+    boolean vp8 = mime.equals(MediaFormat.MIMETYPE_VIDEO_VP8);
+    if (auto && vp8) {
       String name = codecs.findEncoderForFormat(format);
       return name == null ? null : new Selection(name, 0, 0);
     }
-    boolean hardware = execution.equals("hardware");
+    boolean requireHardware = execution.equals("hardware") || (auto && !avc);
     for (MediaCodecInfo codec : codecs.getCodecInfos()) {
-      if (!codec.isEncoder() || !(auto || (hardware ? codec.isHardwareAccelerated() : codec.isSoftwareOnly()))) continue;
+      if (!codec.isEncoder()) continue;
+      if (requireHardware) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+            || !codec.isHardwareAccelerated() || codec.isSoftwareOnly()) continue;
+      } else if (!auto && !codec.isSoftwareOnly()) {
+        continue;
+      }
       for (String type : codec.getSupportedTypes()) {
         if (!type.equalsIgnoreCase(mime)) continue;
         MediaCodecInfo.CodecCapabilities capabilities = codec.getCapabilitiesForType(type);

@@ -359,8 +359,7 @@ async fn supervise(
                 }
             }
             Err(error)
-                if matches!(codec, VideoCodec::H264 | VideoCodec::Av1)
-                    && resolved_execution != EncodingExecution::Software
+                if allows_software_fallback(codec, resolved_execution)
                     && error.is::<super::mf_common::HardwareEncoderFailed>()
                     && gpu::device_lost(&error).is_none() =>
             {
@@ -626,6 +625,10 @@ async fn child(
     Ok(())
 }
 
+fn allows_software_fallback(codec: VideoCodec, execution: EncodingExecution) -> bool {
+    codec == VideoCodec::H264 && execution != EncodingExecution::Software
+}
+
 fn child_result(write: Result<()>, read: Result<()>) -> Result<()> {
     match (write, read) {
         (Err(write), _) if gpu::device_lost(&write).is_some() => Err(write),
@@ -704,6 +707,26 @@ mod tests {
         assert!(child_result(Err(pipe()), Err(anyhow!("reader ended")))
             .unwrap_err()
             .is::<std::io::Error>());
+    }
+
+    #[test]
+    fn only_floor_h264_falls_back_from_hardware_to_software() {
+        let hevc = VideoCodec::Hevc { main_tier_ceiling: 30 };
+        assert!(allows_software_fallback(VideoCodec::H264, EncodingExecution::Auto));
+        assert!(allows_software_fallback(VideoCodec::H264, EncodingExecution::Hardware));
+        assert!(!allows_software_fallback(VideoCodec::H264, EncodingExecution::Software));
+        for codec in [VideoCodec::Av1, hevc, VideoCodec::Vp8] {
+            for execution in [
+                EncodingExecution::Auto,
+                EncodingExecution::Hardware,
+                EncodingExecution::Software,
+            ] {
+                assert!(
+                    !allows_software_fallback(codec, execution),
+                    "{codec:?}/{execution:?} must not silently fall back to CPU encoding"
+                );
+            }
+        }
     }
 
     #[tokio::test]

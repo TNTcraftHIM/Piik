@@ -67,6 +67,9 @@ fn device(luid: LUID) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
         )?;
         let device = device.unwrap();
         let context = context.unwrap();
+        if let Ok(dxgi) = device.cast::<IDXGIDevice>() {
+            let _ = dxgi.SetGPUThreadPriority(7);
+        }
         let _ = context
             .cast::<ID3D11Multithread>()?
             .SetMultithreadProtected(true);

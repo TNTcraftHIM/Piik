@@ -54,12 +54,44 @@ impl Encoder {
             rc == aom::AOM_CODEC_OK,
             "software AV1 realtime setup failed ({rc})"
         );
-        // Match the existing Windows converter's limited-range BT.601 NV12.
+        // Screen-content tuning enables palette mode and intra block copy for sharp text/UI.
+        let rc = unsafe {
+            aom::aom_codec_control(
+                &mut *encoder.ctx,
+                aom::AV1E_SET_TUNE_CONTENT as _,
+                aom::AOM_CONTENT_SCREEN as i32,
+            )
+        };
+        ensure!(
+            rc == aom::AOM_CODEC_OK,
+            "software AV1 screen-content setup failed ({rc})"
+        );
+        let tile_columns = if settings.width >= 2560 || settings.height >= 1440 {
+            2u32
+        } else if settings.width >= 1280 || settings.height >= 720 {
+            1u32
+        } else {
+            0u32
+        };
         for (control, value) in [
-            (aom::AV1E_SET_COLOR_PRIMARIES, 6),
-            (aom::AV1E_SET_TRANSFER_CHARACTERISTICS, 1),
-            (aom::AV1E_SET_MATRIX_COEFFICIENTS, 6),
-            (aom::AV1E_SET_COLOR_RANGE, 0),
+            (aom::AV1E_SET_ROW_MT, 1u32),
+            (aom::AV1E_SET_TILE_COLUMNS, tile_columns),
+            (aom::AV1E_SET_AQ_MODE, 3u32),
+        ] {
+            let rc = unsafe { aom::aom_codec_control(&mut *encoder.ctx, control as _, value) };
+            ensure!(
+                rc == aom::AOM_CODEC_OK,
+                "software AV1 tuning setup failed ({rc})"
+            );
+        }
+        // Match the platform NV12 converter: limited-range BT.709 for HD, BT.601 for SD.
+        let hd = settings.width >= 1280 || settings.height >= 720;
+        let (primaries, matrix) = if hd { (1i32, 1i32) } else { (6i32, 6i32) };
+        for (control, value) in [
+            (aom::AV1E_SET_COLOR_PRIMARIES, primaries),
+            (aom::AV1E_SET_TRANSFER_CHARACTERISTICS, 1i32),
+            (aom::AV1E_SET_MATRIX_COEFFICIENTS, matrix),
+            (aom::AV1E_SET_COLOR_RANGE, 0i32),
         ] {
             let rc = unsafe { aom::aom_codec_control(&mut *encoder.ctx, control as _, value) };
             ensure!(
@@ -194,5 +226,65 @@ impl Encoder {
 impl Drop for Encoder {
     fn drop(&mut self) {
         unsafe { aom::aom_codec_destroy(&mut *self.ctx) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::{DegradationPreference, Settings};
+    use scuffle_av1::{seq::SequenceHeaderObu, ObuHeader, ObuType};
+    use std::io::Cursor;
+
+    fn sequence_header(bytes: &[u8]) -> Result<SequenceHeaderObu> {
+        let mut cursor = Cursor::new(bytes);
+        while (cursor.position() as usize) < bytes.len() {
+            let header = ObuHeader::parse(&mut cursor)?;
+            let start = cursor.position() as usize;
+            let size = header
+                .size
+                .map(|s| s as usize)
+                .unwrap_or(bytes.len() - start);
+            let mut payload = &bytes[start..start + size];
+            cursor.set_position((start + size) as u64);
+            if header.obu_type == ObuType::SequenceHeader {
+                return Ok(SequenceHeaderObu::parse(header, &mut payload)?);
+            }
+        }
+        anyhow::bail!("missing AV1 sequence header");
+    }
+
+    #[test]
+    fn screen_av1_sets_bt709_for_hd_and_bt601_for_sd() -> Result<()> {
+        for (width, height, expected_primaries, expected_matrix) in [
+            (1280, 720, 1u8, 1u8),
+            (320, 180, 6u8, 6u8),
+        ] {
+            let settings = Settings {
+                width,
+                height,
+                fps: 30,
+                bitrate: 2_000_000,
+                degradation_preference: DegradationPreference::Balanced,
+            };
+            let mut encoder = Encoder::new(settings)?;
+            let pixels = vec![128u8; width as usize * height as usize * 3 / 2];
+            let unit = encoder
+                .encode_nv12(&pixels, width as usize, 0, 333_333, true)?
+                .expect("AV1 keyframe");
+            assert!(unit.keyframe);
+            let seq = sequence_header(&unit.bytes)?;
+            let color = seq.color_config;
+            assert!(!color.full_color_range);
+            assert_eq!(
+                (
+                    color.color_primaries,
+                    color.transfer_characteristics,
+                    color.matrix_coefficients
+                ),
+                (expected_primaries, 1, expected_matrix)
+            );
+        }
+        Ok(())
     }
 }

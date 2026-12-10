@@ -178,12 +178,20 @@ impl Encoder {
                     &CODECAPI_AVEncCommonMeanBitRate,
                     &VARIANT::from(settings.bitrate),
                 )?;
-                // Keep the driver default when this optional GOP setting is rejected.
+                // Keep the driver default when optional GOP, B-frame, or H.264 low-latency controls are rejected.
                 let _ = api.SetValue(
                     &CODECAPI_AVEncMPVGOPSize,
                     &VARIANT::from(super::KEYFRAME_INTERVAL_FRAMES),
                 );
-                if matches!(codec, VideoCodec::Av1 | VideoCodec::Hevc { .. }) { api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true))?; }
+                let _ = api.SetValue(
+                    &CODECAPI_AVEncMPVDefaultBPictureCount,
+                    &VARIANT::from(0u32),
+                );
+                if matches!(codec, VideoCodec::Av1 | VideoCodec::Hevc { .. }) {
+                    api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true))?;
+                } else if codec == VideoCodec::H264 {
+                    let _ = api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
+                }
                 let info = set_format(&transform, settings, codec)?;
                 let events = transform.cast::<IMFMediaEventGenerator>()?;
                 let callback: IMFAsyncCallback = Events {

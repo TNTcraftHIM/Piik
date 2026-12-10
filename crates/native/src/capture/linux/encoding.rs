@@ -434,11 +434,15 @@ fn encoder_factories(codec: VideoCodec, execution: EncodingExecution) -> Vec<gst
             })
     })
     .collect();
-    let software = match codec {
-        VideoCodec::H264 => gst::ElementFactory::find("x264enc"),
-        VideoCodec::Hevc { .. } => gst::ElementFactory::find("x265enc"),
-        VideoCodec::Av1 => gst::ElementFactory::find("av1enc"),
-        _ => None,
+    let software = if execution == EncodingExecution::Software || codec == VideoCodec::H264 {
+        match codec {
+            VideoCodec::H264 => gst::ElementFactory::find("x264enc"),
+            VideoCodec::Hevc { .. } => gst::ElementFactory::find("x265enc"),
+            VideoCodec::Av1 => gst::ElementFactory::find("av1enc"),
+            _ => None,
+        }
+    } else {
+        None
     };
     if let Some(software) = software {
         factories.push(software);
@@ -494,6 +498,20 @@ impl Codec {
             encoder.set_property("lag-in-frames", 0u32);
             encoder.set_property("max-quantizer", 63u32);
             encoder.set_property("cpu-used", 8i32);
+            boolean(&encoder, "row-mt", true);
+            let tile_columns = if settings.width >= 2560 || settings.height >= 1440 {
+                2
+            } else if settings.width >= 1280 || settings.height >= 720 {
+                1
+            } else {
+                0
+            };
+            if tile_columns > 0 {
+                let _ = numeric(&encoder, "tile-columns", tile_columns, NumericRange::CapAtMaximum);
+            }
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(64) as u64);
+            let _ = numeric(&encoder, "threads", threads, NumericRange::CapAtMaximum);
+            enum_nick(&encoder, "tune-content", "screen");
         }
         let pipeline = Pipeline(gst::Pipeline::with_name("video-encoding"));
         clock.pipeline(&pipeline.0);

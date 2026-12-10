@@ -542,7 +542,7 @@ impl VideoCodecMode {
             if let Ok(available) = available {
                 candidates.extend(available.into_iter().filter(|c| *c != baseline && (!c.is_picture_candidate() || self.allows_picture(*c))));
             }
-            if execution != EncodingExecution::Software && (self != Self::Auto || execution == EncodingExecution::Hardware) {
+            if execution == EncodingExecution::Auto && self != Self::Auto {
                 if let Ok(software) = software_video_codecs() {
                     candidates.extend(software.into_iter().filter(|c| self.allows_picture(*c)));
                 }
@@ -816,6 +816,30 @@ mod tests {
             windows_software_codecs(Err(anyhow::anyhow!("MFT enumeration failed"))),
             vec![VideoCodec::Vp8, VideoCodec::Av1]
         );
+    }
+
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    #[test]
+    fn hardware_and_auto_candidates_never_append_software_av1() {
+        use super::{EncodingExecution, VideoCodec, VideoCodecMode};
+        for (mode, execution) in [
+            (VideoCodecMode::Auto, EncodingExecution::Auto),
+            (VideoCodecMode::Auto, EncodingExecution::Hardware),
+            (VideoCodecMode::Av1, EncodingExecution::Hardware),
+            (VideoCodecMode::Hevc, EncodingExecution::Hardware),
+        ] {
+            let candidates = mode.candidates(VideoCodec::H264, execution);
+            assert!(
+                !candidates.contains(&VideoCodec::Av1),
+                "{mode:?}/{execution:?} unexpectedly nominated software AV1: {candidates:?}"
+            );
+        }
+        assert!(VideoCodecMode::Auto
+            .candidates(VideoCodec::H264, EncodingExecution::Software)
+            .contains(&VideoCodec::Av1));
+        assert!(VideoCodecMode::Av1
+            .candidates(VideoCodec::H264, EncodingExecution::Software)
+            .contains(&VideoCodec::Av1));
     }
 
     #[test]
