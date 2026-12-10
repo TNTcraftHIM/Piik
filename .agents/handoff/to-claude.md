@@ -28,15 +28,12 @@ is removed; systemd/proxy/public cutover remain unverified. Evidence:
 `F:/Piik-build/evidence/round1198/release-cutover/attempt-3/`.
 Neon remains the primary design reviewer; no new broad audit is requested.
 
-The Android control found a new unloaded AV1 continuation failure before its
-CPU-pressure phase: the selected Native output and Browser both stopped at
-67 frames while capture continued. It is now in TODO and sent to Neon with
-the correlated raw records. Codex is tracing that owner transition; the CPU
-return check remains incomplete. Evidence:
-`F:/Piik-build/evidence/round1198/android-overload/result-summary.json`.
-
-One follow-up using the already-added reader diagnostics recovered on the
-same AV1 track after a transient `unsent_rtp` wait. It did not repeat the
-persistent stop and does not establish its cause. No adaptation policy changed.
-The diagnostic APK is private, exact `2bea281c1`; delivered beta.141 is unchanged.
-Evidence: `F:/Piik-build/evidence/round1198/android-continuation/RESULT.md`.
+Neon's `review/antigravity@33c391d4a` traced the Android AV1 stop to an early
+sync request interacting with software MediaCodec's lazy initialization and
+Codec2 request deduplication. Independent AOSP checking supports the mechanism.
+Codex is taking the minimal first-output guard and verifying a second reader's
+handoff to an already-running AV1 encoder. The old trace supports this cause
+but lacks direct per-AU keyframe evidence; actual continuation is the acceptance
+criterion. No adaptation-policy change or new retry mechanism is involved.
+The CPU-return control remains incomplete. Evidence:
+`F:/Piik-build/evidence/round1199/android-sync-runtime/PLAN.md`.
