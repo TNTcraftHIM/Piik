@@ -43,7 +43,7 @@ impl Failure {
 }
 
 /// Why a site has no carrier: a fixed class, and the child's exit code where it exited by itself.
-/// Diagnostics retain only recognized progress and numeric HTTP status.
+/// Diagnostics retain only recognized progress and numeric HTTP status and provider error codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ended {
     pub reason: &'static str,
@@ -79,7 +79,7 @@ enum Progress {
     RequestingAddress,
     AddressRequestFailed,
     AddressResponseInvalid,
-    AllocationHttpStatus(u16),
+    AllocationHttpStatus { status: u16, error_code: Option<i32> },
     AddressRejected,
     AwaitingEdgeRegistration,
     EdgeRegistered,
@@ -92,9 +92,13 @@ impl Progress {
             Self::RequestingAddress => "requesting-address",
             Self::AddressRequestFailed => "address-request-failed",
             Self::AddressResponseInvalid => "address-response-invalid",
-            Self::AllocationHttpStatus(status) => return Some(json!({
-                "stage": "allocation-http-status", "httpStatus": status
-            })),
+            Self::AllocationHttpStatus { status, error_code } => {
+                let mut provider = json!({"stage": "allocation-http-status", "httpStatus": status});
+                if let Some(code) = error_code {
+                    provider["errorCode"] = json!(code);
+                }
+                return Some(provider);
+            }
             Self::AddressRejected => "address-rejected",
             Self::AwaitingEdgeRegistration => "awaiting-edge-registration",
             Self::EdgeRegistered => "edge-registered",
@@ -106,13 +110,17 @@ impl Progress {
         let message = message.trim_end();
         if message == "Requesting new quick Tunnel on trycloudflare.com..." {
             Some(Self::RequestingAddress)
-        } else if let Some(status) = message.strip_prefix("quick tunnel provisioning failed with status ") {
-            let code = status.split_once(':').map_or(status, |(code, _)| code);
-            let status = code
+        } else if let Some(response) = message.strip_prefix("quick tunnel provisioning failed with status ") {
+            let (status_text, details) = response.split_once(':').unwrap_or((response, ""));
+            let status = status_text
                 .parse::<u16>()
                 .ok()
-                .filter(|value| code.len() == 3 && (100..=599).contains(value));
-            Some(status.map_or(Self::AddressRejected, Self::AllocationHttpStatus))
+                .filter(|value| status_text.len() == 3 && (100..=599).contains(value));
+            // cloudflared starts structured errors with "[code] message". Read only the first code.
+            let error_code = details.trim_start().strip_prefix('[')
+                .and_then(|entry| entry.split_once(']'))
+                .and_then(|(code, _)| code.parse().ok());
+            Some(status.map_or(Self::AddressRejected, |status| Self::AllocationHttpStatus { status, error_code }))
         } else if message == "quick tunnel provisioning failed" || message.starts_with("quick tunnel provisioning failed:") {
             Some(Self::AddressRejected)
         } else if message.starts_with("failed to request quick Tunnel:") {
@@ -776,11 +784,11 @@ mod tests {
             });
             tokio::task::yield_now().await;
             if drain {
-                writer.write_all(b"quick tunnel provisioning failed with status 429: private-provider-text").await.unwrap();
+                writer.write_all(b"quick tunnel provisioning failed with status 429").await.unwrap();
                 drop(writer);
                 let ended = owner.await.unwrap();
                 assert_eq!(ended.status, Some(1));
-                assert_eq!(ended.progress, Progress::AllocationHttpStatus(429));
+                assert_eq!(ended.provider(), Some(json!({"stage":"allocation-http-status","httpStatus":429})));
             } else {
                 assert!(timeout(Duration::from_millis(20), &mut owner).await.is_err());
                 if cancel {
@@ -802,11 +810,14 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let program = stand_in::create(directory.path(), "refused-address");
+        let message = "quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed";
         #[cfg(windows)]
-        let script = "@echo off\r\necho quick tunnel provisioning failed with status 429: opaque-mock-content 1>&2\r\nexit /b 1\r\n";
+        let script = format!("@echo off\r\necho {message} 1>&2\r\nexit /b 1\r\n");
         #[cfg(unix)]
-        let script = "#!/bin/sh\nprintf '%s\\n' 'quick tunnel provisioning failed with status 429: opaque-mock-content' >&2\nexit 1\n";
-        std::fs::write(&program, script).unwrap();
+        let script = format!("#!/bin/sh\nprintf '%s\\n' '{message}' >&2\nexit 1\n");
+        std::fs::write(&program, &script).unwrap();
+        let with_code = json!({"stage":"allocation-http-status","httpStatus":429,"errorCode":10000});
+        let without_code = json!({"stage":"allocation-http-status","httpStatus":429});
         piik_native::diagnostics::install().unwrap();
         let baseline = piik_native::diagnostics::current_sequence();
         let mut link = Link::acquiring(program.clone(), LOCAL.into());
@@ -816,15 +827,18 @@ mod tests {
         assert!(retry_at >= before + Duration::from_secs(5));
         assert!(retry_at <= Instant::now() + Duration::from_secs(10));
         assert_eq!(ended.status, Some(1));
-        assert_eq!(ended.provider(), Some(json!({"stage":"allocation-http-status","httpStatus":429})));
+        assert_eq!(ended.provider().as_ref(), Some(&with_code));
         assert_eq!(link.replace().await, waiting, "another request shares the scheduled retry");
         assert!(timeout(Duration::from_millis(100), link.changed()).await.is_err(), "retry waits for backoff");
+        let script = script.replace("[10000] Tunnelstore request failed", "[invalid-mock-code] opaque-mock-content [99999]");
+        std::fs::write(&program, &script).unwrap();
         tokio::time::pause();
         assert_eq!(next(&mut link).await, Address::Acquiring { attempt: 2 });
         tokio::time::resume();
         assert!(Instant::now() >= retry_at);
         let before = Instant::now();
-        let Address::Waiting { attempt: 2, retry_at, .. } = next(&mut link).await else { panic!("expected a second provider failure") };
+        let Address::Waiting { attempt: 2, failure: ended, retry_at } = next(&mut link).await else { panic!("expected a second provider failure") };
+        assert_eq!(ended.provider().as_ref(), Some(&without_code));
         assert!(retry_at >= before + Duration::from_secs(10));
         assert!(retry_at <= Instant::now() + Duration::from_secs(20));
 
@@ -896,13 +910,14 @@ mod tests {
         // Other tests can write to the same recorder. Only this test schedules a 429 retry or
         // reaches attempts two and three.
         let mut remaining = relevant.iter();
+        let mut failed_providers = [&with_code, &without_code, &without_code].into_iter();
         for (event, attempt, outcome) in expected {
             let (_, fact) = remaining.find(|(kind, fact)| {
                 *kind == event && fact["attempt"] == attempt && fact["outcome"].as_str() == outcome
                     && (outcome != Some("failed") || fact["provider"]["httpStatus"] == 429)
             }).unwrap_or_else(|| panic!("missing {event} {attempt} {outcome:?} in {relevant:?}"));
             if outcome == Some("failed") {
-                assert_eq!(fact["provider"]["stage"], "allocation-http-status");
+                assert_eq!(&fact["provider"], failed_providers.next().unwrap());
                 assert_eq!(fact["status"], 1);
             } else if outcome == Some("succeeded") {
                 assert_eq!(fact["provider"]["stage"], "edge-registered");
@@ -914,10 +929,9 @@ mod tests {
         assert_eq!(relevant.iter().filter(|(kind, fact)| *kind == "public_address_retry_cancelled" && fact["attempt"] == 1).count(), 1);
         assert_eq!(relevant.iter().filter(|(kind, fact)| *kind == "public_address_attempt_finished" && fact["provider"]["httpStatus"] == 429).count(), 3);
         assert!(facts.iter().any(|fact| {
-            fact["event"] == "tunnel_progress" && fact["attempt"] == 2
-                && fact["provider"] == json!({"stage":"allocation-http-status","httpStatus":429})
+            fact["event"] == "tunnel_progress" && fact["attempt"] == 1 && fact["provider"] == with_code
         }));
-        for private in ["opaque-mock-content", "recovered-address", "held-address", "first-attempt-address"] {
+        for private in ["Tunnelstore request failed", "invalid-mock-code", "opaque-mock-content", "recovered-address", "held-address", "first-attempt-address"] {
             assert!(!events.contains(private));
         }
     }

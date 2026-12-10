@@ -2413,13 +2413,17 @@ test.each([true, false])("temporary address controls follow the local App's addr
     expect(session.getSnapshot().temporaryAddress).toEqual({ state: "acquiring", attempt: 1 });
     const replace = session.temporaryAddressAction("replace");
     expect(app.sent.at(-1)).toMatchObject({ type: "temporary_address", action: "replace" });
+    const lastFailure = {
+      reason: "tunnel-exited", status: 1,
+      provider: { stage: "allocation-http-status", httpStatus: 429, errorCode: 10000 },
+    };
     notify({
-      state: "acquiring", attempt: 2, lastFailure: { reason: "address-rejected" }, retryAfterMs: 1000,
+      state: "acquiring", attempt: 2, lastFailure, retryAfterMs: 1000,
     });
     app.receive({ id: app.sent.at(-1)!.id, result: { asked: true } });
     await replace;
     expect(session.getSnapshot().temporaryAddress).toMatchObject({
-      state: "acquiring", attempt: 2, retryAt: expect.any(Number),
+      state: "acquiring", attempt: 2, lastFailure, retryAt: expect.any(Number),
     });
 
     const cancel = session.temporaryAddressAction("cancel");
