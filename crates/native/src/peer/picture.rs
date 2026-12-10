@@ -818,7 +818,11 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         candidate.set_codec(actual.clone())?;
         input.select(&candidate, true)?;
         input.set_active(true);
-        candidate.write(frame(1));
+        // This fixture drives packetization, not decoding; HEVC still needs its
+        // two-byte NAL header rather than the helper's one-byte H264 payload.
+        candidate.write(crate::EncodedFrame {
+            bytes: vec![0, 0, 0, 1, 0x26, 0x01, 0x80], ..frame(1)
+        });
         input.sent_trial_packet(&candidate, actual);
         fixture.driver.picture_receipt(fixture.sink, receipt).await;
         assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, retry);

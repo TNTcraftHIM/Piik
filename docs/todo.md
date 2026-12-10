@@ -79,10 +79,11 @@ independent networks continue under [Next](#next).
   Extend Browser CPU-return acceptance to real workloads and constrained links.
   [Existing load controls](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
   Field-test the corrected encoded-frame queue under sender backpressure.
-  Establish a compatible delivery path for large H264 frames that exceed a
-  Browser's receive packet buffer. Use the [measured reassembly boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly)
-  before changing complete-frame admission; the failing input already passes
-  that admission.
+  Extend per-output compatible delivery for large H264 frames to real OBS
+  cadence, other adapters and independent networks. Compare encoded frame
+  sizes and presentation gaps without changing a viewer's receive buffer.
+  [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
+  [Local delivery evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Complete the remaining
   first-release AV1/HEVC acceptance in Android, macOS and Linux,
   using mature encoders and actual platform capabilities, with a compatible

@@ -113,7 +113,7 @@ enum Command {
     #[cfg(not(target_os = "android"))]
     RefreshedHosts(Uuid, Uuid, Vec<Candidate>, Arc<()>),
     SharedMapped(Weak<UdpIo>, Option<Candidate>),
-    ObserveAfterResume(Vec<(Uuid, Uuid)>, Option<netwatch::interfaces::State>, Vec<discovery::IceServerUrl>),
+    ObserveAfterResume(Vec<(Uuid, Uuid)>, netwatch::interfaces::State, Vec<discovery::IceServerUrl>),
     CancelResumeObservations,
     TurnReady(Uuid, Uuid),
     Adopt(Uuid, Uuid, super::preparation::Prepared, oneshot::Sender<Result<bool>>),
@@ -587,7 +587,8 @@ impl Runtime {
     pub(super) async fn observe_after_resume(&self, pairs: Vec<(Uuid, Uuid)>, ice: &[IceServer]) {
         if pairs.is_empty() { return; }
         let urls = discovery::urls(ice).into_iter().filter(|url| !url.is_turn).collect();
-        let interfaces = self.interface_state().await.ok();
+        // A resume can arrive before the watcher publishes the network change.
+        let interfaces = self.resume_interfaces().await;
         let _ = self.tx.send(Command::ObserveAfterResume(pairs, interfaces, urls)).await;
     }
 
@@ -739,6 +740,12 @@ impl Runtime {
                             }
                         }
                         Some(Command::SharedMapped(base,candidate)) => {
+                            // A retired publisher can have queued a result before close joined it.
+                            if candidate.as_ref().is_some_and(|candidate| {
+                                gateway.as_ref().and_then(super::mapping::Mapping::base) != Some(candidate.local())
+                            }) {
+                                continue;
+                            }
                             if let Some(socket) = base.upgrade() {
                                 for engine in engines.values_mut().filter(|e| e.handle.shares(&socket)) {
                                     mapped.clone_from(&candidate);
@@ -811,10 +818,22 @@ impl Runtime {
                         Some(Command::ObserveAfterResume(pairs, interfaces, urls)) => {
                             let mut bases = HashMap::new();
                             let mut surviving = HashSet::new();
-                            let addresses = || interfaces.iter()
-                                .flat_map(|state| state.interfaces.values())
+                            let addresses = || interfaces.interfaces.values()
                                 .filter(|iface| iface.is_up())
                                 .flat_map(|iface| iface.addrs());
+                            let shared_survives = pairs.iter().any(|(id, instance)| {
+                                engines.get(id).is_some_and(|engine| engine.handle.instance == *instance
+                                    && engine.handle.shares_ipv4() && engine.rtc.is_alive())
+                            });
+                            if shared_survives && gateway.as_ref().is_some_and(|mapping| {
+                                mapping.finished() || !mapping.base().is_some_and(|base| {
+                                    addresses().any(|address| address.addr() == base.ip())
+                                })
+                            }) {
+                                if let Some(mut retired) = gateway.take() { retired.close().await; }
+                                mapped = None;
+                            }
+                            let mut shared = HashMap::new();
                             for (id, instance) in pairs {
                                 let Some(engine) = engines.get_mut(&id).filter(|e|
                                     e.handle.instance == instance && !e.events.local() && e.rtc.is_alive()
@@ -824,7 +843,7 @@ impl Runtime {
                                 for socket in &engine.sockets[..engine.base_socket_count] {
                                     let Ok(bound) = socket.local_addr() else { continue };
                                     if !bound.ip().is_unspecified() && !bound.ip().is_loopback()
-                                        && interfaces.is_some() && !addresses().any(|ip| ip.addr() == bound.ip())
+                                        && !addresses().any(|ip| ip.addr() == bound.ip())
                                     {
                                         continue;
                                     }
@@ -833,13 +852,27 @@ impl Runtime {
                                         let local = candidate.addr();
                                         bases.entry((Arc::as_ptr(socket) as usize, local))
                                             .or_insert_with(|| (Arc::downgrade(socket), local));
-                                        hosts.push(candidate);
+                                        hosts.push((candidate, engine.handle.shares(socket)));
                                     }
                                 }
-                                for host in hosts {
+                                for (host, is_shared) in hosts {
+                                    if is_shared {
+                                        engine.remember_shared_host(host.addr());
+                                        shared.entry(host.addr()).or_insert_with(|| (host.clone(), engine.handle.clone()));
+                                    }
                                     engine.admit_resumed_candidate(host);
                                 }
+                                if let Some(candidate) = mapped.as_ref().filter(|_| engine.handle.shares_ipv4()) {
+                                    engine.admit_gateway(candidate.clone());
+                                }
                                 engine.drain();
+                            }
+                            for (host, transport) in shared.into_values() {
+                                if let Some(mapping) = &gateway {
+                                    mapping.observe(&host);
+                                } else {
+                                    gateway = start_mapping(&host, transport);
+                                }
                             }
                             resume = (!bases.is_empty() && !urls.is_empty())
                                 .then(|| discovery::Resume::new(surviving, bases.into_values().collect(), urls));
@@ -1077,6 +1110,14 @@ impl Runtime {
         let monitor = self.interfaces.get_or_try_init(netwatch::netmon::Monitor::new).await?;
         Ok(monitor.interface_state())
     }
+    async fn resume_interfaces(&self) -> netwatch::interfaces::State {
+        #[cfg(all(test, not(target_os = "android")))]
+        if let Some(states) = &self.test_interfaces {
+            return states.get();
+        }
+        netwatch::interfaces::State::new().await
+    }
+
     async fn interface_state(&self) -> Result<netwatch::interfaces::State> {
         #[cfg(not(target_os = "android"))]
         {
@@ -1086,7 +1127,7 @@ impl Runtime {
         // Android's netwatch backend has no interface-change notifications.
         #[cfg(target_os = "android")]
         {
-            Ok(netwatch::interfaces::State::new().await)
+            Ok(self.resume_interfaces().await)
         }
     }
 
@@ -2443,6 +2484,12 @@ fn codec(params: &PayloadParams) -> RtpCodecParameters {
 }
 
 impl Engine {
+    fn remember_shared_host(&mut self, local: SocketAddr) {
+        if !self.shared_hosts.contains(&local) {
+            self.shared_hosts.push(local);
+        }
+    }
+
     fn admit_resumed_candidate(&mut self, candidate: Candidate) {
         if let Some(candidate) = self.rtc.add_local_candidate(candidate).cloned() {
             self.emit(Event::ResumeCandidate(self.handle.pair, self.handle.instance, candidate));
@@ -2482,7 +2529,7 @@ impl Engine {
                     }
                 }
                 if candidate.addr().is_ipv4() && self.handle.shares_ipv4() {
-                    self.shared_hosts.push(candidate.addr());
+                    self.remember_shared_host(candidate.addr());
                     shared.push(candidate.clone());
                 }
                 if let Some(bootstrap) = self.nat64.as_mut().filter(|_| candidate.addr().is_ipv6()) {

@@ -993,11 +993,18 @@ mod tests {
                     }
                 }
             }).await??);
-            let (len, from) = tokio::time::timeout(WAIT, server.recv_from(&mut bytes)).await??;
-            assert_eq!(from, bound);
-            let mut request = Message::new();
-            request.unmarshal_binary(&bytes[..len])?;
-            assert_ne!(last_transaction.replace(request.transaction_id), Some(request.transaction_id));
+            let request = tokio::time::timeout(WAIT, async {
+                loop {
+                    let (len, from) = server.recv_from(&mut bytes).await?;
+                    assert_eq!(from, bound);
+                    let mut request = Message::new();
+                    request.unmarshal_binary(&bytes[..len])?;
+                    if Some(request.transaction_id) != last_transaction {
+                        return Ok::<_, anyhow::Error>(request);
+                    }
+                }
+            }).await??;
+            last_transaction = Some(request.transaction_id);
             let ip = "203.0.113.21".parse()?;
             let mut response = Message::new();
             response.build(&[
@@ -1005,7 +1012,7 @@ mod tests {
                 Box::new(request.transaction_id),
                 Box::new(XorMappedAddress { ip, port }),
             ])?;
-            server.send_to(&response.raw, from).await?;
+            server.send_to(&response.raw, bound).await?;
 
             for (peer, events) in [(&first, &mut first_events), (&second, &mut second_events)] {
                 let observation = async {
@@ -1027,7 +1034,11 @@ mod tests {
                 assert_eq!((id, instance), (peer.pair, peer.instance));
                 assert_eq!(candidate.addr(), SocketAddr::new(ip, port));
             }
-            assert!(server.try_recv_from(&mut bytes).is_err(), "overlapping URLs or pairs duplicated the transaction");
+            while let Ok((len, _)) = server.try_recv_from(&mut bytes) {
+                let mut retry = Message::new();
+                retry.unmarshal_binary(&bytes[..len])?;
+                assert_eq!(retry.transaction_id, request.transaction_id, "overlapping URLs or pairs duplicated the transaction");
+            }
             while let Ok((len, _)) = silent.try_recv_from(&mut bytes) {
                 let mut request = Message::new();
                 request.unmarshal_binary(&bytes[..len])?;

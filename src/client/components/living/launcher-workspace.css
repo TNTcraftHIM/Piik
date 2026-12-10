@@ -48,17 +48,6 @@
 .lr-launcher-host-actions > .lr-btn { margin-inline-start: 0; }
 .lr-launcher-results { flex: 0 0 100%; min-width: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .lr-launcher-results:empty { display: none; }
-.lr-launcher-public-address a { overflow-wrap: anywhere; color: var(--action-text); text-underline-offset: 3px; }
-/* A temporary address: what it is, what asking it found, and what can be done, each on its own line. */
-.lr-launcher-address { display: grid; gap: 6px; padding-top: 4px; }
-.lr-launcher-address p { margin: 0; }
-.lr-launcher-address [role="timer"] { white-space: nowrap; }
-.lr-launcher-address p[role="status"] { display: flex; align-items: start; gap: 6px; }
-.lr-launcher-address p[role="status"] > svg { flex: none; margin-top: 1px; }
-.lr-launcher-address[data-state="unavailable"] p[role="status"] > svg,
-.lr-launcher-address p[data-reachable="false"] > svg { color: var(--warn); }
-.lr-launcher-address-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 6px 8px; }
-.lr-launcher-address-actions > p { flex-basis: 100%; }
 .lr-launcher-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin-top: auto; padding-top: 12px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-launcher-empty { margin: 0; padding: 12px 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-launcher-empty p { margin: 0 0 8px; }

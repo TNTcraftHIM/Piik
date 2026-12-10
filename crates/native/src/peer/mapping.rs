@@ -4,7 +4,7 @@ use crate::diagnostics::{rtc_pair, RtcPairEvent};
 use netwatch::interfaces::HomeRouter;
 use portmapper::Client;
 use std::{
-    net::{IpAddr, SocketAddrV4},
+    net::{IpAddr, SocketAddr, SocketAddrV4},
     num::NonZeroU16,
     sync::{Arc, OnceLock},
 };
@@ -15,6 +15,7 @@ use tokio::{
 };
 
 pub(super) struct Mapping {
+    base: Arc<OnceLock<SocketAddr>>,
     client: Arc<OnceLock<Client>>,
     candidates: mpsc::Sender<Candidate>,
     watcher: JoinHandle<()>,
@@ -29,6 +30,8 @@ impl Mapping {
             tokio::task::spawn_blocking(HomeRouter::new),
         ))
     }
+
+    pub(super) fn base(&self) -> Option<SocketAddr> { self.base.get().copied() }
 
     pub(super) fn finished(&self) -> bool { self.watcher.is_finished() }
 
@@ -50,10 +53,13 @@ impl Mapping {
             .expect("new mapping candidate queue is empty");
         let client = Arc::new(OnceLock::new());
         let worker = Arc::clone(&client);
+        let selected = Arc::new(OnceLock::new());
+        let selected_base = selected.clone();
         let watcher = tokio::spawn(async move {
             let Some(base) = select_base(lookup, pending).await else {
                 return;
             };
+            let _ = selected_base.set(base.addr());
             let port =
                 NonZeroU16::new(base.addr().port()).expect("eligible host candidate has a port");
             let worker = worker.get_or_init(Client::default);
@@ -72,6 +78,7 @@ impl Mapping {
             forward(base, addresses, transport).await;
         });
         Self {
+            base: selected,
             client,
             candidates,
             watcher,
@@ -161,54 +168,95 @@ mod tests {
 
     #[cfg(not(target_os = "android"))]
     #[tokio::test]
-    async fn available_refresh_admits_one_gateway_mapping_for_two_pairs() -> Result<()> {
+    async fn resume_admits_one_gateway_mapping_for_two_existing_pairs() -> Result<()> {
         use netwatch::interfaces::State;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use piik_core::wire::{PairInfo, UdpPreparation};
 
         let (leases, mut starts) = mpsc::unbounded_channel();
+        let first_start = AtomicBool::new(true);
         let mut runtime = Runtime::with_mapping(None, move |host, transport| {
-            let (updates, addresses) = watch::channel(None);
-            let (candidates, observations) = mpsc::channel(4);
-            leases.send((host.addr(), observations, updates)).unwrap();
+            let waiting_for_base = first_start.swap(false, Ordering::Relaxed);
+            let (updates, mut addresses) = watch::channel(None);
+            let (candidates, _observations) = mpsc::channel(4);
+            leases.send((host.addr(), updates)).unwrap();
             Some(Mapping {
+                base: Arc::new(if waiting_for_base { OnceLock::new() } else { OnceLock::from(host.addr()) }),
                 client: Arc::new(OnceLock::new()),
                 candidates,
-                watcher: tokio::spawn(forward(host.clone(), addresses, transport)),
+                watcher: if waiting_for_base {
+                    tokio::spawn(async move { let _ = addresses.changed().await; })
+                } else {
+                    tokio::spawn(forward(host.clone(), addresses, transport))
+                },
             })
         });
         let late = State::fake();
         let mut initial = late.clone();
         initial.interfaces.clear();
-        runtime.test_interfaces = Some(n0_watcher::Watchable::new(initial));
+        runtime.test_interfaces = Some(n0_watcher::Watchable::new(initial.clone()));
         let (mut driver, mut events, _signals, _stop) = crate::peer::tests::driver();
         std::mem::replace(&mut driver.transport, runtime).close().await;
-        let mut pairs = std::collections::HashSet::new();
-        for _ in 0..2 {
-            let id = Uuid::new_v4();
+        let mut pairs = std::collections::HashMap::new();
+        let ordinary = Uuid::new_v4();
+        for id in [Uuid::new_v4(), Uuid::new_v4(), ordinary] {
             driver.create_pair(&PairInfo {
                 id, peer_id: Uuid::new_v4(), rooms: vec![], incoming: vec![], outgoing: vec![],
-                udp_preparation: Some(UdpPreparation(Uuid::nil())), can_receive_large_h264: false, can_receive_video_layers: false,
+                udp_preparation: (id != ordinary).then_some(UdpPreparation(Uuid::nil())),
+                can_receive_large_h264: false, can_receive_video_layers: false,
             }).await?;
-            pairs.insert(id);
+            if id != ordinary {
+                pairs.insert(id, driver.pairs[&id].pc.instance);
+            }
         }
         assert!(starts.try_recv().is_err());
-        driver.transport.test_interfaces.as_ref().unwrap().set(late).unwrap();
-        tokio::time::timeout(Duration::from_secs(3), async {
-            let (base, mut observations, updates) = starts.recv().await.unwrap();
-            let observed = observations.recv().await.unwrap();
-            assert_eq!(observed.addr(), base);
+        // Give this one-shot snapshot a new address while the prior watcher
+        // remains on the original snapshot with no usable interfaces.
+        driver.transport.test_interfaces = Some(n0_watcher::Watchable::new(late));
+        driver.resumed().await;
+        driver.resync().await;
+        let (_, pending) = tokio::time::timeout(Duration::from_secs(3), starts.recv()).await?
+            .expect("missing gateway waiting for base selection");
+        driver.resumed().await;
+        driver.resync().await;
+        tokio::time::timeout(Duration::from_secs(3), pending.closed()).await?;
+
+        let (updates, mapped) = tokio::time::timeout(Duration::from_secs(3), async {
+            let (base, updates) = starts.recv().await.unwrap();
             let mapped = SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, base.port());
             updates.send(Some(mapped)).unwrap();
             while !pairs.is_empty() {
                 if let Event::Candidate(pair, c, _) = events.recv().await.unwrap() {
                     if c.kind() == CandidateKind::ServerReflexive && c.addr() == SocketAddr::V4(mapped) {
                         assert_eq!(c.local(), base);
-                        assert!(pairs.remove(&pair));
+                        assert_eq!(pairs.remove(&pair), Some(driver.pairs[&pair].pc.instance));
                     }
                 }
             }
             assert!(starts.try_recv().is_err());
+            (updates, mapped)
         }).await?;
+
+        driver.resumed().await;
+        driver.resync().await;
+        for pair in driver.pairs.values() {
+            pair.pc.connection_metrics().await?;
+        }
+        assert!(!updates.is_closed(), "a still-present base was retired");
+        assert!(starts.try_recv().is_err());
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, Event::Candidate(pair, candidate, _)
+                if pair == ordinary && candidate.addr() == SocketAddr::V4(mapped)),
+                "resume replayed the shared gateway mapping to an ordinary pair");
+        }
+
+        driver.transport.test_interfaces = Some(n0_watcher::Watchable::new(initial));
+        driver.resumed().await;
+        driver.resync().await;
+        tokio::time::timeout(Duration::from_secs(3), updates.closed()).await?;
+        for pair in driver.pairs.values() {
+            pair.pc.connection_metrics().await?;
+        }
         driver.transport.close().await;
         Ok(())
     }
@@ -229,6 +277,7 @@ mod tests {
             let (candidates, _) = mpsc::channel(1);
             leases.send((host.addr(), updates)).unwrap();
             Some(Mapping {
+                base: Arc::new(OnceLock::from(host.addr())),
                 client: Arc::new(OnceLock::new()),
                 candidates,
                 watcher: tokio::spawn(forward(host.clone(), addresses, transport)),
@@ -386,6 +435,7 @@ mod tests {
         let (candidates, _pending) = mpsc::channel(1);
         let base = Candidate::host("127.0.0.1:41002".parse()?, "udp")?;
         driver.pairs.get_mut(&id).unwrap().mapping = Some(Mapping {
+            base: Arc::new(OnceLock::from(base.addr())),
             client: Arc::new(OnceLock::from(Client::default())),
             candidates,
             watcher: tokio::spawn(forward(base, addresses, retired.clone())),

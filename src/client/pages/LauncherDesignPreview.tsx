@@ -2,7 +2,8 @@ import { useState } from "react";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
 import { Btn } from "../components/living/primitives";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
-import { LauncherTemporaryAddress, type TemporaryAddress, SiteStartControls } from "../components/living/LauncherForm";
+import { LauncherTemporaryAddress, SiteStartControls } from "../components/living/LauncherForm";
+import type { TemporaryAddress } from "../native/temporary-address";
 import { SiteManagement } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
@@ -42,9 +43,12 @@ export function LauncherDesignPreview() {
     acquiring: { state: "acquiring", attempt: 1 },
     retrying: { state: "acquiring", attempt: 5, retryAt,
       lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "allocation-http-status", httpStatus: 429 } } },
+    registration: { state: "acquiring", attempt: 2, retryAt,
+      lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } } },
     published: { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: true },
     silent: { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: false },
-    unavailable: { state: "unavailable", reason: "tunnel-exited", status: 1 },
+    stopped: { state: "unavailable", reason: "tunnel-stopped" },
+    unavailable: { state: "unavailable", reason: "tunnel-exited", status: 1, provider: { stage: "edge-registered" } },
   };
   const sampleAddress = addressSamples[query.get("address") ?? ""];
   const [dialog, setDialog] = useState<"bookmarks" | "add" | "host">();

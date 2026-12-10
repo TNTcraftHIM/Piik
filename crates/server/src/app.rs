@@ -191,6 +191,7 @@ struct LocalSite {
     domain: crate::domain::Domain,
     mode: hosted::Mode,
     permission: Arc<Permission>,
+    address: Option<hosted::AddressControl>,
 }
 impl LocalSite {
     /// Where people outside are invited to, or nowhere for now.
@@ -205,6 +206,12 @@ struct Registry {
     local: Option<LocalSite>,
 }
 impl Registry {
+    fn can_manage_site_address(&self, site: &str) -> bool {
+        self.local.as_ref().is_some_and(|local| {
+            local.origin == site && matches!(local.mode, hosted::Mode::Link)
+        })
+    }
+
     fn stop_matching_hosts(&self, matches: impl Fn(&HostKey) -> bool) -> Vec<(HostKey, HostTask)> {
         self.hosts.iter().filter(|(key, _)| matches(key)).map(|(key, host)| {
             host.stop.send_replace(true);
@@ -1109,11 +1116,10 @@ async fn health(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<Value> 
     let mut state = json!({"service":SERVICE,"major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"port":app.port,"token":app.token,
         "version":BUILD_VERSION,"revision":BUILD_REVISION,"packageTarget":PACKAGE_TARGET,
         "windowNavigation":app.config.window_navigation.is_some()});
-    let origin = request_origin(&headers);
-    if app.registry.lock().await.local.as_ref().is_some_and(|site| {
-        origin.as_deref() == Some(site.origin.as_str()) && matches!(site.mode, hosted::Mode::Link)
-    }) {
-        state["canManageSiteAddress"] = json!(true);
+    if let Some(site) = request_origin(&headers) {
+        if app.registry.lock().await.can_manage_site_address(&site) {
+            state["canManageSiteAddress"] = json!(true);
+        }
     }
     if app.config.page_player.is_some() {
         state["pagePlayer"] = json!(true);
@@ -1775,6 +1781,7 @@ enum Operation {
         room: NewRoom,
     },
     LocalEndpoint,
+    TemporaryAddress { action: hosted::AddressAction },
     ReceiverObservation { pair_id: Uuid, flow_id: Uuid, observation: piik_native::diagnostics::PageReceiverObservation },
     RelayCapacity(piik_native::session::RelayCapacityRequest),
     ConnectionMetrics {
@@ -1969,7 +1976,7 @@ async fn connection(
             site.to_owned(),
         ));
         let processing = async {
-            let ((host, mut preparation, mut ready, mut relay_capacity), creator_id) = loop {
+            let ((host, mut preparation, mut ready, mut relay_capacity), creator_id, channel_id) = loop {
                 let Some(text) = queue.recv().await else {
                     return Ok("request_queue_closed");
                 };
@@ -1987,7 +1994,7 @@ async fn connection(
                         loop {
                             tokio::select! {
                                 biased;
-                                result = &mut admission => break result.map(|host| (host, user_id)),
+                                result = &mut admission => break result.map(|host| (host, user_id, channel_id)),
                                 text = queue.recv() => {
                                     let Some(text) = text else { return Ok("request_queue_closed"); };
                                     let response = match control_request(&text)? {
@@ -2010,9 +2017,9 @@ async fn connection(
                     _ => Err(anyhow!("hello_required")),
                 };
                 match result {
-                    Ok(((host, preparation, ready, relay_capacity, endpoint), creator_id)) => {
+                    Ok(((host, preparation, ready, relay_capacity, endpoint), creator_id, channel_id)) => {
                         send_control(&mut writer, control_reply(request.id, Ok(json!({"sessionId": endpoint})))).await?;
-                        break ((host, preparation, ready, relay_capacity), creator_id);
+                        break ((host, preparation, ready, relay_capacity), creator_id, channel_id);
                     }
                     Err(error) => send_control(&mut writer, control_reply(request.id, Err(error))).await?,
                 }
@@ -2026,6 +2033,11 @@ async fn connection(
             if let Some(state) = initial_capacity {
                 send_control(&mut writer, ControlEvent::RelayCapacity(state).into_value()).await?;
             }
+            let mut address = hosted::channel_address(app, site, channel_id).await;
+            if let Some(control) = address.as_mut() {
+                let event = ControlEvent::TemporaryAddress { address: control.snapshot() };
+                send_control(&mut writer, event.into_value()).await?;
+            }
             let mut voice_shortcuts = app.voice_shortcuts.connect();
             let mut captures = PageCaptures::new(host.clone(), &app.external_inputs, app.port);
             let mut operations = FuturesUnordered::new();
@@ -2036,6 +2048,21 @@ async fn connection(
             let mut preview = None;
             loop {
                 let message = tokio::select! {
+                    change = async {
+                        match address.as_mut() {
+                            Some(control) => control.changed().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        if change.is_err() {
+                            address = None;
+                        }
+                        let event = ControlEvent::TemporaryAddress {
+                            address: address.as_mut().and_then(hosted::AddressControl::snapshot),
+                        };
+                        send_control(&mut writer, event.into_value()).await?;
+                        continue;
+                    }
                     _ = pages.overflowed() => return Ok::<_, anyhow::Error>("page_event_queue_full"),
                     Ok(()) = ready.changed() => {
                         let session_id = ready.borrow_and_update().as_ref().and_then(|status| status.as_ref().ok()).copied();
@@ -2113,6 +2140,18 @@ async fn connection(
                     }
                 };
                 let result: Result<Value> = match request.operation {
+                    Operation::TemporaryAddress { action } => {
+                        if let Some(control) = address.clone() {
+                            operations.push(async move {
+                                let result = control.request(action).await
+                                    .map(|Json(value)| value)
+                                    .map_err(|_| anyhow!("temporary_address_unavailable"));
+                                control_reply(request.id, result)
+                            }.boxed());
+                            continue;
+                        }
+                        Err(anyhow!("forbidden"))
+                    }
                     Operation::PrepareExternalInput {
                         publication_id,
                         room_id,
@@ -4473,6 +4512,7 @@ mod lifecycle_tests {
             origin: site_origin.clone(), domain: domain.clone(),
             mode: hosted::Mode::Local,
             permission: Arc::new(Permission::new(Uuid::new_v4())),
+            address: None,
         });
         available.store(true, Ordering::Relaxed);
         for (route, body) in [(&endpoint, json!({"origin":lan_origin,"name":"LAN"})), (&open, json!({"url":lan_origin}))] {
@@ -4790,6 +4830,7 @@ mod lifecycle_tests {
                 domain: test_site("http://127.0.0.1:8787", live),
                 mode,
                 permission: Arc::new(Permission::new(Uuid::new_v4())),
+                address: None,
             });
             let state = launcher_state(&registry, port).unwrap();
             assert_eq!(state["startupSite"], live);
@@ -4815,6 +4856,7 @@ mod lifecycle_tests {
                 domain: test_site("http://127.0.0.1:8787", invitation),
                 mode: hosted::Mode::Link,
                 permission,
+                address: None,
             });
             Arc::new(app)
         };
@@ -5612,6 +5654,18 @@ fn actual_browser_mpd_commands_deserialize_at_app_boundary() {
             Err(reply) if reply == json!({"id":"read","error":"invalid_request"})
         ));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn temporary_address_control_requires_a_known_action() {
+    let command = |action| json!({"id":"address", "type":"temporary_address", "action":action});
+    let request = control_request(&command("replace").to_string()).unwrap().unwrap();
+    assert!(matches!(request.operation, Operation::TemporaryAddress { action: hosted::AddressAction::Replace }));
+    assert!(matches!(
+        control_request(&command("unknown").to_string()).unwrap(),
+        Err(reply) if reply == json!({"id":"address","error":"invalid_request"})
+    ));
 }
 
 #[cfg(test)]
