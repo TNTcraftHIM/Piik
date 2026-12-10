@@ -394,10 +394,15 @@ On Windows, macOS, Linux and Android, Auto format can return a presented AV1 out
 is software to its negotiated H264 floor after sustained encoder-reported CPU
 limitation, using the Browser policy's observation interval. This includes Auto
 or Hardware execution that fell back to software. The execution preference stays
-unchanged. The selected reader switches on a fresh independent frame; other
+unchanged. The selected reader switches on a fresh independent frame. Other
 outputs and audio keep their own delivery. Source, settings, encoder or connection
 changes invalidate the old observation. Hardware or unknown AV1 implementations
 do not accumulate a software CPU-return decision.
+
+The processing restriction can remain in force while the encoder reports bandwidth
+as its primary limitation. Such an interval counts toward return only when both
+observations show the full source bitrate grant. Withdrawing that grant cancels
+a return that relied on such an interval.
 
 Android feeds the processing-usage estimator with elapsed time from Surface
 submission to the matching complete encoded picture when the actual MediaCodec

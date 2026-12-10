@@ -139,11 +139,11 @@ fn codecs_without_qp_report_transient_drops_without_restricting_the_source() {
         }
         policy.tick(12_000, input);
         assert_eq!(policy.restrictions(), Restrictions::default(), "{codec:?}");
-        let durations = policy.limitation();
+        let durations = policy.limitation().durations;
         assert!(durations.bandwidth > 0);
         assert_eq!(durations.cpu, 0);
         policy.tick(13_000, input);
-        assert_eq!(policy.limitation().bandwidth, durations.bandwidth);
+        assert_eq!(policy.limitation().durations.bandwidth, durations.bandwidth);
     }
 }
 
@@ -294,10 +294,10 @@ fn retiring_processing_preserves_quality_restriction_and_duration_history() {
     assert_eq!(policy.restrictions().max_pixels, Some(199_065));
     policy.clear_processing(2_500);
     assert_eq!(policy.restrictions(), quality);
-    assert_eq!(policy.limitation().cpu, 1_500);
+    assert_eq!(policy.limitation().durations.cpu, 1_500);
     policy.tick(3_000, input(331_776));
-    assert_eq!(policy.limitation().cpu, 1_500);
-    assert_eq!(policy.limitation().bandwidth, 500);
+    assert_eq!(policy.limitation().durations.cpu, 1_500);
+    assert_eq!(policy.limitation().durations.bandwidth, 500);
 }
 
 #[test]
@@ -370,12 +370,16 @@ fn processing_uses_the_requested_degradation_preference() {
 
 #[test]
 fn limitation_durations_count_a_fifth_of_a_seconds_frames_dropped_as_bandwidth() {
-    // Detail keeps its size and reports no QP, so only the dropper holds the picture.
+    // AV1 supplies no QP, so only the dropper can claim bandwidth.
     // One frame each 100 ms: `dropped` names the turns whose frame the dropper refused.
-    let run = |dropped: &[u64]| {
-        let mut policy = QualityPolicy::new(Codec::H264, Mode::MaintainResolution, 0);
+    let run = |dropped: &[u64], processing_reduced| {
+        let mut policy = QualityPolicy::new(Codec::Av1, Mode::MaintainFramerate, 0);
+        let input = Input { pixels: 230_400, fps: 10 };
+        if processing_reduced {
+            policy.report_processing(UsageSignal::Overuse, input);
+        }
         for turn in 1..=30 {
-            policy.tick(turn * 100, Input { pixels: 230_400, fps: 10 });
+            policy.tick(turn * 100, input);
             if dropped.contains(&turn) {
                 policy.report_drop();
             } else {
@@ -384,9 +388,12 @@ fn limitation_durations_count_a_fifth_of_a_seconds_frames_dropped_as_bandwidth()
         }
         policy.limitation()
     };
-    assert_eq!(run(&[11]), LimitationDurations { none: 3_000, bandwidth: 0, cpu: 0 });
+    assert_eq!(run(&[11], false).durations, LimitationDurations { none: 3_000, bandwidth: 0, cpu: 0 });
     // Two of a second's ten frames are found at the 13th tick and leave it at the 22nd.
-    assert_eq!(run(&[11, 12]), LimitationDurations { none: 2_100, bandwidth: 900, cpu: 0 });
+    assert_eq!(run(&[11, 12], false).durations, LimitationDurations { none: 2_100, bandwidth: 900, cpu: 0 });
+    let mixed = run(&[11, 12], true);
+    assert_eq!(mixed.durations, LimitationDurations { none: 100, bandwidth: 900, cpu: 2_000 });
+    assert_eq!(mixed.processing_since, Some(100));
 }
 
 #[test]
@@ -399,7 +406,7 @@ fn limitation_durations_follow_adaptations_with_bandwidth_before_processing() {
     for now in [2_000, 3_000, 5_000] {
         policy.tick(now, full);
     }
-    assert_eq!(policy.limitation(), LimitationDurations { none: 3_000, bandwidth: 2_000, cpu: 0 });
+    assert_eq!(policy.limitation().durations, LimitationDurations { none: 3_000, bandwidth: 2_000, cpu: 0 });
     // A reduced picture that drops nothing is still held for bandwidth, until its check restores it.
     samples(&mut policy, 10, 6_000);
     policy.tick(7_000, reduced);
@@ -408,15 +415,18 @@ fn limitation_durations_follow_adaptations_with_bandwidth_before_processing() {
     for now in [8_000, 9_000] {
         policy.tick(now, reduced);
     }
-    assert_eq!(policy.limitation(), LimitationDurations { none: 3_000, bandwidth: 5_000, cpu: 1_000 });
+    assert_eq!(policy.limitation().durations, LimitationDurations { none: 3_000, bandwidth: 5_000, cpu: 1_000 });
     // Both hold from the check at 12 s.
     samples(&mut policy, 45, 9_000);
     for now in [12_000, 13_000, 14_000] {
         policy.tick(now, full);
     }
-    assert_eq!(policy.limitation(), LimitationDurations { none: 3_000, bandwidth: 6_000, cpu: 5_000 });
+    assert_eq!(policy.limitation().durations, LimitationDurations { none: 3_000, bandwidth: 6_000, cpu: 5_000 });
     // Every millisecond through the last tick is under one reason.
-    assert_eq!(policy.limitation().counted(), 14_000);
+    assert_eq!(policy.limitation().durations.counted(), 14_000);
+    assert_eq!(policy.limitation().processing_since, Some(8_000));
+    policy.clear_processing(14_000);
+    assert_eq!(policy.limitation().processing_since, None);
 }
 
 #[test]
@@ -431,7 +441,7 @@ fn unconfirmed_drops_feed_the_scaler_without_claiming_bandwidth() {
                 policy.report_unconfirmed_drop();
             }
         }
-        (policy.drops.count, policy.drops.sum, policy.limitation().bandwidth)
+        (policy.drops.count, policy.drops.sum, policy.limitation().durations.bandwidth)
     };
     let (count, sum, bandwidth) = run(false);
     assert_eq!((count, sum, bandwidth), (10, 1_000, 0));

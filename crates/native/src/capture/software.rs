@@ -332,7 +332,7 @@ mod tests {
                 dropper.fill(unit.bytes.len(), !unit.keyframe);
             }
         }
-        let held = policy.limitation();
+        let held = policy.limitation().durations;
         assert!(held.bandwidth > 0, "actual encoder did not produce rate pressure: {held:?}");
         Ok(())
     }

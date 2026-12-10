@@ -20,7 +20,7 @@ const OUTPUT_FRAMES: usize = 2;
 struct State {
     stop: bool,
     done: bool,
-    limitation: Option<crate::capture::adaptation::LimitationDurations>,
+    limitation: Option<crate::capture::adaptation::LimitationObservation>,
     #[cfg(any(target_os = "android", target_os = "macos"))]
     implementation: Option<EncoderImplementation>,
     error: Option<String>,
@@ -158,7 +158,7 @@ impl EncodingControl {
             let worker = worker.upgrade()?;
             let state = worker.state.lock().ok()?;
             if state.stop { return None; }
-            Some(crate::capture::adaptation::LimitationReading { encoder: worker.encoder, durations: state.limitation? })
+            Some(crate::capture::adaptation::LimitationReading { encoder: worker.encoder, observation: state.limitation? })
         }
     }
     #[cfg(any(target_os = "android", target_os = "macos"))]

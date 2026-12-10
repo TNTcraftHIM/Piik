@@ -29,7 +29,8 @@ impl EncoderReading {
     fn following(previous: Option<Self>, video: crate::media::video::Video,
         record: crate::capture::LimitationReading, held: Option<bool>) -> Self {
         match previous {
-            Some(previous) if previous.video.same(&video) && previous.record == record => previous,
+            Some(previous) if previous.video.same(&video) && previous.record.encoder == record.encoder
+                && previous.record.observation.durations == record.observation.durations => previous,
             previous => {
                 let mut reading = Self { video, record, held, window: None };
                 reading.window = previous.and_then(|previous| reading.window_from(&previous));
@@ -45,7 +46,7 @@ impl EncoderReading {
     /// the record is another encoder's. The window is the time the record counted between
     /// the readings, on its encoder's clock: when it was read adds nothing to it.
     fn window_from(&self, previous: &Self) -> Option<Window> {
-        let (now, before) = (self.record.durations, previous.record.durations);
+        let (now, before) = (self.record.observation.durations, previous.record.observation.durations);
         if !self.video.same(&previous.video) || self.record.encoder != previous.record.encoder {
             return None;
         }
@@ -134,6 +135,11 @@ pub(super) struct BandwidthPlan {
     under_ceiling: HashMap<Uuid, bool>,
 }
 impl BandwidthPlan {
+    #[cfg(feature = "capture")]
+    pub(super) fn at_ceiling(&self, flow: Uuid) -> bool {
+        self.under_ceiling.get(&flow) == Some(&false)
+    }
+
     #[cfg(feature = "capture")]
     pub(super) fn retire_local_picture(&mut self, output: Uuid) {
         if let Some((candidate, flow, ordinary)) = self.local_picture_split.take() {
@@ -1393,11 +1399,17 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn encoder_window_is_the_time_one_encoder_counted_under_one_reason_and_one_grant() {
-        use crate::capture::{LimitationDurations, LimitationReading};
+        use crate::capture::{LimitationDurations, LimitationObservation, LimitationReading};
         let epoch = Instant::now();
         let video = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
         let other = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
-        let record = |encoder, none, bandwidth, cpu| LimitationReading { encoder, durations: LimitationDurations { none, bandwidth, cpu } };
+        let record = |encoder, none, bandwidth, cpu| LimitationReading {
+            encoder,
+            observation: LimitationObservation {
+                durations: LimitationDurations { none, bandwidth, cpu },
+                processing_since: None,
+            },
+        };
         let read = |video: &Video, encoder, none, bandwidth, cpu, held| EncoderReading {
             video: video.clone(), record: record(encoder, none, bandwidth, cpu), held, window: None,
         };

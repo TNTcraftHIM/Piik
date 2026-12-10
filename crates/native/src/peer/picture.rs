@@ -331,8 +331,12 @@ impl Driver {
                     let eligible = connected && flow.selected && self.publications.get(&flow.publication_id).is_some_and(|p| !p.paused);
                     if let Some((floor, owner)) = source.as_ref().and_then(Source::video).zip(owner).filter(|_| eligible) {
                         let state = p.state.clone();
-                        output.consider_software_return(floor, &owner.producer.control,
-                            move || state.load(Ordering::Acquire) == PeerState::Connected as u8);
+                        output.consider_software_return(
+                            floor,
+                            &owner.producer.control,
+                            plans[id].at_ceiling(flow.id),
+                            move || state.load(Ordering::Acquire) == PeerState::Connected as u8,
+                        );
                     } else if let Some(input) = output.video_input().and_then(|i| i.upgrade()) {
                         input.cancel_cpu_return();
                     }
@@ -446,7 +450,7 @@ impl Driver {
 #[tokio::test]
 async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> Result<()> {
     use crate::capture::{
-        ActualEncoderExecution, EncoderImplementation, LimitationDurations, LimitationReading,
+        ActualEncoderExecution, EncoderImplementation, LimitationDurations, LimitationObservation, LimitationReading,
         VideoCodec, VideoCodecMode,
     };
     use crate::media::{video::{EncodingDemand, Layers, Video, VideoAllocation}, RtpCodecParameters, SourceFeed};
@@ -694,7 +698,10 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         av1.set_codec(codec.clone())?;
         av1.attach_limitation_reader(|| Some(LimitationReading {
             encoder: 42,
-            durations: LimitationDurations { none: 20, bandwidth: 300, cpu: 4_000 },
+            observation: LimitationObservation {
+                durations: LimitationDurations { none: 20, bandwidth: 300, cpu: 4_000 },
+                processing_since: Some(320),
+            },
         }));
         av1.attach_implementation_reader(|| Some(EncoderImplementation {
             provider: None,
@@ -717,7 +724,10 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         input.sent_trial_packet(&av1, codec);
         fixture.driver.picture_receipt(fixture.sink, receipt).await;
         assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, output);
-        let live = trial_row(&fixture.driver.local_diagnostics().await?);
+        let live = trial_row(&crate::diagnostics::project_report(
+            fixture.driver.local_diagnostics().await?,
+            crate::diagnostics::ExportOptions::default(),
+        ));
         assert_eq!(live["sourceId"], source.id.to_string());
         assert_eq!(live["flowId"], key.0.to_string());
         assert_eq!(live["pairId"], fixture.sink.to_string());
@@ -726,6 +736,7 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         assert_eq!(encoder["format"]["mime"], "video/AV1");
         assert_eq!(encoder["implementation"]["execution"], "software");
         assert_eq!(encoder["durationsMs"], serde_json::json!({"none":20, "bandwidth":300, "cpu":4000}));
+        assert_eq!(encoder["processingSinceMs"], 320);
         fixture.driver.event(Event::EncodingFailed {
             publication_id: scope.publication_id, source: source.id, video: av1, retired_supply: None,
             startup_codec: None,

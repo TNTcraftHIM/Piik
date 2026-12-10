@@ -61,10 +61,10 @@ independent networks continue under [Next](#next).
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
-  execution changes for the first public release. Correct the loss of continuous
-  processing-restriction evidence when encoding drops take the exclusive
-  bandwidth reason at the source's configured ceiling. Preserve genuine
-  network-limited behavior and verify the selected output's compatible return.
+  execution changes for the first public release. Verify the corrected continuous
+  processing-restriction observation when encoding drops take the exclusive
+  bandwidth reason at the source's configured ceiling. Confirm that the selected
+  output returns compatibly and that grant withdrawal invalidates its pending return.
   Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.

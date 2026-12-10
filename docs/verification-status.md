@@ -561,7 +561,7 @@ outside those checks. An isolated shutdown stall remains unexplained.
 
 ### macOS And Linux
 
-macOS 15 ARM64 CI built Server/App and compiled Native capture tests.
+macOS 15 ARM64 CI at `fbd227a5d` built Server/App and compiled Native capture tests.
 Synthetic VideoToolbox H264 round-trip controls covered quality feedback,
 source timestamps, static refresh, forced keyframes, resizing and an independent
 subscriber. The HEVC control produced an independent Main picture accepted by
@@ -577,7 +577,7 @@ The separate output-policy test returned to an independent H264 frame under
 injected CPU limitation while another reader retained AV1. These checks cover
 the platform worker and return decision separately; a loaded macOS share
 through a real Browser, physical capture and Intel Mac execution remain open.
-[Native platform and codec run](https://github.com/TNTcraftHIM/Piik/actions/runs/48277397523)
+[Native platform and codec run](https://github.com/TNTcraftHIM/Piik/actions/runs/48659868989)
 Earlier checks exercised LaunchServices
 startup and startup-error cleanup. System Quit, Dock/Finder return,
 permissions, physical capture, sound and input require device acceptance.

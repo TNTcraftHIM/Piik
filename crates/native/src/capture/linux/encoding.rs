@@ -27,7 +27,7 @@ struct State {
     done: bool,
     accepting: bool,
     started: bool,
-    limitation: Option<crate::capture::adaptation::LimitationDurations>,
+    limitation: Option<crate::capture::adaptation::LimitationObservation>,
     implementation: Option<EncoderImplementation>,
     output: VecDeque<gst::Sample>,
     error: Option<String>,
@@ -131,7 +131,7 @@ impl EncodingControl {
             let worker = worker.upgrade()?;
             let state = worker.state.lock().ok()?;
             if state.stop { return None; }
-            Some(crate::capture::adaptation::LimitationReading { encoder: worker.encoder, durations: state.limitation? })
+            Some(crate::capture::adaptation::LimitationReading { encoder: worker.encoder, observation: state.limitation? })
         }
     }
     pub fn stop(&self) {

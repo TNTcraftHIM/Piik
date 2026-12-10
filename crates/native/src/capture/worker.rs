@@ -38,7 +38,7 @@ pub(super) enum Command {
 pub(super) enum Reply {
     NeedFrame {
         after: Option<i64>,
-        limitation: super::adaptation::LimitationDurations,
+        limitation: super::adaptation::LimitationObservation,
     },
     Au {
         qpc: i64,
@@ -449,10 +449,10 @@ mod tests {
             let (requests, frames) = mpsc::channel(1);
             let clock = CaptureClock::new()?;
             let at = clock.now()?;
-            let record = super::super::adaptation::LimitationDurations {
-                none: 40,
-                bandwidth: 900,
-                cpu: 0,
+            use super::super::adaptation::{LimitationDurations, LimitationObservation};
+            let record = LimitationObservation {
+                durations: LimitationDurations { none: 40, bandwidth: 900, cpu: 0 },
+                processing_since: Some(50),
             };
             let (encoding, ended) = output::Encoding::spawn(requests.clone(), move |worker| {
                 worker.state.lock().unwrap().limitation = record;
